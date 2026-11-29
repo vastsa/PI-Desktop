@@ -201,6 +201,8 @@ export type PluginManifest = {
     composerTransforms?: PluginComposerTransformContrib[];
     /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
     modelContext?: true;
+    /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
+    sessionCollaborationSidebar?: true;
     /**
      * Launcher triggers: the plugin claims launcher input that matches its
      * pattern. Each `pattern` is matched against the *whole* trimmed launcher
@@ -2004,6 +2006,9 @@ export function validateContributions(
     return "manifest.contributes must be an object";
   }
 
+  if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
+    return "contributes.sessionCollaborationSidebar must be true when present";
+  }
   const settings = contributes.settings ?? [];
   const settingKeys = new Set<string>();
   const commands = contributes.commands ?? [];

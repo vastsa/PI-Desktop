@@ -862,8 +862,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
-  getSessionCollaboration: (sessionId: string) =>
-    invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
+  listSessionCollaborations: () => invoke<import("@pi-desktop/shared").SessionCollaborationList>(IPC.invoke.sessionCollaborationList),
+  getSessionCollaboration: (sessionId: string) => invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),

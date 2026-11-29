@@ -913,6 +913,7 @@ type LoadedPlugin = {
   pending: Map<string, PendingCall>;
   nextCallId: number;
   disposing: boolean;
+  ready: boolean;
 };
 
 type PluginApiError = Error & { code?: string };
@@ -2300,6 +2301,7 @@ export class PluginRuntime {
       pending: new Map(),
       nextCallId: 1,
       disposing: false,
+      ready: false,
     };
     this.loaded.set(manifest.id, loaded);
 
@@ -2345,10 +2347,9 @@ export class PluginRuntime {
     this.registerThemes(loaded);
     await this.registerMcpServers(loaded);
     await this.startServices(loaded);
-    // After the child's `onLoad`, so the plugin's commands already exist: a
-    // declared shortcut whose command was never registered is reported and
-    // skipped rather than held against a command that cannot run.
+    // Shortcut commands must already have been registered by the child's onLoad.
     this.registerDeclaredShortcuts(loaded);
+    loaded.ready = true;
     this.services.audit?.({
       pluginId: manifest.id,
       api: "plugin.load.success",

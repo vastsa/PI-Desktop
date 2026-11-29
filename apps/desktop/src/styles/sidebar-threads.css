@@ -242,6 +242,64 @@
   overflow: hidden;
 }
 
+.sidebar-collaboration-summary,
+.sidebar-collaboration-counts,
+.sidebar-collaboration-toggle,
+.sidebar-collaboration-count,
+.sidebar-collaboration-shortcut {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.sidebar-collaboration-summary,
+.sidebar-collaboration-workers {
+  margin-inline-start: 14px;
+}
+
+.sidebar-collaboration-summary,
+.sidebar-collaboration-counts {
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.sidebar-collaboration-counts:empty { display: none; }
+
+.sidebar-collaboration-toggle,
+.sidebar-collaboration-shortcut {
+  min-height: 24px;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-collaboration-toggle span,
+.sidebar-collaboration-shortcut span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-collaboration-shortcut {
+  margin-inline-start: 28px;
+  max-width: calc(100% - 28px);
+}
+
+.sidebar-collaboration-toggle:hover,
+.sidebar-collaboration-shortcut:hover {
+  background: var(--ds-bg-hover);
+}
+
+.sidebar-collaboration-summary svg,
+.sidebar-collaboration-shortcut svg {
+  flex-shrink: 0;
+}
+
+.sidebar-collaboration-group [data-attention="failed"] svg { color: var(--ds-error); }
+.sidebar-collaboration-group [data-attention="permission"] svg { color: var(--ds-purple); }
+
 /* Nested session rows read as children through the indent alone; the tree
    rail is gone (D297). */
 .sidebar-session-group-body.project {
