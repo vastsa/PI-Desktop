@@ -343,6 +343,16 @@ export const ptBR = {
     sessionMissing: "Essa sessão não existe mais"
   },
   chat: {
+    contextCard: {
+      title: "Contexto da sessão", branch: "Branch", history: "Histórico de commits", changes: "Alterações da sessão atual",
+      all: "Ver tudo ({{count}})", preview: "Prévia", openGroup: "Abrir {{group}}", detached: "HEAD desanexado",
+      commit: "Detalhes do commit", hash: "Hash do commit", author: "Autor", date: "Data",
+      noCommits: "Esta branch ainda não tem commits.", recent: "Exibindo os {{count}} commits mais recentes.",
+      actionFailed: "Não foi possível executar esta ação do plugin.",
+      more: "Mais", loadMore: "Carregar commits anteriores", empty: "Não há contexto para exibir nesta sessão.",
+      unavailable: "Não foi possível carregar parte do contexto.", files: "Arquivos alterados", noFiles: "Nenhum arquivo foi alterado neste commit.",
+      locate: "Abrir arquivo atual", partial: "Apenas parte do resultado é exibida.",
+    },
     promptRetractionFailed: "Não foi possível restaurar o rascunho com segurança. A conversa foi preservada.",
     tableActions: "Ações da tabela",
     markdownPlainTextFallback: "Respostas extensas são exibidas como texto simples para manter a interface responsiva.",
@@ -1744,6 +1754,8 @@ export const ptBR = {
     codemodeDesc: "Permite que o assistente execute JavaScript curto em uma sandbox isolada para agrupar, encadear ou filtrar chamadas de ferramentas e modelos, de modo que só o resultado final entre na conversa. Cada chamada aninhada continua usando seu modo de permissão e suas aprovações. Desativado por padrão.",
     infiniteProviderRetry: "Tentar novamente até obter sucesso",
     infiniteProviderRetryDesc: "Continua tentando indefinidamente em caso de falhas temporárias de rede ou do provedor. Ainda é possível interromper a rodada; enquanto esta opção estiver ativada, o consumo e os custos da API podem continuar.",
+    sessionContextDefaultOpen: "Abrir o cartão de contexto por padrão",
+    sessionContextDefaultOpenDesc: "Mostra o cartão ao entrar em uma conversa local. Você pode abri-lo ou fechá-lo a qualquer momento.",
     smoothStreaming: "Exibição gradual",
     smoothStreamingDesc: "Exibe o texto recebido caractere por caractere, criando um efeito de máquina de escrever. É desativada automaticamente quando o sistema está configurado para reduzir animações.",
     subagentStyle: "Exibição dos subagentes",
@@ -2771,6 +2783,7 @@ export const ptBR = {
     legacyFsDowngraded: "As permissões de arquivos declaradas por este plugin são anteriores à existência de escopos, por isso seu alcance foi reduzido. Atualize o plugin para restaurar o funcionamento completo.",
     permissions: {
       "ui.panel": "Exibir painéis de interface",
+      "ui.contextCards": "Exibir cartões de contexto da sessão",
       "ui.microphone": "Usar o microfone",
       "clipboard.read": "Ler a área de transferência e seu histórico",
       "clipboard.write": "Gravar na área de transferência",
@@ -2819,6 +2832,7 @@ export const ptBR = {
     },
     permissionHelp: {
       "ui.panel": "Permite que o plugin exiba seu próprio painel no aplicativo.",
+      "ui.contextCards": "Recebe o ID da sessão local ativa para exibir texto e responder a cliques nos próprios cartões. Não concede acesso a mensagens nem a arquivos.",
       "ui.microphone": "Permite que o painel isolado solicite áudio do microfone. Não dá acesso à câmera.",
       "clipboard.read": "Pode ler o conteúdo atual da área de transferência e o histórico retido.",
       "clipboard.write": "Pode substituir o conteúdo atual da área de transferência.",

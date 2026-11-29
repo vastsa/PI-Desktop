@@ -2230,6 +2230,25 @@ fn launcher_trigger_entries_are_capped_and_must_be_an_array() {
 }
 
 #[test]
+fn collaboration_sidebar_is_a_data_free_opt_in() {
+    let dir = tempdir().unwrap();
+    for value in [
+        json!(true),
+        json!(false),
+        Value::Null,
+        json!({"renderer": "custom"}),
+    ] {
+        let valid = value == json!(true);
+        write_plugin(
+            dir.path(),
+            capability_manifest(json!({"sessionCollaborationSidebar": value}), json!([])),
+            &[],
+        );
+        assert_eq!(PluginManager::read_manifest(dir.path()).is_ok(), valid);
+    }
+}
+
+#[test]
 fn composer_transforms_require_permission_and_localized_titles() {
     let dir = tempdir().unwrap();
     let transform = json!({

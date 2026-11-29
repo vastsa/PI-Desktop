@@ -4214,6 +4214,30 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Status**: source-contract and projection tests are automated; rendered
   pointer/keyboard validation remains runner validation
 
+## E2E-SESSION-collaboration-sidebar: Open a worker from its creator
+
+- **Preconditions**: A retained project has a creator, an idle worker, a failed
+  worker and a worker waiting for permission. A second project and temporary
+  chats also have creator/worker pairs. No plugin has opted in initially.
+- **Steps**: Enable a loaded opt-in scoped to the first project. In its history,
+  inspect the folded counts and open the permission-waiting worker directly.
+  Use the disclosure with the keyboard; selecting the creator must still open
+  the creator. Pin a worker or its creator; page through Recent with the creator
+  initially outside its limit. Switch to global scope, then disable the plugin,
+  including while a list read is still in flight.
+- **Expected**: Only same-page, unpinned, in-scope pairs nest, one level deep;
+  each session occurs at most once per list. Counts distinguish failed from
+  waiting workers. Shortcuts open the correct session, and selecting a group
+  member reveals its group. The second project and temporary chats remain flat
+  until covered. Pins retain direct access; an independently visible worker
+  stays reachable when its creator is pinned, filtered or outside the page.
+  Disabling restores the flat rows and their selection immediately; no stale
+  reply restores the group and no new collaboration-list reads are issued.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.6
+- **Automation**: `apps/desktop/test/sidebar-collaboration-user-path.test.mjs`
+  (renderer interaction with fixture IPC); bounded and malformed relationship
+  cases are covered by `apps/desktop/test/sidebar-collaboration.test.mjs`.
+
 ## E2E-222: Remote turn streams ordered durable events and live deltas
 
 - **Preconditions**: An authenticated controller is attached to an idle

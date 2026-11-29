@@ -898,6 +898,45 @@ reading surface of the workstation.
 +--------------------------------------+
 ```
 
+#### Session context
+
+The New / Search group in the conversation header has one **Session context**
+toggle for the visible local message pane. Conversation settings control its
+default on entry (`sessionContextDefaultOpen`, on when missing); manual toggles
+never rewrite that preference. Closed or ineligible panes do not issue reads.
+Reveal the first settled snapshot at once, without focusing on automatic open.
+Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
+another owner's data or dispatch a superseded plugin grant. The overlay sits
+12px below the navigation, 340–410px wide subject to the available space.
+It does not move the transcript, composer or resize handles. Only the toolbar toggle
+or card close button dismisses it. Outside clicks, Escape, focus changes,
+opening Review/a file/task and navigating between context details do not.
+Closing a detail dialog returns to its originating control and preserves the
+card's disclosure state. Switching sessions or leaving chat discards the old
+owner's context.
+
+The compact branch button in the card header opens native, paginated history
+for the session checkout. Lists show the short hash and the first paragraph
+on one ellipsized line. Details retain the full recorded metadata, changed files
+and read-only diffs. Open an existing file in the authorized bundled File Manager,
+or the session-native file tab if it is unavailable. Never substitute a fuzzy
+match or the parent checkout. **Current session changes → All** opens native
+Review in the right work panel directly, with no intermediate dialog. Each
+preview file opens its recorded Review snapshots. **Subagents → All** shows
+the total and counts by observed status, plus the task, model when recorded,
+and status for each delegation. Each row opens its own transcript. Counts
+describe actual deduplicated delegations in the session's loaded reading range,
+not lifecycle polls, the agent catalog, or sibling sessions.
+
+Nonempty groups have independently collapsible headers, even for a single
+item. Expanded groups preview three rows by default (or a plugin’s declared
+preview count), in a height-bounded region. **More / All** is separate from
+disclosure, remains available when collapsed, and navigates rather than
+expanding the preview. Contributed groups open a bounded host-rendered overview
+with their source, count, details, statuses and actionable or passive rows. The
+declared group action remains available in the overview. A failed source does
+not remove its peers; empty and failed snapshots have explicit states.
+
 ### 4.3 Layout
 
 - Background: bg-primary
@@ -1720,8 +1759,11 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with seven
-  rows; a trailing Load more button appends ten more per click. With Projects
+  a temporary conversation appears only in Recent. Recent opens with ten roots;
+  Load more appends ten roots per click. In Recent and each project, group
+  eligible reciprocal creator/worker links before pagination: all children of
+  a visible creator share its single slot, folded or expanded. Pinned, archived,
+  orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
