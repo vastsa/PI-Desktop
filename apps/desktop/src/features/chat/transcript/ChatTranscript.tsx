@@ -26,6 +26,7 @@ import {
   WorkingIndicator,
 } from "./ActivityGroup";
 import { TranscriptHistory, TranscriptTail } from "./AssistantTurn";
+import { CompactionDisclosureProvider } from "./compaction-disclosure";
 import { collectLiveDelegationEntries } from "../../../lib/live-delegation-entries";
 import { reuseReadonlyMap } from "../../../lib/assistant-turns";
 import { projectAssistantCommentary } from "../../../lib/assistant-commentary";
@@ -83,17 +84,16 @@ type ChatTranscriptProps = {
   navigationLoading?: boolean;
 };
 
-/**
- * The transcript facade only mounts the right-click menu provider: the
- * scroller's own background menu has to consume that context, and a component
- * cannot read a provider it renders itself.
- */
+/** The pane owns its transient disclosure choices and its background menu. */
 export const ChatTranscript = memo(function ChatTranscript(
   props: ChatTranscriptProps,
 ) {
+  const visibleSessionId = props.paneVisible === false ? undefined : props.sessionId;
   return (
-    <TranscriptMenuProvider sessionId={props.paneVisible === false ? undefined : props.sessionId}>
-      <TranscriptBody {...props} />
+    <TranscriptMenuProvider sessionId={visibleSessionId}>
+      <CompactionDisclosureProvider visibleSessionId={visibleSessionId}>
+        <TranscriptBody {...props} />
+      </CompactionDisclosureProvider>
     </TranscriptMenuProvider>
   );
 });

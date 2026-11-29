@@ -9,7 +9,6 @@ import type {
   AppSettings,
   AppVersionInfo,
   AskToolResolution,
-  ContextCompactionMark,
   Mode,
   ModelInfo,
   OnboardingState,
@@ -33,6 +32,7 @@ import type {
 import type { SettingsTabId } from "../lib/settings-search";
 import type { TranscriptSearchTarget, TranscriptView } from "../lib/transcript-reading";
 import type { TranscriptReadingPosition } from "../lib/transcript-reading-position";
+import type { TranscriptCompactionMark } from "../lib/transcript-compaction";
 import type {
   ProjectMeta,
   ProjectSort,
@@ -164,7 +164,7 @@ export type AppState = {
   /** Latest terminal outcome per session for compact sidebar feedback. */
   sessionOutcomes: Record<string, SidebarSessionOutcome>;
   /** Every checkpoint a session has installed, oldest first. */
-  sessionCompactions: Record<string, (ContextCompactionMark & { summary?: string })[]>;
+  sessionCompactions: Record<string, TranscriptCompactionMark[]>;
   providers: ProviderPublic[];
   recentModels: RecentModel[];
   rememberModel: (model: { providerId?: string; modelId?: string }) => void;
