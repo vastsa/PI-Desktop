@@ -328,14 +328,20 @@ no eligible rows the sidebar does not request the collaboration list.
   project yet remain an ordinary Recent row until its parent enters the Recent
   page via **Load more**. Pinned sessions remain direct shortcuts; a pin never
   takes another session into or out of its list, even with the Pins module hidden.
-- Selecting the creator still opens its conversation. A separate, keyboard-
-  accessible disclosure shows the worker count. Groups start folded except when
-  the creator or a worker is selected. Failed and permission-waiting workers
-  have distinct counts and individual shortcuts when folded: open the affected
-  worker directly without first toggling the group. Expanded workers keep their
-  ordinary selection, status, hover card and row actions.
+- The creator's title opens its conversation. Its More button opens the normal
+  actions menu; a sibling chevron to its right folds or reveals workers without
+  navigating. The chevron's accessible name identifies the creator and worker
+  count. There is no separate group heading or count row. Groups start folded
+  except when the creator or a worker is selected.
+- Failed and permission-waiting workers have separate icon-and-count buttons
+  in the creator row, named by status and omitted when zero. One match opens
+  its conversation directly; multiple matches open a keyboard-accessible list
+  of just those workers. Escape dismisses the list and returns to its count.
+- Expanded workers have one indent marked by a decorative elbow, not repeated
+  creator text. They keep ordinary selection, status, hover cards and actions.
+  Folded workers are not tab stops, pointer targets or part of Shift ranges.
 - Disabling the last applicable plugin, losing its scope, or an unavailable list
-  restores ordinary flat rows without changing session ownership or selection.
+  restores ordinary flat rows without a chevron or elbow and preserves selection.
 
 #### Session isolation across tabs
 
@@ -1095,8 +1101,14 @@ no eligible rows the sidebar does not request the collaboration list.
   only future model context and survives session switching/restart.
 - Each compaction adds one divider row to the transcript, immediately after the
   last message it covers, reading how many times the session has compacted and
-  the summary's estimated token cost (or that no summary was generated). The row
-  has no actions and is not selectable.
+  the summary's estimated token cost (or its no-summary/fallback status). When
+  summary text is available, **View summary** opens it in place; the same
+  button collapses it. Tab reaches the button, Enter/Space activates it, and
+  Escape within the disclosure closes it and returns focus to the button.
+  A live mark gains the control when the normal session detail supplies its
+  text; disclosure does not request a new read. Each checkpoint expands
+  independently for the current visit. Switching or reopening the session
+  resets all of its disclosures; nothing is persisted.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
@@ -1775,6 +1787,9 @@ Project drag/drop follows these patterns:
   final anchor. Leaving follow for any disclosure is not a re-pin: the transcript
   stays where the reader put it, with jump-to-latest visible, until real scroll
   input, that control, a new turn or navigation releases the hold (D430).
+- Checkpoint summaries are an exception to leaving follow mode: toggling a
+  summary keeps a pinned view at the bottom and does not pull a detached reader
+  to the latest message. Long text scrolls inside the summary panel.
 - Scroll input is attributed to the scroller that can consume it. A press on a
   row, a control or an editable field is an ordinary click rather than the start
   of a scroll; a keystroke inside a text field belongs to that field; and input a

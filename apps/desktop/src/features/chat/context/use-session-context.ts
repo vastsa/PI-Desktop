@@ -14,47 +14,50 @@ export function supportsSessionContext(session?: SessionSummary): session is Ses
     && sessionAllows(session, "canUseLocalTools") && sessionAllows(session, "canReadWorkspace");
 }
 
-/** Never publish another owner or an earlier generation, even for the render
- * before a passive effect cleans up. Each source resolves/fails independently. */
-function useContextRead<T>(name: string, read: () => Promise<T>) {
-  const [result, setResult] = useState<{ read: typeof read; value: T } | null>(null);
-  useEffect(() => {
-    let active = true;
-    void read().then(value => {
-      if (active) setResult({ read, value });
-    }).catch(() => {
-      // Log the source, not a private path, commit body or plugin payload.
-      if (active) console.warn(`Session context: ${name} unavailable`);
-    });
-    return () => { active = false; };
-  }, [name, read]);
-  return result?.read === read ? result.value : null;
+/** A revision owns one lazy request, including while it is in flight. Starting
+ * a new Review read must not invalidate an unchanged plugin action grant. */
+function source<T>(name: string, read: () => Promise<T>) {
+  let pending: Promise<{ value: T; failed: false } | { value: undefined; failed: true }> | undefined;
+  return () => pending ??= read().then(value => ({ value, failed: false as const }), () => {
+    console.warn(`Session context: ${name} unavailable`);
+    return { value: undefined, failed: true as const };
+  });
 }
 
-export function useSessionContext(session: SessionSummary, messages: readonly UiMessage[], running: boolean, locale: string) {
+export function useSessionContext(session: SessionSummary, messages: readonly UiMessage[], running: boolean, visible: boolean) {
   const id = session.id;
   const live = useAppStore(state => state.messages);
-  const [focusVersion, setFocusVersion] = useState(0);
+  const [focus, setFocus] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const plugins = useAppStore(state => state.plugins);
   const worktreeRevision = useWorktreeUi(state => state.behindRevision);
   useEffect(() => {
-    const refresh = () => setFocusVersion(version => version + 1);
+    const refresh = () => setFocus(n => n + 1);
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, []);
   const revisionOf = useMemo(createReviewHistoryRevision, []);
   const reviewRevision = useMemo(() => revisionOf(live.filter(row => row.toolName === "Write" || row.toolName === "Edit")), [live, revisionOf]);
-  // For Git, refresh after shell tools (not on every streaming token), worktree
-  // changes, turn boundaries and when returning from an external Git client.
   const shellRevision = useMemo(() => live.filter(row => row.role === "tool" && row.toolName === "Bash")
     .map(row => `${row.id}:${row.toolStatus}`).join("|"), [live]);
-  const readGit = useCallback(() => readSessionGitContext(id), [id, focusVersion, running, shellRevision, worktreeRevision,
-    session.projectPath, session.worktree?.status, session.worktree?.branch]);
-  const readFiles = useCallback(() => readSessionContextFiles(id), [id, reviewRevision, running]);
-  const readPlugins = useCallback(() => readContextCards(id), [id, plugins, running, focusVersion, locale]);
-  const git = useContextRead("git", readGit);
-  const files = useContextRead("review", readFiles);
-  const contributed = useContextRead("plugins", readPlugins);
+  const git = useMemo(() => source("git", () => readSessionGitContext(id)), [id, attempt, focus, running, shellRevision, worktreeRevision, session.worktree?.status, session.worktree?.branch]);
+  const files = useMemo(() => source("review", () => readSessionContextFiles(id)), [id, attempt, reviewRevision, running]);
+  const cards = useMemo(() => source("plugins", () => readContextCards(id)), [id, attempt, plugins, running, focus]);
+  const read = useCallback(async () => {
+    const [g, f, p] = await Promise.all([git(), files(), cards()]);
+    return { git: g.value, files: f.value, contributed: p.value, failed: g.failed || f.failed || p.failed, plugins, cards };
+  }, [git, files, cards, plugins]);
+  const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof read>>>();
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    void read().then(next => { if (current) setSnapshot(next); });
+    return () => { current = false; };
+  }, [visible, read]);
   const delegates = useMemo(() => contextDelegates(messages, running), [messages, running]);
-  return { git, files, contributed, delegates };
+  return { ...snapshot, delegates, ready: !!snapshot, retry: () => setAttempt(n => n + 1),
+    // Revoked registrations disappear during render. For a same-authority
+    // refresh keep the text, but never dispatch the now superseded grants.
+    contributed: snapshot?.plugins === plugins ? snapshot.contributed : undefined,
+    grantsCurrent: snapshot?.cards === cards };
 }

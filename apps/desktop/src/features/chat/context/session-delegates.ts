@@ -3,9 +3,10 @@ import { delegationChainMaps } from "../../../lib/assistant-turns";
 import { delegationIdForMessage } from "../../../lib/subagent-panel";
 import { isDelegationStartTool, delegationLifecycleKind } from "../../../lib/tool-display";
 import { collectDelegationStatuses, isDelegationActivityItem, subagentOutcome, type SubagentOutcome } from "../../../lib/subagent-topology";
-import { delegateAgentName } from "../transcript/model";
+import { delegateTaskDescription } from "../../../lib/subagent-transcript";
+import { delegateAgentName, delegateModelId } from "../transcript/model";
 
-export type ContextDelegate = { id: string; agent: string; status: SubagentOutcome };
+export type ContextDelegate = { id: string; agent: string; task: string; model: string; status: SubagentOutcome };
 const NO_DELEGATES: readonly ContextDelegate[] = [];
 
 /** Use the same reading window and ids as SubagentTranscriptTab. Resumed
@@ -28,6 +29,7 @@ export function contextDelegates(messages: readonly UiMessage[], running: boolea
     const id = delegationIdForMessage(message);
     if (!result.has(id)) result.set(id, {
       id, agent: names.get(message.toolCallId) || delegateAgentName(message), status: subagentOutcome(message, statuses),
+      task: delegateTaskDescription(message).slice(0, 800), model: delegateModelId(message),
     });
   }
   return [...result.values()];

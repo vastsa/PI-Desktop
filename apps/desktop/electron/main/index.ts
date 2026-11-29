@@ -86,10 +86,9 @@ import { createPluginServices } from "./services/plugin-services";
 import type { ComposerSuggestionAnswer } from "./services/composer-suggestion";
 import { wirePluginThemeRuntimeServices } from "./plugin-theme-services";
 import { createSessionCollaborationService } from "./services/session-collaboration";
-import {
-  createApplicationLifecycle,
-} from "./bootstrap/app-lifecycle";
+import { createApplicationLifecycle } from "./bootstrap/app-lifecycle";
 import { registerApplicationStartup } from "./bootstrap/startup";
+import { prewarmBuiltinViews } from "./builtin-view-warmup";
 import { createLauncher } from "./bootstrap/launcher";
 import { createWorkPanelRuntime } from "./bootstrap/work-panel";
 import { createCloseBehaviorRuntime } from "./bootstrap/close-behavior";
@@ -1163,6 +1162,7 @@ registerApplicationStartup({
   dispatchApplicationMenuCommand,
   dispatchNativeMenuAction,
   prewarmPluginLauncher,
+  prewarmBuiltinViews: () => prewarmBuiltinViews(plugins, pluginViews, id => pluginActiveInProject(id, currentWorkspacePath()), mainState),
   registerIpc,
   bootBackends,
   planUiProbe,

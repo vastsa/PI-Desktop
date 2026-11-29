@@ -102,6 +102,7 @@ export type StartupDependencies = {
   dispatchApplicationMenuCommand: (command: AppMenuCommand) => void;
   dispatchNativeMenuAction: (action: NativeMenuAction) => void;
   prewarmPluginLauncher: () => void;
+  prewarmBuiltinViews: () => void;
   registerIpc: () => IpcInvoker;
   bootBackends: () => Promise<void>;
   planUiProbe: { install: () => void };
@@ -398,6 +399,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       }
     }
     await ensureWindow();
+    if (!bootError && getMainWindow()) {
+      try { deps.prewarmBuiltinViews(); }
+      catch { logger.app("plugin", "warn", "bundled view prewarm unavailable"); }
+    }
     if (process.env.PI_DESKTOP_MCP_CONTROL === "1") {
       try {
         state.mcpControl = new McpControlServer({
