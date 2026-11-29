@@ -130,10 +130,14 @@ export function registerPluginIpc({
         // row: a plugin that is not running has nothing to load.
         const renderer = plugin?.id ? plugins.rendererDescriptor(plugin.id) : undefined;
         const withRenderer = renderer ? { ...withExtension, renderer } : withExtension;
-        const withComposerTransforms = plugin?.id
-          ? { ...withRenderer, composerTransforms: plugins.getComposerTransforms(plugin.id) }
-          : withRenderer;
-        if (!plugin?.settings?.length || !plugins.getLoaded(plugin.id)) return withComposerTransforms;
+        const loaded = plugin?.id ? plugins.getLoaded(plugin.id) : undefined;
+        const withComposerTransforms = plugin?.id ? {
+          ...withRenderer,
+          composerTransforms: plugins.getComposerTransforms(plugin.id),
+          ...(plugin.enabled && plugin.status === "ready" && loaded?.ready && !loaded.disposing &&
+            loaded.manifest.contributes?.sessionCollaborationSidebar === true ? { sessionCollaborationSidebar: true } : {}),
+        } : withRenderer;
+        if (!plugin?.settings?.length || !loaded) return withComposerTransforms;
         try {
           const settings = await plugins.getPluginSettings(plugin.id);
           return { ...withComposerTransforms, settings };
