@@ -163,23 +163,12 @@ fn turn_bound_result_and_callback_are_durable_and_exactly_once() {
     );
     assert!(!receipt.notify_on_completion);
     // The receipt is a readable report a model can act on, not an encoded envelope.
-    assert!(
-        receipt.content.starts_with("Sub-session report\n"),
-        "{}",
-        receipt.content
+    assert_eq!(
+        receipt.content,
+        "Child · completed\nAuthoritative final result"
     );
-    assert!(
-        receipt.content.contains("Status: completed"),
-        "{}",
-        receipt.content
-    );
-    assert!(
-        receipt
-            .content
-            .contains("Report:\nAuthoritative final result"),
-        "{}",
-        receipt.content
-    );
+    assert!(!receipt.content.contains(&message.id));
+    assert!(!receipt.content.contains(&turn));
     assert!(
         !receipt.content.contains("\"result\""),
         "{}",
@@ -550,13 +539,15 @@ fn a_restart_reports_an_interrupted_delivery_to_its_sender_once() {
             |row| row.get(0),
         )
         .unwrap();
-    assert!(content.contains("Status: interrupted"), "{content}");
     assert!(
-        content.contains("Error: Execution interrupted by application restart"),
+        content.contains(" · interrupted\nExecution interrupted by application restart"),
         "{content}"
     );
+    assert!(!content.contains("(none)"));
     assert!(!content.contains("\"status\""), "{content}");
     recover(&db).unwrap();
     assert_eq!(receipt(&db), 1);
     assert_eq!(turn_count(&db, &child), 1);
 }
+
+mod completion_batches;

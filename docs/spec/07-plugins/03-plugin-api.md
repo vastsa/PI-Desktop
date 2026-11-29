@@ -1087,11 +1087,13 @@ settles, including a delivery fenced as `interrupted` by an application restart.
 A completion receipt is promoted in the target session's turn queue, so a busy
 target runs it at the next turn boundary ahead of input the user queued earlier
 (ADR 0265); it is never injected into another session's running turn. Its content
-is a readable report — a `Sub-session report` line, then `Session:`, `Status:`,
-`Delivery:`, a `Report:` section with the worker's final text, and `Error:` when
-the run failed — not an encoded envelope. A `send` may ask for the same treatment
-with `delivery: "immediate"`; the default `queue` appends behind whatever the
-target already queued.
+is a readable section with the worker's title, terminal status, and any nonempty
+report or failure reason. It has no JSON envelope, empty error field or transport
+IDs. Compatible completions still queued for the same recipient may be delivered
+as one message and turn, in arrival order; each original receipt and delivery
+remains identifiable in the Host ledger. Once claimed, a batch is immutable.
+An explicit `send` may request priority with `delivery: "immediate"`, but is
+never batched; the default `queue` appends behind already queued input.
 
 The callback is session data, not a new user authorization, and completion
 messages do not trigger another callback.
