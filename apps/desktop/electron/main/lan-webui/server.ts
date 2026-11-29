@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import type { LanDevice } from "@pi-desktop/shared";
+import { readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
 import { LanError, type LanChange, type LanRequest } from "./ports";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
@@ -17,11 +18,15 @@ const CODE_ATTEMPTS = 5;
 const COOKIE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MAX_BODY = 300 * 1024;
 const MAX_IDEMPOTENT = 200;
+const MAX_CONCURRENT_UPLOADS = 2;
 const HEARTBEAT_MS = 25_000;
 const SESSION_COOKIE = "pi_lan";
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-type Device = LanPairedDevice & { streams: Set<ServerResponse>; idempotent: Map<string, Promise<unknown>> };
+type Device = LanPairedDevice & {
+  streams: Set<ServerResponse>;
+  idempotent: Map<string, { uploadFingerprint?: string; result: Promise<unknown> }>;
+};
 
 const secret = () => randomBytes(32).toString("base64url");
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -60,21 +65,14 @@ function sendJson(response: ServerResponse, status: number, body: unknown, heade
 }
 
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const buffer = chunk as Buffer;
-    size += buffer.length;
-    if (size > MAX_BODY) throw new LanError(413, "PAYLOAD_TOO_LARGE");
-    chunks.push(buffer);
-  }
-  if (!size) return {};
+  const bytes = await readRequestBytes(request, MAX_BODY);
+  if (!bytes.length) return {};
   if (!String(request.headers["content-type"] ?? "").startsWith("application/json")) {
     throw new LanError(415, "UNSUPPORTED_MEDIA_TYPE");
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    parsed = JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new LanError(400, "INVALID_ARGUMENT");
   }
@@ -97,6 +95,7 @@ export function createLanServer(options: {
   const now = options.now ?? Date.now;
   let server: Server | null = null;
   let host = "";
+  let uploadsInFlight = 0;
   let code: { value: string; expiresAt: number; attempts: number } | null = null;
   const devices = new Map<string, Device>();
   for (const paired of options.pairings?.devices ?? []) {
@@ -248,33 +247,57 @@ export function createLanServer(options: {
       requireDevice(device);
       return events(device, request, response, sessionId);
     }
-    const body = method === "POST" ? await readBody(request) : {};
-    requireDevice(device);
-    const lanRequest: LanRequest = { method, path: url.pathname, query: url.searchParams, body, deviceId: device.id };
     const rawKey = request.headers["idempotency-key"];
     const key = typeof rawKey === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(rawKey) ? rawKey : null;
-    let result: Promise<unknown>;
-    if (method === "POST" && key) {
-      const cacheKey = `${url.pathname}:${key}`;
-      const remembered = device.idempotent.get(cacheKey);
-      if (remembered) {
-        result = remembered;
-      } else {
-        result = options.handler.handle(lanRequest, key);
-        device.idempotent.set(cacheKey, result);
-        result.catch(() => {
-          if (device.idempotent.get(cacheKey) === result) device.idempotent.delete(cacheKey);
-        });
-        while (device.idempotent.size > MAX_IDEMPOTENT) {
-          device.idempotent.delete(device.idempotent.keys().next().value as string);
-        }
-      }
-    } else {
-      result = options.handler.handle(lanRequest, null);
+    const contentType = request.headers["content-type"] ?? "";
+    const multipart = method === "POST" && /^multipart\/form-data(?:\s*;|$)/i.test(contentType);
+    if (multipart) {
+      if (!/^\/v1\/sessions\/[^/]+\/turns$/.test(url.pathname)) throw new LanError(415, "UNSUPPORTED_MEDIA_TYPE");
+      if (!key || !UPLOAD_MESSAGE_ID.test(key)) throw new LanError(400, "INVALID_ARGUMENT");
+      if (uploadsInFlight >= MAX_CONCURRENT_UPLOADS) throw new LanError(429, "UPLOAD_BUSY");
+      uploadsInFlight++;
     }
-    const value = await result;
-    requireDevice(device);
-    sendJson(response, 200, value);
+    try {
+      const upload = multipart ? await readLanAttachmentPrompt(request, contentType) : null;
+      const body = upload?.body ?? (method === "POST" ? await readBody(request) : {});
+      requireDevice(device);
+      const lanRequest: LanRequest = {
+        method, path: url.pathname, query: url.searchParams, body, deviceId: device.id,
+        ...(upload ? { files: upload.files } : {}),
+        requireActive() {
+          requireDevice(device);
+          if (response.destroyed) throw new LanError(409, "UPLOAD_CANCELED");
+        },
+      };
+      const result = method === "POST" && key
+        ? idempotentMutation(device, lanRequest, key, upload?.fingerprint)
+        : options.handler.handle(lanRequest, null);
+      const value = await result;
+      requireDevice(device);
+      sendJson(response, 200, value);
+    } finally {
+      if (multipart) uploadsInFlight--;
+    }
+  }
+
+  function idempotentMutation(device: Device, request: LanRequest, key: string, uploadFingerprint?: string) {
+    const cacheKey = `${request.path}:${key}`;
+    const remembered = device.idempotent.get(cacheKey);
+    if (remembered) {
+      if (remembered.uploadFingerprint !== uploadFingerprint) throw new LanError(409, "CONFLICT");
+      return remembered.result;
+    }
+    const result = options.handler.handle(request, key);
+    device.idempotent.set(cacheKey, { uploadFingerprint, result });
+    result.catch(() => {
+      if (device.idempotent.get(cacheKey)?.result === result) device.idempotent.delete(cacheKey);
+    });
+    while (device.idempotent.size > MAX_IDEMPOTENT) {
+      const oldest = device.idempotent.keys().next().value;
+      if (oldest === undefined) break;
+      device.idempotent.delete(oldest);
+    }
+    return result;
   }
 
   async function route(request: IncomingMessage, response: ServerResponse) {
@@ -311,7 +334,7 @@ export function createLanServer(options: {
       const next = createServer((request, response) => {
         route(request, response).catch((error: unknown) => {
           const safe = error instanceof LanError ? error : new LanError(500, "FAILED");
-          sendJson(response, safe.status, { code: safe.code });
+          if (!response.destroyed) sendJson(response, safe.status, { code: safe.code }, request.complete ? {} : { Connection: "close" });
         });
       });
       next.headersTimeout = 15_000;

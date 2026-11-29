@@ -36,7 +36,7 @@ const richTranscript = [
 ];
 
 /** A fake Desktop: host-core catalog, Agent Host bridge and internal IPC. */
-export function desktop() {
+export function desktop({ dataDir } = {}) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -55,6 +55,7 @@ export function desktop() {
   const turns = [];
   const activeTurns = new Map();
   const queue = new Map();
+  const recorded = new Map();
   const providers = [
     { id: "local-ai", name: "Local AI", enabled: true, authKind: "none", models: [
       { id: "swift-chat", alias: "Swift" }, { id: "steady-chat", alias: "Steady" },
@@ -77,12 +78,12 @@ export function desktop() {
             ...session,
             messageStart: 0,
             hasMoreBefore: false,
-            messages: params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
+            messages: [...(params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
               { id: "m1", role: "user", content: "hello" },
               { id: "m2", role: "assistant", content: "hi there" },
               { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash" },
               { id: "m4", role: "assistant", content: "nested", parentToolCallId: "t1" },
-            ],
+            ]), ...(recorded.get(params.id) ?? [])],
           },
         };
       }
@@ -97,7 +98,7 @@ export function desktop() {
           throw Object.assign(new Error("busy"), { code: "AGENT_BUSY" });
         }
         const id = `turn-${turns.length}`;
-        if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text }]);
+        if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text, attachments: params.input.attachments }]);
         else activeTurns.set(params.sessionId, `run-${id}`);
         return { turn: { id } };
       },
@@ -151,10 +152,12 @@ export function desktop() {
   };
   const workspace = createLanWorkspace({
     ...workspaceDeps,
+    dataDir,
+    log: () => {},
     organization,
     notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
   });
-  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups };
+  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups, recorded };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */
@@ -163,13 +166,14 @@ export function browser(origin) {
   let csrf = "";
   const cookie = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
   const request = async (method, path, body, extra = {}) => {
+    const multipart = body instanceof FormData;
     const headers = { Accept: "application/json", ...extra };
     if (jar.size) headers.Cookie = cookie();
     if (method === "POST") {
-      headers["Content-Type"] = "application/json";
+      if (!multipart) headers["Content-Type"] = "application/json";
       if (csrf && !("X-CSRF-Token" in extra)) headers["X-CSRF-Token"] = csrf;
     }
-    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? JSON.stringify(body ?? {}) : undefined });
+    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? (multipart ? body : JSON.stringify(body ?? {})) : undefined });
     for (const raw of response.headers.getSetCookie()) {
       const [pair] = raw.split(";");
       const [name, value] = pair.split("=");

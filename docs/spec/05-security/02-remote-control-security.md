@@ -413,6 +413,14 @@ connection fail before they reach the Agent runtime.
    chunks, deletes its copy when `attachment/complete` succeeds or the upload
    expires, and never inspects, persists, or serves those bytes elsewhere.
 
+The direct-to-Desktop [LAN WebUI](../01-product/03-lan-webui-mvp.md) does not
+reserve RACP upload slots or accept URLs. It accepts bounded bytes only as
+part of an authenticated turn submission to an eligible local session. Main
+uses exclusive generated files under that session's existing scratch root,
+checks raster headers before considering image inlining, and does not serve
+the stored files to the browser. The turn's existing permission ceiling and
+path checks still apply; uploads never add a workspace root.
+
 ## 7. Tool and approval security
 
 Remote control MUST use the existing host-owned tool execution path. It MUST

@@ -1413,6 +1413,64 @@ main:has(> .fab)::after {
   grid-column: 1 / -1;
   padding: 10px 10px 2px;
 }
+.composer .attach {
+  color: var(--ds-text-secondary);
+}
+.composer.has-model-picker .actions {
+  grid-column: 2;
+}
+.attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.draft-attachments,
+.upload-status {
+  grid-column: 1 / -1;
+  margin: 4px 8px 0;
+}
+.attachment-chip {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+  font-size: var(--text-md-plus);
+}
+.attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-size,
+.upload-status {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+.attachment-size,
+.attachment-chip .icon,
+.attachment-chip .attachment-remove {
+  flex: none;
+}
+.draft-attachments {
+  max-height: min(28dvh, 150px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.draft-attachments .attachment-chip {
+  padding: 0 0 0 8px;
+}
+
 .model-trigger {
   justify-self: start;
   gap: 4px;
