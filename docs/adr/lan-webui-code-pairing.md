@@ -22,7 +22,9 @@ it grants, and Desktop still lists and revokes devices.
 Keep the private bind, Host/Origin checks, attempt and device limits, cookie
 and CSRF validation, and memory-only credentials. Pairing does not issue an
 owner or SSH principal or grant generic IPC. Resource eligibility, the remote
-`ask` ceiling, and Desktop-only tool and plan approvals are unchanged.
+`ask` ceiling, and Desktop-only Plan/Goal approvals are unchanged. Pairing
+does not grant tool approvals; [a separate Desktop opt-in](lan-webui-tool-approvals.md)
+can authorize one-time decisions for a device's own eligible requests.
 
 The optional QR encodes only the bound address and the one-time code in a URL
 fragment. The browser removes the fragment locally and requires an explicit

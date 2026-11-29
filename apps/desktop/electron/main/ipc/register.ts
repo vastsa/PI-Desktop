@@ -78,6 +78,7 @@ export type RegisterIpcDependencies = {
   ) => void;
   /** The shell's answer to a composer suggestion it was offered (ADR 0333). */
   settleComposerSuggestion: (answer: ComposerSuggestionAnswer) => boolean;
+  dropPluginFile: (payload: unknown) => Promise<import("@pi-desktop/shared").ComposerPastedFile | null>;
   activeUserSubagentDocuments: (...args: any[]) => Promise<any>;
   disabledBuiltinSubagents: () => Promise<string[]>;
   disabledBuiltinSkills: () => Promise<string[]>;
@@ -120,6 +121,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setNotificationViewingSessionId,
     setActivePluginSession,
     settleComposerSuggestion,
+    dropPluginFile,
     getPluginLauncherWindow,
     togglePluginLauncher,
     openPluginMarket,
@@ -549,6 +551,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     getPluginPanelTheme,
     setActivePluginSession,
     settleComposerSuggestion,
+    dropPluginFile,
   });
   registerPluginLauncherIpc({
     registrar,
@@ -620,8 +623,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
         agentAbort: IPC.invoke.agentAbort,
+        toolResolvePermission: IPC.invoke.toolResolvePermission,
       },
       activeTurns,
+      isTurnDispatchable,
     },
   });
 

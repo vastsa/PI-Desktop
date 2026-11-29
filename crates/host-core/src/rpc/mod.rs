@@ -4570,6 +4570,7 @@ async fn handle_request(
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
+                                turn_id: p.turn_id.as_deref(),
                                 tool_call_id: &p.tool_call_id,
                                 tool_name: &p.tool_name,
                                 args_preview: p.args.clone(),
@@ -4603,19 +4604,7 @@ async fn handle_request(
                 }
                 if !cancelled {
                     if let Some(req) = request_opt {
-                        let mut permission_params = json!({
-                            "requestId": req.request_id,
-                            "sessionId": req.session_id,
-                            "toolCallId": req.tool_call_id,
-                            "toolName": req.tool_name,
-                            "risk": req.risk,
-                            "argsPreview": req.args_preview,
-                            "reason": req.reason
-                        });
-                        if let Some(shell_id) = req.command_shell_id.as_deref() {
-                            permission_params["commandShellId"] = json!(shell_id);
-                        }
-                        emit_notification(&tx, "permissions.request", permission_params).await;
+                        emit_notification(&tx, "permissions.request", json!(req)).await;
                         tracing::info!(
                             request_id = %req.request_id,
                             tool = %req.tool_name,
