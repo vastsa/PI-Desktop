@@ -153,6 +153,26 @@ function build(options: { permissionMode?: SessionSummary["permissionMode"]; que
   return { runtime, sessions, approvals, clock, host, received, sub };
 }
 
+describe("Host-owned delivery previews", () => {
+  it("refreshes a held row in place and publishes its cancellation without dispatching", async () => {
+    const store = new MemoryQueueStore();
+    const entry = { id: "q1", sessionId: "s1", sessionMessageId: "receipt-A", content: "A", principalSubject: "desktop",
+      effectivePermissionMode: "ask" as const, createdAt: 10, inputHash: "original" };
+    await store.push(entry);
+    const { host, runtime, received } = build({ queueStore: store });
+    await host.start();
+    await store.push({ ...entry, content: "A\n\nB" });
+    await host.refreshDeliveries("s1");
+    expect(host.queueEntries("s1")).toMatchObject([{ turn: { id: "q1", status: "queued" }, content: "A\n\nB" }]);
+    await store.remove("q1");
+    await host.refreshDeliveries("s1");
+    expect(host.queueEntries("s1")).toEqual([]);
+    expect(host.getTurn("q1").status).toBe("canceled");
+    expect(received.some(event => event.kind === "turn.canceled")).toBe(true);
+    expect(runtime.prompts).toEqual([]);
+  });
+});
+
 describe("AgentHost ingest", () => {
   it("provides live work state without reading transcript history", async () => {
     const { host, sessions } = build();
@@ -625,6 +645,21 @@ describe("AgentHost turns", () => {
     // The injected row never runs its own turn.
     expect(host.getTurn(second.turn.id).status).toBe("canceled");
     expect(host.getTurn(third.turn.id).status).toBe("running");
+  });
+
+  it("promotes a ledger delivery to its own next turn, never steering its preview", async () => {
+    const { host, runtime } = build();
+    const active = await host.startTurn(owner, { sessionId: "s1", input: { text: "human" }, context: { requestId: "human" } });
+    const report = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "report preview", sessionMessageId: "dispatch" }, context: { requestId: "report" },
+    });
+    await host.prioritizeTurn(owner, report.turn.id);
+    expect(runtime.steers).toEqual([]);
+    expect(host.getTurn(report.turn.id).status).toBe("queued");
+    host.endTurn("s1", active.turn.id, "completed");
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(2));
+    expect(runtime.prompts[1]?.sessionMessageId).toBe("dispatch");
+    expect(host.queueEntries("s1")).toEqual([]);
   });
 
   it("retains queued input whose permission mode differs from the active turn", async () => {

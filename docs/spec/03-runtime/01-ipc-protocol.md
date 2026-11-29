@@ -1004,6 +1004,10 @@ type SessionMessageOrigin = {
  targetSessionId: string;
  kind: "task" | "message" | "completion";
  replyToMessageId?: string;
+ /** Only on multi-receipt completions; immutable Host provenance in arrival order. */
+ completionSources?: Array<{
+  messageId: string; sourceSessionId: string; sourceTitle: string; replyToMessageId: string;
+ }>;
 };
 
 type UiMessage = {

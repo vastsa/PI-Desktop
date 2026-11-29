@@ -256,17 +256,17 @@ export function createHostQueueStore(
   getHost: () => HostRpc | null,
 ): QueueStore {
   return {
-    async listAll() {
-      const host = getHost();
+    claimRemovesDelivery: true,
+    async listAll(sessionId) {
+      const host = sessionId ? requireHostRpc(getHost) : getHost();
       if (!host) return [];
-      const result = await host.call<{ entries?: HostQueueEntry[] }>(
-        "session.queueList",
-        {},
+      const result = await host.call<{ entries: HostQueueEntry[] }>(
+        "session.queueList", sessionId ? { sessionId } : {},
       );
       return (result.entries ?? []).map(fromHostQueueEntry);
     },
     async push(record) {
-      await requireHostRpc(getHost).call("session.queuePush", {
+      const { entry } = await requireHostRpc(getHost).call<{ entry: HostQueueEntry }>("session.queuePush", {
         id: record.id,
         sessionId: record.sessionId,
         principal: record.principalSubject,
@@ -287,6 +287,7 @@ export function createHostQueueStore(
         permissionMode: record.effectivePermissionMode,
         ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
       });
+      if (record.sessionMessageId) return fromHostQueueEntry(entry);
     },
     async remove(id) {
       const result = await requireHostRpc(getHost).call<{ removed?: boolean }>(

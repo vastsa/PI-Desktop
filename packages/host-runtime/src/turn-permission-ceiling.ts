@@ -3,10 +3,10 @@ import type { RacpPermissionMode } from "@pi-desktop/shared";
 /** A ceiling-bound turn whose ceiling the Host did not accept never runs. */
 export const PERMISSION_CEILING_UNAVAILABLE = "PERMISSION_CEILING_UNAVAILABLE";
 
-const CEILINGS: ReadonlySet<string> = new Set<RacpPermissionMode>(["ask", "accept-edits", "auto"]);
+const CEILINGS: readonly RacpPermissionMode[] = ["ask", "accept-edits", "auto"];
 
 export function isPermissionCeiling(value: unknown): value is RacpPermissionMode {
-  return typeof value === "string" && CEILINGS.has(value);
+  return CEILINGS.some(mode => mode === value);
 }
 
 /**
@@ -26,8 +26,12 @@ export function turnCeilingParams(ceiling: RacpPermissionMode | undefined): { pe
 export function assertTurnCeilingRecorded(
   requested: RacpPermissionMode | undefined,
   response: { permissionCeiling?: unknown } | null | undefined,
+  ledgerDelivery = false,
 ): void {
-  if (!requested || response?.permissionCeiling === requested) return;
+  const recorded = response?.permissionCeiling;
+  if (!requested || recorded === requested) return;
+  // For a ledger turn, Rust also clamps against the original sender and queue admission.
+  if (ledgerDelivery && isPermissionCeiling(recorded) && CEILINGS.indexOf(recorded) < CEILINGS.indexOf(requested)) return;
   throw Object.assign(new Error("the Host could not enforce this turn's permission ceiling"), {
     errorCode: PERMISSION_CEILING_UNAVAILABLE,
   });
