@@ -242,6 +242,63 @@
   overflow: hidden;
 }
 
+.sidebar-collaboration-attention { display: flex; flex: none; }
+
+.sidebar-collaboration-count,
+.sidebar-collaboration-toggle {
+  display: inline-flex;
+  min-width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--radius-2xs);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* More and the last-reply date share their existing grid cell. */
+.thread-item-meta > .sidebar-collaboration-toggle { grid-area: 1 / 2; }
+
+.sidebar-collaboration-count:hover,
+.sidebar-collaboration-count:focus-visible,
+.sidebar-collaboration-toggle:hover,
+.sidebar-collaboration-toggle:focus-visible {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.sidebar-collaboration-count[data-attention="failed"] svg { color: var(--ds-error); }
+.sidebar-collaboration-count[data-attention="permission"] svg { color: var(--ds-purple); }
+
+.sidebar-collaboration-picker { max-width: min(320px, calc(100vw - 16px)); }
+.sidebar-collaboration-picker:not(.is-open) { visibility: hidden; }
+.sidebar-collaboration-picker .sidebar-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-collaboration-workers:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 1px;
+}
+
+/* The decorative elbow itself is the single indent. Keep the ordinary row's
+   leading status gutter and trailing actions aligned with the creator. */
+.sidebar-collaboration-workers .thread-item-main::before {
+  content: "";
+  flex: 0 0 9px;
+  height: 9px;
+  margin-top: -4px;
+  border-inline-start: 1px solid var(--ds-text-muted);
+  border-bottom: 1px solid var(--ds-text-muted);
+  border-end-start-radius: var(--radius-2xs);
+  pointer-events: none;
+}
+
 /* Nested session rows read as children through the indent alone; the tree
    rail is gone (D297). */
 .sidebar-session-group-body.project {

@@ -93,7 +93,9 @@ Examples:
 - `pi-desktop/session/getScratchPath`
 - `pi-desktop/session/openScratchPath`
 - `pi-desktop/session/collaboration`
+- `pi-desktop/session/collaboration/list()` — read-only, bounded discovery for the native sidebar, used only for registered collaboration hierarchies. Returns `SessionCollaborationList` (up to 100 local Agent sessions and 8 creation links per parent); no transcript or mutation operation is exposed.
 - `pi-desktop/session/usageCost`
+- `pi-desktop/session/gitContext({ sessionId })` — the active local session's bounded native Git metadata; no renderer-provided path, ref or executable. See `worktree.sessionContext` in the Host RPC protocol.
 
 ## 3.1 Logical project groups
 

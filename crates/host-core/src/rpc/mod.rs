@@ -2490,7 +2490,7 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
         }
-        "review.turns" | "review.changes" | "review.context" => {
+        "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             let request = review::query::Request::parse(method, params)
                 .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;

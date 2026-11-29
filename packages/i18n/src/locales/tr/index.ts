@@ -353,6 +353,16 @@ export const tr = {
     sessionMissing: "Bu oturum artık mevcut değil",
   },
   chat: {
+    contextCard: {
+      title: "Oturum bağlamı", branch: "Dal", history: "Commit geçmişi", changes: "Bu oturumdaki değişiklikler",
+      all: "Tümü ({{count}})", preview: "Önizleme", openGroup: "{{group}} grubunu aç", detached: "Ayrık HEAD",
+      commit: "Commit ayrıntıları", hash: "Commit karması", author: "Yazar", date: "Tarih",
+      noCommits: "Bu dalda henüz commit yok.", recent: "Son {{count}} commit gösteriliyor.",
+      actionFailed: "Bu eklenti işlemi çalıştırılamadı.",
+      more: "Daha fazla", loadMore: "Önceki commit’leri yükle", empty: "Bu oturum için gösterilecek bağlam yok.",
+      unavailable: "Bağlamın bir kısmı yüklenemedi.", files: "Değişen dosyalar", noFiles: "Bu commit’te hiçbir dosya değişmedi.",
+      locate: "Güncel dosyayı aç", partial: "Sonucun yalnızca bir kısmı gösteriliyor.",
+    },
     promptRetractionFailed: "Taslak güvenli biçimde geri yüklenemedi. Konuşmanız korundu.",
     tableActions: "Tablo işlemleri",
     markdownPlainTextFallback: "Büyük yanıtlar arayüzün duyarlı kalması için düz metin olarak gösterilir.",
@@ -576,6 +586,8 @@ export const tr = {
     compactionRowSummary: "özet ≈{{tokens}} token",
     compactionRowNoSummary: "özet oluşturulmadı",
     compactionRowSummaryFailed: "özet oluşturulamadı · son bağlam korundu",
+    compactionViewSummary: "Özeti göster",
+    compactionCollapse: "Daralt",
     scrollToBottom: "En sona atla",
     minimap: "Sohbet özeti",
     resultNeedsAttention: "Bu görevin ilgiye ihtiyacı var",
@@ -1773,6 +1785,8 @@ sklm: {
     codemodeDesc: "Asistanın araç ve model çağrılarını toplu yürütmek, zincirlemek veya süzmek için yalıtılmış bir sanal alanda kısa JavaScript çalıştırmasına izin verir; konuşmaya yalnızca nihai sonuç girer. Her iç içe çağrı yine izin modunuzu ve onaylarınızı kullanır. Varsayılan olarak kapalı.",
     infiniteProviderRetry: "Başarılı olana kadar yeniden dene",
     infiniteProviderRetryDesc: "Ağ ve geçici sağlayıcı hataları istek başarılı olana kadar yeniden denenir. Çalışmayı yine durdurabilirsiniz; açıkken API kullanımı sürebilir.",
+    sessionContextDefaultOpen: "Oturum bağlamı kartını varsayılan olarak aç",
+    sessionContextDefaultOpenDesc: "Yerel bir konuşmaya girildiğinde kartı gösterir. Kartı istediğiniz zaman açıp kapatabilirsiniz.",
     smoothStreaming: "Düzgün akış",
     smoothStreamingDesc: "Akan metni daktilo efekti için karakter karakter gösterir. Sistem hareket azaltmayı tercih ettiğinde otomatik devre dışı kalır.",
     subagentStyle: "Alt ajan görünümü",
@@ -2812,6 +2826,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       "Bu eklenti kapsamlar yokken tanımlanmış dosya izinleri bildiriyor, bu yüzden erişimi azaltıldı. Tam işlev için güncelleyin.",
     permissions: {
       "ui.panel": "Eklenti paneli göster",
+      "ui.contextCards": "Oturum bağlam kartlarını göster",
       "ui.microphone": "Mikrofonu kullan",
       "clipboard.read": "Panoyu ve geçmişini oku",
       "clipboard.write": "Panoya yaz",
@@ -2862,6 +2877,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     },
     permissionHelp: {
       "ui.panel": "Eklentinin uygulama içinde kendi panelini göstermesini sağlar.",
+      "ui.contextCards": "Metin satırları göstermek ve kendi kartlarındaki tıklamaları işlemek için etkin yerel oturumun kimliğini alır. İletilere veya dosyalara erişim izni vermez.",
       "ui.microphone": "Yalıtılmış panelin mikrofon sesi istemesine izin verir; kamera erişimi vermez.",
       "clipboard.read":
         "Panonuzdaki geçerli içeriği ve saklanan pano geçmişini okuyabilir.",
