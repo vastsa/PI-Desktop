@@ -4156,10 +4156,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   successful empty response; no live credentials are required.
 - **Steps**: 1) Deliver a task through the real Host collaboration ledger and
   sidecar, read its successful result, and complete the coordinator summary.
-  2) Resolve the queued completion callback through the production Main input
-  resolver and run the recipient against an empty SSE response. 3) Run another
-  human request, copied completion framing, a ledger task, and a ledger message
-  against empty responses on the same recipient runtime.
+  2) Claim the completion by dispatch key; run the recipient against an empty SSE
+  response. 3) Run another human request, copied completion framing, a ledger
+  task, and a ledger message against empty responses. 4) Keep a parent turn
+  open, settle two compatible worker deliveries, then end the parent turn and
+  claim the queued reports. Dispose the recipient runtime and ask a follow-up.
 - **Expected**: The original result remains unchanged. The completion has one
   provider request, no error, one terminal lifecycle, completed ledger status,
   and no acknowledgement callback. Each ordinary input still retries once and
@@ -4169,6 +4170,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   on a tool batch, keeps it across a provider retry, revokes it once accepted
   user steering enters the context, and keeps the accepted silence out of the
   runtime entries and pi transcript state.
+  The two queued receipts produce one queue preview, one parent input and one
+  actual turn. The live request and restored history show the same ordered
+  worker reports as plain text without transport IDs. Each receipt remains
+  independently queryable and linked to its own originating delivery.
 - **Specs linked**: `03-runtime/02-agent-runtime.md` §5e,
   `03-runtime/08-error-codes.md`, ADR 0239 (D446 amendment)
 - **Acceptance**: C (conversation & stream), D (provenance), Quality

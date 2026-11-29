@@ -59,8 +59,9 @@ function fixture({ onTurnEnded } = {}) {
         return { session: { id: params.id, permissionMode: "ask" } };
       }
       if (method === "session.queuePush") {
-        persistedQueue.set(params.id, params);
-        return {};
+        const entry = { ...params, position: persistedQueue.size + 1, createdAt: new Date().toISOString() };
+        persistedQueue.set(params.id, entry);
+        return { entry };
       }
       if (method === "session.queueRemove") {
         return { removed: persistedQueue.delete(params.id) };
@@ -221,6 +222,16 @@ function fixture({ onTurnEnded } = {}) {
     },
   };
 }
+
+test("removing a queued receipt removes its queue entry, not a separately addressed worker receipt", async () => {
+  const f = fixture();
+  const row = await f.bridge.queue.push({ sessionId: SESSION, content: "preview", sessionMessageId: "receipt-A" });
+  assert.equal(f.persistedQueue.get(row.id).sessionMessageId, "receipt-A");
+  await f.bridge.queue.remove(row.id);
+  assert.equal(f.persistedQueue.size, 0);
+  assert.deepEqual(f.bridge.queue.list(SESSION), []);
+  assert.deepEqual(f.prompts, []);
+});
 
 for (const errorCode of ["AGENT_SIDECAR_CRASHED", "AGENT_SIDECAR_OOM"]) {
   test(`a crashed turn publishes its recovered reply and one ${errorCode} card before releasing the queue`, async () => {

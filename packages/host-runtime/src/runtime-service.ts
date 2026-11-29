@@ -13,10 +13,9 @@ import {
 } from "@pi-desktop/shared";
 
 import type { LaunchResolver } from "./launch-resolver.js";
-import { resolveSessionMessageInput } from "./session-message-input.js";
+import { resolveSessionMessageInput, sessionMessageIdForPrompt, type TurnClaim } from "./session-message-input.js";
 import { TurnEventPipeline } from "./turn-events.js";
 import {
-  PERMISSION_CEILING_UNAVAILABLE,
   assertTurnCeilingRecorded,
   turnCeilingParams,
 } from "./turn-permission-ceiling.js";
@@ -264,14 +263,15 @@ export class RuntimeService implements RuntimePort {
     if (request.attachments?.length) {
       throw typedError("Prompt attachments are not supported by the headless runtime yet", ErrorCodes.INVALID_ARGUMENT);
     }
+    const dispatchId = sessionMessageIdForPrompt(request);
     try {
-      return await this.withSessionOperation(sessionId, () => this.startTurn(sessionId, request));
+      return await this.withSessionOperation(sessionId, () => this.startTurn(sessionId, request, dispatchId));
     } catch (error) {
-      if (request.sessionMessageId) {
+      if (dispatchId) {
         const host = this.options.getHost();
         await host
           ?.call("session.collaboration.fail", {
-            messageId: request.sessionMessageId,
+            messageId: dispatchId, sessionId,
             error: error instanceof Error ? error.message : String(error),
           })
           .catch((persistenceError: unknown) => {
@@ -286,13 +286,9 @@ export class RuntimeService implements RuntimePort {
     }
   }
 
-  private async startTurn(sessionId: string, request: TurnStartRequest): Promise<{ turnId: string }> {
+  private async startTurn(sessionId: string, request: TurnStartRequest, dispatchId?: string): Promise<{ turnId: string }> {
     const host = this.requireHost();
     const sidecar = this.requireSidecar();
-    const sessionMessage = await resolveSessionMessageInput(host, {
-      sessionId,
-      ...(request.sessionMessageId !== undefined ? { sessionMessageId: request.sessionMessageId } : {}),
-    });
     const settings = await host.call<Record<string, unknown>>("settings.get");
     const detail = await host.call<{ session?: Record<string, unknown> | null }>("session.get", {
       id: sessionId,
@@ -306,8 +302,8 @@ export class RuntimeService implements RuntimePort {
     const launch = await this.options.launch.resolve(sessionId, session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
 
-    const turnId = await this.beginTurn(
-      sessionId, launch.providerId, launch.modelId, sessionMessage?.origin.messageId, request.permissionCeiling,
+    const { turnId, sessionMessage } = await this.claimTurn(
+      sessionId, launch.providerId, launch.modelId, dispatchId, request.permissionCeiling,
     );
 
     let content = sessionMessage?.content ?? request.content;
@@ -371,7 +367,7 @@ export class RuntimeService implements RuntimePort {
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
     const sessionId = request.sessionId.trim();
-    if (!this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
+    if (request.sessionMessageId !== undefined || !this.isTurnDispatchable(sessionId, request.turnId)) return { accepted: false };
     try {
       const host = this.requireHost();
       const sidecar = this.requireSidecar();
@@ -381,7 +377,7 @@ export class RuntimeService implements RuntimePort {
         messageLimit: 1,
       });
       const message: UiMessage = {
-        id: durableUserMessageId(request.sessionMessageId, detail.session?.messages ?? []),
+        id: durableUserMessageId(request.userMessageId, detail.session?.messages ?? []),
         role: "user",
         content: request.content,
         status: "complete",
@@ -528,7 +524,14 @@ export class RuntimeService implements RuntimePort {
     sessionMessageId?: string,
     permissionCeiling?: TurnStartRequest["permissionCeiling"],
   ): Promise<string> {
-    const turn = await this.requireHost().call<{ turnId?: string; permissionCeiling?: unknown }>("session.beginTurn", {
+    return (await this.claimTurn(sessionId, providerId, modelId, sessionMessageId, permissionCeiling)).turnId;
+  }
+
+  private async claimTurn(
+    sessionId: string, providerId: string, modelId: string,
+    sessionMessageId?: string, permissionCeiling?: TurnStartRequest["permissionCeiling"],
+  ) {
+    const turn = await this.requireHost().call<TurnClaim>("session.beginTurn", {
       sessionId,
       providerId,
       modelId,
@@ -540,12 +543,12 @@ export class RuntimeService implements RuntimePort {
     this.activeTurns.set(sessionId, turnId);
     this.events.resetTurnUsage(sessionId);
     try {
-      assertTurnCeilingRecorded(permissionCeiling, turn);
+      assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
+      return { turnId, sessionMessage: resolveSessionMessageInput(sessionId, sessionMessageId, turn) };
     } catch (error) {
-      await this.finishTurn(sessionId, "error", PERMISSION_CEILING_UNAVAILABLE, { turnId });
+      await this.finishTurn(sessionId, "error", errorCodeOf(error), { turnId });
       throw error;
     }
-    return turnId;
   }
 
   private isActiveTurn(sessionId: string, turnId: string | null | undefined): boolean {
