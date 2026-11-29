@@ -360,6 +360,13 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
     sessionMissing: "That session no longer exists",
   },
   chat: {
+    contextCard: {
+      title: "Session context", branch: "Branch", history: "Commit history", changes: "Current session changes",
+      all: "All {{count}}", preview: "Preview", openGroup: "Open {{group}}", detached: "Detached HEAD",
+      commit: "Commit details", hash: "Commit hash", author: "Author", date: "Date",
+      noCommits: "No commits on this branch yet.", recent: "Showing the latest {{count}} commits.",
+      actionFailed: "Couldn't open this plugin action.",
+    },
     promptRetractionFailed: "Could not safely restore the draft. Your conversation has been preserved.",
     tableActions: "Table actions",
     markdownPlainTextFallback: "Large response shown as plain text to keep the conversation responsive.",
@@ -2831,6 +2838,7 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       "This plugin declares file permissions from before scopes existed, so its reach has been reduced. Update it to restore full function.",
     permissions: {
       "ui.panel": "Show a plugin panel",
+      "ui.contextCards": "Show session context cards",
       "ui.microphone": "Use the microphone",
       "clipboard.read": "Read the clipboard and its history",
       "clipboard.write": "Write to the clipboard",
@@ -2881,6 +2889,7 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     },
     permissionHelp: {
       "ui.panel": "Lets the plugin show its own panel inside the app.",
+      "ui.contextCards": "Receives the active local session ID to show text rows and handle clicks on its own cards. Does not grant access to messages or files.",
       "ui.microphone":
         "Lets the isolated panel request microphone audio. It does not grant camera access.",
       "clipboard.read":

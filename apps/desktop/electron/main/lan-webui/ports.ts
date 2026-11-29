@@ -9,6 +9,8 @@ export class LanError extends Error {
   }
 }
 
+export type LanUpload = { name: string; data: Uint8Array };
+
 /** An authenticated browser request after transport checks. */
 export interface LanRequest {
   method: "GET" | "POST";
@@ -16,6 +18,11 @@ export interface LanRequest {
   query: URLSearchParams;
   body: Record<string, unknown>;
   deviceId: string;
+  files?: readonly LanUpload[];
+  /** Revalidate after I/O before committing a new action. */
+  requireActive(): void;
+  /** Recheck the authenticated device's live grant immediately before dispatch. */
+  canApproveTools(): boolean;
 }
 
 export type LanChange = { sessionId?: string };

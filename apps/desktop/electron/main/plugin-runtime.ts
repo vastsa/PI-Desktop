@@ -62,6 +62,7 @@ import {
   validateMcpServer,
   type ClipboardHistoryEntry,
   type PluginActiveSession,
+  type PluginContextCardInput, type PluginContextCardActionInput,
   type PluginCompleteInput,
   type PluginCompleteResult,
   type PluginFsMode,
@@ -914,6 +915,7 @@ type LoadedPlugin = {
   pending: Map<string, PendingCall>;
   nextCallId: number;
   disposing: boolean;
+  ready: boolean;
 };
 
 type PluginApiError = Error & { code?: string };
@@ -1952,6 +1954,16 @@ export class PluginRuntime {
       });
   }
 
+  /** Fixed process hooks only; never consult the command or panel bridges. */
+  callContextCard(plugin: LoadedPlugin, input: PluginContextCardInput | PluginContextCardActionInput, signal?: AbortSignal) {
+    if (!plugin.ready || plugin.disposing || this.loaded.get(plugin.manifest.id) !== plugin || !plugin.permissions.has("ui.contextCards")) {
+      throw apiError("PERMISSION_DENIED", "Context card plugin is unavailable");
+    }
+    const action = "action" in input;
+    return this.sendToChild(plugin, { t: "call", method: action ? "contextCards.action" : "contextCards.items", payload: input },
+      action ? 3000 : 1200, signal);
+  }
+
   getLoaded(pluginId: string): LoadedPlugin | undefined {
     return this.loaded.get(pluginId);
   }
@@ -2301,6 +2313,7 @@ export class PluginRuntime {
       pending: new Map(),
       nextCallId: 1,
       disposing: false,
+      ready: false,
     };
     this.loaded.set(manifest.id, loaded);
 
@@ -2346,10 +2359,9 @@ export class PluginRuntime {
     this.registerThemes(loaded);
     await this.registerMcpServers(loaded);
     await this.startServices(loaded);
-    // After the child's `onLoad`, so the plugin's commands already exist: a
-    // declared shortcut whose command was never registered is reported and
-    // skipped rather than held against a command that cannot run.
+    // Shortcut commands must already have been registered by the child's onLoad.
     this.registerDeclaredShortcuts(loaded);
+    loaded.ready = true;
     this.services.audit?.({
       pluginId: manifest.id,
       api: "plugin.load.success",
@@ -2579,17 +2591,9 @@ export class PluginRuntime {
   ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
     if (!loaded) throw apiError("NOT_FOUND", `plugin not loaded: ${pluginId}`);
-    if (PANEL_SKILL_CHANNELS.has(channel)) {
-      return this.sendToChild(
-        loaded,
-        {
-          t: "call",
-          method: "panel.invoke",
-          payload: { channel, payload: payload ?? {} },
-        },
-        PLUGIN_PANEL_TIMEOUT_MS,
-      );
-    }
+    const forwardToPanel = () => this.sendToChild(loaded,
+      { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
+    if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2749,15 +2753,7 @@ export class PluginRuntime {
         // implement itself is forwarded to the plugin's onPanelInvoke so
         // plugins can define their own panel↔main-process channels
         // (e.g. the domain manager's "domain.sync" data bridge).
-        return this.sendToChild(
-          loaded,
-          {
-            t: "call",
-            method: "panel.invoke",
-            payload: { channel, payload: payload ?? {} },
-          },
-          PLUGIN_PANEL_TIMEOUT_MS,
-        );
+        return forwardToPanel();
     }
   }
 

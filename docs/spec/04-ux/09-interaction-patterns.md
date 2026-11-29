@@ -301,13 +301,41 @@ may be retained while exactly one workspace supplies the visible shell context.
   a stable path order until they are moved.
 - Each project group shows the ten most-recent rows in the active sort order
   by default; the remaining sessions fold behind a **Load N more…** control.
-  The expanded list remains flat. When Session time is enabled, each project
+  Loading more does not otherwise reorder the list. When Session time is enabled, each project
   session row shows its title and localized last-reply age through seven
   calendar days, then a month/day date; hover or keyboard focus replaces the
   date with the session actions. Expanded state is per-group, for the current
   session only, and not persisted.
 - Presentation changes are saved best-effort. Storage failure must not block
   project activation, session selection, or agent execution.
+
+#### Collaboration-created sessions
+
+Recent and open project histories normally stay flat. A loaded plugin that opts in
+to the collaboration sidebar can group workers in its activation scope. The scope
+is checked against **each session's** project, not the selected workspace. A
+project-scoped plugin does not group temporary chats; a global plugin can. With
+no eligible rows the sidebar does not request the collaboration list.
+
+- Each list applies its normal filters, sort, pins and pagination **first**.
+  A worker nests once under its creator only when both are on that page, in the
+  same project (or both temporary), and the bounded host list confirms creation
+  in both directions. An unrelated session is never a child just because it
+  exchanged messages. The tree is one level deep. Missing or filtered parents,
+  unavailable references, rows outside the host's 100 sessions or eight child
+  references, remote and native sessions, and archived rows remain flat.
+- Recent and Project histories group independently. A worker can be nested in a
+  project yet remain an ordinary Recent row until its parent enters the Recent
+  page via **Load more**. Pinned sessions remain direct shortcuts; a pin never
+  takes another session into or out of its list, even with the Pins module hidden.
+- Selecting the creator still opens its conversation. A separate, keyboard-
+  accessible disclosure shows the worker count. Groups start folded except when
+  the creator or a worker is selected. Failed and permission-waiting workers
+  have distinct counts and individual shortcuts when folded: open the affected
+  worker directly without first toggling the group. Expanded workers keep their
+  ordinary selection, status, hover card and row actions.
+- Disabling the last applicable plugin, losing its scope, or an unavailable list
+  restores ordinary flat rows without changing session ownership or selection.
 
 #### Session isolation across tabs
 

@@ -353,6 +353,13 @@ export const fr = {
     sessionMissing: "Cette session n'existe plus",
   },
   "chat": {
+    "contextCard": {
+      "title": "Contexte de la session", "branch": "Branche", "history": "Historique des commits", "changes": "Modifications de cette session",
+      "all": "Tout voir ({{count}})", "preview": "Aperçu", "openGroup": "Ouvrir {{group}}", "detached": "HEAD détachée",
+      "commit": "Détails du commit", "hash": "Empreinte du commit", "author": "Auteur", "date": "Date",
+      "noCommits": "Cette branche ne contient pas encore de commits.", "recent": "Seuls les {{count}} derniers commits sont affichés.",
+      "actionFailed": "Impossible d’exécuter cette action du plugin.",
+    },
     fileLineReferenceLimit: "Vous pouvez ajouter jusqu’à {{count}} références à des lignes de fichier par message.",
     promptRetractionFailed: "Impossible de restaurer le brouillon en toute sécurité. La conversation a été conservée.",
     "tableActions": "Actions du tableau",
@@ -2812,6 +2819,7 @@ sklm: {
     "legacyFsDowngraded": "Ce plugin déclare les autorisations de fichiers antérieures à l'existence des scopes, sa portée a donc été réduite. Mettez-le à jour pour restaurer toutes les fonctions.",
     "permissions": {
       "ui.panel": "Afficher un panneau de plug-in",
+      "ui.contextCards": "Afficher des cartes de contexte de session",
       "ui.microphone": "Utiliser le microphone",
       "clipboard.read": "Lire le presse-papiers et son historique",
       "clipboard.write": "Écrire dans le presse-papiers",
@@ -2860,6 +2868,7 @@ sklm: {
     },
     "permissionHelp": {
       "ui.panel": "Permet au plugin d'afficher son propre panneau dans l'application.",
+      "ui.contextCards": "Reçoit l’identifiant de la session locale active pour afficher du texte et traiter les clics sur ses propres cartes. Ne donne pas accès aux messages ni aux fichiers.",
       "ui.microphone": "Permet au panneau isolé de demander l'audio du microphone, sans accès à la caméra.",
       "clipboard.read": "Peut lire tout ce qui se trouve actuellement dans votre presse-papiers et l'historique conservé du presse-papiers.",
       "clipboard.write": "Peut remplacer tout ce qui se trouve actuellement dans votre presse-papiers.",

@@ -103,6 +103,7 @@ impl Fixture {
             Ok(Some(text)) => {
                 let notification: Value = serde_json::from_str(&text).unwrap();
                 assert_eq!(notification["method"], "permissions.request");
+                assert_eq!(notification["params"]["turnId"], turn_id);
                 Some(
                     notification["params"]["requestId"]
                         .as_str()
@@ -144,6 +145,16 @@ async fn a_phone_turn_asks_desktop_in_an_auto_session_and_leaves_the_session_unc
 
     // Denied: the gated write has no side effect.
     let (pending, request) = fixture.write(&phone, "denied", None).await;
+    let open = fixture
+        .rpc(
+            "permissions.pending",
+            json!({ "sessionId": fixture.session_id }),
+        )
+        .await
+        .unwrap();
+    let open_request = &open["requests"][0];
+    assert_eq!(open_request["requestId"].as_str(), request.as_deref());
+    assert_eq!(open_request["turnId"], phone);
     fixture
         .resolve(
             request.as_deref().expect("the ceiling requires approval"),

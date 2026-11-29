@@ -712,6 +712,7 @@ handleWithEvent(
     [IPC.invoke.workspaceReviewTurns, "review.turns"],
     [IPC.invoke.workspaceReviewChanges, "review.changes"],
     [IPC.invoke.workspaceReviewContext, "review.context"],
+    [IPC.invoke.sessionContextFiles, "review.sessionFiles"],
   ] as const) {
     handle(channel, async (input: unknown) => {
       if (!host) throw new Error("host unavailable");

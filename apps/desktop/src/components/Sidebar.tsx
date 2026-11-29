@@ -28,6 +28,9 @@ import { api } from "../lib/api";
 import { formatSessionLastReplyDate } from "../lib/sidebar-session-date";
 import { SessionHoverCard } from "../features/sessions/SessionHoverCard";
 import { useSessionHoverCard } from "../features/sessions/useSessionHoverCard";
+import { SidebarCollaborationList, visibleCollaborationSessionOrder } from "../features/sessions/SidebarCollaborationList";
+import { useSidebarCollaborations } from "../features/sessions/useSidebarCollaborations";
+import type { CollaborationAttention } from "../lib/session-collaboration-sidebar";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
@@ -1017,6 +1020,16 @@ export function Sidebar({
     () => getVisibleRecentSessions(recentSessions, recentSessionsLimit),
     [recentSessions, recentSessionsLimit],
   );
+  const projectPages = useMemo(() => projectEntries.map((entry) => ({
+    entry,
+    collapsedProject: entry.meta.collapsed ?? projectCollapsed[entry.key] ?? false,
+    ...getVisibleProjectSessions(
+      entry.sessions.filter((s) => !pinnedSessionIds.has(s.id)), expandedProjectSessions[entry.key] ?? false,
+    ),
+  })), [projectEntries, projectCollapsed, pinnedSessionIds, expandedProjectSessions]);
+  const collaboration = useSidebarCollaborations(
+    showSessionsSection ? visibleRecentSessions : null, showProjectsSection ? projectPages : null,
+  );
   const remoteProjectGroups = useMemo(() => groupRemoteProjectSessions(
     filtered.filter((session) => isRemoteSession(session) && !pinnedSessionIds.has(session.id)), compareSessions,
     displayProjectSort,
@@ -1068,8 +1081,9 @@ export function Sidebar({
         lastClickedIdRef.current = sessionId;
         return true;
       }
-      const startIdx = flatSessionOrder.indexOf(anchor);
-      const endIdx = flatSessionOrder.indexOf(sessionId);
+      const order = visibleCollaborationSessionOrder(event.currentTarget) ?? flatSessionOrder;
+      const startIdx = order.indexOf(anchor);
+      const endIdx = order.indexOf(sessionId);
       if (startIdx === -1 || endIdx === -1) {
         setSelectedIds(new Set([sessionId]));
         lastClickedIdRef.current = sessionId;
@@ -1077,7 +1091,7 @@ export function Sidebar({
       }
       const lo = Math.min(startIdx, endIdx);
       const hi = Math.max(startIdx, endIdx);
-      const range = flatSessionOrder.slice(lo, hi + 1);
+      const range = order.slice(lo, hi + 1);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const id of range) next.add(id);
@@ -2094,18 +2108,15 @@ export function Sidebar({
     }
   };
 
-  const renderSessionRows = (
-    items: SessionSummary[],
-    options?: {
-      temporary?: boolean;
-      projectPath?: string;
-      global?: boolean;
-      recent?: boolean;
-      showLastReplyDate?: boolean;
-      /** The `Remote` section heading already says these rows live on a host. */
-      insideRemoteSection?: boolean;
-    },
-  ) => items.map((session) => {
+  type RowOptions = {
+    temporary?: boolean;
+    global?: boolean;
+    recent?: boolean;
+    showLastReplyDate?: boolean;
+    /** The `Remote` section heading already says these rows live on a host. */
+    insideRemoteSection?: boolean;
+  };
+  const renderSessionRow = (session: SessionSummary, options?: RowOptions, attention?: CollaborationAttention) => {
     const meta = sessionMeta[session.id] ?? {};
     const normalizedProjectPath = normalizeProjectPath(session.projectPath);
     const temporary = options?.temporary ?? !normalizedProjectPath;
@@ -2120,8 +2131,8 @@ export function Sidebar({
     const status = sidebarSessionStatus({
       running,
       selected: active,
-      outcome: sessionOutcomes[session.id],
-      hasPendingPermission,
+      outcome: attention === "failed" ? "failed" : sessionOutcomes[session.id],
+      hasPendingPermission: hasPendingPermission || attention === "permission",
     });
     const lastReplyDate = options?.showLastReplyDate
       ? formatSessionLastReplyDate(
@@ -2249,21 +2260,16 @@ export function Sidebar({
         </div>
       </div>
     );
-  });
+  };
+  const renderSessionRows = (items: SessionSummary[], options: RowOptions) => (
+    <SidebarCollaborationList sessions={items} index={collaboration}
+      activeId={page === "chat" ? selectedSessionId ?? null : null} title={taskTitle}
+      onOpen={openSessionFromHover} renderRow={(session, attention) => renderSessionRow(session, options, attention)} />
+  );
 
-  const renderProjectGroup = (entry: ProjectEntry) => {
-    const collapsedProject = entry.meta.collapsed ?? projectCollapsed[entry.key] ?? false;
+  const renderProjectGroup = ({ entry, collapsedProject, visibleSessions, hiddenCount }: (typeof projectPages)[number]) => {
     const projectId = projectDomId(entry.key);
     const isMenuOpen = projectMenu === entry.key;
-
-    // Show the initial page by default; the remaining sessions stay folded
-    // behind the Load more affordance.
-    const sessionsExpanded = expandedProjectSessions[entry.key] ?? false;
-    const history = entry.sessions.filter((session) => !pinnedSessionIds.has(session.id));
-    const { visibleSessions, hiddenCount } = getVisibleProjectSessions(
-      history,
-      sessionsExpanded,
-    );
 
     // The live counts cover every session in the group, including pinned and
     // folded ones, because the header answers for the whole project.
@@ -2279,28 +2285,16 @@ export function Sidebar({
     // the badge when it is switched off, so both on never prints them twice.
     const showRunCount = runningAffordances.railCount && runIsLive;
 
-    const renderProjectSessions = (sessions: SessionSummary[]) => {
-      const result: React.ReactNode[] = [
-        ...renderSessionRows(sessions, {
-          projectPath: entry.path,
-      showLastReplyDate: settings?.sidebarSessionTime === true,
-        }),
-      ];
-      // Add "load more" button if there are hidden sessions
-      if (hiddenCount > 0) {
-        result.push(
-          <button
-            key="load-more"
-            type="button"
-            className="sidebar-load-more"
-            onClick={() => expandProjectSessions(entry.key)}
-          >
+    const renderProjectSessions = (sessions: SessionSummary[]) => (
+      <>
+        {renderSessionRows(sessions, { showLastReplyDate: settings?.sidebarSessionTime === true })}
+        {hiddenCount > 0 && (
+          <button type="button" className="sidebar-load-more" onClick={() => expandProjectSessions(entry.key)}>
             {t("nav.loadMoreCount", { count: hiddenCount })}
           </button>
-        );
-      }
-      return result;
-    };
+        )}
+      </>
+    );
 
     return (
       <section
@@ -2751,7 +2745,7 @@ export function Sidebar({
               onDragLeave={onProjectsAreaDragLeave}
               onDrop={onProjectsAreaDrop}
             >
-              {projectEntries.length > 0 ? projectEntries.map(renderProjectGroup) : (
+              {projectPages.length > 0 ? projectPages.map(renderProjectGroup) : (
                 <section className="sidebar-session-group" aria-labelledby="sidebar-project-group-label">
                   <div className="sidebar-session-group-header">
                     <button type="button" id="sidebar-project-group-label" className="sidebar-session-group-title" onClick={() => void openProjectPicker()}>

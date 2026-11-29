@@ -362,6 +362,13 @@ export const tr = {
     sessionMissing: "Bu oturum artık mevcut değil",
   },
   chat: {
+    contextCard: {
+      title: "Oturum bağlamı", branch: "Dal", history: "Commit geçmişi", changes: "Bu oturumdaki değişiklikler",
+      all: "Tümü ({{count}})", preview: "Önizleme", openGroup: "{{group}} grubunu aç", detached: "Ayrık HEAD",
+      commit: "Commit ayrıntıları", hash: "Commit karması", author: "Yazar", date: "Tarih",
+      noCommits: "Bu dalda henüz commit yok.", recent: "Son {{count}} commit gösteriliyor.",
+      actionFailed: "Bu eklenti işlemi çalıştırılamadı.",
+    },
     promptRetractionFailed: "Taslak güvenli biçimde geri yüklenemedi. Konuşmanız korundu.",
     tableActions: "Tablo işlemleri",
     markdownPlainTextFallback: "Büyük yanıtlar arayüzün duyarlı kalması için düz metin olarak gösterilir.",
@@ -2821,6 +2828,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       "Bu eklenti kapsamlar yokken tanımlanmış dosya izinleri bildiriyor, bu yüzden erişimi azaltıldı. Tam işlev için güncelleyin.",
     permissions: {
       "ui.panel": "Eklenti paneli göster",
+      "ui.contextCards": "Oturum bağlam kartlarını göster",
       "ui.microphone": "Mikrofonu kullan",
       "clipboard.read": "Panoyu ve geçmişini oku",
       "clipboard.write": "Panoya yaz",
@@ -2871,6 +2879,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     },
     permissionHelp: {
       "ui.panel": "Eklentinin uygulama içinde kendi panelini göstermesini sağlar.",
+      "ui.contextCards": "Metin satırları göstermek ve kendi kartlarındaki tıklamaları işlemek için etkin yerel oturumun kimliğini alır. İletilere veya dosyalara erişim izni vermez.",
       "ui.microphone": "Yalıtılmış panelin mikrofon sesi istemesine izin verir; kamera erişimi vermez.",
       "clipboard.read":
         "Panonuzdaki geçerli içeriği ve saklanan pano geçmişini okuyabilir.",

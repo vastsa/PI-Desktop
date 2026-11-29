@@ -365,7 +365,7 @@ declare global {
   }
 }
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   guardRemoteInvocation(channel, args[0]);
   if (!window.piDesktop?.invoke) {
     throw new Error("piDesktop preload bridge unavailable");
@@ -862,8 +862,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
-  getSessionCollaboration: (sessionId: string) =>
-    invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
+  listSessionCollaborations: () => invoke<import("@pi-desktop/shared").SessionCollaborationList>(IPC.invoke.sessionCollaborationList),
+  getSessionCollaboration: (sessionId: string) => invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),

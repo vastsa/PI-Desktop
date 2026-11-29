@@ -8,6 +8,45 @@ in private plugin settings, and refreshes an active theme without selecting a
 new theme or reloading the renderer. It never accepts stylesheet text, URLs,
 selectors, images, fonts, or arbitrary property names.
 
+## Local session context cards
+
+Declare `contributes.contextCards` and request `ui.contextCards`. Export these
+operation hooks from the ordinary plugin main module, not a renderer entry:
+
+```ts
+type CardItems = (input: { id: string; sessionId: string; locale: string }) =>
+  PluginContextCardItem[] | Promise<PluginContextCardItem[]>; // onContextCardItems
+type CardAction = (input: { id: string; sessionId: string; action: string; itemId?: string; locale: string }) =>
+  void | Promise<void>; // onContextCardAction
+```
+
+The first hook returns the complete group, in display order, not a preview or
+an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
+(`running`, `completed`, `failed`, `idle`), and `onSelect`. Row IDs are unique
+within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
+manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
+single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
+100 rows and 64 KiB of JSON per group. Return `[]` for no records. Text is
+literal: neither HTML nor Markdown is interpreted.
+
+One shell read gathers up to 32 groups in ascending order (ties: plugin ID,
+then group ID) from ready, granted plugins active in the selected local session's
+project and the current workspace. Remote sessions/projects and native-pi
+history are not queried. Unavailable, malformed or timed-out groups are omitted
+individually, not partially truncated; the entire response is capped at 256 KiB.
+The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
+values from action hooks are discarded. The plugin receives only the fields
+shown above, never credentials, a project path, message bodies or other rows.
+
+Only an explicit group click sends `onAction`; only a click on the exact row
+from the last successful read sends its `onSelect` and `itemId`. These are
+plugin-local messages, not host commands. A plugin performing other work in a
+callback still needs that work's existing permissions. The grant is invalidated
+by refresh, scope changes, selection changes and plugin/window reload. A hook
+that opens another session may finish normally; its reply cannot update that
+new session. An action timeout is not proof that no side effect occurred; do
+not retry automatically.
+
 ## 1. Design principles
 
 1. Small and stable

@@ -30,6 +30,7 @@ A plugin can contribute one or more of these capabilities:
 | Session import | Import, read, rename, and delete this plugin's own history | `contributes.sessionSources`, matching `session.*` grants |
 | Usage facts | Compute your own usage dashboard | `pi.usage.listTurns`, `usage.read` |
 | Composer transform | An explicit draft-text action with undo | `contributes.composerTransforms`, `onComposerTransform`, `composer.transform` |
+| Session context card | A host-rendered group of text rows for the selected local session | `contributes.contextCards`, `ui.contextCards`, [process hooks](#local-session-context-cards) |
 | Global shortcut | Invoke your command while the app is unfocused | `contributes.globalShortcuts`, `pi.keyboard`, `keyboard.globalShortcut` |
 | Trusted agent extension | pi ExtensionAPI hooks, tools, commands, and custom agents | `contributes.agentExtensions`, `agent.extension` |
 | Real-time connection | Host-owned, bounded WebSockets | `pi.net.websocket`, `net.websocket` |
@@ -1126,6 +1127,29 @@ also needs `session.read` and an active invocation of this plugin's Agent tool;
 service, Composer transform, or selected-session snapshot does not grant a
 transcript read. Handle `TIMEOUT`, `RATE_LIMITED`, and classified provider
 failures rather than retrying indefinitely.
+
+### Local session context cards
+
+For a task list owned by your plugin, declare just `"permissions": ["ui.contextCards"]`
+and `"contributes": { "contextCards": [{ "id": "tasks", "title": "Tasks" }] }`.
+Return every row you want the user to see, including those beyond the preview:
+
+```js
+const tasks = new Map(); // Plugin-owned records keyed by local session ID.
+exports.onContextCardItems = ({ id, sessionId }) => id === "tasks"
+  ? (tasks.get(sessionId) ?? []).map(task => ({ id: task.id, title: task.title,
+      status: task.done ? "completed" : "idle", onSelect: "complete" })) : [];
+exports.onContextCardAction = ({ id, action, sessionId, itemId }) => {
+  if (id !== "tasks" || action !== "complete") return;
+  const task = tasks.get(sessionId)?.find(task => task.id === itemId);
+  if (task) task.done = true;
+};
+```
+
+Use the hook's `locale` for plugin-owned row text. A group may also declare its
+own `onAction`. Both action names are local messages to this same module; they
+are never command IDs. No panel, HTML, CSS or renderer entry is needed. See
+[limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
 
 ### 6.16 Composer transforms and suggestions
 

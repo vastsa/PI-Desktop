@@ -562,6 +562,10 @@ Electron main after plugin permission and manifest-source checks:
   `sessionsChanged` renderer event; the renderer refreshes the session list,
   and plugins do not emit this UI synchronization event.
 
+`worktree.sessionContext({ sessionId })` is a local, read-only checkout snapshot for the message pane. It accepts no path or revision, returns `null` without a project/working Git tree, and never substitutes the parent checkout for a missing isolated worktree. The result contains the branch (null for detached HEAD), tip (null for an unborn branch), up to 30 commits and a truncation flag. Reads have a five-second deadline and a 256 KiB log limit. Commit text is display data; no mutation, external action, or fetch is requested.
+
+`review.sessionFiles({ sessionId })` returns `{ total, files }` for the context card: the latest recorded round per execution-root/file identity, up to 64 rows with counts and a snapshot navigation anchor. It uses Review's canonical turn ownership and deduplication, never a mutable Git diff, and transports no hunks or tool output.
+
 Host-internal session collaboration methods are additive to protocol v11 and
 are called by Electron main only after the reviewed plugin gateway has checked
 the plugin permission and active Agent tool invocation. They are not renderer
@@ -1332,9 +1336,10 @@ execution budgets still apply after approval.
 `permissions.pending` returns the open requests as Host state (D374/D375):
 `{ requests: PendingPermission[] }`, oldest first, optionally scoped by
 `sessionId`. Each entry carries the same fields as the `permissions.request`
-notification plus `createdAt`. Requests remain listed until settled. A client
-that attaches after the notification was emitted reads this list and answers through the unchanged
-`permissions.resolve`; the notification path itself does not change.
+notification plus `createdAt`. Both include an optional `turnId` copied from
+the originating `tools.execute` call. It is not inferred from the active turn;
+requests without an originating id omit it. Requests remain listed until
+settled through the unchanged `permissions.resolve`.
 
 ## 7. Error codes
 

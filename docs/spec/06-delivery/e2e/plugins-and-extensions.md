@@ -7,6 +7,17 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PLUGIN-local-session-context-cards
+
+Load a process-only plugin with `ui.contextCards` and a localized group. Select
+a local session, read once and click its group and two distinct rows. Verify
+the plugin receives only its own declared messages, the exact row IDs, session
+ID and locale; all rows count even when the preview shows fewer. Deny foreign
+frames, forged or stale actions, revoked scopes, native and remote identities.
+Hold hooks across selection, startup, reload and unload, including an action
+that opens a new session. A malformed or stalled provider must not erase a
+healthy sibling. Production process round-trip: `apps/desktop/test/plugin-context-cards.test.mjs`.
+
 ## E2E-BROWSER-CAPTURE-window-manager-readiness
 
 On Linux/Xvfb, start the browser capture/resize suite through

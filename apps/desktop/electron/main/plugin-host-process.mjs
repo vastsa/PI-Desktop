@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { parseContextCardItems } from "@pi-desktop/plugin-sdk";
 
 const parentPort = process.parentPort;
 
@@ -632,8 +633,26 @@ async function handleInit(message) {
   return { pluginId };
 }
 
+// Even a hook that ignores a host timeout cannot accumulate unbounded calls.
+let pendingCardHooks = 0;
+
 async function handleParentCall(method, payload, invocationId, callId) {
   switch (method) {
+    case "contextCards.items":
+    case "contextCards.action": {
+      const items = method === "contextCards.items";
+      const handler = items ? pluginModule?.onContextCardItems : pluginModule?.onContextCardAction;
+      if (typeof handler !== "function" || pendingCardHooks >= 16) throw new Error("Context card hook unavailable");
+      pendingCardHooks++;
+      try {
+        const answer = await handler(payload);
+        return items ? parseContextCardItems(answer) : null;
+      } catch {
+        throw new Error("Context card hook failed");
+      } finally {
+        pendingCardHooks--;
+      }
+    }
     case "panel.invoke": {
       const invoke = pluginModule?.onPanelInvoke;
       if (typeof invoke !== "function") {
