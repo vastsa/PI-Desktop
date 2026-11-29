@@ -4037,3 +4037,59 @@ Electron and real-host lifecycle verification remain manual/CI coverage.
 ## E2E-ISSUE-2184
 
 Load the actual bundled plugin in an isolated workspace. Create a file and Unicode directory, rename and move the file; verify disk entries and response metadata. Invalid create/rename names fail before writing, and duplicate destinations are refused. Coverage: apps/desktop/test/file-manager-mutations.test.mjs. Existing Electron directory-location path also passes.
+
+## E2E-PLUGIN-view-scope-follows-project-and-session
+
+A plugin declares `scope: "project"` and `scope: "session"` work panel views
+(`examples/plugins/view-scope`).
+
+1. Open the project view in conversation A of project P. Its URL names P, not
+   the conversation, and shows its load time.
+2. Switch to conversation B of P. The panel stays on the project view; the
+   page is the same one (same load time, typed input kept), not a reload, and
+   one page serves the project.
+3. Switch to conversation C of another project Q. The panel shows C's own
+   tabs; opening the project view loads Q's page while P's page stays alive.
+   Back in A, the project view is the same P page.
+4. Open the session view in A and in B: each conversation gets its own page
+   naming its id, and A shows its own page.
+5. Delete conversation B: its session page is released; A's session page and
+   P's project page are kept.
+
+Coverage: `scripts/e2e-plugin-view-scope.mjs` (`pnpm test:e2e:plugin-view-scope`)
+in real Electron with the production host; `plugin-view-scope.test.mjs` for
+instance resolution, URL context, release on delete and the same-project
+carry; `plugin-provider-catalog-ipc.test.mjs` for the view open contract.
+
+## E2E-PLUGIN-sidebar-page-is-a-center-route
+
+The same plugin declares `placement: "sidebar"` views: one global, one
+`scope: "project"`.
+
+1. The entries appear after the built-in destinations, in view order, inside
+   a group labelled "Plugin pages"; each tooltip names the view and its
+   plugin. Neither view is offered in the work panel launcher.
+2. From conversation A with a typed draft and an open work panel, open the
+   global page. Its entry shows as the current page, the host draws the page
+   header, the page is the only attached plugin view, and the work panel
+   steps aside.
+3. Open Settings: the page detaches and Settings is not covered. Close
+   Settings: the page attaches again.
+4. Click the entry again: conversation A returns with its draft, no new
+   conversation is created, and the work panel and its project page are
+   unchanged.
+5. Forward reopens the plugin page; back returns to the conversation.
+6. Open the project page in A: it shows P's page. Select C in Q and open it
+   again: it shows Q's page.
+7. Switch quickly between both pages and the plugin market: the market is
+   shown and no plugin page stays attached.
+8. Disable the plugin while its page is open: the conversation returns, the
+   entries disappear, and back / forward cannot reopen the page.
+
+Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
+`plugin-page-routing.test.mjs` for the entry click, history restore and
+pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
+for the production page in isolated Electron (load failure and retry,
+overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
+for `revealView` ignoring sidebar pages; SDK and host-core validation tests
+for placement, scope and the sidebar transcript-selection rule.

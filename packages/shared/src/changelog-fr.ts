@@ -13,6 +13,7 @@ export const frEntries: ChangelogEntry[] = [
       "Suivez en option les sous-agents actifs au-dessus du Composer et arrêtez-en un ou tous sans interrompre l'agent coordinateur.",
       "Les commandes Bash longues rendent la main après une première attente et continuent en arrière-plan ; elles peuvent aussi signaler leur résultat et reprendre une conversation inactive.",
       "Envoyez du texte sélectionné et des références de lignes depuis le Gestionnaire de fichiers vers le Composer, et collez des images comme pièces jointes.",
+      "Les plugins peuvent ajouter des entrées à la barre latérale gauche qui s’ouvrent en page centrale, et définir des vues globales, par projet ou par conversation ; les vues de projet restent en place quand vous changez de conversation dans le même projet.",
       "Les anciens serveurs MCP se reconnectent après des erreurs HTTP+SSE temporaires au lieu de devenir inutilisables.",
       "Activez en option les scripts Codemode isolés, avec exécution bornée et aides de modèle ; désactivé par défaut.",
       "Activez le rejeu de blocs de réflexion sans signature pour les modèles personnalisés compatibles Anthropic ; sans activation, le comportement existant reste inchangé.",

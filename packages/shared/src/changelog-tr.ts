@@ -13,6 +13,7 @@ export const trEntries: ChangelogEntry[] = [
       "Etkin alt ajanları isteğe bağlı olarak Composer'ın üzerinde izleyin; koordinatör ajanı durdurmadan birini veya tümünü durdurun.",
       "Uzun süren Bash komutları ilk beklemeden sonra kontrolü geri verir ve arka planda çalışmayı sürdürür; isteğe bağlı olarak sonucu bildirip boşta olan bir sohbeti devam ettirebilir.",
       "Dosya Yöneticisi'nden seçili metni ve dosya satırı referanslarını Composer'a gönderin, görsel dosyalarını görsel eki olarak yapıştırın.",
+      "Eklentiler sol kenar çubuğuna orta alanda sayfa olarak açılan girişler ekleyebilir ve görünümleri genel, proje veya sohbet düzeyinde tanımlayabilir; aynı projedeki sohbetler arasında geçerken proje görünümleri yerinde kalır.",
       "Eski MCP sunucuları geçici HTTP+SSE hatalarından sonra yeniden bağlanır ve kullanılamaz durumda kalmaz.",
       "Sınırlı yürütme ve model yardımcıları sunan yalıtılmış Codemode betiklerini isteğe bağlı olarak etkinleştirin; varsayılan olarak kapalıdır.",
       "Özel Anthropic uyumlu modellerde imzasız düşünme bloklarının yeniden oynatılmasını etkinleştirin; etkin değilken mevcut sağlayıcı davranışı değişmez.",

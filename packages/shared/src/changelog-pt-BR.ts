@@ -13,6 +13,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "Opcionalmente acompanhe subagentes ativos acima do Composer e pare um ou todos sem interromper o agente coordenador.",
       "Comandos Bash longos devolvem o controle após a espera inicial e continuam em segundo plano; opcionalmente informam o resultado e retomam uma conversa ociosa.",
       "Envie texto selecionado e referências de linhas do Gerenciador de arquivos ao Composer, e cole arquivos de imagem como anexos de imagem.",
+      "Plugins podem adicionar entradas à barra lateral esquerda que abrem como páginas centrais e definir visualizações globais, por projeto ou por conversa; visualizações de projeto permanecem ao alternar entre conversas do mesmo projeto.",
       "Servidores MCP legados se reconectam após falhas temporárias de HTTP+SSE, em vez de ficarem inutilizáveis.",
       "Opcionalmente use scripts Codemode em sandbox, com execução limitada e auxiliares de modelos; desativado por padrão.",
       "Ative a reprodução de blocos de pensamento sem assinatura em modelos personalizados compatíveis com Anthropic; sem ativação, o comportamento existente permanece.",

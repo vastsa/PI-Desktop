@@ -248,6 +248,8 @@ type PluginViewContrib = {
  entry: string; // relative path to the view's HTML entry
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
+  placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 
 type PluginSessionSourceContrib = {
@@ -715,7 +717,12 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
 16. `views[].title` is required and, when localized, must carry both `en` and
     `zh-CN`. `views[].icon` is **not** validated against the token list: an
     unknown token degrades to a letter tile, so refusing one would break a
-    plugin over a cosmetic detail. The packaging check warns about it instead
+    plugin over a cosmetic detail. The packaging check warns about it instead.
+    `views[].placement`, when present, must be `workPanel` or `sidebar`, and
+    `views[].scope` must be `global`, `project`, or `session`; any other value
+    rejects the manifest. A `sidebar` view cannot set
+    `acceptsTranscriptSelection: true`, since the transcript is not on screen
+    beside it
 
 18. `contributes.globalShortcuts` allows at most 8 entries and needs
    `keyboard.globalShortcut`. Each `id` matches

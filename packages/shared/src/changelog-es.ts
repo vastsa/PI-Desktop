@@ -13,6 +13,7 @@ export const esEntries: ChangelogEntry[] = [
       "Sigue opcionalmente a los subagentes activos sobre el Composer y detén uno o todos sin detener al agente coordinador.",
       "Los comandos Bash de larga duración devuelven el control tras una espera inicial y siguen en segundo plano; opcionalmente informan del resultado y reanudan una conversación inactiva.",
       "Envía texto seleccionado y referencias de líneas del Administrador de archivos al Composer, y pega archivos de imagen como adjuntos de imagen.",
+      "Los plugins pueden añadir entradas a la barra lateral izquierda que se abren como páginas centrales y definir vistas globales, por proyecto o por conversación; las vistas de proyecto se mantienen al cambiar de conversación dentro del mismo proyecto.",
       "Los servidores MCP heredados se reconectan tras fallos transitorios de HTTP+SSE en lugar de quedar inutilizables.",
       "Activa opcionalmente scripts de Codemode aislados, con ejecución limitada y asistentes de modelos; desactivado por defecto.",
       "Activa la reproducción de bloques de pensamiento sin firma en modelos personalizados compatibles con Anthropic; sin activarla, se mantiene el comportamiento existente.",
