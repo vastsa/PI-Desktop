@@ -118,6 +118,14 @@
   gap: 4px 8px;
 }
 
+.lan-device-approval {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm-plus);
+}
+
 .lan-devices-empty {
   display: flex;
   min-height: 76px;

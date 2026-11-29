@@ -1336,9 +1336,10 @@ execution budgets still apply after approval.
 `permissions.pending` returns the open requests as Host state (D374/D375):
 `{ requests: PendingPermission[] }`, oldest first, optionally scoped by
 `sessionId`. Each entry carries the same fields as the `permissions.request`
-notification plus `createdAt`. Requests remain listed until settled. A client
-that attaches after the notification was emitted reads this list and answers through the unchanged
-`permissions.resolve`; the notification path itself does not change.
+notification plus `createdAt`. Both include an optional `turnId` copied from
+the originating `tools.execute` call. It is not inferred from the active turn;
+requests without an originating id omit it. Requests remain listed until
+settled through the unchanged `permissions.resolve`.
 
 ## 7. Error codes
 

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  LAN_ATTACHMENT_LIMITS,
   LAN_TEMPORARY_PROJECT,
   modelWireIdsEqual,
   trustedExtensionAgentKeyFromProviderId,
   type AgentEventEnvelope,
+  type AgentPromptAttachment,
   type LanConversation,
   type LanMessage,
   type LanModelCatalog,
@@ -11,12 +13,17 @@ import {
   type LanProject,
   type LanSession,
   type ProjectGroupRecord,
+  type PendingInteractiveRequests,
+  type ToolPermissionRequest,
 } from "@pi-desktop/shared";
 import { PERMISSION_CEILING_UNAVAILABLE } from "@pi-desktop/host-runtime";
+import { projectLanAttachments, saveLanAttachmentBatch, type LanAttachmentBatch } from "./attachments";
 import { readLanModelOptions, type ReadCachedModels } from "./models";
+import { UPLOAD_MESSAGE_ID } from "./multipart";
 import type { LanMeta, LanOrganization } from "./organization";
 import { normalizeProjectKey } from "./organization";
 import { LanError, type LanChange, type LanRequest } from "./ports";
+import { findLanToolApproval, lanSubject, parseLanToolDecision } from "./tool-approvals";
 
 export type LanHost = { call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> };
 type Principal = { subject: string; roles: Array<"viewer" | "controller">; pairedDevice: boolean };
@@ -26,27 +33,31 @@ export type LanBridge = {
       sessionId: string;
       admission: "queue" | "reject_if_busy";
       idempotencyKey?: string;
-      input: { text: string };
+      input: { text: string; attachments?: AgentPromptAttachment[]; userMessageId?: string };
       context: { requestId: string };
     }): Promise<{ turn: { id: string } }>;
+    activeRuntimeTurnId(sessionId: string, subject: string): string | undefined;
   };
   queue: {
-    list(sessionId: string): Array<{ id: string; content: string }>;
+    list(sessionId: string): Array<{ id: string; content: string; attachments?: AgentPromptAttachment[] }>;
     remove(turnId: string): Promise<void>;
   };
-  pendingInteractiveRequests(sessionId: string): Promise<{ asks: unknown[]; permissions: unknown[] }>;
+  pendingInteractiveRequests(sessionId: string): Promise<PendingInteractiveRequests>;
 };
 export type LanWorkspaceDeps = {
+  dataDir: string;
+  log(level: "warn", message: string): void;
   getHost(): LanHost | null;
   getBridge(): LanBridge | null;
   invoke(channel: string, args: unknown[]): Promise<unknown>;
-  channels: { sessionCreate: string; sessionConfigure: string; sessionRename: string; projectGroupRename: string; agentAbort: string };
+  channels: { sessionCreate: string; sessionConfigure: string; sessionRename: string; projectGroupRename: string; agentAbort: string; toolResolvePermission: string };
   acquireSessionOperation(sessionId: string): Promise<() => void>;
   readCachedModels: ReadCachedModels;
   activeTurns: ReadonlyMap<string, string>;
+  isTurnDispatchable(sessionId: string, turnId: string): boolean;
   organization: Pick<LanOrganization, "read" | "patch">;
-  /** Ask Desktop to refresh its catalog (and an idle open transcript); never navigates. */
-  notifyDesktop(sessionId?: string): void;
+  /** Refresh Desktop state without navigating. */
+  notifyDesktop(sessionId?: string, reason?: "lan.webui" | "lan.webui.approval"): void;
 };
 
 type HostSession = {
@@ -61,7 +72,7 @@ type HostSession = {
   remoteWorkspace?: unknown;
   updatedAt?: string;
 };
-type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string };
+type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; parentToolCallId?: string; attachments?: unknown };
 type HostDetail = HostSession & { messages?: HostMessage[]; messageStart?: number; hasMoreBefore?: boolean };
 
 const PAGE = 50;
@@ -293,7 +304,8 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     if (message.parentToolCallId) return null;
     const text = typeof message.content === "string" ? message.content : "";
     if (message.role === "user" || message.role === "assistant") {
-      return { id: message.id, role: message.role, text: clip(text, MAX_TEXT) };
+      const attachments = projectLanAttachments(message.attachments);
+      return { id: message.id, role: message.role, text: clip(text, MAX_TEXT), ...(attachments.length ? { attachments } : {}) };
     }
     if (message.role === "tool") {
       const label = message.toolName ? `${message.toolName}` : "";
@@ -318,28 +330,31 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return { items, nextCursor: detail.hasMoreBefore && start > 0 ? String(start) : null };
   }
 
-  async function conversation(sessionId: string): Promise<LanConversation> {
+  async function conversation(request: LanRequest, sessionId: string): Promise<LanConversation> {
     const local = await requireLocalSession(sessionId);
     const { session, view } = local;
+    const runtime = deps.getBridge();
     const [messages, pending] = await Promise.all([
       history(sessionId, null),
-      deps.getBridge()?.pendingInteractiveRequests(sessionId).catch(() => ({ asks: [], permissions: [] })) ??
+      runtime?.pendingInteractiveRequests(sessionId).catch(() => ({ asks: [], permissions: [] })) ??
         Promise.resolve({ asks: [], permissions: [] }),
     ]);
     const waiting = pending.permissions.length ? "approval" : pending.asks.length ? "input" : null;
-    const queue = (deps.getBridge()?.queue.list(sessionId) ?? []).map((entry) => ({
-      id: entry.id,
-      text: clip(entry.content, 2000),
-    }));
+    const queue = (deps.getBridge()?.queue.list(sessionId) ?? []).map((entry) => {
+      const attachments = projectLanAttachments(entry.attachments);
+      return { id: entry.id, text: clip(entry.content, 2000), ...(attachments.length ? { attachments } : {}) };
+    });
     return {
       session: { ...view, status: waiting ? "waiting" : view.status },
       messages,
       liveText: live.get(sessionId) ?? null,
       activeTurnId: deps.activeTurns.get(sessionId) ?? null,
       waiting,
+      toolApproval: runtime === deps.getBridge() ? toolApprovalFor(request, local, runtime, pending.permissions) : null,
       queue,
       modelLabel: session.modelId ?? null,
-      canSelectModel: !modelRestriction(local),
+      canSelectModel: !writableAgentRestriction(local),
+      ...(writableAgentRestriction(local) ? {} : { attachmentLimits: LAN_ATTACHMENT_LIMITS }),
     };
   }
 
@@ -357,11 +372,49 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return deps.activeTurns.has(sessionId) || (admitting.get(sessionId) ?? 0) > 0 ||
       (deps.getBridge()?.queue.list(sessionId).length ?? 0) > 0;
   }
-  function modelRestriction({ session, view, projectArchived }: LocalSession) {
+  function writableAgentRestriction({ session, view, projectArchived }: LocalSession) {
     if (view.readOnly || session.remoteWorkspace || session.scheduledRun ||
       (session.providerId && trustedExtensionAgentKeyFromProviderId(session.providerId))) return "READ_ONLY";
     if (view.archived || projectArchived) return "ARCHIVED";
     return null;
+  }
+
+  function toolApprovalFor(
+    request: LanRequest, local: LocalSession, runtime: LanBridge | null,
+    pending: readonly ToolPermissionRequest[], requestId?: string,
+  ) {
+    if (!pending.length || !request.canApproveTools() || writableAgentRestriction(local) || archivedNow(local)) return null;
+    const sessionId = local.session.id;
+    const turnId = runtime?.agentHost.activeRuntimeTurnId(sessionId, lanSubject(request.deviceId));
+    return turnId && deps.isTurnDispatchable(sessionId, turnId)
+      ? findLanToolApproval(pending, sessionId, turnId, requestId) : null;
+  }
+
+  async function resolveToolApproval(request: LanRequest, sessionId: string, requestId: string) {
+    const { turnId, decision } = parseLanToolDecision(requestId, request.body);
+    if (!request.canApproveTools()) throw new LanError(403, "TOOL_APPROVAL_DISABLED");
+    const currentHost = host();
+    const runtime = bridge();
+    const local = await requireLocalSession(sessionId);
+    const { permissions } = await runtime.pendingInteractiveRequests(sessionId);
+    // Nothing awaits between the last authorization check and the existing
+    // resolver. The Host removes the immutable request id atomically; a
+    // competing Desktop answer or cancellation cannot be applied twice.
+    if (!request.canApproveTools()) throw new LanError(403, "TOOL_APPROVAL_DISABLED");
+    if (currentHost !== deps.getHost() || runtime !== deps.getBridge() ||
+      toolApprovalFor(request, local, runtime, permissions, requestId)?.turnId !== turnId) {
+      throw new LanError(409, "TOOL_APPROVAL_STALE");
+    }
+    try {
+      await deps.invoke(deps.channels.toolResolvePermission, [{ requestId, decision }]);
+      deps.notifyDesktop(sessionId, "lan.webui.approval");
+      return { ok: true };
+    } catch (error) {
+      if ((error as { errorCode?: unknown })?.errorCode === "NOT_FOUND") throw new LanError(409, "TOOL_APPROVAL_STALE");
+      throw error;
+    } finally {
+      emitSoon(sessionId);
+    }
   }
 
   function modelPrecondition({ session }: LocalSession) {
@@ -374,7 +427,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
 
   async function requireModelSession(sessionId: string) {
     const local = await requireLocalSession(sessionId);
-    const denied = modelRestriction(local);
+    const denied = writableAgentRestriction(local);
     if (denied) throw new LanError(409, denied);
     return { ...local, modelRevision: revision(sessionId, local.view.projectId, modelPrecondition(local)) };
   }
@@ -481,24 +534,44 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     return { ok: true };
   }
 
-  async function sendTurn(deviceId: string, sessionId: string, body: Record<string, unknown>, key: string | null) {
+  async function sendTurn(request: LanRequest, sessionId: string, key: string | null) {
+    const { deviceId, body, files } = request;
     const text = stringField(body, "text")?.trim() ?? "";
-    if (!text) throw new LanError(400, "INVALID_ARGUMENT");
+    if ((!text && !files?.length) || body.attachments !== undefined || (files && (!key || !UPLOAD_MESSAGE_ID.test(key)))) {
+      throw new LanError(400, "INVALID_ARGUMENT");
+    }
     if (Buffer.byteLength(text) > MAX_PROMPT) throw new LanError(413, "PAYLOAD_TOO_LARGE");
     const local = await requireLocalSession(sessionId);
     if (local.view.readOnly) throw new LanError(409, "READ_ONLY");
+    const restriction = files && writableAgentRestriction(local);
+    if (restriction) throw new LanError(409, restriction);
     // Re-read the organization record in the same synchronous step that
     // counts this send as admitting: a concurrent web archive then either
     // wins (and is seen here) or finds this session busy.
     if (archivedNow(local)) throw new LanError(409, "ARCHIVED");
-    const principal: Principal = { subject: `lan:${deviceId}`, roles: ["viewer", "controller"], pairedDevice: false };
+    const principal: Principal = { subject: lanSubject(deviceId), roles: ["viewer", "controller"], pairedDevice: false };
     admitting.set(sessionId, (admitting.get(sessionId) ?? 0) + 1);
+    let batch: LanAttachmentBatch | undefined;
+    let dispatched = false;
     try {
-      const result = await bridge().agentHost.startTurn(principal, {
+      const runtime = bridge();
+      if (files) {
+        const currentHost = host();
+        request.requireActive();
+        batch = await saveLanAttachmentBatch(deps.dataDir, sessionId, files, (message) => deps.log("warn", message));
+        const refreshed = await requireLocalSession(sessionId);
+        const denied = writableAgentRestriction(refreshed);
+        if (denied) throw new LanError(409, denied);
+        if (refreshed.view.projectId !== local.view.projectId || refreshed.session.projectPath !== local.session.projectPath ||
+          currentHost !== deps.getHost() || runtime !== deps.getBridge()) throw new LanError(409, "CONFLICT");
+        request.requireActive();
+      }
+      dispatched = true;
+      const result = await runtime.agentHost.startTurn(principal, {
         sessionId,
         admission: body.queue === true ? "queue" : "reject_if_busy",
-        ...(key ? { idempotencyKey: `lan:${deviceId}:${key}` } : {}),
-        input: { text },
+        ...(key ? { idempotencyKey: batch ? `lan:${deviceId}:${sessionId}:${key}` : `lan:${deviceId}:${key}` } : {}),
+        input: { text, ...(batch && key ? { attachments: batch.attachments, userMessageId: key } : {}) },
         context: { requestId: `lan-${Date.now().toString(36)}` },
       });
       deps.notifyDesktop(sessionId);
@@ -507,6 +580,14 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     } catch (error) {
       const failure = error as { code?: unknown; errorCode?: unknown } | null;
       const code = failure?.code ?? failure?.errorCode;
+      // A late runtime failure may follow a persisted user message. Keep its
+      // files unless we know the turn never took ownership of the snapshot.
+      if (batch && (!dispatched || code === "AGENT_BUSY" || code === "FORBIDDEN" || code === "AGENT_UNAVAILABLE" ||
+        code === PERMISSION_CEILING_UNAVAILABLE || code === "MODEL_NOT_CONFIGURED" || code === "IDEMPOTENCY_CONFLICT")) await batch.discard();
+      if (error instanceof LanError) throw error;
+      if (files && !dispatched) deps.log("warn", "lan webui could not prepare an attachment upload");
+      if (code === "MODEL_NOT_CONFIGURED") throw new LanError(409, "MODEL_NOT_CONFIGURED");
+      if (code === "IDEMPOTENCY_CONFLICT") throw new LanError(409, "CONFLICT");
       if (code === "AGENT_BUSY") throw new LanError(409, "BUSY");
       if (code === "FORBIDDEN") throw new LanError(403, "FORBIDDEN");
       if (code === "AGENT_UNAVAILABLE") throw new LanError(503, "DESKTOP_UNAVAILABLE");
@@ -542,13 +623,13 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
 
   return {
     async handle(request: LanRequest, key: string | null): Promise<unknown> {
-      const { method, path, deviceId, query, body } = request;
+      const { method, path, query, body } = request;
       const parts = path.split("/").filter(Boolean).map(decodeURIComponent); // ["v1", ...]
-      const [, resource, id, sub] = parts;
+      const [, resource, id, sub, target] = parts;
       if (method === "GET") {
         if (resource === "projects" && !id) return listProjects(query);
         if (resource === "sessions" && !id) return listSessions(query);
-        if (resource === "sessions" && id && !sub) return conversation(id);
+        if (resource === "sessions" && id && !sub) return conversation(request, id);
         if (resource === "sessions" && id && sub === "models" && parts.length === 4) return listSessionModels(id);
         if (resource === "sessions" && id && sub === "history") {
           await requireLocalSession(id);
@@ -558,8 +639,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
         if (resource === "sessions" && !id) return createSession(body);
         if (resource === "projects" && id && sub === "organize") return organizeProject(id, body);
         if (resource === "sessions" && id && sub === "organize") return organizeSession(id, body);
-        if (resource === "sessions" && id && sub === "turns") return sendTurn(deviceId, id, body, key);
+        if (resource === "sessions" && id && sub === "turns") return sendTurn(request, id, key);
         if (resource === "sessions" && id && sub === "model" && parts.length === 4) return setSessionModel(id, body);
+        if (resource === "sessions" && id && sub === "tool-approvals" && target && parts.length === 5) return resolveToolApproval(request, id, target);
         if (resource === "turns" && id?.endsWith(":interrupt")) return interrupt(id.slice(0, -10), body);
         if (resource === "turns" && id?.endsWith(":cancel")) return cancel(id.slice(0, -7), body);
       }
@@ -587,6 +669,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     /** Catalog changes made on Desktop (or by another device). */
     catalogChanged(): void {
       emit({});
+    },
+
+    invalidateSession(sessionId: string): void {
+      emitSoon(sessionId);
     },
 
     ingest(envelope: AgentEventEnvelope): void {

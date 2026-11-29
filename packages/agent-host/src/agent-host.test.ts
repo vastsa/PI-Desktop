@@ -776,12 +776,15 @@ describe("AgentHost turns", () => {
   it("settles a turn whose terminal event never reached the Host", async () => {
     const { host, runtime } = build();
     const first = await host.startTurn(controller, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBe(first.turn.id);
+    expect(host.activeRuntimeTurnId("s1", owner.subject)).toBeUndefined();
     host.ingest(envelope("s1", first.turn.id, { type: "agent_start" }));
     await host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text: "two" }, context: { requestId: "r2" } });
 
     // Main finalized the abort; `isStaleTerminalEvent` dropped the agent_end, so
     // the settlement itself must close the turn and release the queue.
     host.endTurn("s1", first.turn.id, "interrupted");
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(host.getTurn(first.turn.id).status).toBe("interrupted");
@@ -820,10 +823,14 @@ describe("AgentHost turns", () => {
     expect(asViewer.snapshot?.queuedTurns.map((turn) => turn.id)).toEqual(["turn_restored"]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(runtime.prompts).toHaveLength(0);
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeUndefined();
     await host.attach(controller, { sessionId: "s1" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["after reboot"]);
     expect(runtime.prompts[0]?.sessionMessageId).toBe("restored-message");
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeDefined();
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).not.toBe("turn_restored");
+    expect(host.activeRuntimeTurnId("s1", owner.subject)).toBeUndefined();
   });
 
   it("reconciles a restored Live queue entry without releasing its held state", async () => {
