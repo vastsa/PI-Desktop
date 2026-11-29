@@ -353,6 +353,13 @@ export const ko = {
     sessionMissing: "해당 세션이 더 이상 존재하지 않습니다",
   },
   chat: {
+    contextCard: {
+      title: "세션 컨텍스트", branch: "브랜치", history: "커밋 기록", changes: "현재 세션의 변경 사항",
+      all: "전체 {{count}}개", preview: "미리보기", openGroup: "{{group}} 열기", detached: "분리된 HEAD",
+      commit: "커밋 세부 정보", hash: "커밋 해시", author: "작성자", date: "날짜",
+      noCommits: "이 브랜치에는 아직 커밋이 없습니다.", recent: "최근 커밋 {{count}}개를 표시합니다.",
+      actionFailed: "이 플러그인 작업을 실행할 수 없습니다.",
+    },
     promptRetractionFailed: "초안을 안전하게 복원하지 못했습니다. 대화 내용은 보존되었습니다.",
     tableActions: "표 작업",
     markdownPlainTextFallback: "긴 응답은 화면의 반응성을 유지하기 위해 일반 텍스트로 표시됩니다.",
@@ -2818,6 +2825,7 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       "이 플러그인은 범위 기능이 생기기 전의 파일 권한을 선언했으므로 접근 범위가 줄었습니다. 전체 기능을 복원하려면 업데이트하세요.",
     permissions: {
       "ui.panel": "플러그인 패널 표시",
+      "ui.contextCards": "세션 컨텍스트 카드 표시",
       "ui.microphone": "마이크 사용",
       "clipboard.read": "클립보드와 기록 읽기",
       "clipboard.write": "클립보드에 쓰기",
@@ -2868,6 +2876,7 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
     },
     permissionHelp: {
       "ui.panel": "플러그인이 앱 안에 자체 패널을 표시할 수 있습니다.",
+      "ui.contextCards": "현재 로컬 세션의 ID를 받아 텍스트 항목을 표시하고 자체 카드의 클릭을 처리합니다. 메시지나 파일에 대한 접근 권한은 부여하지 않습니다.",
       "ui.microphone": "격리된 패널이 마이크 오디오를 요청할 수 있습니다. 카메라 권한은 부여하지 않습니다.",
       "clipboard.read":
         "현재 클립보드 내용과 보관된 클립보드 기록을 읽을 수 있습니다.",

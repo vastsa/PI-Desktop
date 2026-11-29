@@ -5,6 +5,7 @@ import ts from "typescript";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 import { pluginProviderCatalogEntries } from "../electron/main/plugin-provider-catalog.ts";
 import { createSessionPushGate } from "../electron/main/plugin-session-push-gate.ts";
+import { createPluginContextCards } from "../electron/main/plugin-context-cards.ts";
 import { normalizeLauncherLaunch } from "../electron/main/ipc/plugin-launcher-ipc.ts";
 import * as fileLineReference from "../electron/main/file-line-reference.ts";
 
@@ -34,6 +35,7 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
     "../file-line-reference": fileLineReference,
     "../plugin-provider-catalog": { pluginProviderCatalogEntries },
     "../plugin-session-push-gate": { createSessionPushGate: gateFactory },
+    "../plugin-context-cards": { createPluginContextCards },
     /**
      * The launcher's payload check is a pure function; load the real one rather
      * than a stub so the open-panel handler runs as shipped.
@@ -139,11 +141,21 @@ test("the plugin Add Service IPC returns declared categories through the Host ha
   }]);
 });
 
+function shellRegistrar(handlers) {
+  const frame = { url: "app://shell" };
+  const shell = { senderFrame: frame, sender: { mainFrame: frame, getURL: () => frame.url, isDestroyed: () => false } };
+  return {
+    handle: (channel, handler) => handlers.set(channel, handler),
+    handleWithEvent: (channel, handler) => handlers.set(channel, (...args) => handler(shell, ...args)),
+    assertMainWindowSender: (event) => assert.equal(event, shell),
+  };
+}
+
 test("the plugin session IPC resets ordering on renderer reload and rejects stale pushes", async () => {
   const handlers = new Map();
   const activeSessions = [];
   loadPluginUiIpc({ gateFactory: createSessionPushGate })({
-    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    registrar: shellRegistrar(handlers),
     plugins: { listLoaded: () => [] },
     browserHost: {},
     pluginViews: {},
@@ -197,7 +209,7 @@ test("selected transcript text goes only to an opted-in view in the current proj
     },
   };
   loadPluginUiIpc()({
-    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    registrar: shellRegistrar(handlers),
     plugins: { listLoaded: () => [plugin], getLoaded: (id) => id === plugin.manifest.id ? plugin : undefined },
     pluginViews: { open: (request) => opened.push(request) },
     pluginPanels: {},

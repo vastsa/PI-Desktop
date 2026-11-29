@@ -62,6 +62,7 @@ import {
   validateMcpServer,
   type ClipboardHistoryEntry,
   type PluginActiveSession,
+  type PluginContextCardInput, type PluginContextCardActionInput,
   type PluginCompleteInput,
   type PluginCompleteResult,
   type PluginFsMode,
@@ -1952,6 +1953,16 @@ export class PluginRuntime {
       });
   }
 
+  /** Fixed process hooks only; never consult the command or panel bridges. */
+  callContextCard(plugin: LoadedPlugin, input: PluginContextCardInput | PluginContextCardActionInput, signal?: AbortSignal) {
+    if (!plugin.ready || plugin.disposing || this.loaded.get(plugin.manifest.id) !== plugin || !plugin.permissions.has("ui.contextCards")) {
+      throw apiError("PERMISSION_DENIED", "Context card plugin is unavailable");
+    }
+    const action = "action" in input;
+    return this.sendToChild(plugin, { t: "call", method: action ? "contextCards.action" : "contextCards.items", payload: input },
+      action ? 3000 : 1200, signal);
+  }
+
   getLoaded(pluginId: string): LoadedPlugin | undefined {
     return this.loaded.get(pluginId);
   }
@@ -2579,17 +2590,9 @@ export class PluginRuntime {
   ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
     if (!loaded) throw apiError("NOT_FOUND", `plugin not loaded: ${pluginId}`);
-    if (PANEL_SKILL_CHANNELS.has(channel)) {
-      return this.sendToChild(
-        loaded,
-        {
-          t: "call",
-          method: "panel.invoke",
-          payload: { channel, payload: payload ?? {} },
-        },
-        PLUGIN_PANEL_TIMEOUT_MS,
-      );
-    }
+    const forwardToPanel = () => this.sendToChild(loaded,
+      { t: "call", method: "panel.invoke", payload: { channel, payload: payload ?? {} } }, PLUGIN_PANEL_TIMEOUT_MS);
+    if (PANEL_SKILL_CHANNELS.has(channel)) return forwardToPanel();
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2749,15 +2752,7 @@ export class PluginRuntime {
         // implement itself is forwarded to the plugin's onPanelInvoke so
         // plugins can define their own panel↔main-process channels
         // (e.g. the domain manager's "domain.sync" data bridge).
-        return this.sendToChild(
-          loaded,
-          {
-            t: "call",
-            method: "panel.invoke",
-            payload: { channel, payload: payload ?? {} },
-          },
-          PLUGIN_PANEL_TIMEOUT_MS,
-        );
+        return forwardToPanel();
     }
   }
 

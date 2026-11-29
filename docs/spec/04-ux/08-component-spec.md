@@ -898,6 +898,31 @@ reading surface of the workstation.
 +--------------------------------------+
 ```
 
+#### Session context
+
+The visible local desktop conversation has one optional context card at the
+top right of its message area. A wide pane reserves a column for it alongside
+the transcript. When the pane narrows (including when the work panel opens),
+one named icon opens the same card directly below it without resizing chat.
+The card scrolls independently. Escape returns focus to the trigger; clicking
+or tabbing outside dismisses the popover without blocking the next action.
+
+Only nonempty groups appear. Branch opens history for the session checkout;
+commit rows open read-only details. The most recent 30 commits are available,
+with a truncation notice if there are older commits. Current session changes
+groups durable Review evidence by execution root and file, not by Git status.
+Selecting a file reveals its snapshots in its most recent changed round. The
+summary transfers no hunks; above 64 distinct files, **All N** uses the true
+file count and opens Review rather than treating a capped list as complete.
+Subagents links Task delegations in the session's loaded reading range to their
+transcript tabs; it does not list project collaborators. Plugins can contribute
+additional groups, not replace the built-in sources. Subtle dividers separate
+groups. Each previews three items by default. **All N** runs the declared
+group action even when every item fits. With no action it expands extra rows
+in place; **Preview** restores the shorter list. The total remains visible in
+both states. No data means no card, reserved column or trigger. Hidden or
+switching panes do not query.
+
 ### 4.3 Layout
 
 - Background: bg-primary

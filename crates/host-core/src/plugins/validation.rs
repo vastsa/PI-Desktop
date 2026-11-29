@@ -1,5 +1,6 @@
 use super::*;
 mod composer_transforms;
+mod context_cards;
 mod contribution_ids;
 mod global_shortcuts;
 mod launcher_triggers;
@@ -133,6 +134,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
     global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    context_cards::validate(map, manifest)?;
     model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {
         let entries = array_of(skills, "contributes.skills")?;

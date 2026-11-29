@@ -88,6 +88,23 @@ async fn isolated_session_user_path_from_create_to_delete() {
         .find(|session| session["id"] == session_id.as_str())
         .unwrap();
     assert_eq!(row["worktree"]["branch"], branch.as_str());
+    // The context card follows the isolated checkout, not the project branch.
+    let context = call(
+        &state,
+        "worktree.sessionContext",
+        json!({ "sessionId": session_id }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(context["branch"], branch.as_str());
+    assert_eq!(context["commits"][0]["subject"], "f");
+    assert!(call(
+        &state,
+        "worktree.sessionContext",
+        json!({ "projectPath": project_text })
+    )
+    .await
+    .is_err());
 
     // Every tool of the session resolves to the worktree, not the project.
     let (root, env) = {

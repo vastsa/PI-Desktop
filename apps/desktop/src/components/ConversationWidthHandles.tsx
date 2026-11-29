@@ -77,12 +77,14 @@ export function ConversationWidthHandles() {
   }, [width]);
 
   useEffect(() => {
-    const surface = surfaceOf(hostRef.current);
-    if (!surface) return;
-    const sync = () => setPaneWidth(surface.clientWidth);
+    // The context column, when present, belongs to neither the conversation
+    // band nor its handles. Measure the handles' actual available track.
+    const track = hostRef.current;
+    if (!track) return;
+    const sync = () => setPaneWidth(track.clientWidth);
     sync();
     const observer = new ResizeObserver(sync);
-    observer.observe(surface);
+    observer.observe(track);
     return () => observer.disconnect();
   }, []);
 
@@ -135,7 +137,7 @@ export function ConversationWidthHandles() {
         event.stopPropagation();
         event.currentTarget.focus({ preventScroll: true });
         const surface = surfaceOf(hostRef.current);
-        const livePane = surface?.clientWidth ?? paneWidth;
+        const livePane = hostRef.current?.clientWidth ?? paneWidth;
         const startWidth = clampChatContentMaxWidth(width, livePane);
         dragRef.current = {
           pointerId: event.pointerId,
@@ -202,7 +204,7 @@ export function ConversationWidthHandles() {
         finishDrag(event.currentTarget, drag.pointerId, true);
         return;
       }
-      const livePane = surfaceOf(hostRef.current)?.clientWidth ?? paneWidth;
+      const livePane = hostRef.current?.clientWidth ?? paneWidth;
       const step = event.shiftKey ? 32 : 16;
       let next: number | null = null;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

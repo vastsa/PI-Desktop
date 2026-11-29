@@ -1,4 +1,8 @@
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
+import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
+import type { PluginLocalizedString } from "./localized-string.js";
+export * from "./context-cards.js";
+export * from "./localized-string.js";
 import {
   parseFsPolicy,
   resolveFsAccess,
@@ -189,6 +193,8 @@ export type PluginManifest = {
     bus?: PluginBusContrib;
     /** Surfaces the plugin docks inside the host's work panel. */
     views?: PluginViewContrib[];
+    /** Host-rendered rows for the selected local session. Requires ui.contextCards. */
+    contextCards?: PluginContextCardContrib[];
     /** External session namespaces this plugin may import and own. */
     sessionSources?: PluginSessionSourceContrib[];
     /**
@@ -234,16 +240,6 @@ export type PluginManifest = {
   net?: { domains?: PluginNetDomain[] };
   engines?: { piDesktop?: string };
   activationEvents?: string[];
-};
-
-/**
- * Host-owned chrome labels (`ui.title`, views, destinations, session sources).
- * Do not use this for plugin-owned copy; read `pi.app.getLocale` instead
- * (ADR 0280). Shell UI may add locales; plugins still ship en + zh-CN.
- */
-export type PluginLocalizedString = {
-  en: string;
-  "zh-CN": string;
 };
 
 export type PluginSessionSourceContrib = {
@@ -563,27 +559,6 @@ export type PluginSessionTruncateResult = {
   keptCount: number;
   discardedCount: number;
 };
-
-/** Resolve a plugin label using the active PI-Desktop locale. */
-export function resolvePluginLocalizedString(
-  value: string | PluginLocalizedString | undefined,
-  locale: string | undefined,
-  fallback = "",
-): string {
-  if (typeof value === "string") return value || fallback;
-  if (!value) return fallback;
-  const normalized = locale?.replaceAll("_", "-").toLowerCase();
-  const simplifiedChinese =
-    normalized === "zh" ||
-    normalized === "zh-cn" ||
-    normalized?.startsWith("zh-cn-") ||
-    normalized === "zh-hans" ||
-    normalized?.startsWith("zh-hans-") ||
-    normalized === "zh-sg" ||
-    normalized?.startsWith("zh-sg-");
-  const preferred = simplifiedChinese ? value["zh-CN"] : value.en;
-  return preferred || value.en || value["zh-CN"] || fallback;
-}
 
 export type PluginSettingType =
   | "string"
@@ -1707,7 +1682,7 @@ export type PluginHostApi = {
   };
 };
 
-export type PluginModule = {
+export type PluginModule = PluginContextCardHooks & {
   onLoad?: () => Promise<void> | void;
   onUnload?: () => Promise<void> | void;
   /** Performs OAuth login or refresh for one `contributes.providers` entry. */
@@ -1742,6 +1717,7 @@ export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
 export const PLUGIN_PERMISSIONS = [
   "ui.panel",
   "ui.view",
+  "ui.contextCards",
   "ui.microphone",
   "ui.theme",
   "ui.settings",
@@ -1903,6 +1879,9 @@ export function validateManifest(raw: unknown): {
     }
   }
   const contributesError = validateContributions(m.contributes);
+  if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
+    return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
+  }
   if (m.contributes?.modelContext !== undefined && m.contributes.modelContext !== true) {
     return { ok: false, error: "contributes.modelContext must be true" };
   }
@@ -2005,6 +1984,8 @@ export function validateContributions(
   if (typeof contributes !== "object" || contributes === null || Array.isArray(contributes)) {
     return "manifest.contributes must be an object";
   }
+  const cardsError = validateContextCardDeclarations(contributes.contextCards);
+  if (cardsError) return cardsError;
 
   if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
     return "contributes.sessionCollaborationSidebar must be true when present";
