@@ -138,6 +138,7 @@ export function LanWebUiSection() {
       {running && view ? (
         <SettingsCard
           title={t("devices")}
+          caption={view.devices.length ? t("toolApprovalsHelp") : undefined}
           action={(
             <Button ref={addDeviceRef} type="button" variant="primary" disabled={busy} onClick={() => {
               clearError();
@@ -160,6 +161,15 @@ export function LanWebUiSection() {
                     <div className="lan-device-meta">{t("activeAt", { time: time(entry.lastActiveAt) })}</div>
                   </div>
                   <div className="lan-device-actions">
+                    <div className="lan-device-approval">
+                      <span>{t("toolApprovals")}</span>
+                      <SettingsToggle
+                        checked={entry.toolApprovals === true}
+                        label={t("deviceToolApprovals", { name: entry.label })}
+                        disabled={busy}
+                        onChange={() => void run({ kind: "setToolApprovals", id: entry.id, enabled: entry.toolApprovals !== true })}
+                      />
+                    </div>
                     <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: "revoke", id: entry.id })}>{t("remove")}</Button>
                   </div>
                 </li>

@@ -750,7 +750,7 @@ their separate platform acceptance.
 ## LAN WebUI MVP acceptance
 
 These scenarios qualify the [LAN companion](../../01-product/03-lan-webui-mvp.md),
-not the SSH remote Host, a standalone server, or a public Gateway. For all eight:
+not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
 **Milestone:** M6+ (WebUI MVP). **Status:** Partially automated — pairing
 guards, HTTP commands and organization merge run in
 `apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
@@ -842,27 +842,33 @@ fixtures; do not use a user's running instance.
   their project, and running sessions stay listed.
 - **Acceptance:** B, C, D; W03, W04, W05.
 
-### E2E-272: Answer ordinary input but leave privileged decisions on Desktop
+### E2E-272: Resolve eligible tool requests on a trusted device
 
-- **Preconditions:** A Chat-capable phone and Desktop are viewing the same test
-  session; fixtures can ask an ordinary choice question and require a tool
-  permission. Provide an existing Plan/Goal session for the read-only case.
-- **Steps:** Submit an ordinary answer, race a second answer from Desktop, then
-  trigger a gated action. Reload the phone while pending; try a browser approval
-  and permission change, then deny locally. Repeat with local approval and with
-  expiry/cancellation. Repeat the gated action with the session stored as
-  `auto` (and as `inherit` with an `auto` default) from a phone send, a queued
-  phone send and a subagent the phone turn delegated, then send the next turn
-  from Desktop. Inspect the special session on the phone.
-- **Expected:** One ordinary answer is accepted. The phone reports the pending
-  request and actual outcome; only Desktop can approve, including on a session
-  configured for a higher local permission mode. Deny/expiry never executes the
-  gated action, local allow executes the fixture once, and reload grants nothing.
-  Under the stored `auto` mode every phone-originated path still waits for
-  Desktop approval, the saved mode is unchanged, and the next Desktop turn runs
-  under `auto` without a prompt. A Host that cannot record the ceiling refuses
-  the phone send with a visible reason and keeps the draft.
-  Unsupported sessions do not gain writable controls or change mode.
+- **Preconditions:** Desktop and two paired browsers can view an ordinary local
+  Agent session. Use a deterministic fixture that prompts for Bash or Write;
+  keep a Plan/Goal session for the Desktop-only case.
+- **Steps:** From the first browser, send a prompt and observe the pending tool
+  request. Enable its **Tool approvals** switch on Desktop, reload or reconnect,
+  allow one request and deny the next with a follow-up draft present. Race a
+  Desktop answer; retry the same request, reuse the key with a different decision,
+  try from a second browser, and disable the grant while a decision is in flight.
+  Repeat with a queued phone turn, a delegate and a turn that ends before the
+  response. Start a turn on Desktop and view a Plan/Goal from the browser.
+  Repeat with the session stored as `auto` (and `inherit` with an `auto`
+  default), then send the next turn from Desktop.
+  Where ordinary browser input is supported, answer a typed choice question
+  and race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** Pairing alone shows the Desktop fallback. The opted-in device
+  sees only the supported tool action, no raw arguments, and only for one of
+  its own live requests. Allow runs the fixture once, deny does not run it,
+  and the first valid decision wins; drafts and Desktop navigation do not change.
+  Revoked, cross-device, mismatched, and already-settled requests cannot run.
+  Neither Plan/Goal nor a Desktop-originated request is web-approvable. The
+  browser cannot request a remembered grant or increase the stored permission
+  mode. Phone turns retain the `ask` ceiling even when queued or delegated;
+  the next Desktop turn uses the unchanged stored mode. A Host that cannot
+  record the ceiling refuses the send and keeps the draft.
+- **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
 - **Acceptance:** C, E; W04, W06.
 
 ### E2E-273: Resume across lost responses, Wi-Fi loss and changed epochs
@@ -937,3 +943,24 @@ fixtures; do not use a user's running instance.
   every token. At p95 the initial usable catalog and committed peer changes each
   take ≤2 seconds; initial history fetch contains at most 100 items.
 - **Acceptance:** C, D; W07.
+
+### E2E-277: Send files and images from the LAN browser
+
+- **Preconditions:** A paired browser can open a writable local Agent project
+  conversation and a temporary conversation. Use a deterministic fixture
+  provider, a text file, a supported image, and an oversized file.
+- **Steps:** Select two files and remove one, switch conversations and return,
+  then send. Repeat with no text and queue an attachment during a reply.
+  Cut the connection during send, reconnect and explicitly retry the same
+  draft. Try a forged image MIME, oversized selection, archived or Plan
+  session, and device revocation during upload admission. Reopen accepted
+  work in the browser and on Desktop.
+- **Expected:** Only the selected files are transferred on Send or Queue, in
+  order, to one turn in the intended session. A compatible model can inspect
+  a supported image and ordinary files use normal file-tool access. On
+  failure the draft survives; a proven replay does not repeat admission.
+  Invalid uploads do not start a turn or write to a project. A forged MIME
+  does not inline arbitrary bytes. Web history and the queue show metadata
+  only; Desktop uses its ordinary attachment display and permission policy.
+- **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
+- **Acceptance:** B, C, E; W04, W05, W06, W07.

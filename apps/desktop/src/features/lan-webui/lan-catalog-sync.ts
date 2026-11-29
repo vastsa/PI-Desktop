@@ -35,9 +35,9 @@ export function applyLanOrganizationPatch(entry: LanOrganizationPatch): void {
   }
 }
 
-/** Subscribe the Desktop shell to browser organization edits. */
+/** Keep Desktop organization and pending cards in sync without navigating. */
 export function subscribeLanCatalogSync(): () => void {
-  return api.onLanWebUiCatalogChanged((event: LanCatalogChangedEvent) => {
+  const offCatalog = api.onLanWebUiCatalogChanged((event: LanCatalogChangedEvent) => {
     for (const entry of event.patches ?? []) {
       try {
         applyLanOrganizationPatch(entry);
@@ -49,4 +49,11 @@ export function subscribeLanCatalogSync(): () => void {
     void api.lanWebUiAdmin({ kind: "ack", seq: event.seq }).catch(() => undefined);
     void useAppStore.getState().refreshSessions().catch(() => undefined);
   });
+  const offApprovals = api.onSessionsChanged(({ reason, sessionId }) => {
+    if (reason === "lan.webui.approval" && sessionId) void useAppStore.getState().restorePendingInteractive(sessionId);
+  });
+  return () => {
+    offCatalog();
+    offApprovals();
+  };
 }

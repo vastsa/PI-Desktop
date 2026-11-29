@@ -21,6 +21,7 @@ async function assets() {
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: await read("kit.js") }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: await read("markdown.js") }],
     ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: await read("model-picker.js") }],
+    ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
     ["/styles.css", { type: "text/css; charset=utf-8", body: await read("styles.css") }],
   ]);
 }
@@ -223,17 +224,24 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false, prepare } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, prepare, enableToolApprovals = false } = {}) {
   const { electronBinary } = resolveElectronBinary();
-  const fake = desktop();
+  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
+  const fake = desktop({ dataDir: temp });
   prepare?.(fake);
-  const server = createLanServer({ handler: fake.workspace, assets: await assets() });
+  const server = createLanServer({
+    handler: fake.workspace,
+    assets: await assets(),
+    onChange: () => {
+      if (!enableToolApprovals) return;
+      for (const device of server.devices()) if (!device.toolApprovals) server.setToolApprovals(device.id, true);
+    },
+  });
   const { port } = await server.start("127.0.0.1", 0);
   server.issueCode();
   const code = server.code().value;
   const origin = `http://127.0.0.1:${port}`;
   const entry = `${origin}/${scan ? `#pair=${code}` : ""}`;
-  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   t.after(async () => {
     await server.stop();
     fake.workspace.dispose();
@@ -557,4 +565,173 @@ test("a conversation in an archived project stays readable and continues after r
   assert.equal(fake.meta.projectMeta["/work/a"].archived, false);
   assert.equal(fake.meta.sessionMeta["s-a1"], undefined, "restoring the project leaves the session's own state alone");
   assert.equal(fake.turns.length, 0);
+});
+
+test("a phone approves one tool and rejects the next without losing its draft", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const result = read();
+        if (result) return result;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const tap = (control) => {
+      control.scrollIntoView({ block: "nearest" });
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Unavailable control: " + control.textContent);
+      hit.click();
+    };
+    const input = () => document.getElementById("composer-input");
+    const card = () => document.querySelector(".approval-card");
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    tap(document.querySelector('.pair button[type="submit"]'));
+    await wait(() => document.getElementById("app").dataset.view === "home", "paired");
+    location.hash = "#/s/s-a1";
+    await wait(() => input(), "conversation");
+    input().value = "Check my project files";
+    input().dispatchEvent(new Event("input"));
+    const picker = document.getElementById("composer-files");
+    picker.click = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(["approval fixture"], "notes.txt", { type: "text/plain" }));
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    };
+    tap(document.getElementById("composer-attach"));
+    tap(document.querySelector(".composer .send"));
+    const first = await wait(() => card() && !card().querySelector(".primary").disabled && card(), "Bash approval");
+    const targetsFit = [...first.querySelectorAll("button")].every((b) => b.offsetWidth >= 44 && b.offsetHeight >= 44);
+    const noOverflow = document.documentElement.scrollWidth <= innerWidth;
+    const firstText = first.textContent;
+    input().value = "Unsent follow-up";
+    input().dispatchEvent(new Event("input"));
+    tap(first.querySelector(".primary"));
+    const next = await wait(() => card()?.querySelector(".primary")?.id !== first.querySelector(".primary").id && card(), "next approval");
+    const nextText = next.textContent;
+    tap(next.querySelector(".secondary"));
+    await wait(() => !card() && document.querySelector(".working"), "conversation resumes");
+    return JSON.stringify({ targetsFit, noOverflow, firstText, nextText, draft: input().value });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    enableToolApprovals: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const startTurn = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const result = await startTurn(principal, params);
+        fixture.requestToolPermission(params.sessionId, "Bash");
+        fixture.requestToolPermission(params.sessionId, "Write");
+        return result;
+      });
+    },
+  });
+  assert.match(result.firstText, /Run a shell command|运行终端命令/);
+  assert.match(result.firstText, /Allow once|仅本次允许/);
+  assert.match(result.nextText, /Write a file|写入文件/);
+  assert.match(result.nextText, /Deny|拒绝/);
+  assert.equal(result.targetsFit, true);
+  assert.equal(result.noOverflow, true);
+  assert.equal(result.draft, "Unsent follow-up");
+  assert.deepEqual(fake.decisions, [
+    { requestId: "permission-1", decision: "allow-once" },
+    { requestId: "permission-2", decision: "deny" },
+  ]);
+  assert.deepEqual(fake.turns[0].params.input.attachments.map(({ name }) => name), ["notes.txt"]);
+});
+
+test("a phone attaches and removes draft files, then retries a failed send", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const q = (selector) => document.querySelector(selector);
+    const names = () => Array.from(document.querySelectorAll(".draft-attachments .attachment-name"), (item) => item.textContent);
+    const view = () => q("#app").dataset.view;
+    const tap = (control) => {
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Blocked control: " + control.id);
+      hit.click();
+    };
+    await wait(() => q("#pair-code")?.value === window.__code, "paired code");
+    tap(q('.pair button[type="submit"]'));
+    await wait(() => view() === "home", "home");
+    location.hash = "#/s/s-a1";
+    await wait(() => q("#composer-attach") && !q("#composer-attach").disabled, "attachment button");
+    const attempts = [];
+    const fetchRequest = window.fetch.bind(window);
+    window.fetch = (path, options) => {
+      if (options.body instanceof FormData) {
+        attempts.push(options.headers["Idempotency-Key"]);
+        if (attempts.length === 1) return Promise.reject(new Error("fixture network loss"));
+      }
+      return fetchRequest(path, options);
+    };
+    const picker = q("#composer-files");
+    picker.click = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(["keep these bytes"], "说明.txt", { type: "text/plain" }));
+      data.items.add(new File(["local only"], "remove.txt", { type: "text/plain" }));
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    };
+    tap(q("#composer-attach"));
+    await wait(() => names().length === 2, "selected files");
+    const fits = document.documentElement.scrollWidth <= innerWidth;
+    const targetSizes = [q("#composer-attach"), ...document.querySelectorAll(".attachment-remove")].map((button) => [button.offsetWidth, button.offsetHeight]);
+    tap(q("#remove-attachment-1"));
+    const filesOnlyCanSend = !q(".composer .send").disabled;
+    const selected = names();
+    location.hash = "#/s/s-b1";
+    await wait(() => view() === "chat:s-b1", "other session");
+    const otherDraft = names();
+    location.hash = "#/s/s-a1";
+    await wait(() => view() === "chat:s-a1" && names().length === 1, "draft restored");
+    const input = q("#composer-input");
+    input.value = "Please inspect this";
+    input.dispatchEvent(new Event("input"));
+    tap(q(".composer .send"));
+    await wait(() => q("#composer-input").value === "Please inspect this" && names().length === 1 && !q(".composer .send").disabled, "file and text recovered");
+    tap(q(".composer .send"));
+    await wait(() => q(".msg.user:not(.pending) .attachment-name")?.textContent === "说明.txt", "committed attachment");
+    return JSON.stringify({ fits, targetSizes, filesOnlyCanSend, selected, otherDraft, attempts,
+      remaining: names(), pending: Boolean(q(".msg.user.pending")), leaked: q(".messages").textContent.includes("keep these bytes") });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const start = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const result = await start(principal, params);
+        fixture.recorded.set(params.sessionId, [{ id: params.input.userMessageId, role: "user", content: params.input.text,
+          attachments: params.input.attachments.map(({ path, ...file }) => ({ ...file, ref: path })) }]);
+        return result;
+      });
+    },
+  });
+  assert.equal(result.fits, true);
+  assert.ok(result.targetSizes.every(([w, h]) => w >= 44 && h >= 44));
+  assert.equal(result.filesOnlyCanSend, true);
+  assert.deepEqual(result.selected, ["说明.txt"]);
+  assert.deepEqual(result.otherDraft, []);
+  assert.deepEqual(result.remaining, []);
+  assert.equal(result.pending, false);
+  assert.equal(result.leaked, false);
+  assert.equal(result.attempts.length, 2);
+  assert.equal(result.attempts[0], result.attempts[1]);
+  assert.equal(fake.turns.length, 1);
+  assert.equal(fake.turns[0].params.sessionId, "s-a1");
+  assert.deepEqual(fake.turns[0].params.input.attachments.map(({ name }) => name), ["说明.txt"]);
 });

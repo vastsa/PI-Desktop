@@ -157,6 +157,8 @@ export type AgentCompactResponse = {
 export type ToolPermissionRequest = {
   requestId: string;
   sessionId: string;
+  /** Originating runtime turn when known; not necessarily the session's current turn. */
+  turnId?: string;
   toolCallId: string;
   toolName: string;
   argsPreview: unknown;

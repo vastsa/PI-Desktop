@@ -36,7 +36,7 @@ const richTranscript = [
 ];
 
 /** A fake Desktop: host-core catalog, Agent Host bridge and internal IPC. */
-export function desktop() {
+export function desktop({ dataDir } = {}) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -55,6 +55,22 @@ export function desktop() {
   const turns = [];
   const activeTurns = new Map();
   const queue = new Map();
+  const permissions = new Map([["s-b1", [{}]]]);
+  const decisions = [];
+  let permissionSequence = 0;
+  function requestToolPermission(sessionId, toolName = "Bash") {
+    const requestId = `permission-${++permissionSequence}`;
+    const request = {
+      requestId, sessionId, toolName, toolCallId: `call-${permissionSequence}`, risk: "high",
+      argsPreview: { command: "fixture only", path: "/private/workspace/file", content: "fixture-secret" },
+      reason: "Runs a shell command in your workspace",
+      turnId: activeTurns.get(sessionId),
+    };
+    permissions.set(sessionId, [...(permissions.get(sessionId) ?? []), request]);
+    workspace.ingest({ sessionId, event: { type: "tool_permission_request", request } });
+    return requestId;
+  }
+  const recorded = new Map();
   const providers = [
     { id: "local-ai", name: "Local AI", enabled: true, authKind: "none", models: [
       { id: "swift-chat", alias: "Swift" }, { id: "steady-chat", alias: "Steady" },
@@ -77,12 +93,12 @@ export function desktop() {
             ...session,
             messageStart: 0,
             hasMoreBefore: false,
-            messages: params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
+            messages: [...(params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
               { id: "m1", role: "user", content: "hello" },
               { id: "m2", role: "assistant", content: "hi there" },
               { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash" },
               { id: "m4", role: "assistant", content: "nested", parentToolCallId: "t1" },
-            ],
+            ]), ...(recorded.get(params.id) ?? [])],
           },
         };
       }
@@ -97,9 +113,14 @@ export function desktop() {
           throw Object.assign(new Error("busy"), { code: "AGENT_BUSY" });
         }
         const id = `turn-${turns.length}`;
-        if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text }]);
+        turns.at(-1).runtimeId = `run-${id}`;
+        if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text, attachments: params.input.attachments }]);
         else activeTurns.set(params.sessionId, `run-${id}`);
         return { turn: { id } };
+      },
+      activeRuntimeTurnId(sessionId, subject) {
+        const id = activeTurns.get(sessionId);
+        return turns.some((entry) => entry.runtimeId === id && entry.params.sessionId === sessionId && entry.principal.subject === subject) ? id : undefined;
       },
     },
     queue: {
@@ -108,7 +129,7 @@ export function desktop() {
         for (const [key, entries] of queue) queue.set(key, entries.filter((entry) => entry.id !== turnId));
       },
     },
-    pendingInteractiveRequests: async (sessionId) => ({ asks: [], permissions: sessionId === "s-b1" ? [{}] : [] }),
+    pendingInteractiveRequests: async (sessionId) => ({ asks: [], permissions: permissions.get(sessionId) ?? [] }),
   };
   const organization = {
     read: () => structuredClone(meta),
@@ -120,10 +141,11 @@ export function desktop() {
   const workspaceDeps = {
     getHost: () => host,
     getBridge: () => bridge,
-    channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort" },
+    channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort", toolResolvePermission: "resolveTool" },
     acquireSessionOperation: async () => () => {},
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
     activeTurns,
+    isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
       calls.push([channel, args]);
       if (channel === "create") {
@@ -146,15 +168,27 @@ export function desktop() {
         activeTurns.delete(args[0].sessionId);
         return { ok: true };
       }
+      if (channel === "resolveTool") {
+        const [resolution] = args;
+        for (const [sessionId, items] of permissions) {
+          if (!items.some(({ requestId }) => requestId === resolution.requestId)) continue;
+          permissions.set(sessionId, items.filter(({ requestId }) => requestId !== resolution.requestId));
+          decisions.push(resolution);
+          return { ok: true };
+        }
+        throw Object.assign(new Error("permission no longer pending"), { errorCode: "NOT_FOUND" });
+      }
       return {};
     },
   };
   const workspace = createLanWorkspace({
     ...workspaceDeps,
+    dataDir,
+    log: () => {},
     organization,
     notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
   });
-  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups };
+  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */
@@ -163,13 +197,14 @@ export function browser(origin) {
   let csrf = "";
   const cookie = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
   const request = async (method, path, body, extra = {}) => {
+    const multipart = body instanceof FormData;
     const headers = { Accept: "application/json", ...extra };
     if (jar.size) headers.Cookie = cookie();
     if (method === "POST") {
-      headers["Content-Type"] = "application/json";
+      if (!multipart) headers["Content-Type"] = "application/json";
       if (csrf && !("X-CSRF-Token" in extra)) headers["X-CSRF-Token"] = csrf;
     }
-    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? JSON.stringify(body ?? {}) : undefined });
+    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? (multipart ? body : JSON.stringify(body ?? {})) : undefined });
     for (const raw of response.headers.getSetCookie()) {
       const [pair] = raw.split(";");
       const [name, value] = pair.split("=");
