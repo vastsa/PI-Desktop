@@ -45,7 +45,14 @@ export async function referenceComposerFiles(
 export async function discardComposerFileReference(dataDir: string, localReference: string): Promise<void> {
   if (!UUID.test(localReference)) throw new Error("invalid file reference id");
   const root = await referenceRoot(dataDir);
-  await rm(join(root, `${localReference}.json`), { force: true });
+  const recordPath = join(root, `${localReference}.json`);
+  const canonical = await realpath(recordPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (canonical === null) return;
+  if (canonical !== recordPath) throw new Error("file reference record was redirected");
+  await rm(recordPath, { force: true });
 }
 
 /**

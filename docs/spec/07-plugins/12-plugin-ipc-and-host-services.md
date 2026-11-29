@@ -175,7 +175,7 @@ selection invalidates it even if the user returns before a pending check ends.
 If the file or project becomes unavailable before the reference is stored,
 the drop is ignored.
 If the drop target changes while Main stores the reference, Main discards the
-unclaimed record.
+unclaimed record only if its path still resolves to the original record path.
 
 ## 4.1 Events (host → plugin process)
 
