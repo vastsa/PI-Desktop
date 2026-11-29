@@ -750,7 +750,7 @@ their separate platform acceptance.
 ## LAN WebUI MVP acceptance
 
 These scenarios qualify the [LAN companion](../../01-product/03-lan-webui-mvp.md),
-not the SSH remote Host, a standalone server, or a public Gateway. For all eight:
+not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
 **Milestone:** M6+ (WebUI MVP). **Status:** Partially automated — pairing
 guards, HTTP commands and organization merge run in
 `apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
@@ -943,3 +943,24 @@ fixtures; do not use a user's running instance.
   every token. At p95 the initial usable catalog and committed peer changes each
   take ≤2 seconds; initial history fetch contains at most 100 items.
 - **Acceptance:** C, D; W07.
+
+### E2E-277: Send files and images from the LAN browser
+
+- **Preconditions:** A paired browser can open a writable local Agent project
+  conversation and a temporary conversation. Use a deterministic fixture
+  provider, a text file, a supported image, and an oversized file.
+- **Steps:** Select two files and remove one, switch conversations and return,
+  then send. Repeat with no text and queue an attachment during a reply.
+  Cut the connection during send, reconnect and explicitly retry the same
+  draft. Try a forged image MIME, oversized selection, archived or Plan
+  session, and device revocation during upload admission. Reopen accepted
+  work in the browser and on Desktop.
+- **Expected:** Only the selected files are transferred on Send or Queue, in
+  order, to one turn in the intended session. A compatible model can inspect
+  a supported image and ordinary files use normal file-tool access. On
+  failure the draft survives; a proven replay does not repeat admission.
+  Invalid uploads do not start a turn or write to a project. A forged MIME
+  does not inline arbitrary bytes. Web history and the queue show metadata
+  only; Desktop uses its ordinary attachment display and permission policy.
+- **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
+- **Acceptance:** B, C, E; W04, W05, W06, W07.

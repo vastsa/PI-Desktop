@@ -24,7 +24,7 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 | W01 | Enable intentionally, pair over the LAN, disconnect or revoke | E2E-269, E2E-274 |
 | W02 | Find, switch and organize existing shared projects | E2E-270, E2E-274, E2E-275 |
 | W03 | Find, create, rename, pin, archive and restore sessions in the right scope | E2E-270, E2E-271, E2E-275 |
-| W04 | Continue a real desktop chat, see progress, decide eligible tool requests when authorized, answer ordinary questions and stop work | E2E-271, E2E-272 |
+| W04 | Continue a real desktop chat, see progress, decide eligible tool requests when authorized, send file attachments, answer ordinary questions and stop work | E2E-271, E2E-272, E2E-277 |
 | W05 | Move between clients, refresh or reconnect without losing or repeating work | E2E-270, E2E-271, E2E-273 |
 | W06 | Revoke paired devices, opt in to one-time tool approvals per device, and keep other elevated actions on Desktop | E2E-269, E2E-272, E2E-274 |
 | W07 | Complete the journey on a phone, with a keyboard or screen reader, and with long histories | E2E-276 |
@@ -122,14 +122,23 @@ invalidate stale rows and deep links; do not redirect to a different session.
   requested before navigating away must not change the new view's messages,
   pagination cursor or scroll position. Render
   user/assistant text, safe Markdown, code and bounded tool summaries in order.
-  Unsupported cards or attachments get a typed, non-executable placeholder;
+  Files and images in history are non-executable filename and size chips;
   do not fetch embedded remote images or open local files from transcript text.
-- Send text once, show admission/queued status separately from streaming, and
+- Send text or attachments once, show admission/queued status separately from streaming, and
   reconcile optimistic text with the Host record. When busy, expose a distinct
   **Queue message** action if offered; otherwise keep the draft and say busy.
   Show queued entries and allow cancellation of an authorized, not-yet-started
   turn. **Stop generation** targets the named active turn (RACP `turn/interrupt`),
   preserves partial output and never stops a different turn after a race.
+- **Attach files** selects one or more local files in a writable ordinary local
+  Agent conversation, including Temporary conversations. Show name and size
+  and let the user remove any selection before sending. Keep those files in
+  the open tab's session draft; upload only on **Send** or **Queue message**.
+  A file-only message is valid. Show upload status and keep the files and text
+  after a failed send without automatic replay. Keep a selection across route
+  refreshes within the open tab, not across a full page reload or sign-out.
+  Supported raster images use the existing model-aware Desktop transport;
+  other uploads are ordinary file references for the existing tool path.
 - An ordinary Host-typed question with supported text/choice fields can be
   answered from a paired chat-capable browser; the first valid answer wins.
   Classification comes from the Host, not question text.
@@ -157,7 +166,7 @@ transcript store, remote provider copy, or browser-owned execution/queue.
 |---|---|
 | Project/session IDs, membership, labels, pins, archives, transcripts, turns, queue, pending interactions and their resolutions | Selected project/session, route, filters, sidebar expansion, scroll, focus and unsent draft |
 
-The browser API is a small WebUI-specific HTTP/JSON surface with same-origin SSE
+The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
 change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
 `/v1/sessions/:id/turns`, `/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
 maps onto existing Desktop handlers and Agent Host turn admission rather than
@@ -186,6 +195,17 @@ request via the existing local Host flow and returns `{ ok: true }`. The
 listener checks the still-valid device grant and the active request before
 dispatch. A resolved or mismatched target returns `TOOL_APPROVAL_STALE`;
 the same idempotent retry does not execute again.
+
+`GET /v1/sessions/:id` advertises `attachmentLimits: { count, fileBytes,
+totalBytes }` only when uploads are supported for the session, and may include
+`attachments: [{ kind, name, size? }]` on history messages and queued entries.
+`POST /v1/sessions/:id/turns` still accepts JSON text. An attachment send uses
+`multipart/form-data`: one `text` field (possibly empty), one `queue` field
+(`0` or `1`), and repeated `files` parts. A UUID v4 `Idempotency-Key` also
+identifies the optimistic user row. While the request is remembered by the
+listener, retrying the same logical payload reuses its result across multipart
+boundaries; different input on that key conflicts. No raw path fields or
+client file IDs are accepted. See [LAN attachments](../../adr/lan-webui-attachments.md).
 
 - Mutations carry a principal-bound idempotency key; organization edits carry
   the last observed resource revision and an **explicit desired value**, not
@@ -238,7 +258,7 @@ diagnostics that the safe transcript projection does not already expose.
 | Operation | Available after pairing | Not exposed by pairing |
 |---|---|---|
 | View | Local project and temporary catalogs, safe history, activity and scoped events | Remote project metadata, paths, secrets or arbitrary file reads |
-| Chat | Create, select a configured model in an idle local Agent conversation, send/queue, interrupt, cancel queued work, answer ordinary typed questions when supported | Shell endpoint, raising permission mode, configuring providers |
+| Chat | Create, select a configured model in an idle local Agent conversation, send/queue text and bounded attachments, interrupt, cancel queued work, answer ordinary typed questions when supported | Host-file uploads by path, attachment downloads, shell endpoint, remote approvals, raising permission mode, configuring providers |
 | Organize | Rename, set pin, set archive/restore on eligible objects | Permanent delete, project registration/root editing, granting roles |
 | Tool approvals | With a separate Desktop grant: allow once or deny a live `Bash`, `Write`, or `Edit` request in an eligible local Agent turn from the same device | Tool arguments, Desktop-originated or other-device approvals, remembered grants, Plan/Goal decisions |
 
@@ -265,6 +285,14 @@ Resolve the immutable request ID once through host-core; a competing Desktop
 decision or cancellation wins if it removed the request first. The browser
 receives no command, file path, content, or other tool arguments.
 
+Uploads are accepted only for a writable ordinary local Agent session and
+remain bound to that session. Main generates new paths under its private
+scratch directory. Nothing overwrites a project file or is served to browsers.
+Recheck the paired device and writable scope before turn dispatch; discard
+known unadmitted batches. An admitted turn or one whose outcome is unknown
+retains its files under the existing scratch lifecycle so transcript and queue
+references are not broken. No upload contents or filenames enter LAN logs.
+
 Session archive is **owner-only** in RACP. The LAN WebUI does not reuse RACP
 `session/archive` and never grants a phone the owner role. The WebUI checks
 its organize operations against the current local catalog and only writes
@@ -283,8 +311,10 @@ code in a fragment; the browser removes it before sending requests, and
 submits it only in the pairing POST body. Serve assets locally
 under a restrictive CSP; never cache authenticated data (`no-store`). Logs
 record only start/stop and failure codes, not prompts, history, codes or
-cookies. Bound request bodies (300 KiB), prompts (256 KiB), pages (50 items)
-and devices (16); never silently truncate input.
+cookies. Bound JSON bodies (300 KiB), prompts (256 KiB), pages (50 items) and
+devices (16). Limit attachments to 5 files, 10 MiB per file, 20 MiB total, and
+two concurrent upload requests per listener. The multipart body cap is 20 MiB
+plus 512 KiB for text and framing. Never silently truncate incoming files.
 
 ## 7. Phone usability and service targets (W07)
 
@@ -356,15 +386,15 @@ and devices (16); never silently truncate input.
    records, then exercise both clients together, including empty/new/existing
    projects and sessions, device revocation and a lost reply. Do not count an
    independent headless session or a mock renderer as the real user journey.
-3. **Release gate:** all P0 rows and E2E-269 through E2E-276 must pass on the
+3. **Release gate:** all P0 rows and E2E-269 through E2E-277 must pass on the
    candidate, including physical iPhone/Safari and Android/Chrome on a real
    LAN. Use isolated profiles, deterministic model/tool fixtures, no real
    secrets or paid providers. This document supplies no real-device evidence.
 
 **After P0, not release dependencies:** creating/importing projects or editing
-roots, moving/forking or permanently deleting sessions, attachments/files/diffs,
-Plan/Goal authoring and approvals, terminal, plugins/settings, notifications and
-offline sending.
+roots, moving/forking or permanently deleting sessions, downloading
+attachments or browsing project files/diffs, Plan/Goal authoring and approvals,
+terminal, plugins/settings, notifications and offline sending.
 No public relay, account service, Internet exposure or standalone WebUI Agent
 is part of this product increment.
 
@@ -380,7 +410,7 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 |---|---|---|
 | W01 | Off by default; remembers opt-in, binding and unexpired pairings across launches; one-time-code pairing with copy and QR; explicit disable revokes access | HTTPS (deliberately deferred) |
 | W02/W03 | Local projects and temporary conversations; search; archived filter; rename, pin, archive/restore with revision conflicts; new session in the explicit project; conversations of an archived project read-only until the project is restored | Reuse of an existing empty session |
-| W04 | Paged history; live assistant text; send; queue; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback | Answering ordinary questions from the browser |
+| W04 | Paged history; live assistant text; send/queue text and attachments; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback, “waiting on Desktop” when the grant is off or input is required | Answering ordinary questions from the browser |
 | W05 | Idempotency keys for every mutation; SSE change notices with refetch; reconnect banner | Cursor-based replay (refetch is used instead) |
 | W06 | Device revocation; non-owner principal under the remote `ask` ceiling, enforced per turn by host-core (including queued and delegated work); plan/goal and remote sessions read-only or hidden | Idle (30 min) session expiry; canceling already queued work on device revocation |
 | W07 | Phone-first layout, 44 px targets, English and Simplified Chinese, IME-safe Enter | Screen-reader and large-catalog qualification |
@@ -390,8 +420,10 @@ Automated coverage: `apps/desktop/test/lan-webui-organization.test.mjs`,
 `lan-webui-restart.test.mjs` (saved startup and pairing lifecycle),
 `lan-webui-user-path.test.mjs` (real HTTP listener, fake Desktop),
 `lan-webui-archive-admission.test.mjs` (archived-parent read-only, archive/send
-ordering, refused ceiling), `lan-webui-tool-approvals.test.mjs` (device and turn
-scoping, revocation, one-time decisions), and `lan-webui-settings-user-path.test.mjs`
+ordering, refused ceiling), `lan-webui-attachments.test.mjs` (HTTP limits,
+scope, file preparation and cleanup), `lan-webui-tool-approvals.test.mjs`
+(device and turn scoping, revocation, one-time decisions), and
+`lan-webui-settings-user-path.test.mjs`
 (isolated Desktop System settings).
 The phone-size Electron Chromium journey runs separately with
 `pnpm test:e2e:lan-webui` on the Electron-equipped CI runner.

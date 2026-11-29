@@ -35,7 +35,7 @@ export function listLanInterfaces(source = networkInterfaces()): LanInterface[] 
 }
 
 export function createLanWebUiService(deps: {
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
   dataDir: string;
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
@@ -45,6 +45,8 @@ export function createLanWebUiService(deps: {
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
   const workspace = createLanWorkspace({
     ...deps.workspace,
+    dataDir: deps.dataDir,
+    log: deps.log,
     organization,
     notifyDesktop: (sessionId, reason = "lan.webui") =>
       deps.sendToRenderer(IPC.event.sessionsChanged, { reason, ...(sessionId ? { sessionId } : {}) }),

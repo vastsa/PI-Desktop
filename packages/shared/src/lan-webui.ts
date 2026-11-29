@@ -3,6 +3,7 @@
  * No native paths, host RPC or provider secrets cross this boundary.
  */
 export const LAN_TEMPORARY_PROJECT = "__temporary__";
+export const LAN_ATTACHMENT_LIMITS = { count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 } as const;
 export interface LanProject {
   id: string;
   label: string;
@@ -39,10 +40,17 @@ export interface LanPage<T> {
   items: T[];
   nextCursor: string | null;
 }
+/** Filename and size only, never a native path or attachment bytes. */
+export interface LanAttachmentSummary {
+  kind: "file" | "image";
+  name: string;
+  size?: number;
+}
 export interface LanMessage {
   id: string;
   role: "user" | "assistant" | "tool";
   text: string;
+  attachments?: LanAttachmentSummary[];
 }
 /** A minimal projection: no tool arguments or native paths are sent to the browser. */
 export interface LanToolApproval {
@@ -59,10 +67,12 @@ export interface LanConversation {
   waiting: "approval" | "input" | null;
   /** A live tool request this device may decide. Older Desktop builds omit it. */
   toolApproval?: LanToolApproval | null;
-  queue: Array<{ id: string; text: string }>;
+  queue: Array<{ id: string; text: string; attachments?: LanAttachmentSummary[] }>;
   modelLabel: string | null;
   /** Whether the session is eligible for model changes when idle. */
   canSelectModel?: boolean;
+  /** Present only where this browser can send attachments. */
+  attachmentLimits?: { count: number; fileBytes: number; totalBytes: number };
 }
 export interface LanModelRef {
   providerId: string;

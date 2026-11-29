@@ -7,6 +7,7 @@ export const ptBREntries: ChangelogEntry[] = [
     highlights: [
       "Vincule um celular, tablet ou computador na mesma rede local para continuar conversas do desktop, navegar pelos projetos e trocar o modelo da sessão pelo navegador.",
       "Permita que um dispositivo confiável da WebUI na rede local aceite ou negue solicitações de ferramentas nas tarefas que iniciou, sem alterar as permissões da sessão.",
+      "Anexe arquivos e imagens às mensagens da WebUI na rede local. Se o envio falhar, o rascunho é preservado.",
       "Abra o gerenciador de arquivos uma vez para adicionar sua aba às outras sessões do projeto. Fechar a aba ou abrir o painel lateral afeta apenas a sessão atual.",
       "As quebras de linha não acrescentam mais linhas vazias nem caracteres invisíveis extras. Desfazer restaura a última linha vazia excluída.",
       "As habilidades selecionadas no menu / aparecem como etiquetas individuais no campo de mensagem.",

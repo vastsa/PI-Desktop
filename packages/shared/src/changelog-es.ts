@@ -7,6 +7,7 @@ export const esEntries: ChangelogEntry[] = [
     highlights: [
       "Vincula un móvil, una tableta o un ordenador en la misma red local para continuar chats de escritorio, explorar proyectos y cambiar el modelo de la sesión desde el navegador.",
       "Permite que un dispositivo de confianza de la WebUI en red local apruebe o rechace solicitudes de herramientas en las tareas que inició, sin cambiar los permisos de la sesión.",
+      "Adjunta archivos e imágenes a los mensajes de la WebUI en red local. El borrador se conserva si falla el envío.",
       "Abre el gestor de archivos una vez para añadir su pestaña a las demás sesiones del proyecto. Cerrar la pestaña o abrir el panel lateral solo afecta a la sesión actual.",
       "Los saltos de línea ya no añaden líneas ni caracteres invisibles de más. Deshacer restaura la última línea vacía eliminada.",
       "Las habilidades seleccionadas en el menú / aparecen como etiquetas individuales en el editor.",

@@ -386,7 +386,8 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 * Turn on **Settings → System → LAN WebUI** — it is off by default
 * Pair a browser by scanning a QR code or entering a one-time 6-digit code
 * Browse, search, and organize projects and sessions
-* Start a new session, send messages, queue prompts, or stop generation
+* Start a new session, send messages with files or images, queue prompts, or stop generation
+* Use **Attach files** in the composer; up to 5 files, 10 MiB each and 20 MiB per message
 * Switch the model for the next turn and answer the agent's ordinary questions
 * Remove a paired device or turn the service off at any time
 

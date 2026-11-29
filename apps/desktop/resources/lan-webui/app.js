@@ -36,6 +36,7 @@
     events: null,
     refreshTimer: null,
     renderToken: 0,
+    uploadingSession: null,
     sending: false,
     syncComposer: null,
     // Scroll offsets per list route, restored when the browser goes back.
@@ -183,14 +184,15 @@
 
   async function api(method, path, body, key) {
     const headers = { Accept: "application/json" };
+    const multipart = body instanceof FormData;
     if (method === "POST") {
-      headers["Content-Type"] = "application/json";
+      if (!multipart) headers["Content-Type"] = "application/json";
       if (state.me?.csrf) headers["X-CSRF-Token"] = state.me.csrf;
       if (key) headers["Idempotency-Key"] = key;
     }
     let response;
     try {
-      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? JSON.stringify(body || {}) : undefined });
+      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? (multipart ? body : JSON.stringify(body || {})) : undefined });
     } catch {
       throw new ApiError(0, "NETWORK");
     }
@@ -224,6 +226,8 @@
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     onSavingChange: () => state.syncComposer?.(),
   });
+  const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
+  const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
 
   async function loadAll(path) {
     const items = [];
@@ -672,9 +676,10 @@
     const role = roleLabel[item.role] ? item.role : "assistant";
     const classes = ["msg", role, extraClass].filter(Boolean).join(" ");
     const label = el("span", { class: "sr-only", text: `${t(roleLabel[role])}: ` });
-    if (role === "assistant") return el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions)]);
+    const files = attachmentChips(item.attachments, t);
+    if (role === "assistant") return el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files]);
     if (role === "tool") return el("div", { class: classes }, [label, icon("tool", "sm"), el("span", { text: item.text })]);
-    return el("div", { class: classes }, [label, document.createTextNode(item.text)]);
+    return el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
   }
   /** Consecutive tool calls fold into one quiet step summary. */
   function steps(run, open) {
@@ -735,8 +740,15 @@
     if (!list) return [];
     const count = (text) => userCount(items, text);
     const queued = new Set(queue.map((entry) => entry.text.trim()));
+    const queuedIds = new Set(queue.map((entry) => entry.id));
+    const messageIds = new Set(items.filter((item) => item.role === "user").map((item) => item.id));
     const now = Date.now();
-    const left = list.filter((entry) => !(count(entry.text) > entry.seen || queued.has(entry.text) || (entry.acked && now - entry.acked > PENDING_TTL)));
+    const left = list.filter((entry) => {
+      const recorded = entry.messageId
+        ? messageIds.has(entry.messageId) || queuedIds.has(entry.turnId)
+        : count(entry.text) > entry.seen || queued.has(entry.text);
+      return !recorded && !(entry.acked && now - entry.acked > PENDING_TTL);
+    });
     if (left.length) state.pending.set(sessionId, left);
     else state.pending.delete(sessionId);
     return left;
@@ -847,7 +859,7 @@
       return node;
     };
     messages.append(...transcript(items, chatState.open, running, mark));
-    for (const entry of pending) messages.append(mark(message({ role: "user", text: entry.text }, "pending"), `pending:${entry.text}`));
+    for (const entry of pending) messages.append(mark(message({ ...entry, role: "user" }, "pending"), `pending:${entry.messageId || entry.text}`));
     if (conversation.liveText) messages.append(mark(message({ role: "assistant", text: conversation.liveText }, "live"), "live"));
     else if (running && !conversation.waiting) {
       messages.append(mark(el("div", { class: "working" }, el("span", { class: "shimmer", text: t("working") })), "working"));
@@ -882,7 +894,8 @@
 
     const queue = conversation.queue.length
       ? el("div", { class: "queue" }, conversation.queue.map((entry) => el("div", { class: "queue-item" }, [
-          el("span", { class: "queue-text" }, [el("span", { class: "queue-label", text: t("queued") }), el("span", { class: "queue-body", text: entry.text })]),
+          el("div", { class: "queue-text" }, [el("span", { class: "queue-label", text: t("queued") }),
+            entry.text ? el("span", { class: "queue-body", text: entry.text }) : null, attachmentChips(entry.attachments, t)]),
           el("button", {
             type: "button",
             class: "icon-btn",
@@ -925,6 +938,13 @@
   function buildComposer(sessionId, conversation) {
     const running = Boolean(conversation.activeTurnId);
     const modelTrigger = conversation.canSelectModel ? modelPicker.trigger(sessionId, conversation.modelLabel) : null;
+    const route = state.route;
+    const deviceId = state.me?.access.deviceId;
+    const sameDevice = () => state.me?.access.deviceId === deviceId;
+    const sameChat = () => sameDevice() && state.route === route;
+    const limits = conversation.attachmentLimits;
+    const files = attachmentDraft.controls(sessionId, limits, () => sameChat() && state.online && !state.sending);
+    const uploadStatus = el("p", { class: "upload-status", role: "status", text: t("uploadingAttachments"), hidden: true });
     const input = el("textarea", {
       id: "composer-input", rows: "1", "aria-label": t("composer"),
       placeholder: running ? t("composerFollowUp") : t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
@@ -944,12 +964,15 @@
           onclick: () => api("POST", `/v1/turns/${enc(conversation.activeTurnId)}:interrupt`, { sessionId }, newKey()).then(() => render({ refresh: true }), fail),
         }, icon("stop"))
       : null;
-    // One obvious action: Stop while a reply runs, Send (or queue) once there is text.
+    // Show Send or Queue for either text or files; Stop stays available while running.
     const sync = () => {
-      const hasText = Boolean(input.value.trim());
-      send.hidden = running && !hasText;
+      const haveFiles = attachmentDraft.list(sessionId).length > 0;
+      const hasDraft = Boolean(input.value.trim()) || haveFiles;
+      send.hidden = running && !hasDraft;
       const savingModel = modelPicker.isSaving(sessionId);
-      send.disabled = state.sending || savingModel || !hasText || !state.online;
+      send.disabled = state.sending || savingModel || !hasDraft || !state.online || (haveFiles && !limits);
+      files.sync(!state.online || state.sending, state.sending);
+      uploadStatus.hidden = state.uploadingSession !== sessionId;
       if (modelTrigger) {
         const busy = running || conversation.waiting || conversation.queue.length || state.sending;
         const restriction = !state.online ? "NETWORK" : busy ? "MODEL_BUSY" : null;
@@ -970,30 +993,45 @@
     });
     const submit = async () => {
       const text = input.value.trim();
-      if (!text || state.sending || modelPicker.isSaving(sessionId) || !state.online) return;
+      const selected = attachmentDraft.list(sessionId);
+      if (!sameChat() || (!text && !selected.length) || state.sending || modelPicker.isSaving(sessionId) || !state.online || (selected.length && !limits)) return;
+      const attempt = selected.length ? attachmentDraft.attempt(sessionId, text, selected, running) : null;
       state.sending = true;
+      state.uploadingSession = attempt ? sessionId : null;
       // Show the message at once; the Host record replaces it when it lands.
-      const entry = { text, seen: userCount(chatState.items, text), acked: 0 };
+      const entry = { text, seen: userCount(chatState.items, text), acked: 0,
+        ...(attempt ? { messageId: attempt.key, attachments: selected.map(attachmentSummary) } : {}) };
       state.pending.set(sessionId, [...(state.pending.get(sessionId) ?? []), entry]);
       state.drafts.delete(sessionId);
       input.value = "";
+      if (attempt) attachmentDraft.set(sessionId, []);
       fit();
       sync();
       document.querySelector(".chat-empty")?.remove();
-      document.querySelector(".messages")?.append(message({ role: "user", text }, "pending enter"));
-      chatState.keys?.add(`pending:${text}`);
+      document.querySelector(".messages")?.append(message({ ...entry, role: "user" }, "pending enter"));
+      chatState.keys?.add(`pending:${entry.messageId || text}`);
       document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
       try {
-        await api("POST", `/v1/sessions/${enc(sessionId)}/turns`, { text, queue: running }, newKey());
+        const result = await api("POST", `/v1/sessions/${enc(sessionId)}/turns`,
+          attempt ? attachmentBody(attempt) : { text, queue: running }, attempt?.key ?? newKey());
+        entry.turnId = result?.id;
+        if (attempt && sameDevice()) attachmentDraft.forget(sessionId);
         entry.acked = Date.now();
       } catch (error) {
         state.pending.set(sessionId, (state.pending.get(sessionId) ?? []).filter((candidate) => candidate !== entry));
-        // Never lose what was typed: put it back for another try.
-        const current = state.drafts.get(sessionId) ?? "";
-        state.drafts.set(sessionId, current ? `${text}\n${current}` : text);
-        fail(error);
+        if (!attempt || sameDevice()) {
+          // Recover the exact local files; a connection failure doesn't trigger an automatic resend.
+          const current = state.drafts.get(sessionId) ?? "";
+          state.drafts.set(sessionId, [text, current].filter(Boolean).join("\n"));
+          if (attempt) {
+            if (error.code !== "NETWORK" && error.code !== "FAILED") attachmentDraft.forget(sessionId);
+            attachmentDraft.set(sessionId, selected);
+          }
+        }
+        if (sameChat()) fail(error);
       } finally {
         state.sending = false;
+        state.uploadingSession = null;
       }
       await render({ refresh: true });
     };
@@ -1005,7 +1043,11 @@
     });
     setTimeout(fit, 0);
     sync();
-    return el("div", { class: modelTrigger ? "composer has-model-picker" : "composer" }, [input, modelTrigger, el("div", { class: "actions" }, [stop, send])]);
+    const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
+    return el("div", { class: modelTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
+      withFileControls ? files.tray : null, input, uploadStatus, modelTrigger,
+      el("div", { class: "actions" }, [files.add, stop, send]),
+    ]);
   }
 
   async function render(options = {}) {
@@ -1072,6 +1114,7 @@
   }
 
   function showPair(message, prefill = "") {
+    attachmentDraft.clear();
     modelPicker.dismiss();
     closeEvents();
     setOffline(false);
