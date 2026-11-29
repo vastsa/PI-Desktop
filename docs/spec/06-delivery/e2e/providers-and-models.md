@@ -2304,8 +2304,9 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   never reaches login and is retryable. Multiple same-vendor accounts retain
   separate credentials. The standalone bundle executes the actual ChatGPT and
   Meta OAuth flows from outside the repository with empty `NODE_PATH`, including
-  PKCE, callback validation and token conversion. Legacy Codex credentials remain
-  unchanged; account deletion leaves the installation identity and other accounts.
+  PKCE, callback validation and token conversion. The ChatGPT authorization URL
+  carries `agent_name_hint=PI-Desktop`. Legacy Codex credentials remain unchanged;
+  account deletion leaves the installation identity and other accounts.
 - **Acceptance**: Offline identity/account/module-loading contracts pass.
 - **Status**: Offline integration covered. Installed Electron artifact loading,
   Anthropic/Codex/Copilot flow execution and final migration packaging NOT RUN.
