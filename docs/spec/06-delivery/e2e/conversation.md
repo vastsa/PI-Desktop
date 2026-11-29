@@ -38,7 +38,10 @@ For a compatible File Manager, drag a regular file from its tree to the real
 Composer across the two Electron web contents. Check that one removable file
 card appears without sending or copying bytes, existing draft text survives,
 and the source file remains in place. Cancel with Escape and drop outside the
-Composer. Neither action may add a card. Repeat on a local secondary project
+Composer. Neither action may add a card. Start a new drag after each attempt
+and verify it can still add the correct file. The Host regression test also
+starts two drags before redeeming either and checks that each token resolves
+only its own file once. Repeat on a local secondary project
 folder and verify native OS file drops and local tree moves still work. In a
 blocked Composer, verify the target stays inactive. Switch to an isolated
 worktree session and confirm dropping a file from the project checkout leaves

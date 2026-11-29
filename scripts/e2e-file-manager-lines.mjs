@@ -200,24 +200,34 @@ try {
       await run("/usr/sbin/screencapture", ["-x", "-l", windowId.split(":")[1], join(directory, `${name}.png`)]);
     };
     await capture("before");
-    await nativeGesture(input);
-    await chip.waitFor();
-    assert.equal(await chip.count(), 1);
-    assert.match(await input.innerText(), /Keep this draft/);
-    assert.equal(requests.length, 0);
+    const dropFile = async () => {
+      await nativeGesture(input);
+      await chip.waitFor();
+      assert.equal(await chip.count(), 1);
+      assert.match(await input.innerText(), /Keep this draft/);
+      assert.equal(requests.length, 0);
+    };
+    const removeChip = async () => {
+      await chip.locator(".composer-chip-remove").click();
+      assert.equal(await chip.count(), 0);
+    };
+    await dropFile();
     assert.equal(await readFile(source, "utf8"), "saved first line\nsaved second line\n");
     await capture("after");
     if (process.env.PI_FILE_MANAGER_DRAG_EVIDENCE_DIR) {
       await shell.locator(".composer-shell").screenshot({ path: join(process.env.PI_FILE_MANAGER_DRAG_EVIDENCE_DIR, "composer.png") });
     }
-    await chip.locator(".composer-chip-remove").click();
-    assert.equal(await chip.count(), 0);
+    await removeChip();
     await nativeGesture(shell.locator(`[data-sidebar-session-row="${sessionId}"]`).first());
     assert.equal(await chip.count(), 0, "dropping outside the Composer must not add a chip");
+    await dropFile();
+    await removeChip();
     await nativeGesture(input, "cancel");
     assert.equal(await chip.count(), 0, "Escape must cancel the drag");
+    await dropFile();
+    await removeChip();
     await input.fill("");
-    checks.push("native cross-view drop adds one removable whole-file draft card, while Escape and an outside drop add none");
+    checks.push("native cross-view drop adds one removable whole-file draft card before and after cancellation or an outside drop");
     stage("native-file-drop");
   }
   await editor.click();

@@ -164,9 +164,11 @@ The same eligible docked File Manager view also receives
 `pluginBridge.startComposerFileDrag({ workspace, path })`. Preload accepts it
 during a trusted native `dragstart` and writes an opaque token to the drag's
 data transfer. A drop handled by the Composer's main frame consumes that token
-once. Main rechecks the visible view, live registry version, project and
-session against Host storage, and admits only regular files contained in the
-local project of a non-isolated, non-remote session. This
+once. Starting another drag does not replace an unexpired token. Main purges
+expired tokens on drag start and keeps at most eight, evicting the oldest if
+the limit is reached. Main rechecks the visible view, live registry version,
+project and session against Host storage, and admits only regular files
+contained in the local project of a non-isolated, non-remote session. This
 adds the standard metadata-only whole-file card to the active draft.
 The drag is bound to the session selection at drag start; leaving that
 selection invalidates it even if the user returns before a pending check ends.

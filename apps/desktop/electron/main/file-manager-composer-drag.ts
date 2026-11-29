@@ -11,6 +11,7 @@ import {
 } from "./file-line-reference.ts";
 
 const DRAG_TTL_MS = 60_000;
+const MAX_PENDING_DRAGS = 8;
 type Target = NonNullable<ReturnType<typeof fileManagerComposerTarget>>;
 type DropSession = Pick<SessionSummary, "projectPath" | "remoteWorkspace" | "worktree">;
 
@@ -32,15 +33,14 @@ export function createFileManagerComposerDrag(
   dataDir: string,
   now = Date.now,
 ) {
-  let pending: {
-    token: string;
+  const pending = new Map<string, {
     senderId: number;
     workspace: string;
     path: string;
     target: Target;
     selectionRevision: number;
     expiresAt: number;
-  } | null = null;
+  }>();
 
   return {
     begin(senderId: number, payload: unknown): string | null {
@@ -54,20 +54,29 @@ export function createFileManagerComposerDrag(
       const target = fileManagerComposerTarget(context, senderId, workspace);
       if (!target || !target.selected.projectPath || !isAbsolute(target.selected.projectPath)) return null;
       if (!/^[A-Za-z0-9_-]+$/.test(target.selected.sessionId)) return null;
+      const startedAt = now();
+      for (const [token, drag] of pending) {
+        if (drag.expiresAt <= startedAt) pending.delete(token);
+      }
+      if (pending.size >= MAX_PENDING_DRAGS) {
+        const oldest = pending.keys().next();
+        if (!oldest.done) pending.delete(oldest.value);
+      }
       const token = randomUUID();
-      pending = {
-        token, senderId, workspace, path, target,
+      pending.set(token, {
+        senderId, workspace, path, target,
         selectionRevision: context.pluginSession.getSelectionRevision(),
-        expiresAt: now() + DRAG_TTL_MS,
-      };
+        expiresAt: startedAt + DRAG_TTL_MS,
+      });
       return token;
     },
 
     async drop(payload: unknown) {
       const input = payload as { token?: unknown; sessionId?: unknown } | null;
-      const drag = pending;
-      if (!drag || input?.token !== drag.token) return null;
-      pending = null;
+      if (typeof input?.token !== "string") return null;
+      const drag = pending.get(input.token);
+      if (!drag) return null;
+      pending.delete(input.token);
       const { target, path } = drag;
       const { sessionId, projectPath } = target.selected;
       if (drag.expiresAt <= now() || input.sessionId !== sessionId || !projectPath) return null;

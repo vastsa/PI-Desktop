@@ -83,6 +83,29 @@ test("the trusted File Manager drop yields a single reusable metadata-only file 
   assert.deepEqual((await readdir(root)).sort(), ["composer-file-references", "outside.txt", "project"]);
 });
 
+test("starting another file drag does not replace the first drag's token", async (t) => {
+  const f = await fixture(t);
+  const other = join(f.workspace, "other.txt");
+  await writeFile(other, "other fixture");
+  const first = f.begin();
+  const second = f.begin(other);
+  assert.ok(first && second);
+  assert.notEqual(first, second);
+  assert.equal((await f.drop(first))?.path, f.path);
+  assert.equal(await f.drop(first), null);
+  assert.equal((await f.drop(second))?.path, other);
+  assert.equal(await f.drop(second), null);
+});
+
+test("the pending drag limit evicts the oldest token", async (t) => {
+  const f = await fixture(t);
+  const [oldest, next, ...remaining] = Array.from({ length: 9 }, () => f.begin());
+  assert.ok(oldest && next && remaining.at(-1));
+  assert.equal(await f.drop(oldest), null);
+  assert.equal((await f.drop(next))?.path, f.path);
+  assert.equal((await f.drop(remaining.at(-1)))?.path, f.path);
+});
+
 test("switching away and back while the Host reads the session invalidates the drag", async (t) => {
   const f = await fixture(t);
   f.setAfterSessionRead(() => {
