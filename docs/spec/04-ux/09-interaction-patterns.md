@@ -1067,8 +1067,14 @@ may be retained while exactly one workspace supplies the visible shell context.
   only future model context and survives session switching/restart.
 - Each compaction adds one divider row to the transcript, immediately after the
   last message it covers, reading how many times the session has compacted and
-  the summary's estimated token cost (or that no summary was generated). The row
-  has no actions and is not selectable.
+  the summary's estimated token cost (or its no-summary/fallback status). When
+  summary text is available, **View summary** opens it in place; the same
+  button collapses it. Tab reaches the button, Enter/Space activates it, and
+  Escape within the disclosure closes it and returns focus to the button.
+  A live mark gains the control when the normal session detail supplies its
+  text; disclosure does not request a new read. Each checkpoint expands
+  independently for the current visit. Switching or reopening the session
+  resets all of its disclosures; nothing is persisted.
 - The context usage inspector keeps one muted line for the newest checkpoint,
   shown while its panel is open — the count and summary cost sit below the
   compact model/tool usage summaries without adding explanatory copy.
@@ -1747,6 +1753,9 @@ Project drag/drop follows these patterns:
   final anchor. Leaving follow for any disclosure is not a re-pin: the transcript
   stays where the reader put it, with jump-to-latest visible, until real scroll
   input, that control, a new turn or navigation releases the hold (D430).
+- Checkpoint summaries are an exception to leaving follow mode: toggling a
+  summary keeps a pinned view at the bottom and does not pull a detached reader
+  to the latest message. Long text scrolls inside the summary panel.
 - Scroll input is attributed to the scroller that can consume it. A press on a
   row, a control or an editable field is an ordinary click rather than the start
   of a scroll; a keystroke inside a text field belongs to that field; and input a

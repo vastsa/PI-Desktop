@@ -20,9 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import rehypeRaw from "rehype-raw";
-import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { rehypePlugins } from "../lib/markdown-rehype";
 import {
   advanceMarkdownBlocks,
   emptyMarkdownBlockCache,
@@ -434,6 +432,7 @@ function MermaidBlock({ code, ...position }: { code: string } & SourcePositionPr
 const MarkdownBlockContext = createContext({
   closedFence: false,
   renderDiagrams: true,
+  renderEmbeds: true,
   originalRaw: "",
 });
 
@@ -479,13 +478,13 @@ function PreBlock({
   children,
   ...rest
 }: ComponentProps<"pre"> & SourcePositionProps & { node?: unknown }) {
-  const { closedFence, renderDiagrams } = useContext(MarkdownBlockContext);
+  const { closedFence, renderDiagrams, renderEmbeds } = useContext(MarkdownBlockContext);
   const info = extractCode(children);
   // Hooks stay unconditional: the fence language and closed-ness can flip
   // between streaming renders, so the lookup must run on every render.
   const blockEntry = useSlotEntryForKey(
     "blockRenderer",
-    closedFence ? blockRendererCandidate(info?.lang ?? "") : undefined,
+    renderEmbeds && closedFence ? blockRendererCandidate(info?.lang ?? "") : undefined,
   );
   if (!info) return <pre {...rest}>{children}</pre>;
   if (
@@ -930,29 +929,14 @@ const staticRemarkPlugins = [
   remarkLocalImagePaths,
 ];
 
-// Extend the default schema only for the media elements rendered above, plus
-// `remark-math`'s math classes on `<code>`: the default `language-*` allow list
-// drops `math-display`, which leaves `rehype-katex` rendering TeX `\[ … \]`
-// (single-line or mid-paragraph) as inline math instead of display math.
-const sanitizeSchema = {
-  ...defaultSchema,
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [["className", /^language-./, "math-inline", "math-display"]],
-    img: [...(defaultSchema.attributes?.img || []), "src", "alt", "title", "className"],
-    audio: ["src", "controls", "preload", "className"],
-    video: ["src", "controls", "preload", "className", "poster"],
-    source: ["src", "type"],
-  },
-  tagNames: [
-    ...(defaultSchema.tagNames || []),
-    "audio",
-    "video",
-    "source",
-  ],
+// Reading a generated checkpoint must not fetch media or activate a plugin fence.
+const withoutMedia: Components = {
+  ...markdownComponents,
+  img: ({ alt }) => alt || null,
+  audio: () => null,
+  video: () => null,
+  source: () => null,
 };
-
-const rehypePlugins = [rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex] as Options["rehypePlugins"];
 
 /* ---------- block splitting ---------- */
 
@@ -977,6 +961,7 @@ const Block = memo(function MarkdownBlock({
   originalRaw,
   sourceOffset,
   renderDiagrams,
+  renderEmbeds,
   workspaceRoot,
   baseDir,
 }: {
@@ -984,6 +969,7 @@ const Block = memo(function MarkdownBlock({
   originalRaw: string;
   sourceOffset: number;
   renderDiagrams: boolean;
+  renderEmbeds: boolean;
   workspaceRoot?: string | null;
   baseDir?: string;
 }) {
@@ -991,9 +977,10 @@ const Block = memo(function MarkdownBlock({
     () => ({
       closedFence: isClosedFencedCodeBlock(raw),
       renderDiagrams,
+      renderEmbeds,
       originalRaw,
     }),
-    [raw, originalRaw, renderDiagrams],
+    [raw, originalRaw, renderDiagrams, renderEmbeds],
   );
   const remarkPlugins = useMemo(
     () => [
@@ -1007,7 +994,7 @@ const Block = memo(function MarkdownBlock({
     [originalRaw, workspaceRoot, baseDir],
   );
   const positionedRehypePlugins = useMemo(
-    () => [...rehypePlugins!, [rehypeSourcePositions, { offset: sourceOffset }]] as Options["rehypePlugins"],
+    () => [...rehypePlugins, [rehypeSourcePositions, { offset: sourceOffset }]] as Options["rehypePlugins"],
     [sourceOffset],
   );
   return (
@@ -1028,7 +1015,7 @@ const Block = memo(function MarkdownBlock({
         <ReactMarkdown
           remarkPlugins={remarkPlugins}
           rehypePlugins={positionedRehypePlugins}
-          components={markdownComponents}
+          components={renderEmbeds ? markdownComponents : withoutMedia}
         >
           {raw}
         </ReactMarkdown>
@@ -1040,11 +1027,14 @@ const Block = memo(function MarkdownBlock({
 export const Markdown = memo(function Markdown({
   source,
   renderDiagrams = true,
+  renderEmbeds = true,
   baseDir,
   streaming = false,
 }: {
   source: string;
   renderDiagrams?: boolean;
+  /** Allow inline media reads and plugin block renderers, as in assistant replies. */
+  renderEmbeds?: boolean;
   /** True only while an assistant message is still receiving text. */
   streaming?: boolean;
   /** Workspace-relative directory of the source file, for `./` / `../` links. */
@@ -1133,6 +1123,7 @@ export const Markdown = memo(function Markdown({
               originalRaw={originalRaw}
               sourceOffset={start}
               renderDiagrams={renderDiagrams}
+              renderEmbeds={renderEmbeds}
               workspaceRoot={workspaceRoot}
               baseDir={baseDir}
             />

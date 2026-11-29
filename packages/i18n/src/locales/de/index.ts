@@ -564,6 +564,8 @@ export const de = {
     "compactionRowSummary": "Zusammenfassung ≈{{tokens}} Token",
     "compactionRowNoSummary": "keine Zusammenfassung generiert",
     "compactionRowSummaryFailed": "Zusammenfassung fehlgeschlagen · aktueller Kontext beibehalten",
+    "compactionViewSummary": "Ansehen",
+    "compactionCollapse": "Einklappen",
     "entryExtraExpand": "Block vollständig anzeigen",
     "entryExtraCollapse": "Block einklappen",
     "actionSlotMore": "Weitere Aktionen",

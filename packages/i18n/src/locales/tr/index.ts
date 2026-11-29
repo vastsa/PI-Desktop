@@ -576,6 +576,8 @@ export const tr = {
     compactionRowSummary: "özet ≈{{tokens}} token",
     compactionRowNoSummary: "özet oluşturulmadı",
     compactionRowSummaryFailed: "özet oluşturulamadı · son bağlam korundu",
+    compactionViewSummary: "Özeti göster",
+    compactionCollapse: "Daralt",
     scrollToBottom: "En sona atla",
     minimap: "Sohbet özeti",
     resultNeedsAttention: "Bu görevin ilgiye ihtiyacı var",

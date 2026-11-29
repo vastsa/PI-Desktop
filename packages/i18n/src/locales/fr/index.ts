@@ -564,6 +564,8 @@ export const fr = {
     "compactionRowSummary": "résumé ≈{{tokens}} jetons",
     "compactionRowNoSummary": "aucun résumé généré",
     "compactionRowSummaryFailed": "échec de la génération du résumé · contexte récent conservé",
+    "compactionViewSummary": "Voir le résumé",
+    "compactionCollapse": "Replier",
     "entryExtraExpand": "Afficher tout le bloc",
     "entryExtraCollapse": "Replier le bloc",
     "actionSlotMore": "Plus d'actions",

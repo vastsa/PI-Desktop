@@ -564,6 +564,8 @@ export const es = {
     "compactionRowSummary": "resumen ≈{{tokens}} tokens",
     "compactionRowNoSummary": "no se generó ningún resumen",
     "compactionRowSummaryFailed": "falló la generación del resumen · se conservó el contexto reciente",
+    "compactionViewSummary": "Ver resumen",
+    "compactionCollapse": "Contraer",
     "entryExtraExpand": "Mostrar el bloque completo",
     "entryExtraCollapse": "Contraer el bloque",
     "actionSlotMore": "Más acciones",
