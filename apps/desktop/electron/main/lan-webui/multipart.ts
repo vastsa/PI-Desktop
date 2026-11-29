@@ -3,9 +3,13 @@ import type { IncomingMessage } from "node:http";
 import { LAN_ATTACHMENT_LIMITS } from "@pi-desktop/shared";
 import { LanError, type LanUpload } from "./ports";
 
-const MAX_MULTIPART_BYTES = LAN_ATTACHMENT_LIMITS.totalBytes + 512 * 1024;
+export const MAX_MULTIPART_BYTES = LAN_ATTACHMENT_LIMITS.totalBytes + 512 * 1024;
 const FIELD_NAMES = new Set(["text", "queue", "files"]);
 export const UPLOAD_MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function isLanMultipartContentType(contentType: string): boolean {
+  return /^multipart\/form-data(?:\s*;|$)/i.test(contentType);
+}
 
 export async function readRequestBytes(request: IncomingMessage, maxBytes: number) {
   if (Number(request.headers["content-length"]) > maxBytes) throw new LanError(413, "PAYLOAD_TOO_LARGE");

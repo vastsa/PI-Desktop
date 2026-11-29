@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import type { LanDevice } from "@pi-desktop/shared";
-import { readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
+import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt, readRequestBytes, UPLOAD_MESSAGE_ID } from "./multipart";
 import { LanError, type LanChange, type LanRequest } from "./ports";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
@@ -250,7 +250,7 @@ export function createLanServer(options: {
     const rawKey = request.headers["idempotency-key"];
     const key = typeof rawKey === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(rawKey) ? rawKey : null;
     const contentType = request.headers["content-type"] ?? "";
-    const multipart = method === "POST" && /^multipart\/form-data(?:\s*;|$)/i.test(contentType);
+    const multipart = method === "POST" && isLanMultipartContentType(contentType);
     if (multipart) {
       if (!/^\/v1\/sessions\/[^/]+\/turns$/.test(url.pathname)) throw new LanError(415, "UNSUPPORTED_MEDIA_TYPE");
       if (!key || !UPLOAD_MESSAGE_ID.test(key)) throw new LanError(400, "INVALID_ARGUMENT");
@@ -341,7 +341,13 @@ export function createLanServer(options: {
       const next = createServer((request, response) => {
         route(request, response).catch((error: unknown) => {
           const safe = error instanceof LanError ? error : new LanError(500, "FAILED");
-          if (!response.destroyed) sendJson(response, safe.status, { code: safe.code }, request.complete ? {} : { Connection: "close" });
+          if (response.destroyed) return;
+          const length = Number(request.headers["content-length"]);
+          const bound = isLanMultipartContentType(request.headers["content-type"] ?? "") ? MAX_MULTIPART_BYTES : MAX_BODY;
+          // Node discards a bounded unread body after the response. Closing
+          // first can turn a valid 401/403 into EPIPE for a client still writing.
+          const canDrain = request.complete || (Number.isSafeInteger(length) && length >= 0 && length <= bound);
+          sendJson(response, safe.status, { code: safe.code }, canDrain ? {} : { Connection: "close" });
         });
       });
       next.headersTimeout = 15_000;

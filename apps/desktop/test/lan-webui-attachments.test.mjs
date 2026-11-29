@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, realpath, rm, symlink, mkdir } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import test from "node:test";
@@ -35,6 +36,27 @@ async function setup(t) {
   const send = (form, path = turnPath, key = randomUUID()) => phone.request("POST", path, form, { "Idempotency-Key": key });
   return { ...fixture, dataDir, server, phone, origin, me: me.body, send };
 }
+
+test("rejects an unauthenticated upload before its bounded body finishes without cutting the connection", { timeout: 5000 }, async (t) => {
+  const { origin, turns, dataDir } = await setup(t);
+  const body = "--lan\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nfixture\r\n--lan--\r\n";
+  const { outgoing, response } = await new Promise((resolve, reject) => {
+    const outgoing = request(`${origin}${turnPath}`, {
+      method: "POST",
+      headers: { Connection: "keep-alive", "Content-Type": "multipart/form-data; boundary=lan", "Content-Length": Buffer.byteLength(body) },
+    }, (response) => resolve({ outgoing, response }));
+    outgoing.on("error", reject);
+    outgoing.flushHeaders();
+  });
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.headers.connection, "keep-alive");
+  outgoing.end(body);
+  let text = "";
+  for await (const chunk of response) text += chunk;
+  assert.deepEqual(JSON.parse(text), { code: "UNAUTHORIZED" });
+  assert.deepEqual(turns, []);
+  assert.deepEqual(await readdir(dataDir), []);
+});
 
 test("a paired browser sends local file bytes through the desktop attachment pipeline", async (t) => {
   const { send, phone, turns, dataDir, recorded } = await setup(t);
