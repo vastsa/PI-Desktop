@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import type { PluginViewScope } from "@pi-desktop/shared";
 import { pluginViewIcon } from "../../lib/plugin-view-icons";
 import { IconPlug } from "../icons";
 import { usePluginViewSurface } from "./use-plugin-view-surface";
@@ -23,6 +24,7 @@ export function PluginViewTab({
   sessionId,
   location,
   tabId,
+  scope = "global",
 }: {
   pluginId: string;
   viewId: string;
@@ -32,6 +34,7 @@ export function PluginViewTab({
   sessionId?: string;
   location?: string;
   tabId?: string;
+  scope?: PluginViewScope;
 }) {
   const { t } = useTranslation();
   const { surfaceRef, failed } = usePluginViewSurface({
@@ -41,6 +44,7 @@ export function PluginViewTab({
     sessionId,
     location,
     tabId,
+    scope,
   });
 
   if (failed) {

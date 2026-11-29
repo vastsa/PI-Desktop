@@ -227,8 +227,17 @@ export const es = {
     "backgroundHint": "Cuando termine la descarga se te pedirá reiniciar; mientras tanto puedes seguir usando la aplicación.",
     "retry": "Reintentar",
   },
+  pluginPage: {
+    failed: "No se pudo cargar esta página. Comprueba que el plugin sigue en ejecución y vuelve a intentarlo.",
+    retry: "Reintentar",
+  },
   "nav": {
     "pinnedSessions": "Fijadas",
+    "pluginPages": "Plugins",
+    "pluginPageNeedsProject": "Abre un proyecto para usar esta página.",
+    "pluginPageNeedsSession": "Abre una conversación para usar esta página.",
+    "pluginPageUnavailable": "Esta página del plugin ya no está disponible. Es posible que se haya desactivado o desinstalado.",
+    "pluginEntries": "Páginas de plugins",
     "primary": "Navegación principal",
     "pluginMarket": "Mercado de plugins",
     "home": "Inicio",

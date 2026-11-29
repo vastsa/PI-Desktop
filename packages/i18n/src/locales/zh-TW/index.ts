@@ -229,8 +229,17 @@ export const zhTW = {
     backgroundHint: "下載完成後會提示重新啟動，期間可以繼續使用。",
     retry: "重試",
   },
+  pluginPage: {
+    failed: "這個頁面沒有載入。請確認外掛仍在執行，然後重試。",
+    retry: "重試",
+  },
   nav: {
     pinnedSessions: "釘選",
+    pluginPages: "外掛",
+    pluginPageNeedsProject: "開啟一個專案後才能使用這個頁面。",
+    pluginPageNeedsSession: "開啟一個對話後才能使用這個頁面。",
+    pluginPageUnavailable: "這個外掛頁面已無法使用，外掛可能已被停用或解除安裝。",
+    pluginEntries: "外掛頁面",
     primary: "主導覽",
     pluginMarket: "外掛市集",
     home: "首頁",

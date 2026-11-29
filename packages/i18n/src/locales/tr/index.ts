@@ -236,8 +236,17 @@ export const tr = {
     backgroundHint: "İndirme bittiğinde yeniden başlatmanız istenir; bu sırada uygulamayı kullanmaya devam edebilirsiniz.",
     retry: "Tekrar dene",
   },
+  pluginPage: {
+    failed: "Bu sayfa yüklenemedi. Eklentinin hâlâ çalıştığından emin olun ve yeniden deneyin.",
+    retry: "Yeniden dene",
+  },
   nav: {
     "pinnedSessions": "Sabitlenmiş",
+    "pluginPages": "Eklentiler",
+    "pluginPageNeedsProject": "Bu sayfayı kullanmak için bir proje açın.",
+    "pluginPageNeedsSession": "Bu sayfayı kullanmak için bir konuşma açın.",
+    "pluginPageUnavailable": "Bu eklenti sayfası artık kullanılamıyor. Eklenti devre dışı bırakılmış veya kaldırılmış olabilir.",
+    "pluginEntries": "Eklenti sayfaları",
     primary: "Ana gezinme",
     pluginMarket: "Eklenti pazarı",
     home: "Ana sayfa",

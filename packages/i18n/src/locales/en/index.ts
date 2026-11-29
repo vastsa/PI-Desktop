@@ -234,8 +234,17 @@ export const en = {
     backgroundHint: "You'll be prompted to restart once the download finishes; you can keep using the app meanwhile.",
     retry: "Retry",
   },
+  pluginPage: {
+    failed: "This page could not be loaded. Check that the plugin is still running, then try again.",
+    retry: "Try again",
+  },
   nav: {
     "pinnedSessions": "Pinned",
+    "pluginPages": "Plugins",
+    "pluginPageNeedsProject": "Open a project to use this page.",
+    "pluginPageNeedsSession": "Open a conversation to use this page.",
+    "pluginPageUnavailable": "This plugin page is no longer available. It may have been disabled or uninstalled.",
+    "pluginEntries": "Plugin pages",
     primary: "Primary navigation",
     pluginMarket: "Plugin marketplace",
     home: "Home",

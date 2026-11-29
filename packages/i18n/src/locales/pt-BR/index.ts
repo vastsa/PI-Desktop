@@ -226,8 +226,17 @@ export const ptBR = {
     backgroundHint: "Quando o download terminar, você será avisado para reiniciar; nesse íntervalo pode continuar usando o aplicativo.",
     retry: "Tentar novamente",
   },
+  pluginPage: {
+    failed: "Não foi possível carregar esta página. Verifique se o plugin ainda está em execução e tente novamente.",
+    retry: "Tentar novamente",
+  },
   nav: {
     pinnedSessions: "Fixadas",
+    pluginPages: "Plugins",
+    pluginPageNeedsProject: "Abra um projeto para usar esta página.",
+    pluginPageNeedsSession: "Abra uma conversa para usar esta página.",
+    pluginPageUnavailable: "Esta página de plugin não está mais disponível. O plugin pode ter sido desativado ou desinstalado.",
+    pluginEntries: "Páginas de plugins",
     primary: "Navegação principal",
     pluginMarket: "Mercado de plugins",
     home: "Início",

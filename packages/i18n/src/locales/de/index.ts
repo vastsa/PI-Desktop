@@ -227,8 +227,17 @@ export const de = {
     "backgroundHint": "Nach Abschluss des Downloads werden Sie zum Neustart aufgefordert; Sie können die App währenddessen weiter verwenden.",
     "retry": "Erneut versuchen",
   },
+  pluginPage: {
+    failed: "Diese Seite konnte nicht geladen werden. Prüfe, ob das Plugin noch läuft, und versuche es erneut.",
+    retry: "Erneut versuchen",
+  },
   "nav": {
     "pinnedSessions": "Angeheftet",
+    "pluginPages": "Plugins",
+    "pluginPageNeedsProject": "Öffne ein Projekt, um diese Seite zu verwenden.",
+    "pluginPageNeedsSession": "Öffne eine Unterhaltung, um diese Seite zu verwenden.",
+    "pluginPageUnavailable": "Diese Plugin-Seite ist nicht mehr verfügbar. Das Plugin wurde möglicherweise deaktiviert oder deinstalliert.",
+    "pluginEntries": "Plugin-Seiten",
     "primary": "Hauptnavigation",
     "pluginMarket": "Plugin-Marktplatz",
     "home": "Startseite",

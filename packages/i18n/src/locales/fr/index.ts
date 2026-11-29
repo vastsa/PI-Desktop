@@ -227,8 +227,17 @@ export const fr = {
     "backgroundHint": "Une fois le téléchargement terminé, un redémarrage vous sera proposé ; vous pouvez continuer à utiliser l'application entre-temps.",
     "retry": "Réessayer",
   },
+  pluginPage: {
+    failed: "Impossible de charger cette page. Vérifiez que le plugin est toujours actif, puis réessayez.",
+    retry: "Réessayer",
+  },
   "nav": {
     "pinnedSessions": "Épinglées",
+    "pluginPages": "Plugins",
+    "pluginPageNeedsProject": "Ouvrez un projet pour utiliser cette page.",
+    "pluginPageNeedsSession": "Ouvrez une conversation pour utiliser cette page.",
+    "pluginPageUnavailable": "Cette page de plugin n'est plus disponible. Le plugin a peut-être été désactivé ou désinstallé.",
+    "pluginEntries": "Pages de plugins",
     "primary": "Navigation principale",
     "pluginMarket": "Catalogue de plugins",
     "home": "Accueil",
