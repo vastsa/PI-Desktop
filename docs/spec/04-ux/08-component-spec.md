@@ -900,28 +900,42 @@ reading surface of the workstation.
 
 #### Session context
 
-The visible local desktop conversation has one optional context card at the
-top right of its message area. A wide pane reserves a column for it alongside
-the transcript. When the pane narrows (including when the work panel opens),
-one named icon opens the same card directly below it without resizing chat.
-The card scrolls independently. Escape returns focus to the trigger; clicking
-or tabbing outside dismisses the popover without blocking the next action.
+The New / Search group in the conversation header has one **Session context**
+toggle for the visible local message pane. Conversation settings control its
+default on entry (`sessionContextDefaultOpen`, on when missing); manual toggles
+never rewrite that preference. Closed or ineligible panes do not issue reads.
+Reveal the first settled snapshot at once, without focusing on automatic open.
+Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
+another owner's data or dispatch a superseded plugin grant. The overlay sits
+12px below the navigation, 340–410px wide subject to the available space.
+It does not move the transcript, composer or resize handles. Only the toolbar toggle
+or card close button dismisses it. Outside clicks, Escape, focus changes,
+opening Review/a file/task and navigating between context details do not.
+Closing a detail dialog returns to its originating control and preserves the
+card's disclosure state. Switching sessions or leaving chat discards the old
+owner's context.
 
-Only nonempty groups appear. Branch opens history for the session checkout;
-commit rows open read-only details. The most recent 30 commits are available,
-with a truncation notice if there are older commits. Current session changes
-groups durable Review evidence by execution root and file, not by Git status.
-Selecting a file reveals its snapshots in its most recent changed round. The
-summary transfers no hunks; above 64 distinct files, **All N** uses the true
-file count and opens Review rather than treating a capped list as complete.
-Subagents links Task delegations in the session's loaded reading range to their
-transcript tabs; it does not list project collaborators. Plugins can contribute
-additional groups, not replace the built-in sources. Subtle dividers separate
-groups. Each previews three items by default. **All N** runs the declared
-group action even when every item fits. With no action it expands extra rows
-in place; **Preview** restores the shorter list. The total remains visible in
-both states. No data means no card, reserved column or trigger. Hidden or
-switching panes do not query.
+The compact branch button in the card header opens native, paginated history
+for the session checkout. Lists show the short hash and the first paragraph
+on one ellipsized line. Details retain the full recorded metadata, changed files
+and read-only diffs. Open an existing file in the authorized bundled File Manager,
+or the session-native file tab if it is unavailable. Never substitute a fuzzy
+match or the parent checkout. **Current session changes → All** opens native
+Review in the right work panel directly, with no intermediate dialog. Each
+preview file opens its recorded Review snapshots. **Subagents → All** shows
+the total and counts by observed status, plus the task, model when recorded,
+and status for each delegation. Each row opens its own transcript. Counts
+describe actual deduplicated delegations in the session's loaded reading range,
+not lifecycle polls, the agent catalog, or sibling sessions.
+
+Nonempty groups have independently collapsible headers, even for a single
+item. Expanded groups preview three rows by default (or a plugin’s declared
+preview count), in a height-bounded region. **More / All** is separate from
+disclosure, remains available when collapsed, and navigates rather than
+expanding the preview. Contributed groups open a bounded host-rendered overview
+with their source, count, details, statuses and actionable or passive rows. The
+declared group action remains available in the overview. A failed source does
+not remove its peers; empty and failed snapshots have explicit states.
 
 ### 4.3 Layout
 
@@ -1745,8 +1759,11 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with seven
-  rows; a trailing Load more button appends ten more per click. With Projects
+  a temporary conversation appears only in Recent. Recent opens with ten roots;
+  Load more appends ten roots per click. In Recent and each project, group
+  eligible reciprocal creator/worker links before pagination: all children of
+  a visible creator share its single slot, folded or expanded. Pinned, archived,
+  orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
@@ -2306,8 +2323,17 @@ message its checkpoint covers.
   summary was generated (the no-summary family).
 - `--ds-text-muted` at `--text-2xs` with tabular numerals; the detail segment
   steps up to `--ds-text-secondary`. Margins match the transcript's row rhythm.
-- `role="separator"`. No actions, no hover state, no selection, no disclosure.
-  Nothing about a checkpoint is editable, so the row is informational only.
+- A successful checkpoint with nonblank summary text adds a **View summary**
+  button to the same line. A fallback, an unsummarized checkpoint, or a live
+  mark whose text has not arrived stays a noninteractive separator. No native
+  tooltip duplicates the summary.
+- The interactive row is a labelled group. Its button exposes `aria-expanded`
+  and `aria-controls`; the labelled panel is hidden until opened. The expanded
+  header shows only available token cost, checkpoint time and provider/model.
+- Render the read-only summary with the assistant Markdown styles, without
+  running diagrams or embedded content. The borderless `--ds-tile` panel has
+  `--radius-sm`, no transition, and its own scroll area capped at
+  `min(50vh, 420px)`. There is no edit, regenerate or dedicated copy action.
 
 ### 8.5 Accessibility
 

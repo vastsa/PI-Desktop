@@ -463,6 +463,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
+    sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
@@ -529,6 +530,14 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     typeof settings.autoCollapseThinking !== "boolean"
   ) {
     throw Object.assign(new Error("autoCollapseThinking is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(settings, "sessionContextDefaultOpen") &&
+    typeof settings.sessionContextDefaultOpen !== "boolean"
+  ) {
+    throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

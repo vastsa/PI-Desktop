@@ -95,7 +95,10 @@ pub(super) async fn handle(
                 })),
             }
         }
-        "worktree.sessionContext" => {
+        "worktree.sessionContext"
+        | "worktree.sessionHistory"
+        | "worktree.sessionCommit"
+        | "worktree.sessionDiff" => {
             let id = str_param(&params, "sessionId")?;
             let root = {
                 let st = state.lock().await;
@@ -113,10 +116,34 @@ pub(super) async fn handle(
                     .map_err(to_rpc)?
                     .unwrap_or_else(|| project.into())
             };
-            let context = crate::session_worktrees::history::read(&git, &root)
+            use crate::session_worktrees::history;
+            if method == "worktree.sessionContext" {
+                return Ok(json!(history::read(&git, &root).await.map_err(to_rpc)?));
+            }
+            let head = str_param(&params, "head")?;
+            if method == "worktree.sessionHistory" {
+                let offset = params
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| rpc_err(1002, "Invalid history offset", "INVALID_PARAMS"))?;
+                return Ok(json!(history::read_more(&git, &root, head, offset)
+                    .await
+                    .map_err(to_rpc)?));
+            }
+            let hash = str_param(&params, "hash")?;
+            if method == "worktree.sessionCommit" {
+                return Ok(json!(history::inspect_commit(&git, &root, head, hash)
+                    .await
+                    .map_err(to_rpc)?));
+            }
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "Filename required", "INVALID_PARAMS"))?;
+            Ok(json!(history::inspect_diff(&git, &root, head, hash, path)
                 .await
-                .map_err(to_rpc)?;
-            Ok(json!(context))
+                .map_err(to_rpc)?))
         }
         "worktree.preview" => {
             let session_id = str_param(&params, "sessionId")?;

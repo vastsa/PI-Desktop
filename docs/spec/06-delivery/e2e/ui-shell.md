@@ -5,25 +5,34 @@
 
 ## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
 
-- Open an isolated local conversation with a branch, more than three commits,
-  changes from multiple review rounds and a completed Task delegation. With
-  no contributing plugin, the four native groups share a single card beside
-  the transcript. Expand a preview and open history, a commit's metadata, a
-  recorded file's Review diff, and the delegate's transcript tab.
-- Check that the card reads bounded metadata only. With more than 64 changed
-  files, **All N** displays the true total and opens the native Review panel.
-- Enable a contributing plugin: **All N** runs its declared group action,
-  including when the count does not exceed its preview limit. Without a group
-  action, expand and collapse in place, retaining the total count. Select an
-  actionable row without invoking the group action. A failing source leaves
-  other groups usable.
-- Narrow the actual chat column without resizing the window. Open the context
-  icon by keyboard; scroll the anchored card, dismiss with Escape and check
-  focus return. Outside clicks still reach their target. Rewiden the pane and
-  check that the card and transcript do not overlap, including with long text.
-- Switch during reads or leave chat. Late completions cannot revive an old
-  card. Remote/imported conversations do not request local context. An empty
-  result leaves neither a card nor a trigger.
+- Enter an isolated local conversation. Hold one source: no partial card, then
+  one complete default-open card without stealing focus. Close and reopen by
+  keyboard: no new source reads, loading frame or entry animation. Save the
+  default closed, restart, and verify no automatic reads. Measure the nav gap,
+  one-line commit subjects and unchanged transcript/composer geometry at both widths.
+- Toggle a multi-row group and a single-row group independently. More / All
+  must not double as disclosure. The branch header and history action open
+  pinned Git history; load another page, inspect a commit, select a file diff
+  and locate an eligible file. A removed file must not offer a location.
+- Seed more than 64 changed files. The preview's All button reports the full
+  count and opens the session's right-side Review tab directly, without a modal.
+  The card remains open. A file opens its latest recorded snapshots.
+- The Subagents overview reports the total and counts per status, then task,
+  optional model and status per row. Its row opens the recorded transcript.
+- With or without a declared plugin action, **All** shows source, count, rows,
+  available details and status; only the separate action invokes the plugin.
+  A failing source/action leaves its peers usable. Closing a modal returns to
+  its original card control and preserves disclosure state. Opening a file,
+  delegate or Review never closes the card just because focus moved.
+- Test the card close button and toolbar toggle. Escape, outside pointer and
+  outside focus must not close it. Switch during reads/actions, change scope,
+  leave chat or select a remote/imported session: no stale data.
+- In Recent and Projects, assert nine other roots plus one creator and all of
+  its workers. Check folded, expanded, load more, pin, orphan and disabled plugin.
+- Before opening any work panel, check eligible bundled Files and Browser chrome
+  prewarm without attachment, a session, location or access to workspace data.
+  Open two files and revisit one; preserve editor drafts and view identity.
+  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
 - Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 

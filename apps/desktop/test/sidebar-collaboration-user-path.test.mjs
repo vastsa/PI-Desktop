@@ -41,19 +41,34 @@ test("real sidebar gates grouping, discloses workers, opens their transcripts, a
           webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
         const wc = win.webContents;
         const step = name => wc.executeJavaScript('window.sidebarCollaborationProbe.' + name + '()');
+        const key = (keyCode) => {
+          wc.sendInputEvent({ type: 'keyDown', keyCode });
+          if (keyCode === 'Enter' || keyCode === 'Space') wc.sendInputEvent({ type: 'char', keyCode: keyCode === 'Enter' ? '\\r' : ' ' });
+          wc.sendInputEvent({ type: 'keyUp', keyCode });
+        };
+        const capture = async (state) => {
+          if (process.env.PI_SIDEBAR_SCREENSHOTS !== '1' || !process.env.PI_SCRATCH_DIR) return;
+          const bounds = await wc.executeJavaScript('document.querySelector(".sidebar").getBoundingClientRect().toJSON()');
+          const shot = await wc.capturePage({ x: Math.floor(bounds.x), y: Math.floor(bounds.y), width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) });
+          if (shot.isEmpty()) throw new Error('Empty sidebar screenshot');
+          await writeFile(join(process.env.PI_SCRATCH_DIR, 'pi-context-v2-sidebar-' + state + '.png'), shot.toPNG(), { flag: 'wx' });
+        };
         await win.loadFile(join(__dirname, 'index.html'));
-        for (const state of ['flat','grouped']) {
-          await step(state);
-          if (process.env.PI_SIDEBAR_SCREENSHOTS === '1' && process.env.PI_SCRATCH_DIR) {
-            const bounds = await wc.executeJavaScript('document.querySelector(".sidebar").getBoundingClientRect().toJSON()');
-            const shot = await wc.capturePage({ x: 0, y: 0, width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) });
-            if (shot.isEmpty()) throw new Error('Empty sidebar screenshot');
-            await writeFile(join(process.env.PI_SCRATCH_DIR, '2645-sidebar-' + state + '.png'), shot.toPNG());
-          }
-        }
-        wc.focus(); await step('focusToggle');
-        for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: type === 'char' ? '\\r' : 'Enter' });
-        await step('interact');
+        await step('flat'); await capture('flat');
+        await step('grouped'); await capture('folded');
+        wc.focus(); await step('focusMore');
+        key('Enter'); await step('moreOpened');
+        key('Escape'); await step('moreClosed');
+        key('Tab'); await step('onChevron');
+        key('Enter'); await step('expanded'); await capture('after');
+        key('Space'); await step('collapsed');
+        key('Enter'); await step('singleOpened');
+        key('Enter'); await step('pickerOpened');
+        key('Escape'); await step('pickerClosed');
+        key('Space'); await step('pickerOpened');
+        key('Down'); await step('secondOption');
+        key('Enter'); await step('multipleOpened');
+        key('Enter'); await step('interact');
       }).then(() => app.exit(0), err => { console.error(err); app.exit(1); });
     `);
     const env = { ...process.env };

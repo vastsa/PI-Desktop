@@ -8,13 +8,13 @@ const EMPTY: SidebarCollaborationIndex = new Map();
 
 export function useSidebarCollaborations(
   recent: readonly SessionSummary[] | null,
-  projects: readonly { collapsedProject: boolean; visibleSessions: SessionSummary[] }[] | null,
+  projects: readonly { collapsedProject: boolean; candidates: SessionSummary[] }[] | null,
 ): SidebarCollaborationIndex {
   const plugins = useAppStore((s) => s.plugins);
   const sessions = useAppStore((s) => s.sessions);
   const meta = useAppStore((s) => s.sessionMeta);
   const eligible = useMemo(() => eligibleCollaborationSessionIds(plugins, [
-    recent ?? [], ...(projects ?? []).filter((page) => !page.collapsedProject).map((page) => page.visibleSessions),
+    recent ?? [], ...(projects ?? []).filter(page => !page.collapsedProject).map(page => page.candidates),
   ], meta), [plugins, recent, projects, meta]);
   const enabled = eligible.size > 0;
   const [snapshot, setSnapshot] = useState<{ plugins: PluginSummary[]; list: SessionCollaborationList } | null>(null);

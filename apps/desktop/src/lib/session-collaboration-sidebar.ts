@@ -43,7 +43,9 @@ export function indexSidebarCollaborations(
   return new Map(items.slice(0, MAX_SESSIONS).filter((item) => eligible.has(item.sessionId)).map((item) => [item.sessionId, item]));
 }
 
-/** Only reciprocal creation references between rows on this very page are edges. */
+export type SidebarSessionFamily = { session: SessionSummary; children: SessionSummary[] };
+
+/** Only reciprocal references inside this list's complete candidate set are edges. */
 export function projectSessionCollaborationSidebarRows(
   sessions: readonly SessionSummary[], index: SidebarCollaborationIndex,
 ) {

@@ -121,12 +121,34 @@ async fn snapshot(git: &GitRunner, root: &Path) -> Result<Option<Context>, Workt
             "Cannot read the branch tip",
         ));
     }
+    let HistoryPage { commits, truncated } = history_page(git, root, &head, 0).await?;
+    Ok(Some(Context {
+        branch,
+        head: Some(head),
+        commits,
+        truncated,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct HistoryPage {
+    commits: Vec<Commit>,
+    truncated: bool,
+}
+
+async fn history_page(
+    git: &GitRunner,
+    root: &Path,
+    head: &str,
+    offset: u32,
+) -> Result<HistoryPage, WorktreeError> {
     let count = format!("--max-count={}", MAX_COMMITS + 1);
     let log = output(
         git,
         root,
         &[
             "log",
+            &format!("--skip={offset}"),
             &count,
             "--no-patch",
             "--no-notes",
@@ -135,7 +157,7 @@ async fn snapshot(git: &GitRunner, root: &Path) -> Result<Option<Context>, Workt
             "--encoding=UTF-8",
             "-z",
             "--format=tformat:%H%x00%an%x00%aI%x00%s%x00%b",
-            &head,
+            head,
             "--",
         ],
         MAX_LOG_BYTES,
@@ -172,19 +194,23 @@ async fn snapshot(git: &GitRunner, root: &Path) -> Result<Option<Context>, Workt
             body: field(fields.next().unwrap_or_default(), 1500),
         });
     }
-    Ok(Some(Context {
-        branch,
-        head: Some(head),
-        commits,
-        truncated,
-    }))
+    Ok(HistoryPage { commits, truncated })
 }
 
-pub async fn read(git: &GitRunner, root: &Path) -> Result<Option<Context>, WorktreeError> {
-    tokio::time::timeout(Duration::from_secs(5), snapshot(git, root))
+async fn with_deadline<T>(
+    operation: impl std::future::Future<Output = Result<T, WorktreeError>>,
+) -> Result<T, WorktreeError> {
+    tokio::time::timeout(Duration::from_secs(5), operation)
         .await
         .map_err(|_| WorktreeError::new("WORKTREE_GIT_TIMEOUT", "Git history read timed out"))?
 }
+
+pub async fn read(git: &GitRunner, root: &Path) -> Result<Option<Context>, WorktreeError> {
+    with_deadline(snapshot(git, root)).await
+}
+
+mod inspect;
+pub use inspect::{inspect_commit, inspect_diff, read_more};
 
 #[cfg(test)]
 mod tests {
