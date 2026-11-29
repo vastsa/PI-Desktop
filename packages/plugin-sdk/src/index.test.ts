@@ -423,6 +423,29 @@ describe("contributes.views", () => {
     })).toMatch(/acceptsTranscriptSelection must be a boolean/);
   });
 
+  it("validates view placement and scope", () => {
+    expect(validateContributions({ views: [{ ...view, placement: "sidebar" }] })).toBeUndefined();
+    for (const scope of ["global", "project", "session"] as const) {
+      expect(validateContributions({ views: [{ ...view, scope }] })).toBeUndefined();
+      expect(validateContributions({ views: [{ ...view, placement: "sidebar", scope }] })).toBeUndefined();
+    }
+    expect(validateContributions({ views: [{ ...view, placement: "composer" as never }] })).toMatch(
+      /placement must be one of/,
+    );
+    expect(validateContributions({ views: [{ ...view, scope: "window" as never }] })).toMatch(
+      /scope must be one of: global, project, session/,
+    );
+  });
+
+  it("keeps sidebar pages out of the transcript selection menu", () => {
+    expect(
+      validateContributions({ views: [{ ...view, placement: "sidebar", acceptsTranscriptSelection: true }] }),
+    ).toMatch(/cannot accept transcript selection in the sidebar/);
+    expect(
+      validateContributions({ views: [{ ...view, placement: "workPanel", acceptsTranscriptSelection: true }] }),
+    ).toBeUndefined();
+  });
+
   it("requires both locales for a localized title", () => {
     expect(
       validateContributions({ views: [{ ...view, title: { en: "Changes" } as never }] }),

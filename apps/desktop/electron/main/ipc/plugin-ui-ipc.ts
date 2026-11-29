@@ -223,6 +223,8 @@ export function registerPluginUiIpc({
           pluginName: loaded.manifest.name,
           icon: view.icon,
           ...(view.acceptsTranscriptSelection === true ? { acceptsTranscriptSelection: true } : {}),
+          placement: view.placement === "sidebar" ? "sidebar" : "workPanel",
+          scope: view.scope ?? "global",
           order: Number.isFinite(view.order) ? Number(view.order) : index,
         });
       });

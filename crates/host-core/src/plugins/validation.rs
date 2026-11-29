@@ -456,6 +456,27 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             if accepts_selection.is_some_and(|value| !value.is_boolean()) {
                 bail!("PLUGIN_INVALID: view {id} acceptsTranscriptSelection must be a boolean");
             }
+            let placement = obj.get("placement");
+            if placement
+                .is_some_and(|value| !matches!(value.as_str(), Some("workPanel") | Some("sidebar")))
+            {
+                bail!("PLUGIN_INVALID: view {id} placement must be workPanel or sidebar");
+            }
+            if placement.and_then(Value::as_str) == Some("sidebar")
+                && accepts_selection.and_then(Value::as_bool) == Some(true)
+            {
+                bail!(
+                    "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
+                );
+            }
+            if obj.get("scope").is_some_and(|value| {
+                !matches!(
+                    value.as_str(),
+                    Some("global") | Some("project") | Some("session")
+                )
+            }) {
+                bail!("PLUGIN_INVALID: view {id} scope must be global, project or session");
+            }
             let entry_path = obj
                 .get("entry")
                 .and_then(Value::as_str)
