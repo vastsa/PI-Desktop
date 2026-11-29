@@ -306,6 +306,28 @@ test("pending or failed run reads never render as a task that has not run", asyn
   });
 });
 
+test("a run's row says whether its result has been read", async () => {
+  await withVite(async (server) => {
+    const props = {
+      runs: [RUN_FAILED, RUN_COMPLETED],
+      selectedRunId: null,
+      busy: false,
+      locale: "en",
+      onSelectRun() {},
+      onOpenSession() {},
+    };
+    const unread = await render(server, "/src/features/scheduled/ScheduledRunHistory.tsx", "ScheduledRunHistory", {
+      ...props,
+      unreadOutcomes: { [RUN_FAILED.sessionId]: "failed", [RUN_COMPLETED.sessionId]: "completed" },
+    });
+    assert.match(unread, /scheduled-run-unread is-failed" role="img" aria-label="Needs attention"/);
+    assert.match(unread, /scheduled-run-unread is-completed" role="img" aria-label="Done"/);
+
+    const read = await render(server, "/src/features/scheduled/ScheduledRunHistory.tsx", "ScheduledRunHistory", props);
+    assert.doesNotMatch(read, /scheduled-run-unread/, "a read run keeps no marker");
+  });
+});
+
 test("automation ownership keeps run transcripts out of the lists", async () => {
   await withVite(async (server) => {
     const { isAutomationSession } = await server.ssrLoadModule("/src/lib/session-origin.ts");
