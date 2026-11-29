@@ -1294,6 +1294,37 @@ main:has(> .fab)::after {
   background-clip: padding-box;
   font-size: var(--text-md-plus);
 }
+.approval-card {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.approval-copy {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.approval-copy h2 {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.approval-copy p {
+  margin: 4px 0 0;
+  font-size: var(--text-md-plus);
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.approval-actions button {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  border: 0;
+}
 .queue {
   display: flex;
   flex-direction: column;

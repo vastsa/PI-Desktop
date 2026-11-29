@@ -29,7 +29,6 @@ import type {
   VoiceOrigin,
 } from "@pi-desktop/shared";
 import {
-  RACP_ACTIVE_TURN_STATUSES,
   RACP_DEFAULT_LIMITS,
   RACP_DEFAULT_POLICY,
   applyMessageUpdate,
@@ -63,6 +62,7 @@ import {
   type SessionSummary,
 } from "./ports.js";
 import { TurnQueue } from "./turn-queue.js";
+import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
 
 export type AgentHostOptions = {
   runtime: RuntimePort;
@@ -141,18 +141,6 @@ export type AttachResult = {
   replayComplete: boolean;
   resyncReason?: "epoch" | "evicted" | "ahead";
   snapshot?: RacpSessionSnapshot;
-};
-
-type TurnRecord = RacpTurn & {
-  /** A queued input consumed by another turn cannot be canceled retroactively. */
-  deliveredIntoTurnId?: string;
-  /** Only this input is reserved while runtime delivery is in flight. */
-  deliveryPending?: boolean;
-  /** The runtime's own turn id when it differs from the RACP id (queued turns). */
-  runtimeTurnId?: string;
-  principalSubject?: string;
-  /** Host-enforced ceiling of the admitting principal (spec §7.3). */
-  permissionCeiling?: RacpPermissionMode;
 };
 
 type SessionState = {
@@ -656,9 +644,7 @@ export class AgentHost {
 
   /** Capture the current Host-owned turn identity synchronously at ingress. */
   observeWorkTarget(sessionId: string): { activeTurnId: string | null } {
-    const state = this.states.get(sessionId);
-    const active = state?.activeTurnId ? state.turns.get(state.activeTurnId) : undefined;
-    return { activeTurnId: active && isActive(active.status) ? active.id : null };
+    return { activeTurnId: findActiveTurn(this.states.get(sessionId))?.id ?? null };
   }
 
   /** Read live work state without loading transcript history or message text. */
@@ -744,7 +730,7 @@ export class AgentHost {
         throw racpError("CONFLICT", "the turn is already prioritized");
       }
       this.afterQueueMove(state, turn.id);
-      return this.activeRuntimeTurnId(state);
+      return this.activeRuntimeTurnId(state.id);
     });
     // Runtime delivery stays outside admission so slow steering cannot block
     // cancellation or admission of other inputs.
@@ -752,9 +738,10 @@ export class AgentHost {
     return this.toRacpTurn(state, this.ensureTurn(state, turnId));
   }
 
-  private activeRuntimeTurnId(state: SessionState): string | undefined {
-    const turn = state.activeTurnId ? state.turns.get(state.activeTurnId) : undefined;
-    return turn && isActive(turn.status) ? turn.runtimeTurnId ?? turn.id : undefined;
+  /** The runtime id of a live turn, optionally limited to its admitting principal. */
+  activeRuntimeTurnId(sessionId: string, subject?: string): string | undefined {
+    const turn = findActiveTurn(this.states.get(sessionId));
+    return turn && (subject === undefined || turn.principalSubject === subject) ? turn.runtimeTurnId ?? turn.id : undefined;
   }
 
   /**
@@ -1011,6 +998,7 @@ export class AgentHost {
         const record = await this.queue.shift(sessionId);
         if (!record) return;
         const turn = this.ensureTurn(state, record.id);
+        turn.principalSubject = record.principalSubject;
         this.startingQueuedTurns.set(sessionId, turn);
         try {
           const started = await this.runtime.prompt({
@@ -1092,7 +1080,7 @@ export class AgentHost {
       const head = await this.withAdmission(state.id, async () => {
         const record = this.queue.peek(state.id);
         if (!record || record.priority === undefined || record.startGoal) return undefined;
-        if (this.activeRuntimeTurnId(state) !== runtimeTurnId) return undefined;
+        if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
         const active = state.turns.get(state.activeTurnId!);
         const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
         // Immediate delivery accepts only the paired caller's own input.
@@ -1473,8 +1461,7 @@ export class AgentHost {
   }
 
   private hasActiveTurn(state: SessionState): boolean {
-    const turn = state.activeTurnId ? state.turns.get(state.activeTurnId) : undefined;
-    return Boolean(turn && isActive(turn.status));
+    return findActiveTurn(state) !== undefined;
   }
 
   private rememberIdempotency(key: string, entry: IdempotencyEntry): void {
@@ -1516,15 +1503,6 @@ export class AgentHost {
     }
     return state;
   }
-}
-
-function isActive(status: RacpTurn["status"]): boolean {
-  return RACP_ACTIVE_TURN_STATUSES.includes(status);
-}
-
-/** A turn that can no longer change: canceled or settled by its own run. */
-function isTerminal(status: TurnRecord["status"]): boolean {
-  return !isActive(status) && status !== "queued";
 }
 
 /** The RACP event kind that publishes one terminal turn state. */

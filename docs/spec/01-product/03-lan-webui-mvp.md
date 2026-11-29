@@ -24,9 +24,9 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 | W01 | Enable intentionally, pair over the LAN, disconnect or revoke | E2E-269, E2E-274 |
 | W02 | Find, switch and organize existing shared projects | E2E-270, E2E-274, E2E-275 |
 | W03 | Find, create, rename, pin, archive and restore sessions in the right scope | E2E-270, E2E-271, E2E-275 |
-| W04 | Continue a real desktop chat, see progress, answer ordinary questions and stop work | E2E-271, E2E-272 |
+| W04 | Continue a real desktop chat, see progress, decide eligible tool requests when authorized, answer ordinary questions and stop work | E2E-271, E2E-272 |
 | W05 | Move between clients, refresh or reconnect without losing or repeating work | E2E-270, E2E-271, E2E-273 |
-| W06 | Revoke paired devices and keep elevated actions on Desktop | E2E-269, E2E-272, E2E-274 |
+| W06 | Revoke paired devices, opt in to one-time tool approvals per device, and keep other elevated actions on Desktop | E2E-269, E2E-272, E2E-274 |
 | W07 | Complete the journey on a phone, with a keyboard or screen reader, and with long histories | E2E-276 |
 | W08 | Retain existing names, organization, transcripts and local behavior across upgrade and disable | E2E-275 |
 
@@ -59,10 +59,12 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
    off in Settings closes the listener and revokes every pairing. The next
    launch stays off and retains only the last binding for manual enablement.
    Closing a browser tab is not sign-out.
+   **Tool approvals** is a separate switch on each device row, off by default
+   for both existing and new pairings. Offer it only through Desktop Settings.
 5. Minimizing or hiding Desktop does not stop the service. Phone backgrounding,
    Wi-Fi loss or closing a tab does not stop it. A browser cannot generate a
-   pairing code or submit a tool or plan approval. Sleep makes Desktop
-   unreachable. Quitting Desktop closes the listener. On its next launch,
+   pairing code, change its device grant or approve a Plan/Goal. Sleep makes
+   Desktop unreachable. Quitting Desktop closes the listener. On its next launch,
    Desktop tries the last explicitly enabled address and port, and the same
    browser can reconnect without a new code while its pairing is valid.
    An unavailable address or port leaves the listener down without changing
@@ -130,10 +132,15 @@ invalidate stale rows and deep links; do not redirect to a different session.
   preserves partial output and never stops a different turn after a race.
 - An ordinary Host-typed question with supported text/choice fields can be
   answered from a paired chat-capable browser; the first valid answer wins.
-  Tool permissions, Plan/Goal approvals, credential prompts and native dialogs
-  remain **desktop-only**. The phone shows “Waiting for approval on Desktop”
-  or “Input needed on Desktop”, then the actual outcome. Classification comes
-  from the Host, not question text. Disconnect, expiry or dismissal is never consent.
+  Classification comes from the Host, not question text.
+- A browser with **Tool approvals** enabled shows one actionable, pending
+  `Bash`, `Write`, or `Edit` request at a time for a turn it started. The card
+  offers **Allow once** and **Deny**, never a session grant. It names the tool
+  action and directs the user to Desktop for full arguments. While a decision
+  submits, disable both actions; refetch after success or conflict without
+  changing the draft. Plan/Goal approvals, native dialogs, credential prompts,
+  other tools and ungranted requests still show the Desktop fallback. A reload,
+  lost connection, or dismissed card never consents or resubmits a decision.
 - Preserve in-progress drafts per session within the open tab across navigation
   and transient network loss. Do not silently send drafts on reconnect. Refresh
   restores **accepted** work from the Host, not a promise of offline draft storage.
@@ -171,6 +178,15 @@ The server revalidates session eligibility, idleness, and the binding against
 the current local catalog. A stale selection returns `CONFLICT` rather than
 overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-model-selection.md).
 
+`GET /v1/sessions/:id` adds `toolApproval: { requestId, turnId, toolName }`
+for the first eligible live request, or `null`. `turnId` is the runtime turn,
+not a queue entry. `POST /v1/sessions/:id/tool-approvals/:requestId` accepts
+only `{ turnId, decision }` with `allow-once` or `deny`. It resolves that
+request via the existing local Host flow and returns `{ ok: true }`. The
+listener checks the still-valid device grant and the active request before
+dispatch. A resolved or mismatched target returns `TOOL_APPROVAL_STALE`;
+the same idempotent retry does not execute again.
+
 - Mutations carry a principal-bound idempotency key; organization edits carry
   the last observed resource revision and an **explicit desired value**, not
   “toggle”. A lost reply is reconciled with the Host; a proven same-key retry
@@ -186,7 +202,7 @@ overwriting a newer edit. See [LAN model selection](../../adr/lan-webui-session-
   may apply to a different session or a subsequent turn.
 - Change notices carry at most a session id the device may see. On any notice,
   reconnect or foregrounding the page refetches the authoritative view
-  (committed messages, live assistant text, queue and pending-on-Desktop state);
+  (committed messages, live assistant text, queue and pending interactions);
   it never reconstructs text by replay. Late results for an old route are
   discarded.
 - On loss, mark the view stale, keep the visible draft, disable mutations, and
@@ -210,7 +226,7 @@ Stopping the WebUI removes access, not data.
 
 Follow the [code-only pairing decision](../../adr/lan-webui-code-pairing.md)
 and the applicable [remote permission policy](../05-security/02-remote-control-security.md).
-Successful pairing gives every device the same WebUI access: eligible current
+Successful pairing gives every device the same base WebUI access: eligible current
 and future local projects, archived history, and temporary conversations.
 Disclose that scope before displaying a code. Chat and Organize are included
 for every paired device, not separate grants.
@@ -222,8 +238,9 @@ diagnostics that the safe transcript projection does not already expose.
 | Operation | Available after pairing | Not exposed by pairing |
 |---|---|---|
 | View | Local project and temporary catalogs, safe history, activity and scoped events | Remote project metadata, paths, secrets or arbitrary file reads |
-| Chat | Create, select a configured model in an idle local Agent conversation, send/queue, interrupt, cancel queued work, answer ordinary typed questions when supported | Shell endpoint, remote approvals, raising permission mode, configuring providers |
+| Chat | Create, select a configured model in an idle local Agent conversation, send/queue, interrupt, cancel queued work, answer ordinary typed questions when supported | Shell endpoint, raising permission mode, configuring providers |
 | Organize | Rename, set pin, set archive/restore on eligible objects | Permanent delete, project registration/root editing, granting roles |
+| Tool approvals | With a separate Desktop grant: allow once or deny a live `Bash`, `Write`, or `Edit` request in an eligible local Agent turn from the same device | Tool arguments, Desktop-originated or other-device approvals, remembered grants, Plan/Goal decisions |
 
 Check the device credential, live resource scope, object state, and policy on
 every command, page, attachment placeholder, catalog notification and stream.
@@ -238,6 +255,15 @@ desktop session setting. Host-core enforces that ceiling on every tool decision
 of the turn, including after queueing and for its delegated work; a turn whose
 ceiling cannot be recorded is refused with `PERMISSION_CEILING_UNAVAILABLE` and
 keeps the draft. A browser cannot approve its own escalation.
+
+The [device approval grant](../../adr/lan-webui-tool-approvals.md) is stored
+with the local pairing and is independently revocable. It is never a RACP
+role or a different admission ceiling. Require an active, dispatchable turn
+owned by that device, a local writable session, and a pending request that
+the Host explicitly bound to the turn. An unbound request stays Desktop-only.
+Resolve the immutable request ID once through host-core; a competing Desktop
+decision or cancellation wins if it removed the request first. The browser
+receives no command, file path, content, or other tool arguments.
 
 Session archive is **owner-only** in RACP. The LAN WebUI does not reuse RACP
 `session/archive` and never grants a phone the owner role. The WebUI checks
@@ -335,10 +361,10 @@ and devices (16); never silently truncate input.
    LAN. Use isolated profiles, deterministic model/tool fixtures, no real
    secrets or paid providers. This document supplies no real-device evidence.
 
-**After P0, not release dependencies:** choosing among desktop-approved models
-on the web, creating/importing projects or editing roots, moving/forking or
-permanently deleting sessions, attachments/files/diffs, Plan/Goal authoring,
-remote approvals, terminal, plugins/settings, notifications and offline sending.
+**After P0, not release dependencies:** creating/importing projects or editing
+roots, moving/forking or permanently deleting sessions, attachments/files/diffs,
+Plan/Goal authoring and approvals, terminal, plugins/settings, notifications and
+offline sending.
 No public relay, account service, Internet exposure or standalone WebUI Agent
 is part of this product increment.
 
@@ -354,7 +380,7 @@ settings) and `apps/desktop/src/features/lan-webui/lan-catalog-sync.ts`
 |---|---|---|
 | W01 | Off by default; remembers opt-in, binding and unexpired pairings across launches; one-time-code pairing with copy and QR; explicit disable revokes access | HTTPS (deliberately deferred) |
 | W02/W03 | Local projects and temporary conversations; search; archived filter; rename, pin, archive/restore with revision conflicts; new session in the explicit project; conversations of an archived project read-only until the project is restored | Reuse of an existing empty session |
-| W04 | Paged history; live assistant text; send; queue; cancel queued; stop the named turn; “waiting on Desktop” for approvals and input | Answering ordinary questions from the browser; model label is the raw model id |
+| W04 | Paged history; live assistant text; send; queue; cancel queued; stop the named turn; device-scoped one-time tool approvals with Desktop fallback | Answering ordinary questions from the browser |
 | W05 | Idempotency keys for every mutation; SSE change notices with refetch; reconnect banner | Cursor-based replay (refetch is used instead) |
 | W06 | Device revocation; non-owner principal under the remote `ask` ceiling, enforced per turn by host-core (including queued and delegated work); plan/goal and remote sessions read-only or hidden | Idle (30 min) session expiry; canceling already queued work on device revocation |
 | W07 | Phone-first layout, 44 px targets, English and Simplified Chinese, IME-safe Enter | Screen-reader and large-catalog qualification |
@@ -364,7 +390,8 @@ Automated coverage: `apps/desktop/test/lan-webui-organization.test.mjs`,
 `lan-webui-restart.test.mjs` (saved startup and pairing lifecycle),
 `lan-webui-user-path.test.mjs` (real HTTP listener, fake Desktop),
 `lan-webui-archive-admission.test.mjs` (archived-parent read-only, archive/send
-ordering, refused ceiling), and
-`lan-webui-settings-user-path.test.mjs` (isolated Desktop System settings).
+ordering, refused ceiling), `lan-webui-tool-approvals.test.mjs` (device and turn
+scoping, revocation, one-time decisions), and `lan-webui-settings-user-path.test.mjs`
+(isolated Desktop System settings).
 The phone-size Electron Chromium journey runs separately with
 `pnpm test:e2e:lan-webui` on the Electron-equipped CI runner.

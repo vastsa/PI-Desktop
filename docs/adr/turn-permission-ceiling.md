@@ -37,7 +37,7 @@ The ceiling is a property of the durable turn, owned by host-core.
 
 ## Consequences
 
-Remote turns ask Desktop for approval wherever an `ask` session would, without
+Remote turns require approval wherever an `ask` session would, without
 changing the session setting or other turns. Queue entries persisted before
 v35 use their admitted mode as their ceiling, so a restored remote entry cannot
 start broader than it was admitted; a restored Desktop entry may prompt where

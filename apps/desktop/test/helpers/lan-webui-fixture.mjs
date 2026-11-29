@@ -55,6 +55,21 @@ export function desktop() {
   const turns = [];
   const activeTurns = new Map();
   const queue = new Map();
+  const permissions = new Map([["s-b1", [{}]]]);
+  const decisions = [];
+  let permissionSequence = 0;
+  function requestToolPermission(sessionId, toolName = "Bash") {
+    const requestId = `permission-${++permissionSequence}`;
+    const request = {
+      requestId, sessionId, toolName, toolCallId: `call-${permissionSequence}`, risk: "high",
+      argsPreview: { command: "fixture only", path: "/private/workspace/file", content: "fixture-secret" },
+      reason: "Runs a shell command in your workspace",
+      turnId: activeTurns.get(sessionId),
+    };
+    permissions.set(sessionId, [...(permissions.get(sessionId) ?? []), request]);
+    workspace.ingest({ sessionId, event: { type: "tool_permission_request", request } });
+    return requestId;
+  }
   const providers = [
     { id: "local-ai", name: "Local AI", enabled: true, authKind: "none", models: [
       { id: "swift-chat", alias: "Swift" }, { id: "steady-chat", alias: "Steady" },
@@ -97,9 +112,14 @@ export function desktop() {
           throw Object.assign(new Error("busy"), { code: "AGENT_BUSY" });
         }
         const id = `turn-${turns.length}`;
+        turns.at(-1).runtimeId = `run-${id}`;
         if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text }]);
         else activeTurns.set(params.sessionId, `run-${id}`);
         return { turn: { id } };
+      },
+      activeRuntimeTurnId(sessionId, subject) {
+        const id = activeTurns.get(sessionId);
+        return turns.some((entry) => entry.runtimeId === id && entry.params.sessionId === sessionId && entry.principal.subject === subject) ? id : undefined;
       },
     },
     queue: {
@@ -108,7 +128,7 @@ export function desktop() {
         for (const [key, entries] of queue) queue.set(key, entries.filter((entry) => entry.id !== turnId));
       },
     },
-    pendingInteractiveRequests: async (sessionId) => ({ asks: [], permissions: sessionId === "s-b1" ? [{}] : [] }),
+    pendingInteractiveRequests: async (sessionId) => ({ asks: [], permissions: permissions.get(sessionId) ?? [] }),
   };
   const organization = {
     read: () => structuredClone(meta),
@@ -120,10 +140,11 @@ export function desktop() {
   const workspaceDeps = {
     getHost: () => host,
     getBridge: () => bridge,
-    channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort" },
+    channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort", toolResolvePermission: "resolveTool" },
     acquireSessionOperation: async () => () => {},
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
     activeTurns,
+    isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
       calls.push([channel, args]);
       if (channel === "create") {
@@ -146,6 +167,16 @@ export function desktop() {
         activeTurns.delete(args[0].sessionId);
         return { ok: true };
       }
+      if (channel === "resolveTool") {
+        const [resolution] = args;
+        for (const [sessionId, items] of permissions) {
+          if (!items.some(({ requestId }) => requestId === resolution.requestId)) continue;
+          permissions.set(sessionId, items.filter(({ requestId }) => requestId !== resolution.requestId));
+          decisions.push(resolution);
+          return { ok: true };
+        }
+        throw Object.assign(new Error("permission no longer pending"), { errorCode: "NOT_FOUND" });
+      }
       return {};
     },
   };
@@ -154,7 +185,7 @@ export function desktop() {
     organization,
     notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
   });
-  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups };
+  return { workspace, workspaceDeps, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */

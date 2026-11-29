@@ -21,7 +21,10 @@ const HEARTBEAT_MS = 25_000;
 const SESSION_COOKIE = "pi_lan";
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-type Device = LanPairedDevice & { streams: Set<ServerResponse>; idempotent: Map<string, Promise<unknown>> };
+type Device = LanPairedDevice & {
+  streams: Set<ServerResponse>;
+  idempotent: Map<string, { fingerprint: string; result: Promise<unknown> }>;
+};
 
 const secret = () => randomBytes(32).toString("base64url");
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -145,8 +148,8 @@ export function createLanServer(options: {
   }
 
   function saveDevices(next: Iterable<LanPairedDevice>) {
-    options.pairings?.save(Array.from(next, ({ id, label, lastActiveAt, tokenHash, expiresAt }) => (
-      { id, label, lastActiveAt, tokenHash, expiresAt }
+    options.pairings?.save(Array.from(next, ({ id, label, lastActiveAt, tokenHash, expiresAt, toolApprovals }) => (
+      { id, label, lastActiveAt, tokenHash, expiresAt, toolApprovals }
     )));
   }
 
@@ -250,20 +253,28 @@ export function createLanServer(options: {
     }
     const body = method === "POST" ? await readBody(request) : {};
     requireDevice(device);
-    const lanRequest: LanRequest = { method, path: url.pathname, query: url.searchParams, body, deviceId: device.id };
+    const lanRequest: LanRequest = {
+      method, path: url.pathname, query: url.searchParams, body, deviceId: device.id,
+      canApproveTools() {
+        requireDevice(device);
+        return device.toolApprovals === true && !response.destroyed;
+      },
+    };
     const rawKey = request.headers["idempotency-key"];
     const key = typeof rawKey === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(rawKey) ? rawKey : null;
     let result: Promise<unknown>;
     if (method === "POST" && key) {
       const cacheKey = `${url.pathname}:${key}`;
       const remembered = device.idempotent.get(cacheKey);
+      const fingerprint = createHash("sha256").update(JSON.stringify(body)).digest("base64url");
       if (remembered) {
-        result = remembered;
+        if (remembered.fingerprint !== fingerprint) throw new LanError(409, "CONFLICT");
+        result = remembered.result;
       } else {
         result = options.handler.handle(lanRequest, key);
-        device.idempotent.set(cacheKey, result);
+        device.idempotent.set(cacheKey, { fingerprint, result });
         result.catch(() => {
-          if (device.idempotent.get(cacheKey) === result) device.idempotent.delete(cacheKey);
+          if (device.idempotent.get(cacheKey)?.result === result) device.idempotent.delete(cacheKey);
         });
         while (device.idempotent.size > MAX_IDEMPOTENT) {
           device.idempotent.delete(device.idempotent.keys().next().value as string);
@@ -376,7 +387,18 @@ export function createLanServer(options: {
 
     devices(): LanDevice[] {
       pruneExpired();
-      return [...devices.values()].map(({ id, label, lastActiveAt }) => ({ id, label, lastActiveAt }));
+      return [...devices.values()].map(({ id, label, lastActiveAt, toolApprovals }) => ({ id, label, lastActiveAt, toolApprovals: toolApprovals === true }));
+    },
+
+    setToolApprovals(id: string, enabled: boolean): void {
+      pruneExpired();
+      const device = devices.get(id);
+      if (!device) throw new LanError(404, "NOT_FOUND");
+      if ((device.toolApprovals === true) === enabled) return;
+      saveDevices([...devices.values()].map((entry) => entry === device ? { ...entry, toolApprovals: enabled } : entry));
+      device.toolApprovals = enabled;
+      changed();
+      void broadcast({});
     },
 
     revoke(id: string): void {

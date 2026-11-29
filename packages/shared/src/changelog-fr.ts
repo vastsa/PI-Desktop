@@ -6,6 +6,7 @@ export const frEntries: ChangelogEntry[] = [
     date: "2026-11-24",
     highlights: [
       "Associez un téléphone, une tablette ou un ordinateur sur le même réseau local pour reprendre les conversations du bureau, parcourir les projets et changer le modèle de la session depuis un navigateur.",
+      "Autorisez un appareil de confiance de la WebUI sur le réseau local à accepter ou à refuser chaque demande d’outil pour ses propres tâches, sans modifier les permissions de la session.",
       "Ouvrez le gestionnaire de fichiers une fois pour ajouter son onglet aux autres sessions du projet. Fermer cet onglet ou ouvrir le panneau latéral ne concerne que la session en cours.",
       "Les sauts de ligne ne créent plus de lignes vides ni de caractères invisibles en trop. Annuler restaure une dernière ligne vide supprimée.",
       "Les compétences choisies dans le menu / apparaissent sous forme de pastilles dans le champ de saisie.",

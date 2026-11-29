@@ -16,6 +16,8 @@ export interface LanRequest {
   query: URLSearchParams;
   body: Record<string, unknown>;
   deviceId: string;
+  /** Recheck the authenticated device's live grant immediately before dispatch. */
+  canApproveTools(): boolean;
 }
 
 export type LanChange = { sessionId?: string };

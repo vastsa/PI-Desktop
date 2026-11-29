@@ -223,11 +223,18 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false, prepare } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, prepare, enableToolApprovals = false } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const fake = desktop();
   prepare?.(fake);
-  const server = createLanServer({ handler: fake.workspace, assets: await assets() });
+  const server = createLanServer({
+    handler: fake.workspace,
+    assets: await assets(),
+    onChange: () => {
+      if (!enableToolApprovals) return;
+      for (const device of server.devices()) if (!device.toolApprovals) server.setToolApprovals(device.id, true);
+    },
+  });
   const { port } = await server.start("127.0.0.1", 0);
   server.issueCode();
   const code = server.code().value;
@@ -557,4 +564,72 @@ test("a conversation in an archived project stays readable and continues after r
   assert.equal(fake.meta.projectMeta["/work/a"].archived, false);
   assert.equal(fake.meta.sessionMeta["s-a1"], undefined, "restoring the project leaves the session's own state alone");
   assert.equal(fake.turns.length, 0);
+});
+
+test("a phone approves one tool and rejects the next without losing its draft", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const result = read();
+        if (result) return result;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const tap = (control) => {
+      control.scrollIntoView({ block: "nearest" });
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Unavailable control: " + control.textContent);
+      hit.click();
+    };
+    const input = () => document.getElementById("composer-input");
+    const card = () => document.querySelector(".approval-card");
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    tap(document.querySelector('.pair button[type="submit"]'));
+    await wait(() => document.getElementById("app").dataset.view === "home", "paired");
+    location.hash = "#/s/s-a1";
+    await wait(() => input(), "conversation");
+    input().value = "Check my project files";
+    input().dispatchEvent(new Event("input"));
+    tap(document.querySelector(".composer .send"));
+    const first = await wait(() => card() && !card().querySelector(".primary").disabled && card(), "Bash approval");
+    const targetsFit = [...first.querySelectorAll("button")].every((b) => b.offsetWidth >= 44 && b.offsetHeight >= 44);
+    const noOverflow = document.documentElement.scrollWidth <= innerWidth;
+    const firstText = first.textContent;
+    input().value = "Unsent follow-up";
+    input().dispatchEvent(new Event("input"));
+    tap(first.querySelector(".primary"));
+    const next = await wait(() => card()?.querySelector(".primary")?.id !== first.querySelector(".primary").id && card(), "next approval");
+    const nextText = next.textContent;
+    tap(next.querySelector(".secondary"));
+    await wait(() => !card() && document.querySelector(".working"), "conversation resumes");
+    return JSON.stringify({ targetsFit, noOverflow, firstText, nextText, draft: input().value });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    enableToolApprovals: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const startTurn = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const result = await startTurn(principal, params);
+        fixture.requestToolPermission(params.sessionId, "Bash");
+        fixture.requestToolPermission(params.sessionId, "Write");
+        return result;
+      });
+    },
+  });
+  assert.match(result.firstText, /Run a shell command|运行终端命令/);
+  assert.match(result.firstText, /Allow once|仅本次允许/);
+  assert.match(result.nextText, /Write a file|写入文件/);
+  assert.match(result.nextText, /Deny|拒绝/);
+  assert.equal(result.targetsFit, true);
+  assert.equal(result.noOverflow, true);
+  assert.equal(result.draft, "Unsent follow-up");
+  assert.deepEqual(fake.decisions, [
+    { requestId: "permission-1", decision: "allow-once" },
+    { requestId: "permission-2", decision: "deny" },
+  ]);
 });

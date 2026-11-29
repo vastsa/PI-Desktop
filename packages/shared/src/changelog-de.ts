@@ -6,6 +6,7 @@ export const deEntries: ChangelogEntry[] = [
     date: "2026-11-24",
     highlights: [
       "Kopple ein Smartphone, Tablet oder einen Computer im selben lokalen Netzwerk, um im Browser Desktop-Chats fortzusetzen, Projekte zu durchsuchen und Sitzungsmodelle zu wechseln.",
+      "Ein vertrauenswürdiges LAN-WebUI-Gerät kann einzelne Tool-Anfragen für eigene Aufgaben zulassen oder ablehnen, ohne Sitzungsberechtigungen zu ändern.",
       "Nach dem ersten Öffnen ist der Dateimanager als Tab in anderen Sitzungen desselben Projekts verfügbar. Das Schließen des Tabs und das Öffnen der Seitenleiste betreffen nur die aktuelle Sitzung.",
       "Zeilenumbrüche im Eingabefeld erzeugen keine zusätzlichen Leerzeilen oder unsichtbaren Zeichen mehr. Rückgängig stellt eine gelöschte leere Schlusszeile wieder her.",
       "Im /-Menü ausgewählte Skills erscheinen als einzelne Chips im Eingabefeld.",

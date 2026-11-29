@@ -129,7 +129,7 @@
     if (lost) offline.replaceChildren(el("span", { class: "dot offline" }), el("span", { text: t("offline") }));
     offline.hidden = !lost;
     // Mutations wait for the connection; drafts stay where they are.
-    for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost;
+    for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost || approving.has(button.dataset.approval);
     state.syncComposer?.();
   }
   const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
@@ -744,7 +744,43 @@
 
   const freshChat = () => ({ older: [], olderCursor: undefined, phase: null, open: new Set(), items: [], keys: null, pendingTexts: new Set(), hadLive: false });
   const chatState = { sessionId: null, ...freshChat() };
-  const phaseText = { running: "running", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
+  const phaseText = { running: "running", "waiting-tool": "approvalNeeded", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
+  const approving = new Set();
+  function toolApprovalCard(sessionId, { requestId, turnId, toolName }) {
+    const route = state.route;
+    const stillOnPage = () => state.me && state.route === route;
+    const busy = approving.has(requestId);
+    const heading = `approval-title-${requestId}`;
+    const summary = `approval-summary-${requestId}`;
+    async function decide(event, decision) {
+      if (!event.currentTarget.isConnected || !stillOnPage() || !state.online || approving.has(requestId)) return;
+      approving.add(requestId);
+      card.setAttribute("aria-busy", "true");
+      for (const button of card.querySelectorAll("button")) button.disabled = true;
+      try {
+        await api("POST", `/v1/sessions/${enc(sessionId)}/tool-approvals/${enc(requestId)}`, { turnId, decision }, newKey());
+        if (stillOnPage()) notify(t(decision === "deny" ? "approvalDenied" : "approvalAllowed"));
+      } catch (error) {
+        if (stillOnPage()) fail(error);
+      } finally {
+        approving.delete(requestId);
+        if (stillOnPage()) await render({ refresh: true });
+      }
+    }
+    const button = (decision, label, className) => el("button", {
+      id: `approval-${decision}-${requestId}`, type: "button", class: className, text: t(label),
+      disabled: !state.online || busy, "data-mutation": true, "data-approval": requestId,
+      onclick: (event) => void decide(event, decision),
+    });
+    const card = el("section", { class: "notice approval-card", "aria-labelledby": heading, "aria-describedby": summary, "aria-busy": busy ? "true" : null }, [
+      el("div", { class: "approval-copy" }, [
+        el("h2", { id: heading, text: t("approvalNeeded") }),
+        el("p", { id: summary, text: `${t(`approvalTool${toolName}`)} · ${t("approvalDetailsOnDesktop")}` }),
+      ]),
+      el("div", { class: "approval-actions" }, [button("deny", "approvalDeny", "secondary"), button("allow-once", "approvalAllowOnce", "primary")]),
+    ]);
+    return card;
+  }
   const nearBottom = () => {
     const scroller = document.scrollingElement;
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
@@ -826,12 +862,13 @@
     }
 
     // Announce actionable state changes, not every streamed token.
-    const phase = conversation.waiting ? `waiting-${conversation.waiting}` : running ? "running" : "idle";
+    const phase = conversation.toolApproval ? "waiting-tool" : conversation.waiting ? `waiting-${conversation.waiting}` : running ? "running" : "idle";
     if (chatState.phase && chatState.phase !== phase) announce(t(phaseText[phase]));
     chatState.phase = phase;
 
     const notices = [];
-    if (conversation.waiting === "approval") notices.push(notice({ dot: "waiting", text: t("waitingApproval") }));
+    if (conversation.toolApproval) notices.push(toolApprovalCard(sessionId, conversation.toolApproval));
+    else if (conversation.waiting === "approval") notices.push(notice({ dot: "waiting", text: t("waitingApproval") }));
     if (conversation.waiting === "input") notices.push(notice({ dot: "waiting", text: t("waitingInput") }));
     // Name the record that must be restored; a parent archive is not the
     // session's own flag, and restoring the project leaves that flag alone.

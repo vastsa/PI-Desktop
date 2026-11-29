@@ -44,6 +44,12 @@ export interface LanMessage {
   role: "user" | "assistant" | "tool";
   text: string;
 }
+/** A minimal projection: no tool arguments or native paths are sent to the browser. */
+export interface LanToolApproval {
+  requestId: string;
+  turnId: string;
+  toolName: "Bash" | "Write" | "Edit";
+}
 export interface LanConversation {
   session: LanSession;
   messages: LanPage<LanMessage>;
@@ -51,6 +57,8 @@ export interface LanConversation {
   liveText: string | null;
   activeTurnId: string | null;
   waiting: "approval" | "input" | null;
+  /** A live tool request this device may decide. Older Desktop builds omit it. */
+  toolApproval?: LanToolApproval | null;
   queue: Array<{ id: string; text: string }>;
   modelLabel: string | null;
   /** Whether the session is eligible for model changes when idle. */
@@ -74,6 +82,8 @@ export interface LanDevice {
   id: string;
   label: string;
   lastActiveAt: number;
+  /** Desktop opted this device into one-time approvals for its own turns. */
+  toolApprovals?: boolean;
 }
 export interface LanInterface {
   address: string;
@@ -96,6 +106,7 @@ export type LanAdminAction =
   | { kind: "state" | "stop" | "issueCode" }
   | { kind: "start"; address: string; port: number }
   | { kind: "revoke"; id: string }
+  | { kind: "setToolApprovals"; id: string; enabled: boolean }
   /** The renderer applied organization patches up to `seq`. */
   | { kind: "ack"; seq: number };
 

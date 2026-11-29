@@ -621,8 +621,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
         agentAbort: IPC.invoke.agentAbort,
+        toolResolvePermission: IPC.invoke.toolResolvePermission,
       },
       activeTurns,
+      isTurnDispatchable,
     },
   });
 

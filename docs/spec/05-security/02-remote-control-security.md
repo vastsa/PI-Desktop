@@ -450,6 +450,17 @@ turn completion is a no-op or a structured stale/expired error. It never
 restarts the turn. The first valid decision wins across local and remote
 clients; later valid responses receive the stored result.
 
+The [LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06) is a
+separate, direct-to-Desktop profile, not a RACP approver role. Pairing alone
+never grants approval. Desktop can opt one paired device into `allow-once`
+and `deny` on its own active local Agent turns for `Bash`, `Write`, and `Edit`.
+The LAN edge rechecks device expiry and revocation, session scope, current
+turn ownership and the Host's originating request identity before dispatch.
+The browser does not receive tool arguments or a session grant; host-core
+settles the same local request at most once under the unchanged `ask` ceiling.
+The local request lifetime remains unchanged. There is no change to RACP
+roles, the remote approval lifetime, or the SSH exception.
+
 A remote session's catalog contains the remote Host's tools plus the tools
 the paired desktop advertised for relay: its user-configured MCP servers and
 plugin tools that do not require the session workspace. A relayed tool

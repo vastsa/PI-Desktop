@@ -390,7 +390,7 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 * Switch the model for the next turn and answer the agent's ordinary questions
 * Remove a paired device or turn the service off at any time
 
-Tool permissions and Plan / Goal approvals stay on Desktop. Using the WebUI never switches the project or session open on Desktop.
+In **Settings → System → LAN WebUI → Devices**, turn on **Tool approvals** beside a trusted device. That browser can choose **Allow once** or **Deny** for Bash, Write, and Edit requests in work it started. Plan / Goal approvals stay on Desktop. Using the WebUI never switches the project or session open on Desktop.
 
 > **LAN only.** Traffic uses plain HTTP on your local network. PI-Desktop never opens router ports or sets up a tunnel.
 
