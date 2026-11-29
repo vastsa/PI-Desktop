@@ -60,6 +60,13 @@ const recent = () => $('[data-sidebar-session-section="temporary"]');
 const row = (id, list) => $(`[data-sidebar-session-row="${id}"]`, list);
 const creator = (id, list) => $(`[data-collaboration-group="${id}"]`, list);
 const toggle = (list = projectList()) => $('.sidebar-collaboration-toggle', creator("parent", list));
+const parentRow = () => row("parent", projectList());
+const main = (r) => $(".thread-item-main", r);
+const more = (r = parentRow()) => $('[data-action="session-menu"]', r);
+const count = (status) => $(`button[data-attention="${status}"]`, parentRow());
+const picker = () => $('.sidebar-collaboration-picker[role="menu"]');
+const isExpanded = () => toggle().getAttribute("aria-expanded") === "true";
+const selected = () => useAppStore.getState().activeSessionId;
 const frame = () => new Promise(requestAnimationFrame);
 const settle = async () => { await frame(); await frame(); };
 const check = (condition, msg) => { if (!condition) throw new Error(msg); };
@@ -69,11 +76,13 @@ async function waitFor(predicate, msg) {
 }
 const set = (patch) => flushSync(() => useAppStore.setState(patch));
 const click = (el) => { check(el, "Expected an actionable element"); flushSync(() => el.click()); };
-const select = async (el, id) => {
-  click(el);
-  await waitFor(() => useAppStore.getState().activeSessionId === id && useAppStore.getState().messages[0]?.content === ref(id).title,
-    "Did not open the durable transcript for " + id);
-};
+const opened = (id) => waitFor(() => selected() === id && useAppStore.getState().messages[0]?.content === ref(id).title,
+  "Did not open the durable transcript for " + id);
+const marker = (r) => getComputedStyle(main(r), "::before");
+function checkOrdinary(r) {
+  check(r && r.querySelectorAll("button").length === 2 && main(r) && more(r), "Flat rows must only have their normal actions");
+  check(marker(r).content === "none", "Ordinary row has a creator marker");
+}
 const refresh = () => set({ sessions: [...useAppStore.getState().sessions] });
 
 async function flat() {
@@ -85,9 +94,11 @@ async function flat() {
       onWidthChange={() => {}} onWidthCommit={() => {}} onResizeCollapse={() => {}} />
   </div></div>));
   await settle();
+  checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));
   for (const plugin of [{ enabled: true }, { ...scoped, enabled: false }, { ...scoped, scope: { mode: "projects", projects: ["/elsewhere"] } }]) {
     set({ plugins: [plugin] }); await settle();
     check(reads === 0 && !creator("parent") && row("waiting", projectList()), "Absent, disabled or out-of-scope opt-in read or grouped rows");
+    checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));
   }
 }
 
@@ -95,41 +106,88 @@ async function grouped() {
   set({ plugins: [scoped] });
   await waitFor(() => creator("parent", projectList()), "Opt-in did not group the project");
   check(!creator("otherParent") && !creator("tempParent"), "Grouping leaked into another scope");
-  check(!row("parent", recent()) && row("waiting", recent()), "Recent lost a worker whose parent is beyond the page");
-  const g = creator("parent", projectList());
-  check(toggle().getAttribute("aria-expanded") === "false" && !row("waiting", projectList()) && !row("idle", projectList()), "Workers not folded");
-  check(toggle().getAttribute("aria-label").includes("Prepare release") && toggle().innerText.includes("4"), "Missing creator/count in disclosure");
-  check(g.innerText.includes("Failed: 2") && g.innerText.includes("Permission required: 1"), "Counts need visible status words");
-  check(g.querySelectorAll(".sidebar-collaboration-shortcut").length === 3, "Not every affected worker has a shortcut");
-  check(!toggle().closest("[data-sidebar-session-row]"), "Disclosure is nested in the navigation target");
+  check(creator("parent", recent()) && !row("waiting", recent()), "Recent must group the full eligible family before paging");
+  const g = creator("parent", projectList()), parent = parentRow(), disclosure = toggle();
+  check(!isExpanded() && !row("waiting", projectList()) && !row("idle", projectList()), "Workers not folded");
+  check(more().nextElementSibling === disclosure && !disclosure.closest(".thread-item-main"), "More and disclosure must be sibling buttons inside the creator row");
+  const rect = disclosure.getBoundingClientRect(), moreRect = more().getBoundingClientRect();
+  check(rect.left >= moreRect.right && rect.top === moreRect.top, "Chevron must be right of More on the same line");
+  check(g.offsetHeight === parent.offsetHeight && parent.offsetHeight === row("otherParent", recent()).offsetHeight, "Folded family uses one ordinary row");
+  check(!g.innerText.includes("Created sessions") && !disclosure.textContent && /Prepare release.*Created sessions \(4\)/.test(disclosure.getAttribute("aria-label")), "Creator/count belong to the disclosure's accessible name only");
+  check(g.querySelectorAll("button").length === 5 && !document.getElementById(disclosure.getAttribute("aria-controls")).querySelector("button"), "Folded group has extra worker shortcuts");
+  check(count("failed").textContent === "2" && count("failed").getAttribute("aria-label").includes("Failed: 2") && count("failed").getAttribute("aria-haspopup") === "menu", "Missing compact, labeled failure picker");
+  check(count("permission").textContent === "1" && count("permission").getAttribute("aria-label").includes("Permission required: 1") && !count("permission").hasAttribute("aria-haspopup"), "Single permission count should directly open its worker");
+}
+
+async function moreOpened() {
+  await waitFor(() => document.activeElement.closest('.sidebar-row-menu[role="menu"]'), "More did not focus its real row menu");
+  check(more().getAttribute("aria-expanded") === "true" && !isExpanded() && !selected(), "More changed expansion or navigated");
+}
+
+async function expanded() {
+  await waitFor(isExpanded, "Keyboard did not expand the disclosure");
+  const controlled = document.getElementById(toggle().getAttribute("aria-controls"));
+  check(document.activeElement === toggle() && !selected(), "Disclosure selected a session or lost focus");
+  check(controlled.querySelectorAll(":scope > [data-sidebar-session-row]").length === 4, "Incomplete or multiply nested worker list");
+  const child = row("idle", controlled), parentTitle = $(".thread-item-title", parentRow()).getBoundingClientRect();
+  const indent = $(".thread-item-title", child).getBoundingClientRect().left - parentTitle.left;
+  check(indent > 0 && indent <= 20 && marker(child).content === '\"\"' && marker(child).borderInlineStartStyle === "solid" && marker(child).borderBottomStyle === "solid", "Children must have just one decorative elbow indent");
+  check(main(child).innerText === ref("idle").title && marker(parentRow()).content === "none", "Child repeats its creator, or parent carries a child marker");
+  // A live permission or rerun supersedes the last host snapshot without a read.
+  const before = reads;
+  set({ pendingPermissions: { idle: [{ requestId: "pending-idle" }] }, runningSessions: { failed: true } });
+  check(count("failed").textContent === "1" && count("permission").textContent === "2" && reads === before, "Stale counts on live activity");
+  set({ pendingPermissions: {}, runningSessions: {} });
+}
+
+async function collapsed() {
+  await waitFor(() => !isExpanded(), "Space did not collapse the group");
+  check(document.activeElement === toggle() && !selected(), "Folding changed focus or selected the creator");
+  count("permission").focus();
+}
+
+async function singleOpened() {
+  await opened("waiting");
+  check(isExpanded() && $("[aria-current=page]", row("waiting", projectList())) && !picker(), "Single count did not directly reveal its worker");
+  click(toggle()); count("failed").focus();
+}
+
+async function pickerOpened() {
+  await waitFor(() => picker() && document.activeElement === $('[role="menuitem"]', picker()), "Failure picker did not focus its first option");
+  const names = [...picker().querySelectorAll('[role="menuitem"]')].map((item) => item.innerText);
+  check(names.join(",") === [ref("failed").title, ref("failed2").title].join(","), "Picker must only list the matching workers");
+  check(!isExpanded() && selected() === "waiting", "Choosing among workers should not select the creator or expand its group");
+}
+
+async function multipleOpened() {
+  await opened("failed2");
+  check(!picker() && isExpanded() && $("[aria-current=page]", row("failed2", projectList())), "Choosing a worker did not reveal its row");
+  main(parentRow()).focus();
 }
 
 async function interact() {
-  // Electron sent Enter to the focused native disclosure.
-  await waitFor(() => toggle().getAttribute("aria-expanded") === "true", "Keyboard did not expand the disclosure");
-  const controlled = document.getElementById(toggle().getAttribute("aria-controls"));
-  check(document.activeElement === toggle() && !useAppStore.getState().activeSessionId, "Disclosure selected a session or lost focus");
-  check(controlled.querySelectorAll("[data-sidebar-session-row]").length === 4 && row("idle", controlled), "Incomplete expanded list");
-  // A new live permission or rerun supersedes the last host snapshot without a read.
-  set({ pendingPermissions: { idle: [{ requestId: "pending-idle" }] }, runningSessions: { failed: true } });
-  const counts = document.getElementById(toggle().getAttribute("aria-describedby"));
-  check(counts.innerText.includes("Failed: 1") && counts.innerText.includes("Permission required: 2"), "Stale counts on live activity");
-  set({ pendingPermissions: {}, runningSessions: {} });
+  await opened("parent");
+  check(isExpanded(), "Opening the creator should reveal the group, not toggle it");
   click(toggle());
-  const shortcut = (name) => [...creator("parent", projectList()).querySelectorAll(".sidebar-collaboration-shortcut")]
-    .find((el) => el.getAttribute("aria-label").includes(name));
-  await select(shortcut("Check keyboard navigation"), "waiting");
-  check(toggle().getAttribute("aria-expanded") === "true" && $("[aria-current=page]", row("waiting", projectList())), "Selected worker not revealed");
-  click(toggle()); await select(shortcut("Verify links"), "failed2");
-  await select($(".thread-item-main", row("parent", projectList())), "parent");
-  // A project page boundary does not hide the worker when the parent is off-page.
-  const fillers = Array.from({ length: 6 }, (_, i) => session(`older-${i}`, `Audit ${i}`, 2));
+  click(count("permission")); await opened("waiting");
+  check(isExpanded() && $("[aria-current=page]", row("waiting", projectList())), "Clicking a single attention count must open and reveal its worker");
+  click(toggle()); click(count("failed"));
+  const options = picker(); await waitFor(() => options, "Clicking the failure count did not open its picker");
+  click(options.querySelector('[aria-label*="Verify links"]')); await opened("failed2");
+  check(!picker() && isExpanded() && $("[aria-current=page]", row("failed2", projectList())), "Clicking a picker option did not open its worker");
+  click(main(parentRow())); await opened("parent");
+  const fillers = Array.from({ length: 15 }, (_, i) => session(`older-${i}`, `Audit ${i}`, -i - 10));
   set({ sessions: [...sessions, ...fillers] });
-  check(!creator("parent", projectList()) && row("waiting", projectList()), "Off-page project creator swallowed workers");
+  for (const list of [projectList(), recent()]) {
+    const visible = [...list.querySelectorAll('[data-sidebar-session-row]')];
+    check(visible.filter(r => !r.closest('.sidebar-collaboration-workers')).length === 10, "Page contains 9 other roots plus this creator");
+    check(visible.filter(r => r.closest('.sidebar-collaboration-workers')).length === 4, "All four workers accompany the parent outside the quota");
+  }
   click($(".sidebar-load-more", projectList()));
-  await waitFor(() => creator("parent", projectList()), "Loading project history did not restore the group");
-  set({ sessions });
   click($("[data-action=recent-sessions-load-more]", recent()));
+  check(projectList().querySelectorAll('[data-sidebar-session-row]').length === 20, "Project loads remaining roots, without duplicating their children");
+  check(recent().querySelectorAll('[data-sidebar-session-row]').length === 24, "Recent loads remaining roots, without duplicating children");
+  set({ sessions });
   const recentGroup = creator("parent", recent());
   check(recentGroup && toggle(recent()).getAttribute("aria-expanded") === "true", "Loading the parent in Recent lost the active group");
   check(toggle(recent()).getAttribute("aria-controls") !== toggle().getAttribute("aria-controls"), "Lists share a disclosure target");
@@ -159,14 +217,19 @@ async function interact() {
 
   set({ plugins: [{ ...scoped, scope: { mode: "global", projects: [] } }] });
   await waitFor(() => creator("otherParent") && creator("tempParent", recent()), "Global opt-in did not reach temporary/second project rows");
+  const quiet = creator("otherParent", $(`[data-sidebar-project-group="${other}"]`));
+  check(quiet.offsetHeight === row("otherParent", quiet).offsetHeight && quiet.querySelectorAll("button").length === 3 && !$("[data-attention]", quiet), "Idle group added a summary row, a status count or a hidden worker button");
   set({ plugins: [scoped] });
   await waitFor(() => creator("parent") && !creator("tempParent") && !creator("otherParent"), "Reduced scope kept foreign groups");
   rejectNext = true; refresh(); await waitFor(() => !creator("parent"), "A failed read kept stale groups");
   refresh(); await waitFor(() => creator("parent"), "Catalog refresh did not recover grouping");
   delayNext = true; refresh(); await waitFor(() => finishRead, "Expected a pending refresh");
+  click(count("failed")); await waitFor(picker, "Expected an open picker before unload");
   const beforeDisable = reads;
   set({ plugins: [] }); finishRead(); await settle(); refresh(); await settle();
   check(reads === beforeDisable && !creator("parent") && row("idle", projectList()), "An old reply regrouped disabled rows or disabling issued a read");
+  check(!picker() && !$(".sidebar-collaboration-toggle"), "Unload left orphaned controls");
+  checkOrdinary(parentRow()); checkOrdinary(row("waiting", projectList()));
   check($("[aria-current=page]", row("parent", projectList())), "Disabling grouping lost the selected session");
 
   set({ settings: { sidebarModules: { sessions: false } } });
@@ -174,4 +237,11 @@ async function interact() {
   set({ plugins: [scoped] }); await settle();
   check(reads === beforeDisable, "Inert project rows triggered a scoped read with Recent hidden");
 }
-window.sidebarCollaborationProbe = { flat, grouped, focusToggle: () => toggle().focus(), interact };
+window.sidebarCollaborationProbe = {
+  flat, grouped, expanded, collapsed, singleOpened, pickerOpened, multipleOpened, interact,
+  focusMore: () => more().focus(), moreOpened,
+  moreClosed: () => waitFor(() => !$('.sidebar-row-menu') && document.activeElement === more(), "Escape did not return to More"),
+  onChevron: () => waitFor(() => document.activeElement === toggle(), "Tab from More must focus the disclosure"),
+  pickerClosed: () => waitFor(() => !picker() && document.activeElement === count("failed"), "Escape did not return to the status count"),
+  secondOption: () => waitFor(() => document.activeElement === picker()?.querySelectorAll('[role="menuitem"]')[1], "ArrowDown did not focus the second failed worker"),
+};

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getVisibleProjectSessions } from "../src/lib/sidebar-project-sessions.ts";
+import { getVisibleRecentSessions } from "../src/lib/sidebar-recent-sessions.ts";
 import {
   collaborationAttention,
   eligibleCollaborationSessionIds,
@@ -13,6 +15,7 @@ const ref = (sessionId, available) => ({ sessionId, available });
 const parent = (sessionId, ...ids) => ({ sessionId, createdSessions: ids.map((id) => ref(id)) });
 const worker = (sessionId, creator) => ({ sessionId, createdBySession: ref(creator) });
 const ids = (items) => items.map(({ id }) => id);
+
 function project(sessions, records, plugins = [globalPlugin], meta = {}) {
   const eligible = eligibleCollaborationSessionIds(plugins, [sessions], meta);
   const rows = projectSessionCollaborationSidebarRows(sessions, indexSidebarCollaborations(records, eligible));
@@ -20,6 +23,35 @@ function project(sessions, records, plugins = [globalPlugin], meta = {}) {
     "Every session is represented exactly once on this page");
   return rows.map(({ session, children }) => [session.id, ...ids(children)]);
 }
+
+test("the tenth Recent and Projects root carries its complete creator family outside the quota", () => {
+  const peers = Array.from({ length: 9 }, (_, index) => session(`recent-${index}`, "/repo", {
+    updatedAt: new Date(10_000 - index * 100).toISOString(),
+  }));
+  const creator = session("creator", "/repo", { updatedAt: new Date(0).toISOString() });
+  const nextRoot = session("next-root", "/repo", { updatedAt: new Date(-1).toISOString() });
+  const workers = Array.from({ length: 6 }, (_, index) => session(`worker-${index}`, "/repo", {
+    updatedAt: new Date(1 + index).toISOString(),
+  }));
+  const candidates = [...peers, creator, nextRoot, ...workers];
+  const records = [parent(creator.id, ...ids(workers)), ...workers.map(({ id }) => worker(id, creator.id))];
+  const eligible = eligibleCollaborationSessionIds([globalPlugin], [candidates], {});
+  const rows = projectSessionCollaborationSidebarRows(candidates, indexSidebarCollaborations(records, eligible));
+  const roots = rows.map(({ session }) => session);
+  const recent = getVisibleRecentSessions(roots, 10);
+  const projects = getVisibleProjectSessions(roots, false);
+
+  for (const [name, page] of [["Recent", recent.visibleSessions], ["Projects", projects.visibleSessions]]) {
+    assert.equal(page.length, 10);
+    assert.equal(page.at(-1).id, creator.id, `${name} includes the creator as its tenth root`);
+    const family = rows.find((row) => row.session.id === page.at(-1).id);
+    assert.deepEqual(family.children.map(({ id }) => id), ids(workers));
+    assert.equal(page.length + family.children.length, 16, `${name} shows nine peers and all six workers`);
+  }
+  assert.equal(recent.nextPageCount, 1);
+  assert.equal(projects.hiddenCount, 1);
+  assert.equal(rows.length, 11, "workers do not consume root slots or shift the next page");
+});
 
 test("the live opt-in and each row's own project determine eligibility", () => {
   const sessions = [session("local", "/Repo/pkg"), session("elsewhere", "/Repo-other"), session("temp", " "),

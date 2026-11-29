@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { adoptStandbyLocation, pluginViewTransport } from "./plugin-view-standby";
 import { COMPOSER_FILE_DRAG_TYPE } from "@pi-desktop/shared/file-line-reference";
 import {
   PLUGIN_PANEL_TITLEBAR_HEIGHT,
@@ -68,17 +69,13 @@ const bridge = {
       return true;
     },
   } : {}),
-  invoke: async (channel: string, payload?: Record<string, unknown>) => {
-    return ipcRenderer.invoke("pi-plugin-panel-invoke", channel, payload ?? {});
-  },
-  // Compatibility with the sample panel's older shape.
-  send: (channel: string, payload?: Record<string, unknown>) => {
-    return ipcRenderer.sendSync("pi-plugin-panel-bridge", channel, payload ?? {});
-  },
+  ...pluginViewTransport,
   on: (event: string, handler: (...args: unknown[]) => void) => {
     const wrapped = (_evt: Electron.IpcRendererEvent, ...args: unknown[]) => handler(...args);
     ipcRenderer.on(`pi-plugin-panel-event:${event}`, wrapped);
-    return () => ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    const unsubscribe = () => ipcRenderer.removeListener(`pi-plugin-panel-event:${event}`, wrapped);
+    adoptStandbyLocation(event, handler);
+    return unsubscribe;
   },
   /**
    * The launcher input that summoned this panel, or null.

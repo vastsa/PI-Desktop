@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
 } from "react";
 import { TooltipButton, cx } from "./ui";
 
@@ -28,9 +29,8 @@ import { api } from "../lib/api";
 import { formatSessionLastReplyDate } from "../lib/sidebar-session-date";
 import { SessionHoverCard } from "../features/sessions/SessionHoverCard";
 import { useSessionHoverCard } from "../features/sessions/useSessionHoverCard";
-import { SidebarCollaborationList, visibleCollaborationSessionOrder } from "../features/sessions/SidebarCollaborationList";
-import { useSidebarCollaborations } from "../features/sessions/useSidebarCollaborations";
-import type { CollaborationAttention } from "../lib/session-collaboration-sidebar";
+import { SidebarCollaborationList, visibleCollaborationSessionOrder, type CollaborationRowParts } from "../features/sessions/SidebarCollaborationList";
+import { useSidebarFamilyPages } from "../features/sessions/useSidebarFamilyPages";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
@@ -39,11 +39,9 @@ import {
   sessionPinned,
 } from "../lib/sidebar-session-groups";
 import {
-  getVisibleProjectSessions,
   updateProjectSessionExpansion,
 } from "../lib/sidebar-project-sessions";
 import {
-  getVisibleRecentSessions,
   nextRecentSessionsLimit,
   RECENT_SESSIONS_INITIAL_COUNT,
   selectRecentSessions,
@@ -1013,22 +1011,9 @@ export function Sidebar({
     ),
     [temporarySessions, projectEntries, pinnedSessionIds],
   );
-  const {
-    visibleSessions: visibleRecentSessions,
-    nextPageCount: recentNextPageCount,
-  } = useMemo(
-    () => getVisibleRecentSessions(recentSessions, recentSessionsLimit),
-    [recentSessions, recentSessionsLimit],
-  );
-  const projectPages = useMemo(() => projectEntries.map((entry) => ({
-    entry,
-    collapsedProject: entry.meta.collapsed ?? projectCollapsed[entry.key] ?? false,
-    ...getVisibleProjectSessions(
-      entry.sessions.filter((s) => !pinnedSessionIds.has(s.id)), expandedProjectSessions[entry.key] ?? false,
-    ),
-  })), [projectEntries, projectCollapsed, pinnedSessionIds, expandedProjectSessions]);
-  const collaboration = useSidebarCollaborations(
-    showSessionsSection ? visibleRecentSessions : null, showProjectsSection ? projectPages : null,
+  const { collaboration, visibleRecentSessions, recentNextPageCount, projectPages } = useSidebarFamilyPages(
+    recentSessions, projectEntries, pinnedSessionIds, projectCollapsed, expandedProjectSessions,
+    recentSessionsLimit, showSessionsSection, showProjectsSection,
   );
   const remoteProjectGroups = useMemo(() => groupRemoteProjectSessions(
     filtered.filter((session) => isRemoteSession(session) && !pinnedSessionIds.has(session.id)), compareSessions,
@@ -1040,7 +1025,7 @@ export function Sidebar({
   const flatSessionOrder = useMemo(() => {
     const ids = new Set<string>();
     for (const s of pinnedSessions) ids.add(s.id);
-    for (const s of visibleRecentSessions) ids.add(s.id);
+    for (const { session } of visibleRecentSessions) ids.add(session.id);
     for (const entry of projectEntries) {
       for (const s of entry.sessions) {
         if (!pinnedSessionIds.has(s.id)) ids.add(s.id);
@@ -2116,7 +2101,7 @@ export function Sidebar({
     /** The `Remote` section heading already says these rows live on a host. */
     insideRemoteSection?: boolean;
   };
-  const renderSessionRow = (session: SessionSummary, options?: RowOptions, attention?: CollaborationAttention) => {
+  const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure }: CollaborationRowParts = {}) => {
     const meta = sessionMeta[session.id] ?? {};
     const normalizedProjectPath = normalizeProjectPath(session.projectPath);
     const temporary = options?.temporary ?? !normalizedProjectPath;
@@ -2156,8 +2141,8 @@ export function Sidebar({
         }}
         onDragEnd={endSessionDrag}
         onClick={(event) => {
-          const target = event.target as HTMLElement | null;
-          if (target?.closest("button, [data-action]")) return;
+          const target = event.target;
+          if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest("button, [data-action]")) return;
           if (handleMultiSelectClick(event, session.id)) return;
           cancelSessionPrefetch();
           hideSessionHoverCard();
@@ -2166,6 +2151,7 @@ export function Sidebar({
             : selectProjectSession(session));
         }}
         onContextMenu={(event) => {
+          if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return;
           event.preventDefault();
           event.stopPropagation();
           // If right-clicking a non-selected row while multi-select is active,
@@ -2228,12 +2214,8 @@ export function Sidebar({
             </span>
           ) : null}
         </button>
-        <div
-          className={cx(
-            "thread-item-meta",
-            sessionMenu === session.id && "is-menu-open",
-          )}
-        >
+        {counts}
+        <div className={cx("thread-item-meta", sessionMenu === session.id && "is-menu-open")}>
           {lastReplyDate ? (
             <span className="thread-item-last-reply">{lastReplyDate}</span>
           ) : null}
@@ -2257,15 +2239,28 @@ export function Sidebar({
           >
             <IconMore size={14} />
           </TooltipButton>
+          {disclosure}
         </div>
       </div>
     );
   };
-  const renderSessionRows = (items: SessionSummary[], options: RowOptions) => (
-    <SidebarCollaborationList sessions={items} index={collaboration}
-      activeId={page === "chat" ? selectedSessionId ?? null : null} title={taskTitle}
-      onOpen={openSessionFromHover} renderRow={(session, attention) => renderSessionRow(session, options, attention)} />
-  );
+  /** Recent families render as groups; pinned rows keep their plain path. */
+  function renderSessionRows(items: typeof visibleRecentSessions, options: RowOptions): ReactElement;
+  function renderSessionRows(items: SessionSummary[], options: RowOptions): ReactElement[];
+  function renderSessionRows(
+    items: typeof visibleRecentSessions | SessionSummary[],
+    options: RowOptions,
+  ): ReactElement | ReactElement[] {
+    if (items.every((item) => !("children" in item))) {
+      return (items as SessionSummary[]).map((session) => renderSessionRow(session, options));
+    }
+    const families = items as typeof visibleRecentSessions;
+    return (
+      <SidebarCollaborationList families={families} index={collaboration}
+        activeId={page === "chat" ? selectedSessionId ?? null : null} title={taskTitle}
+        onOpen={openSessionFromHover} renderRow={(session, parts) => renderSessionRow(session, options, parts)} />
+    );
+  }
 
   const renderProjectGroup = ({ entry, collapsedProject, visibleSessions, hiddenCount }: (typeof projectPages)[number]) => {
     const projectId = projectDomId(entry.key);
@@ -2285,7 +2280,7 @@ export function Sidebar({
     // the badge when it is switched off, so both on never prints them twice.
     const showRunCount = runningAffordances.railCount && runIsLive;
 
-    const renderProjectSessions = (sessions: SessionSummary[]) => (
+    const renderProjectSessions = (sessions: typeof visibleSessions) => (
       <>
         {renderSessionRows(sessions, { showLastReplyDate: settings?.sidebarSessionTime === true })}
         {hiddenCount > 0 && (
@@ -2766,11 +2761,11 @@ export function Sidebar({
                     </span>
                   </div>
                   <RemoteProjectGroups groups={remoteProjectGroups}
-                    renderSessions={(sessions) => renderSessionRows(sessions, {
+                    renderSessions={(sessions) => sessions.map(session => renderSessionRow(session, {
                       temporary: false,
                       showLastReplyDate: settings?.sidebarSessionTime === true,
                       insideRemoteSection: true,
-                    })} />
+                    }))} />
                 </>
               ) : null}
             </div>

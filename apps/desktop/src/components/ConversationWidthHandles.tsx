@@ -43,7 +43,6 @@ function applyPreferredWidth(surface: HTMLElement | null, width: number) {
   // rows stay frozen at the `.main-pane` default (760px) while the band it
   // sits in widens (the bug this fixes: content no longer scales with it).
   surface.style.setProperty("--chat-prose-max-width", px);
-
 }
 
 function setResizing(surface: HTMLElement | null, on: boolean) {
@@ -77,8 +76,7 @@ export function ConversationWidthHandles() {
   }, [width]);
 
   useEffect(() => {
-    // The context column, when present, belongs to neither the conversation
-    // band nor its handles. Measure the handles' actual available track.
+    // Both edges use the full pane track, independent of any message overlay.
     const track = hostRef.current;
     if (!track) return;
     const sync = () => setPaneWidth(track.clientWidth);

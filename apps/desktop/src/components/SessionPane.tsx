@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { ChatTranscript } from "./ChatTranscript";
 import { useAppStore } from "../stores/app-store";
 import { headPermission, sessionPermissions } from "../lib/pending-permissions";
@@ -6,7 +6,7 @@ import { headAsk } from "../lib/pending-asks";
 import { useTranscriptView } from "../hooks/use-transcript-view";
 import { TranscriptDisclosureProvider } from "../features/chat/transcript/disclosure";
 import type { RestoreTranscriptReading } from "../hooks/use-transcript-reading-position";
-import { SessionContextCard } from "../features/chat/context/SessionContextCard";
+import { registerContextPane } from "../features/chat/context/context-pane";
 
 /**
  * One retained conversation pane (ADR 0137).
@@ -28,6 +28,10 @@ export const SessionPane = memo(function SessionPane({
   sessionId: string;
   visible: boolean;
 }) {
+  const pane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (visible && pane.current) return registerContextPane(sessionId, pane.current);
+  }, [sessionId, visible]);
   const transcript = useTranscriptView(sessionId);
   const loadTranscriptPage = useAppStore((state) => state.loadTranscriptPage);
   const returnToLatest = useAppStore((state) => state.returnToLatestTranscript);
@@ -65,6 +69,7 @@ export const SessionPane = memo(function SessionPane({
 
   return (
     <div
+      ref={pane}
       className="session-pane"
       data-session-pane={sessionId}
       data-visible={visible ? "true" : "false"}
@@ -97,7 +102,6 @@ export const SessionPane = memo(function SessionPane({
           paneVisible={visible}
         />
       </TranscriptDisclosureProvider>
-      {visible && <SessionContextCard sessionId={sessionId} messages={transcript.messages} running={isRunning} />}
     </div>
   );
 });

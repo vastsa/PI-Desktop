@@ -25,25 +25,25 @@ test("recent sessions merge project and temporary chats newest first, without pi
   assert.deepEqual(sessions[0].id, "project-old", "input order is untouched");
 });
 
-test("recent sessions show seven rows, then grow by ten per Load more", () => {
-  assert.equal(RECENT_SESSIONS_INITIAL_COUNT, 7);
+test("recent sessions start with ten roots and grow by ten per Load more", () => {
+  assert.equal(RECENT_SESSIONS_INITIAL_COUNT, 10);
   assert.equal(RECENT_SESSIONS_PAGE_SIZE, 10);
   const ids = Array.from({ length: 30 }, (_, index) => `s-${index}`);
 
   let limit = RECENT_SESSIONS_INITIAL_COUNT;
   let page = getVisibleRecentSessions(ids, limit);
-  assert.deepEqual(page.visibleSessions, ids.slice(0, 7));
+  assert.deepEqual(page.visibleSessions, ids.slice(0, 10));
   assert.equal(page.nextPageCount, 10);
 
   limit = nextRecentSessionsLimit(limit);
   page = getVisibleRecentSessions(ids, limit);
-  assert.equal(page.visibleSessions.length, 17);
+  assert.equal(page.visibleSessions.length, 20);
   assert.equal(page.nextPageCount, 10);
 
-  limit = nextRecentSessionsLimit(nextRecentSessionsLimit(limit));
+  limit = nextRecentSessionsLimit(limit);
   page = getVisibleRecentSessions(ids, limit);
   assert.equal(page.visibleSessions.length, 30);
   assert.equal(page.nextPageCount, 0);
 
-  assert.deepEqual(getVisibleRecentSessions(ids.slice(0, 12), 7).nextPageCount, 5);
+  assert.equal(getVisibleRecentSessions(ids.slice(0, 12), 10).nextPageCount, 2);
 });

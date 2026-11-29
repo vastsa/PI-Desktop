@@ -28,6 +28,7 @@ import {
 } from "./icons";
 import { TooltipButton } from "./ui";
 import { ConversationProjectMenu } from "./ConversationProjectMenu";
+import { SessionContextToggle } from "../features/chat/context/SessionContextCard";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -339,6 +340,7 @@ export function ConversationTopbar({
           >
             <IconSearch size={15} />
           </TooltipButton>
+          <SessionContextToggle />
         </div>
       </div>
     </div>
