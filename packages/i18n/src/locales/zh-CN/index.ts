@@ -346,6 +346,13 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
     sessionMissing: "该会话已不存在",
   },
   chat: {
+    contextCard: {
+      title: "会话上下文", branch: "分支", history: "提交历史", changes: "当前会话更改",
+      all: "全部 {{count}} 项", preview: "预览", openGroup: "打开“{{group}}”", detached: "分离的 HEAD",
+      commit: "提交详情", hash: "提交哈希", author: "作者", date: "日期",
+      noCommits: "此分支尚无提交。", recent: "仅显示最近 {{count}} 次提交。",
+      actionFailed: "无法执行此插件操作。",
+    },
     promptRetractionFailed: "无法安全恢复草稿。会话内容已保留。",
     tableActions: "表格操作",
     markdownPlainTextFallback: "内容较长，为保持界面响应速度，现以纯文本显示。",
@@ -2795,6 +2802,7 @@ sklm: {
     legacyFsDowngraded: "此插件声明的是旧版文件权限，实际范围已被收窄。更新插件可恢复完整功能。",
     permissions: {
       "ui.panel": "显示插件面板",
+      "ui.contextCards": "显示会话上下文卡片",
       "ui.microphone": "使用麦克风",
       "clipboard.read": "读取剪贴板及其历史",
       "clipboard.write": "写入剪贴板",
@@ -2845,6 +2853,7 @@ sklm: {
     },
     permissionHelp: {
       "ui.panel": "允许插件在应用内显示独立面板。",
+      "ui.contextCards": "允许插件获取当前本地会话的 ID，显示文本条目并响应自己卡片上的点击。不授予读取消息或文件的权限。",
       "ui.microphone": "允许隔离面板请求麦克风音频，不授予摄像头权限。",
       "clipboard.read": "可能读取当前剪贴板内容以及应用运行期间保留的剪贴板历史。",
       "clipboard.write": "可能覆盖当前剪贴板中的内容。",

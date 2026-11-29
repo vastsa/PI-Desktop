@@ -14,6 +14,7 @@ import {
 import { PluginViewHost } from "../plugin-view-host";
 import { rendererCallError } from "../plugin-renderer-extension";
 import type { IpcRegistrar } from "./types";
+import { invalidateContextCardScope } from "../plugin-context-cards";
 
 export type PluginIpcDependencies = {
   registrar: IpcRegistrar;
@@ -427,6 +428,7 @@ export function registerPluginIpc({
       // Keep the dispatch-path cache honest without waiting for the next list.
       if (res.plugin?.id && res.plugin.scope) {
         pluginScopes.set(res.plugin.id, res.plugin.scope);
+        invalidateContextCardScope(plugins.getLoaded(res.plugin.id));
       }
       logger.app("plugin", "info", "plugin scope changed", {
         pluginId: payload.id,

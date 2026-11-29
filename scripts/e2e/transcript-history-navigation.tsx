@@ -58,6 +58,13 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
           reads.push(before);
           value = await new Promise(resolve => pending.push({ resolve, response }));
         } else value = response;
+      } else if (channel === IPC.invoke.sessionGitContext || channel === IPC.invoke.sessionContextFiles) {
+        const input = args[0];
+        assert(input && typeof input === "object" && "sessionId" in input && input.sessionId === id, "context read belongs to the visible session");
+        value = channel === IPC.invoke.sessionGitContext ? null : { total: 0, files: [] };
+      } else if (channel === IPC.invoke.pluginContextCardsRead) {
+        assert(args[0] === id, "plugin context read belongs to the visible session");
+        value = [];
       } else if (channel === IPC.invoke.sessionList) value = { sessions: [summary] };
       else if (channel === IPC.invoke.plansPending) value = { plans: [], state: "inactive" };
       else if (channel === IPC.invoke.pendingInteractive) value = { permissions: [], asks: [] };

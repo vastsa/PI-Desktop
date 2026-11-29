@@ -346,6 +346,13 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
     sessionMissing: "該對話已不存在",
   },
   chat: {
+    contextCard: {
+      title: "對話脈絡", branch: "分支", history: "提交記錄", changes: "目前對話的變更",
+      all: "全部 {{count}} 項", preview: "預覽", openGroup: "開啟「{{group}}」", detached: "分離的 HEAD",
+      commit: "提交詳細資料", hash: "提交雜湊", author: "作者", date: "日期",
+      noCommits: "此分支尚無提交。", recent: "僅顯示最近 {{count}} 筆提交。",
+      actionFailed: "無法執行此外掛程式動作。",
+    },
     promptRetractionFailed: "無法安全恢復草稿。對話內容已保留。",
     tableActions: "表格操作",
     markdownPlainTextFallback: "內容較長，為維持介面回應速度，現以純文字顯示。",
@@ -2795,6 +2802,7 @@ sklm: {
     legacyFsDowngraded: "此外掛宣告的是舊版檔案許可權，實際範圍已被收窄。更新外掛可恢復完整功能。",
     permissions: {
       "ui.panel": "顯示外掛面板",
+      "ui.contextCards": "顯示工作階段內容卡片",
       "ui.microphone": "使用麥克風",
       "clipboard.read": "讀取剪貼簿及其歷史",
       "clipboard.write": "寫入剪貼簿",
@@ -2845,6 +2853,7 @@ sklm: {
     },
     permissionHelp: {
       "ui.panel": "允許外掛在應用內顯示獨立面板。",
+      "ui.contextCards": "讓外掛取得目前本機工作階段的 ID，顯示文字項目並處理自己卡片上的點擊。不授予讀取訊息或檔案的權限。",
       "ui.microphone": "允許隔離面板請求麥克風音訊，不授予相機權限。",
       "clipboard.read": "可能讀取當前剪貼簿內容以及應用執行期間保留的剪貼簿歷史。",
       "clipboard.write": "可能覆蓋當前剪貼簿中的內容。",

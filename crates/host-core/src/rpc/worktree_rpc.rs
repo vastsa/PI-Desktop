@@ -95,6 +95,29 @@ pub(super) async fn handle(
                 })),
             }
         }
+        "worktree.sessionContext" => {
+            let id = str_param(&params, "sessionId")?;
+            let root = {
+                let st = state.lock().await;
+                let session = sessions::session_summary(&st.db, id)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+                let Some(project) = session.project_path else {
+                    return Ok(Value::Null);
+                };
+                if project.starts_with("remote-project:") || !Path::new(&project).is_absolute() {
+                    return Ok(Value::Null);
+                }
+                ensure_local_project(&st.db, &project)?;
+                lifecycle::tool_root(&st.db, id)
+                    .map_err(to_rpc)?
+                    .unwrap_or_else(|| project.into())
+            };
+            let context = crate::session_worktrees::history::read(&git, &root)
+                .await
+                .map_err(to_rpc)?;
+            Ok(json!(context))
+        }
         "worktree.preview" => {
             let session_id = str_param(&params, "sessionId")?;
             let preview = lifecycle::preview_session(state, &git, session_id)

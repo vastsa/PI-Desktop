@@ -344,6 +344,13 @@ export const de = {
     sessionMissing: "Diese Sitzung existiert nicht mehr",
   },
   "chat": {
+    "contextCard": {
+      "title": "Sitzungskontext", "branch": "Branch", "history": "Commit-Verlauf", "changes": "Änderungen dieser Sitzung",
+      "all": "Alle {{count}}", "preview": "Vorschau", "openGroup": "{{group}} öffnen", "detached": "Losgelöster HEAD",
+      "commit": "Commit-Details", "hash": "Commit-Hash", "author": "Autor", "date": "Datum",
+      "noCommits": "Dieser Branch hat noch keine Commits.", "recent": "Die letzten {{count}} Commits werden angezeigt.",
+      "actionFailed": "Die Plugin-Aktion konnte nicht ausgeführt werden.",
+    },
     fileLineReferenceLimit: "Pro Nachricht sind bis zu {{count}} Verweise auf Dateizeilen möglich.",
     promptRetractionFailed: "Der Entwurf konnte nicht sicher wiederhergestellt werden. Der Gesprächsverlauf bleibt erhalten.",
     "tableActions": "Tabellenaktionen",
@@ -2803,6 +2810,7 @@ sklm: {
     "legacyFsDowngraded": "Dieses Plugin deklariert Dateiberechtigungen von vor der Existenz von Bereichen, daher wurde seine Reichweite reduziert. Aktualisieren Sie es, um die volle Funktion wiederherzustellen.",
     "permissions": {
       "ui.panel": "Plugin-Panel anzeigen",
+      "ui.contextCards": "Kontextkarten zur Sitzung anzeigen",
       "ui.microphone": "Mikrofon verwenden",
       "clipboard.read": "Zwischenablage und Verlauf lesen",
       "clipboard.write": "In die Zwischenablage schreiben",
@@ -2851,6 +2859,7 @@ sklm: {
     },
     "permissionHelp": {
       "ui.panel": "Lässt das Plugin sein eigenes Panel innerhalb der App anzeigen.",
+      "ui.contextCards": "Erhält die ID der aktiven lokalen Sitzung, um Textzeilen anzuzeigen und Klicks auf eigene Karten zu verarbeiten. Gewährt keinen Zugriff auf Nachrichten oder Dateien.",
       "ui.microphone": "Erlaubt dem isolierten Panel, Mikrofon-Audio anzufordern; Kamerazugriff wird nicht gewährt.",
       "clipboard.read": "Kann alles lesen, was sich derzeit in Ihrer Zwischenablage und im gespeicherten Zwischenablageverlauf befindet.",
       "clipboard.write": "Ersetzt möglicherweise alles, was sich derzeit in Ihrer Zwischenablage befindet.",

@@ -1,0 +1,147 @@
+/* The card and the transcript have separate scroll owners. The narrow trigger
+   lives in the trailing message gutter; only its open popover covers text. */
+.chat-surface { --session-context-rail: 264px; }
+.session-pane:has(> .session-context-slot) { position: relative; min-width: 0; }
+.session-pane:has(> .session-context-slot[data-layout="inline"]) > .thread-wrap { margin-inline-end: var(--session-context-rail); }
+.chat-surface:has(.session-context-slot[data-layout="inline"]) > .chat-width-handles { inset-inline-end: var(--session-context-rail); }
+.chat-surface:has(.session-context-slot[data-layout="inline"]) > .composer-dock-docked { width: calc(100% - var(--session-context-rail)); }
+.session-pane:has(> .session-context-slot[data-layout="compact"]) .thread-content { padding-inline-end: 44px; }
+.session-context-slot {
+  position: absolute;
+  z-index: 8;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  width: calc(var(--session-context-rail) - 20px);
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  pointer-events: none;
+}
+.session-context-slot[data-layout="compact"] {
+  inset: 8px 6px clamp(8px, var(--composer-dock-height, 168px), 45%) auto;
+  width: min(320px, calc(100% - 16px));
+  align-items: flex-end;
+  gap: 6px;
+}
+.session-context-surface {
+  pointer-events: auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: var(--radius-md);
+}
+.session-context-card.panel-card {
+  border-radius: inherit;
+  background: var(--ds-tile);
+  padding: 12px 8px 8px;
+}
+.session-context-slot[data-layout="compact"] .session-context-surface {
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: var(--ds-shadow-dialog);
+  border: 1px solid var(--ds-border-strong);
+  animation: session-context-appear var(--motion-duration-fast) var(--motion-ease-out);
+}
+.session-context-slot[data-layout="compact"] .session-context-card { background: transparent; }
+.session-context-card h2, .session-context-card h3, .session-context-dialog h2, .session-context-dialog h3 { margin: 0; }
+.session-context-card h2 {
+  padding: 0 4px 8px;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ds-text-primary);
+}
+.session-context-group + .session-context-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-block-start: 1px solid var(--ds-border-subtle);
+}
+.session-context-group-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 4px;
+  min-height: 24px;
+  color: var(--ds-text-secondary);
+}
+.session-context-group-head h3 {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+.session-context-icon { display: inline-flex; flex: none; }
+.session-context-disclose.btn, .session-context-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0 5px;
+  gap: 2px;
+  border-radius: var(--radius-2xs);
+  color: var(--ds-text-secondary);
+  background: var(--ds-tile-hover);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.session-context-disclose[aria-expanded="true"], .session-context-trigger[aria-expanded="true"] { background: var(--ds-bg-active); }
+.session-context-trigger, .session-context-open {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-xs);
+  color: var(--ds-text-secondary);
+  pointer-events: auto;
+}
+.session-context-trigger { background: var(--ds-bg-elevated-opaque); box-shadow: var(--ds-raised-shadow); }
+.session-context-trigger:hover, .session-context-open:hover { color: var(--ds-text-primary); background: var(--ds-tile-deep); }
+.session-context-trigger:active, .session-context-open:active { transform: scale(.96); }
+.session-context-group ul, .session-context-history { margin: 0; padding: 0; list-style: none; }
+.session-context-row, .session-context-row.btn {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) fit-content(40%);
+  gap: 6px;
+  justify-content: normal;
+  align-items: baseline;
+  text-align: start;
+  padding: 4px 6px 4px 23px;
+  min-height: 25px;
+  border-radius: var(--radius-2xs);
+  font-size: var(--text-sm);
+  line-height: var(--leading-compact-plus);
+  color: var(--ds-text-primary);
+}
+.session-context-text, .session-context-meta, .session-context-dialog { min-width: 0; overflow-wrap: anywhere; }
+.session-context-text small, .session-context-history small { display: block; color: var(--ds-text-muted); font-size: var(--text-xs); }
+.session-context-meta, .session-context-note, .session-context-eyebrow { font-size: var(--text-xs); color: var(--ds-text-muted); }
+.session-context-meta { text-align: end; }
+.session-context-row:focus-visible, .session-context-disclose:focus-visible { outline-offset: -1.5px; }
+.session-context-meta code, .session-context-history code, .session-context-commit code { font-family: var(--font-mono); }
+.session-context-note { margin: 4px 6px; }
+.session-context-dialog.dialog { width: min(100%, 560px); max-height: 85dvh; display: flex; flex-direction: column; padding: 16px; }
+.session-context-dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.session-context-dialog h2 { font-size: var(--text-lg-plus); line-height: var(--leading-heading); }
+.session-context-eyebrow { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; }
+.session-context-eyebrow svg { flex: none; }
+.session-context-dialog-scroll { min-height: 0; margin-top: 12px; padding: 3px; overflow-y: auto; overscroll-behavior: contain; }
+.session-context-history .btn { width: 100%; align-items: baseline; justify-content: flex-start; padding: 8px; gap: 12px; text-align: start; }
+.session-context-history code { color: var(--ds-text-muted); flex: none; font-size: var(--text-sm); }
+.session-context-history strong { color: var(--ds-text-primary); font-weight: var(--font-weight-medium); }
+.session-context-commit h3 { font-size: var(--text-lg); }
+.session-context-commit dl { display: grid; grid-template-columns: fit-content(32%) minmax(0, 1fr); gap: 4px 12px; font-size: var(--text-sm); }
+.session-context-commit dd { margin: 0; }
+.session-context-commit dt { color: var(--ds-text-muted); }
+.session-context-commit p { white-space: pre-wrap; margin-bottom: 0; }
+.session-context-dialog footer { margin-top: 12px; }
+
+@keyframes session-context-appear { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .session-context-slot[data-layout="compact"] .session-context-surface, .session-context-slot .btn,
+  .session-context-overlay.overlay, .session-context-overlay .dialog, .session-context-overlay .btn { animation: none; transition: none; }
+}
