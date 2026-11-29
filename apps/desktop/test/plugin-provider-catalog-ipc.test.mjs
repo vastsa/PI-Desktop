@@ -7,6 +7,7 @@ import { pluginProviderCatalogEntries } from "../electron/main/plugin-provider-c
 import { createSessionPushGate } from "../electron/main/plugin-session-push-gate.ts";
 import { normalizeLauncherLaunch } from "../electron/main/ipc/plugin-launcher-ipc.ts";
 import * as fileLineReference from "../electron/main/file-line-reference.ts";
+import * as pluginViewScope from "../electron/main/plugin-view-scope.ts";
 
 /** Load the real main-process registration function with unrelated hosts stubbed. */
 function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}) {
@@ -32,6 +33,7 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
     "../plugin-view-host": { pluginViewKey: (...parts) => parts.join("/") },
     "../plugin-panel-host": {},
     "../file-line-reference": fileLineReference,
+    "../plugin-view-scope": pluginViewScope,
     "../plugin-provider-catalog": { pluginProviderCatalogEntries },
     "../plugin-session-push-gate": { createSessionPushGate: gateFactory },
     /**
@@ -288,4 +290,77 @@ test("only the main shell's top frame can redeem a File Manager drag", async () 
   assert.deepEqual(redeemed, []);
   assert.equal(await drop({ sender, senderFrame: mainFrame }, payload), null);
   assert.deepEqual(redeemed, [payload]);
+});
+
+test("view open addresses the page the view's scope names and keeps sidebar pages subject-free", async () => {
+  const handlers = new Map();
+  const opened = [];
+  const plugin = {
+    path: "/plugin",
+    permissions: new Set(["ui.view"]),
+    manifest: {
+      id: "test.scope",
+      name: "Scope",
+      contributes: { views: [
+        { id: "board", title: "Board", entry: "board.html", placement: "sidebar" },
+        { id: "notes", title: "Notes", entry: "notes.html", scope: "project" },
+        { id: "trace", title: "Trace", entry: "trace.html", scope: "session" },
+        { id: "legacy", title: "Legacy", entry: "legacy.html" },
+      ] },
+    },
+  };
+  let workspace = "/work/a";
+  loadPluginUiIpc()({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    plugins: { listLoaded: () => [plugin], getLoaded: (id) => id === plugin.manifest.id ? plugin : undefined },
+    pluginViews: { open: (request) => opened.push(request) },
+    pluginPanels: {},
+    pluginActiveInProject: () => true,
+    currentWorkspacePath: () => workspace,
+    getUpdaterLocale: () => "en",
+    getPluginPanelTheme: () => ({}),
+    setActivePluginSession: () => {},
+  });
+
+  const listed = await handlers.get(IPC.invoke.pluginViews)();
+  assert.deepEqual(
+    listed.map((view) => [view.viewId, view.placement, view.scope]),
+    [
+      ["board", "sidebar", "global"],
+      ["notes", "workPanel", "project"],
+      ["trace", "workPanel", "session"],
+      ["legacy", "workPanel", "global"],
+    ],
+  );
+
+  const open = handlers.get(IPC.invoke.pluginViewOpen);
+  await handlers.get(IPC.invoke.pluginSessionActive)({ sessionId: "s1", projectPath: "/work/a" });
+  await assert.rejects(
+    open({ pluginId: "test.scope", viewId: "board", sessionId: "s1", location: "README.md" }),
+    /INVALID_ARGUMENT: a sidebar view does not take a location/,
+  );
+  await open({ pluginId: "test.scope", viewId: "board", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "notes", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "trace", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "legacy", sessionId: "s1", location: "a.md" });
+  assert.deepEqual(
+    opened.map((request) => [request.viewId, request.instance, request.context.scope]),
+    [
+      ["board", undefined, "global"],
+      ["notes", "project:/work/a", "project"],
+      ["trace", "session:s1", "session"],
+      ["legacy", undefined, "global"],
+    ],
+  );
+  assert.equal(opened.at(-1).location, "a.md");
+
+  // Without an open project or a local conversation the scoped page has no owner.
+  workspace = null;
+  await handlers.get(IPC.invoke.pluginSessionActive)({ sessionId: "", projectPath: null });
+  await assert.rejects(open({ pluginId: "test.scope", viewId: "notes", sessionId: "" }), /needs an open project/);
+  await assert.rejects(open({ pluginId: "test.scope", viewId: "trace", sessionId: "" }), /needs a local conversation/);
+  await assert.rejects(
+    open({ pluginId: "test.scope", viewId: "trace", sessionId: "remote:device:s9" }),
+    /INVALID_ARGUMENT/,
+  );
 });

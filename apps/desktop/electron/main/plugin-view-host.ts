@@ -22,6 +22,7 @@ import {
   type PluginViewBounds,
 } from "./plugin-view-bounds";
 import { normalizePluginViewScale, pluginViewZoom } from "./plugin-view-scale";
+import { pluginViewContextGone, type PluginViewContext } from "./plugin-view-scope";
 import {
   applyPluginEgressPolicy,
   pluginSessionPartition,
@@ -86,6 +87,13 @@ export type PluginViewOpenRequest = {
    */
   location?: string;
   selection?: PluginViewSelection & { isCurrentSession: () => boolean };
+  /**
+   * Which page of a scoped view this is (`contributes.views[].scope`): one per
+   * project or per conversation. Absent for the single page of a global view.
+   */
+  instance?: string;
+  /** The project or conversation the page serves; written into its entry URL. */
+  context?: PluginViewContext;
 };
 
 export type { PluginViewBounds };
@@ -93,6 +101,9 @@ export type { PluginViewBounds };
 type LiveView = {
   key: string;
   pluginId: string;
+  viewId: string;
+  instance?: string;
+  context?: PluginViewContext;
   view: WebContentsView;
   /** Absolute path to this view's HTML entry; its URL is rebuilt from it. */
   htmlPath: string;
@@ -111,6 +122,12 @@ type LiveView = {
 
 export function pluginViewKey(pluginId: string, viewId: string): string {
   return `${pluginId}/${viewId}`;
+}
+
+/** Live-view key: one page per view, or per project / conversation when scoped. */
+function liveViewKey(pluginId: string, viewId: string, instance?: string): string {
+  const base = pluginViewKey(pluginId, viewId);
+  return instance ? `${base}#${instance}` : base;
 }
 
 export class PluginViewHost {
@@ -223,8 +240,8 @@ export class PluginViewHost {
   }
 
   /** Whether a live web contents exists for this view. */
-  has(pluginId: string, viewId: string): boolean {
-    return this.views.has(pluginViewKey(pluginId, viewId));
+  has(pluginId: string, viewId: string, instance?: string): boolean {
+    return this.views.has(liveViewKey(pluginId, viewId, instance));
   }
 
   isVisibleViewSender(senderId: number | undefined, key: string): boolean {
@@ -250,7 +267,7 @@ export class PluginViewHost {
    * not discarded by navigation.
    */
   open(request: PluginViewOpenRequest): void {
-    const key = pluginViewKey(request.pluginId, request.viewId);
+    const key = liveViewKey(request.pluginId, request.viewId, request.instance);
     const location = normalizeLocation(request.location);
     const existing = this.views.get(key);
     if (existing) {
@@ -266,6 +283,9 @@ export class PluginViewHost {
     const entry: LiveView = {
       key,
       pluginId: request.pluginId,
+      viewId: request.viewId,
+      ...(request.instance ? { instance: request.instance } : {}),
+      ...(request.context ? { context: request.context } : {}),
       view,
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
@@ -325,7 +345,7 @@ export class PluginViewHost {
 
   private load(entry: LiveView): void {
     void entry.view.webContents
-      .loadURL(viewEntryUrl(entry.htmlPath, entry.location))
+      .loadURL(viewEntryUrl(entry.htmlPath, entry.location, entry.context))
       .catch(() => {
         // Load failures surface to the user as the tab's empty state; the view
         // stays cached so a plugin reload can retry into the same slot.
@@ -417,12 +437,16 @@ export class PluginViewHost {
    * implicitly detaches whichever was attached before. That keeps a stale view
    * from lingering above the renderer when the user switches tabs quickly.
    */
-  setVisible(pluginId: string, viewId: string, visible: boolean): void {
-    const key = pluginViewKey(pluginId, viewId);
+  setVisible(pluginId: string, viewId: string, visible: boolean, instance?: string): void {
     if (!visible) {
-      if (this.visibleKey === key) this.detachVisible();
+      // Hiding names the view, not the page: by the time a scoped view's tab
+      // is torn down the shell may already be in another project or
+      // conversation, and a stale page must never stay composited on top.
+      const shown = this.visibleKey ? this.views.get(this.visibleKey) : undefined;
+      if (shown && shown.pluginId === pluginId && shown.viewId === viewId) this.detachVisible();
       return;
     }
+    const key = liveViewKey(pluginId, viewId, instance);
     const entry = this.views.get(key);
     if (!entry) return;
     if (this.visibleKey && this.visibleKey !== key) this.detachVisible();
@@ -437,8 +461,18 @@ export class PluginViewHost {
     this.emitSurface();
   }
 
-  close(pluginId: string, viewId: string): void {
-    this.destroy(pluginViewKey(pluginId, viewId));
+  close(pluginId: string, viewId: string, instance?: string): void {
+    this.destroy(liveViewKey(pluginId, viewId, instance));
+  }
+
+  /**
+   * Drop every scoped page whose context is gone, across plugins: a deleted
+   * conversation's pages, or every page of a removed project.
+   */
+  closeContext(gone: { sessionId: string } | { projectPath: string }): void {
+    for (const [key, entry] of [...this.views]) {
+      if (pluginViewContextGone(entry.context, gone)) this.destroy(key);
+    }
   }
 
   /** Drop every view a plugin owns — disable, uninstall, reload, or crash. */
@@ -500,18 +534,14 @@ export class PluginViewHost {
 
   private emitSurface(): void {
     if (!this.onSurface) return;
-    if (!this.visibleKey) {
-      this.onSurface(null);
-      return;
-    }
-    const separator = this.visibleKey.indexOf("/");
-    if (separator <= 0) {
+    const entry = this.visibleKey ? this.views.get(this.visibleKey) : null;
+    if (!entry) {
       this.onSurface(null);
       return;
     }
     this.onSurface({
-      pluginId: this.visibleKey.slice(0, separator),
-      viewId: this.visibleKey.slice(separator + 1),
+      pluginId: entry.pluginId,
+      viewId: entry.viewId,
       visible: true,
       bounds: this.bounds,
       scale: this.viewZoom(),

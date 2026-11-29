@@ -98,6 +98,8 @@ export type WorkspaceIpcDependencies = {
   recordPastedClipboardFiles: (files: ComposerPasteFile[]) => void;
   currentWorkspacePath: () => string | null;
   setCurrentWorkspacePath: (path: string | null) => void;
+  /** Release what other surfaces keep for a removed project (plugin view pages). */
+  onProjectRemoved?: (projectPath: string) => void;
   withGitBranch: (workspace: WorkspaceRecord | null) => Promise<unknown>;
   stripWinLongPrefix: (path: string) => string;
 };
@@ -117,6 +119,7 @@ export function registerWorkspaceIpc({
   setCurrentWorkspacePath,
   withGitBranch,
   stripWinLongPrefix,
+  onProjectRemoved,
 }: WorkspaceIpcDependencies): void {
   let host: HostProcess | null = null;
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
@@ -537,6 +540,7 @@ export function registerWorkspaceIpc({
       path: projectPath,
     })) as { removed?: boolean; sessionsRemoved?: number };
     const removed = Boolean(result?.removed);
+    if (removed) onProjectRemoved?.(projectPath);
     const workspacePath = currentWorkspacePath();
     if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
       // Leaving the host bound to a deleted project would re-create it on boot.
