@@ -3,6 +3,30 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
+
+- Open an isolated local conversation with a branch, more than three commits,
+  changes from multiple review rounds and a completed Task delegation. With
+  no contributing plugin, the four native groups share a single card beside
+  the transcript. Expand a preview and open history, a commit's metadata, a
+  recorded file's Review diff, and the delegate's transcript tab.
+- Check that the card reads bounded metadata only. With more than 64 changed
+  files, **All N** displays the true total and opens the native Review panel.
+- Enable a contributing plugin: **All N** runs its declared group action,
+  including when the count does not exceed its preview limit. Without a group
+  action, expand and collapse in place, retaining the total count. Select an
+  actionable row without invoking the group action. A failing source leaves
+  other groups usable.
+- Narrow the actual chat column without resizing the window. Open the context
+  icon by keyboard; scroll the anchored card, dismiss with Escape and check
+  focus return. Outside clicks still reach their target. Rewiden the pane and
+  check that the card and transcript do not overlap, including with long text.
+- Switch during reads or leave chat. Late completions cannot revive an old
+  card. Remote/imported conversations do not request local context. An empty
+  result leaves neither a card nor a trigger.
+- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
 - Leave Review selected and the dock collapsed in B. Open File Manager from the

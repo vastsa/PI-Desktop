@@ -201,6 +201,7 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
   views?: PluginViewContrib[];
+  contextCards?: PluginContextCardContrib[]; // up to 8 groups; nonempty requires ui.contextCards
   sessionSources?: PluginSessionSourceContrib[];
   sessionCollaborationSidebar?: true; // host-rendered worker hierarchy while loaded and active in the row's project; no plugin callbacks or data access
   globalShortcuts?: PluginGlobalShortcutContrib[]; // needs `keyboard.globalShortcut`
@@ -240,6 +241,15 @@ type PluginSettingContrib = {
  /** App-local setting scope; OS-global shortcuts use globalShortcuts instead. */
  scope?: "plugin";
  secret?: boolean;
+};
+
+// Exact fields: this is host-rendered data, not a page or command contribution.
+type PluginContextCardContrib = {
+  id: string; // [A-Za-z][A-Za-z0-9_-]{0,63}, unique within the plugin
+  title: string | { en: string; "zh-CN": string }; // nonblank, single line, ≤256 UTF-8 bytes per label
+  previewCount?: number; // integer 1..10; default 3; does not limit the returned rows
+  onAction?: string; // same grammar as id; sent only to the declaring plugin
+  order?: number; // integer -10000..10000, ascending; default 0
 };
 
 type PluginViewContrib = {

@@ -74,6 +74,11 @@ registrations, rather than the conceptual services above, define what is callabl
 - `plugin/services` ✅ — resident service status (`starting` | `running` |
   `stopped` | `failed`) plus the restart count, for the Plugins page chips
 - `plugin/views`
+- `plugin/contextCards/read` — main shell only, `sessionId` → validated groups
+  with localized titles, complete row lists, preview counts and opaque generations
+- `plugin/contextCards/action` — main shell only, `{ sessionId, pluginId, id,
+  generation, itemId? }` → void. Accepts no action name or payload; Electron
+  derives the exact callback message. Both channels bypass remote routing.
 - `plugin/view/open`
 - `plugin/view/close`
 - `plugin/view/setBounds`

@@ -343,6 +343,13 @@ export const ptBR = {
     sessionMissing: "Essa sessão não existe mais"
   },
   chat: {
+    contextCard: {
+      title: "Contexto da sessão", branch: "Branch", history: "Histórico de commits", changes: "Alterações da sessão atual",
+      all: "Ver tudo ({{count}})", preview: "Prévia", openGroup: "Abrir {{group}}", detached: "HEAD desanexado",
+      commit: "Detalhes do commit", hash: "Hash do commit", author: "Autor", date: "Data",
+      noCommits: "Esta branch ainda não tem commits.", recent: "Exibindo os {{count}} commits mais recentes.",
+      actionFailed: "Não foi possível executar esta ação do plugin.",
+    },
     promptRetractionFailed: "Não foi possível restaurar o rascunho com segurança. A conversa foi preservada.",
     tableActions: "Ações da tabela",
     markdownPlainTextFallback: "Respostas extensas são exibidas como texto simples para manter a interface responsiva.",
@@ -2769,6 +2776,7 @@ export const ptBR = {
     legacyFsDowngraded: "As permissões de arquivos declaradas por este plugin são anteriores à existência de escopos, por isso seu alcance foi reduzido. Atualize o plugin para restaurar o funcionamento completo.",
     permissions: {
       "ui.panel": "Exibir painéis de interface",
+      "ui.contextCards": "Exibir cartões de contexto da sessão",
       "ui.microphone": "Usar o microfone",
       "clipboard.read": "Ler a área de transferência e seu histórico",
       "clipboard.write": "Gravar na área de transferência",
@@ -2817,6 +2825,7 @@ export const ptBR = {
     },
     permissionHelp: {
       "ui.panel": "Permite que o plugin exiba seu próprio painel no aplicativo.",
+      "ui.contextCards": "Recebe o ID da sessão local ativa para exibir texto e responder a cliques nos próprios cartões. Não concede acesso a mensagens nem a arquivos.",
       "ui.microphone": "Permite que o painel isolado solicite áudio do microfone. Não dá acesso à câmera.",
       "clipboard.read": "Pode ler o conteúdo atual da área de transferência e o histórico retido.",
       "clipboard.write": "Pode substituir o conteúdo atual da área de transferência.",

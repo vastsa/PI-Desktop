@@ -344,6 +344,13 @@ export const es = {
     sessionMissing: "Esa sesión ya no existe",
   },
   "chat": {
+    "contextCard": {
+      "title": "Contexto de la sesión", "branch": "Rama", "history": "Historial de commits", "changes": "Cambios de la sesión actual",
+      "all": "Ver todo ({{count}})", "preview": "Vista previa", "openGroup": "Abrir {{group}}", "detached": "HEAD separado",
+      "commit": "Detalles del commit", "hash": "Hash del commit", "author": "Autor", "date": "Fecha",
+      "noCommits": "Esta rama aún no tiene commits.", "recent": "Se muestran los {{count}} commits más recientes.",
+      "actionFailed": "No se pudo ejecutar esta acción del complemento.",
+    },
     fileLineReferenceLimit: "Puedes añadir hasta {{count}} referencias a líneas de archivo por mensaje.",
     promptRetractionFailed: "No se pudo restaurar el borrador de forma segura. Se ha conservado la conversación.",
     "tableActions": "Acciones de tabla",
@@ -2803,6 +2810,7 @@ sklm: {
     "legacyFsDowngraded": "Este complemento declara permisos de archivos anteriores a que existieran los ámbitos, por lo que su alcance se ha reducido. Actualícelo para restaurar la función completa.",
     "permissions": {
       "ui.panel": "Mostrar un panel de complementos",
+      "ui.contextCards": "Mostrar tarjetas de contexto de la sesión",
       "ui.microphone": "Usar el micrófono",
       "clipboard.read": "Leer el portapapeles y su historial",
       "clipboard.write": "Escribir en el portapapeles",
@@ -2851,6 +2859,7 @@ sklm: {
     },
     "permissionHelp": {
       "ui.panel": "Permite que el complemento muestre su propio panel dentro de la aplicación.",
+      "ui.contextCards": "Recibe el identificador de la sesión local activa para mostrar texto y responder a los clics en sus propias tarjetas. No concede acceso a mensajes ni a archivos.",
       "ui.microphone": "Permite que el panel aislado solicite audio del micrófono; no concede acceso a la cámara.",
       "clipboard.read": "Puede leer lo que esté actualmente en su portapapeles y el historial del portapapeles retenido.",
       "clipboard.write": "Puede reemplazar lo que esté actualmente en su portapapeles.",

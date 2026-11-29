@@ -6,6 +6,7 @@ import { headAsk } from "../lib/pending-asks";
 import { useTranscriptView } from "../hooks/use-transcript-view";
 import { TranscriptDisclosureProvider } from "../features/chat/transcript/disclosure";
 import type { RestoreTranscriptReading } from "../hooks/use-transcript-reading-position";
+import { SessionContextCard } from "../features/chat/context/SessionContextCard";
 
 /**
  * One retained conversation pane (ADR 0137).
@@ -96,6 +97,7 @@ export const SessionPane = memo(function SessionPane({
           paneVisible={visible}
         />
       </TranscriptDisclosureProvider>
+      {visible && <SessionContextCard sessionId={sessionId} messages={transcript.messages} running={isRunning} />}
     </div>
   );
 });
