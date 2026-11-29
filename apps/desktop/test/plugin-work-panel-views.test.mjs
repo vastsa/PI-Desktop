@@ -25,7 +25,9 @@ import {
 
 const read = (path) => readFileSync(resolve(path), "utf8");
 const panelSource = read("src/components/workpanel/WorkPanel.tsx");
-const viewTabSource = read("src/components/workpanel/PluginViewTab.tsx");
+// The tab renders the placeholder; the shared surface hook owns the lifecycle.
+const viewTabSource = read("src/components/workpanel/PluginViewTab.tsx") +
+  read("src/components/workpanel/use-plugin-view-surface.ts");
 const viewHostSource = read("electron/main/plugin-view-host.ts");
 const panelHostSource = read("electron/main/plugin-panel-host.ts");
 const preloadSource = read("electron/preload/plugin-panel.ts");
