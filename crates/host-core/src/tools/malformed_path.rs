@@ -79,6 +79,7 @@ pub(crate) fn malformed_tool_path(
 
 /// Whether `path` has a cut point that might be trailing junk, ignoring the
 /// colon in a Windows drive letter (`C:`), which is not junk.
+#[cfg_attr(not(test), allow(dead_code))] // reached only through junk_prefixes in prod
 fn has_junk_boundary(path: &str) -> bool {
     path.char_indices()
         .any(|(i, c)| is_junk_boundary(path, i, c))
