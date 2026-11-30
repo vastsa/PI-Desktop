@@ -357,6 +357,22 @@ test("a compaction row divides the transcript right after the message it covers"
   assert.equal(entries[2].mark.id, "cp-1");
 });
 
+test("checkpoint reuse observes a backfilled summary and its recorded metadata", () => {
+  const messages = [message("anchor", "user", "Start")];
+  const live = mark("checkpoint", "anchor");
+  const project = (mark) => buildTranscriptEntries(messages, [mark]).entries;
+  let previous = project(live);
+  let checkpoint = live;
+  for (const change of [{ summary: "One" }, { summary: "Two" }, { modelId: "model-a" },
+    { providerId: "provider-a" }, { createdAt: "2026-11-28T14:32:00Z" }]) {
+    checkpoint = { ...checkpoint, ...change };
+    const next = reuseTranscriptEntries(previous, project(checkpoint));
+    assert.deepEqual(next[1].mark, checkpoint);
+    assert.equal(next[0], previous[0], "unrelated history should stay settled");
+    previous = next;
+  }
+});
+
 test("a compaction row ends the assistant turn it lands inside", () => {
   // The runtime splices its checkpoint after the anchor entry, so a later
   // fragment of the same provider turn belongs to a new visual turn here too.

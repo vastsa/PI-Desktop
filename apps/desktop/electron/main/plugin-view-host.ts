@@ -6,6 +6,8 @@ import {
   type WebContents,
 } from "electron";
 import { join } from "node:path";
+import { builtinWindowBackground } from "@pi-desktop/shared";
+import { PLUGIN_VIEW_ACTIVATE, PLUGIN_VIEW_STANDBY_QUERY } from "../shared/plugin-view-standby";
 import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
 import { getModuleDirectory } from "./module-path";
 import { parseAllowedExternalUrl } from "./safe-open-external";
@@ -106,6 +108,7 @@ type LiveView = {
   location: string | null;
   /** False until the first document finished loading. */
   loaded: boolean;
+  standby?: PluginViewOpenRequest;
   selection?: PluginViewOpenRequest["selection"];
 };
 
@@ -118,6 +121,7 @@ export class PluginViewHost {
   private window: BrowserWindow | null = null;
   /** The one view currently attached to the window, if any. */
   private visibleKey: string | null = null;
+  private wantedKey: string | null = null;
   private bounds: PluginViewBounds = { x: 0, y: 0, width: 0, height: 0 };
   /** Last CSS-pixel rect from the renderer, so zoom changes can rescale. */
   private lastCssBounds: PluginViewBounds | null = null;
@@ -169,6 +173,7 @@ export class PluginViewHost {
   broadcast(event: string, payload: unknown, filter?: (pluginId: string) => boolean): void {
     const channel = `pi-plugin-panel-event:${event}`;
     for (const entry of this.views.values()) {
+      if (entry.standby) continue;
       if (filter && !filter(entry.pluginId)) continue;
       const wc = entry.view.webContents;
       if (wc.isDestroyed()) continue;
@@ -239,6 +244,11 @@ export class PluginViewHost {
     return this.senders.pluginFor(senderId);
   }
 
+  /** Allocate and load trusted chrome without a location, sender grant or attachment. */
+  prewarm(request: Omit<PluginViewOpenRequest, "location" | "selection">): void {
+    if (this.views.size < MAX_LIVE_VIEWS && !this.has(request.pluginId, request.viewId)) this.createEntry(request, true);
+  }
+
   /**
    * Create the view if needed and mark it as the most recently used. Nothing is
    * attached here: the renderer follows with `setBounds` / `setVisible` once it
@@ -254,6 +264,21 @@ export class PluginViewHost {
     const location = normalizeLocation(request.location);
     const existing = this.views.get(key);
     if (existing) {
+      const warm = existing.standby;
+      if (warm) {
+        // A racing first open gets its location in the cold entry URL. No active
+        // document is ever reloaded to adopt appearance or fresh permissions.
+        if (!existing.loaded || warm.htmlPath !== request.htmlPath || warm.theme !== request.theme || warm.locale !== request.locale ||
+            warm.composerFileLines !== request.composerFileLines || warm.netAnyHost !== request.netAnyHost ||
+            JSON.stringify(warm.netDomains) !== JSON.stringify(request.netDomains)) {
+          this.destroy(key);
+          this.createEntry(request, false);
+          return;
+        }
+        existing.standby = undefined;
+        this.senders.register(existing.view.webContents.id, request.pluginId);
+        existing.view.webContents.send(PLUGIN_VIEW_ACTIVATE);
+      }
       existing.usedAt = ++this.clock;
       this.deliverLocation(existing, location);
       if (request.selection) {
@@ -262,6 +287,11 @@ export class PluginViewHost {
       }
       return;
     }
+    this.createEntry(request, false);
+  }
+
+  private createEntry(request: PluginViewOpenRequest, standby: boolean): void {
+    const key = pluginViewKey(request.pluginId, request.viewId);
     const view = this.createView(request);
     const entry: LiveView = {
       key,
@@ -269,7 +299,8 @@ export class PluginViewHost {
       view,
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
-      location,
+      location: normalizeLocation(request.location),
+      standby: standby ? request : undefined,
       loaded: false,
       selection: request.selection,
     };
@@ -278,13 +309,24 @@ export class PluginViewHost {
     // registered before the document loads and released only when the page is
     // gone — never when the host merely drops the cached surface around it.
     const senderId = view.webContents.id;
-    this.senders.register(senderId, request.pluginId);
-    view.webContents.once("destroyed", () => this.senders.release(senderId));
+    if (!standby) this.senders.register(senderId, request.pluginId);
+    view.webContents.once("destroyed", () => {
+      this.senders.release(senderId);
+      if (this.views.get(key) === entry) this.destroy(key);
+    });
+    view.webContents.once("render-process-gone", () => { if (this.views.get(key) === entry) this.destroy(key); });
     view.webContents.once("did-finish-load", () => {
       entry.loaded = true;
       this.deliverSelection(entry);
+      if (this.wantedKey === key && this.views.get(key) === entry) this.setVisible(request.pluginId, request.viewId, true);
     });
-    this.load(entry);
+    if (standby) {
+      const url = new URL(viewEntryUrl(entry.htmlPath, null));
+      url.searchParams.set(PLUGIN_VIEW_STANDBY_QUERY, "1");
+      void view.webContents.loadURL(url.href).catch(() => {
+        if (this.views.get(key) === entry && entry.standby) this.destroy(key);
+      });
+    } else this.load(entry);
     this.evictBeyondLimit();
   }
 
@@ -420,12 +462,15 @@ export class PluginViewHost {
   setVisible(pluginId: string, viewId: string, visible: boolean): void {
     const key = pluginViewKey(pluginId, viewId);
     if (!visible) {
+      if (this.wantedKey === key) this.wantedKey = null;
       if (this.visibleKey === key) this.detachVisible();
       return;
     }
     const entry = this.views.get(key);
-    if (!entry) return;
+    if (!entry || entry.standby) return;
     if (this.visibleKey && this.visibleKey !== key) this.detachVisible();
+    this.wantedKey = key;
+    if (!entry.loaded) return;
     entry.usedAt = ++this.clock;
     if (!this.window || this.window.isDestroyed()) return;
     const children = this.window.contentView.children;
@@ -467,6 +512,7 @@ export class PluginViewHost {
   private destroy(key: string): void {
     const entry = this.views.get(key);
     if (!entry) return;
+    if (this.wantedKey === key) this.wantedKey = null;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
@@ -487,6 +533,7 @@ export class PluginViewHost {
   }
 
   private detachVisible(): void {
+    this.wantedKey = null;
     const entry = this.visibleKey ? this.views.get(this.visibleKey) : null;
     this.visibleKey = null;
     if (entry && this.window && !this.window.isDestroyed()) {
@@ -562,6 +609,7 @@ export class PluginViewHost {
         ],
       },
     });
+    view.setBackgroundColor(builtinWindowBackground(request.theme));
     const wc = view.webContents;
     // A docked view gets exactly one web contents. `window.open` would mint a
     // chromeless window outside the egress policy applied above.

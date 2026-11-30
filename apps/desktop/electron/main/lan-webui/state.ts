@@ -34,10 +34,14 @@ function parseDevice(value: unknown): LanPairedDevice {
   if (!isRecord(value) || typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)
     || typeof value.label !== "string" || !value.label.length || value.label.length > LABEL_MAX
     || typeof value.tokenHash !== "string" || !/^[0-9a-f]{64}$/.test(value.tokenHash)
+    || (value.toolApprovals !== undefined && typeof value.toolApprovals !== "boolean")
     || !isSafeInteger(value.lastActiveAt) || !isSafeInteger(value.expiresAt) || value.expiresAt <= value.lastActiveAt) {
     throw new Error("Invalid saved LAN WebUI device");
   }
-  return { id: value.id, label: value.label, tokenHash: value.tokenHash, lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt };
+  return {
+    id: value.id, label: value.label, tokenHash: value.tokenHash,
+    lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt, toolApprovals: value.toolApprovals === true,
+  };
 }
 
 function decode(value: unknown): LanSavedState {

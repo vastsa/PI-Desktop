@@ -35,7 +35,7 @@ export function listLanInterfaces(source = networkInterfaces()): LanInterface[] 
 }
 
 export function createLanWebUiService(deps: {
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
   dataDir: string;
   assets: () => ReadonlyMap<string, LanAsset>;
   sendToRenderer(channel: string, payload: unknown): void;
@@ -45,11 +45,16 @@ export function createLanWebUiService(deps: {
   organization.setNotifier((event) => deps.sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
   const workspace = createLanWorkspace({
     ...deps.workspace,
+    dataDir: deps.dataDir,
+    log: deps.log,
     organization,
-    notifyDesktop: (sessionId) =>
-      deps.sendToRenderer(IPC.event.sessionsChanged, { reason: "lan.webui", ...(sessionId ? { sessionId } : {}) }),
+    notifyDesktop: (sessionId, reason = "lan.webui") =>
+      deps.sendToRenderer(IPC.event.sessionsChanged, { reason, ...(sessionId ? { sessionId } : {}) }),
   });
-  const offAgent = onLanAgentEvent((envelope) => workspace.ingest(envelope));
+  const offAgent = onLanAgentEvent((event) => {
+    if ("approvalResolved" in event) workspace.invalidateSession(event.sessionId);
+    else workspace.ingest(event);
+  });
   const offWrites = organization.onRendererWrite(() => workspace.catalogChanged());
   let server: ReturnType<typeof createLanServer> | null = null;
   const store = createLanStateStore(deps.dataDir);
@@ -162,6 +167,11 @@ export function createLanWebUiService(deps: {
           break;
         case "revoke":
           server?.revoke(String(action.id));
+          break;
+        case "setToolApprovals":
+          if (!server) throw new LanError(409, "NOT_RUNNING");
+          if (typeof action.id !== "string" || typeof action.enabled !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
+          server.setToolApprovals(action.id, action.enabled);
           break;
         case "ack":
           if (Number.isInteger(action.seq)) organization.ack(action.seq);
