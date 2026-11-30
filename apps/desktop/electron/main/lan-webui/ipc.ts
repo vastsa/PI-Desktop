@@ -9,7 +9,7 @@ import type { LanWorkspaceDeps } from "./workspace";
 export function registerLanWebUiIpc(options: {
   registrar: Pick<IpcRegistrar, "handleWithEvent" | "assertMainWindowSender">;
   dataDir: string;
-  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop">;
+  workspace: Omit<LanWorkspaceDeps, "organization" | "notifyDesktop" | "dataDir" | "log">;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn", message: string, data?: unknown): void;
 }): void {

@@ -136,6 +136,23 @@ export type PluginViewMeta = {
   acceptsTranscriptSelection?: boolean;
 };
 
+/** A validated data-only group for the current local session and read generation. */
+export type ContextCardGroup = {
+  pluginId: string;
+  id: string;
+  title: string;
+  previewCount: number;
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string }[];
+  onAction?: string;
+  generation: string;
+};
+
+/** The host, not the caller, selects the exact action from its last successful read. */
+export type ContextCardActionRequest = Pick<ContextCardGroup, "pluginId" | "id" | "generation"> & {
+  sessionId: string;
+  itemId?: string;
+};
+
 /** A user-invoked text action available beside the Composer controls. */
 export type PluginComposerTransformMeta = {
   pluginId: string;
@@ -365,6 +382,8 @@ export type PluginSummary = {
   settings?: PluginSettingDefinition[];
   /** Present while the plugin is loaded and its transform permission is granted. */
   composerTransforms?: PluginComposerTransformMeta[];
+  /** A live manifest opt-in. Only affects host-rendered rows in the plugin's activation scope. */
+  sessionCollaborationSidebar?: true;
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;
