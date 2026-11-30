@@ -63,8 +63,8 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
             "INVALID_ARGUMENT: cannot send a session message to itself"
         ));
     }
-    if sessions::session_mode(db, source)?.as_deref() != Some("agent")
-        || sessions::session_mode(db, target)?.as_deref() != Some("agent")
+    if !permissions::communication_authorized(db, source)?
+        || !permissions::communication_authorized(db, target)?
     {
         return Err(anyhow!(
             "PERMISSION_DENIED: session communication requires Agent mode"

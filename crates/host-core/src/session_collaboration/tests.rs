@@ -550,4 +550,54 @@ fn a_restart_reports_an_interrupted_delivery_to_its_sender_once() {
     assert_eq!(turn_count(&db, &child), 1);
 }
 
+#[test]
+fn a_custom_agent_permission_mode_can_send_and_receive() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let source = session(&db, "Source");
+    let target = session(&db, "Target");
+    for id in [&source, &target] {
+        enter_custom_mode(&db, id, "orchestrator", "agent");
+    }
+    let message = send(&db, &source, &target, "custom-agent-mode");
+    assert_eq!(message.target_session_id, target);
+}
+
+#[test]
+fn a_custom_contract_permission_mode_still_cannot_communicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let source = session(&db, "Source");
+    let target = session(&db, "Target");
+    enter_custom_mode(&db, &source, "auditor", "contract");
+    enter_custom_mode(&db, &target, "orchestrator", "agent");
+    let denied = send_record(
+        &db,
+        &json!({"sourceSessionId":source,"pluginId":"pi.session-orchestrator",
+        "content":"Review the change","idempotencyKey":"custom-contract-mode","notifyOnCompletion":true}),
+        &target,
+        "task",
+    )
+    .unwrap_err();
+    assert!(
+        denied.to_string().starts_with("PERMISSION_DENIED"),
+        "{denied}"
+    );
+}
+
+/// Bind a session to a custom mode id with the given definition permission,
+/// exactly as `session.configure` does: validate, store the snapshot, then
+/// point the session row at the mode and its snapshot hash.
+fn enter_custom_mode(db: &Database, id: &str, mode: &str, permission: &str) {
+    let snapshot = json!({"version":1,"id":mode,"permission":permission,"returnTo":"agent"});
+    let prepared = crate::mode_runs::prepare_session_mode(db, id, mode, Some(&snapshot)).unwrap();
+    crate::mode_runs::store_session_snapshot(db, &prepared).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE sessions SET mode=?1, mode_snapshot_hash=?2, updated_at=?3 WHERE id=?4",
+            params![mode, prepared.snapshot_hash().unwrap(), now_ms(), id],
+        )
+        .unwrap();
+}
+
 mod completion_batches;

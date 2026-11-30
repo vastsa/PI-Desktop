@@ -19,6 +19,13 @@ pub(super) fn effective_mode(db: &Database, session_id: &str) -> Result<String> 
         .unwrap_or_else(|| "ask".into()))
 }
 
+pub(super) fn communication_authorized(db: &Database, session_id: &str) -> Result<bool> {
+    // Custom modes participate when their definition carries `permission:
+    // agent`; the Host derives that from persisted state only (run stage,
+    // definition snapshot, builtin names), never from the mode id string.
+    Ok(crate::mode_runs::tool_policy(db, session_id)? == Some(crate::mode_runs::ToolPolicy::Agent))
+}
+
 pub(super) fn check_target(db: &Database, session_id: &str, ceiling: &str) -> Result<()> {
     fn rank(mode: &str) -> u8 {
         match mode {
@@ -32,7 +39,7 @@ pub(super) fn check_target(db: &Database, session_id: &str, ceiling: &str) -> Re
             "PERMISSION_DENIED: target permission mode exceeds the sending session's authorization"
         ));
     }
-    if sessions::session_mode(db, session_id)?.as_deref() != Some("agent") {
+    if !communication_authorized(db, session_id)? {
         return Err(anyhow!(
             "PERMISSION_DENIED: session communication requires Agent mode"
         ));
