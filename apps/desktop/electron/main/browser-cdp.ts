@@ -157,14 +157,22 @@ export class BrowserCdp {
 
   /**
    * Attach with the passive domain set (Page + Accessibility) unless the
-   * caller needs interactivity. With Runtime/Console enabled, CDP serializes
-   * console arguments, and anti-bot pages detect that through bait getters
-   * and answer by closing the guest (issue #2599: the reporter's BOSS resume
-   * tab closed ~1.7s after DevTools opened; PI's unconditional full attach
-   * tripped the same detector). Snapshots and screenshots never need those
-   * domains, so read-only sessions can keep a page alive indefinitely.
-   * Escalation is one-way: once the caller drives the page (click/fill/
-   * evaluate), the interactive domains stay on.
+   * caller needs interactivity. Snapshots and screenshots read those two
+   * alone, so a page the agent is merely observing is inspected with the
+   * smallest CDP surface that can do the job (least-privilege, #2599): no
+   * Runtime, Console, DOM, or input domain stays enabled while nobody is
+   * driving the page. Escalation is one-way: once the caller drives the page
+   * (click/fill/evaluate), the interactive domains stay on for the session.
+   *
+   * scripts/e2e-browser-anti-bot-detector.mjs pins the behavioral contract on
+   * the supported Electron: passive mode leaves common anti-bot detectors
+   * (console-argument serialization bait, debugger-statement stall) dark
+   * while repeated accessibility snapshots succeed, escalation really drives
+   * click/fill/evaluate, and — because PI never enables Debugger or asks for
+   * argument previews — even the old full attach stays dark to those
+   * detectors. The #2599 trigger itself is not reproduced by any attach
+   * combination; this change narrows the surface instead of claiming that
+   * mechanism.
    */
   async attach(wc: WebContents, options: { interactive?: boolean } = {}): Promise<void> {
     if (wc.isDestroyed()) {

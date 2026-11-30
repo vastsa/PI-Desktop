@@ -138,7 +138,7 @@ test("legacy renderer browser IPC cannot place an unclamped guest", () => {
   assert.doesNotMatch(visibleBody, /browserPane\.setVisible/);
 });
 
-test("passive attach keeps Runtime/Console off so anti-bot pages keep their guest (#2599)", () => {
+test("passive attach keeps the interactive domains off until escalation (#2599 hardening)", () => {
   const attachBlock = cdpSource.match(
     /async attach\(wc: WebContents, options: \{ interactive\?: boolean \} = \{\}\): Promise<void> \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
