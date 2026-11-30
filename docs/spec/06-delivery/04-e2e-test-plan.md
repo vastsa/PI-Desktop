@@ -183,6 +183,13 @@ The minimum selection is:
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
 - Session collaboration / Session Orchestrator: `pnpm test:e2e:collaboration`.
 - Completion-notice silence or the silent-turn contract (D193 / D446): `pnpm test:e2e:session-completion`.
+- Session collaboration, completion batches, and the session-context default
+  are Host-backed: CI runs `node scripts/e2e-session-collaboration.mjs`,
+  `node scripts/e2e-session-completion.mjs` and
+  `node --test apps/desktop/test/session-context-default.test.mjs` inside the
+  Rust Windows job, which is the only job that builds the Host binary. The JS
+  job skips their Host assertions, so a green JS job alone is not evidence for
+  them.
 - Changes spanning multiple surfaces use the union of the applicable suites.
 
 `pnpm test:e2e` is the default cross-system smoke suite for host RPC, IPC,

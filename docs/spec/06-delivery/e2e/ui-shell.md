@@ -34,6 +34,10 @@
   Open two files and revisit one; preserve editor drafts and view identity.
   Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
 - Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
+  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
+  two opens, retained draft, unload cleanup, cold load).
+- File routing path: `apps/desktop/test/commit-file-tab.test.mjs`.
 - Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
