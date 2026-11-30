@@ -305,6 +305,13 @@ export function createHttpTransportWithLegacyFallback(
         return;
       } catch (error) {
         if (active || message.method !== "initialize" || !isLegacySseFallbackError(error)) throw error;
+        if (closed) {
+          // close() landed while the streamable attempt was still settling
+          // (a 405 body cancel held past close(), for one): the fallback
+          // must not allocate, connect, or send — network work after
+          // disposal is the leak this wrapper exists to prevent.
+          throw mcpError("UNAVAILABLE", "mcp session closed");
+        }
         let silenced = true;
         const legacy = createLegacySseTransport(options, {
           onMessage: handlers.onMessage,
