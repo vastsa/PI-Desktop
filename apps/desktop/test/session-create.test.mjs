@@ -8,21 +8,14 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
 const {
   EMPTY_SESSION_WINDOW,
-  emptySlotPrecedes,
   sessionIsReusableEmpty,
 } = await import("../src/lib/session-create.ts");
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
+const { createSessionSlice } = await import("../src/stores/slices/session-slice.ts");
+const { createSessionCoordination } = await import("../src/stores/runtime/session-coordination.ts");
 
 const sessionSlice = await readStoreModule("slices/session-slice.ts");
 const sessionCoordination = await readStoreModule("runtime/session-coordination.ts");
-const sidebarSource = await readFile(
-  new URL("../src/components/Sidebar.tsx", import.meta.url),
-  "utf8",
-);
-const remoteProjectSessionSource = await readFile(
-  new URL("../src/lib/remote-project-session.ts", import.meta.url),
-  "utf8",
-);
 
 test("an empty latest session is reusable only when the renderer agrees", () => {
   const empty = { messageCount: 0 };
@@ -119,68 +112,6 @@ test("latestSessionInScope excludes automation sessions so empty scheduled runs 
   assert.equal(candidate3?.id, "session-user-nonempty");
 });
 
-test("emptySlotPrecedes tiers by the durable empty predicate", () => {
-  const empty = { messageCount: 0 };
-  const active = { messageCount: 2 };
-  assert.equal(emptySlotPrecedes(empty, active), -1);
-  assert.equal(emptySlotPrecedes(active, empty), 1);
-  assert.equal(emptySlotPrecedes(empty, empty), 0);
-  assert.equal(emptySlotPrecedes(active, active), 0);
-});
-
-test("a composing empty slot stays the New Task candidate when background output bumps another session (#2405)", () => {
-  const runtime = createSessionRuntime({ get: () => ({}), set: () => {} });
-  const composingEmpty = {
-    id: "session-empty-b",
-    projectPath: "/workspace/project",
-    messageCount: 0,
-    scheduledRun: false,
-    updatedAt: "2026-11-17T09:00:00Z",
-  };
-  const backgroundActive = {
-    id: "session-active-a",
-    projectPath: "/workspace/project",
-    messageCount: 5,
-    scheduledRun: false,
-    updatedAt: "2026-11-17T10:00:00Z",
-  };
-  // A's background append landed after B was created, so A is newer; the
-  // strict updatedAt order made New Task look at A, fail the reuse check,
-  // and create a second empty conversation while B was still composing.
-  const candidate = runtime.latestSessionInScope(
-    [backgroundActive, composingEmpty],
-    "/workspace/project",
-    {},
-  );
-  assert.equal(candidate?.id, "session-empty-b");
-
-  // Once the slot has messages it releases the tier and the newest
-  // ordinary session is the candidate again.
-  const filled = { ...composingEmpty, id: "session-filled-b", messageCount: 1 };
-  const released = runtime.latestSessionInScope(
-    [backgroundActive, filled],
-    "/workspace/project",
-    {},
-  );
-  assert.equal(released?.id, "session-active-a");
-});
-
-test("sidebar recent order and the remote reuse sort keep the empty slot ahead (#2405)", () => {
-  const recentBranch = sidebarSource.match(
-    /} else \{\n\s*\/\/ The composing empty slot stays ahead[\s\S]*?if \(byRecent !== 0\) return byRecent;\n\s*\}/,
-  )?.[0] ?? "";
-  assert.ok(recentBranch.length > 0, "recent sort branch not found");
-  assert.match(recentBranch, /emptySlotPrecedes\(a, b\)/);
-  // Explicit name/creation sorts keep their existing precedence.
-  const nameBranch = sidebarSource.match(/if \(displaySessionSort === "name"\) \{[\s\S]*?if \(byName !== 0\) return byName;\n\s*\}/)?.[0] ?? "";
-  assert.ok(nameBranch.length > 0, "name sort branch not found");
-  assert.doesNotMatch(nameBranch, /emptySlotPrecedes/);
-  const remoteSort = remoteProjectSessionSource.match(
-    /const latest = state\.sessions\.filter\([\s\S]*?\)\[0\];/,
-  )?.[0] ?? "";
-  assert.match(remoteSort, /emptySlotPrecedes\(left, right\)/);
-});
-
 test("empty sessions have a whole, already-known transcript window", () => {
   assert.deepEqual(EMPTY_SESSION_WINDOW, {
     messageStart: 0,
@@ -241,3 +172,64 @@ test("opening an unpinned session snapshots its first selected model", () => {
   assert.match(select, /api\.configureSession\(id,/);
 });
 
+
+test("New Task reuses the selected composing slot even with a newer ineligible empty (#2405)", async () => {
+  // The reported chain: a transcript append to A advances A's updatedAt, the
+  // single-candidate reuse check looks at A, fails it, and creates a second
+  // empty conversation while the composing empty B stays selected. Tiering
+  // every empty row ahead of history is not the fix (ADR 0113 lets old empty
+  // rows persist): the selected, in-scope, fully eligible slot is preferred
+  // before the ordinary latest-session fallback, and an ineligible newer
+  // empty C must not mask B.
+  let state = {
+    activeSessionId: "session-empty-b",
+    page: "home",
+    messages: [],
+    sessions: [
+      { id: "session-active-a", projectPath: null, messageCount: 5, scheduledRun: false, updatedAt: "2026-11-17T10:00:00Z" },
+      { id: "session-empty-c", projectPath: null, messageCount: 0, scheduledRun: false, worktree: { branch: "pi-desktop/c", status: "active" }, updatedAt: "2026-11-17T09:30:00Z" },
+      { id: "session-empty-b", projectPath: null, messageCount: 0, scheduledRun: false, updatedAt: "2026-11-17T09:00:00Z" },
+    ],
+    runningSessions: {},
+    sessionMeta: {},
+    retainedTranscripts: {},
+    pendingPlans: {},
+    planningStates: {},
+    workspace: null,
+    selectSessionCalls: [],
+  };
+  state.selectSession = async (id) => {
+    state.selectSessionCalls.push(id);
+    state.activeSessionId = id;
+  };
+  const access = {
+    get: () => state,
+    set: (patch) => {
+      state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+    },
+  };
+  const runtime = createSessionRuntime(access);
+  const coordination = createSessionCoordination({ ...access, runtime });
+  const persisted = [];
+  const slice = createSessionSlice({
+    ...access,
+    runtime,
+    ...coordination,
+    persistSessionAndSelect: async (payload) => {
+      persisted.push(payload);
+      return "session-created";
+    },
+  });
+
+  await slice.newSession();
+  assert.deepEqual(state.selectSessionCalls, ["session-empty-b"], "the composing empty slot stays selected");
+  assert.equal(persisted.length, 0, "a fresh session must not be created while the selected slot is reusable");
+
+  // Once the slot has messages it is no longer eligible and New Task falls
+  // through to creating a fresh session.
+  state.sessions = state.sessions.map((session) =>
+    session.id === "session-empty-b" ? { ...session, messageCount: 1 } : session,
+  );
+  await slice.newSession();
+  assert.equal(persisted.length, 1, "an ineligible selected slot falls through to a fresh session");
+});
