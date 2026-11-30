@@ -1121,7 +1121,9 @@ Execution requires an agent-level mode or stage:
   on prompt dispatch and run release; resolved skill and subagent catalogs
   travel separately on launch.
   When a model key is not pre-resolved, the runtime asks Electron main to resolve it
-  on-demand via the `provider.resolveSubagentModel` RPC. The started `Task`
+  on-demand via the `provider.resolveSubagentModel` RPC. If the Task call is
+  cancelled while the request is pending, a late reply cannot populate the
+  parent turn's model grant cache. The started `Task`
   result details record the effective `modelId` and resolved `thinkingLevel`
   used for that run. The level is resolved after inheritance and target-model
   capability clamping; `omit` records that no provider thinking override was
