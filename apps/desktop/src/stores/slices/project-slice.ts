@@ -21,6 +21,8 @@ import {
   clearSessionPermissions,
 } from "../../lib/pending-permissions";
 import {
+  assignProjectMeta,
+  omitProjectMeta,
   projectIsArchived,
   projectIsCollapsed,
   projectIsPinned,
@@ -32,7 +34,8 @@ import {
   type ProjectMeta,
 } from "../../lib/sidebar-preferences";
 import {
-  normalizeProjectPath,
+  projectPathKey,
+  sameProjectPath,
   sessionMatchesProject,
 } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
@@ -79,23 +82,18 @@ async function createNamedProjectGroup(
   }
   const uniqueFolders = folders.filter(
     (path, index, all) =>
-      Boolean(normalizeProjectPath(path)) &&
-      all.findIndex(
-        (candidate) => normalizeProjectPath(candidate) === normalizeProjectPath(path),
-      ) === index,
+      Boolean(projectPathKey(path)) &&
+      all.findIndex((candidate) => sameProjectPath(candidate, path)) === index,
   );
   if (uniqueFolders.length === 0) {
     throw new Error(i18n.t("project.createFolderRequired"));
   }
-  const normalizedPrimary = normalizeProjectPath(primaryPath ?? uniqueFolders[0]);
   const primary =
-    uniqueFolders.find((path) => normalizeProjectPath(path) === normalizedPrimary) ??
+    uniqueFolders.find((path) => sameProjectPath(path, primaryPath ?? uniqueFolders[0])) ??
     uniqueFolders[0];
   const orderedFolders = [
     primary,
-    ...uniqueFolders.filter(
-      (path) => normalizeProjectPath(path) !== normalizeProjectPath(primary),
-    ),
+    ...uniqueFolders.filter((path) => !sameProjectPath(path, primary)),
   ];
   const intent = runtime.beginNavigationIntent();
   // Closing a project only removes it from the sidebar. Its host-owned group
@@ -104,9 +102,8 @@ async function createNamedProjectGroup(
   if (orderedFolders.length === 1) {
     const { groups } = await api.listProjectGroups();
     if (!runtime.navigationIntentIsCurrent(intent)) return;
-    const selectedPath = normalizeProjectPath(orderedFolders[0]);
     const existing = groups.find((group) =>
-      group.roots.some((root) => normalizeProjectPath(root.path) === selectedPath),
+      group.roots.some((root) => sameProjectPath(root.path, orderedFolders[0])),
     );
     if (existing) {
       const existingPrimary = existing.primaryPath || orderedFolders[0];
@@ -281,8 +278,7 @@ export function createProjectSlice({
         : null;
       if (!workspace?.path) return null;
       if (
-        normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
+        !sameProjectPath(get().activeProjectPath, workspace.path) &&
         !preserveConversation
       ) {
         get().resetWorkPanelContext();
@@ -290,8 +286,7 @@ export function createProjectSlice({
 
       set((state) => {
         const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
+          !sameProjectPath(state.activeProjectPath, workspace.path);
         const openProjectPaths = promoteProjectPath(
           state.openProjectPaths,
           workspace.path,
@@ -328,7 +323,7 @@ export function createProjectSlice({
     },
 
     refreshProject: async (path) => {
-      const requestedKey = normalizeProjectPath(path);
+      const requestedKey = projectPathKey(path);
       if (!requestedKey) return null;
 
       const result = await api.getProject();
@@ -337,14 +332,14 @@ export function createProjectSlice({
         : null;
       if (
         !workspace?.path ||
-        normalizeProjectPath(workspace.path) !== requestedKey
+        projectPathKey(workspace.path) !== requestedKey
       ) {
         return null;
       }
 
       let applied = false;
       set((state) => {
-        if (normalizeProjectPath(state.activeProjectPath) !== requestedKey) {
+        if (projectPathKey(state.activeProjectPath) !== requestedKey) {
           return state;
         }
         applied = true;
@@ -361,10 +356,10 @@ export function createProjectSlice({
 
     closeProjectPath: async (path) => {
       const intent = runtime.beginNavigationIntent();
-      const key = normalizeProjectPath(path);
+      const key = projectPathKey(path);
       if (!key) return;
       const state = get();
-      const isActive = normalizeProjectPath(state.activeProjectPath) === key;
+      const isActive = sameProjectPath(state.activeProjectPath, path);
       const nextPaths = removeProjectPath(state.openProjectPaths, path);
       if (isActive) {
         const fallbackPath = nextPaths[nextPaths.length - 1];
@@ -378,7 +373,7 @@ export function createProjectSlice({
       set((current) => ({
         openProjectPaths: removeProjectPath(current.openProjectPaths, path),
         openProjects: current.openProjects.filter(
-          (project) => normalizeProjectPath(project.path) !== key,
+          (project) => !sameProjectPath(project.path, path),
         ),
       }));
       persistCurrentSidebar(get);
@@ -454,11 +449,11 @@ export function createProjectSlice({
     },
 
     deleteProject: async (path) => {
-      const key = normalizeProjectPath(path);
+      const key = projectPathKey(path);
       if (!key) return;
       const removedSessionIds = get()
         .sessions.filter(
-          (session) => normalizeProjectPath(session.projectPath) === key,
+          (session) => sameProjectPath(session.projectPath, path),
         )
         .map((session) => session.id);
       // A path the host has no durable row for is not a failure: the local
@@ -472,9 +467,7 @@ export function createProjectSlice({
         );
       }
       set((state) => {
-        const projectMeta = { ...state.projectMeta };
-        delete projectMeta[key];
-        return { projectMeta };
+        return { projectMeta: omitProjectMeta(state.projectMeta, path) };
       });
       try {
         removeRecentProject(path);
@@ -482,10 +475,8 @@ export function createProjectSlice({
         // Recent projects are a best-effort renderer cache.
       }
       const isOpen =
-        normalizeProjectPath(get().activeProjectPath) === key ||
-        get().openProjectPaths.some(
-          (openPath) => normalizeProjectPath(openPath) === key,
-        );
+        sameProjectPath(get().activeProjectPath, path) ||
+        get().openProjectPaths.some((openPath) => sameProjectPath(openPath, path));
       if (isOpen) await get().closeProjectPath(path);
       persistCurrentSidebar(get);
       await get().refreshSessions();
@@ -570,14 +561,12 @@ export function createProjectSlice({
       const session = state.sessions.find((item) => item.id === id);
       if (!id || !session || session.source === "pi-native" || isRemoteSession(session)) return false;
       if (state.runningSessions[id]) return false;
-      const destinationKey = projectPath === null ? null : normalizeProjectPath(projectPath);
+      const destinationKey = projectPath === null ? null : projectPathKey(projectPath);
       if (projectPath !== null && !destinationKey) return false;
-      if ((normalizeProjectPath(session.projectPath) || null) === destinationKey) return true;
+      if (projectPath === null ? !session.projectPath : sameProjectPath(session.projectPath, projectPath)) return true;
       if (
         destinationKey !== null &&
-        !state.openProjectPaths.some(
-          (path) => normalizeProjectPath(path) === destinationKey,
-        )
+        !state.openProjectPaths.some((path) => sameProjectPath(path, projectPath))
       ) {
         return false;
       }
@@ -649,31 +638,23 @@ export function createProjectSlice({
     },
 
     archiveProject: (path) => {
-      const key = normalizeProjectPath(path);
-      if (!key) return;
+      if (!projectPathKey(path)) return;
       set((state) => ({
-        projectMeta: {
-          ...state.projectMeta,
-          [key]: { ...(state.projectMeta[key] || {}), archived: true },
-        },
+        projectMeta: assignProjectMeta(state.projectMeta, path, { archived: true }),
       }));
       persistCurrentSidebar(get);
     },
 
     toggleProjectPinned: (path, requestedPinned) => {
-      const key = normalizeProjectPath(path);
-      if (!key) return;
+      if (!projectPathKey(path)) return;
       set((state) => {
-        const pinned = requestedPinned ?? !projectIsPinned(key, state.projectMeta);
+        const pinned = requestedPinned ?? !projectIsPinned(path, state.projectMeta);
         return {
-          projectMeta: {
-            ...state.projectMeta,
-            [key]: { ...(state.projectMeta[key] || {}), pinned },
-          },
+          projectMeta: assignProjectMeta(state.projectMeta, path, { pinned }),
         };
       });
       try {
-        setProjectPinned(path, projectIsPinned(key, get().projectMeta));
+        setProjectPinned(path, projectIsPinned(path, get().projectMeta));
       } catch {
         // The durable recent-project index is optional in restricted contexts.
       }
@@ -681,24 +662,20 @@ export function createProjectSlice({
     },
 
     renameProject: (path, name) => {
-      const key = normalizeProjectPath(path);
-      if (!key) return;
+      if (!projectPathKey(path)) return;
       const normalizedName = normalizeProjectName(name);
       if (!normalizedName) {
         throw new Error(i18n.t("errors.projectNameLength"));
       }
       set((state) => ({
-        projectMeta: {
-          ...state.projectMeta,
-          [key]: { ...(state.projectMeta[key] || {}), name: normalizedName },
-        },
+        projectMeta: assignProjectMeta(state.projectMeta, path, { name: normalizedName }),
         openProjects: state.openProjects.map((project) =>
-          normalizeProjectPath(project.path) === key
+          sameProjectPath(project.path, path)
             ? { ...project, name: normalizedName }
             : project,
         ),
         workspace:
-          state.workspace && normalizeProjectPath(state.workspace.path) === key
+          state.workspace && sameProjectPath(state.workspace.path, path)
             ? { ...state.workspace, name: normalizedName }
             : state.workspace,
       }));
@@ -711,46 +688,39 @@ export function createProjectSlice({
     },
 
     toggleProjectArchived: (path) => {
-      const key = normalizeProjectPath(path);
-      if (!key) return;
+      if (!projectPathKey(path)) return;
       set((state) => {
-        const archived = !projectIsArchived(key, state.projectMeta);
+        const archived = !projectIsArchived(path, state.projectMeta);
         return {
-          projectMeta: {
-            ...state.projectMeta,
-            [key]: { ...(state.projectMeta[key] || {}), archived },
-          },
+          projectMeta: assignProjectMeta(state.projectMeta, path, { archived }),
         };
       });
       persistCurrentSidebar(get);
     },
 
     restoreProject: (path) => {
-      const key = normalizeProjectPath(path);
-      if (!key) return;
+      if (!projectPathKey(path)) return;
       set((state) => ({
-        projectMeta: {
-          ...state.projectMeta,
-          [key]: { ...(state.projectMeta[key] || {}), archived: false },
-        },
+        projectMeta: assignProjectMeta(state.projectMeta, path, { archived: false }),
       }));
       persistCurrentSidebar(get);
     },
 
     restoreProjects: (paths) => {
-      const keys = new Set<string>();
+      const uniquePaths: string[] = [];
       for (const path of paths) {
-        const key = normalizeProjectPath(path);
-        if (key) keys.add(key);
+        if (!projectPathKey(path)) continue;
+        if (uniquePaths.some((existing) => sameProjectPath(existing, path))) continue;
+        uniquePaths.push(path);
       }
-      const archivedKeys = [...keys].filter((key) =>
-        projectIsArchived(key, get().projectMeta),
+      const archivedPaths = uniquePaths.filter((path) =>
+        projectIsArchived(path, get().projectMeta),
       );
-      if (archivedKeys.length === 0) return;
+      if (archivedPaths.length === 0) return;
       set((state) => {
-        const projectMeta = { ...state.projectMeta };
-        for (const key of archivedKeys) {
-          projectMeta[key] = { ...(projectMeta[key] || {}), archived: false };
+        let projectMeta = state.projectMeta;
+        for (const path of archivedPaths) {
+          projectMeta = assignProjectMeta(projectMeta, path, { archived: false });
         }
         return { projectMeta };
       });
@@ -758,16 +728,18 @@ export function createProjectSlice({
     },
 
     setProjectCollapsed: (path, collapsed) => {
-      const key = normalizeProjectPath(path);
+      const key = projectPathKey(path);
       if (!key) return;
       set((state) => {
-        const next = collapsed ?? !projectIsCollapsed(key, state.projectMeta);
+        const next = collapsed ?? !projectIsCollapsed(path, state.projectMeta);
+        const projectCollapsed = { ...state.projectCollapsed };
+        for (const existing of Object.keys(projectCollapsed)) {
+          if (sameProjectPath(existing, path)) delete projectCollapsed[existing];
+        }
+        projectCollapsed[key] = next;
         return {
-          projectCollapsed: { ...state.projectCollapsed, [key]: next },
-          projectMeta: {
-            ...state.projectMeta,
-            [key]: { ...(state.projectMeta[key] || {}), collapsed: next },
-          },
+          projectCollapsed,
+          projectMeta: assignProjectMeta(state.projectMeta, path, { collapsed: next }),
         };
       });
       persistCurrentSidebar(get);
@@ -781,19 +753,19 @@ export function createProjectSlice({
     },
 
     reorderProjects: (paths) => {
-      const orderedKeys: string[] = [];
+      const orderedPaths: string[] = [];
       const seen = new Set<string>();
       for (const path of paths) {
-        const key = normalizeProjectPath(path);
+        const key = projectPathKey(path);
         if (!key || seen.has(key)) continue;
         seen.add(key);
-        orderedKeys.push(key);
+        orderedPaths.push(path);
       }
-      if (orderedKeys.length < 2) return;
+      if (orderedPaths.length < 2) return;
       set((state) => {
-        const projectMeta = { ...state.projectMeta };
-        orderedKeys.forEach((key, index) => {
-          projectMeta[key] = { ...(projectMeta[key] || {}), order: index };
+        let projectMeta = state.projectMeta;
+        orderedPaths.forEach((path, index) => {
+          projectMeta = assignProjectMeta(projectMeta, path, { order: index });
         });
         return { projectMeta, projectSort: "manual" };
       });

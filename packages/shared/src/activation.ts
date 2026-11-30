@@ -59,7 +59,7 @@ export function normalizeProjectPath(path: string | null | undefined): string {
  * only over-match sibling directories that differ by case alone, which does not
  * happen in practice.
  */
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   return a.toLocaleLowerCase() === b.toLocaleLowerCase();
 }
 

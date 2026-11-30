@@ -1,6 +1,6 @@
 import type { ProjectMeta } from "./sidebar-preferences.ts";
 import type { RemoteWorkspace } from "@pi-desktop/shared";
-import { normalizeProjectPath } from "./sidebar-preferences.ts";
+import { lookupProjectMeta, projectPathKey, sameProjectPath } from "./sidebar-preferences.ts";
 import { projectColor, type RecentProject } from "./recent-projects.ts";
 
 export const INITIAL_VISIBLE_SESSION_COUNT = 8;
@@ -114,11 +114,7 @@ export function sessionMatchesIndexProject(
   session: Pick<SessionIndexRecord, "projectPath">,
   project: Pick<ProjectIndexItem, "roots" | "path">,
 ) {
-  const sessionPath = normalizeProjectPath(session.projectPath);
-  return Boolean(
-    sessionPath &&
-      project.roots.some((root) => normalizeProjectPath(root.path) === sessionPath),
-  );
+  return project.roots.some((root) => sameProjectPath(root.path, session.projectPath));
 }
 
 export function projectMatchesQuery(project: ProjectIndexItem, query: string) {
@@ -157,12 +153,12 @@ export function projectStatus(args: {
 }): ProjectStatus | null {
   const { project, workspacePath, openProjectPaths } = args;
   if (project.archived === true) return "archived";
-  if (normalizeProjectPath(workspacePath) === normalizeProjectPath(project.path)) {
+  if (sameProjectPath(workspacePath, project.path)) {
     return "active";
   }
   if (
     openProjectPaths.some(
-      (path) => normalizeProjectPath(path) === normalizeProjectPath(project.path),
+      (path) => sameProjectPath(path, project.path),
     )
   ) {
     return "open";
@@ -305,7 +301,7 @@ export function buildProjectIndex(args: {
   const { durableProjects, recents, sessionProjects, workspace, projectMeta } = args;
   const byPath = new Map<string, ProjectIndexItem>();
   const addGroup = (group: DurableProjectGroup, openedAt = group.lastOpenedAt) => {
-    const key = normalizeProjectPath(group.primaryPath);
+    const key = projectPathKey(group.primaryPath);
     if (!key) return;
     const existing = byPath.get(key);
     byPath.set(key, {
@@ -321,9 +317,8 @@ export function buildProjectIndex(args: {
     });
   };
   const groupForPath = (path: string) => {
-    const key = normalizeProjectPath(path);
     return durableProjects.find((group) =>
-      group.roots.some((root) => normalizeProjectPath(root.path) === key),
+      group.roots.some((root) => sameProjectPath(root.path, path)),
     );
   };
 
@@ -335,7 +330,7 @@ export function buildProjectIndex(args: {
       addGroup(group, project.openedAt);
       continue;
     }
-    const key = normalizeProjectPath(project.path);
+    const key = projectPathKey(project.path);
     if (!key) continue;
     const existing = byPath.get(key);
     byPath.set(key, {
@@ -358,7 +353,7 @@ export function buildProjectIndex(args: {
       addGroup(group, project.updatedAt);
       continue;
     }
-    const key = normalizeProjectPath(project.path);
+    const key = projectPathKey(project.path);
     if (!key) continue;
     const existing = byPath.get(key);
     byPath.set(key, {
@@ -379,7 +374,7 @@ export function buildProjectIndex(args: {
     const group = groupForPath(workspace.path);
     if (group) addGroup(group, Date.now());
     else {
-      const key = normalizeProjectPath(workspace.path);
+      const key = projectPathKey(workspace.path);
       if (key) {
         const existing = byPath.get(key);
         byPath.set(key, {
@@ -402,7 +397,7 @@ export function buildProjectIndex(args: {
 
   return [...byPath.values()]
     .map((project) => {
-      const meta = projectMeta[normalizeProjectPath(project.path) || project.path] ?? {};
+      const meta = lookupProjectMeta(projectMeta, project.path) ?? {};
       return {
         ...project,
         name: meta.name ?? project.name,
