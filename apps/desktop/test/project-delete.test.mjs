@@ -345,7 +345,7 @@ test("a project the host does not know is still removed from the desktop", async
   // gates the renderer-local removal.
   assert.doesNotMatch(storeBlock, /removed === true/);
   assert.match(storeBlock, /await api\.removeProject\(path/);
-  assert.match(storeBlock, /delete projectMeta\[deletedKey\]/);
+  assert.match(storeBlock, /delete projectMeta\[existing\]/);
   assert.match(storeBlock, /clearRecentProjectPaths\(/);
   assert.match(helperSource, /removeRecentProject\(/);
   assert.match(storeBlock, /clearLocalSessionState\(/);
