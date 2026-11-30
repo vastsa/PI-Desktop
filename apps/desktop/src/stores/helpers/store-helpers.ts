@@ -11,7 +11,7 @@ import type {
 } from "@pi-desktop/shared";
 import { isRenderableAttachment, modeForProposalKind } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
-import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
+import { projectPathKey } from "../../lib/sidebar-preferences";
 import {
   sessionIsArchived,
   sessionIsPinned,
@@ -149,18 +149,18 @@ export function decorateSessions(
 }
 
 export function promoteProjectPath(paths: string[], rawPath: string): string[] {
-  const key = normalizeProjectPath(rawPath);
+  const key = projectPathKey(rawPath);
   if (!key) return paths;
   const withoutPath = paths.filter(
-    (path) => normalizeProjectPath(path) !== key,
+    (path) => projectPathKey(path) !== key,
   );
   return [...withoutPath, rawPath];
 }
 
 export function removeProjectPath(paths: string[], rawPath: string): string[] {
-  const key = normalizeProjectPath(rawPath);
+  const key = projectPathKey(rawPath);
   return key
-    ? paths.filter((path) => normalizeProjectPath(path) !== key)
+    ? paths.filter((path) => projectPathKey(path) !== key)
     : paths;
 }
 
@@ -168,9 +168,9 @@ export function upsertWorkspace(
   projects: ProjectWorkspace[],
   workspace: ProjectWorkspace,
 ): ProjectWorkspace[] {
-  const key = normalizeProjectPath(workspace.path);
+  const key = projectPathKey(workspace.path);
   if (!key) return projects;
-  const index = projects.findIndex((item) => normalizeProjectPath(item.path) === key);
+  const index = projects.findIndex((item) => projectPathKey(item.path) === key);
   if (index < 0) return [...projects, workspace];
   const next = projects.slice();
   next[index] = { ...next[index], ...workspace };
@@ -181,7 +181,7 @@ export function withProjectDisplayName(
   workspace: ProjectWorkspace,
   projectMeta: Record<string, ProjectMeta>,
 ): ProjectWorkspace {
-  const key = normalizeProjectPath(workspace.path);
+  const key = projectPathKey(workspace.path);
   const name = key ? projectMeta[key]?.name : undefined;
   return name ? { ...workspace, name } : workspace;
 }

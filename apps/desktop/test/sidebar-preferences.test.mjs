@@ -17,6 +17,8 @@ import {
   sortSessions,
   filterSwitcherProjects,
   listSwitcherProjects,
+  projectPathKey,
+  SIDEBAR_PREFERENCES_KEY,
 } from "../src/lib/sidebar-preferences.ts";
 import { loadRecentProjects, renameRecentProject } from "../src/lib/recent-projects.ts";
 
@@ -565,4 +567,48 @@ test("home switcher collapses aliased paths and follows retained-tab recency", (
     ["alpha", "older"],
   );
   assert.equal(projects.length, 2);
+});
+
+test("windows local paths merge case-insensitively in open projects and metadata", () => {
+  assert.equal(projectPathKey("C:\\Software\\AI\\"), projectPathKey("C:/SoftWare/AI"));
+  assert.notEqual(projectPathKey("ssh://host/Repo"), projectPathKey("ssh://host/repo"));
+  const values = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+    clear: () => values.clear(),
+    key: () => null,
+    get length() { return values.size; },
+  };
+  saveSidebarPreferences({
+    sessionMeta: {},
+    projectMeta: {
+      "C:\\Software\\AI": { pinned: true },
+      "C:/SoftWare/AI": { collapsed: true },
+    },
+    projectSort: "recent",
+    sessionView: { sort: "recent", archived: false },
+    openProjectPaths: ["C:\\Software\\AI", "C:/SoftWare/AI"],
+  });
+  const saved = JSON.parse(values.get(SIDEBAR_PREFERENCES_KEY));
+  assert.deepEqual(saved.openProjectPaths, ["C:\\Software\\AI"]);
+  assert.deepEqual(saved.projectMeta, { "c:/software/ai": { pinned: true, collapsed: true } });
+  globalThis.localStorage = previousStorage;
+});
+
+test("switcher merges case-variant local paths but keeps remote paths distinct", () => {
+  const projects = listSwitcherProjects({
+    openProjectPaths: ["C:\\Software\\AI", "C:/SoftWare/AI", "ssh://host/Repo", "ssh://host/repo"],
+    openProjects: [],
+    workspace: null,
+    projectMeta: {},
+    projectSort: "recent",
+  });
+  assert.deepEqual([...projects].map((project) => project.path).sort(), [
+    "C:\\Software\\AI",
+    "ssh://host/Repo",
+    "ssh://host/repo",
+  ]);
 });

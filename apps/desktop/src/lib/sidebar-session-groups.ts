@@ -1,6 +1,7 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { isRemoteSession } from "./remote-session-safety.ts";
-import type { ProjectMeta, SessionMeta } from "./sidebar-preferences";
+import { projectPathKey, type ProjectMeta, type SessionMeta } from "./sidebar-preferences.ts";
+export { projectPathKey };
 
 export function normalizeProjectPath(projectPath?: string | null): string | null {
   const value = projectPath?.trim();
@@ -21,7 +22,7 @@ export function sessionMatchesProject(
   projectPath?: string | null,
 ): boolean {
   if (session.source === "remote" || session.id?.startsWith("remote:")) return false;
-  return normalizeProjectPath(session.projectPath) === normalizeProjectPath(projectPath);
+  return projectPathKey(session.projectPath) === projectPathKey(projectPath);
 }
 
 /** Return normalized project paths belonging to sessions added by a refresh. */
@@ -47,12 +48,12 @@ export function groupSidebarSessions(
   projectSessions: SessionSummary[];
   temporarySessions: SessionSummary[];
 } {
-  const normalizedProjectPath = normalizeProjectPath(projectPath);
+  const normalizedProjectPath = projectPathKey(projectPath);
 
   return {
     projectSessions: normalizedProjectPath
       ? sessions.filter(
-          (session) => normalizeProjectPath(session.projectPath) === normalizedProjectPath,
+          (session) => projectPathKey(session.projectPath) === normalizedProjectPath,
         )
       : [],
     temporarySessions: sessions.filter(
@@ -78,8 +79,11 @@ export function getGlobalPinnedSessions(
 ): SessionSummary[] {
   return sessions.filter((session) => {
     if (!sessionPinned(session, sessionMeta[session.id])) return false;
+    const key = projectPathKey(session.projectPath);
     const path = normalizeProjectPath(session.projectPath);
-    const project = path ? (projectMeta[path] ?? projectMeta[session.projectPath!]) : undefined;
+    const project = key
+      ? (projectMeta[key] ?? (path ? projectMeta[path] : undefined) ?? projectMeta[session.projectPath!])
+      : undefined;
     return (
       showArchived || (!sessionArchived(session, sessionMeta[session.id]) && !project?.archived)
     );
