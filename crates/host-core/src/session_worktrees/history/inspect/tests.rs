@@ -81,3 +81,53 @@ async fn inspect_session_checkout_pages_files_and_historical_patch() {
             .collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn shallow_boundary_has_no_change_list_or_patch_until_history_is_deepened() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = init_repo(&temp.path().join("repo"));
+    fs::write(repo.join("unchanged.txt"), "unchanged\n").unwrap();
+    git_cmd(&repo, &["add", "unchanged.txt"]);
+    git_cmd(&repo, &["commit", "-qm", "add unchanged file"]);
+    fs::write(repo.join("README.md"), "modified\n").unwrap();
+    git_cmd(&repo, &["commit", "-qam", "modify readme"]);
+    let head = git_cmd(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    git_cmd(
+        temp.path(),
+        &["clone", "-q", "--no-local", "--depth=1", "repo", "shallow"],
+    );
+    let shallow = temp.path().join("shallow");
+    let git = GitRunner::default();
+    assert_eq!(
+        read_more(&git, &shallow, &head, 0)
+            .await
+            .unwrap()
+            .commits
+            .len(),
+        1
+    );
+    assert_eq!(
+        inspect_commit(&git, &shallow, &head, &head)
+            .await
+            .err()
+            .map(|err| err.code),
+        Some("WORKTREE_SHALLOW_BOUNDARY")
+    );
+    assert_eq!(
+        inspect_diff(&git, &shallow, &head, &head, "unchanged.txt")
+            .await
+            .err()
+            .map(|err| err.code),
+        Some("WORKTREE_SHALLOW_BOUNDARY")
+    );
+
+    git_cmd(&shallow, &["fetch", "-q", "--deepen=1"]);
+    let changes = inspect_commit(&git, &shallow, &head, &head).await.unwrap();
+    assert_eq!(changes.files.len(), 1);
+    assert_eq!(changes.files[0].path, "README.md");
+    assert_eq!(changes.files[0].status, "M");
+    let patch = inspect_diff(&git, &shallow, &head, &head, "README.md")
+        .await
+        .unwrap();
+    assert!(patch.text.contains("-init\n+modified\n"));
+}

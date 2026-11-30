@@ -352,6 +352,7 @@ export const fr = {
       "actionFailed": "Impossible d’exécuter cette action du plugin.",
       "more": "Plus", "loadMore": "Charger les commits précédents", "empty": "Aucun contexte à afficher pour cette session.",
       "unavailable": "Une partie du contexte n’a pas pu être chargée.", "files": "Fichiers modifiés", "noFiles": "Ce commit n’a modifié aucun fichier.",
+      "shallowBoundary": "Le commit parent manque dans ce clone superficiel. Récupérez davantage d’historique, puis réessayez pour voir les modifications.",
       "locate": "Ouvrir le fichier actuel", "partial": "Seule une partie du résultat est affichée.",
     },
     fileLineReferenceLimit: "Vous pouvez ajouter jusqu’à {{count}} références à des lignes de fichier par message.",

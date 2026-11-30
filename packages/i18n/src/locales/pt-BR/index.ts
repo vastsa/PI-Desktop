@@ -351,6 +351,7 @@ export const ptBR = {
       actionFailed: "Não foi possível executar esta ação do plugin.",
       more: "Mais", loadMore: "Carregar commits anteriores", empty: "Não há contexto para exibir nesta sessão.",
       unavailable: "Não foi possível carregar parte do contexto.", files: "Arquivos alterados", noFiles: "Nenhum arquivo foi alterado neste commit.",
+      shallowBoundary: "O commit pai não está neste clone raso. Busque mais histórico e tente novamente para ver as alterações.",
       locate: "Abrir arquivo atual", partial: "Apenas parte do resultado é exibida.",
     },
     promptRetractionFailed: "Não foi possível restaurar o rascunho com segurança. A conversa foi preservada.",

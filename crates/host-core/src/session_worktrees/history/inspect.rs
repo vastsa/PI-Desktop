@@ -112,6 +112,25 @@ async fn first_parent(
     if parent.is_some_and(|id| !oid(id)) {
         return Err(invalid("Invalid parent commit"));
     }
+    if parent.is_none() {
+        // Git omits shallow-boundary parents from rev-list, but the commit
+        // header still has the parent immediately after the tree.
+        let commit = output(git, root, &["cat-file", "commit", hash], 256).await?;
+        if commit.code != 0 {
+            return Err(invalid("Commit is not available"));
+        }
+        if commit
+            .bytes
+            .split(|&byte| byte == b'\n')
+            .nth(1)
+            .is_some_and(|line| line.starts_with(b"parent "))
+        {
+            return Err(WorktreeError::new(
+                "WORKTREE_SHALLOW_BOUNDARY",
+                "Commit changes are unavailable because the parent is missing from this shallow clone",
+            ));
+        }
+    }
     Ok(parent.map(str::to_owned))
 }
 

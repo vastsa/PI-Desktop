@@ -352,6 +352,7 @@ export const de = {
       "actionFailed": "Die Plugin-Aktion konnte nicht ausgeführt werden.",
       "more": "Mehr", "loadMore": "Ältere Commits laden", "empty": "Für diese Sitzung ist kein Kontext verfügbar.",
       "unavailable": "Ein Teil des Kontexts konnte nicht geladen werden.", "files": "Geänderte Dateien", "noFiles": "In diesem Commit wurden keine Dateien geändert.",
+      "shallowBoundary": "Der übergeordnete Commit fehlt in diesem flachen Klon. Rufe mehr Verlauf ab und versuche es erneut, um die Änderungen zu sehen.",
       "locate": "Aktuelle Datei öffnen", "partial": "Nur ein Teil des Ergebnisses wird angezeigt.",
     },
     fileLineReferenceLimit: "Pro Nachricht sind bis zu {{count}} Verweise auf Dateizeilen möglich.",

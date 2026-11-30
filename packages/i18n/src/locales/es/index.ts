@@ -352,6 +352,7 @@ export const es = {
       "actionFailed": "No se pudo ejecutar esta acción del complemento.",
       "more": "Más", "loadMore": "Cargar commits anteriores", "empty": "No hay contexto que mostrar para esta sesión.",
       "unavailable": "No se pudo cargar parte del contexto.", "files": "Archivos modificados", "noFiles": "Este commit no modificó ningún archivo.",
+      "shallowBoundary": "El commit padre no está disponible en este clon superficial. Descarga más historial y vuelve a intentarlo para ver los cambios.",
       "locate": "Abrir archivo actual", "partial": "Solo se muestra una parte del resultado.",
     },
     fileLineReferenceLimit: "Puedes añadir hasta {{count}} referencias a líneas de archivo por mensaje.",

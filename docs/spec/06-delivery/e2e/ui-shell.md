@@ -14,6 +14,9 @@
   must not double as disclosure. The branch header and history action open
   pinned Git history; load another page, inspect a commit, select a file diff
   and locate an eligible file. A removed file must not offer a location.
+- Open a shallow boundary commit. Its metadata stays visible, with a prompt to
+  fetch more history and no file changes shown. After deepening, Retry shows
+  the actual changed files and diffs for the same commit.
 - Seed more than 64 changed files. The preview's All button reports the full
   count and opens the session's right-side Review tab directly, without a modal.
   The card remains open. A file opens its latest recorded snapshots.

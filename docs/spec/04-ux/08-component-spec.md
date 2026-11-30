@@ -918,7 +918,10 @@ owner's context.
 The compact branch button in the card header opens native, paginated history
 for the session checkout. Lists show the short hash and the first paragraph
 on one ellipsized line. Details retain the full recorded metadata, changed files
-and read-only diffs. Open an existing file in the authorized bundled File Manager,
+and read-only diffs. When a shallow boundary hides a commit's parent, the
+details keep its metadata visible and prompt the user to fetch more history and
+retry. A root commit still shows its added files. Open an existing file in the
+authorized bundled File Manager,
 or the session-native file tab if it is unavailable. Never substitute a fuzzy
 match or the parent checkout. **Current session changes → All** opens native
 Review in the right work panel directly, with no intermediate dialog. Each

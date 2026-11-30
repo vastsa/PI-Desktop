@@ -24,7 +24,7 @@ function CommitDiff({ sessionId, head, hash, path }: Revision & { path: string }
   const [attempt, setAttempt] = useState(0);
   const read = useCallback(() => readSessionCommitDiff(sessionId, head, hash, path), [sessionId, head, hash, path, attempt]);
   const diff = useContextRead("file diff", read);
-  if (diff.status === "error") return <ContextReadError onRetry={() => setAttempt(n => n + 1)} />;
+  if (diff.status === "error") return <ContextReadError errorCode={diff.errorCode} onRetry={() => setAttempt(n => n + 1)} />;
   if (diff.status !== "ready") return <p className="session-context-note" role="status">{t("common.loading")}</p>;
   // Render the bounded patch as text, never as HTML or markdown.
   return <>{diff.value.text
@@ -42,7 +42,7 @@ export function GitCommitFiles({ sessionId, head, hash, onLocate }: Revision & {
   const result = useContextRead("commit files", read);
   return <section className="session-context-files" aria-labelledby={`${id}-title`}>
     <h4 id={`${id}-title`}>{t("chat.contextCard.files")}</h4>
-    {result.status === "error" && <ContextReadError onRetry={() => setAttempt(n => n + 1)} />}
+    {result.status === "error" && <ContextReadError errorCode={result.errorCode} onRetry={() => setAttempt(n => n + 1)} />}
     {result.status === "loading" && <p className="session-context-note" role="status">{t("common.loading")}</p>}
     {result.status === "ready" && <>
       {!result.value.files.length && <p className="session-context-note">{t("chat.contextCard.noFiles")}</p>}

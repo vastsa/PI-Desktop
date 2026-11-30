@@ -361,6 +361,7 @@ export const ko = {
       actionFailed: "이 플러그인 작업을 실행할 수 없습니다.",
       more: "더 보기", loadMore: "이전 커밋 불러오기", empty: "이 세션에 표시할 컨텍스트가 없습니다.",
       unavailable: "일부 컨텍스트를 불러오지 못했습니다.", files: "변경된 파일", noFiles: "이 커밋에서 변경된 파일이 없습니다.",
+      shallowBoundary: "이 얕은 복제본에 부모 커밋이 없습니다. 변경 사항을 보려면 더 많은 기록을 가져온 후 다시 시도하세요.",
       locate: "현재 파일 열기", partial: "결과의 일부만 표시됩니다.",
     },
     promptRetractionFailed: "초안을 안전하게 복원하지 못했습니다. 대화 내용은 보존되었습니다.",

@@ -1,3 +1,4 @@
+import { WorktreeErrorCodes } from "@pi-desktop/shared";
 import { useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconClose } from "../../../components/icons";
@@ -25,8 +26,9 @@ export function ContextDialog({ title, subtitle, onClose, children, footer }: {
   </OverlayBackdrop>);
 }
 
-export function ContextReadError({ onRetry }: { onRetry: () => void }) {
+export function ContextReadError({ onRetry, errorCode }: { onRetry: () => void; errorCode?: string }) {
   const { t } = useTranslation();
-  return <div className="session-context-read-error"><p className="session-context-note" role="status">{t("chat.contextCard.unavailable")}</p>
+  const message = errorCode === WorktreeErrorCodes.SHALLOW_BOUNDARY ? t("chat.contextCard.shallowBoundary") : t("chat.contextCard.unavailable");
+  return <div className="session-context-read-error"><p className="session-context-note" role="status">{message}</p>
     <Button type="button" variant="ghost" size="sm" onClick={onRetry}>{t("panel.review.retryHistory")}</Button></div>;
 }

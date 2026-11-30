@@ -361,6 +361,7 @@ export const tr = {
       actionFailed: "Bu eklenti işlemi çalıştırılamadı.",
       more: "Daha fazla", loadMore: "Önceki commit’leri yükle", empty: "Bu oturum için gösterilecek bağlam yok.",
       unavailable: "Bağlamın bir kısmı yüklenemedi.", files: "Değişen dosyalar", noFiles: "Bu commit’te hiçbir dosya değişmedi.",
+      shallowBoundary: "Bu sığ klonda üst commit yok. Değişiklikleri görmek için daha fazla geçmiş getirip yeniden deneyin.",
       locate: "Güncel dosyayı aç", partial: "Sonucun yalnızca bir kısmı gösteriliyor.",
     },
     promptRetractionFailed: "Taslak güvenli biçimde geri yüklenemedi. Konuşmanız korundu.",

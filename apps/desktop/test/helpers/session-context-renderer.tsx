@@ -225,8 +225,13 @@ async function gitNavigation() {
   check(dialog()?.contains(document.activeElement), "Modal focus moved off the disappearing branch badge");
   check(surface() && !first(".session-context-history")!.textContent?.includes("Demo author") && getComputedStyle(first(".session-context-subject")!).whiteSpace === "nowrap", "History keeps card mounted and shows only short revisions and single-line subjects");
   press(button(dialog(), copy.loadMore)); await until(() => button(dialog(), commits[4].subject), "Older commits available");
+  const missingParent = holdNext(IPC.invoke.sessionGitCommit);
   press(button(dialog(), commits[4].subject));
-  await until(() => button(dialog(), removed), "Pinned commit files");
+  missingParent({ ok: false, error: { code: "WORKTREE_SHALLOW_BOUNDARY", message: "Parent commit is missing" } });
+  await until(() => dialog()?.textContent?.includes(copy.shallowBoundary), "Shallow history explains why changes are unavailable");
+  check(!dialog()?.textContent?.includes(copy.noFiles) && !first(".session-context-file"), "Missing history shows neither an empty diff nor false file changes");
+  press(button(dialog(), en.panel.review.retryHistory));
+  await until(() => button(dialog(), removed), "Retry displays the real changes after more history is fetched");
   check(dialog()?.textContent?.includes(commits[4].hash) && dialog()?.textContent?.includes(commits[4].body), "Commit hash and message belong to the selected revision");
   const latePatch = holdNext(IPC.invoke.sessionGitDiff);
   press(button(dialog(), removed)); check(!button(dialog(), copy.locate), "Removed file never offers location");
