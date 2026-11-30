@@ -87,8 +87,7 @@ impl WaitReason {
     }
 }
 
-/// Who started the turn holding the claim. Custom Host-started modes are capped
-/// at `accept-edits`; builtin Goal keeps the selected session permission.
+/// Who started the turn holding the claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {

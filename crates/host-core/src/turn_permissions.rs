@@ -114,7 +114,7 @@ fn session_mode(db: &Database, session_id: &str) -> Result<String> {
 }
 
 /// Effective permission mode for one tool call (D115): the session mode, or a
-/// subagent's own scope (ADR 0089), capped for unattended staged modes and
+/// subagent's own scope (ADR 0089), capped for unattended contract stages and
 /// then by the ceiling of the turn the call belongs to.
 pub fn effective_tool_mode(
     db: &Database,

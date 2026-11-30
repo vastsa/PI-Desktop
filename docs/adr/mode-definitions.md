@@ -153,9 +153,10 @@ Completion handling is the final stage's `exit` gates; compaction handling is
   (ADR 0211) — while `agent` uses the Agent policy, and Host artifact writes through
   `CompleteStage` are limited to declared paths.
 - `Computer` and scheduled-task tools are available only in the builtin `agent` mode.
-- Builtin Goal keeps the session's selected permission on every claimed turn, including
-  Host continuation, which removes the second-turn Auto-to-Accept-edits downgrade; other
-  unattended staged modes keep the `accept-edits` ceiling for `auto`.
+- Agent-policy stages use the current approval mode on user and Host turns alike.
+  A mode's name and loop setting do not grant authority. Contract-policy Host turns
+  keep the `accept-edits` ceiling for `auto`. A turn bound by a remote ceiling pauses
+  the run rather than starting a new Desktop turn without that ceiling.
 - No action grants a permission, a session grant or an external path.
 
 ### 7. Ownership

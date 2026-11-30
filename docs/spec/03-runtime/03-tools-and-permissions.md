@@ -947,11 +947,11 @@ an orphan snapshot. Legacy callers without a snapshot keep their existing behavi
   the UI must make that tradeoff visible.
 - `Computer` and scheduled-task tools are available only in the builtin Agent
   mode, never in a user-defined mode.
-- Builtin Goal retains the session permission on its first and subsequent
-  claimed turns, including Host continuation; `auto` is not downgraded.
-  Other Host-started staged turns (loop continuation, `onFail.goto`) continue
-  to evaluate `auto` as `accept-edits`. User and approval turns retain the
-  session permission. Narrower turn ceilings and external-path checks remain.
+- Agent-policy stages use the current effective session approval setting on
+  user, approval and Host-started turns, regardless of the mode id or how the
+  turn was scheduled. An inherited setting follows the current global default.
+  Contract-policy Host turns still evaluate `auto` as `accept-edits`; their hard
+  denies apply at every approval level. Turn ceilings and path checks still apply.
 - After Goal input resets to Agent, its active Host-owned claim still selects
   the run snapshot and stage policy. Ordinary Agent work does not inherit an
   unclaimed Goal. An explicit Plan selection retains contract hard denies.

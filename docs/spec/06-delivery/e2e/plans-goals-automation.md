@@ -677,12 +677,17 @@ with `PI_SCRATCH_DIR` set to an isolated test directory. No model API is called.
    `MODE_GATE_MISMATCH` before execution.
 6. Execute the exact command through `tools.execute`; consume the Host-recorded
    result and observe finished, no open run, and session mode Agent.
+7. Run a custom Agent-policy stage in a session inheriting the global Auto
+   default, then claim its automatic continuation. Read an external fixture
+   through `tools.execute`, change the global default to Ask, and verify the
+   same read would require approval without starting a new turn.
 
 Companion tests: `mode_runs::*` and `rpc::modes_rpc::tests::*` cover migration,
-recovery, CAS, budget and permission caps; desktop `mode-definitions-user-path`,
-`mode-definitions-renderer` and `mode-runs-main` cover source editing, selection,
-run controls and Main dispatch. Runtime `modes/*` covers stage completion and
-compaction injection.
+recovery, CAS, budgets, live approval inheritance, contract hard denies, and
+pausing instead of automatically continuing a ceiling-bound turn. Desktop
+`mode-definitions-user-path`, `mode-definitions-renderer` and `mode-runs-main`
+cover source editing, selection, run controls and Main dispatch. Runtime
+`modes/*` covers stage completion and compaction injection.
 
 ### Goal input, replacement and elapsed repairs (offline)
 

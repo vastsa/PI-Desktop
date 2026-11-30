@@ -333,8 +333,10 @@ delegated work that outlives the turn cannot broaden it. A session created
 while a ceiling-bound turn of its parent is running inherits no broader mode,
 and a session message sent during that turn carries no broader ceiling. Such a
 turn cannot arrange an automatic background-job continuation, which would
-start a later Desktop turn under the session mode. A turn
-whose ceiling the Host cannot record does not run, and the client receives
+start a later Desktop turn under the session mode. If settling a staged-mode
+turn would automatically start a later Desktop turn, the Host pauses the run
+instead; an explicit local resume can start the next turn. A turn whose ceiling
+the Host cannot record does not run, and the client receives
 `PERMISSION_CEILING_UNAVAILABLE`. Existing approvals, workspace and path checks
 are unchanged; anything that needs a decision under `ask` uses the existing
 local approval flow.

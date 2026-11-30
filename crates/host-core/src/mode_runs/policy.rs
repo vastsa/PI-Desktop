@@ -60,10 +60,10 @@ impl Authorization {
         }
     }
 
-    /// A builtin Goal keeps the user's session permission across its turns.
-    /// Other unattended staged modes retain their existing permission ceiling.
+    /// Agent stages use the live approval setting. Keep the unattended
+    /// ceiling for contract stages, independently of the mode's name.
     pub fn cap_permission_mode(&self, effective: String) -> String {
-        if self.host_turn && self.mode != "goal" && effective == "auto" {
+        if self.host_turn && self.policy == ToolPolicy::Contract && effective == "auto" {
             "accept-edits".into()
         } else {
             effective

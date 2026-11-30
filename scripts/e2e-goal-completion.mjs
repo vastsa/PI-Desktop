@@ -93,7 +93,9 @@ async function scenario(kind) {
       definition.source = "user";
       definition.stages[0].exit.push({ kind: "run", command: "echo completion-gate-ok", timeoutMinutes: 1, onFail: { retries: 0 } });
     }
-    await host.call("session.configure", { id: sessionId, mode: definition.id, modeSnapshot: definition, permissionMode: "auto" });
+    await host.call("session.configure", {
+      id: sessionId, mode: definition.id, modeSnapshot: definition, permissionMode: kind === "gate" ? "ask" : "auto",
+    });
     const resumedSnapshot = kind === "snapshot" || kind === "gate";
     if (resumedSnapshot) {
       const seedTurn = await beginTurn(host, sessionId);
@@ -186,7 +188,7 @@ async function scenario(kind) {
     } finally { clearTimeout(deadline); }
     await nextEventLoop();
     assert.equal(requests, 1, "no next model request after completion, blocker or infrastructure failure");
-    assert.equal(gateApprovals, kind === "gate" ? 1 : 0, "the custom Host-origin gate retains its permission ceiling");
+    assert.equal(gateApprovals, kind === "gate" ? 1 : 0, "the command gate asks for permission under the configured Ask setting");
     assert.equal(settlements.length, 1, "error plus agent_end settles once");
     const settled = settlements[0];
     assert.equal(settled.continue, false);

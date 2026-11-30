@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Offline staged-mode acceptance against a real isolated Host process. */
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { register } from "node:module";
 import { resolveHostBinary } from "./e2e/host.mjs";
@@ -78,6 +78,44 @@ await withScenario("mode-workflow", async ({ host, workspace }) => {
   assert.equal((await host.call("session.get", { id: sessionId, messageLimit: 1 })).session.mode, "agent");
   assert.equal((await host.call("modes.get", { sessionId })).run, null);
   console.log("PASS mode snapshot -> artifact checks -> approval -> command gate -> completion -> Agent");
+}, resolveHostBinary(), temp);
+
+await withScenario("mode-continuation-permissions", async ({ host, workspace, dataDir }) => {
+  const { id: sessionId } = await createSession(host, workspace, "Approval inheritance");
+  const definition = {
+    version: 1, id: "goal-3", label: "Goal 3", description: "", source: "user",
+    prompt: "", permission: "agent", artifacts: [], returnTo: "agent",
+    budget: { maxTurns: 3, maxTokens: null },
+    stages: [{ id: "work", permission: "agent", loop: true, exit: [] }],
+  };
+  const setDefaultApproval = (defaultPermissionMode) => host.call("settings.set", { defaultPermissionMode });
+  await host.call("session.configure", {
+    id: sessionId, mode: definition.id, modeSnapshot: definition, permissionMode: "inherit",
+  });
+  const path = join(dataDir, "external-fixture.txt");
+  await writeFile(path, "staged continuation fixture", { flag: "wx" });
+  await setDefaultApproval("auto");
+  const turnId = await beginTurn(host, sessionId);
+  const { run } = await host.call("modes.start", { sessionId, turnId, input: "Read the fixture" });
+  await endTurn(host, turnId);
+  const settled = await host.call("modes.settleTurn", {
+    sessionId, runId: run.id, turnId, tokens: 0, outcome: "completed",
+  });
+  assert.equal(settled.continue, true);
+  const second = await beginTurn(host, sessionId);
+  const claimed = await host.call("modes.claimTurn", {
+    sessionId, runId: run.id, expectedRevision: settled.run.revision, turnId: second, origin: "host",
+  });
+  assert.equal(claimed.claimed, true);
+  const read = { sessionId, turnId: second, toolName: "Read", args: { path } };
+  assert.equal((await host.call("permissions.evaluate", read)).decision, "allow-once");
+  const executed = await host.call("tools.execute", { ...read, toolCallId: "continuation-read", mode: definition.id });
+  assert.equal(executed.ok, true);
+  assert.match(JSON.stringify(executed), /staged continuation fixture/);
+  await setDefaultApproval("ask");
+  assert.equal((await host.call("permissions.evaluate", read)).decision, null);
+  await endTurn(host, second);
+  console.log("PASS custom Host continuation follows the global default from Auto to Ask in the same turn");
 }, resolveHostBinary(), temp);
 
 await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }) => {

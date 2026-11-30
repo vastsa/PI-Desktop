@@ -1,5 +1,5 @@
 //! `modes.*` through the real RPC entry point: configure with a snapshot,
-//! run gates through `tools.execute`, the Host-turn permission cap, the
+//! run gates through `tools.execute`, continuation permission, the
 //! notification stream, legacy Goal activation and startup recovery.
 
 use std::fs;
@@ -227,8 +227,15 @@ async fn run_gates_use_the_exit_code_tools_execute_recorded() {
         .await
         .unwrap();
     assert_eq!(verify["status"], "run");
-    // Host-origin continuations use accept-edits even in an Auto session.
-    // Resolve the real permission request instead of leaving this test waiting.
+    // Switch to Ask and resolve the actual permission request for this gate.
+    h.call(
+        "session.configure",
+        json!({
+            "id": h.session_id, "mode": "checks", "modeSnapshot": checks(), "permissionMode": "ask"
+        }),
+    )
+    .await
+    .unwrap();
     let state = h.state.clone();
     let tx = h.tx.clone();
     let shell = crate::tools::shell::default_shell_id();
@@ -298,47 +305,150 @@ async fn run_gates_use_the_exit_code_tools_execute_recorded() {
 }
 
 #[tokio::test]
-async fn host_started_turns_are_capped_at_accept_edits() {
+async fn custom_continuations_inherit_the_current_approval_setting() {
     let h = Harness::new("agent");
-    let def = json!({
-        "version": 1, "id": "grind", "label": "Grind", "description": "", "permission": "agent",
-        "prompt": "", "source": "user", "artifacts": [],
-        "budget": { "maxTurns": 20, "maxTokens": null }, "returnTo": "agent",
-        "stages": [{ "id": "work", "permission": "agent", "loop": true, "exit": [] }]
-    });
-    h.configure("grind", Some(def)).await.unwrap();
-    let evaluate = || {
+    let mut definition = goal_definition();
+    definition["id"] = json!("goal-3");
+    definition["source"] = json!("user");
+    h.configure("goal-3", Some(definition.clone()))
+        .await
+        .unwrap();
+    let first = h.start("t1").await;
+    let run_id = first["run"]["id"].as_str().unwrap();
+    let evaluate = |tool, args| {
         h.call(
             "permissions.evaluate",
-            json!({ "sessionId": h.session_id, "toolName": "Bash", "args": { "command": "ls" } }),
+            json!({ "sessionId": h.session_id, "toolName": tool, "args": args }),
         )
     };
-    let started = h.start("t1").await;
-    // A user turn keeps the session's `auto`.
-    assert!(!evaluate().await.unwrap()["decision"].is_null());
-    let run_id = started["run"]["id"].as_str().unwrap().to_string();
-    let settled = h
-        .call(
-            "modes.settleTurn",
-            json!({ "sessionId": h.session_id, "runId": run_id, "turnId": "t1", "tokens": 0, "outcome": "completed" }),
+    let external = json!({ "path": h.data_dir.join("outside.txt") });
+    let write = json!({ "path": "inside.txt", "content": "fixture" });
+    assert_eq!(
+        evaluate("Read", &external).await.unwrap()["decision"],
+        "allow-once"
+    );
+    let settled = h.call("modes.settleTurn", json!({
+        "sessionId": h.session_id, "runId": run_id, "turnId": "t1", "tokens": 0, "outcome": "completed"
+    })).await.unwrap();
+    assert_eq!(settled["continue"], true);
+    let claimed = h.call("modes.claimTurn", json!({
+        "sessionId": h.session_id, "runId": run_id, "expectedRevision": settled["run"]["revision"], "turnId": "t2", "origin": "host"
+    })).await.unwrap();
+    assert_eq!(claimed["claimed"], true);
+    assert_eq!(claimed["run"]["activeOrigin"], "host");
+    assert_eq!(
+        evaluate("Read", &external).await.unwrap()["decision"],
+        "allow-once"
+    );
+
+    for (mode, expected_read, expected_write) in [
+        ("ask", Value::Null, Value::Null),
+        ("accept-edits", Value::Null, json!("allow-once")),
+        ("inherit", json!("allow-once"), json!("allow-once")),
+    ] {
+        h.call(
+            "session.configure",
+            json!({ "id": h.session_id, "mode": "goal-3", "modeSnapshot": definition, "permissionMode": mode }),
         )
         .await
         .unwrap();
+        if mode == "inherit" {
+            let st = h.state.lock().await;
+            st.db
+                .set_setting("app", &json!({ "defaultPermissionMode": "auto" }))
+                .unwrap();
+        }
+        assert_eq!(
+            evaluate("Read", &external).await.unwrap()["decision"],
+            expected_read,
+            "{mode} external Read"
+        );
+        assert_eq!(
+            evaluate("Write", &write).await.unwrap()["decision"],
+            expected_write,
+            "{mode} workspace Write"
+        );
+    }
+}
+
+#[tokio::test]
+async fn contract_host_turns_keep_their_ceiling_and_hard_denies() {
+    let h = Harness::new("agent");
+    let mut definition = goal_definition();
+    definition["id"] = json!("review");
+    definition["source"] = json!("user");
+    definition["stages"][0]["permission"] = json!("contract");
+    h.configure("review", Some(definition)).await.unwrap();
+    let first = h.start("t1").await;
+    let run_id = first["run"]["id"].as_str().unwrap();
+    let settled = h.call("modes.settleTurn", json!({
+        "sessionId": h.session_id, "runId": run_id, "turnId": "t1", "tokens": 0, "outcome": "completed"
+    })).await.unwrap();
     assert_eq!(settled["continue"], true);
-    let claimed = h
+    let claimed = h.call("modes.claimTurn", json!({
+        "sessionId": h.session_id, "runId": run_id, "expectedRevision": settled["run"]["revision"], "turnId": "t2", "origin": "host"
+    })).await.unwrap();
+    assert_eq!(claimed["claimed"], true);
+    let write = h.call("permissions.evaluate", json!({
+        "sessionId": h.session_id, "toolName": "Write", "args": { "path": "inside.txt", "content": "fixture" }
+    })).await.unwrap();
+    assert_eq!(write["decision"], "deny");
+    let bash = h
         .call(
-            "modes.claimTurn",
+            "permissions.evaluate",
             json!({
-                "sessionId": h.session_id, "runId": run_id,
-                "expectedRevision": settled["run"]["revision"], "turnId": "t2", "origin": "host"
+                "sessionId": h.session_id, "toolName": "Bash", "args": { "command": "echo fixture" }
             }),
         )
         .await
         .unwrap();
-    assert_eq!(claimed["claimed"], true);
-    assert_eq!(claimed["run"]["activeOrigin"], "host");
-    // Nobody watches a continuation: Bash prompts again under accept-edits.
-    assert!(evaluate().await.unwrap()["decision"].is_null());
+    assert_eq!(bash["decision"], Value::Null);
+}
+
+#[tokio::test]
+async fn ceiling_bound_turns_cannot_start_uncapped_continuations() {
+    for mode in ["goal", "goal-3"] {
+        let h = Harness::new("agent");
+        let mut definition = goal_definition();
+        if mode != "goal" {
+            definition["id"] = json!(mode);
+            definition["source"] = json!("user");
+        }
+        h.configure(mode, Some(definition)).await.unwrap();
+        let begun = h
+            .call(
+                "session.beginTurn",
+                json!({ "sessionId": h.session_id, "permissionCeiling": "ask" }),
+            )
+            .await
+            .unwrap();
+        let turn_id = begun["turnId"].as_str().unwrap();
+        let first = h.start(turn_id).await;
+        let run_id = first["run"]["id"].as_str().unwrap();
+        h.call(
+            "session.endTurn",
+            json!({ "turnId": turn_id, "createNotification": false }),
+        )
+        .await
+        .unwrap();
+        let settled = h.call("modes.settleTurn", json!({
+            "sessionId": h.session_id, "runId": run_id, "turnId": turn_id, "tokens": 0, "outcome": "completed"
+        })).await.unwrap();
+        assert_eq!(
+            settled["continue"], false,
+            "{mode} must not detach from the remote ceiling"
+        );
+        assert_eq!(settled["run"]["state"], "paused");
+        assert_eq!(settled["run"]["roundsCompleted"], 1);
+        let claimed = h.call("modes.claimTurn", json!({
+            "sessionId": h.session_id, "runId": run_id, "expectedRevision": settled["run"]["revision"], "turnId": "uncapped", "origin": "host"
+        })).await.unwrap();
+        assert_eq!(claimed["claimed"], false);
+        let resumed = h.call("modes.control", json!({
+            "sessionId": h.session_id, "runId": run_id, "expectedRevision": settled["run"]["revision"], "action": "resume"
+        })).await.unwrap();
+        assert_eq!(resumed["continue"], true);
+    }
 }
 
 #[tokio::test]

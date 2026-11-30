@@ -375,6 +375,15 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
             run.set_state(RunState::BudgetExhausted);
             continue_run = false;
         }
+        // Automatic scheduling starts a new Desktop turn. Do not let that
+        // turn outgrow the authority of the ceiling-bound turn that led to it.
+        if continue_run
+            && crate::turn_permissions::for_call(conn, &run.session_id, Some(&params.turn_id))?
+                .is_some()
+        {
+            run.set_state(RunState::Paused);
+            continue_run = false;
+        }
         run.advanced_in_turn = false;
     } else if held {
         run.clear_claim();

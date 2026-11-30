@@ -2194,9 +2194,10 @@ Gate results record the stage, action, outcome and bounded evidence. At most
 one open run exists per session. Restart clears in-flight claims and pauses
 those runs without replaying work. Deleting a session cascades its run records.
 
-Host-started custom modes evaluate Auto as Accept edits; builtin Goal retains
-the selected session permission. A run's original snapshot remains authoritative
-even when its source file changes or its input preference returns to Agent.
+Approval settings are not frozen in the run snapshot. Host continuations in
+Agent-policy stages use the current effective approval setting. The run's
+original snapshot still determines the stage policy even when its source file
+changes or its input preference returns to Agent.
 
 ### Active elapsed time and queued Goal intent (schema 30)
 
