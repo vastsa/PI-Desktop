@@ -73,6 +73,7 @@
     "test:e2e:layout": "node scripts/e2e-three-column-layout.mjs",
     "test:e2e:sidebar-menu": "node scripts/e2e-three-column-layout.mjs --sidebar-only",
     "test:e2e:window-controls": "node scripts/e2e-window-controls.mjs",
+    "test:e2e:work-panel-toggle-backdrop": "node --test scripts/e2e-work-panel-toggle-backdrop.mjs",
     "test:e2e:window-resize-native": "node scripts/e2e-window-controls.mjs --native-edge-drag",
     "test:e2e:window-surface": "node scripts/e2e-window-surface.mjs",
     "test:e2e:window-snap": "node scripts/e2e-window-snap.mjs",

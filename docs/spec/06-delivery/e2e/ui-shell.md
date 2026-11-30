@@ -3726,9 +3726,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
   click Close with close-to-tray configured in the disposable profile. Also
   enter and leave native fullscreen with the panel open. Check the three controls
   with Chromium hit testing throughout, including light/dark Windows/Linux CSS.
-  At an 807×567 viewport with Windows renderer styles, scroll a contrasting
-  transcript beneath the closed-panel toggle. Sample its painted strip, then
-  open and close the dock and hit-test both edges of each conversation action.
+  At an 807×567 viewport with Windows renderer styles, click the toggle to
+  open the dock, then click it to close. Confirm its pressed state follows both
+  clicks and the panel has unmounted. Hit-test the edges of New Task and Search
+  during both animations and after closing. Move the pointer off the toggle
+  and contrast the scrolled transcript in two colors. The strip below the bar
+  must change while the strip across the toggle and its trailing gap stays fixed.
 - **Expected:** Windows/Linux minimize, maximize/restore, and close stay visible
   and hit-testable at the window edge. Native actions work with the panel open.
   Scrolling content remains visible below the titlebar but never through the
@@ -3740,8 +3743,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
 - **Specs:** `04-ux/01-ui-ia.md` titlebar; ADR 0021 and ADR 0025.
 - **Acceptance:** Window actions remain accessible independently of pane state.
 - **Milestone:** Post-MVP regression coverage.
-- **Automation:** `pnpm test:e2e:window-controls`; macOS traffic-light geometry
-  also has `apps/desktop/test/traffic-light-reserve.test.mjs` contract coverage.
+- **Automation:** `pnpm test:e2e:window-controls` runs the full native flow.
+  Run `pnpm test:e2e:work-panel-toggle-backdrop` for the narrow-window regression
+  alone. It starts a fresh Electron process and profile at each display scale
+  (100% and 175%) and checks the renderer's DPR before and after setting the
+  viewport. For a baseline comparison, run the same test against both desktop
+  builds on Windows. macOS traffic-light geometry also has
+  `apps/desktop/test/traffic-light-reserve.test.mjs` contract coverage.
 - **Status:** Automated for the executing native platform; run on macOS/Linux
   runners for native qualification. Optional screenshots are written only to
   `PI_DESKTOP_CHROME_ARTIFACT_DIR`.

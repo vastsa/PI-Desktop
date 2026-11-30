@@ -5,22 +5,31 @@
  */
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { catalogs } from "../packages/i18n/dist/index.js";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
-const radiusTokens = await readFile(join(root, "apps/desktop/src/styles/tokens.css"), "utf8");
-const mediumRadius = radiusTokens.match(/^\s*--radius-md:\s*(\d+(?:\.\d+)?)px;/m);
-assert.ok(mediumRadius, "the global medium radius token is defined");
-const defaultWindowCornerRadius = Number(mediumRadius[1]);
-const runNativeEdgeDrag = process.argv.includes("--native-edge-drag");
+const { values: options } = parseArgs({
+  options: {
+    "native-edge-drag": { type: "boolean" },
+    "backdrop-scale": { type: "string" },
+  },
+});
+const runNativeEdgeDrag = options["native-edge-drag"];
+const backdropScale = options["backdrop-scale"];
+if (backdropScale !== undefined) {
+  assert.ok(["1", "1.75"].includes(backdropScale), "--backdrop-scale must be 1 or 1.75");
+  assert.ok(!runNativeEdgeDrag, "native edge drags require the full window-control flow");
+}
+const defaultWindowCornerRadius = backdropScale === undefined ? await readDefaultCornerRadius() : undefined;
 const execFileAsync = promisify(execFile);
 const { appDir } = assertDesktopBuild(root);
 const { electronBinary } = resolveElectronBinary(root);
@@ -40,6 +49,13 @@ let socket;
 let child;
 let output = "";
 let failed = false;
+
+async function readDefaultCornerRadius() {
+  const tokens = await readFile(join(root, "apps/desktop/src/styles/tokens.css"), "utf8");
+  const mediumRadius = tokens.match(/^\s*--radius-md:\s*(\d+(?:\.\d+)?)px;/m);
+  assert.ok(mediumRadius, "the global medium radius token is defined");
+  return Number(mediumRadius[1]);
+}
 
 async function waitFor(predicate, label) {
   const end = Date.now() + 30_000;
@@ -143,17 +159,52 @@ async function checkConversationTogglePaint() {
       shots.push({ band: await strip(y), transcript: await strip(below) });
     }
     assert.notEqual(shots[0].transcript, shots[1].transcript, "the visible transcript must change below the titlebar");
-    assert.equal(shots[0].band, shots[1].band, "the transcript must not show through the toggle or its trailing gap");
+    console.log("PASS visible transcript changes below the titlebar");
+    assert.ok(shots[0].band === shots[1].band, "the transcript must not show through the toggle or its trailing gap");
   } finally {
     await evaluate(`document.querySelector(${selector}).style.removeProperty('background-color')`);
   }
   console.log("PASS scrolling content stays behind the work-panel toggle and its trailing gap");
 }
 
-async function checkConversationActionSpacing() {
-  const platform = await evaluate("document.documentElement.dataset.platform");
+// Runs in the renderer, both during the panel animations and after it unmounts.
+function measureConversationActions(requiredLabels) {
+  const actions = document.querySelector(".ct-actions");
+  const toggle = document.querySelector(".app-work-panel-toggle");
+  const buttons = [...actions.querySelectorAll(".ct-icon-btn")];
+  const present = requiredLabels.every(label => buttons.some(button => button.getAttribute("aria-label") === label));
+  const reachable = present && buttons.every(button => {
+    const rect = button.getBoundingClientRect();
+    const y = rect.top + rect.height / 2;
+    return !button.disabled && rect.width > 2 && rect.height > 0 && [rect.left + 1, rect.right - 1].every(x =>
+      button.contains(document.elementFromPoint(x, y)));
+  });
+  return { gap: toggle.getBoundingClientRect().left - actions.getBoundingClientRect().right, reachable };
+}
+
+function assertConversationActions(frames, label) {
+  assert.ok(frames.length > 0, `no hit-test samples for ${label}`);
+  // Two DOMRect coordinates can round independently at fractional display scaling.
+  const failures = frames.filter(frame => !(frame.gap >= 8 - 0.0001 && frame.reachable));
+  assert.equal(failures.length, 0, `${label}: ${JSON.stringify(failures)}`);
+}
+
+function waitForPanelState(open) {
+  return waitFor(() => evaluate(`document.querySelector('.app-work-panel-toggle')?.getAttribute('aria-pressed') === '${open}' &&
+    !!document.querySelector('.work-panel') === ${open}`), open ? "work panel open" : "work panel closed");
+}
+
+async function checkWorkPanelToggleBackdrop() {
+  const [platform, locale, dpr] = await evaluate(
+    "[document.documentElement.dataset.platform, document.documentElement.lang, window.devicePixelRatio]",
+  );
+  if (backdropScale !== undefined) {
+    assert.equal(dpr, Number(backdropScale), "Electron display scale");
+  }
+  const { newTask, search } = catalogs[locale].nav;
+  const measure = `(${measureConversationActions})(${JSON.stringify([newTask, search])})`;
   await send("Emulation.setDeviceMetricsOverride", {
-    width: 807, height: 567, deviceScaleFactor: 1, mobile: false,
+    width: 807, height: 567, deviceScaleFactor: dpr, mobile: false,
   });
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
@@ -165,22 +216,12 @@ async function checkConversationActionSpacing() {
       const panel = event.target;
       if (!panel.matches(".work-panel")) return;
       const animation = panel.getAnimations().find(a => a.animationName === event.animationName);
-      const actions = document.querySelector(".ct-actions");
-      const toggle = document.querySelector(".app-work-panel-toggle");
-      const buttons = [...actions.querySelectorAll(".ct-icon-btn")];
       const { duration } = animation.effect.getComputedTiming();
       const originalTime = animation.currentTime;
       const frames = [];
       for (let step = 0; step <= 20; step++) {
         animation.currentTime = duration * step / 20;
-        const gap = toggle.getBoundingClientRect().left - actions.getBoundingClientRect().right;
-        const reachable = buttons.every(button => {
-          const rect = button.getBoundingClientRect();
-          const y = rect.top + rect.height / 2;
-          return [rect.left + 1, rect.right - 1].every(x =>
-            button.contains(document.elementFromPoint(x, y)));
-        });
-        frames.push({ step, gap, reachable });
+        frames.push({ step, ...${measure} });
       }
       animation.currentTime = originalTime;
       window.__PI_TOPBAR_FRAMES__[event.animationName] = frames;
@@ -190,19 +231,24 @@ async function checkConversationActionSpacing() {
     });`);
   try {
     await settle();
-    await checkConversationTogglePaint();
+    assert.deepEqual(await evaluate("[innerWidth, innerHeight, devicePixelRatio]"), [807, 567, dpr], "narrow viewport and DPR");
+    console.log(`INFO 807×567 win32 CSS at DPR ${dpr} on ${process.platform}`);
+    await waitForPanelState(false);
     for (const direction of ["in", "out"]) {
       const name = JSON.stringify(`work-panel-${direction}`);
       await click(".app-work-panel-toggle", false);
       await waitFor(() => evaluate(`!!window.__PI_TOPBAR_FRAMES__[${name}]`), `sample ${name}`);
       const frames = await evaluate(`window.__PI_TOPBAR_FRAMES__[${name}]`);
-      // Two DOMRect coordinates can round independently at fractional display scaling.
-      const failures = frames.filter(frame => frame.gap < 8 - 0.0001 || !frame.reachable);
-      assert.equal(failures.length, 0, `807×567 win32 ${name}: ${JSON.stringify(failures)}`);
+      assertConversationActions(frames, `807×567 win32 ${name}`);
       await settle();
+      await waitForPanelState(direction === "in");
     }
-    await waitFor(() => evaluate(`!document.querySelector(".work-panel")`), "spacing test panel closed");
-    console.log("PASS conversation actions are reachable throughout both work-panel animations (807×567 win32 CSS)");
+    assertConversationActions([await evaluate(measure)], "settled closed panel");
+    console.log("PASS New Task and Search stay reachable through open, close and settled closed states");
+    // Let the hover fade finish before comparing two screenshots of the transparent toggle.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 500 });
+    await settle();
+    await checkConversationTogglePaint();
   } finally {
     await send("Emulation.clearDeviceMetricsOverride");
     await send("Emulation.setEmulatedMedia", { features: [] });
@@ -315,7 +361,7 @@ async function checkNativeWindowResizes(edges) {
   await checkWindowsRoundedCorners("resized window corner behavior remains correct");
 }
 
-try {
+async function createRadiusPlugin() {
   const radiusPluginPath = join(temp, "window-radius-plugin");
   await mkdir(radiusPluginPath, { recursive: true });
   await writeFile(join(radiusPluginPath, "manifest.json"), JSON.stringify({
@@ -332,6 +378,10 @@ try {
   }));
   await writeFile(join(radiusPluginPath, "main.js"), "// E2E theme fixture.\n");
   await writeFile(join(radiusPluginPath, "theme.css"), ":root[data-theme=\"dark\"] { --ds-bg-primary: #181818; }\n");
+  return radiusPluginPath;
+}
+
+async function run() {
   const host = new Host(binary, join(temp, "data"), { env: isolatedEnv });
   let sessionId;
   try {
@@ -350,7 +400,9 @@ try {
     PI_DESKTOP_HOST_BIN: binary, PI_DESKTOP_START_MAXIMIZED: "0",
     PI_DESKTOP_MCP_CONTROL: "0", ELECTRON_RENDERER_URL: "" };
   delete env.ELECTRON_RUN_AS_NODE;
-  child = spawn(electronBinary, [`--remote-debugging-port=${port}`, `--user-data-dir=${join(temp, "profile")}`, "."],
+  const electronArgs = [`--remote-debugging-port=${port}`, `--user-data-dir=${join(temp, "profile")}`];
+  if (backdropScale !== undefined) electronArgs.push(`--force-device-scale-factor=${backdropScale}`);
+  child = spawn(electronBinary, [...electronArgs, "."],
     { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.on("data", data => { output = (output + data).slice(-4000); });
   child.stderr.on("data", data => { output = (output + data).slice(-4000); });
@@ -381,8 +433,9 @@ try {
   await evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(sessionId)})`);
   await waitFor(() => evaluate(`document.querySelector('.app-work-panel-toggle')?.disabled === false`), "active session");
   await settle();
+  if (backdropScale !== undefined) return checkWorkPanelToggleBackdrop();
   await checkControls("panel closed");
-  await checkConversationActionSpacing();
+  await checkWorkPanelToggleBackdrop();
   await checkWindowsRoundedCorners("normal window corner behavior");
   await checkNativeWindowResizes(["left-min", "bottom-min"]);
   await click(".app-work-panel-toggle");
@@ -487,6 +540,7 @@ try {
     await checkWindowsRoundedCorners("authorized theme can request a 24 DIP rounded preference", true, 24);
     assert.equal((await setRadius(defaultWindowCornerRadius)).ok, true);
     await checkWindowsRoundedCorners("returning to the default radius restores the 12 DIP request");
+    const radiusPluginPath = await createRadiusPlugin();
     const loaded = await evaluate(`window.piDesktop.invoke(
       'pi-desktop/plugin/loadDevConfirm',
       { path: ${JSON.stringify(radiusPluginPath)}, grantedPermissions: ['ui.theme', 'ui.window.appearance'] }
@@ -531,6 +585,10 @@ try {
     console.log("PASS native minimize and close actions");
   }
   console.log(`PASS native ${process.platform} window-control flow`);
+}
+
+try {
+  await run();
 } catch (error) {
   failed = true;
   console.error(error);
