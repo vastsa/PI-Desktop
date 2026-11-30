@@ -32,6 +32,7 @@
 | 会话导入 | 导入、读取、重命名和删除本插件自己的历史记录 | `contributes.sessionSources`、相应 `session.*` 授权 |
 | 用量事实 | 计算插件自己的用量看板 | `pi.usage.listTurns`、`usage.read` |
 | 输入框转换 | 用户明确触发、支持撤销的草稿文本操作 | `contributes.composerTransforms`、`onComposerTransform`、`composer.transform` |
+| 会话上下文卡片 | 为当前本地会话提供由宿主渲染的文本条目 | `contributes.contextCards`、`ui.contextCards` |
 | 系统快捷键 | 应用未聚焦时也能调用插件命令 | `contributes.globalShortcuts`、`pi.keyboard`、`keyboard.globalShortcut` |
 | 受信任 Agent 扩展 | pi ExtensionAPI 的 Hook、工具、命令和自定义 Agent | `contributes.agentExtensions`、`agent.extension` |
 | 实时连接 | 由宿主管理并施加资源上限的 WebSocket | `pi.net.websocket`、`net.websocket` |
@@ -984,6 +985,15 @@ await pi.ui.showToast(answer.text);
 且必须处于本插件 Agent 工具的有效调用中；`session.getLlmContext()` 同样如此。
 后台服务、输入框转换、当前会话快照都不授予读取正文的能力。
 处理 `TIMEOUT`、`RATE_LIMITED` 及 Provider 分类错误，避免无限重试。
+
+### 本地会话上下文卡片
+
+声明 `permissions: ["ui.contextCards"]` 和 `contributes.contextCards: [{ id: "tasks", title: "任务" }]`。
+从普通插件主入口导出 `onContextCardItems({ id, sessionId, locale })`，返回完整条目数组，不要只返回预览部分。
+条目可包含 `id`、`title`、`detail`、`status` 和 `onSelect`；点击条目时，仅向本插件的
+`onContextCardAction({ id, sessionId, action, itemId, locale })` 发送该条目的 `onSelect`。
+组级点击使用 manifest 中的 `onAction`，不含 `itemId`。这些标识不是全局命令，不需要面板、HTML、CSS 或渲染器入口。
+参见[参数上限与生命周期](/spec/07-plugins/03-plugin-api#local-session-context-cards)。
 
 ### 6.16 输入框转换与建议
 

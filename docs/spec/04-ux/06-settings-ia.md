@@ -364,7 +364,8 @@ so no row repeats it.
 - **Display** card, in rendered order: the **Show thinking** toggle with its
   **Auto-fold finished thinking** sub-row, the **Transcript display** segmented
   control with its **Auto-fold finished groups** sub-row, **Context usage
-  display** (remaining or used), **Smooth streaming**, **Inline
+  display** (remaining or used), **Open the session context card by default**
+  (on; manual open/close does not change the preference), **Smooth streaming**, **Inline
   visualizations**, and **Subagent style**. Context usage display controls whether
   the composer toolbar context ring and its popover lead with the remaining or
   the used capacity figure; the default is remaining.

@@ -1,4 +1,6 @@
 use super::{
+    batches::{self, DeliveryInput},
+    report_text::report_content,
     repository::{self, Message},
     string,
 };
@@ -11,82 +13,70 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// Claim the delivery and create its actual turn in the same transaction.
-pub fn begin_turn(
+/// Freeze membership, verify each delivery and bind it to the one real turn.
+/// The returned input and transcript check derive from the same frozen rows.
+pub fn begin_delivery(
     db: &Database,
-    session_id: &str,
-    message_id: &str,
+    session: &str,
+    key: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    ceiling: Option<&str>,
+) -> Result<(String, DeliveryInput, String)> {
+    let tx = db.conn().unchecked_transaction()?;
+    let members = batches::dispatch_members(db, session, key)?;
+    // Enrollment requires identical ceilings. The per-turn clamp also keeps a
+    // stricter admitting controller ceiling when a stored queue is resumed.
+    repository::title(db, session)?;
+    super::permissions::check_target(db, session, &members[0].permission_ceiling)?;
+    let turn = sessions::begin_turn(db, session, provider, model)?;
+    let ceiling = crate::turn_permissions::clamp(members[0].permission_ceiling.clone(), ceiling);
+    let admitted: Option<String> = tx.query_row(
+        "SELECT permission_ceiling FROM turn_queue WHERE session_id=?1 AND session_message_id=?2
+         AND permission_ceiling IS NOT NULL", params![session,key], |row| row.get(0),
+    ).optional()?;
+    let ceiling = crate::turn_permissions::clamp(ceiling, admitted.as_deref());
+    crate::turn_permissions::record(db.conn(), &turn, &ceiling)?;
+    for member in &members {
+        let changed = db.conn().execute("UPDATE session_collaboration_messages SET status='running',turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",params![member.id,turn,now_ms()])?;
+        if changed != 1 {
+            return Err(anyhow!(
+                "CONFLICT: session message already claimed or settled"
+            ));
+        }
+    }
+    db.conn().execute(
+        "DELETE FROM turn_queue WHERE session_message_id=?1 AND session_id=?2",
+        params![key, session],
+    )?;
+    let input = batches::input(&members)?;
+    tx.commit()?;
+    Ok((turn, input, ceiling))
+}
+
+#[cfg(test)]
+pub(super) fn begin_turn(
+    db: &Database,
+    session: &str,
+    key: &str,
     provider: Option<&str>,
     model: Option<&str>,
 ) -> Result<String> {
-    let tx = db.conn().unchecked_transaction()?;
-    let message =
-        repository::get(db, message_id)?.ok_or_else(|| anyhow!("NOT_FOUND: session message"))?;
-    if message.target_session_id != session_id {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: message belongs to another session"
-        ));
-    }
-    if message.status != "queued" {
-        return Err(anyhow!(
-            "CONFLICT: session message already claimed or settled"
-        ));
-    }
-    super::permissions::check_target(db, session_id, &message.permission_ceiling)?;
-    let turn = sessions::begin_turn(db, session_id, provider, model)?;
-    let claimed = db.conn().execute("UPDATE session_collaboration_messages SET status='running',turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",
-        params![message_id,turn,now_ms()])?;
-    if claimed == 0 {
-        // Another claim won the race; dropping the transaction rolls the turn back.
-        return Err(anyhow!(
-            "CONFLICT: session message already claimed or settled"
-        ));
-    }
-    tx.commit()?;
-    Ok(turn)
-}
-
-/// What a sender reads when its delivery settles. The receipt is a report a model
-/// can act on, not an encoded envelope: the labels are stable so a skill can name
-/// them, and the worker's own text carries whatever structure it chose.
-fn report_content(message: &Message) -> String {
-    let mut text = String::from("Sub-session report\n");
-    text.push_str(&format!(
-        "Session: {} ({})\n",
-        message.target_title, message.target_session_id
-    ));
-    text.push_str(&format!("Status: {}\n", message.status));
-    match message.turn_id.as_deref() {
-        Some(turn) => text.push_str(&format!("Delivery: {} (turn {turn})\n", message.id)),
-        None => text.push_str(&format!("Delivery: {}\n", message.id)),
-    }
-    match message.result.as_deref() {
-        Some(report) if !report.trim().is_empty() => {
-            text.push_str("\nReport:\n");
-            text.push_str(report.trim_end());
-            text.push('\n');
-        }
-        Some(_) => text.push_str("\nReport: (the worker finished without a final text)\n"),
-        None => text.push_str("\nReport: (none)\n"),
-    }
-    if let Some(error) = message
-        .error
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        text.push_str(&format!("\nError: {error}\n"));
-    }
-    text
+    Ok(begin_delivery(db, session, key, provider, model, None)?.0)
 }
 
 pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Message>> {
     if !message.notify_on_completion || message.kind == "completion" {
         return Ok(None);
     }
-    let key = format!("completion:{}", message.id);
-    if let Some(existing) =
-        repository::existing(db, &message.plugin_id, &message.target_session_id, &key)?
+    if let Some(existing) = db
+        .conn()
+        .prepare_cached(&format!(
+            "{} WHERE kind='completion' AND reply_to_message_id=?1",
+            repository::SELECT
+        ))?
+        .query_row([&message.id], repository::row)
+        .optional()?
     {
         return Ok(Some(existing));
     }
@@ -104,7 +94,7 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
     };
     let content = report_content(message);
     let at = ms_to_ts(now_ms());
-    let receipt = Message {
+    let mut receipt = Message {
         id: Uuid::new_v4().to_string(),
         plugin_id: message.plugin_id.clone(),
         source_session_id: message.target_session_id.clone(),
@@ -116,6 +106,7 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
         status: "queued".into(),
         notify_on_completion: false,
         turn_id: None,
+        dispatch_id: None,
         reply_to_message_id: Some(message.id.clone()),
         result: None,
         error: None,
@@ -124,7 +115,10 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
         remaining_hops: message.remaining_hops.saturating_sub(1),
         permission_ceiling: message.permission_ceiling.clone(),
     };
-    repository::insert(db, &receipt, &key)?;
+    // Callback uniqueness belongs to the originating delivery, not to a
+    // plugin-supplied key in a worker's outbound namespace.
+    repository::insert(db, &receipt, &format!("completion:{}", receipt.id))?;
+    receipt.dispatch_id = Some(batches::enroll(db, &receipt)?);
     Ok(Some(receipt))
 }
 
@@ -158,13 +152,24 @@ pub fn settle_turn(db: &Database, turn_id: &str) -> Result<Option<Message>> {
         None
     };
     let tx = db.conn().unchecked_transaction()?;
-    db.conn().execute("UPDATE session_collaboration_messages SET status=?2,result=?3,error=?4,updated_at=?5 WHERE id=?1",
-        params![message.id,outcome,report,error,now_ms()])?;
+    db.conn().execute("UPDATE session_collaboration_messages SET status=?2,result=?3,error=?4,updated_at=?5 WHERE turn_id=?1 AND status='running'",
+        params![turn_id,outcome,report,error,now_ms()])?;
     let updated =
         repository::get(db, &message.id)?.ok_or_else(|| anyhow!("NOT_FOUND: settled message"))?;
     let receipt = callback(db, &updated)?;
     tx.commit()?;
     Ok(receipt)
+}
+
+/// Called inside the owner's transaction by sender cancellation and by the
+/// controller removing an entire queue entry. Only a queued row can change.
+pub(super) fn cancel_queued_member(db: &Database, mut message: Message) -> Result<()> {
+    let changed = db.conn().execute("UPDATE session_collaboration_messages SET status='cancelled',updated_at=?2 WHERE id=?1 AND status='queued'", params![message.id,now_ms()])?;
+    if changed != 0 {
+        message.status = "cancelled".into();
+        callback(db, &message)?;
+    }
+    Ok(())
 }
 
 pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
@@ -182,6 +187,7 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
     }
     let plugin = input.get("pluginId").and_then(Value::as_str);
     let source = input.get("sourceSessionId").and_then(Value::as_str);
+    let tx = db.conn().unchecked_transaction()?;
     let candidates = db
         .conn()
         .prepare_cached(&format!(
@@ -191,10 +197,9 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
         ))?
         .query_map(params![id, selected], repository::row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let tx = db.conn().unchecked_transaction()?;
     let mut message_ids = Vec::new();
     let mut turn_ids = Vec::new();
-    for mut message in candidates {
+    for message in candidates {
         if plugin.is_some_and(|plugin| plugin != message.plugin_id)
             || source.is_some_and(|source| source != message.source_session_id)
         {
@@ -207,18 +212,34 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
         }
         if message.status == "running" {
             if let Some(turn) = message.turn_id {
-                turn_ids.push(turn);
+                // A frozen turn is indivisible. Do not turn a member-only
+                // request into a whole-turn abort, even for the same sender.
+                let (shared, foreign): (bool, bool) = db.conn().query_row(
+                    "SELECT COUNT(*)>1, MAX((?2 IS NOT NULL AND plugin_id<>?2) OR
+                        (?3 IS NOT NULL AND source_session_id<>?3)) FROM session_collaboration_messages
+                     WHERE turn_id=?1", params![turn,plugin,source],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if shared && selected.is_some() {
+                    return Err(anyhow!(
+                        "CONFLICT: cannot cancel an individual receipt after batch claim"
+                    ));
+                }
+                if !foreign && !turn_ids.contains(&turn) {
+                    turn_ids.push(turn);
+                }
             }
         } else {
-            db.conn().execute(
-                "DELETE FROM turn_queue WHERE session_message_id=?1",
-                params![message.id],
-            )?;
-            db.conn().execute("UPDATE session_collaboration_messages SET status='cancelled',updated_at=?2 WHERE id=?1 AND status='queued'",
-                params![message.id,now_ms()])?;
-            message.status = "cancelled".into();
-            callback(db, &message)?;
-            message_ids.push(message.id);
+            let key = message.dispatch_id.clone();
+            message_ids.push(message.id.clone());
+            if key.is_none() {
+                db.conn().execute(
+                    "DELETE FROM turn_queue WHERE session_message_id=?1 AND session_id=?2",
+                    params![message.id, id],
+                )?;
+            }
+            cancel_queued_member(db, message)?;
+            if let Some(key) = key {
+                batches::refresh_queue(db, id, &key)?;
+            }
         }
     }
     tx.commit()?;
@@ -235,14 +256,18 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
 /// the completion callback gets the receipt it is waiting for instead of waiting
 /// forever. The callback key keeps repeated starts idempotent.
 pub fn recover(db: &Database) -> Result<()> {
+    let tx = db.conn().unchecked_transaction()?;
     db.conn().execute("UPDATE session_collaboration_messages SET status='interrupted',
         error='Execution interrupted by application restart',updated_at=?1 WHERE status='running'
-        OR (status='queued' AND NOT EXISTS(SELECT 1 FROM turn_queue q WHERE q.session_message_id=session_collaboration_messages.id))",
+        OR (status='queued' AND NOT EXISTS(SELECT 1 FROM turn_queue q WHERE q.session_id=session_collaboration_messages.target_session_id AND q.session_message_id=COALESCE(
+            (SELECT batch_id FROM completion_batch_members WHERE receipt_id=session_collaboration_messages.id),session_collaboration_messages.id)))",
         params![now_ms()])?;
     let interrupted = {
         let mut statement = db.conn().prepare_cached(
             "SELECT id FROM session_collaboration_messages
-            WHERE status='interrupted' AND notify_on_completion=1 AND kind<>'completion'",
+            WHERE status='interrupted' AND notify_on_completion=1 AND kind<>'completion'
+            AND NOT EXISTS(SELECT 1 FROM session_collaboration_messages receipt WHERE receipt.kind='completion'
+                AND receipt.reply_to_message_id=session_collaboration_messages.id) ORDER BY rowid",
         )?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -252,5 +277,6 @@ pub fn recover(db: &Database) -> Result<()> {
             callback(db, &message)?;
         }
     }
+    tx.commit()?;
     Ok(())
 }

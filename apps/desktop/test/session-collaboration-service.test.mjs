@@ -168,6 +168,40 @@ test("a failed settlement keeps its entry and is retried on the next drain", asy
   assert.deepEqual(settles[1].params, { turnId: "turn-retry" });
 });
 
+test("a surviving completion refreshes the already queued batch instead of admitting another turn", async () => {
+  const a = sessionMessage({ id: "receipt-A", dispatchId: "receipt-A", kind: "completion" });
+  const b = { ...a, id: "receipt-B", content: "Worker B · completed" };
+  let representative = a;
+  const host = createHost("host", (method, params) => {
+    if (method === "session.collaboration.pending") return { messages: [representative] };
+    if (method === "session.collaboration.message") {
+      assert.equal(params.messageId, representative.id);
+      return { message: representative };
+    }
+    assert.fail(method);
+  });
+  const queue = [], updates = [], promotions = [], admissions = [];
+  const bridge = {
+    queue: { list: () => queue, prioritize: async id => promotions.push(id) },
+    agentHost: {
+      async startTurn(_, request) {
+        admissions.push(request.input.sessionMessageId);
+        queue.push({ sessionMessageId: request.input.sessionMessageId });
+        return { turn: { id: "queued-turn", status: "queued" } };
+      },
+      async refreshDeliveries(sessionId) { updates.push(sessionId); },
+    },
+  };
+  const { service, logs } = createService({ host, bridge });
+  await service.drain();
+  representative = b; // A cancelled; its dispatch key still owns the queue row.
+  await service.drain();
+  assert.deepEqual(admissions, [a.id]);
+  assert.deepEqual(promotions, ["queued-turn"]);
+  assert.deepEqual(updates, [b.targetSessionId]);
+  assert.deepEqual(logs, []);
+});
+
 async function drainBusyDelivery(kind, failure) {
   const pending = sessionMessage({ id: `message-${kind}`, kind });
   const host = createHost("host-1", (method) => {

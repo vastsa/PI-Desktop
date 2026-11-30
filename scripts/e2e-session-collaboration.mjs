@@ -97,12 +97,12 @@ function uiMessage(role, content) {
 async function completeDelivery(host, message, resultText) {
   const turn = await host.call("session.beginTurn", {
     sessionId: message.targetSessionId,
-    sessionMessageId: message.id,
+    sessionMessageId: message.dispatchId ?? message.id,
   });
   await host.call("session.appendMessage", {
     sessionId: message.targetSessionId,
     turnId: turn.turnId,
-    message: uiMessage("user", message.content),
+    message: uiMessage("user", turn.sessionMessage.content),
   });
   await host.call("session.appendMessage", {
     sessionId: message.targetSessionId,
@@ -122,7 +122,7 @@ async function completeDelivery(host, message, resultText) {
 
 async function failDelivery(host, message, errorText) {
   await host.call("session.collaboration.fail", {
-    messageId: message.id,
+    messageId: message.id, sessionId: message.targetSessionId,
     error: errorText,
   });
 }
@@ -246,6 +246,8 @@ async function main() {
         replyResult.message.result === "Reply delivered to source.",
       `reply=${reply.id} turn=${replySettlement.turnId}`,
     );
+    await completeDelivery(host, outboundSettlement.callback, "Outbound report received.");
+    await completeDelivery(host, replySettlement.callback, "Reply report received.");
 
     const missingStatusError = await expectRpcError(
       host,
@@ -317,6 +319,9 @@ async function main() {
       `worker=${worker} message=${workerMessage.id}`,
     );
 
+    // Consume this receipt before the next independent singleton scenario.
+    await completeDelivery(host, workerCallback, "Worker report received.");
+
     const failureTarget = await createAgentSession(host, "E2E failure target", "ask");
     const failedMessage = await sendMessage(host, {
       sourceSessionId: source.id,
@@ -352,6 +357,8 @@ async function main() {
         failedCallbacks[0].status === "queued",
       `failed=${failedMessage.id}`,
     );
+
+    await completeDelivery(host, failedCallbacks[0], "Failure recorded.");
 
     const cancelTarget = await createAgentSession(host, "E2E cancellation target", "ask");
     const cancelledMessage = await sendMessage(host, {
