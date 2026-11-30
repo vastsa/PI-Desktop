@@ -175,12 +175,16 @@ export function useComposerSubmit({
           return;
         }
         if (!commandBody) {
+          // A slow builtin like /compact must not keep the submitted text in
+          // the composer while it runs: the draft clears as the command
+          // dispatches, and is restored only if the command fails (issue #2666).
+          draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
           try {
             if (command.kind === "builtin") await runPaletteCommand(command.id);
             else await api.executeCommand(command.id);
-            draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
             remember();
           } catch (error) {
+            draft.restoreDraftForKey(submittedDraftKey, submittedDraft);
             showToast(error instanceof Error ? error.message : String(error), {
               variant: "error",
             });
