@@ -35,6 +35,8 @@ import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
   normalizeProjectPath,
+  projectPathKey,
+  sameProjectPath,
   sessionArchived,
   sessionPinned,
 } from "../lib/sidebar-session-groups";
@@ -74,10 +76,11 @@ import {
 } from "./ProjectRunIndicator";
 import { formatSessionLink, sidebarModuleVisible } from "@pi-desktop/shared";
 import type { SessionSummary } from "@pi-desktop/shared";
-import type {
-  ProjectMeta,
-  ProjectSort,
-  SessionSort,
+import {
+  lookupProjectMeta,
+  type ProjectMeta,
+  type ProjectSort,
+  type SessionSort,
 } from "../lib/sidebar-preferences";
 import {
   clampSidebarWidth,
@@ -196,7 +199,7 @@ function projectMetaFor(
   path: string,
   projectMeta: Record<string, ProjectMeta>,
 ): ProjectMeta {
-  return projectMeta[normalizeProjectPath(path) || path] ?? projectMeta[path] ?? {};
+  return lookupProjectMeta(projectMeta, path) ?? {};
 }
 
 function projectDomId(path: string): string {
@@ -508,7 +511,7 @@ export function Sidebar({
   const displaySessionSort: Exclude<SessionSort, "manual"> =
     sessionSort === "manual" ? "recent" : sessionSort;
   const displayProjectSort: ProjectSort = projectSort;
-  const activeProjectPath = normalizeProjectPath(activeProjectPathState ?? workspace?.path);
+  const activeProjectPath = projectPathKey(activeProjectPathState ?? workspace?.path);
   const selectedSessionId = selectingSessionId ?? activeSessionId;
   const openProjectPaths = useMemo(
     () =>
@@ -731,7 +734,7 @@ export function Sidebar({
   const projectEntries = useMemo(() => {
     const byPath = new Map<string, ProjectEntry>();
     const add = (rawPath: string, name?: string, branch?: string, open = false) => {
-      const normalized = normalizeProjectPath(rawPath);
+      const normalized = projectPathKey(rawPath);
       if (!normalized) return;
       const existing = byPath.get(normalized);
       if (existing) {
@@ -743,8 +746,8 @@ export function Sidebar({
       const meta = projectMetaFor(rawPath, projectMeta);
       byPath.set(normalized, {
         path: rawPath,
-        displayPath: openProjects.find((project) => normalizeProjectPath(project.path) === normalized)?.remote?.path
-          ?? (normalizeProjectPath(workspace?.path) === normalized ? workspace?.remote?.path : undefined),
+        displayPath: openProjects.find((project) => sameProjectPath(project.path, rawPath))?.remote?.path
+          ?? (sameProjectPath(workspace?.path, rawPath) ? workspace?.remote?.path : undefined),
         key: normalized,
         name: projectName(rawPath, meta.name ?? name),
         sessions: [],
@@ -756,13 +759,13 @@ export function Sidebar({
     };
     for (const path of openProjectPaths) {
       const record = openProjects.find(
-        (project) => normalizeProjectPath(project.path) === path,
+        (project) => sameProjectPath(project.path, path),
       );
       add(path, record?.name, record?.branch, true);
     }
     if (workspace?.path) add(workspace.path, workspace.name, workspace.branch, true);
     for (const session of filtered) {
-      const sessionPath = normalizeProjectPath(session.projectPath);
+      const sessionPath = projectPathKey(session.projectPath);
       if (!sessionPath) continue;
       // A closed project remains discoverable in Projects, but its historical
       // sessions must not recreate a sidebar tab that the user just closed.
@@ -988,7 +991,7 @@ export function Sidebar({
     temporary: boolean,
   ) => {
     const projectPath = session.projectPath ?? "";
-    const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const normalizedProjectPath = projectPathKey(projectPath);
     const entry = projectEntriesByPath.get(normalizedProjectPath ?? "");
     revealSessionHoverCard({
       session: { ...session, title: taskTitle(session.title) },
@@ -1171,7 +1174,7 @@ export function Sidebar({
   }, []);
 
   const selectProject = async (path: string): Promise<boolean> => {
-    const normalized = normalizeProjectPath(path);
+    const normalized = projectPathKey(path);
     if (!normalized) return false;
     if (normalized === activeProjectPath) return true;
     try {
@@ -1243,8 +1246,8 @@ export function Sidebar({
   useEffect(() => cancelSessionPrefetch, []);
 
   const setCollapsed = (path: string, value: boolean) => {
-    const normalized = normalizeProjectPath(path) || path;
-    setProjectCollapsed(normalized, value);
+    const normalized = projectPathKey(path) || path;
+    setProjectCollapsed(path, value);
     if (value) {
       setExpandedProjectSessions((previous) =>
         updateProjectSessionExpansion(previous, normalized, false),
@@ -1292,7 +1295,7 @@ export function Sidebar({
       !archived && wasActive
         ? session.projectPath
           ? projectEntries
-              .find((entry) => entry.key === normalizeProjectPath(session.projectPath))
+              .find((entry) => entry.key === projectPathKey(session.projectPath))
               ?.sessions.find(
                 (item) =>
                   item.id !== session.id &&
@@ -1342,7 +1345,7 @@ export function Sidebar({
     const wasActive = activeSessionId === session.id;
     const sameScope = session.projectPath
       ? projectEntries.find(
-          (entry) => entry.key === normalizeProjectPath(session.projectPath),
+          (entry) => entry.key === projectPathKey(session.projectPath),
         )?.sessions ?? []
       : temporarySessions;
     const next = wasActive
@@ -2036,7 +2039,7 @@ export function Sidebar({
     const sessionId = sessionIdForDragOver(event.dataTransfer, draggingSessionId);
     if (!sessionId) return;
     const dragged = sessions.find((item) => item.id === sessionId);
-    if (!dragged || normalizeProjectPath(dragged.projectPath) === entry.key) return;
+    if (!dragged || sameProjectPath(dragged.projectPath, entry.path)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     setDropProjectKey(entry.key);
@@ -2114,11 +2117,11 @@ export function Sidebar({
   };
   const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure, hasRunningWorker }: CollaborationRowParts = {}) => {
     const meta = sessionMeta[session.id] ?? {};
-    const normalizedProjectPath = normalizeProjectPath(session.projectPath);
+    const normalizedProjectPath = projectPathKey(session.projectPath);
     const temporary = options?.temporary ?? !normalizedProjectPath;
     const owningProject = options?.global && normalizedProjectPath
       ? projectEntriesByPath.get(normalizedProjectPath)?.name
-        ?? projectName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
+        ?? projectName(session.projectPath ?? normalizedProjectPath, projectMetaFor(session.projectPath ?? normalizedProjectPath, projectMeta).name)
       : t("nav.hoverCardTemporarySpace");
     const active = page === "chat" && selectedSessionId === session.id;
     const deleting = deletingSessionIds.has(session.id);
@@ -2822,10 +2825,7 @@ export function Sidebar({
             editProjectEntry(editProjectFor, group.name);
             // A promoted primary owns the group name from now on, so the entry
             // that opens there later already carries it.
-            if (
-              normalizeProjectPath(editProjectFor.path) !==
-              normalizeProjectPath(group.primaryPath)
-            ) {
+            if (!sameProjectPath(editProjectFor.path, group.primaryPath)) {
               renameProject(group.primaryPath, group.name);
             }
           }}

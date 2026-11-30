@@ -105,7 +105,7 @@ test("sidebar sessions drag onto project groups without a menu fallback", () => 
   // A drag inside the same project group must not offer itself as a target.
   assert.match(
     sidebar,
-    /normalizeProjectPath\(dragged\.projectPath\) === entry\.key/,
+    /sameProjectPath\(dragged\.projectPath, entry\.path\)/,
   );
 });
 

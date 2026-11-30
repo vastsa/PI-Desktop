@@ -6,6 +6,8 @@ import {
   normalizeProjectPath,
   projectPathsForNewSessions,
   sessionMatchesProject,
+  sameProjectPath,
+  projectPathKey,
 } from "../src/lib/sidebar-session-groups.ts";
 
 function session(overrides) {
@@ -136,4 +138,36 @@ test("global pins honor session and project archives including normalized paths"
       .length,
     0,
   );
+});
+
+test("matches local Windows project paths regardless of case", () => {
+  const windowsSession = session({ projectPath: "C:\\Software\\AI" });
+  assert.equal(sessionMatchesProject(windowsSession, "C:\\SoftWare\\AI"), true);
+  assert.equal(sessionMatchesProject(windowsSession, "C:/software/ai/"), true);
+
+  const groups = groupSidebarSessions(
+    [
+      session({ id: "software", projectPath: "C:\\Software\\AI" }),
+      session({ id: "other", projectPath: "C:\\Software\\Other" }),
+    ],
+    "C:/SoftWare/AI",
+  );
+  assert.deepEqual(groups.projectSessions.map((item) => item.id), ["software"]);
+});
+
+test("does not treat remote sessions as members of a local project", () => {
+  assert.equal(
+    sessionMatchesProject(
+      session({ projectPath: "C:\\Software\\AI", source: "remote", id: "remote:1" }),
+      "C:\\Software\\AI",
+    ),
+    false,
+  );
+});
+
+test("keeps case-sensitive remote project identities distinct", () => {
+  assert.equal(sameProjectPath("remote-project:alpha", "remote-project:Alpha"), false);
+  assert.equal(projectPathKey("remote-project:Alpha"), "remote-project:Alpha");
+  assert.equal(sameProjectPath("remote::[\"Host\",\"p1\"]", "remote::[\"host\",\"p1\"]"), false);
+  assert.equal(projectPathKey("remote::[\"Host\",\"p1\"]"), "remote::[\"Host\",\"p1\"]");
 });

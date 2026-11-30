@@ -1,20 +1,12 @@
 import type { ProjectWorkspace, SessionSort } from "@pi-desktop/shared";
 export type { SessionSort } from "@pi-desktop/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@pi-desktop/shared";
-
-/** Local copy keeps this pure module runnable in Node's TS test loader. */
-export function normalizeProjectPath(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-  let normalized = value.replace(/\\/g, "/");
-  // Strip the Windows extended-length prefix (`//?/C:/...` → `C:/...`)
-  if (/^\/\/\?\/[A-Za-z]:\//.test(normalized)) {
-    normalized = normalized.slice(4);
-  }
-  // Remove trailing slashes but keep the one after a drive letter (e.g. `C:/`)
-  normalized = normalized.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return normalized || "/";
-}
+import {
+  normalizeProjectPath,
+  projectPathKey,
+  sameProjectPath,
+} from "./project-path.ts";
+export { normalizeProjectPath, projectPathKey, sameProjectPath };
 
 export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";
 export type SessionMeta = {
@@ -122,12 +114,24 @@ function cleanSessionMeta(value: unknown): Record<string, SessionMeta> {
   }
   return output;
 }
+function mergeProjectMeta(base: ProjectMeta, extra: ProjectMeta): ProjectMeta {
+  return {
+    ...extra,
+    ...base,
+    name: base.name ?? extra.name,
+    pinned: base.pinned ?? extra.pinned,
+    archived: base.archived ?? extra.archived,
+    collapsed: base.collapsed ?? extra.collapsed,
+    order: base.order ?? extra.order,
+  };
+}
+
 function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
   if (!object(value)) return {};
   const output: Record<string, ProjectMeta> = {};
   for (const [rawPath, raw] of Object.entries(value)) {
-    const path = normalizeProjectPath(rawPath);
-    if (!path || !object(raw)) continue;
+    const key = projectPathKey(rawPath);
+    if (!key || !object(raw)) continue;
     const item: ProjectMeta = {};
     const name = normalizeProjectName(raw.name);
     const pinned = bool(raw.pinned);
@@ -139,7 +143,8 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
     if (archived !== undefined) item.archived = archived;
     if (collapsed !== undefined) item.collapsed = collapsed;
     if (order !== undefined) item.order = order;
-    if (Object.keys(item).length) output[path] = item;
+    if (!Object.keys(item).length) continue;
+    output[key] = output[key] ? mergeProjectMeta(output[key], item) : item;
   }
   return output;
 }
@@ -149,9 +154,9 @@ function cleanPaths(value: unknown): string[] {
   const output: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const path = normalizeProjectPath(item);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
+    const key = projectPathKey(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     output.push(item.trim());
   }
   return output;
@@ -200,7 +205,7 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
     if (Array.isArray(oldProjectPins)) {
       for (const rawPath of oldProjectPins) {
         if (typeof rawPath !== "string") continue;
-        const path = normalizeProjectPath(rawPath);
+        const path = projectPathKey(rawPath);
         if (path) result.projectMeta[path] = { ...result.projectMeta[path], pinned: true };
       }
     }
@@ -272,7 +277,7 @@ export function sidebarPreferencesState(preferences: SidebarPreferences) {
     sessionView: { ...preferences.sessionView, sortBy: preferences.sessionView.sort, showArchived: preferences.sessionView.archived },
     openProjects: preferences.openProjectPaths.map(path => {
       const project = projectWorkspaceFromPath(path);
-      const name = preferences.projectMeta[normalizeProjectPath(path) ?? ""]?.name;
+      const name = lookupProjectMeta(preferences.projectMeta, path)?.name;
       return name ? { ...project, name } : project;
     }),
     projectCollapsed: Object.fromEntries(Object.entries(preferences.projectMeta)
@@ -289,17 +294,55 @@ export function saveSidebarWidth(value: number): void {
   write(SIDEBAR_WIDTH_KEY, clampSidebarWidth(value));
 }
 
+export function lookupProjectMeta(
+  meta: Record<string, ProjectMeta>,
+  path: string | null | undefined,
+): ProjectMeta | undefined {
+  const key = projectPathKey(path);
+  if (!key) return undefined;
+  if (Object.prototype.hasOwnProperty.call(meta, key)) return meta[key];
+  for (const [existing, value] of Object.entries(meta)) {
+    if (sameProjectPath(existing, path)) return value;
+  }
+  return undefined;
+}
+
+export function assignProjectMeta(
+  meta: Record<string, ProjectMeta>,
+  path: string,
+  update: ProjectMeta | ((current: ProjectMeta) => ProjectMeta),
+): Record<string, ProjectMeta> {
+  const key = projectPathKey(path);
+  if (!key) return meta;
+  const current = lookupProjectMeta(meta, path) ?? {};
+  const nextValue = typeof update === "function" ? update(current) : { ...current, ...update };
+  const next = { ...meta };
+  for (const existing of Object.keys(next)) {
+    if (sameProjectPath(existing, path)) delete next[existing];
+  }
+  next[key] = nextValue;
+  return next;
+}
+
+export function omitProjectMeta(
+  meta: Record<string, ProjectMeta>,
+  path: string,
+): Record<string, ProjectMeta> {
+  const next = { ...meta };
+  for (const existing of Object.keys(next)) {
+    if (sameProjectPath(existing, path)) delete next[existing];
+  }
+  return next;
+}
+
 export function projectIsPinned(path: string, meta: Record<string, ProjectMeta>): boolean {
-  const key = normalizeProjectPath(path);
-  return !!key && meta[key]?.pinned === true;
+  return lookupProjectMeta(meta, path)?.pinned === true;
 }
 export function projectIsArchived(path: string, meta: Record<string, ProjectMeta>): boolean {
-  const key = normalizeProjectPath(path);
-  return !!key && meta[key]?.archived === true;
+  return lookupProjectMeta(meta, path)?.archived === true;
 }
 export function projectIsCollapsed(path: string, meta: Record<string, ProjectMeta>): boolean {
-  const key = normalizeProjectPath(path);
-  return !!key && meta[key]?.collapsed === true;
+  return lookupProjectMeta(meta, path)?.collapsed === true;
 }
 
 export type SidebarProject = Pick<ProjectWorkspace, "path" | "name" | "branch"> & {
@@ -326,8 +369,8 @@ export function sortProjects<T extends SidebarProject>(
   return [...projects].sort((a, b) => {
     const pinned = Number(projectIsPinned(b.path, meta)) - Number(projectIsPinned(a.path, meta));
     if (pinned) return pinned;
-    const ak = normalizeProjectPath(a.path) || a.path;
-    const bk = normalizeProjectPath(b.path) || b.path;
+    const ak = projectPathKey(a.path) || a.path;
+    const bk = projectPathKey(b.path) || b.path;
     if (sort === "name") {
       const byName = (a.name || a.path).localeCompare(b.name || b.path, undefined, {
         sensitivity: "base",
@@ -391,11 +434,11 @@ export function listSwitcherProjects(input: {
     openedAt?: number,
   ) => {
     const trimmed = rawPath?.trim();
-    const key = normalizeProjectPath(trimmed);
+    const key = projectPathKey(trimmed);
     if (!trimmed || !key) return;
     if (projectIsArchived(trimmed, input.projectMeta)) return;
     const existing = byKey.get(key);
-    const metaName = input.projectMeta[key]?.name;
+    const metaName = lookupProjectMeta(input.projectMeta, trimmed)?.name;
     const display = switcherProjectName(
       trimmed,
       metaName ?? name ?? existing?.name,
@@ -419,7 +462,7 @@ export function listSwitcherProjects(input: {
 
   for (const [index, path] of input.openProjectPaths.entries()) {
     const record = input.openProjects.find(
-      (project) => normalizeProjectPath(project.path) === normalizeProjectPath(path),
+      (project) => sameProjectPath(project.path, path),
     );
     add(path, record?.name, index + 1);
   }

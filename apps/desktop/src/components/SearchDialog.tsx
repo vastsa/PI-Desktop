@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { listableSessions } from "../lib/session-origin";
 import { runPaletteCommand } from "../lib/commands";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
-import { normalizeProjectPath } from "../lib/sidebar-session-groups";
+import { projectPathKey } from "../lib/sidebar-session-groups";
 import { searchSettings, type SettingsSearchHit } from "../lib/settings-search";
 import { useSessionSearch, useSessionSearchState } from "../hooks/use-session-search";
 import { SearchHighlight } from "./SearchHighlight";
@@ -135,10 +135,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   const projectNames = useMemo(() => {
     const names = new Map<string, string>();
     for (const project of openProjects) {
-      const key = normalizeProjectPath(project.path);
+      const key = projectPathKey(project.path);
       if (key && project.name?.trim()) names.set(key, project.name.trim());
     }
-    const wsKey = normalizeProjectPath(workspace?.path);
+    const wsKey = projectPathKey(workspace?.path);
     if (wsKey && workspace?.name?.trim() && !names.has(wsKey)) {
       names.set(wsKey, workspace.name.trim());
     }
@@ -160,7 +160,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
       // Recents view keeps the sidebar's default: archived stays hidden
       // until the user actually searches for it.
       if (archived && !q) continue;
-      const projectKey = normalizeProjectPath(session.projectPath);
+      const projectKey = projectPathKey(session.projectPath);
       const hit = q ? hits.get(session.id) : undefined;
       const projectLabel =
         hit?.projectName ||

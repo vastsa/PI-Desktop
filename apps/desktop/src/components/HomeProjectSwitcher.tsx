@@ -12,7 +12,8 @@ import { parseGitCloneUrl } from "../lib/git-clone-url";
 import {
   filterSwitcherProjects,
   listSwitcherProjects,
-  normalizeProjectPath,
+  projectPathKey,
+  sameProjectPath,
 } from "../lib/sidebar-preferences";
 import { useAppStore } from "../stores/app-store";
 import {
@@ -99,8 +100,8 @@ export function HomeProjectSwitcher({
         ? [{ key: TEMPORARY_KEY, name: temporaryLabel, title: t("project.noProjectHint"), temporary: true as const }]
         : []),
       ...filterSwitcherProjects(projects, query).map((project) => ({ key: project.key, name: project.name,
-        title: openProjects.find((item) => item.path === project.path)?.remote?.path
-          ?? (workspace?.path === project.path ? workspace.remote?.path : undefined)
+        title: openProjects.find((item) => sameProjectPath(item.path, project.path))?.remote?.path
+          ?? (sameProjectPath(workspace?.path, project.path) ? workspace?.remote?.path : undefined)
           ?? project.path, localPath: project.path })),
       ...remoteCatalog.projects.filter((project) => `${project.label} ${project.hostLabel}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
         .map((project) => ({ key: `remote:${project.key}`, name: `${project.label} · ${project.hostLabel}`,
@@ -110,7 +111,7 @@ export function HomeProjectSwitcher({
   );
   const activeKey = isRemoteSession(activeSession) && activeSession?.remoteHostKey && activeSession.remoteProjectId
     ? `remote:${remoteProjectKey(activeSession.remoteHostKey, activeSession.remoteProjectId)}`
-    : normalizeProjectPath(activeProjectPath ?? path) || (temporary ? TEMPORARY_KEY : "");
+    : projectPathKey(activeProjectPath ?? path) || (temporary ? TEMPORARY_KEY : "");
   const cloneTarget = parseGitCloneUrl(cloneUrl, {
     allowInsecureHttp: allowInsecureUserEndpoints(settings),
   });
@@ -134,7 +135,7 @@ export function HomeProjectSwitcher({
   const selectProject = useCallback(
     async (nextPath: string) => {
       if (busy || busyRef.current) return;
-      const nextKey = normalizeProjectPath(nextPath);
+      const nextKey = projectPathKey(nextPath);
       close();
       if (!nextKey || nextKey === activeKey) return;
       busyRef.current = true;
@@ -182,13 +183,13 @@ export function HomeProjectSwitcher({
     busyRef.current = true;
     setBusy(true);
     try {
-      const previous = normalizeProjectPath(
+      const previous = projectPathKey(
         useAppStore.getState().workspace?.path,
       );
       const workspace = await cloneProject(cloneTarget.url);
       if (!workspace?.path) return;
       close();
-      const nextKey = normalizeProjectPath(workspace.path);
+      const nextKey = projectPathKey(workspace.path);
       if (nextKey && nextKey !== previous) {
         await newSession({ projectPath: workspace.path });
       }
@@ -206,12 +207,12 @@ export function HomeProjectSwitcher({
     busyRef.current = true;
     setBusy(true);
     try {
-      const previous = normalizeProjectPath(
+      const previous = projectPathKey(
         useAppStore.getState().workspace?.path,
       );
       await openProject();
       const nextPath = useAppStore.getState().workspace?.path;
-      const nextKey = normalizeProjectPath(nextPath);
+      const nextKey = projectPathKey(nextPath);
       if (nextPath && nextKey && nextKey !== previous) {
         await newSession({ projectPath: nextPath });
       }
