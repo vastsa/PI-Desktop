@@ -405,7 +405,9 @@
 .prose-chat th,
 .prose-chat td {
   padding: 9px 14px;
-  text-align: left;
+  /* #2635: logical start keeps table cells on the reading side — an Arabic
+     reply's table aligns right once the table carries dir=rtl. */
+  text-align: start;
   vertical-align: top;
   overflow-wrap: anywhere;
 }

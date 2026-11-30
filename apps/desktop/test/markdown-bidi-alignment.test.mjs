@@ -97,6 +97,20 @@ test("Arabic Markdown blocks get dir=rtl and text-align:start", async () => {
 
     const english = render("Just an English paragraph.");
     assert.ok(hasDir(english, "p", "ltr") && start(english), english);
+
+    // Table cells use CSS text-align:start (prose.css), so the table itself
+    // must carry the majority-script dir for the logical alignment to land
+    // on the reading side.
+    const tableCss = styles;
+    assert.match(
+      tableCss,
+      /\.prose-chat th,\s*\.prose-chat td\s*\{[^}]*text-align:\s*start/,
+      "table cells must use logical start alignment",
+    );
+    const arabicTable = render("| العمود | قيمة |\n| --- | --- |\n| أ | ب |");
+    assert.ok(hasDir(arabicTable, "table", "rtl"), `Arabic table dir missing: ${arabicTable}`);
+    const englishTable = render("| Column | Value |\n| --- | --- |\n| a | b |");
+    assert.ok(hasDir(englishTable, "table", "ltr"), `English table dir missing: ${englishTable}`);
   } finally {
     globalThis.document = originalDocument;
     await server.close();

@@ -798,7 +798,10 @@ function Table({
   );
   const table = (
     <div className="table-wrap">
-      <table {...rest}>{children}</table>
+      {/* #2635: cells align with text-align:start, so the table needs the
+          same majority-script dir as other blocks — without it an Arabic
+          table stays physically left-aligned even with logical start. */}
+      <table {...rest} dir={directionAttr(textOfChildren(children))}>{children}</table>
     </div>
   );
   return data ? <MarkdownTable {...data}>{table}</MarkdownTable> : table;
