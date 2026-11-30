@@ -293,6 +293,7 @@ export const es = {
     "branchTitle": "{{title}} (rama)",
     "deleteTask": "Eliminar",
     "deleteTaskConfirm": "¿Eliminar?",
+    "deletingTask": "Eliminando {{title}}…",
     batchArchive: "Archivar {{count}} sesiones",
     batchDelete: "Eliminar {{count}} sesiones",
     batchDeleteConfirm: "¿Eliminar {{count}} sesiones?",

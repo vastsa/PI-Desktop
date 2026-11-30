@@ -107,6 +107,7 @@ import {
   sidebarMenuSubmenu,
   type SidebarMenuPanelContent,
 } from "../lib/sidebar-menu";
+import { useSessionDeleteProgress } from "../hooks/use-session-delete-progress";
 import { useArmedDelete } from "../hooks/use-armed-delete";
 import { ProjectDeleteDialog } from "./ProjectDeleteDialog";
 import { ProjectEditDialog } from "./ProjectEditDialog";
@@ -286,7 +287,7 @@ export function Sidebar({
   const archiveSessionAction = useAppStore((s) => s.archiveSession);
   const restoreSession = useAppStore((s) => s.restoreSession);
   const renameSession = useAppStore((s) => s.renameSession);
-  const deleteSessionAction = useAppStore((s) => s.deleteSession);
+  const { deletingSessionIds, deleteWithProgress } = useSessionDeleteProgress(useAppStore((s) => s.deleteSession));
   const setSessionSort = useAppStore((s) => s.setSessionSort);
   const moveSessionProject = useAppStore((s) => s.moveSessionProject);
   const setSessionArchiveVisibility = useAppStore((s) => s.setSessionArchiveVisibility);
@@ -1312,9 +1313,6 @@ export function Sidebar({
 
   const deleteSession = async (session: SessionSummary) => {
     closeMenus();
-    // Same pre-check as the project-move entry: deleting a running session
-    // cascades its live rows away, so the row menu stops here with a
-    // translated notice and the main-side guard remains the race backstop.
     if (runningSessions[session.id]) {
       showToast(t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
       return;
@@ -1339,7 +1337,7 @@ export function Sidebar({
           )
       : undefined;
     try {
-      await deleteSessionAction(session.id);
+      if (!(await deleteWithProgress([session.id])).length) return;
       if (wasActive) {
         if (next) await selectProjectSession(next);
         else await newSession({ projectPath: session.projectPath ?? null });
@@ -1349,12 +1347,9 @@ export function Sidebar({
     }
   };
 
-  /**
-   * Two-step delete for one row's menu item. The first click arms the item and
-   * relabels it; only the second click runs the delete, and the arm expires on
-   * its own. The menu stays open between the two clicks.
-   */
+  // Confirm from the same menu before starting deletion.
   const requestDeleteSession = (session: SessionSummary) => {
+    if (deletingSessionIds.has(session.id)) return;
     if (armedDelete !== session.id) {
       setArmedDelete(session.id);
       return;
@@ -1371,19 +1366,13 @@ export function Sidebar({
     const toDelete = sessions.filter(
       (s) => ids.includes(s.id) && s.source !== "pi-native",
     );
-    for (const session of toDelete) {
-      if (runningSessions[session.id]) {
-        showToast(t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
-        continue;
-      }
-      try {
-        await deleteSessionAction(session.id);
-      } catch (error) {
-        reportError(error);
-      }
-    }
-    // If we deleted the active session, create or select a fallback
-    if (ids.includes(activeSessionId ?? "")) {
+    const queued = toDelete.filter(({ id }) => {
+      if (!runningSessions[id]) return true;
+      showToast(t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
+      return false;
+    });
+    const deleted = await deleteWithProgress(queued.map(({ id }) => id), reportError);
+    if (deleted.includes(activeSessionId ?? "")) {
       const remaining = sessions.find(
         (s) => !ids.includes(s.id) && !sessionArchived(s, sessionMeta[s.id]),
       );
@@ -2110,6 +2099,8 @@ export function Sidebar({
         ?? projectName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
       : t("nav.hoverCardTemporarySpace");
     const active = page === "chat" && selectedSessionId === session.id;
+    const deleting = deletingSessionIds.has(session.id);
+    const title = taskTitle(session.title);
     const archived = sessionArchived(session, meta);
     const running = Boolean(runningSessions[session.id]);
     const hasPendingPermission = (pendingPermissions[session.id]?.length ?? 0) > 0;
@@ -2154,6 +2145,7 @@ export function Sidebar({
           if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return;
           event.preventDefault();
           event.stopPropagation();
+          if (deleting) return;
           // If right-clicking a non-selected row while multi-select is active,
           // add it to the selection instead of replacing.
           if (selectedIds.size > 0 && !selectedIds.has(session.id)) {
@@ -2204,7 +2196,7 @@ export function Sidebar({
             <span className="thread-item-source" title={session.remoteHostLabel}>{t("remote:remote")}</span>
           ) : null}
           <WorktreeBadge worktree={session.worktree} sessionId={session.id} />
-          <span className="thread-item-title">{taskTitle(session.title)}</span>
+          <span className="thread-item-title">{deleting ? t("nav.deletingTask", { title }) : title}</span>
           {options?.global ? (
             <span
               className="thread-item-project"
@@ -2223,12 +2215,14 @@ export function Sidebar({
             type="button"
             className="thread-item-more"
             data-action="session-menu"
+            aria-disabled={deleting}
             tooltip={t("nav.sessionActions", { defaultValue: "Session actions" })}
-            ariaLabel={t("nav.sessionActions", { defaultValue: "Session actions" })}
+            ariaLabel={deleting ? t("nav.deletingTask", { title }) : t("nav.sessionActions", { defaultValue: "Session actions" })}
             aria-haspopup="menu"
             aria-expanded={sessionMenu === session.id}
             onClick={(event) => {
               event.stopPropagation();
+              if (deleting) return;
               if (sessionMenu === session.id) {
                 closeMenus();
                 return;

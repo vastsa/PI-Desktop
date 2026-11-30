@@ -1717,6 +1717,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
   `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
 
+For the large-scratch variant, give a disposable session a scratch tree with
+many small files. Delay the Host deletion response to verify that the same
+row displays a localized deleting label and refuses repeated deletion. Confirm
+that the row leaves after acknowledgement and that another Host read responds
+while the detached scratch tree is physically removed. Restart with a detached
+tree left on disk and verify that the Host resumes its cleanup.
+
 ## E2E-021a: Rename session title persists without changing activity
 
 - **Preconditions**: A project-scoped session and a path-less session exist;
