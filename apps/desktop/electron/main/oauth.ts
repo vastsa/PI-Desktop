@@ -956,7 +956,7 @@ export class VendorOAuth {
           session.vendorId,
           "oauth",
           this.interactionFor(session),
-          { getDeviceId: () => installationId },
+          { getDeviceId: () => installationId, agentName: "PI-Desktop" },
         ),
       );
       const accountLabel = provider.auth.oauth?.name || provider.name;

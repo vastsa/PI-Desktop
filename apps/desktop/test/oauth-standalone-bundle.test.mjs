@@ -128,6 +128,7 @@ const deps = {
     if (!url.startsWith("https://auth.openai.com/")) return;
     authorization = new URL(url);
     hostIds.push(authorization.searchParams.get("ext_agent_host_id"));
+    assert.equal(authorization.searchParams.get("agent_name_hint"), "PI-Desktop");
     const callback = new URL("http://127.0.0.1:1455/auth/callback");
     callback.searchParams.set("state", authorization.searchParams.get("state"));
     callback.searchParams.set("code", "test-code");
