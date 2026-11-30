@@ -550,4 +550,118 @@ fn a_restart_reports_an_interrupted_delivery_to_its_sender_once() {
     assert_eq!(turn_count(&db, &child), 1);
 }
 
+fn custom_session(db: &Database, title: &str, mode: &str, permission: &str) -> String {
+    sessions::create_session_with_mode_snapshot(
+        db,
+        sessions::SessionCreateOptions {
+            title: Some(title.into()),
+            mode: Some(mode.into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+        Some(&json!({
+            "version": 1,
+            "id": mode,
+            "permission": permission,
+            "stages": []
+        })),
+    )
+    .unwrap()
+    .id
+}
+
+fn deny_send(db: &Database, source: &str, target: &str, key: &str) -> String {
+    send_record(
+        db,
+        &json!({"sourceSessionId":source,"pluginId":"pi.session-orchestrator",
+        "content":"Review the change","idempotencyKey":key,"notifyOnCompletion":true}),
+        target,
+        "task",
+    )
+    .unwrap_err()
+    .to_string()
+}
+
+const REQUIRES_AGENT_PERMISSION: &str =
+    "PERMISSION_DENIED: session communication requires a mode with permission: agent";
+
+#[test]
+fn custom_agent_permission_modes_can_send_and_receive() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let builtin = session(&db, "Builtin");
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    assert_eq!(
+        sessions::session_mode(&db, &custom).unwrap().as_deref(),
+        Some("orchestrator")
+    );
+    let outbound = send(&db, &custom, &builtin, "out");
+    assert_eq!(outbound.source_session_id, custom);
+    assert_eq!(outbound.target_session_id, builtin);
+    let inbound = send(&db, &builtin, &custom, "in");
+    assert_eq!(inbound.target_session_id, custom);
+    begin_turn(&db, &custom, &inbound.id, None, None).unwrap();
+    let spawned = spawn(
+        &db,
+        &json!({
+            "sourceSessionId":custom,"pluginId":"pi.session-orchestrator",
+            "content":"Worker","idempotencyKey":"spawn-one","notifyOnCompletion":true
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sessions::session_mode(&db, spawned["sessionId"].as_str().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+}
+
+#[test]
+fn contract_and_plan_modes_cannot_communicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let agent = session(&db, "Agent");
+    let review = custom_session(&db, "Review", "review", "contract");
+    let plan = sessions::create_session_with_options(
+        &db,
+        sessions::SessionCreateOptions {
+            title: Some("Plan".into()),
+            mode: Some("plan".into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    assert_eq!(
+        deny_send(&db, &review, &agent, "c-out"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &agent, &review, "c-in"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &plan, &agent, "p-out"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &agent, &plan, "p-in"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    let inbound = send(&db, &agent, &custom, "later");
+    sessions::configure_session_with_mode_snapshot(
+        &db, &custom, "plan", None, None, None, None, None, None,
+    )
+    .unwrap();
+    assert_eq!(
+        begin_turn(&db, &custom, &inbound.id, None, None)
+            .unwrap_err()
+            .to_string(),
+        REQUIRES_AGENT_PERMISSION
+    );
+}
+
 mod completion_batches;
