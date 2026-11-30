@@ -956,7 +956,11 @@ export class VendorOAuth {
           session.vendorId,
           "oauth",
           this.interactionFor(session),
-          { getDeviceId: () => installationId },
+          {
+            getDeviceId: () => installationId,
+            // OpenAI's agent name hint should identify this app, not pi-ai's default.
+            agentName: "PI-Desktop",
+          },
         ),
       );
       const accountLabel = provider.auth.oauth?.name || provider.name;
