@@ -2217,7 +2217,7 @@ export function Sidebar({
             data-action="session-menu"
             aria-disabled={deleting}
             tooltip={t("nav.sessionActions", { defaultValue: "Session actions" })}
-            ariaLabel={deleting ? t("nav.deletingTask", { title }) : t("nav.sessionActions", { defaultValue: "Session actions" })}
+            ariaLabel={t("nav.sessionActions", { defaultValue: "Session actions" })}
             aria-haspopup="menu"
             aria-expanded={sessionMenu === session.id}
             onClick={(event) => {
