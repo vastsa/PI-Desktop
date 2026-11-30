@@ -1,6 +1,21 @@
 import { racpError } from "./errors.js";
 import type { QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
 
+/** A retry compares the original admission input, not a mutable Host preview. */
+export function hashInput(input: { text: string } & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
+  const encoded = JSON.stringify({
+    text: input.text,
+    attachments: input.attachments ?? [],
+    ...(input.startGoal ? { startGoal: true } : {}),
+    ...(input.sessionMessageId ? { sessionMessageId: input.sessionMessageId } : {}),
+  });
+  let hash = 5381;
+  for (let index = 0; index < encoded.length; index += 1) {
+    hash = ((hash << 5) + hash + encoded.charCodeAt(index)) | 0;
+  }
+  return `${encoded.length}:${(hash >>> 0).toString(16)}`;
+}
+
 /**
  * Delivery order: promoted entries first in click order (ascending `priority`),
  * then the remaining entries in arrival order. Equal entries keep their
@@ -115,11 +130,36 @@ export class TurnQueue {
         details: { queueFull: true, maxQueuedTurnsPerSession: this.maxPerSession },
       });
     }
-    await this.store.push(record);
-    // A plain entry always lands after the priority block.
-    queue.push(record);
+    const stored = await this.store.push(record);
+    // Collaboration previews come from the Host, including receipts that
+    // arrived between the dispatcher's pre-read and durable admission.
+    queue.push(stored ?? record);
     this.bySession.set(record.sessionId, queue);
     return queue.length;
+  }
+
+  /** Only Rust changes these previews outside Agent Host admission. Never
+   * restore, re-admit or release a held session while refreshing its mirror. */
+  async refreshDeliveries(sessionId: string): Promise<{ changed: boolean; removed: QueuedTurnRecord[] }> {
+    const queue = this.bySession.get(sessionId) ?? [];
+    const deliveries = queue.filter((record) => record.sessionMessageId);
+    const removed: QueuedTurnRecord[] = [];
+    let changed = false;
+    if (deliveries.length) {
+      const stored = new Map((await this.store.listAll(sessionId)).map((r) => [r.id, r]));
+      for (const record of deliveries) {
+        const current = stored.get(record.id);
+        if (!current) {
+          queue.splice(queue.indexOf(record), 1);
+          removed.push(record);
+        } else if (current.content !== record.content) {
+          record.content = current.content;
+          changed = true;
+        }
+      }
+      if (!queue.length) this.bySession.delete(sessionId);
+    }
+    return { changed: changed || !!removed.length, removed };
   }
 
   async remove(sessionId: string, id: string): Promise<QueuedTurnRecord | undefined> {
@@ -133,10 +173,17 @@ export class TurnQueue {
     return record;
   }
 
-  /** Take the head for execution. */
+  /** Collaboration entries remain durable until Host claim removes them in
+   * the same transaction as the turn. A crash before claim restores them held. */
   async shift(sessionId: string): Promise<QueuedTurnRecord | undefined> {
     const head = this.peek(sessionId);
     if (!head) return undefined;
+    if (head.sessionMessageId && this.store.claimRemovesDelivery) {
+      const queue = this.bySession.get(sessionId)!;
+      queue.shift();
+      if (!queue.length) this.bySession.delete(sessionId);
+      return head;
+    }
     return this.remove(sessionId, head.id);
   }
 

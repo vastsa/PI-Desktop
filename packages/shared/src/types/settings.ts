@@ -188,6 +188,8 @@ export type AppSettings = {
    * the row the live turn is still streaming.
    */
   autoCollapseThinking?: boolean;
+  /** Open the context card on entry to a local conversation. Missing means on. */
+  sessionContextDefaultOpen?: boolean;
   /**
    * @deprecated Replaced by `transcriptDisplayMode`. Retained for persisted
    * settings and older clients; current rendering no longer reads it.

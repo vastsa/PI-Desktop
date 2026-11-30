@@ -898,6 +898,45 @@ reading surface of the workstation.
 +--------------------------------------+
 ```
 
+#### Session context
+
+The New / Search group in the conversation header has one **Session context**
+toggle for the visible local message pane. Conversation settings control its
+default on entry (`sessionContextDefaultOpen`, on when missing); manual toggles
+never rewrite that preference. Closed or ineligible panes do not issue reads.
+Reveal the first settled snapshot at once, without focusing on automatic open.
+Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
+another owner's data or dispatch a superseded plugin grant. The overlay sits
+12px below the navigation, 340–410px wide subject to the available space.
+It does not move the transcript, composer or resize handles. Only the toolbar toggle
+or card close button dismisses it. Outside clicks, Escape, focus changes,
+opening Review/a file/task and navigating between context details do not.
+Closing a detail dialog returns to its originating control and preserves the
+card's disclosure state. Switching sessions or leaving chat discards the old
+owner's context.
+
+The compact branch button in the card header opens native, paginated history
+for the session checkout. Lists show the short hash and the first paragraph
+on one ellipsized line. Details retain the full recorded metadata, changed files
+and read-only diffs. Open an existing file in the authorized bundled File Manager,
+or the session-native file tab if it is unavailable. Never substitute a fuzzy
+match or the parent checkout. **Current session changes → All** opens native
+Review in the right work panel directly, with no intermediate dialog. Each
+preview file opens its recorded Review snapshots. **Subagents → All** shows
+the total and counts by observed status, plus the task, model when recorded,
+and status for each delegation. Each row opens its own transcript. Counts
+describe actual deduplicated delegations in the session's loaded reading range,
+not lifecycle polls, the agent catalog, or sibling sessions.
+
+Nonempty groups have independently collapsible headers, even for a single
+item. Expanded groups preview three rows by default (or a plugin’s declared
+preview count), in a height-bounded region. **More / All** is separate from
+disclosure, remains available when collapsed, and navigates rather than
+expanding the preview. Contributed groups open a bounded host-rendered overview
+with their source, count, details, statuses and actionable or passive rows. The
+declared group action remains available in the overview. A failed source does
+not remove its peers; empty and failed snapshots have explicit states.
+
 ### 4.3 Layout
 
 - Background: bg-primary
@@ -1720,8 +1759,11 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with seven
-  rows; a trailing Load more button appends ten more per click. With Projects
+  a temporary conversation appears only in Recent. Recent opens with ten roots;
+  Load more appends ten roots per click. In Recent and each project, group
+  eligible reciprocal creator/worker links before pagination: all children of
+  a visible creator share its single slot, folded or expanded. Pinned, archived,
+  orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
@@ -2067,8 +2109,14 @@ Single message render — either user (plaintext) or assistant (markdown streami
   text: a drag across the plate selects the URL with its surrounding prose,
   and copying that selection keeps the URL, even though the link is a button
   and chrome buttons are otherwise unselectable.
-- Assistant: transparent surface, left-aligned, markdown rendered at full
-  content width. Workspace file paths in that markdown are previewable:
+- Assistant: transparent surface, left-aligned in the transcript column,
+  markdown rendered at full content width. That row placement is physical.
+  Inside the markdown, paragraphs, lists, headings, and blockquotes use
+  `text-align: start` and a majority-script `dir`, so Arabic-only replies
+  align to the right even under an inherited `text-align: left`. List
+  containers carry the same `dir` so `padding-inline-start` gutters follow
+  the list rather than the surrounding paragraph. Workspace file paths in
+  that markdown are previewable:
   inline code, markdown links, and bare path tokens (with a known
   extension) complete and open like a chip against every folder of the open
   project (ADR 0263): the resolved file in the bundled
@@ -2275,8 +2323,17 @@ message its checkpoint covers.
   summary was generated (the no-summary family).
 - `--ds-text-muted` at `--text-2xs` with tabular numerals; the detail segment
   steps up to `--ds-text-secondary`. Margins match the transcript's row rhythm.
-- `role="separator"`. No actions, no hover state, no selection, no disclosure.
-  Nothing about a checkpoint is editable, so the row is informational only.
+- A successful checkpoint with nonblank summary text adds a **View summary**
+  button to the same line. A fallback, an unsummarized checkpoint, or a live
+  mark whose text has not arrived stays a noninteractive separator. No native
+  tooltip duplicates the summary.
+- The interactive row is a labelled group. Its button exposes `aria-expanded`
+  and `aria-controls`; the labelled panel is hidden until opened. The expanded
+  header shows only available token cost, checkpoint time and provider/model.
+- Render the read-only summary with the assistant Markdown styles, without
+  running diagrams or embedded content. The borderless `--ds-tile` panel has
+  `--radius-sm`, no transition, and its own scroll area capped at
+  `min(50vh, 420px)`. There is no edit, regenerate or dedicated copy action.
 
 ### 8.5 Accessibility
 
@@ -3355,7 +3412,8 @@ reasoning-level control.
 | Context checkpoint | Same as Running until durable checkpoint completion; intermediate `turn_end` does not reactivate controls. A retained-tail fallback remains Running and shows a warning toast | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
-| Plan / Goal / awaiting approval | approval surface shows only the title and artifact opener for the exact `.pi/<kind>/*.md` approval; draft is preserved read-only and composer controls remain blocked for that session | approve or reject |
+| Local Plan awaiting approval | Chat input accepts revision instructions when the displayed proposal matches the session's pending Plan. The card shows the title and artifact opener. Configuration controls stay locked. | Send revision request, approve, or reject. An empty composer keeps Stop available while the original turn finishes. |
+| Legacy Goal or remote approval | Draft remains read-only while the approval is pending. | Approve or reject |
 | Plan / queued or running | Agent badge remains selected; queue/running state is visible; draft and next-turn controls remain editable | Stop; Send queues the next prompt; no replay control |
 | Plan / Goal / planning after rejected, expired, or interrupted proposal | contract chip remains visible and editable | send a later prompt; submit a new contract; no execution action |
 | No workspace | textarea active, warning banner "No project — tools limited" | Send enabled |
@@ -4970,6 +5028,13 @@ range and adds its bounded result to the model request. Read uses the saved
 file at execution time, including for queued sends. Source views with no
 project file identity and clipboard data from another project use normal text
 copy/paste. See [File Manager line references ADR](../../adr/file-manager-line-references.md).
+
+With a compatible File Manager, drag a regular file from the local tree onto
+the active session's Composer. The drop adds a removable whole-file card to
+the current draft, preserving existing text. Sending remains a separate
+action. Directories, symbolic links and remote files have no Composer drag.
+An isolated worktree session does not accept a file from the project checkout.
+Dragging within the tree continues to use the plugin's normal move behavior.
 
 Line ranges coexist with native disk-file references in one prompt and input
 history. Each attachment has one reference kind: line selections retain their

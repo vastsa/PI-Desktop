@@ -63,12 +63,14 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal((await lan.start()).origin, lan.origin);
   const phone = await lan.pair("iPhone");
   const tablet = await lan.pair("Tablet");
+  await lan.admin({ kind: "setToolApprovals", id: phone.id, enabled: true });
   const { code } = await lan.admin({ kind: "issueCode" });
 
   const restored = await lan.restart();
   assert.equal(restored.origin, lan.origin, "Desktop automatically listens at the same origin");
   assert.equal(restored.code, null, "unused pairing codes do not survive a restart");
   assert.deepEqual(restored.devices.map(({ id, label }) => [id, label]), [[phone.id, "iPhone"], [tablet.id, "Tablet"]]);
+  assert.deepEqual(restored.devices.map(({ toolApprovals }) => toolApprovals), [true, false]);
   assert.equal((await phone.request("GET", "/pair/status")).status, 200);
   assert.deepEqual((await phone.request("GET", "/v1/projects")).body.items.map(({ id }) => id), ["g-a", "g-b"]);
   assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" }, { "X-CSRF-Token": "" })).body.code, "CSRF");

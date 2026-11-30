@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { browser, createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
+
+const sessionPath = "/v1/sessions/s-a1";
+const approvalPath = (id) => `${sessionPath}/tool-approvals/${id}`;
+
+async function setup(t) {
+  const fixture = desktop();
+  const server = createLanServer({ handler: fixture.workspace, assets: new Map() });
+  const { port } = await server.start("127.0.0.1", 0);
+  const origin = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await server.stop();
+    fixture.workspace.dispose();
+  });
+  async function pair(label) {
+    const client = browser(origin);
+    const { value: code } = server.issueCode();
+    assert.equal((await client.request("POST", "/pair", { code, label })).status, 200);
+    return { client, id: (await client.signIn()).body.access.deviceId };
+  }
+  return { ...fixture, server, pair, origin };
+}
+
+test("a trusted browser can allow once and deny live tool requests from its own turn", async (t) => {
+  const { pair, origin, server, activeTurns, requestToolPermission, decisions, turns } = await setup(t);
+  const { client: phone, id } = await pair("Phone");
+  const { client: other, id: otherId } = await pair("Tablet");
+  assert.equal((await phone.request("POST", `${sessionPath}/turns`, { text: "Check project files" })).status, 200);
+  const turnId = activeTurns.get("s-a1");
+  const requestId = requestToolPermission("s-a1");
+  const decision = { turnId, decision: "allow-once" };
+
+  const waiting = (await phone.request("GET", sessionPath)).body;
+  assert.equal(waiting.waiting, "approval");
+  assert.equal(waiting.toolApproval ?? null, null, "pairing alone never grants approval");
+  assert.equal((await phone.request("POST", approvalPath(requestId), decision)).status, 403);
+  server.setToolApprovals(id, true);
+  server.setToolApprovals(otherId, true);
+
+  const chat = (await phone.request("GET", sessionPath)).body;
+  assert.deepEqual(chat.toolApproval, { requestId, turnId, toolName: "Bash" });
+  assert.doesNotMatch(JSON.stringify(chat), /fixture-secret|fixture only|\/private\/workspace/);
+  assert.equal((await other.request("GET", sessionPath)).body.toolApproval, null);
+  assert.equal((await other.request("POST", approvalPath(requestId), decision)).status, 409);
+  assert.equal((await phone.request("POST", `/v1/sessions/s-tmp/tool-approvals/${requestId}`, decision)).status, 409);
+  assert.equal((await phone.request("POST", approvalPath(requestId), { ...decision, turnId: "stale-turn" })).status, 409);
+  assert.equal((await phone.request("POST", approvalPath(requestId), { ...decision, decision: "allow-session" })).status, 400);
+  assert.equal((await phone.request("POST", approvalPath(requestId), { ...decision, permissionMode: "auto" })).status, 400);
+  assert.equal((await phone.request("POST", approvalPath(requestId), decision, { "X-CSRF-Token": "" })).body.code, "CSRF");
+  assert.equal((await browser(origin).request("POST", approvalPath(requestId), decision)).status, 401);
+  assert.deepEqual(decisions, []);
+  assert.deepEqual(turns[0].principal.roles, ["viewer", "controller"], "approval does not widen turn admission");
+
+  const retryKey = { "Idempotency-Key": "approve-fixture-1" };
+  assert.equal((await phone.request("POST", approvalPath(requestId), decision, retryKey)).status, 200);
+  assert.equal((await phone.request("POST", approvalPath(requestId), decision, retryKey)).status, 200);
+  assert.equal((await phone.request("POST", approvalPath(requestId), { ...decision, decision: "deny" }, retryKey)).status, 409);
+  assert.equal((await phone.request("POST", approvalPath(requestId), decision)).status, 409);
+  assert.equal((await phone.request("GET", sessionPath)).body.waiting, null);
+
+  const deniedId = requestToolPermission("s-a1", "Write");
+  assert.equal((await phone.request("POST", approvalPath(deniedId), { turnId, decision: "deny" })).status, 200);
+  assert.deepEqual(decisions, [{ requestId, decision: "allow-once" }, { requestId: deniedId, decision: "deny" }]);
+});
+
+test("disabling tool approvals and ending a turn make a stale card inert", async (t) => {
+  const { pair, server, activeTurns, decisions, requestToolPermission } = await setup(t);
+  const { client, id } = await pair("Phone");
+  server.setToolApprovals(id, true);
+  await client.request("POST", `${sessionPath}/turns`, { text: "Check project files" });
+  const turnId = activeTurns.get("s-a1");
+  const requestId = requestToolPermission("s-a1", "Edit");
+  assert.equal((await client.request("GET", sessionPath)).body.toolApproval.requestId, requestId);
+  server.setToolApprovals(id, false);
+  assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 403);
+  server.setToolApprovals(id, true);
+  activeTurns.delete("s-a1");
+  assert.equal((await client.request("GET", sessionPath)).body.toolApproval, null);
+  assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 409);
+  const next = await client.request("POST", `${sessionPath}/turns`, { text: "Check again" });
+  assert.equal(next.status, 200);
+  requestToolPermission("s-a1", "Computer");
+  assert.equal((await client.request("GET", sessionPath)).body.toolApproval, null, "native tools stay on Desktop");
+  server.revoke(id);
+  assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "deny" })).status, 401);
+  assert.deepEqual(decisions, []);
+});
+
+test("revoking approval while the Host reads a pending request prevents dispatch", async (t) => {
+  const { pair, server, activeTurns, decisions, requestToolPermission, workspaceDeps } = await setup(t);
+  const { client, id } = await pair("Phone");
+  server.setToolApprovals(id, true);
+  assert.equal((await client.request("POST", `${sessionPath}/turns`, { text: "Check project files" })).status, 200);
+  const turnId = activeTurns.get("s-a1");
+  const requestId = requestToolPermission("s-a1");
+  const read = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const bridge = workspaceDeps.getBridge();
+  const pending = bridge.pendingInteractiveRequests.bind(bridge);
+  t.mock.method(bridge, "pendingInteractiveRequests", async (sessionId) => {
+    const snapshot = await pending(sessionId);
+    read.resolve();
+    await resume.promise;
+    return snapshot;
+  });
+  const response = client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" });
+  await read.promise;
+  server.setToolApprovals(id, false);
+  resume.resolve();
+  assert.deepEqual(await response, { status: 403, body: { code: "TOOL_APPROVAL_DISABLED" } });
+  assert.deepEqual(decisions, []);
+});

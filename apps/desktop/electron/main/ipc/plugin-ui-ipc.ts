@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { IpcMainInvokeEvent } from "electron";
 import { IPC, type PluginScenicThemesDestinationMeta, type PluginViewMeta } from "@pi-desktop/shared";
 import { normalizeThemeAssetPath, pluginThemeId, resolvePluginLocalizedString, themeAssetUrl } from "@pi-desktop/plugin-sdk";
 import type { BrowserHost } from "../browser-host";
@@ -19,6 +20,7 @@ import {
 } from "@pi-desktop/plugin-sdk";
 import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
 import { canUseFileLineView, FILE_LINES_VIEW_KEY } from "../file-line-reference";
+import { createPluginContextCards } from "../plugin-context-cards";
 
 export type PluginUiIpcDependencies = {
   registrar: IpcRegistrar;
@@ -40,6 +42,7 @@ export type PluginUiIpcDependencies = {
    * draft could take the line.
    */
   settleComposerSuggestion: (answer: ComposerSuggestionAnswer) => boolean;
+  dropPluginFile: (payload: unknown) => Promise<import("@pi-desktop/shared").ComposerPastedFile | null>;
 };
 
 /** Register plugin panels, work-panel views, themes and services. */
@@ -55,16 +58,42 @@ export function registerPluginUiIpc({
   getPluginPanelTheme,
   setActivePluginSession,
   settleComposerSuggestion,
+  dropPluginFile,
 }: PluginUiIpcDependencies): void {
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
     registrar.handle(channel, fn);
   };
+  registrar.handleWithEvent(IPC.invoke.composerDropPluginFile, async (event, payload: unknown) => {
+    registrar.assertMainWindowSender(event);
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error("PERMISSION_DENIED: file drops require the main frame");
+    }
+    return dropPluginFile(payload);
+  });
   /**
    * The newest selection the shell reported, so a slower invoke that lands
    * after a newer one cannot restore a session the user already left.
    */
   const sessionPushGate = createSessionPushGate();
-  let selectedSession: { id: string; projectPath: string | null } | null = null;
+  const assertShell = (event: IpcMainInvokeEvent) => {
+    registrar.assertMainWindowSender(event);
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== event.sender.getURL()) {
+      throw Object.assign(new Error("Plugin session context requires the main window's top frame"), { errorCode: "PERMISSION_DENIED" });
+    }
+  };
+  let selectedSession: { id: string; projectPath: string | null; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
+  const cards = createPluginContextCards({ plugins, selection: () => selectedSession?.live() ? selectedSession : null,
+    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale });
+  registrar.handleWithEvent(IPC.invoke.pluginContextCardsRead, async (event, sessionId: unknown) => {
+    assertShell(event);
+    const frame = event.senderFrame;
+    return cards.read(sessionId, () => selectedSession?.frame === frame);
+  });
+  registrar.handleWithEvent(IPC.invoke.pluginContextCardAction, async (event, request: unknown) => {
+    assertShell(event);
+    if (selectedSession?.frame !== event.senderFrame) throw Object.assign(new Error("Context card selection changed"), { errorCode: "NOT_FOUND" });
+    await cards.act(request);
+  });
   /**
    * The session on screen, as the shell sees it.
    *
@@ -75,21 +104,24 @@ export function registerPluginUiIpc({
    * `seq` is the renderer's own counter: two switches can be in flight at once,
    * and the one that was produced first must never win.
    */
-  handle(
+  registrar.handleWithEvent(
     IPC.invoke.pluginSessionActive,
     async (
+      event,
       payload:
         | { sessionId?: string | null; projectPath?: string | null; seq?: number | null; bootId?: string | null }
         | null,
     ) => {
+      assertShell(event);
       const seq = typeof payload?.seq === "number" ? payload.seq : 0;
       const bootId = typeof payload?.bootId === "string" ? payload.bootId : null;
       if (sessionPushGate({ seq, bootId }).ignored) {
         return { ok: true, ignored: true };
       }
       const sessionId = typeof payload?.sessionId === "string" ? payload.sessionId.trim() : "";
-      if (!sessionId) {
+      if (!sessionId || sessionId.startsWith("remote:")) {
         selectedSession = null;
+        cards.selectionChanged();
         setActivePluginSession(null);
         return { ok: true };
       }
@@ -98,8 +130,11 @@ export function registerPluginUiIpc({
       }
       const projectPath =
         typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "";
-      if (selectedSession?.id !== sessionId || selectedSession.projectPath !== (projectPath || null)) {
-        selectedSession = { id: sessionId, projectPath: projectPath || null };
+      if (selectedSession?.id !== sessionId || selectedSession.projectPath !== (projectPath || null) || selectedSession.bootId !== bootId || !selectedSession.live()) {
+        const { sender, senderFrame } = event;
+        const live = () => !sender.isDestroyed() && sender.mainFrame === senderFrame;
+        selectedSession = { id: sessionId, projectPath: projectPath || null, bootId, frame: senderFrame, live };
+        cards.selectionChanged();
       }
       setActivePluginSession({ sessionId, projectPath: projectPath || null });
       return { ok: true };

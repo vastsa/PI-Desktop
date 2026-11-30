@@ -344,6 +344,16 @@ export const fr = {
     sessionMissing: "Cette session n'existe plus",
   },
   "chat": {
+    "contextCard": {
+      "title": "Contexte de la session", "branch": "Branche", "history": "Historique des commits", "changes": "Modifications de cette session",
+      "all": "Tout voir ({{count}})", "preview": "Aperçu", "openGroup": "Ouvrir {{group}}", "detached": "HEAD détachée",
+      "commit": "Détails du commit", "hash": "Empreinte du commit", "author": "Auteur", "date": "Date",
+      "noCommits": "Cette branche ne contient pas encore de commits.", "recent": "Seuls les {{count}} derniers commits sont affichés.",
+      "actionFailed": "Impossible d’exécuter cette action du plugin.",
+      "more": "Plus", "loadMore": "Charger les commits précédents", "empty": "Aucun contexte à afficher pour cette session.",
+      "unavailable": "Une partie du contexte n’a pas pu être chargée.", "files": "Fichiers modifiés", "noFiles": "Ce commit n’a modifié aucun fichier.",
+      "locate": "Ouvrir le fichier actuel", "partial": "Seule une partie du résultat est affichée.",
+    },
     fileLineReferenceLimit: "Vous pouvez ajouter jusqu’à {{count}} références à des lignes de fichier par message.",
     promptRetractionFailed: "Impossible de restaurer le brouillon en toute sécurité. La conversation a été conservée.",
     "tableActions": "Actions du tableau",
@@ -564,6 +574,8 @@ export const fr = {
     "compactionRowSummary": "résumé ≈{{tokens}} jetons",
     "compactionRowNoSummary": "aucun résumé généré",
     "compactionRowSummaryFailed": "échec de la génération du résumé · contexte récent conservé",
+    "compactionViewSummary": "Voir le résumé",
+    "compactionCollapse": "Replier",
     "entryExtraExpand": "Afficher tout le bloc",
     "entryExtraCollapse": "Replier le bloc",
     "actionSlotMore": "Plus d'actions",
@@ -836,7 +848,6 @@ export const fr = {
     title: "À faire et tâches en arrière-plan",
     tabTodo: "À faire",
     tabTasks: "Tâches en arrière-plan",
-    newTasks: "{{count}} nouvelles tâches",
     runningCount: "{{count}} en cours",
     expand: "Développer {{label}}",
     collapse: "Réduire {{label}}",
@@ -854,6 +865,8 @@ export const fr = {
     "planning": "Planification",
     "approvalRegion": "Approbation du plan",
     "readyAnnouncement": "Plan prêt. Le plan est ouvert dans le panneau de travail.",
+    "revisionPrompt": "Que souhaitez-vous modifier ?",
+    "sendRevision": "Envoyer la demande",
     "chooseApprovalMode": "Choisissez le mode d'approbation",
     "ask": "Demander",
     "acceptEdits": "Accepter les modifications",
@@ -1770,6 +1783,8 @@ sklm: {
     codemodeDesc: "Permet à l’assistant d’exécuter un court JavaScript dans un bac à sable isolé pour regrouper, enchaîner ou filtrer les appels d’outils et de modèles, afin que seul le résultat final entre dans la conversation. Chaque appel imbriqué respecte toujours votre mode d’autorisation et vos approbations. Désactivé par défaut.",
     "infiniteProviderRetry": "Réessayer jusqu’à réussite",
     "infiniteProviderRetryDesc": "Réessaie les erreurs réseau et temporaires jusqu’à la réussite. Vous pouvez toujours arrêter le tour ; la consommation d’API peut continuer.",
+    "sessionContextDefaultOpen": "Ouvrir la carte de contexte par défaut",
+    "sessionContextDefaultOpenDesc": "Affiche la carte à l’ouverture d’une conversation locale. Vous pouvez l’ouvrir ou la fermer à tout moment.",
     "smoothStreaming": "Streaming fluide",
     "smoothStreamingDesc": "Libère le texte diffusé caractère par caractère pour un effet machine à écrire. Automatiquement désactivé lorsque le système préfère un mouvement réduit.",
     subagentStyle: "Affichage des sous-agents",
@@ -2802,6 +2817,7 @@ sklm: {
     "legacyFsDowngraded": "Ce plugin déclare les autorisations de fichiers antérieures à l'existence des scopes, sa portée a donc été réduite. Mettez-le à jour pour restaurer toutes les fonctions.",
     "permissions": {
       "ui.panel": "Afficher un panneau de plug-in",
+      "ui.contextCards": "Afficher des cartes de contexte de session",
       "ui.microphone": "Utiliser le microphone",
       "clipboard.read": "Lire le presse-papiers et son historique",
       "clipboard.write": "Écrire dans le presse-papiers",
@@ -2850,6 +2866,7 @@ sklm: {
     },
     "permissionHelp": {
       "ui.panel": "Permet au plugin d'afficher son propre panneau dans l'application.",
+      "ui.contextCards": "Reçoit l’identifiant de la session locale active pour afficher du texte et traiter les clics sur ses propres cartes. Ne donne pas accès aux messages ni aux fichiers.",
       "ui.microphone": "Permet au panneau isolé de demander l'audio du microphone, sans accès à la caméra.",
       "clipboard.read": "Peut lire tout ce qui se trouve actuellement dans votre presse-papiers et l'historique conservé du presse-papiers.",
       "clipboard.write": "Peut remplacer tout ce qui se trouve actuellement dans votre presse-papiers.",
@@ -3303,7 +3320,12 @@ sklm: {
       "continue": "Continuer",
       "dismiss": "Ignorer"
     }
-  }
+  },
+  rendererCrash: {
+    title: "PI-Desktop n'a pas pu démarrer",
+    body: "L'interface plantait de façon répétée au démarrage : les tentatives automatiques ont été arrêtées. Le dossier des journaux contient les détails ; si le problème persiste, partagez-les avec nous.",
+    openLogs: "Ouvrir le dossier des journaux",
+  },
 } satisfies EnglishCatalog;
 
 export default fr;
