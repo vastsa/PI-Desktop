@@ -73,6 +73,38 @@
         color: var(--muted);
       }
       .icon-btn:hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 6%, transparent); }
+      .icon-btn[aria-pressed="true"] {
+        background: color-mix(in oklab, var(--fg) 10%, transparent);
+        color: var(--fg);
+      }
+      form.url[hidden], .pick-bar[hidden], .text-btn[hidden], .icon-btn[hidden] { display: none; }
+      .pick-bar {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        align-items: center;
+        gap: 4px;
+        height: 28px;
+        padding: 0 3px 0 10px;
+        border: 1px solid color-mix(in oklab, var(--accent) 28%, transparent);
+        border-radius: 999px;
+        background: color-mix(in oklab, var(--fg) 4%, transparent);
+      }
+      .pick-status {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--muted);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .text-btn {
+        flex: 0 0 auto;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+      }
+      .text-btn:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); }
       form.url {
         display: flex;
         flex: 1;
@@ -128,6 +160,14 @@
         <form class="url" id="form">
           <input id="url" spellcheck="false" autocapitalize="off" autocorrect="off" />
         </form>
+        <div class="pick-bar" id="pick-bar" hidden>
+          <span class="pick-status" id="pick-status" role="status" aria-live="polite"></span>
+          <button type="button" class="text-btn" id="pick-copy" hidden>Copy</button>
+          <button type="button" class="text-btn" id="pick-cancel">Cancel</button>
+        </div>
+        <button type="button" class="icon-btn" id="pick" disabled aria-pressed="false" title="Select an element" aria-label="Select an element">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l5.5 15 2.2-6.3L19 10.5z"/><path d="M13 13l5 5"/></svg>
+        </button>
         <button type="button" class="icon-btn" id="external" disabled title="Open externally" aria-label="Open externally">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5"/><path d="M19 5l-9 9"/><path d="M5 9v10h10"/></svg>
         </button>
@@ -145,6 +185,11 @@
       const forward = document.getElementById("forward");
       const reload = document.getElementById("reload");
       const external = document.getElementById("external");
+      const pick = document.getElementById("pick");
+      const pickBar = document.getElementById("pick-bar");
+      const pickStatus = document.getElementById("pick-status");
+      const pickCopy = document.getElementById("pick-copy");
+      const pickCancel = document.getElementById("pick-cancel");
       const form = document.getElementById("form");
       const input = document.getElementById("url");
       const guest = document.getElementById("guest");
@@ -172,6 +217,14 @@
           localFileBody: "Only existing local files can be opened.",
           emptyTitle: "No page open",
           emptyBody: "Enter an address, or preview an HTML file from the conversation.",
+          pick: "Select an element",
+          picking: "Click an element on the page · Esc to cancel",
+          picked: "Selected {label}",
+          pickTruncated: "(truncated)",
+          pickCopy: "Copy",
+          pickCancel: "Cancel",
+          pickCopied: "Copied to clipboard",
+          pickFailed: "Could not select an element",
         },
         zh: {
           back: "后退",
@@ -189,6 +242,14 @@
           localFileBody: "只能打开已存在的本地文件。",
           emptyTitle: "尚未打开页面",
           emptyBody: "输入地址，或从对话预览 HTML 文件。",
+          pick: "选择页面元素",
+          picking: "点击页面中的元素 · Esc 取消",
+          picked: "已选择 {label}",
+          pickTruncated: "（已截断）",
+          pickCopy: "复制",
+          pickCancel: "取消",
+          pickCopied: "已复制到剪贴板",
+          pickFailed: "无法选择元素",
         },
       };
 
@@ -204,9 +265,91 @@
         forward.setAttribute("aria-label", t("forward"));
         external.title = t("external");
         external.setAttribute("aria-label", t("external"));
+        pick.title = t("pick");
+        pick.setAttribute("aria-label", t("pick"));
         input.placeholder = t("placeholder");
         emptyTitle.textContent = t("emptyTitle");
         emptyBody.textContent = t("emptyBody");
+        renderPick();
+      };
+
+      // Element picking (#2393): the host runs inspect mode on the guest page
+      // and keeps the picked markup; this chrome only shows the state and asks
+      // the host to copy it. `pickRequest` drops replies from an older pick.
+      let pickRequest = 0;
+      let pickPhase = "idle";
+      let pickResult = null;
+      let pickCloseTimer = 0;
+
+      const pickedLabel = (result) => {
+        const name = result?.name ? ` “${result.name}”` : "";
+        const label = t("picked").replace("{label}", `<${result?.tagName ?? "?"}>${name}`);
+        return result?.truncated ? `${label} ${t("pickTruncated")}` : label;
+      };
+
+      function renderPick() {
+        const active = pickPhase !== "idle";
+        form.hidden = active;
+        pickBar.hidden = !active;
+        // The side panel is narrow; navigation yields its room to the pick status.
+        for (const button of [back, forward, reload]) button.hidden = active;
+        pick.setAttribute("aria-pressed", String(active));
+        pickCopy.hidden = pickPhase !== "picked";
+        pickCopy.textContent = t("pickCopy");
+        pickCancel.textContent = t("pickCancel");
+        pickBar.title = pickPhase === "picked" ? pickResult?.selector ?? "" : "";
+        pickStatus.textContent = pickPhase === "picked" ? pickedLabel(pickResult)
+          : pickPhase === "copied" ? t("pickCopied")
+          : pickPhase === "failed" ? t("pickFailed")
+          : active ? t("picking") : "";
+        pickStatus.title = [pickStatus.textContent, pickBar.title].filter(Boolean).join("\n");
+      }
+
+      const setPickPhase = (phase, result = null) => {
+        clearTimeout(pickCloseTimer);
+        pickPhase = phase;
+        pickResult = result;
+        renderPick();
+      };
+
+      const endPick = () => {
+        pickRequest += 1;
+        setPickPhase("idle");
+      };
+
+      const cancelPick = () => {
+        if (pickPhase === "idle") return;
+        endPick();
+        void bridge.invoke("browser.cancelElementPick");
+      };
+
+      const startPick = () => {
+        const request = ++pickRequest;
+        setPickPhase("picking");
+        bridge.invoke("browser.pickElement", navigationContext).then((result) => {
+          if (request !== pickRequest) return;
+          if (result?.status === "picked") setPickPhase("picked", result);
+          else setPickPhase("idle");
+        }).catch((error) => {
+          if (request !== pickRequest) return;
+          console.warn("[pi.browser] element pick failed", error);
+          setPickPhase("failed");
+        });
+      };
+
+      const copyPick = () => {
+        const request = pickRequest;
+        bridge.invoke("browser.copyPickedElement", { pickId: pickResult?.pickId }).then(() => {
+          if (request !== pickRequest) return;
+          setPickPhase("copied");
+          pickCloseTimer = setTimeout(() => {
+            if (request === pickRequest) endPick();
+          }, 1500);
+        }).catch((error) => {
+          if (request !== pickRequest) return;
+          console.warn("[pi.browser] copying the picked element failed", error);
+          setPickPhase("failed");
+        });
       };
 
       const setBaseTheme = (appearance) => {
@@ -229,8 +372,11 @@
         if (contextChanged) {
           navigationRequest += 1;
           navigationContext = { sessionId: state.sessionId, tabId: state.tabId };
+          cancelPick();
         }
         started = Boolean(state?.url) && !state?.loadError;
+        if (!started && pickPhase === "picking") cancelPick();
+        pick.disabled = !started;
         empty.hidden = started && !state?.isLoading;
         const phase = state?.loadError === "ERR_ABORTED" ? "stopped" : state?.loadError ? "failed" : state?.isLoading ? "loading" : "empty";
         emptyTitle.textContent = t(`${phase}Title`);
@@ -276,6 +422,14 @@
         void bridge.invoke("browser.action", { action: reload.title === t("stop") ? "stop" : "reload", ...navigationContext });
       });
       external.addEventListener("click", () => void bridge.invoke("browser.openExternal", navigationContext));
+      pick.addEventListener("click", () => (pickPhase === "idle" ? startPick() : cancelPick()));
+      pickCopy.addEventListener("click", copyPick);
+      pickCancel.addEventListener("click", cancelPick);
+      window.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || pickPhase === "idle") return;
+        event.preventDefault();
+        cancelPick();
+      });
       input.addEventListener("focus", () => {
         inputFocused = true;
         input.select();

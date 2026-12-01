@@ -1,4 +1,4 @@
-import { dialog, globalShortcut, ipcMain, shell, type BrowserWindow } from "electron";
+import { clipboard, dialog, globalShortcut, ipcMain, shell, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createPluginWorkspaceReader } from "../remote/plugin-workspace-files";
@@ -58,6 +58,7 @@ import { SESSION_SCOPED_EVENTS, sessionEventScopeFilter } from "../plugin-sessio
 import { BrowserPane } from "../browser-view";
 import { BrowserBackingHost } from "../browser-backing-host";
 import { BrowserHost, BROWSER_PLUGIN_ID } from "../browser-host";
+import { createBrowserElementPickChannels } from "../browser-element-pick-channels";
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "../oauth";
 import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
@@ -160,11 +161,8 @@ export function createPluginServices({
   });
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
-      if (channel !== FILE_LINES_ADD_CHANNEL) return plugins.invokePanelBridge(pluginId, channel, payload, context);
-      return addFileLinesFromView(pluginId, context?.senderId, payload, {
-        ...fileManagerComposerContext,
-        publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
-      });
+      if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, { ...fileManagerComposerContext, publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection) });
+      return browserElementPicks.invoke(pluginId, channel, payload) ?? plugins.invokePanelBridge(pluginId, channel, payload, context);
     },
     // A panel reaching for an undeclared host is the shape an exfiltration
     // attempt takes, so it is logged like a denied API call rather than dropped
@@ -782,9 +780,9 @@ export function createPluginServices({
     onRevealView: (sessionId, tabId, location) =>
       sendToRenderer(IPC.event.browserPreview, { sessionId, tabId, ...(location ?? { revealOnly: true }) }),
   });
-  pluginViews.onSurface = (surface) => {
-    browserHost.setChromeSurface(surface);
-  };
+  const browserElementPicks = createBrowserElementPickChannels({ host: () => browserHost, canUseBrowser: () => plugins.getLoaded(BROWSER_PLUGIN_ID)?.permissions.has("browser.cdp") === true,
+    writeClipboard: (text) => { clipboard.writeText(text); clipboardHistory.recordText(text); } });
+  pluginViews.onSurface = (surface) => browserHost.setChromeSurface(surface);
   plugins.setServices({
     readRemoteWorkspaceFiles: createPluginWorkspaceReader({ getHost, getBoot: getActiveRemoteHostsBoot }),
     /**

@@ -2,6 +2,7 @@ import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserState } from "@pi-desktop/shared";
 import type { BrowserPane } from "./browser-view";
 import { BrowserCdp } from "./browser-cdp";
+import { pickElement as runElementPick, type ElementPickResult } from "./browser-element-picker";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -176,6 +177,7 @@ export class BrowserHost {
   private chrome: ChromeSurface | null = null;
   private hole: BrowserRect | null = null;
   private holePluginId: string | null = null;
+  private elementPick: { page: BrowserPage; controller: AbortController; settled: Promise<void> } | null = null;
 
   constructor(deps: BrowserHostDeps) { this.deps = deps; }
 
@@ -336,6 +338,7 @@ export class BrowserHost {
       ? this.active.tabId : this.selectedTabs.get(id) ?? null);
     const page = this.pageFor(id, tab);
     if (this.active === page) return false;
+    this.cancelElementPick();
     this.active?.pane.setVisible(false);
     this.active = page;
     this.selectedTabs.set(id, tab);
@@ -365,6 +368,7 @@ export class BrowserHost {
 
   setGuestVisible(pluginId: string, visible: boolean): void {
     if (!visible && this.holePluginId === pluginId) {
+      this.cancelElementPick();
       this.active?.pane.setVisible(false);
     } else if (visible) {
       this.applyGuest();
@@ -571,6 +575,44 @@ export class BrowserHost {
     return withCdpDeadline(page, wc, () => page.cdp.send(wc, method, params), `cdp ${method}`);
   }
 
+  /**
+   * Let the user choose an element on the visible page (#2393). One pick runs
+   * at a time; switching or hiding the page, closing the tab, or a new pick
+   * cancels it. Only the CDP round trips are bounded, not the user's choice.
+   */
+  async pickElement(sessionId?: string, tabId?: string): Promise<ElementPickResult> {
+    const page = this.currentPage(sessionId, tabId);
+    if (page !== this.active || !this.guestBounds()) {
+      throw this.unavailableError("Element picking needs the visible Browser page.");
+    }
+    const previous = this.elementPick;
+    this.cancelElementPick();
+    const controller = new AbortController();
+    const run = (async (): Promise<ElementPickResult> => {
+      // The previous pick turns inspect mode off asynchronously; starting
+      // before it finishes would let its cleanup end this pick's mode.
+      await previous?.settled;
+      if (controller.signal.aborted) return { status: "cancelled" };
+      const wc = this.requireWebContents(page);
+      await withCdpDeadline(page, wc, () => page.cdp.attach(wc), "pick attach");
+      return runElementPick(wc, controller.signal, (method, params) =>
+        withCdpDeadline(page, wc, () => wc.debugger.sendCommand(method, params ?? {}), `pick ${method}`));
+    })();
+    const pick = { page, controller, settled: run.then(() => undefined, () => undefined) };
+    this.elementPick = pick;
+    try {
+      return await run;
+    } finally {
+      if (this.elementPick === pick) this.elementPick = null;
+    }
+  }
+
+  cancelElementPick(): void {
+    const pick = this.elementPick;
+    this.elementPick = null;
+    pick?.controller.abort();
+  }
+
   /** Resolve containment roots from the owning session, not the visible UI. */
   getFileRoots(sessionId?: string): Promise<readonly string[]> {
     return this.deps.getFileRoots(sessionId);
@@ -587,6 +629,7 @@ export class BrowserHost {
     const key = this.key(sessionId, tabId);
     const page = this.pages.get(key);
     if (page) {
+      if (this.elementPick?.page === page) this.cancelElementPick();
       this.pages.delete(key);
       page.navigationVersion += 1;
       page.cdp.detach(page.pane.getWebContents() ?? undefined);
@@ -614,6 +657,7 @@ export class BrowserHost {
 
   /** Presentation is renderer-owned; page lifetime is not. */
   detachPresentation(): void {
+    this.cancelElementPick();
     for (const page of this.pages.values()) page.pane.setVisible(false);
     this.active = null;
     this.chrome = null;
@@ -651,7 +695,11 @@ export class BrowserHost {
   private applyGuest(): void {
     if (!this.active) return;
     const bounds = this.guestBounds();
-    if (!bounds || !this.active.started) { this.active.pane.setVisible(false); return; }
+    if (!bounds || !this.active.started) {
+      this.cancelElementPick();
+      this.active.pane.setVisible(false);
+      return;
+    }
     this.active.pane.setBounds(bounds);
     this.active.pane.setVisible(true);
   }

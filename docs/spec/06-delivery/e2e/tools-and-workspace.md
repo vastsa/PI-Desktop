@@ -878,6 +878,30 @@ journeys cover successful reads, saves and directory browsing.
   `05-security/01-security.md`, [background lifecycle ADR](../../../adr/browser-background-lifecycle.md).
 - **Status**: Automated native Chromium/service paths; isolated Desktop trial passed.
 
+## E2E-BROWSER-element-pick-copies-selected-markup: Pick a page element and copy it
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, and a localhost form page containing a script, inline handlers,
+  password and one-time-code inputs. No real account or provider requests.
+- **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
+  guest page. Click the picker button beside Open externally, click the form's
+  padding in the page, then choose Copy. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
+- **Expected**: The picker is enabled only for a started page. While picking,
+  the address field becomes the pick bar with the "click an element" prompt;
+  the click selects the form (not the page's own click handling) and shows its
+  tag. Copy writes one text: a comment header with URL, title, and selector,
+  then the form and all descendants, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. Each cancellation closes the bar and
+  turns Chromium inspect mode off; cancelled picks copy nothing.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs`
+  (`pnpm test:e2e:browser-element-pick`), `browser-element-picker.test.mjs`,
+  and `browser-host-element-pick.test.mjs`. The E2E replaces only the plugin
+  panel bridge with a minimal preload and captures the copy instead of writing
+  the developer's clipboard.
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking), issue #2393.
+- **Status**: Automated native Chromium/service paths.
+
 ## E2E-060: Files tab browsing stays inside the workspace
 
 - **Preconditions**: Workspace with file artifacts for nested source, large
