@@ -2092,6 +2092,10 @@ and compaction. Dispatch thinking normalization uses the resolved physical Pi
 model; native null/unsupported mappings remain unavailable without mutating
 saved preferences. Agent bookkeeping and omitted request reasoning are distinct.
 
+For a repeated operation ID with equal total tokens, a partial snapshot
+preserves observed cache and reasoning counts when it omits those fields.
+Known pricing can still be filled in without charging the operation twice.
+
 Every physical stream attempt has an operation identity before dispatch. Usage
 survives stream/result projection and events through Host/remote/renderer paths;
 retries and images retain physical account/model attribution. Nested immediate
