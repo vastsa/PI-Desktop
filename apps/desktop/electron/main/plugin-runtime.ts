@@ -106,6 +106,7 @@ import {
   type PluginComposerTransformMeta,
   type PluginWorkspaceInfo,
   BUILTIN_SPEECH_PROTOCOL_IDS,
+  workPanelViews,
 } from "@pi-desktop/shared";
 import {
   previewFile,
@@ -4752,7 +4753,9 @@ export class PluginRuntime {
     input?: PluginRevealViewInput,
   ): Promise<void> {
     this.assertPermission(loaded, "ui.view");
-    const views = loaded.manifest.contributes?.views ?? [];
+    // A sidebar page is a navigation destination the user opens; a plugin
+    // cannot raise it, and it never makes an omitted `viewId` ambiguous.
+    const views = workPanelViews(loaded.manifest.contributes?.views ?? []);
     if (views.length === 0) {
       throw apiError("NOT_FOUND", "plugin does not declare a work panel view");
     }

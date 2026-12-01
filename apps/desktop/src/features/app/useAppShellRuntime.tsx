@@ -46,6 +46,7 @@ import { useSidebarTransition } from "./useSidebarTransition";
 import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
+import { usePluginPageGuard } from "../plugin-pages/use-plugin-page-guard";
 import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -78,6 +79,7 @@ export function useAppShellRuntime() {
       useAppStore.getState().setPage("chat", { record: false });
     }
   }, [page, settings?.scheduledTasksEnabled]);
+  usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
   const workPanelWidth = useAppStore((s) => s.workPanelWidth);
   const workPanelYieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
@@ -350,7 +352,8 @@ export function useAppShellRuntime() {
   }, []);
 
   useEffect(() => {
-    const pageHidesWorkPanel = page === "plugins" || page === "scheduled";
+    const pageHidesWorkPanel =
+      page === "plugins" || page === "scheduled" || page === "pluginView";
     const shouldPresent =
       ready && !pageHidesWorkPanel && workPanelOpen;
     const request = ++workPanelReservationRequest.current;
@@ -954,7 +957,7 @@ export function useAppShellRuntime() {
             break;
           case "openWorkPanel": {
             const p = useAppStore.getState().page;
-            if (p !== "plugins" && p !== "scheduled") {
+            if (p !== "plugins" && p !== "scheduled" && p !== "pluginView") {
               useAppStore.getState().toggleWorkPanel();
             }
             break;

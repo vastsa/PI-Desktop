@@ -229,8 +229,17 @@ export const zhCN = {
     backgroundHint: "下载完成后会提示重启，期间可以继续使用。",
     retry: "重试",
   },
+  pluginPage: {
+    failed: "这个页面没有加载出来。请确认插件仍在运行，然后重试。",
+    retry: "重试",
+  },
   nav: {
     pinnedSessions: "置顶",
+    pluginPages: "插件",
+    pluginPageNeedsProject: "打开一个项目后才能使用这个页面。",
+    pluginPageNeedsSession: "打开一个会话后才能使用这个页面。",
+    pluginPageUnavailable: "这个插件页面已不可用，插件可能已被停用或卸载。",
+    pluginEntries: "插件页面",
     primary: "主导航",
     pluginMarket: "插件市场",
     home: "首页",

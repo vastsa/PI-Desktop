@@ -648,7 +648,7 @@ body {
 网络受 `manifest.net.domains`（§6.6）约束。激活范围同样适用：限定到特定项目的插件不会
 在其他项目提供其视图。
 
-用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的视图；指定已不在前台的
+用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的工作面板视图；指定已不在前台的
 会话会被拒绝。首次位置通过 URL 参数 `piViewOpen` 传入，加载后的新位置通过
 `view:open` 事件 `{ path }` 传入，不重载页面，也不丢弃未保存状态。
 
@@ -657,6 +657,32 @@ body {
 公开桥接访问工作区的完整示例，而非演示桩。它使用 `fs.openDefault` 和 `fs.reveal` 完成只能
 由宿主执行的两项操作，并使用插件自己的 `onPanelInvoke` 操作。自定义通道必须自行校验载荷；
 宿主不会自动将其转化为受权限约束的 `pi.fs` 调用。
+
+### 6.8.1 左栏页面与视图作用域
+
+两个可选字段决定视图放在哪里、有几个页面：
+
+```json
+{
+  "contributes": {
+    "views": [
+      { "id": "board", "title": "Board", "icon": "list-checks", "entry": "views/board.html", "placement": "sidebar" },
+      { "id": "notes", "title": "Project notes", "icon": "book", "entry": "views/notes.html", "scope": "project" }
+    ]
+  },
+  "permissions": ["ui.view"]
+}
+```
+
+- `placement: "sidebar"` 在左栏「新建任务 / 定时任务 / 插件市场」之后添加入口，点击后在中间
+  区域以整页打开视图，页头由宿主绘制。后退 / 前进或再次点击入口会回到之前的位置。左栏页面
+  不是工作面板标签：不能设置 `acceptsTranscriptSelection`，`pi.ui.revealView` 也不会显示它。
+- `scope` 可为 `global`（默认，全应用一个页面）、`project`（每个本地项目一个页面）或
+  `session`（每个本地会话一个页面）。有作用域的页面会在 URL 中收到 `piViewScope` 以及
+  `piProjectPath` 和/或 `piSessionId`。在同一项目的会话之间切换时，项目级视图保持显示，
+  不会重新加载。
+
+`examples/plugins/view-scope` 演示了这几种组合。
 
 ### 6.9 MCP 服务器
 

@@ -26,7 +26,7 @@ import {
   subagentTabDisplayLabels,
   toolWorkPanelTab,
 } from "../../lib/work-panel-tabs";
-import type { PluginViewMeta } from "@pi-desktop/shared";
+import { workPanelViews, type PluginViewMeta } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
 import { useAppStore } from "../../stores/app-store";
@@ -223,7 +223,9 @@ function LocalWorkPanel({
   const tabs = rawTabs.filter(isKnownWorkPanelTab);
   const activeTabId = useAppStore((s) => s.activeWorkPanelTabId);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
-  const pluginViews = useAppStore((s) => s.pluginViews);
+  // Sidebar views are full pages of their own, never work panel tabs: they
+  // are not offered here, and a stored tab naming one no longer resolves.
+  const pluginViews = workPanelViews(useAppStore((s) => s.pluginViews));
   const width = useAppStore((s) => s.workPanelWidth);
   const yieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
   const activateTab = useAppStore((s) => s.activateWorkPanelTab);
@@ -1138,6 +1140,7 @@ function LocalWorkPanel({
                     title={activeLabel}
                     icon={activePluginView?.icon}
                     sessionId={activeSessionId ?? undefined}
+                    scope={activePluginView?.scope}
                     location={activeTab.location}
                     tabId={activeTab.id}
                     // Native WebContentsViews composite above renderer content.

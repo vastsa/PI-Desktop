@@ -311,6 +311,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
+    onSessionDeleted: (sessionId) => pluginViews.closeContext({ sessionId }),
   });
   registerSettingsIpc({
     registrar,
@@ -425,6 +426,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setCurrentWorkspacePath,
     withGitBranch,
     stripWinLongPrefix,
+    onProjectRemoved: (projectPath) => pluginViews.closeContext({ projectPath }),
   });
 
   registerAgentExtensionIpc({

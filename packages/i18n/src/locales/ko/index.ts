@@ -236,8 +236,17 @@ export const ko = {
     backgroundHint: "다운로드가 완료되면 재시작을 안내합니다. 그동안에도 앱을 계속 사용할 수 있습니다.",
     retry: "다시 시도",
   },
+  pluginPage: {
+    failed: "이 페이지를 불러오지 못했습니다. 플러그인이 실행 중인지 확인한 후 다시 시도하세요.",
+    retry: "다시 시도",
+  },
   nav: {
     "pinnedSessions": "고정됨",
+    "pluginPages": "플러그인",
+    "pluginPageNeedsProject": "이 페이지를 사용하려면 프로젝트를 여세요.",
+    "pluginPageNeedsSession": "이 페이지를 사용하려면 대화를 여세요.",
+    "pluginPageUnavailable": "이 플러그인 페이지를 더 이상 사용할 수 없습니다. 플러그인이 비활성화되었거나 제거되었을 수 있습니다.",
+    "pluginEntries": "플러그인 페이지",
     primary: "주 탐색",
     pluginMarket: "플러그인 마켓",
     home: "홈",
