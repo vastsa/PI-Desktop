@@ -1121,7 +1121,9 @@ Execution requires an agent-level mode or stage:
   on prompt dispatch and run release; resolved skill and subagent catalogs
   travel separately on launch.
   When a model key is not pre-resolved, the runtime asks Electron main to resolve it
-  on-demand via the `provider.resolveSubagentModel` RPC. The started `Task`
+  on-demand via the `provider.resolveSubagentModel` RPC. If the Task call is
+  cancelled while the request is pending, a late reply cannot populate the
+  parent turn's model grant cache. The started `Task`
   result details record the effective `modelId` and resolved `thinkingLevel`
   used for that run. The level is resolved after inheritance and target-model
   capability clamping; `omit` records that no provider thinking override was
@@ -2089,6 +2091,10 @@ Pi Models collection. Effective binding projection is shared by launch, delegate
 and compaction. Dispatch thinking normalization uses the resolved physical Pi
 model; native null/unsupported mappings remain unavailable without mutating
 saved preferences. Agent bookkeeping and omitted request reasoning are distinct.
+
+For a repeated operation ID with equal total tokens, a partial snapshot
+preserves observed cache and reasoning counts when it omits those fields.
+Known pricing can still be filled in without charging the operation twice.
 
 Every physical stream attempt has an operation identity before dispatch. Usage
 survives stream/result projection and events through Host/remote/renderer paths;

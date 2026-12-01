@@ -39,6 +39,8 @@
     uploadingSession: null,
     sending: false,
     syncComposer: null,
+    /** The project the new-conversation page last used. */
+    composeProject: null,
     // Scroll offsets per list route, restored when the browser goes back.
     scroll: new Map(),
     forward: false,
@@ -228,6 +230,42 @@
   });
   const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
+  // Projects and recent conversations: beside the page when wide, a drawer on phones.
+  const rail = window.createLanRail({
+    t, temp: TEMP, home: "#/", search: "#/projects", archived: "#/archived",
+    load: async () => {
+      const [projects, page] = await Promise.all([loadAll("/v1/projects?q="), api("GET", "/v1/sessions?q=")]);
+      return { projects, sessions: page.items };
+    },
+    go: (hash) => go(hash),
+    projectHash: (projectId) => projectHash(projectId),
+    sessionHash: (sessionId) => `#/s/${enc(sessionId)}`,
+    onSignOut: (opener) => openSheet(t("signOutConfirm"), [{ icon: "logout", label: t("signOut"), danger: true, run: signOut }], opener),
+    menu: (kind, item, title, opener) => openSheet(title, organizeActions(kind, item), opener),
+    device: () => state.me?.label ?? "",
+  });
+  /** What a conversation opened from the new-conversation page does first: send its draft or choose a model. */
+  let handoff = null;
+  let composerSubmit = null;
+  const compose = window.createLanCompose({
+    t, state, temp: TEMP, enc, api, loadAll, newKey, fail,
+    show: (view, ...nodes) => show(view, ...nodes),
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    menuButton: () => menuButton(),
+    replaceRoute: (hash) => {
+      history.replaceState(history.state, "", hash);
+      state.route = parseRoute();
+      void render();
+    },
+    // The conversation takes the new-conversation page's place in history.
+    enter: (sessionId, action) => {
+      handoff = { sessionId, action };
+      state.forward = true;
+      location.replace(`#/s/${enc(sessionId)}`);
+    },
+    attachmentDraft,
+    limits: window.LanAttachments.limits,
+  });
 
   async function loadAll(path) {
     const items = [];
@@ -246,12 +284,14 @@
     const hash = location.hash.replace(/^#\/?/, "");
     const [kind, raw, tail] = hash.split("/");
     const id = raw ? decodeURIComponent(raw) : "";
+    if (kind === "projects") return { view: "home", archived: false };
     if (kind === "archived") return { view: "home", archived: true };
     if (kind === "p" && id) return { view: "sessions", projectId: id, archived: tail === "archived" };
     if (kind === "s" && id) return { view: "chat", sessionId: id };
-    return { view: "home", archived: false };
+    // Every other address, including the bare page, starts a new conversation.
+    return { view: "compose", projectId: kind === "new" && id ? id : null };
   }
-  const routeKey = (hash) => (hash && hash !== "#" ? hash : "#/projects");
+  const routeKey = (hash) => (hash && hash !== "#" ? hash : "#/");
   const projectHash = (projectId) => `#/p/${enc(projectId ?? TEMP)}`;
   const go = (hash) => {
     if (location.hash === hash) render();
@@ -264,6 +304,7 @@
   window.addEventListener("hashchange", (event) => {
     // Menus belong to the page that opened them; Back must not carry them along.
     modelPicker.dismiss();
+    rail.close(false);
     if (!sheet.hidden) closeSheet(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {
@@ -275,6 +316,7 @@
     direction = state.forward ? "push" : "pop";
     state.forward = false;
     state.route = parseRoute();
+    if (handoff && !(state.route.view === "chat" && state.route.sessionId === handoff.sessionId)) handoff = null;
     render({ restoreScroll });
   });
 
@@ -304,6 +346,7 @@
         data = {};
       }
       const route = state.route;
+      rail.refresh();
       if (route.view === "chat" && data.sessionId && data.sessionId !== route.sessionId) return;
       scheduleRefresh();
     });
@@ -314,6 +357,7 @@
     state.events = null;
   }
   function scheduleRefresh() {
+    rail.refresh();
     if (state.refreshTimer) return;
     state.refreshTimer = setTimeout(() => {
       state.refreshTimer = null;
@@ -429,31 +473,6 @@
     ];
   }
 
-  async function createSession(projectId, button) {
-    if (!state.online) return notify(errorText("NETWORK"));
-    if (button) button.disabled = true;
-    try {
-      const created = await api("POST", "/v1/sessions", { projectId: projectId === TEMP ? null : projectId }, newKey());
-      go(`#/s/${enc(created.id)}`);
-    } catch (error) {
-      fail(error);
-      if (button?.isConnected) button.disabled = false;
-    }
-  }
-
-  /** From Home, one tap asks only where the conversation should live. */
-  async function pickNewConversation(opener) {
-    try {
-      const projects = state.catalog ?? await loadAll("/v1/projects?q=");
-      openSheet(t("newIn"), [
-        { icon: "temporary", label: t("temporary"), run: () => void createSession(TEMP) },
-        ...projects.map((project) => ({ icon: "folder", label: project.label, run: () => void createSession(project.id) })),
-      ], opener);
-    } catch (error) {
-      fail(error);
-    }
-  }
-
   // ---------- shared view parts ----------
   /** One status/flag entry: a dot or a small icon, always with its text. */
   function metaItem(entry) {
@@ -483,8 +502,16 @@
    * A conversation keeps its title in the bar. List pages lead with a large
    * title in the page that hands over to a compact bar title on scroll.
    */
-  function header({ title, backTo, subtitle = [], actions = [], large = false }) {
-    const backButton = backTo ? el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back(backTo) }, icon("back")) : null;
+  /** Phones open projects and conversations from here; wide windows keep them beside the page. */
+  function menuButton() {
+    return el("button", {
+      type: "button", class: "icon-btn menu", "aria-label": t("openMenu"), "aria-controls": "rail", "aria-expanded": String(rail.isOpen()),
+      onclick: (event) => rail.open(event.currentTarget),
+    }, icon("menu"));
+  }
+  function header({ title, backTo, menu = false, subtitle = [], actions = [], large = false }) {
+    const backButton = menu ? menuButton()
+      : backTo ? el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back(backTo) }, icon("back")) : null;
     const heading = el("h1", { id: "view-title", tabindex: "-1", text: title });
     const sub = subtitle.length ? el("p", { class: large ? "large-sub" : "header-sub" }, subtitle.map(metaItem)) : null;
     if (!large) return el("header", { class: "header" }, [backButton, el("div", { class: "header-title" }, [heading, sub]), ...actions]);
@@ -577,15 +604,10 @@
   const archivedLink = (hash) => el("button", { type: "button", class: "footer-link", onclick: () => go(hash) }, [
     icon("archive", "sm"), el("span", { text: t("archivedView") }), icon("chevron", "sm"),
   ]);
-  function newConversationButton(onClick) {
-    return el("button", {
-      type: "button",
-      class: "primary fab",
-      "data-mutation": "",
-      disabled: !state.online,
-      onclick: (event) => onClick(event.currentTarget),
-    }, [icon("newChat"), el("span", { text: t("newSession") })]);
-  }
+  /** Opens the new-conversation page; the conversation is created with its first message. */
+  const newConversationButton = (hash) => el("button", { type: "button", class: "primary fab", onclick: () => go(hash) }, [
+    icon("newChat"), el("span", { text: t("newSession") }),
+  ]);
 
   async function ensureProjectLabel(projectId) {
     if (projectId === TEMP || state.projects.has(projectId)) return;
@@ -622,23 +644,13 @@
     }
     if (!parts.length) parts.push(emptyState(archived ? t("noArchived") : t("noMatches"), archived ? "archive" : "search"));
 
+    // The archive, this device and sign-out live in the menu.
     return show(
       archived ? "home:archived" : "home",
-      header(archived ? { title: t("archivedView"), backTo: "#/projects", large: true } : { title: t("appTitle"), large: true }),
+      header({ title: archived ? t("archivedView") : t("navigation"), backTo: "#/", large: true }),
       searchField("home"),
       ...parts,
-      browsing ? el("div", { class: "footer" }, [
-        archivedLink("#/archived"),
-        el("div", { class: "device" }, [
-          state.me?.label ? el("p", { class: "device-name" }, [icon("pair", "xs"), el("span", { text: t("thisDevice", { name: state.me.label }) })]) : null,
-          el("button", {
-            type: "button",
-            class: "link signout",
-            onclick: (event) => openSheet(t("signOutConfirm"), [{ icon: "logout", label: t("signOut"), danger: true, run: signOut }], event.currentTarget),
-          }, [icon("logout", "sm"), el("span", { text: t("signOut") })]),
-        ]),
-      ]) : null,
-      browsing ? newConversationButton((button) => void pickNewConversation(button)) : null,
+      browsing ? newConversationButton("#/") : null,
       browsing ? el("div", { class: "fab-spacer", "aria-hidden": "true" }) : null,
     );
   }
@@ -661,9 +673,9 @@
       `sessions:${projectId}${archived ? ":archived" : ""}`,
       archived
         ? header({ title: t("archivedView"), backTo: projectHash(projectId), subtitle: [{ icon: projectId === TEMP ? "temporary" : "folder", text: name }], large: true })
-        : header({ title: name, backTo: "#/projects", large: true }),
+        : header({ title: name, backTo: "#/", large: true }),
       searchField("sessions"),
-      archived ? null : newConversationButton((button) => void createSession(projectId, button)),
+      archived ? null : newConversationButton(`#/new/${enc(projectId)}`),
       list,
       archived || q ? null : el("div", { class: "footer" }, archivedLink(`${projectHash(projectId)}/archived`)),
       archived ? null : el("div", { class: "fab-spacer", "aria-hidden": "true" }),
@@ -907,12 +919,15 @@
 
     const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!conversation.canSelectModel || !canChat) modelPicker.dismiss();
-    if (!canChat) state.syncComposer = null;
+    if (!canChat) {
+      state.syncComposer = null;
+      composerSubmit = null;
+    }
     const composer = canChat ? buildComposer(sessionId, conversation) : null;
     const title = session.title || t("untitled");
     const head = header({
       title,
-      backTo: projectHash(session.projectId),
+      menu: true,
       subtitle: [
         scopeMeta(session),
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
@@ -932,6 +947,14 @@
     const changed = show(`chat:${sessionId}`, head, messages, dock);
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
     syncJump();
+    // A conversation started from the new-conversation page sends its draft or
+    // opens the model chooser once, through the same controls a tap would use.
+    if (handoff?.sessionId === sessionId) {
+      const { action } = handoff;
+      handoff = null;
+      if (action === "send") void composerSubmit?.();
+      else document.getElementById("model-trigger")?.click();
+    }
     return changed;
   }
 
@@ -1041,6 +1064,7 @@
       event.preventDefault();
       void submit();
     });
+    composerSubmit = submit;
     setTimeout(fit, 0);
     sync();
     const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
@@ -1055,17 +1079,20 @@
     const token = ++state.renderToken;
     const route = state.route;
     // A slow first load shows the page's shape instead of a blank screen.
-    const key = route.view === "home" ? `home${route.archived ? ":archived" : ""}`
+    const key = route.view === "compose" ? "compose"
+      : route.view === "home" ? `home${route.archived ? ":archived" : ""}`
       : route.view === "sessions" ? `sessions:${route.projectId}${route.archived ? ":archived" : ""}` : `chat:${route.sessionId}`;
     const skeletonTimer = options.refresh || app.dataset.view === key ? null : setTimeout(() => {
       if (token === state.renderToken) show("loading", skeleton(route));
     }, 160);
     try {
       let changed;
-      if (route.view === "home") changed = await renderHome(token, route.archived);
+      if (route.view === "compose") changed = await compose.render(token, route.projectId);
+      else if (route.view === "home") changed = await renderHome(token, route.archived);
       else if (route.view === "sessions") changed = await renderSessions(token, route.projectId, route.archived);
       else changed = await renderChat(token, route.sessionId, options.refresh === true);
       if (changed === undefined) return;
+      rail.mark(routeKey(location.hash));
       if (route.view !== "chat" && !options.refresh) {
         const saved = options.restoreScroll ? state.scroll.get(routeKey(location.hash)) : undefined;
         window.scrollTo(0, saved ?? 0);
@@ -1088,10 +1115,15 @@
 
   function skeleton(route) {
     const block = (cls) => el("span", { class: `skeleton ${cls}` });
-    const backButton = route.view === "home" && !route.archived
-      ? null
-      : el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back("#/projects") }, icon("back"));
-    const parts = route.view === "chat"
+    const backButton = route.view === "chat" || route.view === "compose"
+      ? menuButton()
+      : el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back("#/") }, icon("back"));
+    const parts = route.view === "compose"
+      ? [
+          el("div", { class: "header" }, [backButton, el("div", { class: "header-title center" }, [block("heading"), block("sub")])]),
+          el("div", { class: "compose-hero" }, [block("avatar"), block("title-lg")]),
+        ]
+      : route.view === "chat"
       ? [
           el("div", { class: "header" }, [backButton, el("div", { class: "header-title" }, [block("heading"), block("sub")])]),
           el("div", { class: "messages skeleton-chat" }, [block("bubble"), block("line wide"), block("line"), block("line short"), block("bubble narrow"), block("line wide"), block("line")]),
@@ -1114,6 +1146,7 @@
   }
 
   function showPair(message, prefill = "") {
+    rail.disable();
     attachmentDraft.clear();
     modelPicker.dismiss();
     closeEvents();
@@ -1175,6 +1208,7 @@
     state.me = null;
     state.pending.clear();
     state.catalog = null;
+    state.composeProject = null;
     showPair();
   }
 
@@ -1188,6 +1222,7 @@
       return;
     }
     state.route = parseRoute();
+    rail.enable();
     openEvents();
     await render();
   }

@@ -25,7 +25,9 @@ import {
 
 const read = (path) => readFileSync(resolve(path), "utf8");
 const panelSource = read("src/components/workpanel/WorkPanel.tsx");
-const viewTabSource = read("src/components/workpanel/PluginViewTab.tsx");
+// The tab renders the placeholder; the shared surface hook owns the lifecycle.
+const viewTabSource = read("src/components/workpanel/PluginViewTab.tsx") +
+  read("src/components/workpanel/use-plugin-view-surface.ts");
 const viewHostSource = read("electron/main/plugin-view-host.ts");
 const panelHostSource = read("electron/main/plugin-panel-host.ts");
 const preloadSource = read("electron/preload/plugin-panel.ts");
@@ -78,6 +80,9 @@ test("the blank page launcher renders plugin views from the data-driven list", (
   assert.match(panelSource, /workPanelTools\(t, pluginViews\)/);
   assert.match(panelSource, /panel\.toolsAndPanels/);
   assert.match(panelSource, /pluginViews\.map\(\(view\) =>/);
+  // Sidebar pages are never dock targets, neither as launcher rows nor as
+  // stored tabs.
+  assert.match(panelSource, /const pluginViews = workPanelViews\(useAppStore\(\(s\) => s\.pluginViews\)\);/);
   // Rows carry the same affordances as the host-owned Review row, so a plugin
   // surface is not visibly second-class.
   assert.match(panelSource, /className="work-panel-launcher-row"/);
@@ -111,7 +116,7 @@ test("the native surface stays visible while a plugin tab uses the native menu",
   // rectangle current without changing the active tab.
   assert.match(
     viewTabSource,
-    /pluginViewSetVisible\(pluginId, viewId, !blocked, sessionId\)/,
+    /pluginViewSetVisible\(pluginId, viewId, !blocked, shownFor\)/,
   );
   assert.match(
     viewTabSource,
