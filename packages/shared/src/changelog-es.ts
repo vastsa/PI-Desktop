@@ -13,7 +13,7 @@ export const esEntries: ChangelogEntry[] = [
       "Los saltos de línea ya no añaden líneas ni caracteres invisibles de más. Deshacer restaura la última línea vacía eliminada.",
       "Las habilidades seleccionadas en el menú / aparecen como etiquetas individuales en el editor.",
       "Edita los roles y las habilidades incluidos en los ajustes de Modos, organiza roles privados de agente y limita las tareas delegadas a las herramientas y archivos necesarios.",
-      "Sigue opcionalmente a los subagentes activos sobre el Composer y detén uno o todos sin detener al agente coordinador.",
+      "Consulta el estado y el uso de los subagentes en la tarjeta de contexto de la sesión y elige Topología o Filas individuales en los ajustes de conversación.",
       "Los comandos Bash de larga duración devuelven el control tras una espera inicial y siguen en segundo plano; opcionalmente informan del resultado y reanudan una conversación inactiva.",
       "Envía texto seleccionado y referencias de líneas del Administrador de archivos al Composer, y pega archivos de imagen como adjuntos de imagen.",
       "Los servidores MCP heredados se reconectan tras fallos transitorios de HTTP+SSE en lugar de quedar inutilizables.",

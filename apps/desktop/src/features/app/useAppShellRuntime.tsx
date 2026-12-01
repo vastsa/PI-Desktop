@@ -1,6 +1,6 @@
 import {
   type AppMenuCommand,
-  isActiveInProject,
+  isActiveInProject, isSubagentStyle,
   isThemeColorScheme,
   KEYBOARD_SHORTCUTS,
   type KeyboardShortcutId,
@@ -545,7 +545,7 @@ export function useAppShellRuntime() {
     // renderer store or the shell keeps painting the previous preference.
     return api.onSettingsChanged((patch) => {
       const style = patch.subagentStyle;
-      const stylePatch = style === "bar" || style === "transcript" ? { subagentStyle: style } as const : undefined;
+      const stylePatch = isSubagentStyle(style) ? { subagentStyle: style } : undefined;
       if (patch.theme === undefined && !stylePatch) return;
       const current = useAppStore.getState().settings;
       if (!current) return;

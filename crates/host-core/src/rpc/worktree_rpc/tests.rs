@@ -97,7 +97,13 @@ async fn isolated_session_user_path_from_create_to_delete() {
     .await
     .unwrap();
     assert_eq!(context["branch"], branch.as_str());
-    assert_eq!(context["commits"][0]["subject"], "f");
+    assert!(context["head"]
+        .as_str()
+        .is_some_and(|head| head.len() == 40));
+    assert!(
+        context.get("commits").is_none(),
+        "history belongs to File Manager"
+    );
     assert!(call(
         &state,
         "worktree.sessionContext",

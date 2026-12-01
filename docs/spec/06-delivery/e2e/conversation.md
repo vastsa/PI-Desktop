@@ -1,25 +1,23 @@
 # E2E Scenarios: Conversation and Sessions
 
-## E2E-SUBAGENT-composer-presence
+## E2E-SUBAGENT-styles
 
-Start delegates in a local session with the default **In transcript** style.
-Verify the delegation topology cards appear in the transcript and there is no
-avatar row above the input. Select **Composer bar** in Conversation settings:
-verify the same workers appear above the input and their `Task` calls are now
-ordinary expandable tool rows. Expand a row to inspect its tool history and
-check that no inline delegation card duplicates the bar.
+Start two delegates in a local session with the default **Topology** style.
+Select **Single rows** in Conversation settings and verify each `Task` renders
+exactly one compact card with avatar, status, model and description, not an
+expandable tool row. No strip appears above the composer in either style. Open a
+card to inspect its delegate in the Work panel. Enable reduced motion: the
+running avatar still has a distinct ring, without rotation.
 
-Collapse the task dock; inspect an avatar and open its Work panel record. With
-more than six workers, focus `+N`, enter the grouped roster, and dismiss it with
-Escape. Stop a worker while another runs: its settled status remains visible in
-the bar. After the last worker settles, verify the bar disappears but no inline
-cards return. The expandable `Task` rows, lifecycle rows and open Work panel
-record remain available. Switch sessions and restart to verify isolation and
-the saved style. Switch back to **In transcript** to restore the topology cards.
+Switch sessions and back to verify isolation. Stop one delegate while the other
+and the coordinator continue, then stop the rest separately from the parent.
+In **Single rows**, the settled cards and their records remain available without
+Stop actions. Lifecycle tool rows stay unchanged. Switch back to **Topology**
+to restore the fan-out presentation; check the saved choice across a restart.
 
-Production Electron captures (local streaming fixture): [Transcript only](/screenshots/subagent-presence/transcript-light.png), [Light, task dock collapsed](/screenshots/subagent-presence/bar-light-collapsed.png), [Dark, reduced motion](/screenshots/subagent-presence/card-dark-reduced-motion.png).
-Set `PI_SUBAGENT_SCREENSHOT_DIR` when running `node scripts/e2e-subagent-stop.mjs`
-to capture the same states.
+Coverage: `apps/desktop/test/subagent-conversation-user-path.test.mjs` and
+`node scripts/e2e-subagent-stop.mjs` with a local streaming fixture. Set
+`PI_SUBAGENT_SCREENSHOT_DIR` to retain captures.
 
 ## E2E-stop-navigation-running-state
 

@@ -13,7 +13,7 @@ export const frEntries: ChangelogEntry[] = [
       "Les sauts de ligne ne créent plus de lignes vides ni de caractères invisibles en trop. Annuler restaure une dernière ligne vide supprimée.",
       "Les compétences choisies dans le menu / apparaissent sous forme de pastilles dans le champ de saisie.",
       "Modifiez les rôles et compétences intégrés dans les réglages des Modes, organisez les rôles d'agent privés et limitez les tâches déléguées aux outils et fichiers nécessaires.",
-      "Suivez en option les sous-agents actifs au-dessus du Composer et arrêtez-en un ou tous sans interrompre l'agent coordinateur.",
+      "Consultez l’état et l’utilisation des sous-agents dans la carte de contexte de session et choisissez Topologie ou Lignes individuelles dans les réglages de conversation.",
       "Les commandes Bash longues rendent la main après une première attente et continuent en arrière-plan ; elles peuvent aussi signaler leur résultat et reprendre une conversation inactive.",
       "Envoyez du texte sélectionné et des références de lignes depuis le Gestionnaire de fichiers vers le Composer, et collez des images comme pièces jointes.",
       "Les anciens serveurs MCP se reconnectent après des erreurs HTTP+SSE temporaires au lieu de devenir inutilisables.",
