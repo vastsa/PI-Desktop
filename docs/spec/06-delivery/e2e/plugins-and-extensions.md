@@ -3661,6 +3661,35 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Status**: Covered by the existing HTTP client integration fixture and a
   focused component-render validation; no live IDA process required.
 
+## E2E-MCP-HTTP-session-expiry — An expired HTTP session recovers without Test connection
+
+- **Preconditions**: An isolated real host-core registry and a loopback Streamable
+  HTTP server with an explicitly controlled session registry. No provider or IDE
+  credentials are needed; the user's home and running Desktop are not used.
+- **Steps**:
+  1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
+     tools with the real user MCP runtime, and call the discovered tool.
+  2. Delete the server-side session while keeping its endpoint available; call
+     the same tool again without searching or testing the connection.
+  3. Reject the new session too, verify bounded failure, then restore the server
+     and call again. Disable it through the real registry and try once more.
+  4. In focused integration coverage, hold old replies and recovery initialization
+     to exercise concurrency, cancellation, close, configuration/scope changes,
+     both orderings of an expired settings probe and pending call, completed
+     background recovery after caller cancellation/timeout, removed tools, and
+     the original call deadline.
+- **Expected**: One fresh initialization without the stale id, refreshed tool
+  catalog and ready status, and one execution per successful logical call. Calls
+  rejected by session `404` are re-sent at most once; concurrent calls share
+  recovery. No retry loop, stale connection resurrection, or dispatch after
+  disablement. Ordinary failures and already accepted executions are not replayed.
+- **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038; ADR 0056.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle; Quality.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `pnpm test:e2e:mcp-session-expiry` using real registry
+  RPC, the production user MCP runtime/client, and loopback HTTP. Boundary
+  coverage: `mcp-http-session-expiry.test.mjs` and `user-mcp.test.mjs`.
+
 ## E2E-MCP-HTTP-SSE-held-open — A streamable HTTP reply lands before the server ends the stream (issue #1188)
 
 - **Preconditions**: A local mock Streamable HTTP server writes its JSON-RPC

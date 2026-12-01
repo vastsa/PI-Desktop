@@ -52,9 +52,12 @@ project.
 app-local `<data>/agent-capabilities/mcp.json`, exposed as `mcp.list`,
 `mcp.active`, `mcp.upsert`, `mcp.remove`, and `mcp.setEnabled`. Electron main owns
 the processes in `UserMcpRuntime`, reusing the plugin bridge's `McpServerClient`:
-a server connects when a session that can see it is assembled, a failed handshake
-stays failed until the user edits or tests it, and an edit that changes transport,
-command, args, env, url, or headers drops the connection while label,
+a server connects when a session that can see it is assembled. A failed handshake
+is not redialled by session assembly, but a later explicit tool call can retry it.
+A stateful HTTP session-404 rejection permits one shared re-handshake, fresh tool
+validation, and one re-send within the original call deadline; arbitrary execution
+failures are never replayed. An edit that changes transport, command, args, env,
+url, or headers drops the connection while label,
 description, or scope do not. Tool names carry the `mcp_` prefix
 (`userMcpToolName`), distinct from the bridge's `plugin_`, so an audit line names
 the registry that served a call. `commandPolicy` is `trusted` with the child's cwd

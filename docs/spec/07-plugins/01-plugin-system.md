@@ -537,8 +537,9 @@ Rules the control encodes:
 - A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
   dial the failed server, but a later explicit tool call retries the handshake
   and can recover without an edit or Test connection. Removed tools return
-  `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
-  already have performed a mutation.
+  `TOOL_NOT_FOUND`. Except for the stateful HTTP session-404 rejection below,
+  recovery never replays a failed `tools/call`, which may already have performed
+  a mutation.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
   same server's other idle failed workspace connections, so a successful test
@@ -546,6 +547,22 @@ Rules the control encodes:
   connections in other projects, active tool calls, and ongoing handshakes are
   preserved. The returned test status describes the tested workspace.
 
+- A Streamable HTTP request that actually carried the session id obtained by
+  `initialize` and receives HTTP `404` has been rejected at the session boundary.
+  The client retires that session, shares one fresh handshake and full catalog
+  discovery across concurrent calls, and re-sends each rejected tool call at
+  most once, only if its tool is still advertised and its configuration and
+  project scope remain active. Recovery and re-send share the original call
+  deadline; cancellation or explicit close prevents re-send. Already accepted
+  calls on the retiring transport may finish without being replayed. Old replies,
+  close callbacks, and settings probes cannot overwrite the replacement session.
+  A settings probe that discovers expiry without a replacement reports `idle`
+  and permits rediscovery. Catalog assembly adopts a completed background
+  recovery even if its original caller was cancelled or timed out.
+  Persistent expiry fails without a retry loop; a later explicit call can recover.
+  Initial or stateless `404`, cross-origin requests without a forwarded session,
+  authentication failures, other HTTP errors, network failures, timeouts,
+  JSON-RPC errors, and tool errors never trigger this tool-call recovery.
 - Streamable HTTP `202 Accepted` acknowledgements for notifications and client
   responses are not JSON-RPC replies. Any acknowledgement body is discarded,
   including plain-text `Accepted`; ordinary request replies still follow the
