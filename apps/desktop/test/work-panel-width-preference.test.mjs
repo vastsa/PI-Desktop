@@ -4,6 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import * as workPanelResize from "../src/lib/work-panel-resize.ts";
 import * as fileManagerDefaults from "../src/lib/project-file-manager-tab.ts";
+import * as projectPluginViewCarry from "../src/lib/project-plugin-view-carry.ts";
 import * as workPanelTabs from "../src/lib/work-panel-tabs.ts";
 
 const STORAGE_KEY = "pi.desktop.workPanel";
@@ -24,6 +25,7 @@ function loadSlice() {
     "../../lib/remote-session-safety": { isRemoteSession: () => false },
     "../../lib/work-panel-tabs": workPanelTabs,
     "../../lib/project-file-manager-tab": fileManagerDefaults,
+    "../../lib/project-plugin-view-carry": projectPluginViewCarry,
     "../../lib/work-panel-resize": workPanelResize,
   };
   const module = { exports: {} };

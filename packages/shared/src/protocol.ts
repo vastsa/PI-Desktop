@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 16 as const;
+export const SCHEMA_VERSION = 36 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
 export const APP_VERSION = "0.24.0-beta.7";
@@ -165,9 +165,6 @@ export const IPC = {
     sessionSearchContext: "pi-desktop/session/searchContext",
     sessionGet: "pi-desktop/session/get",
     sessionGitContext: "pi-desktop/session/gitContext",
-    sessionGitHistory: "pi-desktop/session/gitHistory",
-    sessionGitCommit: "pi-desktop/session/gitCommit",
-    sessionGitDiff: "pi-desktop/session/gitDiff",
     sessionContextFiles: "pi-desktop/session/contextFiles",
     sessionCollaboration: "pi-desktop/session/collaboration",
     sessionCollaborationList: "pi-desktop/session/collaboration/list",
