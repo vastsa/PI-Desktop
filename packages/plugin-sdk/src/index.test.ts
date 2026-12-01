@@ -20,6 +20,15 @@ import {
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
 
 describe("validateManifest", () => {
+  it("accepts only an explicit data-free collaboration sidebar opt-in", () => {
+    expect(validateManifest(base).ok).toBe(true);
+    expect(validateManifest({ ...base, contributes: { sessionCollaborationSidebar: true } }).ok).toBe(true);
+    for (const value of [false, null, "true", { component: "custom" }]) {
+      expect(validateManifest({ ...base, contributes: { sessionCollaborationSidebar: value } }).error)
+        .toMatch(/sessionCollaborationSidebar/);
+    }
+  });
+
   it("accepts and resolves English/Chinese panel titles", () => {
     const result = validateManifest({
       ...base,
@@ -421,6 +430,29 @@ describe("contributes.views", () => {
     expect(validateContributions({
       views: [{ ...view, acceptsTranscriptSelection: "true" as never }],
     })).toMatch(/acceptsTranscriptSelection must be a boolean/);
+  });
+
+  it("validates view placement and scope", () => {
+    expect(validateContributions({ views: [{ ...view, placement: "sidebar" }] })).toBeUndefined();
+    for (const scope of ["global", "project", "session"] as const) {
+      expect(validateContributions({ views: [{ ...view, scope }] })).toBeUndefined();
+      expect(validateContributions({ views: [{ ...view, placement: "sidebar", scope }] })).toBeUndefined();
+    }
+    expect(validateContributions({ views: [{ ...view, placement: "composer" as never }] })).toMatch(
+      /placement must be one of/,
+    );
+    expect(validateContributions({ views: [{ ...view, scope: "window" as never }] })).toMatch(
+      /scope must be one of: global, project, session/,
+    );
+  });
+
+  it("keeps sidebar pages out of the transcript selection menu", () => {
+    expect(
+      validateContributions({ views: [{ ...view, placement: "sidebar", acceptsTranscriptSelection: true }] }),
+    ).toMatch(/cannot accept transcript selection in the sidebar/);
+    expect(
+      validateContributions({ views: [{ ...view, placement: "workPanel", acceptsTranscriptSelection: true }] }),
+    ).toBeUndefined();
   });
 
   it("requires both locales for a localized title", () => {

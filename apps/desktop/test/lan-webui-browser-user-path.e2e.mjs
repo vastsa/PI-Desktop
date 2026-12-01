@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { LAN_ATTACHMENT_LIMITS } from "@pi-desktop/shared";
 import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 import { createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
 
@@ -14,6 +15,7 @@ const resources = join(here, "../resources/lan-webui");
 
 async function assets() {
   const read = (name) => readFile(join(resources, name), "utf8");
+  const mascot = (name) => readFile(join(here, "../src/assets", name));
   return new Map([
     ["/index.html", { type: "text/html; charset=utf-8", body: await read("index.html") }],
     ["/app.js", { type: "text/javascript; charset=utf-8", body: await read("app.js") }],
@@ -21,6 +23,13 @@ async function assets() {
     ["/kit.js", { type: "text/javascript; charset=utf-8", body: await read("kit.js") }],
     ["/markdown.js", { type: "text/javascript; charset=utf-8", body: await read("markdown.js") }],
     ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: await read("model-picker.js") }],
+    ["/attachments.js", { type: "text/javascript; charset=utf-8", body: await read("attachments.js") }],
+    ["/rail.js", { type: "text/javascript; charset=utf-8", body: await read("rail.js") }],
+    ["/compose.js", { type: "text/javascript; charset=utf-8", body: await read("compose.js") }],
+    ["/mascot-dark.gif", { type: "image/gif", body: await mascot("home-mascot-dark.gif") }],
+    ["/mascot-light.gif", { type: "image/gif", body: await mascot("home-mascot-light.gif") }],
+    ["/mascot-still-dark.png", { type: "image/png", body: await mascot("home-mascot-still-dark.png") }],
+    ["/mascot-still-light.png", { type: "image/png", body: await mascot("home-mascot-still-light.png") }],
     ["/styles.css", { type: "text/css; charset=utf-8", body: await read("styles.css") }],
   ]);
 }
@@ -59,9 +68,37 @@ const journey = String.raw`(async () => {
   tap(submit);
   form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
-  // Redeeming the code connects immediately, without a second Desktop action.
-  // Home answers "what was I doing" first: recent conversations across projects.
-  await wait(() => rowByTitle("Alpha"), "projects");
+  // Redeeming the code connects immediately, without a second Desktop action,
+  // and opens a new conversation in the most recent project.
+  await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page");
+  result.landing = {
+    greeting: document.getElementById("view-title").textContent,
+    project: document.querySelector(".compose-scope").textContent,
+    sendDisabled: document.getElementById("compose-send").disabled,
+    mascot: getComputedStyle(document.querySelector(".mascot")).backgroundImage.includes("/mascot-"),
+  };
+  result.limits = window.LanAttachments.limits;
+
+  // The menu opens projects and recent conversations as a modal drawer.
+  const rail = document.getElementById("rail");
+  // A live refresh can rebuild the bar, so always use the menu button on screen.
+  const menu = () => document.querySelector(".header .menu");
+  const railItem = (title) => [...rail.querySelectorAll("a.rail-item")].find((item) => item.querySelector(".rail-title")?.textContent === title);
+  const drawerOpen = () => document.documentElement.classList.contains("rail-open");
+  // Taps land once the drawer has finished sliding in.
+  const drawerReady = () => drawerOpen() && Math.abs(rail.getBoundingClientRect().left) < 1;
+  tap(menu());
+  await wait(() => drawerReady() && railItem("Scratch"), "drawer");
+  result.drawer = { expanded: menu().getAttribute("aria-expanded"), modal: rail.getAttribute("aria-modal"), pageInert: document.getElementById("app").inert };
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await wait(() => !drawerOpen(), "drawer closed");
+  result.drawerClosed = { focus: document.activeElement === menu(), pageInert: document.getElementById("app").inert, railInert: rail.inert };
+
+  // Search in the drawer opens every project and the recent conversations.
+  tap(menu());
+  await wait(() => drawerReady(), "drawer again");
+  tap(rail.querySelector(".rail-tools a"));
+  await wait(() => view() === "home" && rowByTitle("Alpha") && !drawerOpen(), "projects");
   result.projects = titles("#section-projects");
   result.recent = titles("#section-recent");
   result.recentScope = rowByTitle("Scratch").querySelector(".row-meta").textContent;
@@ -150,16 +187,21 @@ const journey = String.raw`(async () => {
   history.back();
   await wait(() => rowByTitle("Fix login flow"), "back from existing transcript");
 
-  // Create a new conversation in this project and send a message.
+  // New conversation opens the new-conversation page for this project; no
+  // conversation exists until it needs one.
   tap(document.querySelector("main > button.primary"));
-  const input = await wait(() => document.getElementById("composer-input"), "composer");
+  const draft = await wait(() => view() === "compose" && document.querySelector(".compose-scope")?.textContent === "Alpha" && document.getElementById("compose-input"), "new conversation in Alpha");
+  result.composeHash = location.hash;
+  result.strayText.push(document.getElementById("app").innerText);
+  draft.value = "hello from phone";
+  draft.dispatchEvent(new Event("input"));
+  // Choosing a model first creates the conversation, carries the draft over and
+  // opens the chooser there; search and select a configured model.
+  tap(document.getElementById("compose-model"));
+  const modelSearch = await wait(() => document.querySelector("dialog[open] input:not([hidden])"), "model search");
   result.chatHash = location.hash;
   result.emptyChat = document.querySelector(".chat-empty-title")?.textContent;
-  input.value = "hello from phone";
-  input.dispatchEvent(new Event("input"));
-  // Search and select a configured model before sending the same draft.
-  tap(document.getElementById("model-trigger"));
-  const modelSearch = await wait(() => document.querySelector("dialog[open] input:not([hidden])"), "model search");
+  result.draftCarried = document.getElementById("composer-input").value;
   modelSearch.value = "steady";
   modelSearch.dispatchEvent(new Event("input"));
   const matches = document.querySelectorAll("dialog[open] .model-options button");
@@ -191,7 +233,8 @@ const journey = String.raw`(async () => {
   follow.value = "";
   follow.dispatchEvent(new Event("input"));
 
-  // Phone layout: no horizontal scroll and touch-sized controls.
+  // Phone layout: the drawer stays shut, no horizontal scroll, touch-sized controls.
+  result.rail = !drawerOpen() && rail.inert && !document.documentElement.classList.contains("has-rail");
   result.horizontalScroll = document.documentElement.scrollWidth > window.innerWidth;
   result.smallTargets = [...document.querySelectorAll("button")].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 44).length;
 
@@ -202,18 +245,28 @@ const journey = String.raw`(async () => {
   history.back();
   await wait(() => view() === "home" && rowByTitle("Alpha"), "back to projects");
 
-  // From Home, New conversation only asks where it should live.
+  // From the list, New conversation opens the page; its bar chooses where it runs.
   tap(document.querySelector("main > button.primary"));
+  await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page from the list");
+  tap(document.getElementById("compose-project"));
   await wait(() => !document.getElementById("sheet").hidden, "project picker");
   result.picker = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].map((b) => b.textContent);
   tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
-  await wait(() => view()?.startsWith("chat:s-new-2") && document.getElementById("composer-input"), "picked conversation");
+  await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
+  result.pickedProject = { hash: location.hash, greeting: document.getElementById("view-title").textContent };
+  const second = document.getElementById("compose-input");
+  second.value = "hello beta";
+  second.dispatchEvent(new Event("input"));
+  tap(document.getElementById("compose-send"));
+  // The first message creates the conversation, which sends it at once.
+  await wait(() => view() === "chat:s-new-2" && document.querySelector(".msg.user")?.textContent.includes("hello beta"), "sent from the new-conversation page");
   result.pickedHash = location.hash;
-  history.back();
-  await wait(() => view() === "home" && rowByTitle("Alpha"), "back home before sign-out");
+  result.firstSendPending = Boolean(document.querySelector(".msg.user.pending"));
 
-  // Disconnecting asks first, because pairing again needs a new code.
-  tap(document.querySelector(".signout"));
+  // Disconnecting from the drawer asks first, because pairing again needs a new code.
+  tap(document.querySelector(".header .menu"));
+  await wait(() => drawerReady(), "drawer for sign-out");
+  tap(rail.querySelector(".rail-signout"));
   await wait(() => !document.getElementById("sheet").hidden, "sign-out confirmation");
   result.stillSignedIn = !document.getElementById("pair-code");
   tap(document.querySelector("#sheet-actions button.danger"));
@@ -223,16 +276,24 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, prepare, enableToolApprovals = false, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
-  const fake = desktop();
-  const server = createLanServer({ handler: fake.workspace, assets: await assets() });
+  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
+  const fake = desktop({ dataDir: temp });
+  prepare?.(fake);
+  const server = createLanServer({
+    handler: fake.workspace,
+    assets: await assets(),
+    onChange: () => {
+      if (!enableToolApprovals) return;
+      for (const device of server.devices()) if (!device.toolApprovals) server.setToolApprovals(device.id, true);
+    },
+  });
   const { port } = await server.start("127.0.0.1", 0);
   server.issueCode();
   const code = server.code().value;
   const origin = `http://127.0.0.1:${port}`;
   const entry = `${origin}/${scan ? `#pair=${code}` : ""}`;
-  const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   t.after(async () => {
     await server.stop();
     fake.workspace.dispose();
@@ -243,7 +304,7 @@ const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  const window = new BrowserWindow({ show: false, width: 390, height: 844, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const window = new BrowserWindow({ show: false, width: ${width}, height: ${height}, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   try {
     if (${blockCookie}) {
       window.webContents.session.webRequest.onHeadersReceived({ urls: [${JSON.stringify(`${origin}/pair`)}] }, (details, reply) => {
@@ -279,6 +340,12 @@ app.whenReady().then(async () => {
 test("a phone pairs with a formatted paste, uses projects and conversations, and signs out", { timeout: 60_000 }, async (t) => {
   const { result, fake, server } = await runPhone(t, journey);
 
+  const { greeting, ...landing } = result.landing;
+  assert.match(greeting, /Alpha/);
+  assert.deepEqual(landing, { project: "Alpha", sendDisabled: true, mascot: true }, "a visit starts a new conversation in the most recent project");
+  assert.deepEqual(result.limits, LAN_ATTACHMENT_LIMITS, "the page checks files against the limits the listener enforces");
+  assert.deepEqual(result.drawer, { expanded: "true", modal: "true", pageInert: true });
+  assert.deepEqual(result.drawerClosed, { focus: true, pageInert: false, railInert: true }, "Escape closes the drawer and returns to the menu button");
   assert.match(result.projects[0], /^(Temporary conversations|临时会话)$/);
   assert.deepEqual(result.projects.slice(1), ["Alpha", "Beta"]);
   assert.deepEqual(result.recent, ["Scratch", "Second root chat", "Fix login", "A plan"], "recent conversations span every project");
@@ -311,8 +378,10 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.equal(result.renameFocused, true, "rename opens an in-page field with the current name");
   assert.equal(result.sheetClosed, true);
   assert.equal(fake.sessions.find((session) => session.id === "s-a1").title, "Fix login flow");
+  assert.equal(result.composeHash, "#/new/g-a");
   assert.match(result.chatHash, /^#\/s\/s-new-1$/);
   assert.equal(result.emptyChat, "Alpha", "a new conversation shows where it will run");
+  assert.equal(result.draftCarried, "hello from phone", "choosing a model carries the unsent draft into the conversation");
   assert.deepEqual(result.modelMatches, ["Steady"]);
   assert.equal(result.draftAfterModelChange, "hello from phone");
   assert.equal(result.checkedModel, "Steady");
@@ -324,15 +393,17 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.equal(result.composerQueue, true, "typing while a reply runs offers to queue");
   assert.deepEqual(result.picker.slice(1), ["Alpha", "Beta"]);
   assert.match(result.picker[0], /Temporary conversations|临时会话/);
+  assert.deepEqual(result.pickedProject.hash, "#/new/g-b");
+  assert.match(result.pickedProject.greeting, /Beta/);
   assert.equal(result.pickedHash, "#/s/s-new-2");
+  assert.equal(result.firstSendPending, true, "the first message shows at once");
   assert.deepEqual(fake.calls.filter(([channel]) => channel === "create").map(([, args]) => args[0]), [{ projectPath: "/work/a" }, { projectPath: "/work/b" }]);
   assert.equal(result.stillSignedIn, true, "sign-out waits for confirmation");
-  assert.equal(fake.turns.length, 1);
-  assert.equal(fake.turns[0].params.input.text, "hello from phone");
-  assert.equal(fake.turns[0].params.sessionId, "s-new-1");
+  assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text]), [["s-new-1", "hello from phone"], ["s-new-2", "hello beta"]]);
   assert.deepEqual(result.messages, ["user"], "the Host has not recorded the turn yet, so the optimistic bubble stays");
   assert.equal(result.leaked, false);
   for (const text of result.strayText) assert.doesNotMatch(text, /\bnull\b|undefined/, "no placeholder text leaks into the page");
+  assert.equal(result.rail, true, "a phone keeps the drawer shut and never docks the rail");
   assert.equal(result.horizontalScroll, false);
   assert.equal(result.smallTargets, 0);
   assert.equal(result.backHash, "#/p/g-a");
@@ -384,7 +455,7 @@ test("late history stays with its chat while the current chat can page through a
 
     await wait(() => document.getElementById("pair-code")?.value === window.__code);
     document.querySelector('.pair button[type="submit"]').click();
-    await wait(() => view() === "home");
+    await wait(() => view() === "compose");
     location.hash = "#/s/s-a1";
     await wait(() => view() === "chat:s-a1" && older());
     older().click();
@@ -424,7 +495,7 @@ const scanJourney = String.raw`(async () => {
   await wait(() => field()?.value === window.__code && !location.hash);
   const submittedEarly = performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === "/pair");
   document.querySelector('.pair button[type="submit"]').click();
-  await wait(() => [...document.querySelectorAll(".row-title")].some((row) => row.textContent === "Alpha"));
+  await wait(() => document.getElementById("compose-project"));
   return JSON.stringify({ submittedEarly, fragment: location.hash });
 })()`;
 
@@ -509,4 +580,388 @@ test("the shipped Markdown renderer keeps GFM structure and defuses unsafe input
   assert.equal(result.bareUrl, '<p>see <a href="https://ok.test/path" target="_blank" rel="noopener noreferrer">https://ok.test/path</a>.</p>');
   assert.equal(result.heading, "<h2>Title</h2>");
   assert.equal(result.softBreak, "<p>one\ntwo<br>three</p>");
+});
+
+const archivedProjectJourney = String.raw`(async () => {
+  const wait = async (check, label) => {
+    const deadline = performance.now() + 5000;
+    while (!check()) {
+      if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+      await new Promise(requestAnimationFrame);
+    }
+  };
+  const view = () => document.getElementById("app").dataset.view;
+  const tap = (control) => {
+    control.scrollIntoView({ block: "center" });
+    const bounds = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    if (!hit || !control.contains(hit)) throw new Error("Pointer blocked by " + (hit?.id || hit?.className || "no target"));
+    hit.click();
+  };
+  await wait(() => document.getElementById("pair-code")?.value === window.__code, "scanned code");
+  document.querySelector('.pair button[type="submit"]').click();
+  await wait(() => view() === "compose", "new conversation page");
+  location.hash = "#/s/s-a1";
+  await wait(() => view() === "chat:s-a1" && document.querySelector(".msg.user"), "archived conversation");
+  const notice = [...document.querySelectorAll(".notice")].find((node) => node.querySelector("button"));
+  const result = {
+    composer: Boolean(document.getElementById("composer-input")),
+    history: document.querySelector(".msg.user").textContent.includes("hello"),
+    notice: notice?.querySelector(".notice-text")?.textContent ?? null,
+  };
+  tap(notice.querySelector("button"));
+  await wait(() => document.getElementById("composer-input"), "composer after restoring the project");
+  result.noticesAfterRestore = document.querySelectorAll(".notice").length;
+  return JSON.stringify(result);
+})()`;
+
+test("a conversation in an archived project stays readable and continues after restoring the project", { timeout: 60_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, archivedProjectJourney, {
+    scan: true,
+    prepare: (fake) => { fake.meta.projectMeta["/work/a"] = { archived: true }; },
+  });
+  assert.equal(result.composer, false, "no Send or Queue while the project is archived");
+  assert.equal(result.history, true);
+  assert.match(result.notice, /project is archived|项目已归档/);
+  assert.equal(result.noticesAfterRestore, 0);
+  assert.equal(fake.meta.projectMeta["/work/a"].archived, false);
+  assert.equal(fake.meta.sessionMeta["s-a1"], undefined, "restoring the project leaves the session's own state alone");
+  assert.equal(fake.turns.length, 0);
+});
+
+test("a phone approves one tool and rejects the next without losing its draft", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const result = read();
+        if (result) return result;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const tap = (control) => {
+      control.scrollIntoView({ block: "nearest" });
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Unavailable control: " + control.textContent);
+      hit.click();
+    };
+    const input = () => document.getElementById("composer-input");
+    const card = () => document.querySelector(".approval-card");
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    tap(document.querySelector('.pair button[type="submit"]'));
+    await wait(() => document.getElementById("app").dataset.view === "compose", "paired");
+    location.hash = "#/s/s-a1";
+    await wait(() => input(), "conversation");
+    input().value = "Check my project files";
+    input().dispatchEvent(new Event("input"));
+    const picker = document.getElementById("composer-files");
+    picker.click = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(["approval fixture"], "notes.txt", { type: "text/plain" }));
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    };
+    tap(document.getElementById("composer-attach"));
+    tap(document.querySelector(".composer .send"));
+    const first = await wait(() => card() && !card().querySelector(".primary").disabled && card(), "Bash approval");
+    const targetsFit = [...first.querySelectorAll("button")].every((b) => b.offsetWidth >= 44 && b.offsetHeight >= 44);
+    const noOverflow = document.documentElement.scrollWidth <= innerWidth;
+    const firstText = first.textContent;
+    input().value = "Unsent follow-up";
+    input().dispatchEvent(new Event("input"));
+    tap(first.querySelector(".primary"));
+    const next = await wait(() => card()?.querySelector(".primary")?.id !== first.querySelector(".primary").id && card(), "next approval");
+    const nextText = next.textContent;
+    tap(next.querySelector(".secondary"));
+    await wait(() => !card() && document.querySelector(".working"), "conversation resumes");
+    return JSON.stringify({ targetsFit, noOverflow, firstText, nextText, draft: input().value });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    enableToolApprovals: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const startTurn = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const result = await startTurn(principal, params);
+        fixture.requestToolPermission(params.sessionId, "Bash");
+        fixture.requestToolPermission(params.sessionId, "Write");
+        return result;
+      });
+    },
+  });
+  assert.match(result.firstText, /Run a shell command|运行终端命令/);
+  assert.match(result.firstText, /Allow once|仅本次允许/);
+  assert.match(result.nextText, /Write a file|写入文件/);
+  assert.match(result.nextText, /Deny|拒绝/);
+  assert.equal(result.targetsFit, true);
+  assert.equal(result.noOverflow, true);
+  assert.equal(result.draft, "Unsent follow-up");
+  assert.deepEqual(fake.decisions, [
+    { requestId: "permission-1", decision: "allow-once" },
+    { requestId: "permission-2", decision: "deny" },
+  ]);
+  assert.deepEqual(fake.turns[0].params.input.attachments.map(({ name }) => name), ["notes.txt"]);
+});
+
+test("a phone attaches and removes draft files, then retries a failed send", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const q = (selector) => document.querySelector(selector);
+    const names = () => Array.from(document.querySelectorAll(".draft-attachments .attachment-name"), (item) => item.textContent);
+    const view = () => q("#app").dataset.view;
+    const tap = (control) => {
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Blocked control: " + control.id);
+      hit.click();
+    };
+    await wait(() => q("#pair-code")?.value === window.__code, "paired code");
+    tap(q('.pair button[type="submit"]'));
+    await wait(() => view() === "compose", "new conversation page");
+    location.hash = "#/s/s-a1";
+    await wait(() => view() === "chat:s-a1" && q("#composer-attach") && !q("#composer-attach").disabled, "attachment button");
+    const attempts = [];
+    const fetchRequest = window.fetch.bind(window);
+    window.fetch = (path, options) => {
+      if (options.body instanceof FormData) {
+        attempts.push(options.headers["Idempotency-Key"]);
+        if (attempts.length === 1) return Promise.reject(new Error("fixture network loss"));
+      }
+      return fetchRequest(path, options);
+    };
+    const picker = q("#composer-files");
+    picker.click = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(["keep these bytes"], "说明.txt", { type: "text/plain" }));
+      data.items.add(new File(["local only"], "remove.txt", { type: "text/plain" }));
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    };
+    tap(q("#composer-attach"));
+    await wait(() => names().length === 2, "selected files");
+    const fits = document.documentElement.scrollWidth <= innerWidth;
+    const targetSizes = [q("#composer-attach"), ...document.querySelectorAll(".attachment-remove")].map((button) => [button.offsetWidth, button.offsetHeight]);
+    tap(q("#remove-attachment-1"));
+    const filesOnlyCanSend = !q(".composer .send").disabled;
+    const selected = names();
+    location.hash = "#/s/s-b1";
+    await wait(() => view() === "chat:s-b1", "other session");
+    const otherDraft = names();
+    location.hash = "#/s/s-a1";
+    await wait(() => view() === "chat:s-a1" && names().length === 1, "draft restored");
+    const input = q("#composer-input");
+    input.value = "Please inspect this";
+    input.dispatchEvent(new Event("input"));
+    tap(q(".composer .send"));
+    await wait(() => q("#composer-input").value === "Please inspect this" && names().length === 1 && !q(".composer .send").disabled, "file and text recovered");
+    tap(q(".composer .send"));
+    await wait(() => q(".msg.user:not(.pending) .attachment-name")?.textContent === "说明.txt", "committed attachment");
+    return JSON.stringify({ fits, targetSizes, filesOnlyCanSend, selected, otherDraft, attempts,
+      remaining: names(), pending: Boolean(q(".msg.user.pending")), leaked: q(".messages").textContent.includes("keep these bytes") });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const start = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const result = await start(principal, params);
+        fixture.recorded.set(params.sessionId, [{ id: params.input.userMessageId, role: "user", content: params.input.text,
+          attachments: params.input.attachments.map(({ path, ...file }) => ({ ...file, ref: path })) }]);
+        return result;
+      });
+    },
+  });
+  assert.equal(result.fits, true);
+  assert.ok(result.targetSizes.every(([w, h]) => w >= 44 && h >= 44));
+  assert.equal(result.filesOnlyCanSend, true);
+  assert.deepEqual(result.selected, ["说明.txt"]);
+  assert.deepEqual(result.otherDraft, []);
+  assert.deepEqual(result.remaining, []);
+  assert.equal(result.pending, false);
+  assert.equal(result.leaked, false);
+  assert.equal(result.attempts.length, 2);
+  assert.equal(result.attempts[0], result.attempts[1]);
+  assert.equal(fake.turns.length, 1);
+  assert.equal(fake.turns[0].params.sessionId, "s-a1");
+  assert.deepEqual(fake.turns[0].params.input.attachments.map(({ name }) => name), ["说明.txt"]);
+});
+
+test("a desktop browser keeps projects and conversations in a rail beside the page", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const tap = (control) => {
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit)) throw new Error("Pointer blocked: " + control.textContent);
+      hit.click();
+    };
+    const rail = document.getElementById("rail");
+    const view = () => document.getElementById("app").dataset.view;
+    const railItem = (title) => [...rail.querySelectorAll("a.rail-item")].find((item) => item.querySelector(".rail-title")?.textContent === title);
+    const current = () => rail.querySelector('[aria-current="page"] .rail-title')?.textContent ?? null;
+    const sections = () => [...rail.querySelectorAll(".rail-section")].map((section) => [...section.querySelectorAll(".rail-title")].map((n) => n.textContent));
+    const result = {};
+
+    await wait(() => document.getElementById("pair-code")?.value === window.__code, "pairing code");
+    result.hiddenWhilePairing = rail.hidden;
+    tap(document.querySelector('.pair button[type="submit"]'));
+    await wait(() => view() === "compose" && railItem("Scratch"), "rail");
+    result.shown = !rail.hidden && document.documentElement.classList.contains("has-rail") && !rail.inert;
+    [result.recent, result.projects] = sections();
+    result.paneClear = document.getElementById("app").getBoundingClientRect().left >= rail.getBoundingClientRect().right;
+    result.menuHidden = !document.querySelector(".header .menu")?.offsetParent;
+
+    // The rail opens a project and a conversation, and marks where the reader is.
+    tap(railItem("Alpha"));
+    await wait(() => view() === "sessions:g-a" && current() === "Alpha", "project from the rail");
+    tap(railItem("Fix login"));
+    await wait(() => view() === "chat:s-a1" && current() === "Fix login", "conversation from the rail");
+    result.chatHash = location.hash;
+    const head = document.querySelector(".header").getBoundingClientRect();
+    const dock = document.querySelector(".chat-dock").getBoundingClientRect();
+    result.barsBesideRail = head.left >= rail.getBoundingClientRect().right - 1 && dock.left >= rail.getBoundingClientRect().right - 1;
+    result.backHidden = !document.querySelector(".header :is(.back, .menu)")?.offsetParent;
+    result.horizontalScroll = document.documentElement.scrollWidth > innerWidth;
+
+    // A secondary click on a rail row opens the same organize menu.
+    railItem("Fix login").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    await wait(() => !document.getElementById("sheet").hidden, "rail menu");
+    result.menu = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].length;
+    tap(document.querySelectorAll("#sheet-actions button")[1]);
+    await wait(() => document.getElementById("sheet").hidden, "menu closed");
+
+    // New conversation from the rail opens the page; the first message creates,
+    // sends, lists and marks the conversation.
+    tap(rail.querySelector(".rail-new"));
+    await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page");
+    tap(document.getElementById("compose-project"));
+    await wait(() => !document.getElementById("sheet").hidden, "project picker");
+    tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
+    await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
+    const draft = document.getElementById("compose-input");
+    draft.value = "from the desktop browser";
+    draft.dispatchEvent(new Event("input"));
+    draft.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await wait(() => view() === "chat:s-new-1", "new conversation");
+    await wait(() => rail.querySelector('a[aria-current="page"]')?.getAttribute("href") === "#/s/s-new-1", "new conversation in the rail");
+
+    // Disconnecting from the rail returns to pairing without the rail.
+    tap(rail.querySelector(".rail-signout"));
+    await wait(() => !document.getElementById("sheet").hidden, "sign-out confirmation");
+    tap(document.querySelector("#sheet-actions button.danger"));
+    await wait(() => document.getElementById("pair-code"), "pairing after sign-out");
+    result.hiddenAfterSignOut = rail.hidden && !document.documentElement.classList.contains("has-rail");
+    return JSON.stringify(result);
+  })()`;
+  const { result, fake, server } = await runPhone(t, script, { scan: true, width: 1280, height: 800 });
+  assert.equal(result.hiddenWhilePairing, true);
+  assert.equal(result.shown, true);
+  assert.deepEqual(result.recent, ["Scratch", "Second root chat", "Fix login", "A plan"]);
+  assert.match(result.projects[0], /^(Temporary conversations|临时会话)$/);
+  assert.deepEqual(result.projects.slice(1), ["Alpha", "Beta"]);
+  assert.equal(result.paneClear, true, "the page sits beside the rail, not under it");
+  assert.equal(result.menuHidden, true, "the docked rail replaces the menu button");
+  assert.equal(result.chatHash, "#/s/s-a1");
+  assert.equal(result.barsBesideRail, true);
+  assert.equal(result.backHidden, true);
+  assert.equal(result.horizontalScroll, false);
+  assert.equal(result.menu, 3);
+  assert.equal(fake.meta.sessionMeta["s-a1"].pinned, true);
+  assert.deepEqual(fake.calls.filter(([channel]) => channel === "create").map(([, args]) => args[0]), [{ projectPath: "/work/b" }]);
+  assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text]), [["s-new-1", "from the desktop browser"]], "Enter sends with a mouse and keyboard");
+  assert.equal(result.hiddenAfterSignOut, true);
+  assert.equal(server.devices().length, 0);
+});
+
+test("a first message with a file survives a failed start and makes one conversation", { timeout: 60_000 }, async (t) => {
+  const script = String.raw`(async () => {
+    const wait = async (read, label) => {
+      const deadline = performance.now() + 8000;
+      while (true) {
+        const value = read();
+        if (value) return value;
+        if (performance.now() > deadline) throw new Error("Timed out: " + label);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const q = (selector) => document.querySelector(selector);
+    const view = () => q("#app").dataset.view;
+    const names = () => Array.from(document.querySelectorAll(".draft-attachments .attachment-name"), (item) => item.textContent);
+    const tap = (control) => {
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (!control.contains(hit) || control.disabled) throw new Error("Blocked control: " + control.id);
+      hit.click();
+    };
+    await wait(() => q("#pair-code")?.value === window.__code, "paired code");
+    tap(q('.pair button[type="submit"]'));
+    await wait(() => view() === "compose" && q("#composer-attach"), "new conversation page");
+    const attempts = [];
+    const request = window.fetch.bind(window);
+    window.fetch = (path, options) => {
+      if (path === "/v1/sessions" && options.method === "POST") {
+        attempts.push(options.headers["Idempotency-Key"]);
+        if (attempts.length === 1) return Promise.reject(new Error("fixture network loss"));
+      }
+      return request(path, options);
+    };
+    const picker = q("#composer-files");
+    picker.click = () => {
+      const data = new DataTransfer();
+      data.items.add(new File(["first message bytes"], "notes.txt", { type: "text/plain" }));
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    };
+    tap(q("#composer-attach"));
+    await wait(() => names().length === 1, "selected file");
+    const input = q("#compose-input");
+    input.value = "Read this";
+    input.dispatchEvent(new Event("input"));
+    tap(q("#compose-send"));
+    await wait(() => attempts.length === 1 && !q("#compose-send").disabled, "failed start");
+    const kept = { view: view(), text: q("#compose-input").value, files: names() };
+    tap(q("#compose-send"));
+    await wait(() => q(".msg.user:not(.pending) .attachment-name")?.textContent === "notes.txt", "committed first message");
+    return JSON.stringify({ kept, attempts, hash: location.hash, leftover: names() });
+  })()`;
+  const { result, fake } = await runPhone(t, script, {
+    scan: true,
+    prepare(fixture) {
+      const { agentHost } = fixture.workspaceDeps.getBridge();
+      const start = agentHost.startTurn.bind(agentHost);
+      t.mock.method(agentHost, "startTurn", async (principal, params) => {
+        const started = await start(principal, params);
+        fixture.recorded.set(params.sessionId, [{ id: params.input.userMessageId, role: "user", content: params.input.text,
+          attachments: params.input.attachments.map(({ path, ...file }) => ({ ...file, ref: path })) }]);
+        return started;
+      });
+    },
+  });
+  assert.deepEqual(result.kept, { view: "compose", text: "Read this", files: ["notes.txt"] }, "a failed start keeps the draft and its file");
+  assert.equal(result.attempts.length, 2);
+  assert.equal(result.attempts[0], result.attempts[1], "a retried start reuses its key");
+  assert.equal(result.hash, "#/s/s-new-1");
+  assert.deepEqual(result.leftover, []);
+  assert.equal(fake.calls.filter(([channel]) => channel === "create").length, 1);
+  assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text, params.input.attachments.map(({ name }) => name)]), [["s-new-1", "Read this", ["notes.txt"]]]);
 });

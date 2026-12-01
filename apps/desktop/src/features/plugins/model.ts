@@ -96,6 +96,7 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "bus.subscribe": "medium",
   "ui.panel": "low",
   "ui.view": "low",
+  "ui.contextCards": "low",
   "ui.theme": "low",
   "ui.settings": "low",
   "ui.window.appearance": "low",

@@ -1,7 +1,6 @@
-/** Rows the Recent sessions list shows before the first Load more. */
-export const RECENT_SESSIONS_INITIAL_COUNT = 7;
-/** Rows each Load more click appends to the Recent sessions list. */
+/** Page sizes count top-level sessions, regardless of disclosure state. */
 export const RECENT_SESSIONS_PAGE_SIZE = 10;
+export const RECENT_SESSIONS_INITIAL_COUNT = RECENT_SESSIONS_PAGE_SIZE;
 
 interface RecentSessionLike {
   id: string;

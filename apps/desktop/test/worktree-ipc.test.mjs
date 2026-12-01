@@ -31,6 +31,16 @@ function setup(responses = {}) {
   return { invoke, calls, opened };
 }
 
+test("Git context forwards only the local session identity, never a path or revision", async () => {
+  const { invoke, calls } = setup();
+  await invoke(IPC.invoke.sessionGitContext, { sessionId: " s1 ", path: "/other", revision: "other" });
+  for (const sessionId of ["native-pi:a", "remote:b"]) {
+    assert.equal(await invoke(IPC.invoke.sessionGitContext, { sessionId }), null);
+  }
+  await assert.rejects(invoke(IPC.invoke.sessionGitContext, { path: "/tmp" }));
+  assert.deepEqual(calls, [{ method: "worktree.sessionContext", params: { sessionId: "s1" } }]);
+});
+
 test("reveal opens the host-resolved folder and never returns its path", async () => {
   const { invoke, calls, opened } = setup({
     "worktree.location": { path: "/home/u/.pi-desktop/worktrees/app-1/s1" },

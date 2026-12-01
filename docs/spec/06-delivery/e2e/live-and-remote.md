@@ -750,7 +750,7 @@ their separate platform acceptance.
 ## LAN WebUI MVP acceptance
 
 These scenarios qualify the [LAN companion](../../01-product/03-lan-webui-mvp.md),
-not the SSH remote Host, a standalone server, or a public Gateway. For all eight:
+not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
 **Milestone:** M6+ (WebUI MVP). **Status:** Partially automated — pairing
 guards, HTTP commands and organization merge run in
 `apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
@@ -788,7 +788,10 @@ fixtures; do not use a user's running instance.
 - **Steps:** Search for B and tap its row. Open a session's action menu, close it,
   then tap that session to read its history. Pin and rename B and rename, pin,
   archive and restore an idle session. Archive and restore B through the
-  Archived view. Make a competing Desktop rename and submit the stale edit.
+  Archived view. With B archived, send and queue from a B conversation in a
+  second tab that loaded before the archive; restore B and send again. Archive
+  B while a send to one of its sessions is still being admitted, and while
+  work is queued. Make a competing Desktop rename and submit the stale edit.
 - **Expected:** One row per group, stable IDs, correct filtered/recent/pinned
   lists; both clients show committed changes without reloading. Archive is not
   deletion and does not cascade; restoring B preserves the separately archived
@@ -796,7 +799,12 @@ fixtures; do not use a user's running instance.
   A closed action menu does not cover the page or intercept taps; test row and
   menu actions with browser hit testing, not direct calls to the controls.
   Desktop stays in A with draft, focus and scroll intact. Repeating the archive
-  against a busy target fails without stopping work.
+  against a busy target fails without stopping work. While B is archived its
+  history stays readable, the conversation names B as the record to restore
+  and shows no composer after refresh, and the stale send or queue starts no
+  turn and keeps its text. After restoring B a send in an unarchived session
+  runs, while the separately archived session stays read-only. An archive that
+  races an admitted send reports busy; one decided first refuses the send.
 - **Acceptance:** C, D; W02, W03, W05.
 
 ### E2E-271: Create and continue the same session on phone and desktop
@@ -808,11 +816,13 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
-  Create a temporary conversation from its own entry, and one in B from Home's
-  New conversation picker. Reopen B's chat from Home's Recent list. Repeat with
+  Create a temporary conversation from its own entry, and one in B by switching
+  the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.
-  In a new B chat, type a draft, search for and select the other configured
-  model on the phone, and send. Retry during a running or queued turn and
+  On the new-conversation page for B, type a draft, choose a model (which
+  creates the chat and carries the draft), search for and select the other
+  configured model on the phone, and send. Fail the first start of a draft
+  with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
@@ -831,23 +841,42 @@ fixtures; do not use a user's running instance.
   survives the switch. Running work and a newer model choice are not overwritten.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
-  their project, and running sessions stay listed.
+  their project, and running sessions stay listed. No conversation exists until
+  the new-conversation page needs one; a failed start keeps the draft and its
+  file, and its retry creates exactly one conversation that sends both.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the new-conversation page (model choice, first send, project switch,
+  failed start and retry) with a fixture Desktop; the Desktop side, streaming
+  and concurrent sends stay manual.
 - **Acceptance:** B, C, D; W03, W04, W05.
 
-### E2E-272: Answer ordinary input but leave privileged decisions on Desktop
+### E2E-272: Resolve eligible tool requests on a trusted device
 
-- **Preconditions:** A Chat-capable phone and Desktop are viewing the same test
-  session; fixtures can ask an ordinary choice question and require a tool
-  permission. Provide an existing Plan/Goal session for the read-only case.
-- **Steps:** Submit an ordinary answer, race a second answer from Desktop, then
-  trigger a gated action. Reload the phone while pending; try a browser approval
-  and permission change, then deny locally. Repeat with local approval and with
-  expiry/cancellation. Inspect the special session on the phone.
-- **Expected:** One ordinary answer is accepted. The phone reports the pending
-  request and actual outcome; only Desktop can approve, including on a session
-  configured for a higher local permission mode. Deny/expiry never executes the
-  gated action, local allow executes the fixture once, and reload grants nothing.
-  Unsupported sessions do not gain writable controls or change mode.
+- **Preconditions:** Desktop and two paired browsers can view an ordinary local
+  Agent session. Use a deterministic fixture that prompts for Bash or Write;
+  keep a Plan/Goal session for the Desktop-only case.
+- **Steps:** From the first browser, send a prompt and observe the pending tool
+  request. Enable its **Tool approvals** switch on Desktop, reload or reconnect,
+  allow one request and deny the next with a follow-up draft present. Race a
+  Desktop answer; retry the same request, reuse the key with a different decision,
+  try from a second browser, and disable the grant while a decision is in flight.
+  Repeat with a queued phone turn, a delegate and a turn that ends before the
+  response. Start a turn on Desktop and view a Plan/Goal from the browser.
+  Repeat with the session stored as `auto` (and `inherit` with an `auto`
+  default), then send the next turn from Desktop.
+  Where ordinary browser input is supported, answer a typed choice question
+  and race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** Pairing alone shows the Desktop fallback. The opted-in device
+  sees only the supported tool action, no raw arguments, and only for one of
+  its own live requests. Allow runs the fixture once, deny does not run it,
+  and the first valid decision wins; drafts and Desktop navigation do not change.
+  Revoked, cross-device, mismatched, and already-settled requests cannot run.
+  Neither Plan/Goal nor a Desktop-originated request is web-approvable. The
+  browser cannot request a remembered grant or increase the stored permission
+  mode. Phone turns retain the `ask` ceiling even when queued or delegated;
+  the next Desktop turn uses the unchanged stored mode. A Host that cannot
+  record the ceiling refuses the send and keeps the draft.
+- **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
 - **Acceptance:** C, E; W04, W06.
 
 ### E2E-273: Resume across lost responses, Wi-Fi loss and changed epochs
@@ -911,14 +940,43 @@ fixtures; do not use a user's running instance.
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
-- **Steps:** Run Projects → Sessions → New session → Send → Back. Repeat at
+- **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
   Chinese IME, keyboard-only navigation and a screen reader. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
-  30 runs. Record device/browser/OS and Desktop candidate/base revisions.
-- **Expected:** Reachable labeled actions, ≥44 CSS px targets, no obstructed
-  composer, horizontal page scrolling or accidental IME send. Back restores the
-  prior list position. Screen readers announce important states rather than
-  every token. At p95 the initial usable catalog and committed peer changes each
-  take ≤2 seconds; initial history fetch contains at most 100 items.
+  30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
+  a project and a conversation, organize a row with a secondary click, start a
+  new conversation and disconnect. Record device/browser/OS and Desktop
+  candidate/base revisions.
+- **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
+  obstructed composer, horizontal page scrolling or accidental IME send. Back
+  restores the prior list position. Screen readers announce important states
+  rather than every token. At p95 the initial usable catalog and committed
+  peer changes each take ≤2 seconds; initial history fetch contains at most
+  100 items. The rail marks the open page, lists a new conversation, never
+  covers the page, and is absent on phones, narrower windows and pairing.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the phone journey at 390 CSS px (drawer, Search, lists, new
+  conversation) and the rail journey at 1280 CSS px with a fixture Desktop; real devices, screen readers and timing stay manual.
 - **Acceptance:** C, D; W07.
+
+### E2E-277: Send files and images from the LAN browser
+
+- **Preconditions:** A paired browser can open a writable local Agent project
+  conversation and a temporary conversation. Use a deterministic fixture
+  provider, a text file, a supported image, and an oversized file.
+- **Steps:** Select two files and remove one, switch conversations and return,
+  then send. Repeat with no text and queue an attachment during a reply.
+  Cut the connection during send, reconnect and explicitly retry the same
+  draft. Try a forged image MIME, oversized selection, archived or Plan
+  session, and device revocation during upload admission. Reopen accepted
+  work in the browser and on Desktop.
+- **Expected:** Only the selected files are transferred on Send or Queue, in
+  order, to one turn in the intended session. A compatible model can inspect
+  a supported image and ordinary files use normal file-tool access. On
+  failure the draft survives; a proven replay does not repeat admission.
+  Invalid uploads do not start a turn or write to a project. A forged MIME
+  does not inline arbitrary bytes. Web history and the queue show metadata
+  only; Desktop uses its ordinary attachment display and permission policy.
+- **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
+- **Acceptance:** B, C, E; W04, W05, W06, W07.

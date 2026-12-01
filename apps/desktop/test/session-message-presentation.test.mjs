@@ -50,7 +50,7 @@ function loadComponent(name, extras = {}) {
     "../../../lib/chat-links": { splitChatText: () => [] },
     "../../../components/Markdown": { Markdown: ({ source: text }) => text },
     "../../../components/icons": new Proxy({}, { get: () => Icon }),
-    "../../../components/ui": { TooltipButton },
+    "../../../components/ui": { TooltipButton, Button: ({ children, variant, ...props }) => React.createElement("button", props, children) },
     "../DirectoryReferenceCard": { DirectoryReferenceCard: () => null },
     "./shared": shared,
     "./menu-items": { userMessageMenuItems: () => [] },
@@ -127,6 +127,25 @@ test("completion callbacks display as reports while keeping plain text untrusted
   assert.match(html, /sessionCollaboration.completionMessage/);
   assert.match(html, /&lt;img/);
   assert.doesNotMatch(html, /<img/);
+});
+
+test("a completion without a title keeps a named source button without printing the session ID", () => {
+  const html = render({ ...userMessage, sessionMessage: { ...provenance, sourceTitle: undefined, kind: "completion" } });
+  assert.match(html, /aria-label="sessionCollaboration.openSource: chat.untitledTask"/);
+  assert.doesNotMatch(html, /source-session-id/);
+});
+
+test("one completion article names both workers in delivery order without printing transport ids", () => {
+  const refs = ["Layout", "Keyboard"].map((sourceTitle, i) => ({ sourceTitle,
+    sourceSessionId: `internal-worker-${i}`, messageId: `internal-receipt-${i}`, replyToMessageId: `internal-task-${i}` }));
+  const html = render({ ...userMessage, sessionMessage: { ...provenance, ...refs[0], kind: "completion", completionSources: refs },
+    content: 'Layout · completed\nLayout correct.\n\nKeyboard · failed\nFocus missing.' });
+  assert.equal([...html.matchAll(/role="article"/g)].length, 1);
+  assert.match(html, /completionMessage.* · 2/);
+  assert.ok(html.indexOf('openSource: Layout') < html.indexOf('openSource: Keyboard'));
+  assert.match(html, /aria-label="sessionCollaboration.openSource: Layout"/);
+  assert.match(html, /aria-label="sessionCollaboration.openSource: Keyboard"/);
+  assert.doesNotMatch(html, /internal-|chat.editMessage|Error: none/);
 });
 
 test("ordinary text cannot forge another session's provenance", () => {

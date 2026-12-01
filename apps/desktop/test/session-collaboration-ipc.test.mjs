@@ -71,7 +71,12 @@ function harness(read = async () => summary, sidecar = null) {
   });
   const handle = handlers.get(IPC.invoke.sessionCollaboration);
   assert.equal(typeof handle, "function");
-  return { handle, calls, clearHost: () => { host = null; } };
+  const { registerSidebarCollaborationIpc } = load("../electron/main/ipc/sidebar-collaboration-ipc.ts", { "@pi-desktop/shared": shared });
+  registerSidebarCollaborationIpc({
+    handleWithEvent: (key, handler) => handlers.set(key, handler),
+    assertMainWindowSender: (event) => assert.equal(event.sender, "main"),
+  }, () => host);
+  return { handle, list: handlers.get(IPC.invoke.sessionCollaborationList), calls, clearHost: () => { host = null; } };
 }
 
 function rendererApi(invoke) {
@@ -120,6 +125,21 @@ test("the renderer reaches only the summary RPC through the allowed preload chan
     method: "session.collaboration.status",
     input: { sessionId: "worker-session-id" },
   }]);
+});
+
+test("sidebar discovery reaches only the bounded read RPC through preload", async () => {
+  const data = { sessions: [{ sessionId: "w", status: "failed", createdBySession: { sessionId: "p" } }] };
+  const { list, calls, clearHost } = harness(async () => data);
+  const { api } = rendererApi(async (channel, ...args) => {
+    assert.equal(channel, IPC.invoke.sessionCollaborationList);
+    return { ok: true, data: await list({ sender: "main" }, ...args) };
+  });
+  await assert.rejects(list({ sender: "plugin" }));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await api.listSessionCollaborations(), data);
+  assert.deepEqual(calls, [{ method: "session.collaboration.list", input: {} }]);
+  clearHost();
+  await assert.rejects(list({ sender: "main" }), /host unavailable/);
 });
 
 test("the summary handler rejects missing, non-string and oversized session IDs", async () => {

@@ -15,6 +15,9 @@ class FakeHost implements RuntimeHostLink {
   private turnCounter = 0;
   messages = new Map<string, UiMessage[]>();
   failAppend = false;
+  /** Answer `session.beginTurn` like a Host that predates the turn ceiling. */
+  ignoreCeiling = false;
+  delivery?: { content: string; origin: NonNullable<UiMessage["sessionMessage"]> };
   session: Record<string, unknown> = { id: "s1", mode: "agent", permissionMode: "ask", providerId: "p1", modelId: "m1" };
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -27,7 +30,11 @@ class FakeHost implements RuntimeHostLink {
         return { session: { ...this.session, id: params.id, messages: this.messages.get(String(params.id)) ?? [] } } as T;
       case "session.beginTurn":
         this.turnCounter += 1;
-        return { turnId: `turn-${this.turnCounter}` } as T;
+        return {
+          turnId: `turn-${this.turnCounter}`,
+          ...(params.sessionMessageId && this.delivery ? { sessionMessage: this.delivery } : {}),
+          ...(params.permissionCeiling && !this.ignoreCeiling ? { permissionCeiling: params.permissionCeiling } : {}),
+        } as T;
       case "session.appendMessage": {
         if (this.failAppend) throw Object.assign(new Error("disk full"), { errorCode: "INTERNAL" });
         const list = this.messages.get(String(params.sessionId)) ?? [];
@@ -229,6 +236,35 @@ function holdNextCall(link: FakeHost | FakeSidecar, method: string) {
   return { reached, release };
 }
 
+describe("RuntimeService per-turn permission ceiling", () => {
+  const phone = { subject: "lan:phone", roles: ["controller" as const], pairedDevice: false };
+
+  it("records the ceiling on the durable Host turn instead of the runtime prompt", async () => {
+    const { host, sidecar, service } = build();
+    host.session = { ...host.session, permissionMode: "auto" };
+    await service.prompt({ sessionId: "s1", content: "from phone", effectivePermissionMode: "ask", permissionCeiling: "ask", principal: phone });
+    expect(host.calls.find((call) => call.method === "session.beginTurn")?.params.permissionCeiling).toBe("ask");
+    expect(sidecar.calls.find((call) => call.method === "agent.prompt")?.params).not.toHaveProperty("permissionMode");
+    await service.prompt({ sessionId: "s2", content: "from desktop", effectivePermissionMode: "auto", principal: owner });
+    expect(host.calls.filter((call) => call.method === "session.beginTurn")[1]?.params).not.toHaveProperty("permissionCeiling");
+    await service.dispose();
+  });
+
+  it("starts nothing when the Host does not confirm the ceiling", async () => {
+    const { host, sidecar, service, ended } = build();
+    host.ignoreCeiling = true;
+    await expect(service.prompt({ sessionId: "s1", content: "from phone", effectivePermissionMode: "ask", permissionCeiling: "ask", principal: phone }))
+      .rejects.toMatchObject({ errorCode: "PERMISSION_CEILING_UNAVAILABLE" });
+    expect(sidecar.calls.some((call) => call.method === "agent.prompt")).toBe(false);
+    expect(host.calls.some((call) => call.method === "session.appendMessage")).toBe(false);
+    expect(host.calls.find((call) => call.method === "session.endTurn")?.params)
+      .toMatchObject({ turnId: "turn-1", status: "error", errorCode: "PERMISSION_CEILING_UNAVAILABLE" });
+    expect(ended).toEqual([expect.objectContaining({ turnId: "turn-1" })]);
+    expect(service.isBusy("s1")).toBe(false);
+    await service.dispose();
+  });
+});
+
 describe("RuntimeService startup cancellation", () => {
   for (const targeted of [false, true]) {
     it.each([
@@ -366,6 +402,31 @@ describe("RuntimeService prompt lifecycle", () => {
     const userRow = (events[0]!.event as { message: UiMessage }).message;
     expect(userRow.role).toBe("user");
     expect(host.messages.get("s1")?.[0]?.id).toBe(userRow.id);
+  });
+
+  it("persists and sends the frozen Host delivery, even if the queued preview is stale", async () => {
+    const { host, service, sidecar } = build();
+    const sources = ["Layout", "Keyboard"].map((sourceTitle, i) => ({
+      sourceTitle, sourceSessionId: `worker-${i}`, messageId: `receipt-${i}`, replyToMessageId: `task-${i}`,
+    }));
+    const origin = { ...sources[0]!, targetSessionId: "s1", kind: "completion" as const, completionSources: sources };
+    host.delivery = { content: "Layout · completed\nChecked.\n\nKeyboard · failed\nFocus missing.", origin };
+    await service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "stale preview", effectivePermissionMode: "ask", principal: owner });
+    expect(host.calls.find(c => c.method === "session.beginTurn")?.params.sessionMessageId).toBe("dispatch");
+    expect(host.messages.get("s1")).toEqual([expect.objectContaining({ content: host.delivery.content, sessionMessage: origin })]);
+    expect(sidecar.calls.find(c => c.method === "agent.prompt")?.params).toMatchObject({ content: host.delivery.content, sessionMessage: origin });
+    await service.dispose();
+  });
+
+  it("closes a turn missing its claimed input without persisting or running the preview", async () => {
+    const { host, service, sidecar } = build();
+    await expect(service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "not authoritative", effectivePermissionMode: "ask", principal: owner }))
+      .rejects.toMatchObject({ errorCode: "CONFLICT" });
+    expect(host.calls.find(c => c.method === "session.endTurn")?.params).toMatchObject({ turnId: "turn-1", status: "error" });
+    expect(host.messages.has("s1")).toBe(false);
+    expect(sidecar.calls.some(c => c.method === "agent.prompt")).toBe(false);
+    expect(service.isBusy("s1")).toBe(false);
+    await service.dispose();
   });
 
   it("keeps a client-chosen UUID as the durable user row id", async () => {

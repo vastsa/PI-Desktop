@@ -6,6 +6,8 @@ import {
   type WebContents,
 } from "electron";
 import { join } from "node:path";
+import { builtinWindowBackground } from "@pi-desktop/shared";
+import { PLUGIN_VIEW_ACTIVATE, PLUGIN_VIEW_STANDBY_QUERY } from "../shared/plugin-view-standby";
 import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
 import { getModuleDirectory } from "./module-path";
 import { parseAllowedExternalUrl } from "./safe-open-external";
@@ -22,6 +24,7 @@ import {
   type PluginViewBounds,
 } from "./plugin-view-bounds";
 import { normalizePluginViewScale, pluginViewZoom } from "./plugin-view-scale";
+import { pluginViewContextGone, type PluginViewContext } from "./plugin-view-scope";
 import {
   applyPluginEgressPolicy,
   pluginSessionPartition,
@@ -86,6 +89,13 @@ export type PluginViewOpenRequest = {
    */
   location?: string;
   selection?: PluginViewSelection & { isCurrentSession: () => boolean };
+  /**
+   * Which page of a scoped view this is (`contributes.views[].scope`): one per
+   * project or per conversation. Absent for the single page of a global view.
+   */
+  instance?: string;
+  /** The project or conversation the page serves; written into its entry URL. */
+  context?: PluginViewContext;
 };
 
 export type { PluginViewBounds };
@@ -93,6 +103,9 @@ export type { PluginViewBounds };
 type LiveView = {
   key: string;
   pluginId: string;
+  viewId: string;
+  instance?: string;
+  context?: PluginViewContext;
   view: WebContentsView;
   /** Absolute path to this view's HTML entry; its URL is rebuilt from it. */
   htmlPath: string;
@@ -106,6 +119,7 @@ type LiveView = {
   location: string | null;
   /** False until the first document finished loading. */
   loaded: boolean;
+  standby?: PluginViewOpenRequest;
   selection?: PluginViewOpenRequest["selection"];
 };
 
@@ -113,11 +127,18 @@ export function pluginViewKey(pluginId: string, viewId: string): string {
   return `${pluginId}/${viewId}`;
 }
 
+/** Live-view key: one page per view, or per project / conversation when scoped. */
+function liveViewKey(pluginId: string, viewId: string, instance?: string): string {
+  const base = pluginViewKey(pluginId, viewId);
+  return instance ? `${base}#${instance}` : base;
+}
+
 export class PluginViewHost {
   private views = new Map<string, LiveView>();
   private window: BrowserWindow | null = null;
   /** The one view currently attached to the window, if any. */
   private visibleKey: string | null = null;
+  private wantedKey: string | null = null;
   private bounds: PluginViewBounds = { x: 0, y: 0, width: 0, height: 0 };
   /** Last CSS-pixel rect from the renderer, so zoom changes can rescale. */
   private lastCssBounds: PluginViewBounds | null = null;
@@ -169,6 +190,7 @@ export class PluginViewHost {
   broadcast(event: string, payload: unknown, filter?: (pluginId: string) => boolean): void {
     const channel = `pi-plugin-panel-event:${event}`;
     for (const entry of this.views.values()) {
+      if (entry.standby) continue;
       if (filter && !filter(entry.pluginId)) continue;
       const wc = entry.view.webContents;
       if (wc.isDestroyed()) continue;
@@ -223,8 +245,8 @@ export class PluginViewHost {
   }
 
   /** Whether a live web contents exists for this view. */
-  has(pluginId: string, viewId: string): boolean {
-    return this.views.has(pluginViewKey(pluginId, viewId));
+  has(pluginId: string, viewId: string, instance?: string): boolean {
+    return this.views.has(liveViewKey(pluginId, viewId, instance));
   }
 
   isVisibleViewSender(senderId: number | undefined, key: string): boolean {
@@ -239,6 +261,11 @@ export class PluginViewHost {
     return this.senders.pluginFor(senderId);
   }
 
+  /** Allocate and load trusted chrome without a location, sender grant or attachment. */
+  prewarm(request: Omit<PluginViewOpenRequest, "location" | "selection">): void {
+    if (this.views.size < MAX_LIVE_VIEWS && !this.has(request.pluginId, request.viewId)) this.createEntry(request, true);
+  }
+
   /**
    * Create the view if needed and mark it as the most recently used. Nothing is
    * attached here: the renderer follows with `setBounds` / `setVisible` once it
@@ -250,10 +277,25 @@ export class PluginViewHost {
    * not discarded by navigation.
    */
   open(request: PluginViewOpenRequest): void {
-    const key = pluginViewKey(request.pluginId, request.viewId);
+    const key = liveViewKey(request.pluginId, request.viewId, request.instance);
     const location = normalizeLocation(request.location);
     const existing = this.views.get(key);
     if (existing) {
+      const warm = existing.standby;
+      if (warm) {
+        // A racing first open gets its location in the cold entry URL. No active
+        // document is ever reloaded to adopt appearance or fresh permissions.
+        if (!existing.loaded || warm.htmlPath !== request.htmlPath || warm.theme !== request.theme || warm.locale !== request.locale ||
+            warm.composerFileLines !== request.composerFileLines || warm.netAnyHost !== request.netAnyHost ||
+            JSON.stringify(warm.netDomains) !== JSON.stringify(request.netDomains)) {
+          this.destroy(key);
+          this.createEntry(request, false);
+          return;
+        }
+        existing.standby = undefined;
+        this.senders.register(existing.view.webContents.id, request.pluginId);
+        existing.view.webContents.send(PLUGIN_VIEW_ACTIVATE);
+      }
       existing.usedAt = ++this.clock;
       this.deliverLocation(existing, location);
       if (request.selection) {
@@ -262,14 +304,23 @@ export class PluginViewHost {
       }
       return;
     }
+    this.createEntry(request, false);
+  }
+
+  private createEntry(request: PluginViewOpenRequest, standby: boolean): void {
+    const key = liveViewKey(request.pluginId, request.viewId, request.instance);
     const view = this.createView(request);
     const entry: LiveView = {
       key,
       pluginId: request.pluginId,
+      viewId: request.viewId,
+      ...(request.instance ? { instance: request.instance } : {}),
+      ...(request.context ? { context: request.context } : {}),
       view,
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
-      location,
+      location: normalizeLocation(request.location),
+      standby: standby ? request : undefined,
       loaded: false,
       selection: request.selection,
     };
@@ -278,13 +329,24 @@ export class PluginViewHost {
     // registered before the document loads and released only when the page is
     // gone — never when the host merely drops the cached surface around it.
     const senderId = view.webContents.id;
-    this.senders.register(senderId, request.pluginId);
-    view.webContents.once("destroyed", () => this.senders.release(senderId));
+    if (!standby) this.senders.register(senderId, request.pluginId);
+    view.webContents.once("destroyed", () => {
+      this.senders.release(senderId);
+      if (this.views.get(key) === entry) this.destroy(key);
+    });
+    view.webContents.once("render-process-gone", () => { if (this.views.get(key) === entry) this.destroy(key); });
     view.webContents.once("did-finish-load", () => {
       entry.loaded = true;
       this.deliverSelection(entry);
+      if (this.wantedKey === key && this.views.get(key) === entry) this.setVisible(request.pluginId, request.viewId, true, request.instance);
     });
-    this.load(entry);
+    if (standby) {
+      const url = new URL(viewEntryUrl(entry.htmlPath, null));
+      url.searchParams.set(PLUGIN_VIEW_STANDBY_QUERY, "1");
+      void view.webContents.loadURL(url.href).catch(() => {
+        if (this.views.get(key) === entry && entry.standby) this.destroy(key);
+      });
+    } else this.load(entry);
     this.evictBeyondLimit();
   }
 
@@ -325,7 +387,7 @@ export class PluginViewHost {
 
   private load(entry: LiveView): void {
     void entry.view.webContents
-      .loadURL(viewEntryUrl(entry.htmlPath, entry.location))
+      .loadURL(viewEntryUrl(entry.htmlPath, entry.location, entry.context))
       .catch(() => {
         // Load failures surface to the user as the tab's empty state; the view
         // stays cached so a plugin reload can retry into the same slot.
@@ -417,15 +479,25 @@ export class PluginViewHost {
    * implicitly detaches whichever was attached before. That keeps a stale view
    * from lingering above the renderer when the user switches tabs quickly.
    */
-  setVisible(pluginId: string, viewId: string, visible: boolean): void {
-    const key = pluginViewKey(pluginId, viewId);
+  setVisible(pluginId: string, viewId: string, visible: boolean, instance?: string): void {
     if (!visible) {
-      if (this.visibleKey === key) this.detachVisible();
+      // Hiding names the view, not the page: by the time a scoped view's tab
+      // is torn down the shell may already be in another project or
+      // conversation, and a stale page must never stay composited on top.
+      const isThisView = (key: string | null) => {
+        const entry = key ? this.views.get(key) : undefined;
+        return !!entry && entry.pluginId === pluginId && entry.viewId === viewId;
+      };
+      if (isThisView(this.wantedKey)) this.wantedKey = null;
+      if (isThisView(this.visibleKey)) this.detachVisible();
       return;
     }
+    const key = liveViewKey(pluginId, viewId, instance);
     const entry = this.views.get(key);
-    if (!entry) return;
+    if (!entry || entry.standby) return;
     if (this.visibleKey && this.visibleKey !== key) this.detachVisible();
+    this.wantedKey = key;
+    if (!entry.loaded) return;
     entry.usedAt = ++this.clock;
     if (!this.window || this.window.isDestroyed()) return;
     const children = this.window.contentView.children;
@@ -437,8 +509,18 @@ export class PluginViewHost {
     this.emitSurface();
   }
 
-  close(pluginId: string, viewId: string): void {
-    this.destroy(pluginViewKey(pluginId, viewId));
+  close(pluginId: string, viewId: string, instance?: string): void {
+    this.destroy(liveViewKey(pluginId, viewId, instance));
+  }
+
+  /**
+   * Drop every scoped page whose context is gone, across plugins: a deleted
+   * conversation's pages, or every page of a removed project.
+   */
+  closeContext(gone: { sessionId: string } | { projectPath: string }): void {
+    for (const [key, entry] of [...this.views]) {
+      if (pluginViewContextGone(entry.context, gone)) this.destroy(key);
+    }
   }
 
   /** Drop every view a plugin owns — disable, uninstall, reload, or crash. */
@@ -467,6 +549,7 @@ export class PluginViewHost {
   private destroy(key: string): void {
     const entry = this.views.get(key);
     if (!entry) return;
+    if (this.wantedKey === key) this.wantedKey = null;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
@@ -487,6 +570,7 @@ export class PluginViewHost {
   }
 
   private detachVisible(): void {
+    this.wantedKey = null;
     const entry = this.visibleKey ? this.views.get(this.visibleKey) : null;
     this.visibleKey = null;
     if (entry && this.window && !this.window.isDestroyed()) {
@@ -500,18 +584,14 @@ export class PluginViewHost {
 
   private emitSurface(): void {
     if (!this.onSurface) return;
-    if (!this.visibleKey) {
-      this.onSurface(null);
-      return;
-    }
-    const separator = this.visibleKey.indexOf("/");
-    if (separator <= 0) {
+    const entry = this.visibleKey ? this.views.get(this.visibleKey) : null;
+    if (!entry) {
       this.onSurface(null);
       return;
     }
     this.onSurface({
-      pluginId: this.visibleKey.slice(0, separator),
-      viewId: this.visibleKey.slice(separator + 1),
+      pluginId: entry.pluginId,
+      viewId: entry.viewId,
       visible: true,
       bounds: this.bounds,
       scale: this.viewZoom(),
@@ -562,6 +642,7 @@ export class PluginViewHost {
         ],
       },
     });
+    view.setBackgroundColor(builtinWindowBackground(request.theme));
     const wc = view.webContents;
     // A docked view gets exactly one web contents. `window.open` would mint a
     // chromeless window outside the egress policy applied above.

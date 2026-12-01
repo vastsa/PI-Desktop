@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { applyPluginViewContext, type PluginViewContext } from "./plugin-view-scope";
 
 /**
  * How a plugin-contributed work panel view is told what to show (ADR 0104).
@@ -45,12 +46,15 @@ export function normalizeLocation(location: string | undefined): string | null {
  * `#`, `?` or `&` survives the round trip instead of truncating at the first
  * reserved character. A relative `./assets/...` reference still resolves
  * against the path, so the query does not disturb the plugin's own assets.
+ * A scoped view also learns which project or conversation its page serves.
  */
 export function viewEntryUrl(
   htmlPath: string,
   location: string | null,
+  context?: PluginViewContext,
 ): string {
   const url = pathToFileURL(htmlPath);
+  applyPluginViewContext(url, context);
   if (location) url.searchParams.set(PLUGIN_VIEW_LOCATION_PARAM, location);
   return url.toString();
 }

@@ -1,8 +1,7 @@
 use anyhow::{anyhow, Result};
-use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
 
-use super::repository;
+use super::batches;
 use crate::{db::Database, sessions::UiMessage, transcripts};
 
 /// The ledger supplies provenance even when a runtime forgets the metadata.
@@ -13,23 +12,19 @@ pub fn prepare_append(
     input: &UiMessage,
     turn_id: Option<&str>,
 ) -> Result<UiMessage> {
-    let delivery = match turn_id {
-        Some(turn) => db
-            .conn()
-            .prepare_cached(&format!("{} WHERE turn_id=?1", repository::SELECT))?
-            .query_row(params![turn], repository::row)
-            .optional()?,
-        None => None,
-    };
     let mut message = input.clone();
     if message.role == "user" && message.parent_tool_call_id.is_none() {
+        let delivery = turn_id
+            .map(|turn| batches::claimed_input(db, turn))
+            .transpose()?
+            .flatten();
         if let Some(delivery) = delivery {
             // A steering input is additional human input to an already-claimed
             // delivery turn, not the delivery itself: it must land in the same
             // session but is exempt from the delivery's content/attachment
             // contract and must not inherit the delivery's agent origin.
             if message.steering == Some(true) {
-                if delivery.target_session_id != session_id {
+                if delivery.origin["targetSessionId"] != session_id {
                     return Err(anyhow!(
                         "PERMISSION_DENIED: steering input does not target its delivery session"
                     ));
@@ -38,7 +33,7 @@ pub fn prepare_append(
                 message.session_message = None;
                 return Ok(message);
             }
-            if delivery.target_session_id != session_id
+            if delivery.origin["targetSessionId"] != session_id
                 || delivery.content != message.content
                 || message
                     .attachments
@@ -49,7 +44,7 @@ pub fn prepare_append(
                     "PERMISSION_DENIED: transcript input does not match its session delivery"
                 ));
             }
-            message.session_message = Some(repository::origin(&delivery));
+            message.session_message = Some(delivery.origin);
             return Ok(message);
         }
     }

@@ -113,13 +113,20 @@ export type PluginPermissionReview = {
    */
   addedPermissions: string[];
 };
+/** Where the host offers a plugin view (`contributes.views[].placement`). */
+export type PluginViewPlacement = "workPanel" | "sidebar";
+
+/** How many live instances of a plugin view exist (`contributes.views[].scope`). */
+export type PluginViewScope = "global" | "project" | "session";
+
 /**
- * One plugin-contributed work panel view, resolved for the current window.
+ * One plugin-contributed view, resolved for the current window.
  *
  * The renderer never reads a manifest: the main process resolves the localized
  * title against the active locale, filters by permission, activation scope, and
  * entry existence, and hands over only what the panel menu has to draw. `icon`
- * is a token from the SDK's closed list, not plugin markup.
+ * is a token from the SDK's closed list, not plugin markup. Split the list with
+ * `workPanelViews` / `sidebarViews` rather than filtering `placement` inline.
  */
 export type PluginViewMeta = {
   pluginId: string;
@@ -134,6 +141,27 @@ export type PluginViewMeta = {
   icon?: string;
   order: number;
   acceptsTranscriptSelection?: boolean;
+  /** `"sidebar"` views are full pages opened from the sidebar, not work panel tabs. */
+  placement: PluginViewPlacement;
+  /** One live instance for the app, per project, or per conversation. */
+  scope: PluginViewScope;
+};
+
+/** A validated data-only group for the current local session and read generation. */
+export type ContextCardGroup = {
+  pluginId: string;
+  id: string;
+  title: string;
+  previewCount: number;
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string }[];
+  onAction?: string;
+  generation: string;
+};
+
+/** The host, not the caller, selects the exact action from its last successful read. */
+export type ContextCardActionRequest = Pick<ContextCardGroup, "pluginId" | "id" | "generation"> & {
+  sessionId: string;
+  itemId?: string;
 };
 
 /** A user-invoked text action available beside the Composer controls. */
@@ -365,6 +393,8 @@ export type PluginSummary = {
   settings?: PluginSettingDefinition[];
   /** Present while the plugin is loaded and its transform permission is granted. */
   composerTransforms?: PluginComposerTransformMeta[];
+  /** A live manifest opt-in. Only affects host-rendered rows in the plugin's activation scope. */
+  sessionCollaborationSidebar?: true;
   /** Live state of the plugin's `contributes.agentExtensions` modules, from
    * the most recent session that loaded them (spec 07-plugins/16 §11). */
   agentExtension?: PluginAgentExtensionStatus;

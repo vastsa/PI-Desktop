@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#181818" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light) and (max-width: 1023px)" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="referrer" content="no-referrer" />
     <title>PI-Desktop</title>
@@ -13,10 +14,14 @@
     <script src="/kit.js" defer></script>
     <script src="/markdown.js" defer></script>
     <script src="/model-picker.js" defer></script>
+    <script src="/attachments.js" defer></script>
+    <script src="/rail.js" defer></script>
+    <script src="/compose.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
     <div id="offline" class="status-pill" role="status" hidden></div>
+    <nav id="rail" class="rail" hidden></nav>
     <main id="app"></main>
     <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
     <div id="toast" class="toast" role="alert" hidden></div>
