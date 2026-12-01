@@ -61,7 +61,8 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
-import { TurnQueue } from "./turn-queue.js";
+import { hashInput, TurnQueue } from "./turn-queue.js";
+export { hashInput } from "./turn-queue.js";
 import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
 
 export type AgentHostOptions = {
@@ -717,6 +718,16 @@ export class AgentHost {
     });
   }
 
+  /** Reconcile Host-updated receipt previews without releasing a restored queue. */
+  async refreshDeliveries(sessionId: string): Promise<void> {
+    await this.withAdmission(sessionId, async () => {
+      const { changed, removed } = await this.queue.refreshDeliveries(sessionId);
+      const state = this.state(sessionId);
+      for (const entry of removed) await this.cancelQueued(state, this.ensureTurn(state, entry.id));
+      if (changed && !removed.length) this.notifyQueue(sessionId);
+    });
+  }
+
   /** Promote queued input and deliver it into the active turn when possible. */
   async prioritizeTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
     this.requireRole(principal, "turn/prioritize");
@@ -1023,7 +1034,6 @@ export class AgentHost {
           state.activeTurnId = turn.id;
           state.status = "running";
           this.renumberQueue(state);
-          this.renumberQueue(state);
           this.notifyQueue(sessionId);
           // The rest of the promoted block joins this turn as user input, so the
           // messages stay adjacent instead of waiting for their own turns
@@ -1079,7 +1089,9 @@ export class AgentHost {
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
       const head = await this.withAdmission(state.id, async () => {
         const record = this.queue.peek(state.id);
-        if (!record || record.priority === undefined || record.startGoal) return undefined;
+        // Receipt ledger inputs are immutable until their atomic Host claim;
+        // never steer a preview into a turn that may still own a previous value.
+        if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
         const active = state.turns.get(state.activeTurnId!);
         const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;
@@ -1107,7 +1119,6 @@ export class AgentHost {
           sessionId: state.id,
           turnId: runtimeTurnId,
           content: head.content,
-          ...(head.sessionMessageId ? { sessionMessageId: head.sessionMessageId } : {}),
           ...(head.userMessageId ? { userMessageId: head.userMessageId } : {}),
           ...(head.voiceOrigin ? { voiceOrigin: head.voiceOrigin } : {}),
           ...(head.attachments ? { attachments: head.attachments } : {}),
@@ -1539,20 +1550,6 @@ function requireSessionId(sessionId: string | undefined): string {
   return sessionId;
 }
 
-/** Small stable hash so a reused idempotency key with other input is detected. */
-export function hashInput(input: StartTurnParams["input"]): string {
-  const encoded = JSON.stringify({
-    text: input.text,
-    attachments: input.attachments ?? [],
-    ...(input.startGoal ? { startGoal: true } : {}),
-    ...(input.sessionMessageId ? { sessionMessageId: input.sessionMessageId } : {}),
-  });
-  let hash = 5381;
-  for (let index = 0; index < encoded.length; index += 1) {
-    hash = ((hash << 5) + hash + encoded.charCodeAt(index)) | 0;
-  }
-  return `${encoded.length}:${(hash >>> 0).toString(16)}`;
-}
 
 export type { UiMessage };
 

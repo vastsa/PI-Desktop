@@ -124,7 +124,7 @@ const ORDER_BY: &str = "ORDER BY (priority IS NULL) ASC, priority ASC, position 
 /// Append an entry. A reused `(session, principal, idempotencyKey)` returns
 /// the existing entry when the input hash matches and fails with
 /// `IDEMPOTENCY_CONFLICT` otherwise; a full queue fails with `QUEUE_FULL`.
-pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
+pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
     if let Some(origin) = &input.voice_origin {
         if origin.call_id.trim().is_empty()
             || origin.call_id.len() > 128
@@ -165,13 +165,36 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
             )
             .optional()?;
         if let Some(existing) = existing {
-            if existing.input_hash == input.input_hash && existing.start_goal == input.start_goal {
+            if existing.input_hash == input.input_hash
+                && existing.start_goal == input.start_goal
+                && existing.session_message_id == input.session_message_id
+            {
                 return Ok(existing);
             }
             return Err(anyhow!("IDEMPOTENCY_CONFLICT"));
         }
     }
     let tx = conn.unchecked_transaction()?;
+    if let Some(key) = &input.session_message_id {
+        if input.voice_origin.is_some()
+            || input.user_message_id.is_some()
+            || input.start_goal
+            || input.attachments.is_some()
+        {
+            return Err(anyhow!(
+                "INVALID_ARGUMENT: collaboration is a separate delivery"
+            ));
+        }
+        input.content = crate::session_collaboration::queue_content(db, &input.session_id, key)?;
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turn_queue WHERE session_id=?1 AND session_message_id=?2)",
+            params![input.session_id, key],
+            |r| r.get(0),
+        )?;
+        if present {
+            return Err(anyhow!("CONFLICT: delivery already has a queue entry"));
+        }
+    }
     let (count, max_position): (i64, i64) = tx.query_row(
         "SELECT COUNT(*), COALESCE(MAX(position), 0) FROM turn_queue WHERE session_id = ?1",
         params![input.session_id],
@@ -260,10 +283,13 @@ pub fn list(db: &Database, session_id: Option<&str>) -> Result<Vec<QueuedTurn>> 
 /// Remove one entry; `false` when it was not queued. Positions of the
 /// remaining entries keep their relative order.
 pub fn remove(db: &Database, id: &str) -> Result<bool> {
-    let removed = db
-        .conn()
-        .prepare_cached("DELETE FROM turn_queue WHERE id = ?1")?
-        .execute(params![id])?;
+    let tx = db.conn().unchecked_transaction()?;
+    let delivery = tx.query_row("SELECT session_id,session_message_id FROM turn_queue WHERE id=?1 AND session_message_id IS NOT NULL", [id],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+    if let Some((session, key)) = delivery {
+        crate::session_collaboration::cancel_entry(db, &session, &key)?;
+    }
+    let removed = tx.execute("DELETE FROM turn_queue WHERE id=?1", [id])?;
+    tx.commit()?;
     Ok(removed > 0)
 }
 
@@ -521,8 +547,13 @@ mod tests {
         let mut request = input(&session_id, "accepted voice request", Some("voice-request"));
         request.id = Some("voice-queue-entry".into());
         request.user_message_id = Some("voice-user-message".into());
-        request.session_message_id = Some("session-message".into());
         request.voice_origin = Some(origin.clone());
+        let mut mixed = request.clone();
+        mixed.session_message_id = Some("not-a-voice-receipt".into());
+        assert!(push(&db, mixed)
+            .unwrap_err()
+            .to_string()
+            .starts_with("INVALID_ARGUMENT"));
         let voice = push(&db, request.clone()).unwrap();
         let voice = prioritize(&db, &voice.id).unwrap().unwrap();
         drop(db);
@@ -535,10 +566,7 @@ mod tests {
             restored[0].user_message_id.as_deref(),
             Some("voice-user-message")
         );
-        assert_eq!(
-            restored[0].session_message_id.as_deref(),
-            Some("session-message")
-        );
+        assert!(restored[0].session_message_id.is_none());
         assert_eq!(restored[0].permission_mode, "ask");
         assert!(restored[1].voice_origin.is_none());
         assert!(restored[1].user_message_id.is_none());

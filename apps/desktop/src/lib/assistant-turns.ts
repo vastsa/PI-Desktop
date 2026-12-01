@@ -1,5 +1,4 @@
 import type {
-  ContextCompactionMark,
   HostedSearchRound,
   MessageUsage,
   UiMessage,
@@ -11,6 +10,7 @@ import {
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
 import { messageContentFacts } from "./transcript-summary";
+import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
 export type AssistantActivityItem =
   | { kind: "thinking"; message: UiMessage }
@@ -64,7 +64,7 @@ export type AssistantTurnEntry = {
 
 export type TranscriptEntry =
   | { kind: "message"; message: UiMessage }
-  | { kind: "compaction"; mark: ContextCompactionMark }
+  | { kind: "compaction"; mark: TranscriptCompactionMark }
   | AssistantTurnEntry;
 
 export function messageThinking(message: UiMessage): string {
@@ -295,7 +295,7 @@ export function buildDelegationReply(callId: string, messages: readonly UiMessag
  */
 export function buildTranscriptEntries(
   messages: UiMessage[],
-  compactions: readonly ContextCompactionMark[] = [],
+  compactions: readonly TranscriptCompactionMark[] = [],
 ): {
   entries: TranscriptEntry[];
   visible: UiMessage[];
@@ -306,7 +306,7 @@ export function buildTranscriptEntries(
   const visible = messages.filter(
     (message) => !message.parentToolCallId && isVisibleMessage(message),
   );
-  const anchored = new Map<string, ContextCompactionMark[]>();
+  const anchored = new Map<string, TranscriptCompactionMark[]>();
   for (const mark of compactions) {
     const marks = anchored.get(mark.throughMessageId);
     if (marks) marks.push(mark);
@@ -466,15 +466,7 @@ function reuseTranscriptEntry(
     return previous.message === next.message ? previous : next;
   }
   if (previous.kind === "compaction" && next.kind === "compaction") {
-    return previous.mark === next.mark ||
-      (previous.mark.id === next.mark.id &&
-        previous.mark.throughMessageId === next.mark.throughMessageId &&
-        previous.mark.generation === next.mark.generation &&
-        previous.mark.summaryTokens === next.mark.summaryTokens &&
-        previous.mark.summarized === next.mark.summarized &&
-        previous.mark.fallback === next.mark.fallback)
-      ? previous
-      : next;
+    return compactionMarksEqual(previous.mark, next.mark) ? previous : next;
   }
   if (previous.kind === "assistant-turn" && next.kind === "assistant-turn") {
     if (previous.id !== next.id) return next;

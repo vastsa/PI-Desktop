@@ -14,6 +14,7 @@ mod scheduled_settings;
 mod scheduled_tools;
 mod session_configuration;
 mod session_display;
+mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
 mod window_owner;
@@ -1238,6 +1239,16 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "INVALID_PARAMS",
             ));
         }
+    }
+    if object
+        .get("foregroundCacheWarmingEnabled")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(rpc_err(
+            1002,
+            "foregroundCacheWarmingEnabled must be a boolean",
+            "INVALID_PARAMS",
+        ));
     }
     if let Some(threshold_value) = object.get("largePasteThreshold") {
         let Some(threshold) = threshold_value.as_i64() else {
@@ -2489,7 +2500,7 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
         }
-        "review.turns" | "review.changes" | "review.context" => {
+        "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             let request = review::query::Request::parse(method, params)
                 .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
@@ -3566,42 +3577,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let ceiling = turn_permissions::parse_ceiling(params.get("permissionCeiling"))
-                .map_err(|message| rpc_err(1002, message, "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let provider = params.get("providerId").and_then(Value::as_str);
-            let model = params.get("modelId").and_then(Value::as_str);
-            let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
-                ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
-            }
-            .map_err(session_collaboration_rpc_err)?;
-            if let Some(ceiling) = ceiling.as_deref() {
-                // A turn that cannot hold its ceiling must not run at all.
-                if let Err(error) = turn_permissions::record(st.db.conn(), &turn_id, ceiling) {
-                    let code = "PERMISSION_CEILING_UNAVAILABLE";
-                    let mut message = error.to_string();
-                    if let Err(end_error) = sessions::end_turn_settling(
-                        &st.db,
-                        &turn_id,
-                        "error",
-                        Some(code),
-                        None,
-                        false,
-                        false,
-                    ) {
-                        message = format!("{message}; closing the turn failed: {end_error}");
-                    }
-                    return Err(rpc_err(1000, message, code));
-                }
-            }
-            Ok(json!({ "turnId": turn_id, "permissionCeiling": ceiling }))
+            session_turn_admission::begin(&st.db, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3672,7 +3649,7 @@ async fn handle_request(
                 } else if message.starts_with("session not found") {
                     rpc_err(1007, message, "SESSION_NOT_FOUND")
                 } else {
-                    rpc_err(1000, message, "INTERNAL")
+                    session_collaboration_rpc_err(e)
                 }
             })?;
             Ok(json!({ "entry": entry }))
@@ -11653,6 +11630,20 @@ mod image_generation_settings_tests {
 #[cfg(test)]
 mod update_settings_tests {
     use super::*;
+
+    #[test]
+    fn foreground_cache_warming_settings_require_boolean() {
+        for value in [json!(null), json!("true"), json!(1), json!([]), json!({})] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": value})).is_err()
+            );
+        }
+        for enabled in [true, false] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": enabled})).is_ok()
+            );
+        }
+    }
 
     #[test]
     fn validates_update_preference_and_reminder_version() {

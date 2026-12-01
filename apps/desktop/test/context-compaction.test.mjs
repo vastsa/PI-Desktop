@@ -368,13 +368,13 @@ test("the transcript shows one row per compaction, the inspector the newest", ()
   assert.match(runtime, /checkpointDetailsWithGeneration/);
   assert.match(runtime, /mark: contextCompactionMark\(checkpoint\)/);
   // Both the durable records and the live event feed the same per-session list.
-  assert.match(store, /sessionCompactions: Record<string, \(ContextCompactionMark & \{ summary\?: string \}\)\[\]>/);
+  assert.match(store, /sessionCompactions: Record<string, TranscriptCompactionMark\[\]>/);
   assert.match(store, /rememberSessionCompactions\(id, detail\.session\)/);
   assert.match(store, /event\.type === "compaction_end" && event\.ok && event\.mark/);
   assert.match(store, /withCompactionMark\(/);
   assert.match(store, /withoutRecordKey\(state\.sessionCompactions, id\)/);
   // One transcript row each, anchored on the message the checkpoint covers.
-  assert.match(turns, /\{ kind: "compaction"; mark: ContextCompactionMark \}/);
+  assert.match(turns, /\{ kind: "compaction"; mark: TranscriptCompactionMark \}/);
   assert.match(turns, /anchored\.get\(message\.id\)/);
   assert.match(transcript, /function CompactionRow\(\{ mark \}/);
   assert.match(transcript, /chat\.compactionRow/);

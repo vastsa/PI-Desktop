@@ -1,4 +1,7 @@
-# 04. Data Storage (Schema v35)
+# 04. Data Storage (Schema v36)
+
+The Shared TypeScript schema version mirrors the current Rust storage version.
+Changing the storage schema does not by itself change the IPC protocol version.
 
 ### Project path aliases (#2148)
 
@@ -1063,7 +1066,7 @@ The row content is bounded at 500 Unicode scalar values, contains no NUL, and
 is trimmed before storage. TodoWrite is the only writer; renderer and sidecar
 code access this state through host RPC.
 
-### 4.6c session collaboration ledger — Host-owned delivery state (schema v16)
+### 4.6c session collaboration ledger — Host-owned delivery state (schema v16; batching v36)
 
 ```sql
 CREATE TABLE session_collaboration_links (
@@ -1098,8 +1101,13 @@ CREATE TABLE session_collaboration_messages (
   UNIQUE(plugin_id, source_session_id, idempotency_key)
 );
 
-CREATE UNIQUE INDEX idx_session_collaboration_turn
-  ON session_collaboration_messages(turn_id) WHERE turn_id IS NOT NULL;
+CREATE TABLE completion_batch_members (
+  arrival INTEGER PRIMARY KEY,
+  receipt_id TEXT NOT NULL UNIQUE REFERENCES session_collaboration_messages(id) ON DELETE CASCADE,
+  batch_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_collaboration_single_turn ON session_collaboration_messages(turn_id)
+  WHERE turn_id IS NOT NULL AND kind <> 'completion';
 CREATE UNIQUE INDEX idx_session_collaboration_receipt
   ON session_collaboration_messages(reply_to_message_id)
   WHERE kind = 'completion';
@@ -1115,7 +1123,7 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   receipt outlive a deleted sender. Read projections therefore report such
   references with `available: false` instead of dropping the row.
 - `turn_queue.session_message_id` binds a queued Agent Host admission to its
-  ledger row. A retry with the same `(plugin_id, source_session_id,
+  ledger row or stable completion batch key. A retry with the same `(plugin_id, source_session_id,
   idempotency_key)` returns the original delivery; changing its target, body,
   kind, or callback flag fails with `IDEMPOTENCY_CONFLICT`.
 - A callback is a `kind = 'completion'` row with
@@ -1123,6 +1131,10 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   index and the host settlement transaction make callback creation
   at-most-once. Callback bodies contain a bounded result/error projection; the
   original target transcript remains the full source of truth.
+  Compatible, unclaimed callbacks to the same target can share a queue entry
+  and a turn. Membership records preserve each receipt's id and durable arrival
+  order. The queue preview can change until the transaction that claims the
+  batch; a later receipt cannot change already claimed input.
 - The host snapshots the sender's effective permission ceiling and rejects a
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.
@@ -1847,6 +1859,10 @@ truncating at a guessed position.
   not whether a ceiling bound it, so the migration uses that mode (`ask` for an
   unrecognized value) as its ceiling: a restored remote entry cannot start
   broader than it was admitted. The migration keeps a v34 backup.
+- **Schema v36** records ordered completion batch membership and permits
+  multiple completion receipts to share one turn. Migration backs up v35 and
+  registers existing receipts as singletons without rewriting transcript text,
+  changing queue identities, or replaying settled work.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded

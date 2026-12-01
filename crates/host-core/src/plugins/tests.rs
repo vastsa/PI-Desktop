@@ -1185,6 +1185,50 @@ fn view_contributions_require_permission_and_an_existing_entry() {
 }
 
 #[test]
+fn view_contributions_validate_placement_and_scope() {
+    let dir = tempdir().unwrap();
+    let write_view = |name: &str, extra: Value| {
+        let root = dir.path().join(name);
+        let mut view = json!({ "id": "a", "title": "A", "entry": "views/a.html" });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": [view] }), json!(["ui.view"])),
+            &[("views/a.html", "<html></html>")],
+        );
+        root
+    };
+
+    let sidebar = write_view("sidebar", json!({ "placement": "sidebar" }));
+    assert!(PluginManager::read_manifest(&sidebar).is_ok());
+    for scope in ["global", "project", "session"] {
+        let root = write_view(
+            &format!("scope-{scope}"),
+            json!({ "placement": "sidebar", "scope": scope }),
+        );
+        assert!(PluginManager::read_manifest(&root).is_ok());
+    }
+
+    let bad_placement = write_view("bad-placement", json!({ "placement": "composer" }));
+    assert!(read_manifest_err(&bad_placement).contains("placement must be"));
+    let bad_scope = write_view("bad-scope", json!({ "scope": "window" }));
+    assert!(read_manifest_err(&bad_scope).contains("scope must be global, project or session"));
+    let sidebar_selection = write_view(
+        "sidebar-selection",
+        json!({ "placement": "sidebar", "acceptsTranscriptSelection": true }),
+    );
+    assert!(read_manifest_err(&sidebar_selection)
+        .contains("cannot accept transcript selection in the sidebar"));
+    let docked_selection = write_view(
+        "docked-selection",
+        json!({ "placement": "workPanel", "acceptsTranscriptSelection": true }),
+    );
+    assert!(PluginManager::read_manifest(&docked_selection).is_ok());
+}
+
+#[test]
 fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
     let ship = tempdir().unwrap();
     let plugin_manifest = |version: &str| {
@@ -2227,6 +2271,25 @@ fn launcher_trigger_entries_are_capped_and_must_be_an_array() {
     );
     assert!(read_manifest_err(&not_an_object)
         .contains("contributes.launcherTriggers entry must be an object"));
+}
+
+#[test]
+fn collaboration_sidebar_is_a_data_free_opt_in() {
+    let dir = tempdir().unwrap();
+    for value in [
+        json!(true),
+        json!(false),
+        Value::Null,
+        json!({"renderer": "custom"}),
+    ] {
+        let valid = value == json!(true);
+        write_plugin(
+            dir.path(),
+            capability_manifest(json!({"sessionCollaborationSidebar": value}), json!([])),
+            &[],
+        );
+        assert_eq!(PluginManager::read_manifest(dir.path()).is_ok(), valid);
+    }
 }
 
 #[test]

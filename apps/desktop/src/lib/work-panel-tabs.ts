@@ -1,3 +1,6 @@
+// Type-only: this module stays a dependency-free leaf that tests load alone.
+import type { PluginViewPlacement } from "@pi-desktop/shared";
+
 export type WorkPanelTabKind =
   | "new"
   | "review"
@@ -210,13 +213,20 @@ export function fileManagerPluginTab(location: string): WorkPanelTab {
 /** The identity of one plugin-contributed view, as tabs and manifests key it. */
 export type PluginViewRef = { pluginId: string; viewId: string };
 
-/** Whether that view is currently launchable in the work panel. */
+/**
+ * Whether that view is currently launchable in the work panel. A sidebar page
+ * is never a dock target, even when a plugin update moved a view there (the
+ * same rule as `workPanelViews` in `@pi-desktop/shared`).
+ */
 export function hasPluginView(
-  views: readonly PluginViewRef[],
+  views: readonly (PluginViewRef & { placement?: PluginViewPlacement })[],
   target: PluginViewRef,
 ): boolean {
   return views.some(
-    (view) => view.pluginId === target.pluginId && view.viewId === target.viewId,
+    (view) =>
+      view.placement !== "sidebar" &&
+      view.pluginId === target.pluginId &&
+      view.viewId === target.viewId,
   );
 }
 
@@ -229,7 +239,7 @@ export function hasPluginView(
  */
 export function preferredFileWorkPanelTab(
   path: string,
-  pluginViews: readonly PluginViewRef[],
+  pluginViews: readonly (PluginViewRef & { placement?: PluginViewPlacement })[],
 ): WorkPanelTab {
   return hasPluginView(pluginViews, FILE_MANAGER_PLUGIN_TAB)
     ? fileManagerPluginTab(path)

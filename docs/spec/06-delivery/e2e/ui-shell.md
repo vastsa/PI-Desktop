@@ -3,6 +3,46 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
+
+- Enter an isolated local conversation. Hold one source: no partial card, then
+  one complete default-open card without stealing focus. Close and reopen by
+  keyboard: no new source reads, loading frame or entry animation. Save the
+  default closed, restart, and verify no automatic reads. Measure the nav gap
+  and unchanged transcript/composer geometry at both widths.
+- Toggle groups independently; More / All must not double as disclosure. The
+  branch is a text label. No native commit history appears with extensions
+  disabled. With a compatible File Manager in a supported local repository,
+  verify its contribution lists recent commits; **All** opens Source Control →
+  History without a host dialog, and a row opens that commit in File Manager.
+- Seed more than 64 changed files. The preview reports the full count and its
+  action opens the session's right-side Review tab without a modal. The card
+  remains open. A file opens its latest recorded snapshots.
+- Seed seven subagents with running, failed and completed outcomes. Verify
+  distinct avatars and a running ring that stops animating with reduced motion.
+  Each row shows its model and recorded elapsed time, total tokens and output
+  speed where available. Only five and a half rows fit before inline scrolling;
+  the group has no All button. A row opens that delegate's recorded transcript.
+- A plugin group with `onAction` runs it directly via **All**; otherwise overflow
+  opens the host list with source, count, rows and available details and status.
+  A failing source/action leaves its peers usable. Closing a modal returns to
+  its original control. Opening Review or a delegate does not dismiss the card.
+- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+  and outside focus must not close it. Switch during reads/actions, change
+  scope, leave chat or select a remote/imported session: no stale data.
+- In Recent and Projects, assert nine other roots plus one creator and all of
+  its workers. Check folded, expanded, load more, pin, orphan and disabled plugin.
+- Before opening any work panel, check eligible bundled Files and Browser chrome
+  prewarm without attachment, a session, location or access to workspace data.
+  Open two files and revisit one; preserve editor drafts and view identity.
+  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
+- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
+  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
+  two opens, retained draft, unload cleanup, cold load).
+- Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
 
 - Leave Review selected and the dock collapsed in B. Open File Manager from the

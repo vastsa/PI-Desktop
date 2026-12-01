@@ -46,12 +46,12 @@ impl Request {
     }
 }
 
-struct Turn {
+struct Turn<T = Value> {
     position: usize,
     id: String,
     created_at: String,
     title: String,
-    changes: Vec<Value>,
+    changes: Vec<T>,
     snapshots: HashSet<String>,
     totals: Option<(u64, u64)>,
 }
@@ -199,7 +199,11 @@ fn project(
     Ok(Some((snapshot, result)))
 }
 
-fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Result<Vec<Turn>> {
+fn collect_with<T>(
+    db: &Database,
+    session_id: &str,
+    mut project_change: impl FnMut(&MessageRecord, &Value, &Value) -> Result<Option<(String, T)>>,
+) -> Result<Vec<Turn<T>>> {
     let records =
         sessions::dedupe_records(transcripts::read_transcript(db.data_dir(), session_id)?);
     let mut stmt = db.conn().prepare(
@@ -208,7 +212,7 @@ fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Re
     let indexed: HashMap<String, String> = stmt
         .query_map([session_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut turns: Vec<Turn> = Vec::new();
+    let mut turns: Vec<Turn<T>> = Vec::new();
     let mut turn_users = HashMap::new();
     let mut fallback = Vec::with_capacity(records.len());
     let mut current = None;
@@ -276,9 +280,7 @@ fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Re
             continue;
         };
         for raw in reviews(block) {
-            if let Some((snapshot, projected)) =
-                project(db, session_id, record, block, raw, workspace_root)?
-            {
+            if let Some((snapshot, projected)) = project_change(record, block, raw)? {
                 if seen.insert(snapshot.clone()) {
                     // Match the file list: sum the saved counters once per snapshot.
                     // Preview availability is independent of these recorded values.
@@ -300,6 +302,14 @@ fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Re
         .collect())
 }
 
+fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Result<Vec<Turn>> {
+    collect_with(db, session_id, |record, block, raw| {
+        project(db, session_id, record, block, raw, workspace_root)
+    })
+}
+
+mod file_summary;
+
 pub(crate) fn execute(
     db: &Database,
     method: &str,
@@ -316,6 +326,9 @@ pub(crate) fn execute(
                 .ok_or_else(|| anyhow!("snapshotId required"))?,
             request.context.ok_or_else(|| anyhow!("context required"))?,
         );
+    }
+    if method == "review.sessionFiles" {
+        return file_summary::session_files(db, &request.session_id);
     }
     let turns = collect(db, &request.session_id, workspace_root)?;
     let limit = request.limit.unwrap_or(50).clamp(1, 100) as usize;
