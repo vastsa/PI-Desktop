@@ -16,6 +16,7 @@ export const deEntries: ChangelogEntry[] = [
       "Verfolge Status und Nutzung von Subagenten in der Sitzungskontextkarte und wähle Topologie oder Einzelzeilen in den Konversationseinstellungen.",
       "Lang laufende Bash-Befehle geben nach einer ersten Wartezeit die Kontrolle zurück und laufen im Hintergrund weiter; optional melden sie Ergebnisse und setzen eine untätige Unterhaltung fort.",
       "Sende markierten Text und Datei-Zeilenreferenzen aus dem Dateimanager an den Composer und füge Bilddateien als Bildanhänge ein.",
+      "Plugins können Einträge in der linken Seitenleiste hinzufügen, die als Seite in der Mitte öffnen, und Ansichten global, pro Projekt oder pro Unterhaltung festlegen; Projektansichten bleiben beim Wechsel zwischen Unterhaltungen desselben Projekts erhalten.",
       "Ältere MCP-Server verbinden sich nach vorübergehenden HTTP+SSE-Fehlern erneut, statt dauerhaft unbrauchbar zu bleiben.",
       "Aktiviere optional sandboxgeschützte Codemode-Skripte mit begrenzter Ausführung und Modellhilfen; standardmäßig deaktiviert.",
       "Aktiviere für benutzerdefinierte Anthropic-kompatible Modelle die Wiedergabe unsignierter Denkblöcke; ohne Aktivierung bleibt das bisherige Provider-Verhalten bestehen.",

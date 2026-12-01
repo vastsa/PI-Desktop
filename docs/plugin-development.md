@@ -726,6 +726,36 @@ and `fs.reveal` for the two actions only the host can perform, and its plugin-ow
 `onPanelInvoke` operations. Custom channels must validate their own payloads;
 they are not automatically converted into permission-gated `pi.fs` calls.
 
+### 6.8.1 Sidebar pages and view scope
+
+Two optional fields change where a view lives and how many pages it has:
+
+```json
+{
+  "contributes": {
+    "views": [
+      { "id": "board", "title": "Board", "icon": "list-checks", "entry": "views/board.html", "placement": "sidebar" },
+      { "id": "notes", "title": "Project notes", "icon": "book", "entry": "views/notes.html", "scope": "project" }
+    ]
+  },
+  "permissions": ["ui.view"]
+}
+```
+
+- `placement: "sidebar"` adds an entry to the left navigation, after New task,
+  Scheduled tasks, and Plugin market, that opens the view as a full page in the
+  center. The host draws the page header. Back / forward and a second click on
+  the entry return to where the user came from. A sidebar page is not a work
+  panel tab: it cannot set `acceptsTranscriptSelection` and `pi.ui.revealView`
+  does not show it.
+- `scope` is `global` (default, one page for the app), `project` (one page per
+  local project), or `session` (one page per local conversation). Scoped pages
+  receive `piViewScope` plus `piProjectPath` and/or `piSessionId` in their URL.
+  A project view stays on screen, without reloading, while the user switches
+  between conversations of that project.
+
+`examples/plugins/view-scope` shows all three combinations.
+
 ### 6.9 MCP server
 
 MCP servers are declarative. A local server requires `mcp.server.local`; a

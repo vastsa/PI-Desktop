@@ -16,6 +16,7 @@ export const enEntries: ChangelogEntry[] = [
       "Follow subagent status and usage in the session context card, and choose Topology or Single rows in Conversation settings.",
       "Long-running Bash commands return control after an initial wait and can continue in the background; optionally report results and resume an idle conversation when finished.",
       "Send selected text and file-line references from the File Manager to the Composer, and paste image files as image attachments.",
+      "Plugins can add left-sidebar pages that open in the center, and scope views globally, per project, or per conversation; project views stay open while switching conversations in that project.",
       "Reconnect legacy MCP servers after transient HTTP+SSE failures instead of leaving them unusable.",
       "Opt into sandboxed Codemode scripts with bounded execution and model helpers, while keeping the feature off by default.",
       "Configure custom Anthropic-compatible models to replay unsigned thinking blocks; existing provider behavior remains unchanged unless enabled.",
