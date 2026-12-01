@@ -1743,6 +1743,8 @@ with only Host API controlled. Running-turn configuration remains queued.
      request through the real Anthropic adapter to an intercepted HTTP boundary.
      Confirm the sibling does not supply chat limits, reasoning levels or effort
      mappings.
+  6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
+     IDs with the owner records absent; repeat after a catalog refresh.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1750,13 +1752,19 @@ with only Host API controlled. Running-turn configuration remains queued.
   exact models.dev match supplies its chat limits and reasoning shape. The
   selected adapter keeps its wire behavior, and Copilot Bearer authentication
   remains unchanged.
+  The retired Sonnet 4.5 IDs keep their known limits and capabilities on the
+  relay without borrowing prices or routing, inventing variants, or adding IDs
+  to a named provider's model list. Current catalog matches and endpoint-reported
+  limits still take precedence.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security
 - **Milestone**: M6+
 - **Status**: OAuth-to-runtime-binding-to-adapter HTTP contract automated in
-  `apps/desktop/test/vendor-oauth-login.test.mjs`. Full provider-dialog journey
-  Draft. No live account or paid provider request is required for this fixture.
+  `apps/desktop/test/vendor-oauth-login.test.mjs`; relay discovery, lookup, and
+  refresh covered by `provider-endpoint-metadata.test.mjs` and
+  `models-dev-catalog.test.mjs`. Full provider-dialog journey Draft. No live
+  account or paid provider request is required for these fixtures.
 
 ## E2E-PROVIDER-custom-form-excludes-account-formats: Keep account APIs out of new custom services
 
