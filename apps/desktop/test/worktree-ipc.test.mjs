@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { IPC } from "@pi-desktop/shared";
-import { registerSessionGitInspector } from "../electron/main/ipc/session-git-inspector.ts";
 import { registerWorktreeIpc } from "../electron/main/ipc/worktree-ipc.ts";
 
 function setup(responses = {}) {
@@ -40,21 +39,6 @@ test("Git context forwards only the local session identity, never a path or revi
   }
   await assert.rejects(invoke(IPC.invoke.sessionGitContext, { path: "/tmp" }));
   assert.deepEqual(calls, [{ method: "worktree.sessionContext", params: { sessionId: "s1" } }]);
-});
-
-test("Git-detail reads are main-frame only and accept only host-returned snapshot selections", async () => {
-  const handlers = new Map(), calls = []; const frame = {}; const sender = { mainFrame: frame };
-  let host = { call: async (method, args) => { calls.push([method,args]); return {}; } };
-  registerSessionGitInspector({ handleWithEvent:(id,fn)=>handlers.set(id,fn), assertMainWindowSender:e=>assert.equal(e.sender,sender) },()=>host);
-  const event = {sender,senderFrame:frame}, id='ab'.repeat(20), input={sessionId:'local',head:id,hash:id,path:'file [1].ts',offset:30};
-  await handlers.get(IPC.invoke.sessionGitHistory)(event,input);
-  await handlers.get(IPC.invoke.sessionGitCommit)(event,input);
-  await handlers.get(IPC.invoke.sessionGitDiff)(event,input);
-  assert.deepEqual(calls,[['worktree.sessionHistory',{sessionId:'local',head:id,offset:30}],['worktree.sessionCommit',{sessionId:'local',head:id,hash:id}],['worktree.sessionDiff',{sessionId:'local',head:id,hash:id,path:'file [1].ts'}]]);
-  for(const invalid of [{...input,head:'HEAD~1'},{...input,hash:'HEAD'},{...input,path:'../secret'},{...input,offset:-1},{...input,sessionId:'remote:a'}])
-    await assert.rejects(handlers.get(IPC.invoke.sessionGitDiff)(event,invalid));
-  await assert.rejects(handlers.get(IPC.invoke.sessionGitDiff)({sender,senderFrame:{}},input)); assert.equal(calls.length,3);
-  host=null; await assert.rejects(handlers.get(IPC.invoke.sessionGitCommit)(event,input),/unavailable/);
 });
 
 test("reveal opens the host-resolved folder and never returns its path", async () => {

@@ -72,7 +72,7 @@ export function ConversationSettings({
           <SettingsMenuSelect label={t("settings.subagentStyle")} value={resolveSubagentStyle(settings)}
             options={[
               { id: "transcript", label: t("settings.subagentStyleTranscript") },
-              { id: "bar", label: t("settings.subagentStyleBar") },
+              { id: "rows", label: t("settings.subagentStyleRows") },
             ]}
             onChange={value => { if (isSubagentStyle(value)) void saveSettings({ subagentStyle: value }); }}
           />

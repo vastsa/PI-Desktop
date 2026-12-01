@@ -908,34 +908,33 @@ Reveal the first settled snapshot at once, without focusing on automatic open.
 Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
 another owner's data or dispatch a superseded plugin grant. The overlay sits
 12px below the navigation, 340–410px wide subject to the available space.
-It does not move the transcript, composer or resize handles. Only the toolbar toggle
-or card close button dismisses it. Outside clicks, Escape, focus changes,
-opening Review/a file/task and navigating between context details do not.
-Closing a detail dialog returns to its originating control and preserves the
-card's disclosure state. Switching sessions or leaving chat discards the old
-owner's context.
+It does not move the transcript, composer or resize handles. Only the toolbar
+toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
+changes, and opening a detail or work panel view do not. Closing a detail dialog
+returns to its originating control. Switching sessions or leaving chat discards
+the old owner's context.
 
-The compact branch button in the card header opens native, paginated history
-for the session checkout. Lists show the short hash and the first paragraph
-on one ellipsized line. Details retain the full recorded metadata, changed files
-and read-only diffs. Open an existing file in the authorized bundled File Manager,
-or the session-native file tab if it is unavailable. Never substitute a fuzzy
-match or the parent checkout. **Current session changes → All** opens native
-Review in the right work panel directly, with no intermediate dialog. Each
-preview file opens its recorded Review snapshots. **Subagents → All** shows
-the total and counts by observed status, plus the task, model when recorded,
-and status for each delegation. Each row opens its own transcript. Counts
-describe actual deduplicated delegations in the session's loaded reading range,
-not lifecycle polls, the agent catalog, or sibling sessions.
+The header labels the session checkout's branch without a click action. The
+host does not list commits; a compatible File Manager may contribute a history
+preview. Its **All** opens Source Control → History, and a row opens the
+corresponding commit in that view. The session changes group still opens native
+Review directly, and each file opens its recorded snapshots.
 
-Nonempty groups have independently collapsible headers, even for a single
-item. Expanded groups preview three rows by default (or a plugin’s declared
-preview count), in a height-bounded region. **More / All** is separate from
-disclosure, remains available when collapsed, and navigates rather than
-expanding the preview. Contributed groups open a bounded host-rendered overview
-with their source, count, details, statuses and actionable or passive rows. The
-declared group action remains available in the overview. A failed source does
-not remove its peers; empty and failed snapshots have explicit states.
+Subagents are a live list of deduplicated delegations in the loaded transcript,
+not lifecycle polls, the agent catalog or sibling sessions. The list grows to
+five and a half rows, then scrolls in place, without an All action. A running
+avatar has a rotating ring (static with reduced motion); terminal avatars
+distinguish outcomes. Each row shows the model, elapsed time, cumulative tokens
+and average output tokens per elapsed second when recorded. Resumed work
+contributes to the same row; missing measurements are not estimated. Each row
+opens that delegate's transcript in the Work panel.
+
+Nonempty groups are independently collapsible. Other groups preview three rows
+by default (or the plugin's declared count). More / All is independent of
+disclosure and stays available when collapsed. For plugin groups, **All** runs
+the declared `onAction` directly; without an action, overflow opens a bounded
+host list showing source, count, rows and available details and statuses. A
+failed source does not remove its peers.
 
 ### 4.3 Layout
 
@@ -1037,9 +1036,9 @@ Within the process, the `Transcript display` mode decides the grouping.
 `fully-folded` (the default; absent or unknown values use it) forms ordinary
 activity groups from contiguous tool/search/thinking segments between ordinary
 assistant progress paragraphs, and keeps `Bash`/run aliases inside the group
-around them. With **In transcript**, a `Task` delegation keeps its own topology
-and is not duplicated inside an ordinary group. With **Composer bar**, it is an
-ordinary expandable tool row instead. `command-first` keeps those groups but lifts every
+around them. With **Topology**, a `Task` delegation keeps its own topology and
+is not duplicated inside an ordinary group. With **Single rows**, each `Task`
+becomes a compact card in the process. `command-first` keeps those groups but lifts every
 `Bash`/run alias into a standalone row beside them: adjacent calls stay separate,
 a row's detail stays closed until the user opens it, and a normal assistant
 progress message or a command ends the current group. `flat` renders no nested
@@ -2793,12 +2792,13 @@ twice.
 
 ### 9.9 Delegation cards and fan-out topology (D201, D265, D268, D271, D302, D319, D323, ADR 0062)
 
-With **Composer bar**, `Task` calls remain ordinary expandable tool rows in the
-transcript throughout their lifecycle. The bar disappears when work settles;
-no inline topology card replaces it. Switching styles changes neither tool
-history nor the delegate's Work panel record.
+With **Single rows**, one compact card per `Task` shows the avatar, status,
+resolved model and description. The card opens the delegate's Work panel record
+instead of expanding tool output inline. It remains after settlement; Stop is
+available only while stoppable. Neither style attaches a bar to the composer.
+Switching styles does not change tool history or the Work panel record.
 
-With the default **In transcript** style, a `Task` call is a delegation node, not a compact tool
+With the default **Topology** style, a `Task` call is a delegation node, not a compact tool
 row — one delegation reads the same as a fan-out (D265). The node names the
 delegate it ran, taken from the rows it produced or, before any arrived, from
 the call's own `agent` argument, and carries the call's short `description`. The
