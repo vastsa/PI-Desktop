@@ -6,7 +6,7 @@
 .session-context-surface[hidden] { display: none; }
 .session-context-surface {
   position: absolute;
-  --context-top: calc(var(--ds-toolbar-height) + 12px);
+  --context-top: calc(var(--ds-toolbar-height) + 8px);
   inset-block-start: var(--context-top);
   inset-inline-end: 12px;
   z-index: 8;
@@ -16,10 +16,29 @@
   max-height: calc(100% - var(--context-top) - 8px - min(var(--composer-dock-height, 168px), 42%));
   display: flex;
   flex-direction: column;
+  /* A frosted layer over the transcript, edged by a hairline lift rather than
+     a drawn border, so the card floats with the chrome instead of boxing it. */
+  background: color-mix(in oklab, var(--ds-bg-elevated-opaque) 78%, transparent);
+  backdrop-filter: saturate(1.6) blur(40px);
+  -webkit-backdrop-filter: saturate(1.6) blur(40px);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-dialog);
+  transform-origin: top right;
+  animation: session-context-in var(--motion-duration-normal) var(--motion-ease-out);
+}
+.session-context-surface:dir(rtl) { transform-origin: top left; }
+@keyframes session-context-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+/* 78% white over white is invisible: light keeps an opaque plate and the
+   model menu's stroke-and-lift shadow, as the composer menus do. */
+:root[data-theme="light"] .session-context-surface {
   background: var(--ds-bg-elevated-opaque);
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--ds-shadow-dialog);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--ds-shadow-model-menu);
 }
 .session-context-card.panel-card {
   min-height: 0; display: flex; flex-direction: column; background: transparent;
@@ -27,23 +46,35 @@
 .session-context-heading, .session-context-dialog > header {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
 }
-.session-context-heading { padding: 12px 12px 8px 16px; }
+.session-context-heading { align-items: center; padding: 8px 8px 4px 14px; }
+.session-context-card:has(> .session-context-body:empty) .session-context-heading { padding-block-end: 8px; }
 .session-context-heading > div, .session-context-dialog header > div { min-width: 0; overflow-wrap: anywhere; }
+/* Title and branch share one line; the branch shrinks first. */
+.session-context-heading > div { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .session-context-heading h2, .session-context-group h3, .session-context-dialog :is(h2, h3, h4) { margin: 0; }
-.session-context-heading h2 { font-size: var(--text-md-plus); line-height: var(--leading-body); font-weight: var(--font-weight-semibold); }
-.session-context-branch {
-  display: flex; align-items: center; gap: 4px; max-width: 100%; min-height: 22px; margin: 0;
-  color: var(--ds-text-secondary); font-size: var(--text-xs);
+.session-context-heading h2 {
+  flex: none; font-size: var(--text-sm-plus); line-height: var(--leading-compact-plus); font-weight: var(--font-weight-semibold);
+  color: var(--ds-text-primary);
 }
-.session-context-branch span { min-width: 0; overflow-wrap: anywhere; }
+.session-context-branch {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; height: 20px; margin: 0; padding: 0 7px;
+  border-radius: var(--radius-full); background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: var(--leading-compact-plus);
+}
+.session-context-branch svg { color: var(--ds-text-muted); }
+.session-context-branch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-context-card svg, .session-context-dialog svg { flex-shrink: 0; }
 .session-context-open {
   flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
-  border-radius: var(--radius-2xs); background: transparent; color: var(--ds-text-muted);
+  border-radius: var(--radius-xs); background: transparent; color: var(--ds-text-muted);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 .session-context-open:hover { color: var(--ds-text-primary); background: var(--ds-bg-hover); }
-.session-context-body { min-height: 0; padding: 0 8px 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.session-context-group { border-top: 1px solid var(--ds-border-default); padding-block: 4px; }
+.session-context-body { min-height: 0; padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.session-context-body:empty { display: none; }
+/* Divider-free (D297): groups separate by rhythm, not rules. */
+.session-context-group { padding-block: 2px; }
+.session-context-group + .session-context-group { margin-block-start: 4px; }
 .session-context-group-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
 .session-context-group-head h3 { min-width: 0; }
 .session-context-disclose.btn, .session-context-more.btn, .session-context-row.btn { border-radius: var(--radius-2xs); }
