@@ -7,7 +7,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
 const MAX_CREATED_SESSIONS: i64 = 8;
-const MAX_DISCOVERABLE_SESSIONS: i64 = 100;
+pub(super) const MAX_DISCOVERABLE_SESSIONS: i64 = 100;
 
 /// A ledger reference survives the deletion of the session it points at, so it
 /// reports availability instead of silently disappearing.
@@ -263,6 +263,53 @@ pub(super) fn summary(db: &Database, id: &str) -> Result<Value> {
     Ok(value)
 }
 
+struct ListRow {
+    id: String,
+    title: String,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    provider_name: Option<String>,
+    model_name: Option<String>,
+    updated_at: i64,
+}
+
+fn list_entry(db: &Database, row: ListRow) -> Result<Value> {
+    let model_key = match (row.provider_id.as_deref(), row.model_id.as_deref()) {
+        (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
+            Some(format!("{provider}/{model}"))
+        }
+        _ => None,
+    };
+    let model_name = row.model_name.or(row.model_id);
+    let mut item = json!({
+        "sessionId": row.id,
+        "title": row.title,
+        "status": status(db, &row.id)?,
+        "updatedAt": ms_to_ts(row.updated_at),
+    });
+    if let Some(model) = model_key {
+        item["modelKey"] = json!(model);
+    }
+    if let Some(name) = row.provider_name {
+        item["providerName"] = json!(name);
+    }
+    if let Some(name) = model_name {
+        item["modelName"] = json!(name);
+    }
+    if let Some(created_by) = creator(db, &row.id)? {
+        item["createdBySession"] = created_by;
+    }
+    let created = created_sessions(db, &row.id)?;
+    if !created.is_empty() {
+        item["createdSessions"] = json!(created);
+    }
+    Ok(item)
+}
+
+/// Discover sessions the Host will accept as collaboration peers. The same
+/// Agent-permission policy as send/spawn is applied, and the result stays
+/// bounded by `MAX_DISCOVERABLE_SESSIONS` after that filter — not before it,
+/// so newer contract sessions cannot crowd eligible peers out of the window.
 pub(super) fn list(db: &Database) -> Result<Value> {
     let mut statement = db.conn().prepare_cached(
         "SELECT s.id,COALESCE(NULLIF(s.title,''),s.id),s.provider_id,s.model_id,
@@ -270,57 +317,51 @@ pub(super) fn list(db: &Database) -> Result<Value> {
         FROM sessions s
         LEFT JOIN providers p ON p.id=s.provider_id
         LEFT JOIN models m ON m.provider_id=s.provider_id AND m.model_id=s.model_id
-        WHERE s.deleted_at IS NULL AND s.mode='agent'
-        ORDER BY s.updated_at DESC,s.id DESC LIMIT ?1",
+        WHERE s.deleted_at IS NULL
+          AND (?1 IS NULL OR s.updated_at < ?1 OR (s.updated_at = ?1 AND s.id < ?2))
+        ORDER BY s.updated_at DESC,s.id DESC LIMIT ?3",
     )?;
-    let rows = statement.query_map(params![MAX_DISCOVERABLE_SESSIONS], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, i64>(6)?,
-        ))
-    })?;
-    let sessions = rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(
-            |(id, title, provider_id, model_id, provider_name, model_name, updated_at)| {
-                let model_key = match (provider_id.as_deref(), model_id.as_deref()) {
-                    (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
-                        Some(format!("{provider}/{model}"))
-                    }
-                    _ => None,
-                };
-                let model_name = model_name.or(model_id);
-                let mut item = json!({
-                    "sessionId": id,
-                    "title": title,
-                    "status": status(db, &id)?,
-                    "updatedAt": ms_to_ts(updated_at),
-                });
-                if let Some(model) = model_key {
-                    item["modelKey"] = json!(model);
-                }
-                if let Some(name) = provider_name {
-                    item["providerName"] = json!(name);
-                }
-                if let Some(name) = model_name {
-                    item["modelName"] = json!(name);
-                }
-                if let Some(created_by) = creator(db, &id)? {
-                    item["createdBySession"] = created_by;
-                }
-                let created = created_sessions(db, &id)?;
-                if !created.is_empty() {
-                    item["createdSessions"] = json!(created);
-                }
-                Ok(item)
+    let mut sessions = Vec::new();
+    let mut cursor_updated_at: Option<i64> = None;
+    let mut cursor_id: Option<String> = None;
+    loop {
+        let rows = statement.query_map(
+            params![cursor_updated_at, cursor_id, MAX_DISCOVERABLE_SESSIONS],
+            |row| {
+                Ok(ListRow {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    provider_id: row.get(2)?,
+                    model_id: row.get(3)?,
+                    provider_name: row.get(4)?,
+                    model_name: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
             },
-        )
-        .collect::<Result<Vec<_>>>()?;
+        )?;
+        let page = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        if page.is_empty() {
+            break;
+        }
+        let exhausted = (page.len() as i64) < MAX_DISCOVERABLE_SESSIONS;
+        let (last_updated_at, last_id) = page
+            .last()
+            .map(|row| (row.updated_at, row.id.clone()))
+            .expect("page is nonempty");
+        for row in page {
+            if !super::permissions::has_agent_permission(db, &row.id)? {
+                continue;
+            }
+            sessions.push(list_entry(db, row)?);
+            if sessions.len() as i64 == MAX_DISCOVERABLE_SESSIONS {
+                break;
+            }
+        }
+        if sessions.len() as i64 == MAX_DISCOVERABLE_SESSIONS || exhausted {
+            break;
+        }
+        cursor_updated_at = Some(last_updated_at);
+        cursor_id = Some(last_id);
+    }
     Ok(json!({"sessions":sessions}))
 }

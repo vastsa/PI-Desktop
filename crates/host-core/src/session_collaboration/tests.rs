@@ -664,4 +664,132 @@ fn contract_and_plan_modes_cannot_communicate() {
     );
 }
 
+fn listed_ids(db: &Database) -> Vec<String> {
+    handle(db, "session.collaboration.list", &json!({})).unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn plan_session(db: &Database, title: &str) -> String {
+    sessions::create_session_with_options(
+        db,
+        sessions::SessionCreateOptions {
+            title: Some(title.into()),
+            mode: Some("plan".into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+#[test]
+fn custom_agent_permission_sessions_are_discovered_then_complete_a_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let builtin = session(&db, "Builtin");
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    let review = custom_session(&db, "Review", "review", "contract");
+    let plan = plan_session(&db, "Plan");
+
+    let listed = handle(&db, "session.collaboration.list", &json!({})).unwrap();
+    let sessions = listed["sessions"].as_array().unwrap();
+    let ids: Vec<&str> = sessions
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&builtin.as_str()));
+    assert!(ids.contains(&custom.as_str()));
+    assert!(!ids.contains(&review.as_str()));
+    assert!(!ids.contains(&plan.as_str()));
+
+    let discovered = sessions
+        .iter()
+        .find(|entry| entry["title"] == "Orchestrator")
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap();
+    let message = send(&db, &builtin, discovered, "handoff");
+    let turn = begin_turn(&db, discovered, &message.id, None, None).unwrap();
+    sessions::append_message(&db, discovered, &ui("user", &message.content), Some(&turn)).unwrap();
+    sessions::append_message(
+        &db,
+        discovered,
+        &ui("assistant", "Handoff complete"),
+        Some(&turn),
+    )
+    .unwrap();
+    assert!(settle_turn(&db, &turn).unwrap().is_none());
+    sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
+    let receipt = settle_turn(&db, &turn).unwrap().unwrap();
+    assert_eq!(receipt.target_session_id, builtin);
+    assert_eq!(
+        receipt.reply_to_message_id.as_deref(),
+        Some(message.id.as_str())
+    );
+    assert_eq!(
+        receipt.content,
+        "Orchestrator · completed\nHandoff complete"
+    );
+}
+
+#[test]
+fn collaboration_list_applies_its_bound_after_the_host_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let mut eligible = Vec::new();
+    for index in 0..=super::projections::MAX_DISCOVERABLE_SESSIONS {
+        eligible.push(custom_session(
+            &db,
+            &format!("Keep {index}"),
+            "orchestrator",
+            "agent",
+        ));
+    }
+    let oldest = eligible[0].clone();
+    for (index, session_id) in eligible.iter().enumerate() {
+        db.conn()
+            .execute(
+                "UPDATE sessions SET updated_at=?1 WHERE id=?2",
+                params![index as i64 + 1, session_id],
+            )
+            .unwrap();
+    }
+    let mut contracts = Vec::new();
+    for index in 0..super::projections::MAX_DISCOVERABLE_SESSIONS {
+        contracts.push(custom_session(
+            &db,
+            &format!("Review {index}"),
+            "review",
+            "contract",
+        ));
+    }
+    let contract_base = 10_000i64;
+    for (index, session_id) in contracts.iter().enumerate() {
+        db.conn()
+            .execute(
+                "UPDATE sessions SET updated_at=?1 WHERE id=?2",
+                params![contract_base + index as i64, session_id],
+            )
+            .unwrap();
+    }
+
+    let ids = listed_ids(&db);
+    assert_eq!(
+        ids.len(),
+        super::projections::MAX_DISCOVERABLE_SESSIONS as usize
+    );
+    assert!(!ids.contains(&oldest));
+    for session_id in &eligible[1..] {
+        assert!(ids.contains(session_id), "{session_id}");
+    }
+    for session_id in &contracts {
+        assert!(!ids.contains(session_id), "{session_id}");
+    }
+}
+
 mod completion_batches;
