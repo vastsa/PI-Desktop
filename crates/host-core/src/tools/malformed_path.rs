@@ -37,9 +37,7 @@ pub(crate) fn malformed_tool_path(
     }
     let trimmed = path.trim();
     let surrounding = trimmed != path;
-    let junk_heads: Vec<&str> = junk_prefixes(path)
-        .filter(|head| !head.is_empty() && is_junk_suffix(&path[head.len()..]))
-        .collect();
+    let junk_heads: Vec<&str> = junk_heads(path);
     if !surrounding && junk_heads.is_empty() {
         return None;
     }
@@ -85,12 +83,46 @@ fn has_junk_boundary(path: &str) -> bool {
         .any(|(i, c)| is_junk_boundary(path, i, c))
 }
 
-/// Prefixes of `path` cut at each whitespace or `:` character, except a
-/// Windows drive-letter colon. These are the candidate "clean paths" a model
-/// may have appended junk to.
-fn junk_prefixes(path: &str) -> impl Iterator<Item = &str> {
+/// Candidate prefixes of `path` cut at each whitespace or `:` character
+/// (except a Windows drive-letter colon) whose remainder looks like trailing
+/// conversational junk. These are the candidate "clean paths" a model may
+/// have appended junk to, in forward order.
+///
+/// One back-to-front pass precomputes, for each position, whether the
+/// remaining suffix (trimmed) contains a junk punctuation character or lacks
+/// alphanumerics — the same predicate `is_junk_suffix` applies. Without this
+/// each candidate would re-scan its full remaining suffix, making Read/Edit
+/// quadratic on inputs with many whitespace boundaries.
+fn junk_heads(path: &str) -> Vec<&str> {
+    let chars: Vec<(usize, char)> = path.char_indices().collect();
+    // Indexed like `chars`: does the suffix starting here (after trimming
+    // whitespace) look like junk?
+    let mut qualifies: Vec<bool> = Vec::with_capacity(chars.len());
+    let mut has_punct = false;
+    let mut has_alnum = false;
+    let mut first_nonspace: Option<usize> = None;
+    for (i, c) in chars.iter().rev() {
+        if !c.is_whitespace() {
+            if first_nonspace.is_none() {
+                first_nonspace = Some(*i);
+            }
+            if matches!(c, '?' | '{' | '}' | '<' | '>' | '|') {
+                has_punct = true;
+            }
+            if c.is_alphanumeric() {
+                has_alnum = true;
+            }
+        }
+        // An all-whitespace suffix trims to empty and is not junk.
+        qualifies.push(first_nonspace.is_some() && (has_punct || !has_alnum));
+    }
+    qualifies.reverse();
     path.char_indices()
-        .filter_map(move |(i, c)| is_junk_boundary(path, i, c).then_some(&path[..i]))
+        .zip(qualifies)
+        .filter_map(|((i, c), q)| {
+            (q && i != 0 && is_junk_boundary(path, i, c)).then_some(&path[..i])
+        })
+        .collect()
 }
 
 fn is_junk_boundary(path: &str, index: usize, c: char) -> bool {
@@ -105,6 +137,11 @@ fn is_drive_letter_colon(path: &str, colon_index: usize) -> bool {
 
 /// The text after a prefix cut looks like trailing conversational junk
 /// (`imma?`, `:{`), not like the rest of a missing filename (` bar.ts`).
+///
+/// Test-only reference implementation of the predicate `junk_heads` applies
+/// inline in a single backward pass; kept so the rule stays directly
+/// assertable and documented.
+#[cfg_attr(not(test), allow(dead_code))]
 fn is_junk_suffix(suffix: &str) -> bool {
     let rest = suffix.trim();
     if rest.is_empty() {
@@ -122,7 +159,7 @@ fn is_junk_suffix(suffix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::execute_tool;
-    use super::{has_junk_boundary, is_junk_suffix, junk_prefixes, malformed_tool_path};
+    use super::{has_junk_boundary, is_junk_suffix, junk_heads, malformed_tool_path};
 
     #[test]
     fn drive_letter_colons_are_not_junk_boundaries() {
@@ -132,13 +169,16 @@ mod tests {
         assert!(has_junk_boundary(r"C:\ext\a.txt imma?"));
         assert!(has_junk_boundary("src/pages/Wizard.tsx:{"));
         assert_eq!(
-            junk_prefixes(r"C:\ext\a.txt imma?").collect::<Vec<_>>(),
+            junk_heads(r"C:\ext\a.txt imma?"),
             vec![r"C:\ext\a.txt"]
         );
         assert_eq!(
-            junk_prefixes("src/pages/Wizard.tsx:{").collect::<Vec<_>>(),
+            junk_heads("src/pages/Wizard.tsx:{"),
             vec!["src/pages/Wizard.tsx"]
         );
+        // Leading whitespace yields an empty candidate prefix, which is
+        // dropped; only real clean-path heads are returned.
+        assert!(junk_heads(" imma?").is_empty());
     }
 
     #[test]
