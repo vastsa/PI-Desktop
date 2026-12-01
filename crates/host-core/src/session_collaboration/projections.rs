@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::{repository, string};
 use crate::db::{ms_to_ts, now_ms, Database};
 use anyhow::{anyhow, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, StatementStatus};
 use serde_json::{json, Value};
 
 const MAX_CREATED_SESSIONS: i64 = 8;
@@ -306,48 +306,95 @@ fn list_entry(db: &Database, row: ListRow) -> Result<Value> {
     Ok(item)
 }
 
+macro_rules! list_select {
+    () => {
+        "SELECT s.id,COALESCE(NULLIF(s.title,''),s.id),s.provider_id,s.model_id,
+            p.name,m.display_name,s.updated_at
+        FROM sessions s
+        LEFT JOIN providers p ON p.id=s.provider_id
+        LEFT JOIN models m ON m.provider_id=s.provider_id AND m.model_id=s.model_id"
+    };
+}
+
+const LIST_FIRST_PAGE_SQL: &str = concat!(
+    list_select!(),
+    " WHERE s.deleted_at IS NULL ORDER BY s.updated_at DESC,s.id DESC LIMIT ?1",
+);
+
+/// After the first page, compare the full `(updated_at, id)` key so SQLite can
+/// SEARCH `idx_sessions_updated_id` instead of re-scanning the newer prefix.
+const LIST_SEEK_PAGE_SQL: &str = concat!(
+    list_select!(),
+    " WHERE s.deleted_at IS NULL AND (s.updated_at, s.id) < (?1, ?2)",
+    " ORDER BY s.updated_at DESC,s.id DESC LIMIT ?3",
+);
+
+pub(super) struct ListScan {
+    pub sessions: Value,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub pages: i64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub vm_steps: i64,
+}
+
+fn map_list_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ListRow> {
+    Ok(ListRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        provider_id: row.get(2)?,
+        model_id: row.get(3)?,
+        provider_name: row.get(4)?,
+        model_name: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn query_list_page(
+    statement: &mut rusqlite::CachedStatement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<(Vec<ListRow>, i64)> {
+    let page = statement
+        .query_map(params, map_list_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((
+        page,
+        i64::from(statement.reset_status(StatementStatus::VmStep)),
+    ))
+}
+
 /// Discover sessions the Host will accept as collaboration peers. The same
 /// Agent-permission policy as send/spawn is applied, and the result stays
 /// bounded by `MAX_DISCOVERABLE_SESSIONS` after that filter — not before it,
 /// so newer contract sessions cannot crowd eligible peers out of the window.
 pub(super) fn list(db: &Database) -> Result<Value> {
-    let mut statement = db.conn().prepare_cached(
-        "SELECT s.id,COALESCE(NULLIF(s.title,''),s.id),s.provider_id,s.model_id,
-            p.name,m.display_name,s.updated_at
-        FROM sessions s
-        LEFT JOIN providers p ON p.id=s.provider_id
-        LEFT JOIN models m ON m.provider_id=s.provider_id AND m.model_id=s.model_id
-        WHERE s.deleted_at IS NULL
-          AND (?1 IS NULL OR s.updated_at < ?1 OR (s.updated_at = ?1 AND s.id < ?2))
-        ORDER BY s.updated_at DESC,s.id DESC LIMIT ?3",
-    )?;
+    Ok(list_scan(db)?.sessions)
+}
+
+/// Same discovery as `list`, plus page and SQLite VM-step counters for the
+/// paging SELECTs (not the per-row policy lookups).
+pub(super) fn list_scan(db: &Database) -> Result<ListScan> {
+    let mut first = db.conn().prepare_cached(LIST_FIRST_PAGE_SQL)?;
+    let mut seek = db.conn().prepare_cached(LIST_SEEK_PAGE_SQL)?;
     let mut sessions = Vec::new();
-    let mut cursor_updated_at: Option<i64> = None;
-    let mut cursor_id: Option<String> = None;
+    let mut cursor: Option<(i64, String)> = None;
+    let mut pages = 0i64;
+    let mut vm_steps = 0i64;
     loop {
-        let rows = statement.query_map(
-            params![cursor_updated_at, cursor_id, MAX_DISCOVERABLE_SESSIONS],
-            |row| {
-                Ok(ListRow {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    provider_id: row.get(2)?,
-                    model_id: row.get(3)?,
-                    provider_name: row.get(4)?,
-                    model_name: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            },
-        )?;
-        let page = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        if page.is_empty() {
+        let (page, steps) = match &cursor {
+            None => query_list_page(&mut first, params![MAX_DISCOVERABLE_SESSIONS])?,
+            Some((updated_at, id)) => query_list_page(
+                &mut seek,
+                params![updated_at, id, MAX_DISCOVERABLE_SESSIONS],
+            )?,
+        };
+        pages += 1;
+        vm_steps += steps;
+        let Some(last) = page.last() else {
             break;
-        }
+        };
         let exhausted = (page.len() as i64) < MAX_DISCOVERABLE_SESSIONS;
-        let (last_updated_at, last_id) = page
-            .last()
-            .map(|row| (row.updated_at, row.id.clone()))
-            .expect("page is nonempty");
+        let last_updated_at = last.updated_at;
+        let last_id = last.id.clone();
         for row in page {
             if !super::permissions::has_agent_permission(db, &row.id)? {
                 continue;
@@ -360,8 +407,21 @@ pub(super) fn list(db: &Database) -> Result<Value> {
         if sessions.len() as i64 == MAX_DISCOVERABLE_SESSIONS || exhausted {
             break;
         }
-        cursor_updated_at = Some(last_updated_at);
-        cursor_id = Some(last_id);
+        cursor = Some((last_updated_at, last_id));
     }
-    Ok(json!({"sessions":sessions}))
+    Ok(ListScan {
+        sessions: json!({"sessions": sessions}),
+        pages,
+        vm_steps,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn list_seek_query_plan(db: &Database) -> Result<Vec<String>> {
+    let sql = format!("EXPLAIN QUERY PLAN {LIST_SEEK_PAGE_SQL}");
+    let mut statement = db.conn().prepare(&sql)?;
+    let rows = statement.query_map(params![1, "cursor", MAX_DISCOVERABLE_SESSIONS], |row| {
+        row.get::<_, String>(3)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

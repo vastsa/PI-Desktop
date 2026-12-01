@@ -792,4 +792,70 @@ fn collaboration_list_applies_its_bound_after_the_host_policy() {
     }
 }
 
+#[test]
+fn collaboration_list_seeks_past_a_large_newer_plan_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let older_agents = super::projections::MAX_DISCOVERABLE_SESSIONS;
+    let newer_plans = 10_000i64;
+    {
+        let tx = db.conn().unchecked_transaction().unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO sessions(id, title, mode, created_at, updated_at)
+                 VALUES(?1, ?1, ?2, ?3, ?3)",
+            )
+            .unwrap();
+        for index in 0..older_agents {
+            let id = format!("agent-{index:04}");
+            insert.execute(params![id, "agent", index + 1]).unwrap();
+        }
+        for index in 0..newer_plans {
+            let id = format!("plan-{index:04}");
+            insert.execute(params![id, "plan", 10_000 + index]).unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    let plan = super::projections::list_seek_query_plan(&db).unwrap();
+    assert!(
+        plan.iter().any(|line| line.contains("SEARCH")
+            && line.contains("idx_sessions_updated_id")
+            && line.contains("(updated_at,id)")),
+        "later pages should SEEK the composite updated_at/id key, got {plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|line| line.contains("SCAN s ")),
+        "later pages must not rescan the newer prefix, got {plan:?}"
+    );
+
+    let scan = super::projections::list_scan(&db).unwrap();
+    let ids: Vec<&str> = scan.sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), older_agents as usize);
+    let expected: Vec<String> = (0..older_agents)
+        .rev()
+        .map(|index| format!("agent-{index:04}"))
+        .collect();
+    assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
+    println!(
+        "mixed-mode discovery on SQLite {}: {} peers, {} pages, {} VM steps",
+        rusqlite::version(),
+        ids.len(),
+        scan.pages,
+        scan.vm_steps
+    );
+    assert!(
+        scan.vm_steps < 500_000,
+        "index-seeking cursor should stay far below a prefix-rescan (~3.92M VM steps); got {} steps over {} pages",
+        scan.vm_steps,
+        scan.pages
+    );
+}
+
 mod completion_batches;
