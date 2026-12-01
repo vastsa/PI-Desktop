@@ -21,6 +21,7 @@ import {
 import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
 import { canUseFileLineView, FILE_LINES_VIEW_KEY } from "../file-line-reference";
 import { createPluginContextCards } from "../plugin-context-cards";
+import { pluginViewScope, resolvePluginViewInstance, type PluginViewInstance } from "../plugin-view-scope";
 
 export type PluginUiIpcDependencies = {
   registrar: IpcRegistrar;
@@ -70,6 +71,28 @@ export function registerPluginUiIpc({
     }
     return dropPluginFile(payload);
   });
+  /**
+   * The page a view request addresses, by the view's declared scope. A
+   * project page follows the conversation the request names when the shell
+   * has reported it, so a request racing a project switch still lands on the
+   * page of the project it was made in.
+   */
+  const viewInstance = (
+    view: { scope?: unknown } | undefined,
+    sessionId: string,
+  ): PluginViewInstance | { error: string } => {
+    const projectPath = sessionId && selectedSession?.id === sessionId
+      ? selectedSession.projectPath
+      : currentWorkspacePath();
+    return resolvePluginViewInstance(pluginViewScope(view), { sessionId, projectPath });
+  };
+  const declaredView = (pluginId: string, viewId: string) =>
+    plugins.getLoaded(pluginId)?.manifest.contributes?.views?.find((candidate) => candidate?.id === viewId);
+  /** The addressed page's key for hide / close, which never fail. */
+  const existingInstance = (pluginId: string, viewId: string, sessionId: string): string | undefined => {
+    const resolved = viewInstance(declaredView(pluginId, viewId), sessionId);
+    return "error" in resolved ? undefined : resolved.instance;
+  };
   /**
    * The newest selection the shell reported, so a slower invoke that lands
    * after a newer one cannot restore a session the user already left.
@@ -249,6 +272,8 @@ export function registerPluginUiIpc({
           pluginName: loaded.manifest.name,
           icon: view.icon,
           ...(view.acceptsTranscriptSelection === true ? { acceptsTranscriptSelection: true } : {}),
+          placement: view.placement === "sidebar" ? "sidebar" : "workPanel",
+          scope: pluginViewScope(view),
           order: Number.isFinite(view.order) ? Number(view.order) : index,
         });
       });
@@ -359,6 +384,11 @@ export function registerPluginUiIpc({
         (candidate) => candidate?.id === viewId,
       );
       if (!view) throw new Error("plugin has no such view");
+      // A sidebar page is opened from its entry, never pointed at a subject:
+      // file references, the launcher and plans only target docked views.
+      if (view.placement === "sidebar" && location) {
+        throw new Error("INVALID_ARGUMENT: a sidebar view does not take a location");
+      }
       const selection = payload?.selection;
       const session = selectedSession;
       const isCurrentSession = () => session?.id === sessionId && session === selectedSession &&
@@ -372,6 +402,8 @@ export function registerPluginUiIpc({
       }
       const htmlPath = join(loaded.path, view.entry);
       if (!existsSync(htmlPath)) throw new Error("view entry missing");
+      const resolved = viewInstance(view, sessionId);
+      if ("error" in resolved) throw new Error(resolved.error);
       if (isBrowserView && sessionId) {
         browserHost.setChromeSession(sessionId, typeof payload.tabId === "string" ? payload.tabId : undefined, location);
       }
@@ -391,6 +423,8 @@ export function registerPluginUiIpc({
         ...(selection === undefined ? {} : {
           selection: { sessionId, text: selection, isCurrentSession },
         }),
+        ...(resolved.instance ? { instance: resolved.instance } : {}),
+        context: resolved.context,
       });
       return { ok: true };
     },
@@ -404,7 +438,10 @@ export function registerPluginUiIpc({
         else browserHost.closeSession(payload.sessionId);
         return { ok: true };
       }
-      pluginViews.close(String(payload?.pluginId ?? ""), String(payload?.viewId ?? ""));
+      const pluginId = String(payload?.pluginId ?? "");
+      const viewId = String(payload?.viewId ?? "");
+      const sessionId = String(payload?.sessionId ?? "").trim();
+      pluginViews.close(pluginId, viewId, existingInstance(pluginId, viewId, sessionId));
       return { ok: true };
     },
   );
@@ -436,7 +473,12 @@ export function registerPluginUiIpc({
       ) {
         browserHost.setChromeSession(sessionId);
       }
-      pluginViews.setVisible(pluginId, viewId, payload?.visible === true);
+      pluginViews.setVisible(
+        pluginId,
+        viewId,
+        payload?.visible === true,
+        existingInstance(pluginId, viewId, sessionId),
+      );
       return { ok: true };
     },
   );

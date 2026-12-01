@@ -38,14 +38,16 @@ The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
 values from action hooks are discarded. The plugin receives only the fields
 shown above, never credentials, a project path, message bodies or other rows.
 
-Only an explicit group click sends `onAction`; only a click on the exact row
-from the last successful read sends its `onSelect` and `itemId`. These are
-plugin-local messages, not host commands. A plugin performing other work in a
-callback still needs that work's existing permissions. The grant is invalidated
-by refresh, scope changes, selection changes and plugin/window reload. A hook
-that opens another session may finish normally; its reply cannot update that
-new session. An action timeout is not proof that no side effect occurred; do
-not retry automatically.
+For a nonempty group with manifest `onAction`, **All** invokes that action
+directly (no `itemId` and no host list dialog). Use it to open the plugin's
+full view. Omit `onAction` to retain the host's list dialog when rows overflow
+the preview. Only a click on the exact row from the last successful read sends
+its `onSelect` and `itemId`. These are plugin-local messages, not host commands.
+A callback still needs the existing permissions for any other work it performs.
+Refresh, scope changes, selection changes and plugin/window reload invalidate
+the grant. A hook that opens another session may finish normally; its reply
+cannot update that new session. An action timeout is not proof that no side
+effect occurred; do not retry automatically.
 
 ## 1. Design principles
 
@@ -367,7 +369,11 @@ pi.ui.revealView(input?: {
 }): Promise<void>
 ```
 
-Requires `ui.view`, like the view itself. The host resolves the view and refuses
+Requires `ui.view`, like the view itself. Only work panel views
+(`placement` absent or `workPanel`) are revealable: sidebar pages are left out
+before the view is resolved, so omitting `viewId` still works for a plugin with
+one work panel view and any number of sidebar pages, and naming a sidebar page
+rejects with `NOT_FOUND`. The host refuses
 a `viewId` that does not name exactly one declared view (`NOT_FOUND` when the
 plugin declares none or the name is unknown, `INVALID_ARGUMENT` when the plugin
 declares several and the call names none). `location` is capped at 8 KiB.
@@ -1728,6 +1734,65 @@ Detached panel pages using the current chrome contract declare
 `<meta name="pi-plugin-chrome" content="v2">` and use the published variable
 for normal-flow top spacing. The host preserves that page-owned spacing. A
 page without the marker remains supported through the legacy additive offset.
+
+### 6.0 View placement and scope
+
+`views[].placement` chooses where a view lives. `workPanel` (the default) is a
+tab of the right-hand work panel. `sidebar` is an entry in the left navigation,
+next to New task / Scheduled tasks / Plugin market, that opens the view as a
+full page in the center area; the host draws that page's header (icon, title,
+plugin name), and a sidebar view is never offered as a work panel tab.
+
+Sidebar entries follow the built-in destinations in the host's view order;
+their tooltip names the plugin, so two plugins' same-named views stay apart,
+and a long list scrolls inside its own group. A sidebar page is a navigation
+route:
+
+- opening it records a history entry with the view, so back / forward reopen
+  the same plugin page; activating the open entry again goes back, like the
+  marketplace entry, and returning to the conversation keeps its draft, work
+  panel, and selection (no new conversation is created).
+- a page whose view is no longer offered (plugin disabled or uninstalled, view
+  grant revoked, plugin not active in the current project) returns to the
+  conversation and leaves the history, so back / forward cannot reopen it.
+- Settings, search, and blocking dialogs hide the native page while open and
+  restore it when they close. A page that fails to load shows a retry action.
+- the work panel is hidden while a plugin page is open; it reappears unchanged
+  on return.
+
+A sidebar view cannot set `acceptsTranscriptSelection`, takes no `location`
+(`piViewOpen` with one rejects with `INVALID_ARGUMENT`), and is not a
+`pi.ui.revealView` target.
+
+`views[].scope` chooses how many pages a view has. It is independent of
+placement:
+
+| scope | pages | entry URL parameters |
+| --- | --- | --- |
+| `global` (default) | one for the app | none — the URL is exactly what it was before scopes existed |
+| `project` | one per local project | `piViewScope=project`, `piProjectPath` |
+| `session` | one per local conversation | `piViewScope=session`, `piSessionId`, `piProjectPath` |
+
+The host derives the page from the conversation the request names (or the
+current project when none is selected); a plugin cannot address another
+project's or conversation's page. A project or session view cannot open without
+a local project / conversation: the work panel tab shows its load-failure
+state, and a sidebar page shows an "open a project / conversation" empty state.
+Remote projects and conversations have no scoped pages.
+
+Switching conversations re-targets a view only when its page changes:
+
+- a `project` view that is on screen stays attached, and is neither replaced nor
+  reloaded, when the user switches to another conversation of the same project;
+  the incoming conversation's panel opens on that view (adding its tab if it
+  never had one). Switching to another project shows that project's page.
+- a `session` view shows the incoming conversation's own page.
+- a `global` view keeps the per-conversation tab behavior it always had.
+
+Pages are kept with the same LRU budget as other docked views. A session page
+is released when its conversation is deleted, project and session pages are
+released when their project is removed, and all of a plugin's pages are
+released when it is disabled, reloaded, or uninstalled.
 
 ### 6.1 Floating widgets
 

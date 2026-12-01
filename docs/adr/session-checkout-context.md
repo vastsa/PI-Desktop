@@ -13,3 +13,12 @@ Extend [the existing host-owned Git boundary](0329-session-worktree-isolation.md
 ## Consequences
 
 This changes neither the repository nor the conversation. Session changes still come from the native Review history and subagents from Task delegations. Collaboration workers remain separate durable sessions. The native views work offline and do not need a Git plugin.
+
+## Amendment: Keep history in File Manager
+
+The host retains the same session-scoped lookup for the branch and tip, but
+no longer lists or inspects commits. Native commit preview and inspection would
+duplicate File Manager's history view. A compatible File Manager contributes
+history through the [data-only card interface](plugin-session-context-cards.md)
+and owns history navigation. Without that contribution, only the branch label
+remains; Review and subagent records are independent of the plugin.

@@ -82,6 +82,7 @@ export function createInitialState(): AppStateData {
     planCheckpoints: {},
     sessionTodos: {},
     page: "chat",
+    pluginViewRef: null,
     settingsOpen: false,
     settingsTab: DEFAULT_SETTINGS_TAB,
     settingsAnchor: null,

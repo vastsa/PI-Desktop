@@ -200,6 +200,50 @@ test("plugin session follow reads the snapshot and refuses a stale reveal", asyn
   ]);
 });
 
+test("revealView only names work panel views, so a sidebar page cannot be raised", async (t) => {
+  const revealed = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    getActiveSession: () => ({ sessionId: "s1", projectPath: null, activeTurn: null }),
+    isPluginActiveInProject: () => true,
+    revealView: async (request) => revealed.push(request),
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+  });
+  const dir = writeViewPlugin({
+    id: "demo.sidebar-reveal",
+    permissions: ["ui.view"],
+    views: [
+      { id: "board", title: "Board", entry: "views/board.html", placement: "sidebar" },
+      CHANGES_VIEW,
+    ],
+    main: `
+      module.exports = {
+        async onLoad() {
+          await pi.commands.register({
+            id: "exercise",
+            title: "Exercise",
+            run: async () => {
+              // The sidebar page does not count: the one docked view is named.
+              await pi.ui.revealView({ location: "a.md" });
+              try { await pi.ui.revealView({ viewId: "board" }); }
+              catch (error) { await pi.ui.showToast("board:" + error.code); }
+            }
+          });
+        }
+      };
+    `,
+  });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  await runCommand(runtime, "exercise");
+  assert.deepEqual(runtime.drainToasts(), ["board:NOT_FOUND"]);
+  assert.deepEqual(revealed, [
+    { pluginId: "demo.sidebar-reveal", viewId: "changes", sessionId: "s1", location: "a.md" },
+  ]);
+});
+
 test("revealing a work-panel view requires the view permission", async (t) => {
   const revealed = [];
   const runtime = new PluginRuntime({
