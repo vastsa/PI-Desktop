@@ -168,10 +168,7 @@ mod tests {
         assert!(!has_junk_boundary("c:foo"));
         assert!(has_junk_boundary(r"C:\ext\a.txt imma?"));
         assert!(has_junk_boundary("src/pages/Wizard.tsx:{"));
-        assert_eq!(
-            junk_heads(r"C:\ext\a.txt imma?"),
-            vec![r"C:\ext\a.txt"]
-        );
+        assert_eq!(junk_heads(r"C:\ext\a.txt imma?"), vec![r"C:\ext\a.txt"]);
         assert_eq!(
             junk_heads("src/pages/Wizard.tsx:{"),
             vec!["src/pages/Wizard.tsx"]
