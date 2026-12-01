@@ -315,7 +315,7 @@ turns RACP into a credential relay.
 
 ### 4.3 Remote permission ceiling
 
-A turn started by a remote principal runs under the lower of the Session's
+A RACP turn bound by the remote ceiling runs under the lower of the Session's
 durable permission mode and the Host's configured `remoteMaxPermissionMode`,
 ordered `ask` < `accept-edits` < `auto`. The default ceiling is `ask`. The
 Host operator may raise it; a principal may exceed it only when the principal
@@ -346,6 +346,13 @@ withhold nothing. Its turns report the session's own mode as
 `effectivePermissionMode`. The Host policy `applyCeilingToPairedDevices`
 (default off) re-applies the ceiling to paired devices for an operator who
 wants every remote turn to start at `ask`.
+
+For the [direct LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06),
+the authenticated Desktop edge uses the maximum `auto` ceiling for new,
+eligible local Agent turns. Host-core applies the live Desktop policy,
+including the inherited default, and records the ceiling so the turn remains
+bound by the queue, delegation, and continuation safeguards. Only Desktop can
+select the session permission mode. RACP clients stay under their Host policy.
 
 `allow-session` is offered to a remote approver only when Host policy allows
 remote session grants; otherwise the request's `allowedDecisions` omit it. A
@@ -459,15 +466,13 @@ restarts the turn. The first valid decision wins across local and remote
 clients; later valid responses receive the stored result.
 
 The [LAN WebUI](../01-product/03-lan-webui-mvp.md#6-access-and-privacy-w06) is a
-separate, direct-to-Desktop profile, not a RACP approver role. Pairing alone
-never grants approval. Desktop can opt one paired device into `allow-once`
-and `deny` on its own active local Agent turns for `Bash`, `Write`, and `Edit`.
-The LAN edge rechecks device expiry and revocation, session scope, current
-turn ownership and the Host's originating request identity before dispatch.
-The browser does not receive tool arguments or a session grant; host-core
-settles the same local request at most once under the unchanged `ask` ceiling.
-The local request lifetime remains unchanged. There is no change to RACP
-roles, the remote approval lifetime, or the SSH exception.
+direct-to-Desktop profile. Pairing enables `allow-once` and `deny` by default
+for `Bash`, `Write`, and `Edit` on the device's own active local Agent turns.
+Desktop can turn off this capability per device. The LAN edge rechecks the
+device preference, expiry, revocation, session scope, current turn ownership
+and the Host's originating request identity before dispatch. The browser sees
+a bounded operation label and can decide only that request. Host-core applies
+the existing local request lifetime and settles the request at most once.
 
 A remote session's catalog contains the remote Host's tools plus the tools
 the paired desktop advertised for relay: its user-configured MCP servers and

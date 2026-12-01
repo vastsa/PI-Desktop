@@ -111,7 +111,7 @@ test("a narrower per-turn ceiling forwards permissionMode without refusing the t
   );
 });
 
-test("a widening per-turn ceiling refuses the turn — no sidecar call reaches the runtime", async () => {
+test("an unbound turn still checks for a widening mode before dispatch", async () => {
   // Widening cannot arrive via `effectiveRemotePermissionMode` (the ceiling
   // clamps DOWN by construction). This test synthesises the widening case at
   // the bridge boundary — a session-mode-vs-effective mismatch where the
@@ -151,7 +151,7 @@ test("a widening per-turn ceiling refuses the turn — no sidecar call reaches t
 
 const lanPhone = { subject: "lan:phone", roles: ["viewer", "controller"], pairedDevice: false };
 
-test("a phone turn carries its ceiling even when the session summary already reads ask", async () => {
+test("a LAN-like subject alone still carries the remote ceiling when the session inherits", async () => {
   // `inherit` (global default `auto`) is summarised as `ask`, so the effective
   // mode matches the summary. The ceiling must still reach the Host, which
   // resolves the real session mode itself.
@@ -162,7 +162,7 @@ test("a phone turn carries its ceiling even when the session summary already rea
   assert.equal(promptCall.request.permissionMode, "ask");
 });
 
-test("a queued phone turn keeps its ceiling in the durable queue record", async () => {
+test("a queued remote turn keeps its ceiling in the durable queue record", async () => {
   const { bridge, pushed, prompts, setBusy } = fixture({ sessionPermissionMode: "auto" });
   setBusy(true);
   const queued = await bridge.agentHost.startTurn(lanPhone, {
