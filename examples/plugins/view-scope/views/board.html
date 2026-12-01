@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="pi-plugin-chrome" content="v2" />
+    <title>Board</title>
+    <link rel="stylesheet" href="theme.css" />
+    <style>
+      body { padding-top: calc(var(--pi-plugin-titlebar-height, 0px) + 16px); }
+      .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .column {
+        display: flex; flex-direction: column; gap: 8px; min-height: 70vh;
+        padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+      }
+      .column h2 { display: flex; justify-content: space-between; margin: 2px 4px 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+      .meta { margin-top: 4px; font-size: 11px; color: var(--muted); }
+      .add { display: flex; gap: 8px; margin-bottom: 14px; }
+      .add input { flex: 1; }
+    </style>
+  </head>
+  <body>
+    <form class="add" id="add">
+      <input id="title" placeholder="New card" aria-label="New card" />
+      <button type="submit">Add</button>
+    </form>
+    <div class="columns" id="columns"></div>
+    <script>
+      const KEY = "board.cards";
+      const zh = navigator.language.toLowerCase().startsWith("zh");
+      const L = zh
+        ? { todo: "待处理", doing: "进行中", done: "已完成", add: "添加", placeholder: "新卡片", move: "移到下一列" }
+        : { todo: "To do", doing: "In progress", done: "Done", add: "Add", placeholder: "New card", move: "Move right" };
+      const seed = zh
+        ? [
+            { title: "设计插件左栏入口", tag: "#2472", column: "todo" },
+            { title: "整理 0.24 发布说明", tag: "文档", column: "todo" },
+            { title: "会话插件按会话隔离", tag: "SDK", column: "doing" },
+            { title: "插件页面统一标题栏", tag: "UI", column: "doing" },
+            { title: "浏览器可再开页签", tag: "#2480", column: "done" },
+            { title: "Computer 工具可用", tag: "#2468", column: "done" },
+          ]
+        : [
+            { title: "Sidebar entry for plugins", tag: "#2472", column: "todo" },
+            { title: "Draft 0.24 release notes", tag: "docs", column: "todo" },
+            { title: "Per-conversation plugin views", tag: "SDK", column: "doing" },
+            { title: "Host title row for plugin pages", tag: "UI", column: "doing" },
+            { title: "Browser opens another tab", tag: "#2480", column: "done" },
+            { title: "Computer tool available", tag: "#2468", column: "done" },
+          ];
+      let cards = JSON.parse(localStorage.getItem(KEY) || "null") || seed;
+      const order = ["todo", "doing", "done"];
+      document.getElementById("title").placeholder = L.placeholder;
+      document.querySelector("#add button").textContent = L.add;
+      function save() { localStorage.setItem(KEY, JSON.stringify(cards)); }
+      function render() {
+        const root = document.getElementById("columns");
+        root.replaceChildren();
+        for (const column of order) {
+          const items = cards.filter((card) => card.column === column);
+          const el = document.createElement("section");
+          el.className = "column";
+          const heading = document.createElement("h2");
+          heading.innerHTML = `<span></span><span>${items.length}</span>`;
+          heading.firstChild.textContent = L[column];
+          el.append(heading);
+          for (const card of items) {
+            const item = document.createElement("div");
+            item.className = "card";
+            item.title = L.move;
+            item.textContent = card.title;
+            const meta = document.createElement("div");
+            meta.className = "meta";
+            const tag = document.createElement("span");
+            tag.className = "tag";
+            tag.textContent = card.tag || "";
+            meta.append(tag);
+            item.append(meta);
+            item.addEventListener("click", () => {
+              card.column = order[(order.indexOf(card.column) + 1) % order.length];
+              save();
+              render();
+            });
+            el.append(item);
+          }
+          root.append(el);
+        }
+      }
+      document.getElementById("add").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const input = document.getElementById("title");
+        const title = input.value.trim();
+        if (!title) return;
+        cards.push({ title, tag: "", column: "todo" });
+        input.value = "";
+        save();
+        render();
+      });
+      render();
+    </script>
+  </body>
+</html>

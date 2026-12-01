@@ -34,7 +34,6 @@ const chineseCatalogSource = await readFile(
 
 test("a topology node opens a real subagent tab in the work panel", () => {
   assert.match(transcriptSource, /const openSubagentTab = useAppStore\(\(s\) => s\.openSubagentTab\)/);
-  assert.match(transcriptSource, /const panelSelectionId =/);
   assert.match(transcriptSource, /openSubagentTab\(panelSelectionId, agentName \|\| undefined\)/);
   assert.match(
     transcriptSource,
@@ -89,7 +88,7 @@ test("the delegation tab renders a message list with a read-only composer", () =
   assert.match(tabSource, /data-testid="subagent-transcript-tab"/);
   assert.match(tabSource, /buildSubagentTranscript\(messages, delegationId\)/);
   assert.match(tabSource, /className="message-row user"/);
-  assert.match(tabSource, /className="message-user-text selectable"/);
+  assert.match(tabSource, /<CollapsibleUserText messageId=\{call\.id\}/);
   assert.match(tabSource, /<AssistantTurnBody[\s\S]*entry=\{reply\}/);
   assert.match(tabSource, /<TranscriptSearchContext.Provider value=\{searchTarget\}>/);
   assert.match(tabSource, /className="composer-shell"/);

@@ -17,6 +17,7 @@ import {
   createHostQueueStore,
   createHostSessionPort,
   listPendingToolRequests,
+  sessionMessageIdForPrompt,
 } from "@pi-desktop/host-runtime";
 import type {
   AgentEventEnvelope,
@@ -30,6 +31,7 @@ import type {
   RacpPermissionMode,
 } from "@pi-desktop/shared";
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
+import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
 
@@ -109,20 +111,12 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   const runtime: RuntimePort = {
     async prompt(request: TurnStartRequest) {
+      const dispatchId = sessionMessageIdForPrompt(request);
       try {
         const summary = await sessions.get(request.sessionId);
-        // A per-turn ceiling that would WIDEN the session's stored mode is a
-        // real escalation attempt — e.g. a remote viewer whose principal is
-        // subject to `remoteMaxPermissionMode: "ask"` should never be able to
-        // run a turn at `auto`. Refuse before the sidecar sees the request.
-        //
-        // A NARROWER ceiling (or the same mode) is safe to accept: it can only
-        // reduce what the turn is allowed to do. The runtime still uses the
-        // session's stored mode when it enforces tool decisions, so a narrower
-        // request is not yet honoured turn-locally — that is the R1 leftover
-        // waiting on host-core to accept a `permissionMode` override on
-        // `session.beginTurn`. We plumb the parameter end-to-end anyway so the
-        // enforcement gate can flip on without another wire change.
+        // A per-turn mode that would WIDEN the session's stored mode is a
+        // real escalation attempt — e.g. a queued remote turn whose session
+        // was lowered after admission. Refuse before the sidecar sees it.
         if (
           summary &&
           summary.permissionMode !== request.effectivePermissionMode &&
@@ -139,19 +133,18 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
             },
           );
         }
-        const permissionModeOverride =
-          summary && summary.permissionMode !== request.effectivePermissionMode
-            ? request.effectivePermissionMode
-            : undefined;
+        // A principal bound by the remote ceiling (a paired LAN browser) has
+        // it recorded on the durable turn; host-core then applies it to every
+        // tool decision of that turn, including its delegates.
         const promptRequest = {
           sessionId: request.sessionId,
           content: request.content,
           ...(request.startGoal === undefined ? {} : { startGoal: request.startGoal }),
-          ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
+          ...(dispatchId ? { sessionMessageId: dispatchId } : {}),
           ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
           ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
           ...(request.attachments ? { attachments: request.attachments } : {}),
-          ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
+          ...(request.permissionCeiling ? { permissionMode: request.permissionCeiling } : {}),
         };
         // The in-process invoke keeps object identity, so the mode run origin
         // reaches the prompt handler without any serializable field.
@@ -163,10 +156,11 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         ])) as { accepted?: boolean; turnId: string };
         return { turnId: result.turnId };
       } catch (error) {
-        if (request.sessionMessageId) {
+        if (dispatchId) {
           try {
             await requireHost().call("session.collaboration.fail", {
-              messageId: request.sessionMessageId,
+              sessionId: request.sessionId,
+              messageId: dispatchId,
               error: error instanceof Error ? error.message : String(error),
             });
           } catch (persistenceError) {
@@ -186,15 +180,14 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
      * Alt+Enter uses, so admission, attachments, and persistence are unchanged.
      */
     async steer(request: TurnSteerRequest) {
+      if (request.sessionMessageId !== undefined) return { accepted: false };
       try {
         const result = (await options.invoke(options.channels.agentSteer, [
           {
             sessionId: request.sessionId,
             expectedTurnId: request.turnId,
             content: request.content,
-            ...((request.userMessageId ?? request.sessionMessageId)
-              ? { messageId: request.userMessageId ?? request.sessionMessageId }
-              : {}),
+            ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
           },
@@ -332,14 +325,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       return agentHost.queueEntries(sessionId).map(toQueueSummary);
     },
     async remove(turnId: string): Promise<void> {
-      const turn = agentHost.getTurn(turnId);
-      const entry = agentHost.queueEntries(turn.sessionId).find((candidate) => candidate.turn.id === turnId);
-      if (entry?.sessionMessageId) {
-        await requireHost().call("session.collaboration.cancel", {
-          sessionId: turn.sessionId,
-          messageId: entry.sessionMessageId,
-        });
-      }
+      // Host queue removal cancels every remaining receipt in the same transaction.
       await forIpc(() => agentHost.cancelTurn(DESKTOP_PRINCIPAL, turnId));
     },
     async cancelSessionMessage(sessionId: string, messageId: string): Promise<boolean> {
@@ -514,10 +500,12 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         ? (outcome.permissionMode as RacpPermissionMode)
         : undefined;
       try {
+        const request = agentHost.approvals.get(approvalId);
         agentHost.settleApprovalExternally(approvalId, {
           ...(outcome.decision ? { decision: outcome.decision } : {}),
           ...(permissionMode ? { permissionMode } : {}),
         });
+        if (request?.kind === "tool") publishLanAgentEvent({ sessionId: request.sessionId, approvalResolved: true });
       } catch (error) {
         options.log("warn", "agent host settle failed", { approvalId, error: String(error) });
       }

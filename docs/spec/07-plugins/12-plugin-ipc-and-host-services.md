@@ -74,6 +74,11 @@ registrations, rather than the conceptual services above, define what is callabl
 - `plugin/services` ✅ — resident service status (`starting` | `running` |
   `stopped` | `failed`) plus the restart count, for the Plugins page chips
 - `plugin/views`
+- `plugin/contextCards/read` — main shell only, `sessionId` → validated groups
+  with localized titles, complete row lists, preview counts and opaque generations
+- `plugin/contextCards/action` — main shell only, `{ sessionId, pluginId, id,
+  generation, itemId? }` → void. Accepts no action name or payload; Electron
+  derives the exact callback message. Both channels bypass remote routing.
 - `plugin/view/open`
 - `plugin/view/close`
 - `plugin/view/setBounds`
@@ -159,6 +164,23 @@ view of an enabled, registered File Manager with `ui.view` and `fs.read`, a
 matching workspace, and a path contained by a local folder of the selected
 session's project. The action inserts a draft reference. Sending the draft
 uses normal tool permissions.
+
+The same eligible docked File Manager view also receives
+`pluginBridge.startComposerFileDrag({ workspace, path })`. Preload accepts it
+during a trusted native `dragstart` and writes an opaque token to the drag's
+data transfer. A drop handled by the Composer's main frame consumes that token
+once. Starting another drag does not replace an unexpired token. Main purges
+expired tokens on drag start and keeps at most eight, evicting the oldest if
+the limit is reached. Main rechecks the visible view, live registry version,
+project and session against Host storage, and admits only regular files
+contained in the local project of a non-isolated, non-remote session. This
+adds the standard metadata-only whole-file card to the active draft.
+The drag is bound to the session selection at drag start; leaving that
+selection invalidates it even if the user returns before a pending check ends.
+If the file or project becomes unavailable before the reference is stored,
+the drop is ignored.
+If the drop target changes while Main stores the reference, Main discards the
+unclaimed record only if its path still resolves to the original record path.
 
 ## 4.1 Events (host → plugin process)
 

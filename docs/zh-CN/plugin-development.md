@@ -32,6 +32,7 @@
 | 会话导入 | 导入、读取、重命名和删除本插件自己的历史记录 | `contributes.sessionSources`、相应 `session.*` 授权 |
 | 用量事实 | 计算插件自己的用量看板 | `pi.usage.listTurns`、`usage.read` |
 | 输入框转换 | 用户明确触发、支持撤销的草稿文本操作 | `contributes.composerTransforms`、`onComposerTransform`、`composer.transform` |
+| 会话上下文卡片 | 为当前本地会话提供由宿主渲染的文本条目 | `contributes.contextCards`、`ui.contextCards` |
 | 系统快捷键 | 应用未聚焦时也能调用插件命令 | `contributes.globalShortcuts`、`pi.keyboard`、`keyboard.globalShortcut` |
 | 受信任 Agent 扩展 | pi ExtensionAPI 的 Hook、工具、命令和自定义 Agent | `contributes.agentExtensions`、`agent.extension` |
 | 实时连接 | 由宿主管理并施加资源上限的 WebSocket | `pi.net.websocket`、`net.websocket` |
@@ -647,7 +648,7 @@ body {
 网络受 `manifest.net.domains`（§6.6）约束。激活范围同样适用：限定到特定项目的插件不会
 在其他项目提供其视图。
 
-用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的视图；指定已不在前台的
+用 `pi.ui.revealView({ viewId, sessionId, location })` 显示自己的工作面板视图；指定已不在前台的
 会话会被拒绝。首次位置通过 URL 参数 `piViewOpen` 传入，加载后的新位置通过
 `view:open` 事件 `{ path }` 传入，不重载页面，也不丢弃未保存状态。
 
@@ -656,6 +657,32 @@ body {
 公开桥接访问工作区的完整示例，而非演示桩。它使用 `fs.openDefault` 和 `fs.reveal` 完成只能
 由宿主执行的两项操作，并使用插件自己的 `onPanelInvoke` 操作。自定义通道必须自行校验载荷；
 宿主不会自动将其转化为受权限约束的 `pi.fs` 调用。
+
+### 6.8.1 左栏页面与视图作用域
+
+两个可选字段决定视图放在哪里、有几个页面：
+
+```json
+{
+  "contributes": {
+    "views": [
+      { "id": "board", "title": "Board", "icon": "list-checks", "entry": "views/board.html", "placement": "sidebar" },
+      { "id": "notes", "title": "Project notes", "icon": "book", "entry": "views/notes.html", "scope": "project" }
+    ]
+  },
+  "permissions": ["ui.view"]
+}
+```
+
+- `placement: "sidebar"` 在左栏「新建任务 / 定时任务 / 插件市场」之后添加入口，点击后在中间
+  区域以整页打开视图，页头由宿主绘制。后退 / 前进或再次点击入口会回到之前的位置。左栏页面
+  不是工作面板标签：不能设置 `acceptsTranscriptSelection`，`pi.ui.revealView` 也不会显示它。
+- `scope` 可为 `global`（默认，全应用一个页面）、`project`（每个本地项目一个页面）或
+  `session`（每个本地会话一个页面）。有作用域的页面会在 URL 中收到 `piViewScope` 以及
+  `piProjectPath` 和/或 `piSessionId`。在同一项目的会话之间切换时，项目级视图保持显示，
+  不会重新加载。
+
+`examples/plugins/view-scope` 演示了这几种组合。
 
 ### 6.9 MCP 服务器
 
@@ -984,6 +1011,16 @@ await pi.ui.showToast(answer.text);
 且必须处于本插件 Agent 工具的有效调用中；`session.getLlmContext()` 同样如此。
 后台服务、输入框转换、当前会话快照都不授予读取正文的能力。
 处理 `TIMEOUT`、`RATE_LIMITED` 及 Provider 分类错误，避免无限重试。
+
+### 本地会话上下文卡片
+
+声明 `permissions: ["ui.contextCards"]` 和 `contributes.contextCards: [{ id: "tasks", title: "任务" }]`。
+从普通插件主入口导出 `onContextCardItems({ id, sessionId, locale })`，返回完整条目数组，不要只返回预览部分。
+条目可包含 `id`、`title`、`detail`、`status` 和 `onSelect`；点击条目时，仅向本插件的
+`onContextCardAction({ id, sessionId, action, itemId, locale })` 发送该条目的 `onSelect`。
+声明 `onAction` 后，组的「全部」会直接调用它（不含 `itemId`），而不打开宿主列表；不声明则保留宿主的溢出列表。
+这些标识不是全局命令，不需要面板、HTML、CSS 或渲染器入口。
+参见[参数上限与生命周期](/spec/07-plugins/03-plugin-api#local-session-context-cards)。
 
 ### 6.16 输入框转换与建议
 

@@ -1,0 +1,118 @@
+/* A delegate's avatar carries its status: the ring is drawn outside the face
+   so the glyph never moves, and the badge knocks out the surface behind it.
+   Hosts set --subagent-avatar-surface to their own background. */
+.subagent-avatar {
+  --subagent-avatar-size: 28px;
+  --subagent-avatar-tone: var(--ds-text-secondary);
+  position: relative;
+  display: inline-flex;
+  width: var(--subagent-avatar-size);
+  height: var(--subagent-avatar-size);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-round);
+  background: var(--ds-bg-active);
+  color: var(--ds-text-secondary);
+}
+
+.subagent-avatar[data-size="sm"] {
+  --subagent-avatar-size: 24px;
+}
+
+.subagent-avatar::before {
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid transparent;
+  border-radius: inherit;
+  content: "";
+  pointer-events: none;
+}
+
+.subagent-avatar[data-status="running"] {
+  color: var(--ds-text-primary);
+}
+
+.subagent-avatar[data-status="running"]::before {
+  border-color: color-mix(in oklab, var(--ds-text-primary) 14%, transparent);
+  border-top-color: var(--ds-text-primary);
+  border-right-color: color-mix(in oklab, var(--ds-text-primary) 55%, transparent);
+  animation: subagent-avatar-spin 0.9s linear infinite;
+}
+
+.subagent-avatar[data-status="creating"] {
+  --subagent-avatar-tone: var(--ds-purple);
+  color: var(--ds-purple);
+}
+
+.subagent-avatar[data-status="creating"]::before {
+  border-color: var(--ds-purple);
+  border-style: dashed;
+  animation: subagent-avatar-pulse 1.4s var(--motion-ease-standard) infinite;
+}
+
+.subagent-avatar:is([data-status="failed"], [data-status="denied"]) {
+  --subagent-avatar-tone: var(--ds-error);
+  background: color-mix(in oklab, var(--ds-error) 14%, transparent);
+  color: var(--ds-error);
+}
+
+.subagent-avatar:is([data-status="failed"], [data-status="denied"])::before {
+  border-color: color-mix(in oklab, var(--ds-error) 55%, transparent);
+}
+
+.subagent-avatar[data-status="timed_out"] {
+  --subagent-avatar-tone: var(--ds-warning);
+}
+
+.subagent-avatar[data-status="completed"] {
+  --subagent-avatar-tone: var(--ds-success);
+}
+
+.subagent-avatar:is([data-status="aborted"], [data-status="stopped"]) {
+  --subagent-avatar-tone: var(--ds-text-muted);
+  color: var(--ds-text-muted);
+}
+
+.subagent-avatar-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--subagent-avatar-surface, var(--ds-raised));
+  border-radius: var(--radius-round);
+  background: var(--subagent-avatar-tone);
+  color: var(--ds-bg-primary);
+}
+
+@keyframes subagent-avatar-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes subagent-avatar-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Without motion the running ring stays a closed, full-strength circle, so
+   running still differs from every settled state at a glance. */
+@media (prefers-reduced-motion: reduce) {
+  .subagent-avatar[data-status]::before {
+    animation: none;
+  }
+
+  .subagent-avatar[data-status="running"]::before {
+    border-color: var(--ds-text-primary);
+  }
+}

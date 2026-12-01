@@ -118,11 +118,14 @@ Prompt-template arguments preserve explicitly quoted empty strings (`""` or
 default without shifting later `$2` / slice substitutions. Ordinary quoting,
 literal argument content, and the stored original slash command are unchanged.
 
-When a command completes, it clears only the submitted draft if that draft has
-not been edited since submission. Any newer edit remains—even if the user
-changes the text or attachments back to exactly the submitted values—including
-when the user switches sessions before completion. An unchanged command draft
-still clears on success; failed dispatch preserves the draft.
+For an idle active session, `/compact` clears its submitted draft when
+dispatching the checkpoint. Completion leaves the next draft available. If the
+session is busy or changes during command lookup, the draft stays available.
+
+Other commands clear the submitted draft on successful completion. Clearing
+affects only the submitted revision, so newer edits survive even if the user
+restores exactly the submitted text and attachments or switches sessions.
+A failed dispatch keeps the draft available.
 
 ## 8. Composer skill entries
 

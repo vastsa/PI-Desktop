@@ -23,6 +23,7 @@
 @import "./theme-overrides.css";
 @import "./composer-menus.css";
 @import "./settings.css";
+@import "./lan-webui.css";
 @import "./startup-overlays.css";
 @import "./destinations.css";
 @import "./projects.css";
@@ -36,6 +37,7 @@
 @import "./chat-links.css";
 @import "./composer-autocomplete.css";
 @import "./plugins.css";
+@import "./plugin-pages.css";
 @import "./extensions.css";
 @import "./plugin-launcher.css";
 @import "./responsive.css";

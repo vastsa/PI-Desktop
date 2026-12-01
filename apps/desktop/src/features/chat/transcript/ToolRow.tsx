@@ -8,11 +8,9 @@ import "../../../styles/generated-images.css";
 import {
   memo,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { UiMessage } from "@pi-desktop/shared";
@@ -23,7 +21,6 @@ import { useFollowScroll } from "../../../hooks/use-follow-scroll";
 import { getToolPreviewTarget } from "../../../lib/chat-links";
 import { disclosureKey } from "./disclosure";
 import {
-  formatToolDuration,
   getToolAction,
   getToolDisplayName,
   getToolSummary,
@@ -34,7 +31,6 @@ import {
   hasToolDetails,
   runOutcome,
   toolResultChips,
-  toolResultPayload,
 } from "../../../lib/tool-presentation";
 import {
   subagentRunsEqual,
@@ -42,15 +38,14 @@ import {
   type SubagentRunItem,
 } from "../../../lib/assistant-turns";
 import {
-  delegationIsCreating,
   delegationRoster,
   delegationRosterOutcome,
   delegationRosterSummary,
   lifecycleKindOf, backgroundJobRowOf,
-  subagentOutcome,
   type SubagentOutcome,
   type SubagentTiming,
 } from "../../../lib/subagent-topology";
+import { sameDelegationState, useDelegationNode } from "./delegation-node";
 import { useAppStore } from "../../../stores/app-store";
 import { Markdown } from "../../../components/Markdown";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
@@ -103,15 +98,6 @@ type ToolRowProps = {
   delegationTimings?: ReadonlyMap<string, SubagentTiming>;
 };
 
-function toolRowDelegationId(message: UiMessage): string | undefined {
-  const payload = toolResultPayload(message);
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return undefined;
-  }
-  const delegationId = (payload as { delegationId?: unknown }).delegationId;
-  return typeof delegationId === "string" ? delegationId : undefined;
-}
-
 /**
  * Streaming updates replace one message object at a time. Regular rows only
  * depend on that message and their nested run; topology rows additionally
@@ -131,18 +117,7 @@ function toolRowPropsEqual(
     return false;
   }
   if (previous.variant !== "topology") return true;
-  const previousId = toolRowDelegationId(previous.message);
-  const nextId = toolRowDelegationId(next.message);
-  if (previousId !== nextId) return false;
-  if (!previousId || !nextId) return true;
-  const previousTiming = previous.delegationTimings?.get(previousId);
-  const nextTiming = next.delegationTimings?.get(nextId);
-  return (
-    previous.delegationStatuses?.get(previousId) ===
-      next.delegationStatuses?.get(nextId) &&
-    previousTiming?.startedAt === nextTiming?.startedAt &&
-    previousTiming?.completedAt === nextTiming?.completedAt
-  );
+  return sameDelegationState(previous, next);
 }
 
 /**
@@ -269,15 +244,13 @@ function HostToolRow({
     };
   }
   const blocks = variant !== "topology" && open && hasDetails ? presentation.current?.blocks : null;
-  const outcome =
-    variant === "topology" ? subagentOutcome(message, delegationStatuses) : null;
-  // A bare `running` Task row (no delegation result yet) is still being
-  // created: the delegate runtime is spawning and no structured snapshot
-  // exists. Show it as starting rather than a generic running state.
-  const creating =
-    variant === "topology" &&
-    outcome === "running" &&
-    delegationIsCreating(message);
+  const {
+    outcome,
+    creating,
+    delegationId,
+    panelId: panelSelectionId,
+    duration,
+  } = useDelegationNode(message, delegationStatuses, delegationTimings, variant === "topology");
   const runLabel =
     run === "running"
       ? t("chat.running")
@@ -313,55 +286,11 @@ function HostToolRow({
               : status === "denied"
                 ? t("chat.toolDenied")
                 : t("chat.toolCompleted");
-  const delegationPayload =
-    variant === "topology" ? toolResultPayload(message) : undefined;
-  const delegationId =
-    delegationPayload && typeof delegationPayload === "object"
-      ? (delegationPayload as { delegationId?: unknown }).delegationId
-      : undefined;
-  const panelSelectionId =
-    typeof delegationId === "string" && delegationId
-      ? delegationId
-      : message.toolCallId || message.id;
   const panelOpen =
     variant === "topology" &&
     activeWorkPanelTabId === `subagent:${panelSelectionId}`;
   const renderedOpen = variant === "topology" ? panelOpen : open;
   const inlineOpen = variant !== "topology" && open;
-  const delegationTiming =
-    typeof delegationId === "string"
-      ? delegationTimings?.get(delegationId)
-      : undefined;
-  const [now, setNow] = useState(Date.now);
-  // While a delegation is still being created it has no `startedAt` in the
-  // result, so the elapsed clock ticks from the call's own timestamp instead
-  // of waiting for the Task handle — the node never reads as stalled.
-  const nodeStartedAt =
-    delegationTiming?.startedAt !== undefined
-      ? delegationTiming.startedAt
-      : creating && message.createdAt
-        ? Date.parse(message.createdAt) || undefined
-        : undefined;
-  const durationMs =
-    nodeStartedAt !== undefined
-      ? Math.max(
-          0,
-          (delegationTiming?.completedAt ??
-            (outcome === "running" ? now : nodeStartedAt)) -
-            nodeStartedAt,
-        )
-      : message.toolDurationMs;
-  const duration =
-    typeof durationMs === "number" && durationMs > 0
-      ? formatToolDuration(durationMs / 1000)
-      : "";
-
-  useEffect(() => {
-    if (outcome !== "running") return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [outcome]);
 
   // Auto-scroll the nested `.tool-row-content` containers to their bottom
   // while the tool is still running. These elements have `max-height: 260px`

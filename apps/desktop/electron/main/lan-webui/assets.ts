@@ -1,0 +1,39 @@
+// Bundled into Main by Vite so the packaged app serves the same files.
+import indexHtml from "../../../resources/lan-webui/index.html?raw";
+import appJs from "../../../resources/lan-webui/app.js?raw";
+import stylesCss from "../../../resources/lan-webui/styles.css?raw";
+import localeJs from "../../../resources/lan-webui/locale.js?raw";
+import kitJs from "../../../resources/lan-webui/kit.js?raw";
+import markdownJs from "../../../resources/lan-webui/markdown.js?raw";
+import modelPickerJs from "../../../resources/lan-webui/model-picker.js?raw";
+import attachmentsJs from "../../../resources/lan-webui/attachments.js?raw";
+import railJs from "../../../resources/lan-webui/rail.js?raw";
+import composeJs from "../../../resources/lan-webui/compose.js?raw";
+// The Desktop home mascot, shared with the new-conversation page.
+import mascotDark from "../../../src/assets/home-mascot-dark.gif?inline";
+import mascotLight from "../../../src/assets/home-mascot-light.gif?inline";
+import mascotStillDark from "../../../src/assets/home-mascot-still-dark.png?inline";
+import mascotStillLight from "../../../src/assets/home-mascot-still-light.png?inline";
+import type { LanAsset } from "./server";
+
+/** Vite inlines binary files as data URLs; the page receives their bytes. */
+const bytes = (dataUrl: string) => Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+
+export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
+  return new Map<string, LanAsset>([
+    ["/index.html", { type: "text/html; charset=utf-8", body: indexHtml }],
+    ["/app.js", { type: "text/javascript; charset=utf-8", body: appJs }],
+    ["/locale.js", { type: "text/javascript; charset=utf-8", body: localeJs }],
+    ["/kit.js", { type: "text/javascript; charset=utf-8", body: kitJs }],
+    ["/markdown.js", { type: "text/javascript; charset=utf-8", body: markdownJs }],
+    ["/model-picker.js", { type: "text/javascript; charset=utf-8", body: modelPickerJs }],
+    ["/attachments.js", { type: "text/javascript; charset=utf-8", body: attachmentsJs }],
+    ["/rail.js", { type: "text/javascript; charset=utf-8", body: railJs }],
+    ["/compose.js", { type: "text/javascript; charset=utf-8", body: composeJs }],
+    ["/mascot-dark.gif", { type: "image/gif", body: bytes(mascotDark) }],
+    ["/mascot-light.gif", { type: "image/gif", body: bytes(mascotLight) }],
+    ["/mascot-still-dark.png", { type: "image/png", body: bytes(mascotStillDark) }],
+    ["/mascot-still-light.png", { type: "image/png", body: bytes(mascotStillLight) }],
+    ["/styles.css", { type: "text/css; charset=utf-8", body: stylesCss }],
+  ]);
+}

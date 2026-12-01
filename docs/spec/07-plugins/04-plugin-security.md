@@ -24,6 +24,12 @@ Main risks:
 - Host API not on the allowlist = does not exist
 - `pi.browser.cdp` methods not on the CDP allowlist = `PERMISSION_DENIED` (no
   cookies, storage, Target, or Fetch; no DevTools websocket)
+- `ui.contextCards` allows bounded text rows for the active local session. It
+  grants no host command, panel, renderer code or read API. Only the main
+  window's top frame may publish the selection, request rows or select a row.
+  Electron main chooses the message from its last accepted group's allowlist,
+  rechecks session, grants, activation scope and plugin load, and sends it to
+  that process only. See [the card contract](03-plugin-api.md#local-session-context-cards).
 
 ## 3. Isolation strategy
 
