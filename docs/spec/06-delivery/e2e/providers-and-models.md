@@ -347,9 +347,14 @@ with only Host API controlled. Running-turn configuration remains queued.
   fixture with real provider/account dialogs, hooks and production styles.
 - **Steps:** Open both dialog types at 850×600, 850×850, 1000×560, 1200×700
   and 1600×1000 content sizes. Scroll each list to its last and first model.
+  Open Advanced on the first configured model. Select `1Mi` for context and
+  `384Ki` for output. Switch context to `1.05M`, then type `333333` into its input.
 - **Expected:** Every list displays at least one complete row. Both endpoints
   are fully visible inside the list, dialog body and viewport. Narrow panes
-  stack; short wide windows keep the side-by-side layout.
+  stack; short wide windows keep the side-by-side layout. Opening Advanced
+  preserves both input values. Preset labels fit and write the exact counts
+  (1,048,576, 1,050,000 and 393,216). Only the matching preset is pressed;
+  manual entry deselects the context preset without changing the output.
 - **Command:** `pnpm test:e2e:provider-model-layout`
 - **Boundary:** Model-discovery IPC is a fixture; no real credentials or host
   persistence are involved. React, browser layout and scrolling are real.

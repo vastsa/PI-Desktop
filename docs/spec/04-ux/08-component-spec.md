@@ -4453,12 +4453,13 @@ default nor provider configuration. OAuth accounts remain in their separate sect
    default-thinking select on the thinking label row, and one wrapping row
    for attachment and delegation checkboxes. The seven thinking controls use
    the canonical values as-is and are not localized. Each numeric limit is
-   topped by a preset ladder of five compact chips (context window
-   128k/256k/312k/500k/1M, max output 4k/8k/16k/32k/128k) in the thinking
-   chips' segmented-track language: clicking a chip writes its token count
-   into the input, the input stays hand-editable, and the chip matching the
-   current value is highlighted; the labels use the canonical values as-is
-   and are not localized. The thinking label,
+   followed by five compact preset chips based on representative models.dev
+   limits (context: `200k` / `400k` / `1M` / `1Mi` / `1.05M`; output: `8Ki` /
+   `64k` / `64Ki` / `128k` / `384Ki`). The compact labels distinguish decimal
+   (`k`, `M`) and binary (`Ki`, `Mi`) counts; the tooltip shows the exact count.
+   Clicking a chip writes its count into that input and pins only that limit.
+   The input stays hand-editable, only an exact match highlights a chip, and
+   the presets do not change catalog or generic defaults. The thinking label,
    optional catalog hint, and default selector sit above one compact,
    keyboard-operable
    grouped control that spans the pane; its seven options share the width
