@@ -153,6 +153,26 @@ function build(options: { permissionMode?: SessionSummary["permissionMode"]; que
   return { runtime, sessions, approvals, clock, host, received, sub };
 }
 
+describe("Host-owned delivery previews", () => {
+  it("refreshes a held row in place and publishes its cancellation without dispatching", async () => {
+    const store = new MemoryQueueStore();
+    const entry = { id: "q1", sessionId: "s1", sessionMessageId: "receipt-A", content: "A", principalSubject: "desktop",
+      effectivePermissionMode: "ask" as const, createdAt: 10, inputHash: "original" };
+    await store.push(entry);
+    const { host, runtime, received } = build({ queueStore: store });
+    await host.start();
+    await store.push({ ...entry, content: "A\n\nB" });
+    await host.refreshDeliveries("s1");
+    expect(host.queueEntries("s1")).toMatchObject([{ turn: { id: "q1", status: "queued" }, content: "A\n\nB" }]);
+    await store.remove("q1");
+    await host.refreshDeliveries("s1");
+    expect(host.queueEntries("s1")).toEqual([]);
+    expect(host.getTurn("q1").status).toBe("canceled");
+    expect(received.some(event => event.kind === "turn.canceled")).toBe(true);
+    expect(runtime.prompts).toEqual([]);
+  });
+});
+
 describe("AgentHost ingest", () => {
   it("provides live work state without reading transcript history", async () => {
     const { host, sessions } = build();
@@ -436,6 +456,8 @@ describe("AgentHost turns", () => {
     expect(started.turn.status).toBe("running");
     expect(started.turn.effectivePermissionMode).toBe("ask");
     expect(runtime.prompts[0]!.effectivePermissionMode).toBe("ask");
+    // The Host, not the runtime's session read, enforces this bound.
+    expect(runtime.prompts[0]!.permissionCeiling).toBe("ask");
     const again = await host.startTurn(controller, {
       sessionId: "s1",
       idempotencyKey: "k1",
@@ -456,6 +478,7 @@ describe("AgentHost turns", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
     const started = await host.startTurn(owner, { sessionId: "s1", input: { text: "x" }, context: { requestId: "r", expectedRevision: 0 } });
     expect(started.turn.effectivePermissionMode).toBe("auto");
+    expect(runtime.prompts[0]!.permissionCeiling).toBeUndefined();
     expect(runtime.prompts[0]!.principal.subject).toBe("desktop");
     await expect(host.startTurn(viewer, { sessionId: "s1", input: { text: "x" }, context: { requestId: "r" } })).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -624,6 +647,21 @@ describe("AgentHost turns", () => {
     expect(host.getTurn(third.turn.id).status).toBe("running");
   });
 
+  it("promotes a ledger delivery to its own next turn, never steering its preview", async () => {
+    const { host, runtime } = build();
+    const active = await host.startTurn(owner, { sessionId: "s1", input: { text: "human" }, context: { requestId: "human" } });
+    const report = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "report preview", sessionMessageId: "dispatch" }, context: { requestId: "report" },
+    });
+    await host.prioritizeTurn(owner, report.turn.id);
+    expect(runtime.steers).toEqual([]);
+    expect(host.getTurn(report.turn.id).status).toBe("queued");
+    host.endTurn("s1", active.turn.id, "completed");
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(2));
+    expect(runtime.prompts[1]?.sessionMessageId).toBe("dispatch");
+    expect(host.queueEntries("s1")).toEqual([]);
+  });
+
   it("retains queued input whose permission mode differs from the active turn", async () => {
     const { host, runtime } = build({ permissionMode: "auto" });
     const first = await host.startTurn(owner, { sessionId: "s1", input: { text: "owner task" }, context: { requestId: "owner" } });
@@ -641,6 +679,35 @@ describe("AgentHost turns", () => {
     host.endTurn("s1", "rt_1", "completed");
     await vi.waitFor(() => expect(runtime.prompts).toHaveLength(2));
     expect(runtime.prompts[1]?.effectivePermissionMode).toBe("ask");
+    expect(runtime.prompts[0]?.permissionCeiling).toBeUndefined();
+    expect(runtime.prompts[1]?.permissionCeiling).toBe("ask");
+  });
+
+  it("does not fold a ceiling-bound promoted row into an exempt turn even when the modes match", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ permissionMode: "ask", queueStore: store });
+    runtime.refuseSteers = true;
+    const first = await host.startTurn(owner, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
+    host.ingest(envelope("s1", first.turn.id, { type: "agent_start" }));
+    const desktop = await host.startTurn(owner, { sessionId: "s1", admission: "queue", input: { text: "desktop follow-up" }, context: { requestId: "r2" } });
+    const phone = await host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text: "phone input" }, context: { requestId: "r3" } });
+    // The ceiling survives the durable queue record.
+    expect((await store.listAll()).map((record) => record.permissionCeiling)).toEqual([undefined, "ask"]);
+    await host.prioritizeTurn(owner, desktop.turn.id);
+    await host.prioritizeTurn(controller, phone.turn.id);
+
+    runtime.refuseSteers = false;
+    host.ingest(envelope("s1", first.turn.id, { type: "agent_end", messageIds: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Equal modes no longer suffice: the Desktop turn has no Host ceiling.
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["one", "desktop follow-up"]);
+    expect(runtime.steers).toEqual([]);
+    expect(host.queueEntries("s1").map((entry) => entry.turn.id)).toEqual([phone.turn.id]);
+    host.endTurn("s1", "rt_2", "completed");
+    await vi.waitFor(() => expect(runtime.prompts).toHaveLength(3));
+    expect(runtime.prompts[2]).toMatchObject({ content: "phone input", permissionCeiling: "ask" });
   });
 
   it("delivers into an externally started Desktop turn using the stored session mode", async () => {
@@ -744,12 +811,15 @@ describe("AgentHost turns", () => {
   it("settles a turn whose terminal event never reached the Host", async () => {
     const { host, runtime } = build();
     const first = await host.startTurn(controller, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBe(first.turn.id);
+    expect(host.activeRuntimeTurnId("s1", owner.subject)).toBeUndefined();
     host.ingest(envelope("s1", first.turn.id, { type: "agent_start" }));
     await host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text: "two" }, context: { requestId: "r2" } });
 
     // Main finalized the abort; `isStaleTerminalEvent` dropped the agent_end, so
     // the settlement itself must close the turn and release the queue.
     host.endTurn("s1", first.turn.id, "interrupted");
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(host.getTurn(first.turn.id).status).toBe("interrupted");
@@ -788,10 +858,14 @@ describe("AgentHost turns", () => {
     expect(asViewer.snapshot?.queuedTurns.map((turn) => turn.id)).toEqual(["turn_restored"]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(runtime.prompts).toHaveLength(0);
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeUndefined();
     await host.attach(controller, { sessionId: "s1" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["after reboot"]);
     expect(runtime.prompts[0]?.sessionMessageId).toBe("restored-message");
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeDefined();
+    expect(host.activeRuntimeTurnId("s1", controller.subject)).not.toBe("turn_restored");
+    expect(host.activeRuntimeTurnId("s1", owner.subject)).toBeUndefined();
   });
 
   it("reconciles a restored Live queue entry without releasing its held state", async () => {

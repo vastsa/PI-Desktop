@@ -1,4 +1,4 @@
-import { dialog, globalShortcut, shell, type BrowserWindow } from "electron";
+import { dialog, globalShortcut, ipcMain, shell, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createPluginWorkspaceReader } from "../remote/plugin-workspace-files";
@@ -70,13 +70,16 @@ import { createPluginModelContext } from "../runtime/plugin-model-context";
 import type { Logger } from "../logger";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 
-import { addFileLinesFromView } from "../file-line-reference";
+import { addFileLinesFromView, type FileManagerComposerContext } from "../file-line-reference";
+import { createFileManagerComposerDrag } from "../file-manager-composer-drag";
+import { PLUGIN_PANEL_COMPOSER_FILE_DRAG_CHANNEL } from "../../shared/plugin-panel-chrome";
 
 export type PluginServicesDependencies = {
   dataDir: string;
   logger: Logger;
   getMainWindow: () => BrowserWindow | null;
   getHost: () => HostProcess | null;
+  invalidateCacheWarming: (sessionId?: string) => Promise<void>;
   sendToRenderer: (channel: string, payload: unknown) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   stripWinLongPrefix: (path: string) => string;
@@ -118,6 +121,7 @@ export function createPluginServices({
   logger,
   getMainWindow,
   getHost,
+  invalidateCacheWarming,
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -140,11 +144,25 @@ export function createPluginServices({
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
     ErrorCodes.HOST_UNAVAILABLE;
+  const fileManagerComposerContext: FileManagerComposerContext = {
+    get plugins() { return plugins; },
+    get pluginViews() { return pluginViews; },
+    get pluginSession() { return pluginSession; },
+    pluginActiveInProject,
+    getHost,
+    getWorkspacePath,
+  };
+  const fileManagerComposerDrag = createFileManagerComposerDrag(fileManagerComposerContext, dataDir);
+  ipcMain.on(PLUGIN_PANEL_COMPOSER_FILE_DRAG_CHANNEL, (event, payload: unknown) => {
+    event.returnValue = !event.sender.isDestroyed() && event.senderFrame && event.senderFrame === event.sender.mainFrame
+      ? fileManagerComposerDrag.begin(event.sender.id, payload)
+      : null;
+  });
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
       if (channel !== FILE_LINES_ADD_CHANNEL) return plugins.invokePanelBridge(pluginId, channel, payload, context);
       return addFileLinesFromView(pluginId, context?.senderId, payload, {
-        plugins, pluginViews, pluginSession, pluginActiveInProject, getHost, getWorkspacePath,
+        ...fileManagerComposerContext,
         publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
       });
     },
@@ -176,22 +194,22 @@ export function createPluginServices({
     }
     const result = await getHost()!.call(method, { ...input, pluginId });
     const body = (result ?? {}) as Record<string, unknown>;
-    const changed =
-      (method === "plugin.session.import" && body.imported === true) ||
-      (method === "plugin.session.importBatch" && Number(body.imported ?? 0) > 0) ||
-      (method === "plugin.session.rename" && body.updated === true) ||
-      (method === "plugin.session.setAutoTitle" && body.updated === true) ||
-      (method === "plugin.session.delete" && body.deleted === true) ||
-      // Message-level writes (ADR 0339) also change what the user sees in the
-      // open transcript, so they announce themselves like the session writes.
+    const transcriptChanged =
       (method === "plugin.session.appendMessage" && typeof body.messageId === "string") ||
       (method === "plugin.session.replaceMessages" && typeof body.messageCount === "number") ||
       (method === "plugin.session.deleteMessage" && typeof body.deletedCount === "number") ||
       (method === "plugin.session.truncateFrom" && typeof body.keptCount === "number");
+    const deleted = method === "plugin.session.delete" && body.deleted === true;
+    const changed = transcriptChanged || deleted ||
+      (method === "plugin.session.import" && body.imported === true) ||
+      (method === "plugin.session.importBatch" && Number(body.imported ?? 0) > 0) ||
+      (method === "plugin.session.rename" && body.updated === true) ||
+      (method === "plugin.session.setAutoTitle" && body.updated === true);
     if (changed) {
       // `sessionId` scopes the refresh to the session that actually changed, so
       // the shell can repaint an open transcript without re-selecting it.
       const sessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
+      if ((transcriptChanged || deleted) && sessionId) await invalidateCacheWarming(sessionId);
       sendToRenderer(IPC.event.sessionsChanged, {
         reason: method,
         pluginId,
@@ -502,6 +520,7 @@ export function createPluginServices({
         usage: result.usage,
       };
     },
+    onPluginSettingsChanged: () => { void invalidateCacheWarming(); },
     // A plugin host process dying is contained: contributions are already
     // deregistered by the runtime, we only have to tell the user and the UI.
     onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {
@@ -876,6 +895,7 @@ export function createPluginServices({
     browserHost,
     pluginSession,
     composerSuggestion,
+    dropPluginFile: fileManagerComposerDrag.drop,
     speech,
   };
 }

@@ -7,6 +7,50 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-foreground-cache-warming
+
+- Open two ordinary conversations backed by a synthetic provider that reports
+  cache reads and writes. Complete a normal request and verify warming is off.
+- Enable the experiment, complete a request in the selected conversation, and
+  advance the clock by 4 minutes 30 seconds with an unknown TTL. Verify one
+  refresh on the same route with continuation disabled and no transcript row.
+- Switch conversations, blur the window, and start a new turn. Each ends the
+  old schedule. Returning can resume an unexpired candidate without extending
+  the original 30-minute window. A miss or missing usage stops the schedule.
+- Verify that refresh usage belongs to the original turn and that native Pi,
+  scheduled runs, and routes with an already sufficient TTL are unaffected.
+- Load a trusted extension that observes provider requests. Verify the refresh
+  retains the original headers, skips the observer, and sends a one-token
+  output limit. Have the extension replace the normal request body and
+  verify no refresh is sent.
+- Switch away and return before the original deadline. Verify that an unchanged
+  prefix resumes on the original schedule and that the local check does not
+  send provider requests or run plugin hooks. Repeat after editing a workspace
+  instruction file, editing an original message through the UI or plugin SDK,
+  or changing tool order, model route, plugin settings (through the UI or SDK),
+  or plugin scope. Verify the old request is discarded.
+  Repeat with a plugin hook or model context source whose current output cannot
+  be checked locally and verify that a new normal request is required.
+- Hold a synthetic subagent past the first refresh time while the parent is in
+  TaskWait or automatically waiting for delegation completion. Keep the app
+  focused and select another conversation or open Settings. Verify a bounded
+  refresh on the original parent schedule, with no tool execution or transcript
+  change. Resolve the wait or stop the turn and verify the old request stops
+  warming. Check that a short wait sends nothing and a long wait stops by the
+  original 30-minute limit.
+- Select a conversation while its first response is streaming. Verify it
+  qualifies for idle warming after a local prefix check. Verify unchanged
+  nested instructions allow warming and an edit stops it. Verify SDK session
+  deletion, an offscreen new turn, and successful project memory, group
+  instruction, or MCP configuration writes discard the old request.
+- Verify Copilot sends no refresh. In an isolated worktree using Host-owned
+   group instructions, verify the unchanged launch files pass a local check
+   and editing the active custom prompt stops warming. Verify a paid request
+   can pass the waiting threshold while failing the idle threshold. Change a
+   mode or request-affecting setting and confirm the old candidate is cleared.
+   Toggle inline visualizations while a candidate is pending and confirm the
+   previous prompt is not replayed.
+
 ## E2E-USAGE-explicit-zero-cache
 
 - Complete a controlled Pi request with nonzero input/output and explicit zero
@@ -347,9 +391,14 @@ with only Host API controlled. Running-turn configuration remains queued.
   fixture with real provider/account dialogs, hooks and production styles.
 - **Steps:** Open both dialog types at 850×600, 850×850, 1000×560, 1200×700
   and 1600×1000 content sizes. Scroll each list to its last and first model.
+  Open Advanced on the first configured model. Select `1Mi` for context and
+  `384Ki` for output. Switch context to `1.05M`, then type `333333` into its input.
 - **Expected:** Every list displays at least one complete row. Both endpoints
   are fully visible inside the list, dialog body and viewport. Narrow panes
-  stack; short wide windows keep the side-by-side layout.
+  stack; short wide windows keep the side-by-side layout. Opening Advanced
+  preserves both input values. Preset labels fit and write the exact counts
+  (1,048,576, 1,050,000 and 393,216). Only the matching preset is pressed;
+  manual entry deselects the context preset without changing the output.
 - **Command:** `pnpm test:e2e:provider-model-layout`
 - **Boundary:** Model-discovery IPC is a fixture; no real credentials or host
   persistence are involved. React, browser layout and scrolling are real.
@@ -2304,8 +2353,9 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   never reaches login and is retryable. Multiple same-vendor accounts retain
   separate credentials. The standalone bundle executes the actual ChatGPT and
   Meta OAuth flows from outside the repository with empty `NODE_PATH`, including
-  PKCE, callback validation and token conversion. Legacy Codex credentials remain
-  unchanged; account deletion leaves the installation identity and other accounts.
+  PKCE, callback validation and token conversion. The ChatGPT authorization URL
+  carries `agent_name_hint=PI-Desktop`. Legacy Codex credentials remain unchanged;
+  account deletion leaves the installation identity and other accounts.
 - **Acceptance**: Offline identity/account/module-loading contracts pass.
 - **Status**: Offline integration covered. Installed Electron artifact loading,
   Anthropic/Codex/Copilot flow execution and final migration packaging NOT RUN.

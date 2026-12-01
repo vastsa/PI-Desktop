@@ -26,6 +26,7 @@ const { parseSlashSubmission, resolveSlashDispatch } = await load(
 );
 const { api } = await load("../src/lib/api.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
+const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -44,6 +45,69 @@ async function withCommandSource(replacement, body) {
 function useWorkspace(path) {
   useAppStore.setState({ workspace: { path } });
 }
+
+test("standalone /compact clears its submitted draft before the compaction RPC settles", async (t) => {
+  const sessionId = "compact-source";
+  const initial = useAppStore.getState();
+  const originalCompact = api.compact;
+  const started = Promise.withResolvers();
+  const completion = Promise.withResolvers();
+  t.after(() => {
+    api.compact = originalCompact;
+    useAppStore.setState(initial);
+  });
+  useWorkspace("/composer-compact");
+  useAppStore.setState({ activeSessionId: sessionId, isRunning: false });
+  api.compact = (request) => {
+    started.resolve(request);
+    return completion.promise;
+  };
+
+  let text = "/compact ";
+  const { submit } = useComposerSubmit({
+    value: text,
+    draftKey: sessionId,
+    activeSessionId: sessionId,
+    modelReady: true,
+    sendBlocked: false,
+    invalidateComposerTransforms() {},
+    pasting: false,
+    activeFileReferences: [],
+    showToast: assert.fail,
+    sendPrompt: () => assert.fail("compaction must dispatch locally"),
+    draft: {
+      ref: { current: null },
+      draftRevision: () => 1,
+      draftSnapshot: (value) => ({ text: value.trim(), fileReferences: [] }),
+      clearDraftForKey: (key, revision, snapshot) => {
+        assert.equal(key, sessionId);
+        assert.equal(revision, 1);
+        assert.equal(snapshot.text, "/compact");
+        text = "";
+      },
+    },
+  });
+
+  await withCommandSource(
+    async () => ({
+      commands: [{ name: "compact", kind: "builtin", title: "Compact", id: "builtin.agent.compact" }],
+    }),
+    async () => {
+      const pending = submit();
+      try {
+        const request = await Promise.race([started.promise, pending.then(() => undefined)]);
+        assert.deepEqual(request, { sessionId });
+        assert.equal(useAppStore.getState().isRunning, true);
+        assert.equal(text, "");
+        text = "Next prompt";
+      } finally {
+        completion.resolve();
+        await pending;
+      }
+      assert.equal(text, "Next prompt");
+    },
+  );
+});
 
 test("an unreadable command source refuses the submission instead of sending it", async () => {
   useWorkspace("/pi-795-source-unavailable");

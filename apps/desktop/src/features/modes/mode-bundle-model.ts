@@ -1,7 +1,7 @@
 /**
  * Pure rules of the grouped mode settings page (issue #2544).
  *
- * The page shows one mode at a time in three tabs — Mode, Subagents, Skills —
+ * The page shows one mode at a time in Definition, Prompt, Subagents and Skills.
  * inside the existing settings container. Nothing here reads files or talks to
  * IPC: the renderer only decides which tab is offered for the mode that is
  * open, what the tab's rows are, and how an edit maps onto the bundle the host
@@ -22,12 +22,11 @@ import type {
   ModeCatalog,
   ModeCatalogEntry,
   ModeDocumentReadResult,
-  ModeSkillsResult,
 } from "@pi-desktop/shared";
 import { parseRoleDocument } from "./mode-role-document";
 
-/** The three tabs the issue asks for, in the order it asks for them. */
-export const MODE_SETTINGS_TABS = ["mode", "subagents", "skills"] as const;
+/** Sections of a bundle editor, in navigation order. */
+export const MODE_SETTINGS_TABS = ["mode", "prompt", "subagents", "skills"] as const;
 export type ModeSettingsTab = (typeof MODE_SETTINGS_TABS)[number];
 
 /** Tabs offered for a document. A legacy mode has only its own document. */
@@ -232,11 +231,6 @@ export function disabledSkillsAfterToggle(source: string, id: string, enabled: b
   return [...disabled];
 }
 
-/** Skills the Skills tab lists, with the toggle state the map produces. */
-export function skillRows(state: ModeSkillsResult | null): ModeSkillsResult["skills"] {
-  return state?.skills ?? [];
-}
-
 /**
  * What the mode selector offers: every mode the catalog can show, with the
  * reserved documents left out because they are reported, not loaded.
@@ -251,15 +245,6 @@ export function modeSelectorEntries(catalog: ModeCatalog | null | undefined): Mo
     .filter((entry) => entry.source === "user" && !entry.reserved)
     .sort((left, right) => left.id.localeCompare(right.id));
   return [...builtins, ...user];
-}
-
-/**
- * Label for the open document's file, or the id when the mode has no file yet.
- * The page shows this line so the user can see *which* file a save writes.
- */
-export function openDocumentLabel(document: { id: string; filePath?: string }, format: ModeDocumentFormat): string {
-  if (document.filePath) return document.filePath;
-  return format === "bundle" ? `${document.id}/mode.yaml` : `${document.id}/mode.md`;
 }
 
 /**
@@ -367,11 +352,6 @@ export function putRole(draft: ModeBundleDraft, reference: string, source: strin
     agents: { ...draft.agents, [reference]: source },
     source: setBundleList(draft.source, "subagents", next),
   };
-}
-
-/** Point `promptFile` at a document and store that document's text. */
-export function putPrompt(draft: ModeBundleDraft, reference: string, text: string): ModeBundleDraft {
-  return { ...draft, prompt: text, source: setBundleScalar(draft.source, "promptFile", reference) };
 }
 
 /**

@@ -464,10 +464,10 @@ fn v25_database_gains_session_fast_mode_defaulting_off() {
     assert!(!summary.fast_mode);
 }
 
-/// v35 adds the per-session speed tier (#2507). A session that already had
+/// v37 adds the per-session speed tier (#2507). A session that already had
 /// `/fast` on keeps it and requests the only tier older versions knew.
 #[test]
-fn v34_database_gains_session_fast_mode_tier_defaulting_to_fast() {
+fn v36_database_gains_session_fast_mode_tier_defaulting_to_fast() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
     let session_id = {
@@ -491,13 +491,13 @@ fn v34_database_gains_session_fast_mode_tier_defaulting_to_fast() {
         db.conn()
             .execute_batch("ALTER TABLE sessions DROP COLUMN fast_mode_tier;")
             .unwrap();
-        db.conn().pragma_update(None, "user_version", 34).unwrap();
+        db.conn().pragma_update(None, "user_version", 36).unwrap();
         session.id
     };
 
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(migration_backup_path(&path, 34).exists());
+    assert!(migration_backup_path(&path, 36).exists());
     let summary = crate::sessions::get_session(&db, &session_id)
         .unwrap()
         .unwrap()

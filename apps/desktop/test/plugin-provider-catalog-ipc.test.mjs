@@ -5,8 +5,10 @@ import ts from "typescript";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 import { pluginProviderCatalogEntries } from "../electron/main/plugin-provider-catalog.ts";
 import { createSessionPushGate } from "../electron/main/plugin-session-push-gate.ts";
+import { createPluginContextCards } from "../electron/main/plugin-context-cards.ts";
 import { normalizeLauncherLaunch } from "../electron/main/ipc/plugin-launcher-ipc.ts";
 import * as fileLineReference from "../electron/main/file-line-reference.ts";
+import * as pluginViewScope from "../electron/main/plugin-view-scope.ts";
 
 /** Load the real main-process registration function with unrelated hosts stubbed. */
 function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}) {
@@ -32,8 +34,10 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
     "../plugin-view-host": { pluginViewKey: (...parts) => parts.join("/") },
     "../plugin-panel-host": {},
     "../file-line-reference": fileLineReference,
+    "../plugin-view-scope": pluginViewScope,
     "../plugin-provider-catalog": { pluginProviderCatalogEntries },
     "../plugin-session-push-gate": { createSessionPushGate: gateFactory },
+    "../plugin-context-cards": { createPluginContextCards },
     /**
      * The launcher's payload check is a pure function; load the real one rather
      * than a stub so the open-panel handler runs as shipped.
@@ -139,11 +143,21 @@ test("the plugin Add Service IPC returns declared categories through the Host ha
   }]);
 });
 
+function shellRegistrar(handlers) {
+  const frame = { url: "app://shell" };
+  const shell = { senderFrame: frame, sender: { mainFrame: frame, getURL: () => frame.url, isDestroyed: () => false } };
+  return {
+    handle: (channel, handler) => handlers.set(channel, handler),
+    handleWithEvent: (channel, handler) => handlers.set(channel, (...args) => handler(shell, ...args)),
+    assertMainWindowSender: (event) => assert.equal(event, shell),
+  };
+}
+
 test("the plugin session IPC resets ordering on renderer reload and rejects stale pushes", async () => {
   const handlers = new Map();
   const activeSessions = [];
   loadPluginUiIpc({ gateFactory: createSessionPushGate })({
-    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    registrar: shellRegistrar(handlers),
     plugins: { listLoaded: () => [] },
     browserHost: {},
     pluginViews: {},
@@ -197,7 +211,7 @@ test("selected transcript text goes only to an opted-in view in the current proj
     },
   };
   loadPluginUiIpc()({
-    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    registrar: shellRegistrar(handlers),
     plugins: { listLoaded: () => [plugin], getLoaded: (id) => id === plugin.manifest.id ? plugin : undefined },
     pluginViews: { open: (request) => opened.push(request) },
     pluginPanels: {},
@@ -260,4 +274,105 @@ test("only the main shell can settle suggestion probes, without forwarding malfo
     { requestId: "probe", shown: true, revision },
     { requestId: "offer", shown: false, reason: "draft-not-empty" },
   ]);
+});
+
+test("only the main shell's top frame can redeem a File Manager drag", async () => {
+  const handlers = new Map();
+  const mainFrame = {};
+  const sender = { id: 1, mainFrame };
+  const redeemed = [];
+  loadPluginUiIpc()({
+    registrar: {
+      handle() {},
+      handleWithEvent: (channel, handler) => handlers.set(channel, handler),
+      assertMainWindowSender: (event) => {
+        if (event.sender !== sender) throw new Error("not the main shell");
+      },
+    },
+    dropPluginFile: async (payload) => { redeemed.push(payload); return null; },
+  });
+  const drop = handlers.get(IPC.invoke.composerDropPluginFile);
+  const payload = { token: "opaque", sessionId: "current" };
+  await assert.rejects(drop({ sender: {}, senderFrame: mainFrame }, payload), /not the main shell/);
+  await assert.rejects(drop({ sender, senderFrame: {} }, payload), /require the main frame/);
+  await assert.rejects(drop({ sender: { ...sender, mainFrame: null }, senderFrame: null }, payload), /not the main shell/);
+  sender.mainFrame = null;
+  await assert.rejects(drop({ sender, senderFrame: null }, payload), /require the main frame/);
+  sender.mainFrame = mainFrame;
+  assert.deepEqual(redeemed, []);
+  assert.equal(await drop({ sender, senderFrame: mainFrame }, payload), null);
+  assert.deepEqual(redeemed, [payload]);
+});
+
+test("view open addresses the page the view's scope names and keeps sidebar pages subject-free", async () => {
+  const handlers = new Map();
+  const opened = [];
+  const plugin = {
+    path: "/plugin",
+    permissions: new Set(["ui.view"]),
+    manifest: {
+      id: "test.scope",
+      name: "Scope",
+      contributes: { views: [
+        { id: "board", title: "Board", entry: "board.html", placement: "sidebar" },
+        { id: "notes", title: "Notes", entry: "notes.html", scope: "project" },
+        { id: "trace", title: "Trace", entry: "trace.html", scope: "session" },
+        { id: "legacy", title: "Legacy", entry: "legacy.html" },
+      ] },
+    },
+  };
+  let workspace = "/work/a";
+  loadPluginUiIpc()({
+    registrar: shellRegistrar(handlers),
+    plugins: { listLoaded: () => [plugin], getLoaded: (id) => id === plugin.manifest.id ? plugin : undefined },
+    pluginViews: { open: (request) => opened.push(request) },
+    pluginPanels: {},
+    pluginActiveInProject: () => true,
+    currentWorkspacePath: () => workspace,
+    getUpdaterLocale: () => "en",
+    getPluginPanelTheme: () => ({}),
+    setActivePluginSession: () => {},
+  });
+
+  const listed = await handlers.get(IPC.invoke.pluginViews)();
+  assert.deepEqual(
+    listed.map((view) => [view.viewId, view.placement, view.scope]),
+    [
+      ["board", "sidebar", "global"],
+      ["notes", "workPanel", "project"],
+      ["trace", "workPanel", "session"],
+      ["legacy", "workPanel", "global"],
+    ],
+  );
+
+  const open = handlers.get(IPC.invoke.pluginViewOpen);
+  await handlers.get(IPC.invoke.pluginSessionActive)({ sessionId: "s1", projectPath: "/work/a" });
+  await assert.rejects(
+    open({ pluginId: "test.scope", viewId: "board", sessionId: "s1", location: "README.md" }),
+    /INVALID_ARGUMENT: a sidebar view does not take a location/,
+  );
+  await open({ pluginId: "test.scope", viewId: "board", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "notes", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "trace", sessionId: "s1" });
+  await open({ pluginId: "test.scope", viewId: "legacy", sessionId: "s1", location: "a.md" });
+  assert.deepEqual(
+    opened.map((request) => [request.viewId, request.instance, request.context.scope]),
+    [
+      ["board", undefined, "global"],
+      ["notes", "project:/work/a", "project"],
+      ["trace", "session:s1", "session"],
+      ["legacy", undefined, "global"],
+    ],
+  );
+  assert.equal(opened.at(-1).location, "a.md");
+
+  // Without an open project or a local conversation the scoped page has no owner.
+  workspace = null;
+  await handlers.get(IPC.invoke.pluginSessionActive)({ sessionId: "", projectPath: null });
+  await assert.rejects(open({ pluginId: "test.scope", viewId: "notes", sessionId: "" }), /needs an open project/);
+  await assert.rejects(open({ pluginId: "test.scope", viewId: "trace", sessionId: "" }), /needs a local conversation/);
+  await assert.rejects(
+    open({ pluginId: "test.scope", viewId: "trace", sessionId: "remote:device:s9" }),
+    /INVALID_ARGUMENT/,
+  );
 });

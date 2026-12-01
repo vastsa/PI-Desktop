@@ -127,11 +127,14 @@ Prompt-template arguments preserve explicitly quoted empty strings (`""` or
 default without shifting later `$2` / slice substitutions. Ordinary quoting,
 literal argument content, and the stored original slash command are unchanged.
 
-When a command completes, it clears only the submitted draft if that draft has
-not been edited since submission. Any newer edit remains—even if the user
-changes the text or attachments back to exactly the submitted values—including
-when the user switches sessions before completion. An unchanged command draft
-still clears on success; failed dispatch preserves the draft.
+For an idle active session, `/compact` clears its submitted draft when
+dispatching the checkpoint. Completion leaves the next draft available. If the
+session is busy or changes during command lookup, the draft stays available.
+
+Other commands clear the submitted draft on successful completion. Clearing
+affects only the submitted revision, so newer edits survive even if the user
+restores exactly the submitted text and attachments or switches sessions.
+A failed dispatch keeps the draft available.
 
 ## 8. Composer skill entries
 
@@ -142,7 +145,9 @@ display name and description in a separate **Skills** group after extension
 commands. This group is always last; a Skill with the same unprefixed name as a
 command or template remains independently addressable.
 
-Selecting a Skill inserts `/skill:<skill-id> `. After the first token, typing `/`
+Selecting a Skill inserts a non-editable inline chip followed by an editable space.
+The chip shows the catalog title, deletes as a unit, and sends `/skill:<skill-id>`.
+Typing the slash form by hand still works as plain text. After the first token, typing `/`
 offers Skills only; app commands and templates remain first-token actions.
 Multiple Skills may be selected in one message. Sending keeps each validated
 Skill as its own transcript chip, with ordinary prompt text between chips, and

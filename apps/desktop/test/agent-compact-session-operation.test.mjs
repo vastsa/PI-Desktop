@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
+import * as hostRuntime from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 
@@ -45,10 +46,7 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
-  const admissionTail =
-    resolveSessionMessageInput ??
-    (async () => { throw new Error("sentinel: prompt admission tail"); });
+function buildHarness({ hostCall, sidecarCall }) {
   const handlers = new Map();
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
@@ -69,6 +67,7 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     },
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
+    "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
@@ -83,10 +82,7 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     "../session-references": { resolveSessionReferences: async () => [] },
     "../agent-mentions": { resolvePromptAgentMentions: async () => [] },
     "../runtime/user-message-provenance": { isAutomationRequest: () => false },
-    "@pi-desktop/host-runtime": {
-      executionFromResponse: () => null,
-      resolveSessionMessageInput: admissionTail,
-    },
+    "@pi-desktop/host-runtime": hostRuntime,
   });
   agentIpc.registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
@@ -179,6 +175,7 @@ test("abort does not wait for the in-flight compaction, and the mark clears when
   const h = buildHarness({
     hostCall: async (method) => {
       if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.beginTurn") throw new Error("sentinel: prompt reached beginTurn");
       return {};
     },
     sidecarCall: async (method) => {
@@ -228,6 +225,7 @@ test("a duplicate compact is refused at admission and never clears the first gua
   const h = buildHarness({
     hostCall: async (method) => {
       if (method === "session.get") return { session: { id: "s1", compactionRecordId: "c0" } };
+      if (method === "session.beginTurn") throw new Error("sentinel: prompt reached beginTurn");
       return {};
     },
     sidecarCall: async (method) => {

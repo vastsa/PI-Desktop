@@ -8,6 +8,47 @@ in private plugin settings, and refreshes an active theme without selecting a
 new theme or reloading the renderer. It never accepts stylesheet text, URLs,
 selectors, images, fonts, or arbitrary property names.
 
+## Local session context cards
+
+Declare `contributes.contextCards` and request `ui.contextCards`. Export these
+operation hooks from the ordinary plugin main module, not a renderer entry:
+
+```ts
+type CardItems = (input: { id: string; sessionId: string; locale: string }) =>
+  PluginContextCardItem[] | Promise<PluginContextCardItem[]>; // onContextCardItems
+type CardAction = (input: { id: string; sessionId: string; action: string; itemId?: string; locale: string }) =>
+  void | Promise<void>; // onContextCardAction
+```
+
+The first hook returns the complete group, in display order, not a preview or
+an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
+(`running`, `completed`, `failed`, `idle`), and `onSelect`. Row IDs are unique
+within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
+manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
+single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
+100 rows and 64 KiB of JSON per group. Return `[]` for no records. Text is
+literal: neither HTML nor Markdown is interpreted.
+
+One shell read gathers up to 32 groups in ascending order (ties: plugin ID,
+then group ID) from ready, granted plugins active in the selected local session's
+project and the current workspace. Remote sessions/projects and native-pi
+history are not queried. Unavailable, malformed or timed-out groups are omitted
+individually, not partially truncated; the entire response is capped at 256 KiB.
+The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
+values from action hooks are discarded. The plugin receives only the fields
+shown above, never credentials, a project path, message bodies or other rows.
+
+For a nonempty group with manifest `onAction`, **All** invokes that action
+directly (no `itemId` and no host list dialog). Use it to open the plugin's
+full view. Omit `onAction` to retain the host's list dialog when rows overflow
+the preview. Only a click on the exact row from the last successful read sends
+its `onSelect` and `itemId`. These are plugin-local messages, not host commands.
+A callback still needs the existing permissions for any other work it performs.
+Refresh, scope changes, selection changes and plugin/window reload invalidate
+the grant. A hook that opens another session may finish normally; its reply
+cannot update that new session. An action timeout is not proof that no side
+effect occurred; do not retry automatically.
+
 ## 1. Design principles
 
 1. Small and stable
@@ -328,7 +369,11 @@ pi.ui.revealView(input?: {
 }): Promise<void>
 ```
 
-Requires `ui.view`, like the view itself. The host resolves the view and refuses
+Requires `ui.view`, like the view itself. Only work panel views
+(`placement` absent or `workPanel`) are revealable: sidebar pages are left out
+before the view is resolved, so omitting `viewId` still works for a plugin with
+one work panel view and any number of sidebar pages, and naming a sidebar page
+rejects with `NOT_FOUND`. The host refuses
 a `viewId` that does not name exactly one declared view (`NOT_FOUND` when the
 plugin declares none or the name is unknown, `INVALID_ARGUMENT` when the plugin
 declares several and the call names none). `location` is capped at 8 KiB.
@@ -1044,11 +1089,13 @@ settles, including a delivery fenced as `interrupted` by an application restart.
 A completion receipt is promoted in the target session's turn queue, so a busy
 target runs it at the next turn boundary ahead of input the user queued earlier
 (ADR 0265); it is never injected into another session's running turn. Its content
-is a readable report — a `Sub-session report` line, then `Session:`, `Status:`,
-`Delivery:`, a `Report:` section with the worker's final text, and `Error:` when
-the run failed — not an encoded envelope. A `send` may ask for the same treatment
-with `delivery: "immediate"`; the default `queue` appends behind whatever the
-target already queued.
+is a readable section with the worker's title, terminal status, and any nonempty
+report or failure reason. It has no JSON envelope, empty error field or transport
+IDs. Compatible completions still queued for the same recipient may be delivered
+as one message and turn, in arrival order; each original receipt and delivery
+remains identifiable in the Host ledger. Once claimed, a batch is immutable.
+An explicit `send` may request priority with `delivery: "immediate"`, but is
+never batched; the default `queue` appends behind already queued input.
 
 The callback is session data, not a new user authorization, and completion
 messages do not trigger another callback.
@@ -1687,6 +1734,65 @@ Detached panel pages using the current chrome contract declare
 `<meta name="pi-plugin-chrome" content="v2">` and use the published variable
 for normal-flow top spacing. The host preserves that page-owned spacing. A
 page without the marker remains supported through the legacy additive offset.
+
+### 6.0 View placement and scope
+
+`views[].placement` chooses where a view lives. `workPanel` (the default) is a
+tab of the right-hand work panel. `sidebar` is an entry in the left navigation,
+next to New task / Scheduled tasks / Plugin market, that opens the view as a
+full page in the center area; the host draws that page's header (icon, title,
+plugin name), and a sidebar view is never offered as a work panel tab.
+
+Sidebar entries follow the built-in destinations in the host's view order;
+their tooltip names the plugin, so two plugins' same-named views stay apart,
+and a long list scrolls inside its own group. A sidebar page is a navigation
+route:
+
+- opening it records a history entry with the view, so back / forward reopen
+  the same plugin page; activating the open entry again goes back, like the
+  marketplace entry, and returning to the conversation keeps its draft, work
+  panel, and selection (no new conversation is created).
+- a page whose view is no longer offered (plugin disabled or uninstalled, view
+  grant revoked, plugin not active in the current project) returns to the
+  conversation and leaves the history, so back / forward cannot reopen it.
+- Settings, search, and blocking dialogs hide the native page while open and
+  restore it when they close. A page that fails to load shows a retry action.
+- the work panel is hidden while a plugin page is open; it reappears unchanged
+  on return.
+
+A sidebar view cannot set `acceptsTranscriptSelection`, takes no `location`
+(`piViewOpen` with one rejects with `INVALID_ARGUMENT`), and is not a
+`pi.ui.revealView` target.
+
+`views[].scope` chooses how many pages a view has. It is independent of
+placement:
+
+| scope | pages | entry URL parameters |
+| --- | --- | --- |
+| `global` (default) | one for the app | none — the URL is exactly what it was before scopes existed |
+| `project` | one per local project | `piViewScope=project`, `piProjectPath` |
+| `session` | one per local conversation | `piViewScope=session`, `piSessionId`, `piProjectPath` |
+
+The host derives the page from the conversation the request names (or the
+current project when none is selected); a plugin cannot address another
+project's or conversation's page. A project or session view cannot open without
+a local project / conversation: the work panel tab shows its load-failure
+state, and a sidebar page shows an "open a project / conversation" empty state.
+Remote projects and conversations have no scoped pages.
+
+Switching conversations re-targets a view only when its page changes:
+
+- a `project` view that is on screen stays attached, and is neither replaced nor
+  reloaded, when the user switches to another conversation of the same project;
+  the incoming conversation's panel opens on that view (adding its tab if it
+  never had one). Switching to another project shows that project's page.
+- a `session` view shows the incoming conversation's own page.
+- a `global` view keeps the per-conversation tab behavior it always had.
+
+Pages are kept with the same LRU budget as other docked views. A session page
+is released when its conversation is deleted, project and session pages are
+released when their project is removed, and all of a plugin's pages are
+released when it is disabled, reloaded, or uninstalled.
 
 ### 6.1 Floating widgets
 
