@@ -2369,6 +2369,8 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   downloads, multiple artifacts, text/response IDs and physical usage provenance.
 - Shared/Main/Host tests replay parent, delegate and image records, including late
   old-turn usage, and assert one ledger entry per physical operation.
+- Replay an equal-total snapshot without optional cache fields. The Host keeps
+  the existing cache counts and can still add pricing to the same operation.
 - Production sidecar hosted-search E2E covers seven scenarios with offline
   providers, delegation and persisted restore. Standalone OAuth tests execute
   actual login modules outside the repository with mocked external I/O.

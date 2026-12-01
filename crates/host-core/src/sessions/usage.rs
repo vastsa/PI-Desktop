@@ -55,6 +55,30 @@ fn sum_counts(records: &[Value], key: &str) -> i64 {
         total.saturating_add(count(record, key))
     })
 }
+fn merge_operation(previous: &mut Value, candidate: &Value) {
+    let next_total = count(candidate, "totalTokens");
+    let previous_total = count(previous, "totalTokens");
+    if next_total != previous_total {
+        if next_total > previous_total {
+            *previous = candidate.clone();
+        }
+        return;
+    }
+
+    // Equal-total snapshots may report cost and cache counts independently.
+    let mut newer = candidate.clone();
+    if known_cost(candidate) && (!known_cost(previous) || candidate["costStatus"] == "reported") {
+        std::mem::swap(previous, &mut newer);
+    }
+    for key in ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] {
+        if previous.get(key).is_none() {
+            if let Some(value) = newer.get(key) {
+                previous[key] = value.clone();
+            }
+        }
+    }
+}
+
 fn validate(usage: &Value) -> Result<()> {
     let records = operations(usage);
     if records.is_empty() {
@@ -107,18 +131,7 @@ pub(super) fn merge_usage(existing: Option<&Value>, incoming: &Value) -> Value {
             .iter()
             .position(|v| v.get("operationId").and_then(Value::as_str) == Some(id))
         {
-            let previous = &records[index];
-            let incoming_count = count(record, "totalTokens");
-            let previous_count = count(previous, "totalTokens");
-            if incoming_count > previous_count
-                || (incoming_count == previous_count
-                    && (!known_cost(previous)
-                        || (known_cost(record)
-                            && record.get("costStatus").and_then(Value::as_str)
-                                == Some("reported"))))
-            {
-                records[index] = record.clone();
-            }
+            merge_operation(&mut records[index], record);
         } else {
             records.push(record.clone());
         }
@@ -328,6 +341,26 @@ mod tests {
         assert_eq!(total["operations"][0]["cost"]["total"], 0.15);
         assert_eq!(merge_usage(Some(&total), &child), total);
         assert_eq!(merge_usage(Some(&total), &total), total);
+    }
+
+    #[test]
+    fn equal_token_replay_preserves_cache_counts() {
+        let mut cached = operation("request", false);
+        cached["cacheReadTokens"] = json!(8);
+        cached["cacheWriteTokens"] = json!(0);
+        let partial = operation("request", false);
+        let priced = operation("request", true);
+
+        for replay in [&partial, &priced] {
+            for (left, right) in [(&cached, replay), (replay, &cached)] {
+                let total = merge_usage(Some(left), right);
+                assert_eq!(total["operations"].as_array().unwrap().len(), 1);
+                assert_eq!(total["cacheReadTokens"], 8);
+                assert_eq!(total["cacheWriteTokens"], 0);
+                assert_eq!(total["operations"][0]["cacheReadTokens"], 8);
+                assert_eq!(total["costStatus"], replay["costStatus"]);
+            }
+        }
     }
 
     #[test]
