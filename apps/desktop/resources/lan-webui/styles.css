@@ -46,6 +46,8 @@
   --ds-send-disabled-fg: color-mix(in oklab, #181818 70%, transparent);
   --ds-scrim: color-mix(in oklab, #000000 45%, transparent);
   --ds-header-bg: color-mix(in oklab, #181818 84%, transparent);
+  /* The rail sits on its own plate, as the Desktop sidebar does: a tone, not a line. */
+  --ds-bg-sidebar: #212121;
   --ds-hairline: color-mix(in oklab, #ffffff 10%, transparent);
   --ds-grabber: color-mix(in oklab, #ffffff 22%, transparent);
   --ds-success: #40c977;
@@ -127,6 +129,13 @@
   --optical: 12px;
   --bar: 52px;
   --bar-large: 48px;
+  /* The reading column, and the rail beside it in wide windows (0 without). */
+  --column: 720px;
+  --rail-width: 264px;
+  --rail: 0px;
+}
+:root.has-rail {
+  --rail: var(--rail-width);
 }
 
 @media (prefers-color-scheme: light) {
@@ -156,6 +165,7 @@
     --ds-send-disabled-fg: #ffffff;
     --ds-scrim: color-mix(in oklab, #1a1c1f 28%, transparent);
     --ds-header-bg: color-mix(in oklab, #ffffff 84%, transparent);
+    --ds-bg-sidebar: #f3f3f3;
     --ds-hairline: color-mix(in oklab, #1a1c1f 10%, transparent);
     --ds-grabber: color-mix(in oklab, #1a1c1f 18%, transparent);
     --ds-success: #00a240;
@@ -172,6 +182,20 @@
     --ds-shadow-fab: 0 1px 2px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.16);
     --ds-shadow-composer-focus: 0 7px 24px color-mix(in oklab, #1a1c1f 9%, transparent);
     --ds-composer-edge: 0 0 0 0.5px color-mix(in oklab, #1a1c1f 8%, transparent);
+  }
+}
+
+/* On a phone the light page is a soft grey plate under white surfaces (the
+   composer, sheets, the drawer and code cards), so the floating controls read
+   as cards. Wide windows keep Desktop's white page. */
+@media (prefers-color-scheme: light) and (max-width: 1023px) {
+  :root {
+    --ds-bg-primary: #f5f5f5;
+    --ds-header-bg: color-mix(in oklab, #f5f5f5 84%, transparent);
+    --ds-bg-sidebar: #ffffff;
+    --ds-code-bg: #ffffff;
+    --ds-field-inset-bg: #ffffff;
+    --ds-field-inset-focus-bg: #ffffff;
   }
 }
 
@@ -220,7 +244,7 @@ main {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 720px;
+  max-width: var(--column);
   min-height: 100dvh;
   margin: 0 auto;
   padding: 0 var(--pad-right) 0 var(--pad-left);
@@ -456,7 +480,7 @@ label {
   gap: 1px;
   padding: 0 4px;
 }
-.header > .back + .header-title {
+.header > .icon-btn:first-child + .header-title {
   padding-left: 0;
 }
 .header h1 {
@@ -759,31 +783,6 @@ label {
   margin-left: auto;
   color: var(--ds-text-faint);
 }
-.device {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  margin-top: 32px;
-}
-.device-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  color: var(--ds-text-muted);
-  font-size: var(--text-sm-plus);
-}
-.device-name span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.device .signout {
-  color: var(--ds-text-muted);
-  font-size: var(--text-md-plus);
-}
-
 /* New conversation: a capsule within thumb reach (spec W07). The list fades
    out beneath it instead of colliding with it. */
 main > button.fab {
@@ -1367,7 +1366,7 @@ main:has(> .fab)::after {
   align-items: flex-end;
   gap: 4px;
   padding: 4px 4px 4px 16px;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-2xl);
   background: var(--ds-bg-composer);
   box-shadow: var(--ds-composer-edge), var(--ds-shadow-composer);
   transition: box-shadow var(--motion-duration-normal) var(--motion-ease-out);
@@ -1931,6 +1930,122 @@ main:has(> .fab)::after {
   width: 42%;
 }
 
+/* ---------- new conversation ----------
+   The page every visit starts on: the app and the conversation's project in
+   the bar, the Desktop mascot with a greeting, and one composer pill. */
+.compose-bar {
+  display: grid;
+  grid-template-columns: var(--tap) minmax(0, 1fr) var(--tap);
+}
+.header-title.center {
+  align-items: center;
+  padding: 0;
+}
+/* App name over the project it will run in; the whole block switches it. */
+.compose-switch {
+  flex-direction: column;
+  gap: 1px;
+  max-width: 100%;
+  padding: 3px 12px;
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-normal);
+}
+.compose-brand {
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-snug);
+}
+.compose-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--ds-text-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-compact);
+}
+.compose-scope > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-scope .icon {
+  color: var(--ds-text-faint);
+}
+.compose-hero {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px 4px 48px;
+}
+.compose-greeting {
+  max-width: 14em;
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-tight);
+  text-wrap: balance;
+}
+/* The Desktop home mascot: animated, still when motion is reduced. */
+.mascot {
+  display: block;
+  flex: none;
+  width: 104px;
+  height: 104px;
+  background: url("/mascot-dark.gif") center / contain no-repeat;
+}
+@media (prefers-color-scheme: light) {
+  .mascot {
+    background-image: url("/mascot-light.gif");
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot {
+    background-image: url("/mascot-still-dark.png");
+  }
+}
+@media (prefers-reduced-motion: reduce) and (prefers-color-scheme: light) {
+  .mascot {
+    background-image: url("/mascot-still-light.png");
+  }
+}
+.compose-meta {
+  display: flex;
+  padding-left: 6px;
+}
+.compose-meta .model-trigger {
+  font-size: var(--text-md);
+}
+/* One pill: add, the prompt, send. Chosen files take a row above. */
+.composer.compose-pill {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  padding: 4px;
+  border-radius: 26px;
+}
+.compose-pill textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 4px;
+}
+.compose-pill .draft-attachments {
+  flex-basis: 100%;
+  margin: 6px 8px 2px;
+}
+.compose-pill .attach .icon {
+  width: 22px;
+  height: 22px;
+}
+.skeleton.avatar {
+  width: 104px;
+  height: 104px;
+  border-radius: var(--radius-round);
+}
+
 /* ---------- page transitions ----------
    A page reached forward slides in by 8px; going back only fades, so a
    browser swipe-back that already moved the page does not move it twice. */
@@ -1960,21 +2075,21 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
 }
 
 @media (min-width: 768px) {
+  /* --half is half the pane the page owns: the window, less the rail. */
   :root {
     --gutter: 28px;
-  }
-  main {
-    max-width: 780px;
+    --column: 780px;
+    --half: calc(50vw - var(--rail) / 2);
   }
   .header,
   .chat-dock {
-    margin-inline: calc(50% - 50vw);
+    margin-inline: calc(50% - var(--half));
   }
   .header {
-    padding-inline: calc(50vw - 50% - var(--optical));
+    padding-inline: calc(var(--half) - 50% - var(--optical));
   }
   .chat-dock {
-    padding-inline: calc(50vw - 50%);
+    padding-inline: calc(var(--half) - 50%);
   }
   .large-title {
     padding-top: 12px;
@@ -1993,7 +2108,7 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
      capsule inside a 44px target. */
   main > button.fab {
     top: calc(2px + env(safe-area-inset-top));
-    right: max(calc(var(--pad-right) - 4px), calc(50vw - 390px + var(--gutter) - 4px));
+    right: max(calc(var(--pad-right) - 4px), calc(var(--half) - var(--column) / 2 + var(--gutter) - 4px));
     bottom: auto;
     left: auto;
     z-index: 4;
@@ -2064,6 +2179,307 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px 8px;
+  }
+  /* The Desktop chat column: 760px of text inside the gutters. */
+  :root {
+    --column: calc(760px + 2 * var(--gutter));
+  }
+  .messages {
+    gap: 18px;
+    padding: 28px 0 40px;
+  }
+  .chat-dock {
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  /* The composer reads as Desktop's: a roomy card, prompt above its controls. */
+  .composer {
+    padding: 6px 6px 6px 18px;
+    border-radius: var(--radius-2xl);
+  }
+  .composer.has-model-picker {
+    padding: 6px 8px 8px;
+  }
+  .composer.has-model-picker textarea {
+    min-height: 60px;
+    padding: 10px 10px 4px;
+  }
+  .chat-empty {
+    gap: 8px;
+  }
+  .compose-hero {
+    align-items: center;
+    gap: 22px;
+    text-align: center;
+  }
+  .compose-greeting {
+    max-width: none;
+    font-weight: var(--font-weight-normal);
+  }
+  .compose-meta {
+    justify-content: flex-start;
+  }
+  .chat-empty .icon.lg {
+    width: 44px;
+    height: 44px;
+  }
+  .chat-empty-title {
+    font-size: var(--text-2xl);
+    font-weight: var(--font-weight-strong);
+    line-height: var(--leading-heading);
+    letter-spacing: var(--tracking-tight);
+  }
+  .chat-empty-sub {
+    font-size: var(--text-base);
+  }
+}
+
+/* A mouse reads at Desktop density; fields stay 16px where iOS would zoom. */
+@media (min-width: 1024px) and (pointer: fine) {
+  .msg,
+  .row-title,
+  .footer-link,
+  .composer textarea {
+    font-size: var(--text-base-plus);
+  }
+  .row-main {
+    min-height: 48px;
+    padding-block: 8px;
+  }
+}
+
+/* ---------- rail ----------
+   Projects and recent conversations. Wide windows keep them beside the page,
+   as in the Desktop sidebar, and the page drops its Back and menu buttons. */
+.has-rail body {
+  padding-left: var(--rail);
+}
+.has-rail .header > :is(.back, .menu) {
+  display: none;
+}
+.has-rail .header > :is(.back, .menu) + .header-title {
+  padding-left: var(--optical);
+}
+.has-rail .compose-bar {
+  grid-template-columns: minmax(0, 1fr);
+}
+.has-rail .compose-bar > .header-spacer {
+  display: none;
+}
+.has-rail .toast,
+.has-rail .status-pill {
+  left: var(--rail);
+}
+.rail {
+  position: fixed;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--rail-width);
+  padding-top: env(safe-area-inset-top);
+  background: var(--ds-bg-sidebar);
+  font-size: var(--text-md-plus);
+  line-height: var(--leading-tight);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.rail-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--bar);
+  padding: 0 4px 0 8px;
+}
+.rail-home {
+  flex: 1;
+}
+/* The name is a way home, not a selected row. */
+.rail-head > .rail-home[aria-current="page"] {
+  background-color: transparent;
+}
+.rail-brand {
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base-plus);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-new {
+  flex: none;
+}
+.rail-tools {
+  flex: none;
+  padding: 0 8px 4px;
+}
+.rail-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 8px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ds-text-primary) 18%, transparent) transparent;
+}
+.rail-section + .rail-section {
+  margin-top: 14px;
+}
+.rail-label {
+  padding: 8px 10px 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-normal);
+}
+.rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+.rail-item:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .rail-item:hover {
+    background-color: var(--ds-bg-hover);
+    color: var(--ds-text-primary);
+  }
+}
+.rail-item:active,
+.rail-item[aria-current="page"] {
+  background-color: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+}
+.rail-item .icon {
+  color: var(--ds-text-muted);
+}
+.rail-item[aria-current="page"] .icon {
+  color: var(--ds-text-secondary);
+}
+.rail-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The scope gives way to the title; a pin is a glyph, not a word. */
+.rail-aside {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 42%;
+  overflow: hidden;
+  color: var(--ds-text-faint);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-aside .icon {
+  color: inherit;
+}
+/* Status dots share the width of the folder glyphs, so every title aligns. */
+.rail-lead {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 16px;
+}
+.rail-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+}
+.rail-device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.rail-device > .icon {
+  color: var(--ds-text-faint);
+}
+.rail-signout {
+  flex: none;
+  color: var(--ds-text-muted);
+}
+/* A finger on a wide tablet still gets full-size targets. */
+@media (pointer: coarse) {
+  .rail-item {
+    min-height: var(--tap);
+  }
+}
+
+/* ---------- drawer (phones and narrow windows) ----------
+   The rail slides in from the leading edge over a scrim. While it is open the
+   page behind it is inert and does not scroll. */
+.rail-scrim {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .rail {
+    z-index: 5;
+    width: min(86vw, 320px);
+    font-size: var(--text-base-plus);
+    visibility: hidden;
+    translate: -100% 0;
+    transition:
+      translate var(--motion-duration-slow) var(--motion-ease-in),
+      visibility 0s linear var(--motion-duration-slow);
+  }
+  .rail-open .rail {
+    visibility: visible;
+    translate: 0 0;
+    box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-dialog);
+    transition: translate var(--motion-duration-slow) var(--motion-ease-out);
+  }
+  .rail-scrim {
+    position: fixed;
+    z-index: 4;
+    inset: 0;
+    display: block;
+    background: var(--ds-scrim);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-duration-slow) var(--motion-ease-out);
+  }
+  .rail-open .rail-scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .rail-open body {
+    overflow: hidden;
+  }
+  .rail-label {
+    font-size: var(--text-md);
+  }
+  .rail-aside,
+  .rail-device {
+    font-size: var(--text-md);
   }
 }
 

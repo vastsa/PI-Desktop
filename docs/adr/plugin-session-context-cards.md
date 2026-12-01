@@ -32,3 +32,14 @@ Reads are snapshots, not subscriptions. A hung or broken provider loses its
 group, not its peers or the session. A refresh invalidates the old actions;
 plugins can use ordinary, separately granted APIs inside their callbacks.
 There is no change to persisted plugin data or to plugins that do not opt in.
+
+## Amendment: Navigate to the owner of the full list
+
+A group that declares `onAction` already has a destination for its complete
+records. **All** goes directly to that destination rather than opening a second
+list with another action. Groups without `onAction` can still use the host's
+data-only overflow dialog. The action payload and grant checks are unchanged.
+
+File Manager can use this route for commit history, keeping its history and
+commit details in one view. [The native checkout snapshot](session-checkout-context.md)
+continues to identify the session's branch independently of extensions.

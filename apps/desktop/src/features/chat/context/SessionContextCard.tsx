@@ -2,21 +2,19 @@ import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, use
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
-import { IconBot, IconClock, IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
-import { Badge, TooltipButton } from "../../../components/ui";
+import { IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
+import { TooltipButton } from "../../../components/ui";
 import { useTranscriptView } from "../../../hooks/use-transcript-view";
 import { reviewFilePathLabel } from "../../../lib/review-history";
 import { requestReviewFocus } from "../../../lib/review-focus-request";
-import type { SessionGitContext } from "../../../lib/session-git-context";
-import { fileWorkPanelTab, hasPluginView, FILE_MANAGER_PLUGIN_TAB, toolWorkPanelTab } from "../../../lib/work-panel-tabs";
-import { commitFileTab } from "./commit-file-tab";
+import { toolWorkPanelTab } from "../../../lib/work-panel-tabs";
 import { runContextCardAction, type ContextCardGroup } from "../../../plugins/context-cards/api";
 import { useAppStore } from "../../../stores/app-store";
 import { ContextCardSurface } from "./ContextCardSurface";
 import { ContextReadError } from "./ContextDialog";
 import { ContextGroup, type Group } from "./ContextGroup";
 import { ContextGroupDialog } from "./ContextGroupDialog";
-import { GitContextDialog } from "./GitContextDialog";
+import { DelegateGroup } from "./DelegateGroup";
 import { useContextPane } from "./context-pane";
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
@@ -34,7 +32,6 @@ export function SessionContextToggle() {
     ? <OwnedToggle key={JSON.stringify([session.id, session.projectPath, workspace, i18n.language])} session={session} pane={pane.element} /> : null;
 }
 
-type Detail = { kind: "git"; git: SessionGitContext; hash: string | null } | { kind: "list"; id: string };
 function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLElement }) {
   const { t } = useTranslation();
   const id = useId();
@@ -63,30 +60,26 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   visible: boolean; focusOnOpen: boolean; onClose: (restore: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const [detail, setDetail] = useState<Detail | null>(null);
-  useEffect(() => { if (!visible) setDetail(null); }, [visible]);
+  const [list, setList] = useState<string | null>(null);
+  useEffect(() => { if (!visible) setList(null); }, [visible]);
   const { messages } = useTranscriptView(session.id);
   const running = useAppStore(state => !!state.runningSessions[session.id]);
   const { git, files, contributed, grantsCurrent, delegates, ready, failed, retry } = useSessionContext(session, messages, running, visible);
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const latestDetail = useRef(detail);
-  const locateSequence = useRef(0);
-  useLayoutEffect(() => { latestDetail.current = visible ? detail : null; }, [visible, detail]);
   const active = () => {
     const owner = eligibleSession(useAppStore.getState());
     return mounted.current && supportsSessionContext(owner) && owner.id === session.id && useContextPane.getState().pane?.sessionId === session.id;
   };
   const showPanel = (action: () => void) => {
     if (!active()) return;
-    setDetail(null);
+    setList(null);
     action();
   };
-  const open = (next: Detail) => { if (active()) setDetail(next); };
-  const openHistory = (hash: string | null) => { if (git) open({ kind: "git", git, hash }); };
+  const openList = (key: string) => { if (active()) setList(key); };
   const openReview = (snapshotIds?: string[]) => {
     if (!active()) return;
-    setDetail(null);
+    setList(null);
     if (snapshotIds) requestReviewFocus(snapshotIds, { sessionId: session.id, expand: true });
     useAppStore.getState().openWorkPanelTabForSession(session.id, toolWorkPanelTab("review"));
   };
@@ -112,44 +105,25 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   };
   if (!ready) return null;
 
-  const groups: Group[] = [];
-  if (git?.head && git.commits.length) groups.push({
-    id: "history", title: t("chat.contextCard.history"), icon: <IconClock size={14} />, hasMore: git.truncated,
-    onMore: () => openHistory(null), rows: git.commits.map(commit => ({ id: commit.hash, title: commit.subject,
-      shortHash: commit.hash.slice(0, 8), onSelect: () => openHistory(commit.hash) })),
-  });
-  if (files?.files.length) groups.push({
+  const changes: Group | undefined = files?.files.length ? {
     id: "changes", title: t("chat.contextCard.changes"), icon: <IconDiff size={14} />,
     total: files.total, onMore: () => openReview(),
     rows: files.files.map(file => ({ id: file.id, title: reviewFilePathLabel(file.path), description: file.root,
       hint: [file.root, file.path].filter(Boolean).join(" · "),
       meta: <span className="diff-counts" aria-label={t("chat.reviewChangeCounts", file)}><span className="diff-count-add">+{file.additions}</span> <span className="diff-count-del">−{file.deletions}</span></span>,
       onSelect: () => openReview(file.snapshotIds) })),
-  });
-  if (delegates.length) {
-    const statusCounts = new Map<(typeof delegates)[number]["status"], number>();
-    for (const delegate of delegates) statusCounts.set(delegate.status, (statusCounts.get(delegate.status) ?? 0) + 1);
-    groups.push({
-      id: "delegates", title: t("settings.subagents"), icon: <IconBot size={14} />, total: delegates.length,
-      summary: <div className="session-context-statuses" aria-label={t("settings.subagents")}>
-        <span className="session-context-status-total">{t("chat.subagentCount", { count: delegates.length })}</span>
-        {[...statusCounts].map(([status, count]) => <Badge key={status} className={`session-context-status-${status}`}
-          tone={status === "completed" ? "success" : status === "failed" || status === "denied" ? "error" : status === "timed_out" ? "warning" : "neutral"}>
-          {t(`chat.subagentStatus.${status}`)} · {count}</Badge>)}
-      </div>,
-      onMore: () => open({ kind: "list", id: "delegates" }),
-      rows: delegates.map(item => ({ id: item.id, title: item.agent || item.id, hint: item.id,
-        description: [item.task, item.model].filter(Boolean).join("\n"), meta: t(`chat.subagentStatus.${item.status}`),
-        onSelect: () => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined)) })),
-    });
-  }
+  } : undefined;
+  const contributedGroups: Group[] = [];
   for (const group of contributed ?? []) {
     if (!group.items.length || actions.current.get(group) === "failed") continue;
     const key = JSON.stringify([group.pluginId, group.id]);
-    groups.push({ id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
+    contributedGroups.push({ id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
       previewCount: group.previewCount, busy: !grantsCurrent || actions.current.get(group) === "pending",
-      onMore: () => open({ kind: "list", id: key }),
-      action: group.onAction ? { label: t("chat.contextCard.openGroup", { group: group.title }), run: () => void run(group) } : undefined,
+      // A declared group action is the plugin's own complete destination, so
+      // All goes there; groups without one keep the host's data-only list.
+      ...(group.onAction
+        ? { moreLabel: t("chat.contextCard.allAction"), onMore: () => void run(group) }
+        : { onMore: () => openList(key) }),
       rows: group.items.map(item => ({ id: item.id, title: item.title, detail: item.detail,
         meta: item.status && (item.status === "idle" ? t("sessionCollaboration.statusIdle") : t(`chat.subagentStatus.${item.status}`)),
         onSelect: item.onSelect ? () => void run(group, item.id) : undefined })),
@@ -157,25 +131,17 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   }
 
   const branch = git?.branch || (git?.head ? t("chat.contextCard.detached") : undefined);
-  return <><ContextCardSurface id={id} trigger={trigger} branch={branch} onBranch={() => openHistory(null)} onClose={onClose}
+  const empty = !changes && !delegates.length && !contributedGroups.length;
+  return <><ContextCardSurface id={id} trigger={trigger} branch={branch} onClose={onClose}
     hidden={!visible} focusOnOpen={focusOnOpen}>
-    {groups.map(group => <ContextGroup key={group.id} group={group} />)}
+    {changes && <ContextGroup group={changes} />}
+    {delegates.length > 0 && <DelegateGroup delegates={delegates} visible={visible}
+      onOpen={item => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined))} />}
+    {contributedGroups.map(group => <ContextGroup key={group.id} group={group} />)}
     {failed && <ContextReadError onRetry={retry} />}
-    {!groups.length && !branch && !failed && <p role="status" className="session-context-note">{t("chat.contextCard.empty")}</p>}
+    {empty && !branch && !failed && <p role="status" className="session-context-note">{t("chat.contextCard.empty")}</p>}
   </ContextCardSurface>
-    {detail?.kind === "git" && <GitContextDialog sessionId={session.id} git={detail.git} initialHash={detail.hash}
-      onLocate={async path => {
-        const request = ++locateSequence.current;
-        const current = () => active() && latestDetail.current === detail && locateSequence.current === request;
-        try {
-          const tab = await commitFileTab(session, path, useAppStore.getState().pluginViews);
-          if (!current()) return;
-          const state = useAppStore.getState();
-          showPanel(() => state.openWorkPanelTabForSession(session.id,
-            tab.kind === "plugin" && !hasPluginView(state.pluginViews, FILE_MANAGER_PLUGIN_TAB) ? fileWorkPanelTab(path) : tab));
-        } catch { if (current()) useAppStore.getState().showToast(t("panel.review.openError"), { variant: "error" }); }
-      }} onClose={() => setDetail(null)} />}
-    {detail?.kind === "list" && <ContextGroupDialog group={groups.find(group => group.id === detail.id)}
-      sessionTitle={session.title} onClose={() => setDetail(null)} />}
+    {list !== null && <ContextGroupDialog group={contributedGroups.find(group => group.id === list)}
+      sessionTitle={session.title} onClose={() => setList(null)} />}
   </>;
 }

@@ -726,6 +726,36 @@ and `fs.reveal` for the two actions only the host can perform, and its plugin-ow
 `onPanelInvoke` operations. Custom channels must validate their own payloads;
 they are not automatically converted into permission-gated `pi.fs` calls.
 
+### 6.8.1 Sidebar pages and view scope
+
+Two optional fields change where a view lives and how many pages it has:
+
+```json
+{
+  "contributes": {
+    "views": [
+      { "id": "board", "title": "Board", "icon": "list-checks", "entry": "views/board.html", "placement": "sidebar" },
+      { "id": "notes", "title": "Project notes", "icon": "book", "entry": "views/notes.html", "scope": "project" }
+    ]
+  },
+  "permissions": ["ui.view"]
+}
+```
+
+- `placement: "sidebar"` adds an entry to the left navigation, after New task,
+  Scheduled tasks, and Plugin market, that opens the view as a full page in the
+  center. The host draws the page header. Back / forward and a second click on
+  the entry return to where the user came from. A sidebar page is not a work
+  panel tab: it cannot set `acceptsTranscriptSelection` and `pi.ui.revealView`
+  does not show it.
+- `scope` is `global` (default, one page for the app), `project` (one page per
+  local project), or `session` (one page per local conversation). Scoped pages
+  receive `piViewScope` plus `piProjectPath` and/or `piSessionId` in their URL.
+  A project view stays on screen, without reloading, while the user switches
+  between conversations of that project.
+
+`examples/plugins/view-scope` shows all three combinations.
+
 ### 6.9 MCP server
 
 MCP servers are declarative. A local server requires `mcp.server.local`; a
@@ -1117,9 +1147,10 @@ exports.onContextCardAction = ({ id, action, sessionId, itemId }) => {
 ```
 
 Use the hook's `locale` for plugin-owned row text. A group may also declare its
-own `onAction`. Both action names are local messages to this same module; they
-are never command IDs. No panel, HTML, CSS or renderer entry is needed. See
-[limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
+own `onAction`: **All** invokes it directly instead of opening the host list.
+Omit it to keep the host overflow list. Both action names are local messages
+to this same module, never command IDs. No panel, HTML, CSS or renderer entry
+is needed. See [limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
 
 ### 6.16 Composer transforms and suggestions
 

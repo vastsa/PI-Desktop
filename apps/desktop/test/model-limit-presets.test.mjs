@@ -9,45 +9,43 @@ import {
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("preset ladders carry the requested token values in ascending order", () => {
-  assert.deepEqual(
-    CONTEXT_WINDOW_PRESETS.map((preset) => preset.tokens),
-    [128_000, 256_000, 312_000, 500_000, 1_000_000],
-  );
-  assert.deepEqual(
-    CONTEXT_WINDOW_PRESETS.map((preset) => preset.label),
-    ["128k", "256k", "312k", "500k", "1M"],
-  );
-  assert.deepEqual(
-    MAX_OUTPUT_PRESETS.map((preset) => preset.tokens),
-    [4_000, 8_000, 16_000, 32_000, 128_000],
-  );
-  assert.deepEqual(
-    MAX_OUTPUT_PRESETS.map((preset) => preset.label),
-    ["4k", "8k", "16k", "32k", "128k"],
-  );
+test("preset ladders use exact token counts including the published catalog limits", () => {
+  assert.deepEqual(CONTEXT_WINDOW_PRESETS, [
+    { label: "200k", tokens: 200_000 },
+    { label: "400k", tokens: 400_000 },
+    { label: "1M", tokens: 1_000_000 },
+    { label: "1Mi", tokens: 1_048_576 },
+    { label: "1.05M", tokens: 1_050_000 },
+  ]);
+  assert.deepEqual(MAX_OUTPUT_PRESETS, [
+    { label: "8Ki", tokens: 8_192 },
+    { label: "64k", tokens: 64_000 },
+    { label: "64Ki", tokens: 65_536 },
+    { label: "128k", tokens: 128_000 },
+    { label: "384Ki", tokens: 393_216 },
+  ]);
 });
 
 test("preset labels stay language-neutral tokens", () => {
   for (const preset of [...CONTEXT_WINDOW_PRESETS, ...MAX_OUTPUT_PRESETS]) {
-    assert.match(preset.label, /^\d+(k|M)$/);
+    assert.match(preset.label, /^\d+(?:\.\d+)?(?:k|Ki|M|Mi)$/);
   }
 });
 
 test("matchPresetIndex highlights only an exact token count", () => {
-  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 128_000), 0);
-  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 1_000_000), 4);
-  assert.equal(matchPresetIndex(MAX_OUTPUT_PRESETS, 8_000), 1);
-  // Free-form defaults (131,072 context / 8,192 output) and hand-typed
-  // values keep every chip unhighlighted.
-  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 131_072), -1);
-  assert.equal(matchPresetIndex(MAX_OUTPUT_PRESETS, 8_192), -1);
+  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 1_000_000), 2);
+  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 1_048_576), 3);
+  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 1_050_000), 4);
+  assert.equal(matchPresetIndex(MAX_OUTPUT_PRESETS, 8_192), 0);
+  assert.equal(matchPresetIndex(MAX_OUTPUT_PRESETS, 393_216), 4);
+  assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 128_000), -1);
+  assert.equal(matchPresetIndex(MAX_OUTPUT_PRESETS, 8_000), -1);
   assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, 0), -1);
   assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, null), -1);
   assert.equal(matchPresetIndex(CONTEXT_WINDOW_PRESETS, undefined), -1);
 });
 
-test("both limit fields wire a preset ladder above their numeric input", async () => {
+test("both numeric limit fields wire their own preset ladder", async () => {
   const pane = await read("../src/components/settings/ModelAdvancedSettings.tsx");
   // One shared limit field renders the ladder; both limits use it.
   assert.equal(pane.split("<TokenLimitField").length - 1, 2);

@@ -35,6 +35,7 @@ import {
   collectDelegationTimings,
   delegationTimingBounds,
   isDelegationActivityItem,
+  subagentOutcome,
   summarizeSubagentActivity,
   type SubagentOutcome,
   type SubagentTiming,
@@ -214,7 +215,9 @@ export const ActivityGroup = memo(function ActivityGroup({
   const collapseThinking = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
   const { t } = useTranslation();
   const detailsId = useId();
-  const inlineTopology = useAppStore((state) => resolveSubagentStyle(state.settings) === "transcript");
+  const subagentStyle = useAppStore((state) => resolveSubagentStyle(state.settings));
+  const inlineTopology = subagentStyle === "transcript";
+  const delegateCards = subagentStyle === "rows";
   const rawDelegateItems = useMemo(() => inlineTopology ? items.filter(isDelegationActivityItem) : [], [inlineTopology, items]);
   const delegatesRef = useRef(rawDelegateItems);
   const delegateItems = reuseReferences(delegatesRef.current, rawDelegateItems);
@@ -246,7 +249,11 @@ export const ActivityGroup = memo(function ActivityGroup({
     (item.kind === "tool" && item.message.toolStatus === "running") ||
     (item.kind === "hostedSearch" && item.round.status === "searching"),
   );
-  const live = isActive || topologyLive;
+  // Single cards sit in an ordinary group; it stays open while any of them
+  // still runs, the same way the topology card does.
+  const cardsLive = delegateCards && items.some((item) =>
+    isDelegationActivityItem(item) && subagentOutcome(item.message, delegationStatuses) === "running");
+  const live = isActive || topologyLive || cardsLive;
   const searchTarget = useContext(TranscriptSearchContext);
   const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId)
     ? searchTarget.requestId : undefined, [items, searchTarget]);
@@ -341,6 +348,7 @@ export const ActivityGroup = memo(function ActivityGroup({
     isActive={isActive}
     live={live}
     delegateItems={delegateItems}
+    delegateCards={delegateCards}
     delegationStatuses={delegationStatuses}
     delegationTimings={delegationTimings}
     collapseThinking={collapseThinking}
