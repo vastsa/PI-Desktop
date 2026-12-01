@@ -1,6 +1,7 @@
 import { useChatSessionCapability } from "../hooks/use-chat-session-capability";
 import {
   createContext,
+  createElement,
   Fragment,
   isValidElement,
   memo,
@@ -19,9 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import rehypeRaw from "rehype-raw";
-import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { rehypePlugins } from "../lib/markdown-rehype";
 import {
   advanceMarkdownBlocks,
   emptyMarkdownBlockCache,
@@ -43,13 +42,14 @@ import {
   IconCircleAlert,
   IconCode,
   IconCopy,
+  IconDownload,
   IconExternal,
   IconGlobe,
   IconImage,
   IconWorkflow,
 } from "./icons";
 import { TooltipButton } from "./ui";
-import { ContextMenu, useContextMenu } from "./ContextMenu";
+import { ContextMenu, useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { MarkdownTable } from "./MarkdownTable";
 import { MermaidSvgActions } from "./MermaidSvgActions";
 import { markdownTableData } from "../lib/markdown-table";
@@ -69,6 +69,8 @@ import {
 } from "../lib/latex-math";
 import { useAppStore } from "../stores/app-store";
 import { useReferencedImageDataUrl } from "../lib/use-referenced-image-data-url";
+import { copyImageDataUrlToClipboard } from "../lib/image-clipboard";
+import { imageDownloadName } from "../lib/image-download-name";
 import { absoluteImagePath, remarkLocalImagePaths } from "../lib/markdown-image-paths";
 import { remarkNormalizeWrappedMarkdownLinkDestinations } from "../lib/markdown-link-destinations";
 import { useOpenChatFileRef } from "../hooks/use-preview-target";
@@ -433,6 +435,7 @@ function MermaidBlock({ code, ...position }: { code: string } & SourcePositionPr
 const MarkdownBlockContext = createContext({
   closedFence: false,
   renderDiagrams: true,
+  renderEmbeds: true,
   originalRaw: "",
 });
 
@@ -451,7 +454,10 @@ const MarkdownFileMenuContext = createContext<OpenMarkdownFileMenu | null>(null)
 
 type OpenMarkdownFileMenu = (
   event: React.MouseEvent<HTMLElement>,
-  target: ChatFileMenuTarget,
+  /** `null` offers only `leadingItems`, for content with no file actions. */
+  target: ChatFileMenuTarget | null,
+  /** Actions on the content itself, listed before the file actions. */
+  leadingItems?: ContextMenuItem[],
 ) => void;
 
 function extractCode(children: ReactNode): { code: string; lang: string } | null {
@@ -478,13 +484,13 @@ function PreBlock({
   children,
   ...rest
 }: ComponentProps<"pre"> & SourcePositionProps & { node?: unknown }) {
-  const { closedFence, renderDiagrams } = useContext(MarkdownBlockContext);
+  const { closedFence, renderDiagrams, renderEmbeds } = useContext(MarkdownBlockContext);
   const info = extractCode(children);
   // Hooks stay unconditional: the fence language and closed-ness can flip
   // between streaming renders, so the lookup must run on every render.
   const blockEntry = useSlotEntryForKey(
     "blockRenderer",
-    closedFence ? blockRendererCandidate(info?.lang ?? "") : undefined,
+    renderEmbeds && closedFence ? blockRendererCandidate(info?.lang ?? "") : undefined,
   );
   if (!info) return <pre {...rest}>{children}</pre>;
   if (
@@ -734,14 +740,31 @@ function MarkdownImage({
   // streaming src flips between remote and local. Remote images pass null.
   const dataUrl = useReferencedImageDataUrl(isRemote ? null : localRef);
 
+  const { t } = useTranslation();
+
   /*
     A file the renderer can already show is still a file whose folder the user
     may want, so a local image carries the same menu its chip fallback does.
+    A loaded image also offers to copy the picture itself, as a browser does.
   */
+  const fileTarget = localToolsAllowed && localRef ? { path: localRef, baseDir } : null;
+  const copyItems: ContextMenuItem[] = dataUrl
+    ? [{
+        id: "copy-image",
+        label: t("settings.copyGeneratedImage"),
+        icon: <IconCopy size={14} />,
+        onSelect: () => void copyMarkdownImage(dataUrl, t),
+      }, {
+        id: "download-image",
+        label: t("settings.downloadImage"),
+        icon: <IconDownload size={14} />,
+        onSelect: () => downloadMarkdownImage(dataUrl, localRef ?? source),
+      }]
+    : [];
   const onLocalContextMenu =
-    localToolsAllowed && localRef && openFileMenu
+    openFileMenu && (fileTarget || copyItems.length > 0)
       ? (event: React.MouseEvent<HTMLElement>) =>
-          openFileMenu(event, { path: localRef, baseDir })
+          openFileMenu(event, fileTarget, copyItems)
       : undefined;
   if (isRemote) {
     return (
@@ -784,6 +807,24 @@ function MarkdownImage({
     );
   }
   return <img {...rest} src={source} alt={alt ?? ""} />;
+}
+
+async function copyMarkdownImage(dataUrl: string, t: (key: string) => string) {
+  const { showToast } = useAppStore.getState();
+  try {
+    await copyImageDataUrlToClipboard(dataUrl);
+    showToast(t("chat.copied"));
+  } catch {
+    showToast(t("chat.copyFailed"), { variant: "error" });
+  }
+}
+
+/** Saves the shown bytes under the referenced file's own name. */
+function downloadMarkdownImage(dataUrl: string, reference: string) {
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = imageDownloadName(reference);
+  link.click();
 }
 
 function Table({
@@ -832,18 +873,6 @@ function VideoBlock({
   );
 }
 
-const markdownComponents: Components = {
-  pre: PreBlock,
-  code: InlineCode,
-  a: Anchor,
-  img: MarkdownImage,
-  audio: AudioBlock,
-  video: VideoBlock,
-  table: Table,
-  p: BidiParagraph,
-  li: BidiListItem,
-};
-
 // #2388: mixed RTL/LTR paragraphs must not take their base direction from the
 // first strong character alone. Each block paragraph picks its direction from
 // the whole text (majority strong script), so a Persian paragraph that opens
@@ -866,13 +895,71 @@ function textOfChildren(node: unknown): string {
   return "";
 }
 
-function BidiParagraph({ children, ...rest }: ComponentProps<"p">) {
-  return <p {...rest} dir={directionAttr(textOfChildren(children))}>{children}</p>;
+// #2635: `text-align: start` follows the element's dir. A physical
+// `text-align: left` inherited from an ancestor (or a platform default)
+// would keep an Arabic-only reply left-aligned even when dir=rtl is set.
+// User message paragraphs already use this logical alignment. Lists also
+// set dir on the ul/ol container so padding-inline-start follows the
+// list's majority script; item-only dir leaves the gutter on the LTR side.
+function bidiDirAndStyle(children: ReactNode, style?: CSSProperties) {
+  return {
+    dir: directionAttr(textOfChildren(children)),
+    style: { ...style, textAlign: "start" as const },
+  };
 }
 
-function BidiListItem({ children, ...rest }: ComponentProps<"li">) {
-  return <li {...rest} dir={directionAttr(textOfChildren(children))}>{children}</li>;
+type BidiTag = "p" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote";
+
+function makeBidi<T extends BidiTag>(tag: T) {
+  function BidiElement({
+    children,
+    style,
+    node: _node,
+    ...rest
+  }: ComponentProps<T> & { node?: unknown }) {
+    return createElement(
+      tag,
+      { ...rest, ...bidiDirAndStyle(children, style) },
+      children,
+    );
+  }
+  BidiElement.displayName = `Bidi(${tag})`;
+  return BidiElement;
 }
+
+const BidiParagraph = makeBidi("p");
+const BidiListItem = makeBidi("li");
+const BidiList = makeBidi("ul");
+const BidiOrderedList = makeBidi("ol");
+const BidiHeading1 = makeBidi("h1");
+const BidiHeading2 = makeBidi("h2");
+const BidiHeading3 = makeBidi("h3");
+const BidiHeading4 = makeBidi("h4");
+const BidiHeading5 = makeBidi("h5");
+const BidiHeading6 = makeBidi("h6");
+const BidiBlockquote = makeBidi("blockquote");
+
+const markdownComponents: Components = {
+  pre: PreBlock,
+  code: InlineCode,
+  a: Anchor,
+  img: MarkdownImage,
+  audio: AudioBlock,
+  video: VideoBlock,
+  table: Table,
+  p: BidiParagraph,
+  li: BidiListItem,
+  ul: BidiList,
+  ol: BidiOrderedList,
+  h1: BidiHeading1,
+  h2: BidiHeading2,
+  h3: BidiHeading3,
+  h4: BidiHeading4,
+  h5: BidiHeading5,
+  h6: BidiHeading6,
+  blockquote: BidiBlockquote,
+};
+
 
 // The grammar the block splitter parses with, plus the renderer-only rewrite
 // of local image paths. `remarkLocalImagePaths` transforms URLs and moves no
@@ -883,29 +970,14 @@ const staticRemarkPlugins = [
   remarkLocalImagePaths,
 ];
 
-// Extend the default schema only for the media elements rendered above, plus
-// `remark-math`'s math classes on `<code>`: the default `language-*` allow list
-// drops `math-display`, which leaves `rehype-katex` rendering TeX `\[ … \]`
-// (single-line or mid-paragraph) as inline math instead of display math.
-const sanitizeSchema = {
-  ...defaultSchema,
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [["className", /^language-./, "math-inline", "math-display"]],
-    img: [...(defaultSchema.attributes?.img || []), "src", "alt", "title", "className"],
-    audio: ["src", "controls", "preload", "className"],
-    video: ["src", "controls", "preload", "className", "poster"],
-    source: ["src", "type"],
-  },
-  tagNames: [
-    ...(defaultSchema.tagNames || []),
-    "audio",
-    "video",
-    "source",
-  ],
+// Reading a generated checkpoint must not fetch media or activate a plugin fence.
+const withoutMedia: Components = {
+  ...markdownComponents,
+  img: ({ alt }) => alt || null,
+  audio: () => null,
+  video: () => null,
+  source: () => null,
 };
-
-const rehypePlugins = [rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex] as Options["rehypePlugins"];
 
 /* ---------- block splitting ---------- */
 
@@ -930,6 +1002,7 @@ const Block = memo(function MarkdownBlock({
   originalRaw,
   sourceOffset,
   renderDiagrams,
+  renderEmbeds,
   workspaceRoot,
   baseDir,
 }: {
@@ -937,6 +1010,7 @@ const Block = memo(function MarkdownBlock({
   originalRaw: string;
   sourceOffset: number;
   renderDiagrams: boolean;
+  renderEmbeds: boolean;
   workspaceRoot?: string | null;
   baseDir?: string;
 }) {
@@ -944,9 +1018,10 @@ const Block = memo(function MarkdownBlock({
     () => ({
       closedFence: isClosedFencedCodeBlock(raw),
       renderDiagrams,
+      renderEmbeds,
       originalRaw,
     }),
-    [raw, originalRaw, renderDiagrams],
+    [raw, originalRaw, renderDiagrams, renderEmbeds],
   );
   const remarkPlugins = useMemo(
     () => [
@@ -960,7 +1035,7 @@ const Block = memo(function MarkdownBlock({
     [originalRaw, workspaceRoot, baseDir],
   );
   const positionedRehypePlugins = useMemo(
-    () => [...rehypePlugins!, [rehypeSourcePositions, { offset: sourceOffset }]] as Options["rehypePlugins"],
+    () => [...rehypePlugins, [rehypeSourcePositions, { offset: sourceOffset }]] as Options["rehypePlugins"],
     [sourceOffset],
   );
   return (
@@ -981,7 +1056,7 @@ const Block = memo(function MarkdownBlock({
         <ReactMarkdown
           remarkPlugins={remarkPlugins}
           rehypePlugins={positionedRehypePlugins}
-          components={markdownComponents}
+          components={renderEmbeds ? markdownComponents : withoutMedia}
         >
           {raw}
         </ReactMarkdown>
@@ -993,11 +1068,14 @@ const Block = memo(function MarkdownBlock({
 export const Markdown = memo(function Markdown({
   source,
   renderDiagrams = true,
+  renderEmbeds = true,
   baseDir,
   streaming = false,
 }: {
   source: string;
   renderDiagrams?: boolean;
+  /** Allow inline media reads and plugin block renderers, as in assistant replies. */
+  renderEmbeds?: boolean;
   /** True only while an assistant message is still receiving text. */
   streaming?: boolean;
   /** Workspace-relative directory of the source file, for `./` / `../` links. */
@@ -1018,7 +1096,17 @@ export const Markdown = memo(function Markdown({
     closeContextMenu: closeFileMenu,
   } = useContextMenu();
   const openMarkdownFileMenu = useCallback<OpenMarkdownFileMenu>(
-    (event, target) => openFileMenu(event, { items: fileMenuItems(target) }),
+    (event, target, leadingItems = []) => {
+      const fileItems = target ? fileMenuItems(target) : [];
+      openFileMenu(event, {
+        items: [
+          ...leadingItems,
+          ...fileItems.map((item, index) =>
+            index === 0 && leadingItems.length > 0 ? { ...item, separatorBefore: true } : item,
+          ),
+        ],
+      });
+    },
     [fileMenuItems, openFileMenu],
   );
   const { t } = useTranslation();
@@ -1086,6 +1174,7 @@ export const Markdown = memo(function Markdown({
               originalRaw={originalRaw}
               sourceOffset={start}
               renderDiagrams={renderDiagrams}
+              renderEmbeds={renderEmbeds}
               workspaceRoot={workspaceRoot}
               baseDir={baseDir}
             />

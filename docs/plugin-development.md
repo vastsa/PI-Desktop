@@ -30,6 +30,7 @@ A plugin can contribute one or more of these capabilities:
 | Session import | Import, read, rename, and delete this plugin's own history | `contributes.sessionSources`, matching `session.*` grants |
 | Usage facts | Compute your own usage dashboard | `pi.usage.listTurns`, `usage.read` |
 | Composer transform | An explicit draft-text action with undo | `contributes.composerTransforms`, `onComposerTransform`, `composer.transform` |
+| Session context card | A host-rendered group of text rows for the selected local session | `contributes.contextCards`, `ui.contextCards`, [process hooks](#local-session-context-cards) |
 | Global shortcut | Invoke your command while the app is unfocused | `contributes.globalShortcuts`, `pi.keyboard`, `keyboard.globalShortcut` |
 | Trusted agent extension | pi ExtensionAPI hooks, tools, commands, and custom agents | `contributes.agentExtensions`, `agent.extension` |
 | Real-time connection | Host-owned, bounded WebSockets | `pi.net.websocket`, `net.websocket` |
@@ -725,6 +726,36 @@ and `fs.reveal` for the two actions only the host can perform, and its plugin-ow
 `onPanelInvoke` operations. Custom channels must validate their own payloads;
 they are not automatically converted into permission-gated `pi.fs` calls.
 
+### 6.8.1 Sidebar pages and view scope
+
+Two optional fields change where a view lives and how many pages it has:
+
+```json
+{
+  "contributes": {
+    "views": [
+      { "id": "board", "title": "Board", "icon": "list-checks", "entry": "views/board.html", "placement": "sidebar" },
+      { "id": "notes", "title": "Project notes", "icon": "book", "entry": "views/notes.html", "scope": "project" }
+    ]
+  },
+  "permissions": ["ui.view"]
+}
+```
+
+- `placement: "sidebar"` adds an entry to the left navigation, after New task,
+  Scheduled tasks, and Plugin market, that opens the view as a full page in the
+  center. The host draws the page header. Back / forward and a second click on
+  the entry return to where the user came from. A sidebar page is not a work
+  panel tab: it cannot set `acceptsTranscriptSelection` and `pi.ui.revealView`
+  does not show it.
+- `scope` is `global` (default, one page for the app), `project` (one page per
+  local project), or `session` (one page per local conversation). Scoped pages
+  receive `piViewScope` plus `piProjectPath` and/or `piSessionId` in their URL.
+  A project view stays on screen, without reloading, while the user switches
+  between conversations of that project.
+
+`examples/plugins/view-scope` shows all three combinations.
+
 ### 6.9 MCP server
 
 MCP servers are declarative. A local server requires `mcp.server.local`; a
@@ -1096,6 +1127,30 @@ also needs `session.read` and an active invocation of this plugin's Agent tool;
 service, Composer transform, or selected-session snapshot does not grant a
 transcript read. Handle `TIMEOUT`, `RATE_LIMITED`, and classified provider
 failures rather than retrying indefinitely.
+
+### Local session context cards
+
+For a task list owned by your plugin, declare just `"permissions": ["ui.contextCards"]`
+and `"contributes": { "contextCards": [{ "id": "tasks", "title": "Tasks" }] }`.
+Return every row you want the user to see, including those beyond the preview:
+
+```js
+const tasks = new Map(); // Plugin-owned records keyed by local session ID.
+exports.onContextCardItems = ({ id, sessionId }) => id === "tasks"
+  ? (tasks.get(sessionId) ?? []).map(task => ({ id: task.id, title: task.title,
+      status: task.done ? "completed" : "idle", onSelect: "complete" })) : [];
+exports.onContextCardAction = ({ id, action, sessionId, itemId }) => {
+  if (id !== "tasks" || action !== "complete") return;
+  const task = tasks.get(sessionId)?.find(task => task.id === itemId);
+  if (task) task.done = true;
+};
+```
+
+Use the hook's `locale` for plugin-owned row text. A group may also declare its
+own `onAction`: **All** invokes it directly instead of opening the host list.
+Omit it to keep the host overflow list. Both action names are local messages
+to this same module, never command IDs. No panel, HTML, CSS or renderer entry
+is needed. See [limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
 
 ### 6.16 Composer transforms and suggestions
 

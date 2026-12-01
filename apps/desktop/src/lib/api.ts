@@ -1,4 +1,4 @@
-import type { ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
+import type { LanAdminAction, LanAdminView, LanCatalogChangedEvent, ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
 type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
@@ -365,7 +365,7 @@ declare global {
   }
 }
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   guardRemoteInvocation(channel, args[0]);
   if (!window.piDesktop?.invoke) {
     throw new Error("piDesktop preload bridge unavailable");
@@ -463,6 +463,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
+    sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
@@ -529,6 +530,14 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     typeof settings.autoCollapseThinking !== "boolean"
   ) {
     throw Object.assign(new Error("autoCollapseThinking is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(settings, "sessionContextDefaultOpen") &&
+    typeof settings.sessionContextDefaultOpen !== "boolean"
+  ) {
+    throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -793,9 +802,10 @@ export const api = {
     /** Durable task timestamp used by Main to reject pre-dismissal replays. */
     createdAt?: string;
   }) => invoke<{ shown: boolean }>(IPC.invoke.notificationShowNative, input),
-  setNotificationViewingSession: (sessionId: string | null) =>
+  setNotificationViewingSession: (sessionId: string | null, cacheWarming = false) =>
     invoke<{ ok: boolean }>(IPC.invoke.notificationSetViewingSession, {
       sessionId,
+      cacheWarming,
     }),
   /**
    * Report the session on screen to the main process. Plugin
@@ -862,8 +872,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
-  getSessionCollaboration: (sessionId: string) =>
-    invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
+  listSessionCollaborations: () => invoke<import("@pi-desktop/shared").SessionCollaborationList>(IPC.invoke.sessionCollaborationList),
+  getSessionCollaboration: (sessionId: string) => invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),
@@ -972,6 +982,15 @@ export const api = {
   configSyncDisconnect: () => invoke<ConfigSyncState>(IPC.invoke.configSyncDisconnect),
   testNetworkProxy: (settings: unknown) =>
     invoke<{ ok: boolean; error?: string }>(IPC.invoke.networkProxyTest, settings),
+  /** Desktop administration of the LAN WebUI (pairing, devices, listener). */
+  lanWebUiAdmin: (action: LanAdminAction) => invoke<LanAdminView>(IPC.invoke.lanWebUiAdmin, action),
+  /** Organization edits made from a paired browser; apply, then acknowledge. */
+  onLanWebUiCatalogChanged: (listener: (event: LanCatalogChangedEvent) => void) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.lanWebUiCatalogChanged, (payload) =>
+      listener(payload as LanCatalogChangedEvent),
+    );
+  },
   /** Installed system font families (Electron main, cached briefly). */
   listSystemFonts: () => invoke<string[]>(IPC.invoke.systemFontsList),
   listCommandShells: () =>
@@ -1153,6 +1172,8 @@ export const api = {
     window.piDesktop?.getDroppedFilePath?.(file) ?? null,
   pickPhotos: () =>
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
+  dropPluginFile: (sessionId: string, token: string) =>
+    invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
   importFiles: (sessionId: string, token: string, reference = false) =>
     invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
       sessionId,

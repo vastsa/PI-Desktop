@@ -9,14 +9,19 @@ use crate::{
     db::{ms_to_ts, now_ms, Database},
     sessions,
 };
+mod batches;
 mod permissions;
 mod projections;
 mod provenance;
+mod report_text;
 mod repository;
 mod settlement;
+pub(crate) use batches::{cancel_entry, queue_content};
 pub use provenance::{prepare_append, validate_replacement};
 pub use repository::{get, Message};
-pub use settlement::{begin_turn, recover, settle_turn};
+#[cfg(test)]
+use settlement::begin_turn;
+pub use settlement::{begin_delivery, recover, settle_turn};
 pub const SCHEMA: &str = include_str!("schema.sql");
 
 pub(super) fn string<'a>(input: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
@@ -65,15 +70,20 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
             "PERMISSION_DENIED: session communication requires Agent mode"
         ));
     }
-    let permission_ceiling = permissions::effective_mode(db, source)?;
+    // A message sent during a ceiling-bound turn carries that turn's ceiling.
+    let permission_ceiling = crate::turn_permissions::clamp(
+        permissions::effective_mode(db, source)?,
+        crate::turn_permissions::for_call(db.conn(), source, None)?.as_deref(),
+    );
     permissions::check_target(db, target, &permission_ceiling)?;
     let pending: i64 = db.conn().query_row(
-        "SELECT COUNT(*) FROM session_collaboration_messages
-        WHERE target_session_id=?1 AND status='queued'",
+        "SELECT COUNT(DISTINCT COALESCE(b.batch_id,m.id)) FROM session_collaboration_messages m
+         LEFT JOIN completion_batch_members b ON b.receipt_id=m.id
+         WHERE m.target_session_id=?1 AND m.status='queued'",
         params![target],
         |row| row.get(0),
     )?;
-    if pending >= 8 {
+    if pending >= crate::turn_queue::MAX_QUEUED_TURNS_PER_SESSION {
         return Err(anyhow!("AGENT_BUSY: target session inbox is full"));
     }
     let at = ms_to_ts(now_ms());
@@ -90,6 +100,7 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
         notify_on_completion: notify,
         turn_id: None,
         reply_to_message_id: None,
+        dispatch_id: None,
         result: None,
         error: None,
         created_at: at.clone(),
@@ -201,8 +212,27 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
         ),
         "session.collaboration.fail" => {
             let id = string(input, "messageId", 256)?;
+            let scope = match input.get("scope") {
+                None => repository::FailureScope::Dispatch,
+                Some(Value::String(scope)) if scope == "dispatch" => {
+                    repository::FailureScope::Dispatch
+                }
+                Some(Value::String(scope)) if scope == "receipt" => {
+                    repository::FailureScope::Receipt
+                }
+                _ => return Err(anyhow!("INVALID_ARGUMENT: invalid failure scope")),
+            };
             let tx = db.conn().unchecked_transaction()?;
-            repository::fail_queued(db, id, string(input, "error", 2000)?)?;
+            repository::fail_queued(
+                db,
+                id,
+                string(input, "error", 2000)?,
+                input
+                    .get("sessionId")
+                    .map(|_| string(input, "sessionId", 256))
+                    .transpose()?,
+                scope,
+            )?;
             if let Some(message) = get(db, id)?.filter(|message| message.status == "failed") {
                 settlement::callback(db, &message)?;
             }

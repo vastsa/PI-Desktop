@@ -444,8 +444,8 @@ retriable `EMPTY_MODEL_RESPONSE`, which gives the transcript its normal retry
 action. No empty assistant message is persisted in either case.
 
 A Host-ledger completion notice (ADR 0239, D446) is the narrow exception:
-its prompt already permits no acknowledgement. Main resolves the queued message
-by ID, verifies its target session, and constructs provenance from the ledger.
+its prompt already permits no acknowledgement. `session.beginTurn` verifies
+the queued dispatch and returns frozen text and provenance from the Host ledger.
 The runtime accepts silence only for `kind: completion` targeting the current
 session with nonempty message and reply-to IDs. A silent notice reply emits its
 normal completed message and terminal lifecycle without a recovery request or
@@ -1116,6 +1116,10 @@ Execution requires an agent-level mode or stage:
   from a private role's primary pin requires explicit approval for that task,
   in addition to model availability. Each fallback may select its own thinking
   level. Neither the bundle nor a task can change the parent session model.
+  Electron Main keeps the bundle in the catalog and complete Host snapshots.
+  The sidecar receives the mode's execution definition without bundle metadata
+  on prompt dispatch and run release; resolved skill and subagent catalogs
+  travel separately on launch.
   When a model key is not pre-resolved, the runtime asks Electron main to resolve it
   on-demand via the `provider.resolveSubagentModel` RPC. The started `Task`
   result details record the effective `modelId` and resolved `thinkingLevel`
@@ -1467,8 +1471,11 @@ spawned worker inherits the initiating session's project and permission
 ceiling.
 
 Session messages are framed as agent-provided task data and never become new
-human authorization. A completion callback is durable and at-most-once, and
-does not automatically trigger another callback. This path does not restore
+human authorization. Completion callbacks are durable and at-most-once per
+originating delivery. Live prompts and restored history carry their readable
+report text inside the same agent-data frame; receipt IDs stay in provenance.
+Compatible queued callbacks may share one actual turn, never a running human
+turn via steering, and do not trigger another callback. This path does not restore
 the withdrawn `A2A` or `Peer` tools and does not change `Task`, `TaskWait`,
 `TaskList`, or `TaskStop` semantics.
 
