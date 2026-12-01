@@ -36,7 +36,16 @@ test("Git timeout releases file listing and preview even when child pipes never 
     const read = plugin.onPanelInvoke("fm.read", { path: "note.txt" }).then(value => { preview = value; });
     await ready;
     t.mock.timers.tick(plugin.internals.GIT_TIMEOUT_MS);
-    await new Promise(resolve => setImmediate(resolve));
+    // The deadline releases the wait, but the listing then finishes its own
+    // async filesystem work; one macrotask is not a synchronisation point on
+    // a loaded runner (flaked CI runs 45990855655 and 46666557537, both
+    // "listing must not wait for close"). Poll on real time instead: the
+    // fixture never emits close, so a product that still waited for close
+    // would never resolve and this bound would still fail the assertion.
+    const settleDeadline = Date.now() + 5_000;
+    while (listing === undefined && Date.now() < settleDeadline) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
     assert.equal(killed, true);
     assert.equal(listing?.ok, true, "listing must not wait for close after the deadline");
     assert.deepEqual(listing.entries.map(item => item.name), ["note.txt"]);
