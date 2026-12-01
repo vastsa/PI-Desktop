@@ -27,10 +27,14 @@ export function normalizeUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
-  // A dotted hostname or localhost followed by a numeric port is an HTTP
-  // address, not a custom scheme. Keep other schemes subject to the allowlist.
+  // A hostname (dotted or a single LAN label such as `nas`) followed by a
+  // numeric port is an HTTP address, not a custom scheme. Keep other schemes
+  // subject to the allowlist. A real scheme like `http://…` never matches,
+  // because the characters right after its first colon are `//`, not digits,
+  // and no scheme that could smuggle executable input (`javascript:`,
+  // `data:`, `file:`) is ever followed by a bare `:<digits>`.
   const hasHostPort =
-    /^(?:localhost|(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]+):\d+(?:[/?#]|$)/i.test(trimmed);
+    /^(?:localhost|(?:[a-zA-Z0-9_-]+\.)+[a-zA-Z0-9_-]+|[a-zA-Z][a-zA-Z0-9_-]*):\d+(?:[/?#]|$)/i.test(trimmed);
   const withScheme = hasScheme && !hasHostPort
     ? trimmed
     : `http://${trimmed}`;

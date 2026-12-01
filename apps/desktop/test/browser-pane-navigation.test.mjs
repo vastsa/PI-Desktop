@@ -86,7 +86,12 @@ test("address-bar host and port inputs normalize to HTTP without accepting other
   assert.equal(normalizeUrl("http://localhost:3000/index.html"), "http://localhost:3000/index.html");
   assert.equal(normalizeUrl("file:///tmp/demo.html"), null);
   assert.equal(normalizeUrl("javascript:alert(1)"), null);
-  assert.equal(normalizeUrl("custom:8080"), null);
+  // A single-label LAN hostname with a port is an HTTP address (#2660); no
+  // scheme that carries executable input is ever spelled `name:<digits>`.
+  assert.equal(normalizeUrl("nas:5000"), "http://nas:5000/");
+  assert.equal(normalizeUrl("nas:5000/index.html"), "http://nas:5000/index.html");
+  assert.equal(normalizeUrl("my_nas:5000"), "http://my_nas:5000/");
+  assert.equal(normalizeUrl("custom:8080"), "http://custom:8080/");
 });
 
 test("submitting a localhost address with a workspace root loads and publishes the HTTP URL", async (t) => {
