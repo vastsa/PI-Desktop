@@ -240,6 +240,7 @@ identify the platform validation still needed.
 | C / D / Quality — Sidebar lists at high zoom | E2E-LAYOUT-sidebar-height |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
 | E / F / Quality — Browser element picking and copy | E2E-BROWSER-element-pick-copies-selected-markup |
+| C / E / Quality — Browser element sent to the Composer with a note | E2E-BROWSER-element-pick-sends-note-to-composer |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |

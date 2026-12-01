@@ -5,7 +5,7 @@ import test from "node:test";
 
 // Drives the shipped Browser chrome script against a minimal DOM and a
 // controllable plugin bridge, as the user would: click the picker, pick,
-// copy, or cancel.
+// write a note, copy or send it to the chat, or cancel.
 const html = readFileSync(new URL("../resources/plugins/pi.browser/views/browser.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, "browser chrome script exists");
@@ -20,7 +20,8 @@ function render(locale = "en") {
   const timers = [];
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, {
-      id, disabled: false, hidden: false, value: "", textContent: "", title: "",
+      id, disabled: false, hidden: false, value: "", textContent: "", title: "", placeholder: "",
+      focused: 0, focus() { this.focused += 1; },
       handlers: new Map(),
       addEventListener(name, fn) { this.handlers.set(name, fn); },
       setAttribute(name, value) { this[name] = value; },
@@ -33,7 +34,7 @@ function render(locale = "en") {
     invoke(name, payload) {
       calls.push({ name, payload });
       if (name === "app.getAppearance") return Promise.resolve({ locale, base: "light" });
-      if (name === "browser.pickElement" || name === "browser.copyPickedElement") {
+      if (["browser.pickElement", "browser.copyPickedElement", "browser.sendPickedElement"].includes(name)) {
         return new Promise((resolve, reject) => pending.push({ name, resolve, reject }));
       }
       return Promise.resolve(null);
@@ -58,6 +59,7 @@ function render(locale = "en") {
     barHidden: element("pick-bar").hidden,
     status: element("pick-status").textContent,
     copyHidden: element("pick-copy").hidden,
+    noteHidden: element("pick-note-row").hidden,
     navigationHidden: ["back", "forward", "reload"].map((id) => element(id).hidden),
   });
   const click = (id) => element(id).handlers.get("click")();
@@ -67,13 +69,20 @@ function render(locale = "en") {
     assert.notEqual(index, -1, `${name} is pending`);
     return pending.splice(index, 1)[0];
   };
-  const pressEscape = () => {
-    const event = { key: "Escape", prevented: false, preventDefault() { this.prevented = true; } };
+  const keyEvent = (key, init = {}) => ({ key, prevented: false, preventDefault() { this.prevented = true; }, ...init });
+  const pressEscape = (init) => {
+    const event = keyEvent("Escape", init);
     windowListeners.get("keydown")(event);
     return event;
   };
+  const pressInNote = (key, init) => {
+    const event = keyEvent(key, init);
+    element("pick-note").handlers.get("keydown")(event);
+    return event;
+  };
   const runTimers = () => { for (const fn of timers.splice(0)) fn?.(); };
-  return { calls, ui, click, paint, next, pressEscape, runTimers, element };
+  const lastCall = () => JSON.parse(JSON.stringify(calls.at(-1)));
+  return { calls, ui, click, paint, next, pressEscape, pressInNote, runTimers, element, lastCall };
 }
 
 const page = { sessionId: "s1", tabId: "t1", url: "https://fixture.invalid/", isLoading: false };
@@ -102,27 +111,72 @@ test("pick, see the selection, copy, and the bar returns to the address field", 
   assert.deepEqual(JSON.parse(JSON.stringify(chrome.calls.at(-1))), { name: "browser.pickElement", payload: { sessionId: "s1", tabId: "t1" } });
   assert.deepEqual(chrome.ui(), {
     pickDisabled: false, pressed: "true", addressHidden: true, barHidden: false,
-    status: "Click an element on the page · Esc to cancel", copyHidden: true,
+    status: "Click an element on the page · Esc to cancel", copyHidden: true, noteHidden: true,
     navigationHidden: [true, true, true],
   });
   chrome.next("browser.pickElement").resolve(summary);
   await settled();
   assert.equal(chrome.ui().status, "Selected <button> “Save”");
   assert.equal(chrome.ui().copyHidden, false);
+  assert.equal(chrome.ui().noteHidden, false, "the note and Send to chat appear with the selection");
+  assert.equal(chrome.element("pick-note").focused, 1, "typing goes to the note");
+  assert.equal(chrome.element("pick-note").placeholder, "Add a note for the agent (optional) · ⌘/Ctrl+Enter to send");
   assert.equal(chrome.element("pick-bar").title, "main > button");
   assert.equal(chrome.element("pick-status").title, "Selected <button> “Save”\nmain > button",
     "the full status stays readable when the narrow panel truncates it");
 
+  chrome.element("pick-note").value = "Too wide";
   chrome.click("pick-copy");
-  assert.deepEqual(JSON.parse(JSON.stringify(chrome.calls.at(-1))), { name: "browser.copyPickedElement", payload: { pickId: "pick-1" } });
+  assert.deepEqual(chrome.lastCall(), { name: "browser.copyPickedElement", payload: { pickId: "pick-1", note: "Too wide" } });
   chrome.next("browser.copyPickedElement").resolve({ ok: true, characters: 120 });
   await settled();
   assert.equal(chrome.ui().status, "Copied to clipboard");
   chrome.runTimers();
   assert.deepEqual(chrome.ui(), {
     pickDisabled: false, pressed: "false", addressHidden: false, barHidden: true, status: "", copyHidden: true,
-    navigationHidden: [false, false, false],
+    noteHidden: true, navigationHidden: [false, false, false],
   });
+  assert.equal(chrome.element("pick-note").value, "", "the next pick starts with an empty note");
+});
+
+test("write a note and send the element to the chat with the button or ⌘/Ctrl+Enter", async () => {
+  const chrome = render();
+  await settled();
+  chrome.paint(page);
+  chrome.click("pick");
+  chrome.next("browser.pickElement").resolve(summary);
+  await settled();
+  assert.equal(chrome.element("pick-send").textContent, "Send to chat");
+
+  chrome.element("pick-note").value = "Make the list tighter";
+  chrome.click("pick-send");
+  assert.deepEqual(chrome.lastCall(), {
+    name: "browser.sendPickedElement", payload: { pickId: "pick-1", note: "Make the list tighter" },
+  });
+  assert.equal(chrome.element("pick-send").disabled, true, "a send in flight cannot be repeated");
+  assert.equal(chrome.element("pick-note").disabled, true);
+  chrome.click("pick-send");
+  assert.equal(chrome.calls.filter((call) => call.name === "browser.sendPickedElement").length, 1);
+  chrome.next("browser.sendPickedElement").resolve({ ok: true });
+  await settled();
+  assert.equal(chrome.ui().status, "Added to the chat");
+  assert.equal(chrome.ui().noteHidden, true);
+  chrome.runTimers();
+  assert.equal(chrome.ui().barHidden, true);
+
+  chrome.click("pick");
+  chrome.next("browser.pickElement").resolve({ ...summary, pickId: "pick-2" });
+  await settled();
+  assert.equal(chrome.element("pick-send").disabled, false);
+  assert.equal(chrome.pressInNote("Enter").prevented, false, "plain Enter adds a line to the note");
+  assert.equal(chrome.pressInNote("Enter", { ctrlKey: true, isComposing: true }).prevented, false, "IME composition is left alone");
+  assert.equal(chrome.pressEscape({ isComposing: true }).prevented, false, "Escape that ends an IME composition keeps the pick");
+  assert.equal(chrome.pressInNote("Enter", { metaKey: true }).prevented, true);
+  assert.deepEqual(chrome.lastCall(), { name: "browser.sendPickedElement", payload: { pickId: "pick-2", note: "" } });
+  chrome.next("browser.sendPickedElement").reject(new Error("moved"));
+  await settled();
+  assert.equal(chrome.ui().status, "Could not add it to the chat");
+  assert.equal(chrome.ui().barHidden, false, "the failure stays visible until dismissed");
 });
 
 test("Escape, Cancel, the picker button, and a page switch cancel; late replies are ignored", async () => {
@@ -174,4 +228,14 @@ test("failures and truncation are shown in the chrome's language", async () => {
   await settled();
   assert.equal(chrome.ui().status, "无法选择元素");
   assert.equal(chrome.ui().barHidden, false, "the failure stays visible until dismissed");
+  chrome.click("pick-cancel");
+  chrome.click("pick");
+  chrome.next("browser.pickElement").resolve(summary);
+  await settled();
+  assert.equal(chrome.element("pick-note").placeholder, "给智能体补充说明（可选）· ⌘/Ctrl+Enter 发送");
+  assert.equal(chrome.element("pick-send").textContent, "发送到对话");
+  chrome.click("pick-send");
+  chrome.next("browser.sendPickedElement").reject(new Error("moved"));
+  await settled();
+  assert.equal(chrome.ui().status, "无法添加到对话");
 });

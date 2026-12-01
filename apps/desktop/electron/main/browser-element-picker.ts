@@ -14,6 +14,8 @@ import type { WebContents } from "electron";
 export const MAX_PICKED_HTML_CHARS = 100_000;
 const MAX_ATTRIBUTE_CHARS = 2_048;
 const MAX_SELECTOR_CHARS = 2_048;
+// A data: or blob-heavy URL must not dwarf the markup it introduces.
+const MAX_URL_CHARS = 2_048;
 const MAX_LABEL_CHARS = 200;
 const PICK_OBJECT_GROUP = "pi-browser-element-pick";
 
@@ -140,8 +142,8 @@ export function toPickedElement(
   const role = boundedLabel(ax.role);
   const name = boundedLabel(ax.name);
   return {
-    url: page.url,
-    title: page.title,
+    url: page.url.length > MAX_URL_CHARS ? `${page.url.slice(0, MAX_URL_CHARS - 1)}…` : page.url,
+    title: boundedLabel(page.title) ?? "",
     tagName: tagName.toLowerCase(),
     selector: selector.slice(0, MAX_SELECTOR_CHARS),
     ...(role ? { role } : {}),
@@ -155,8 +157,12 @@ function commentSafe(value: string): string {
   return value.replace(/[\r\n]+/g, " ").replace(/-(?=-)/g, "- ");
 }
 
-/** Text copied for a picked element: a context header, then its markup. */
-export function formatPickedElement(element: PickedElement): string {
+/**
+ * Text for a picked element: a context header, then its markup. The user's
+ * note keeps its line breaks; like every header value it cannot end the
+ * comment early.
+ */
+export function formatPickedElement(element: PickedElement, note = ""): string {
   const header = [
     "Picked element",
     `URL: ${commentSafe(element.url)}`,
@@ -165,11 +171,12 @@ export function formatPickedElement(element: PickedElement): string {
     ...(element.role
       ? [`Accessibility: ${commentSafe(element.role)}${element.name ? ` "${commentSafe(element.name)}"` : ""}`]
       : []),
+    ...(note ? [`Note: ${note.replace(/\r\n?/g, "\n").replace(/-(?=-)/g, "- ")}`] : []),
   ];
-  const note = element.truncated
+  const truncation = element.truncated
     ? `\n<!-- Markup truncated to the first ${MAX_PICKED_HTML_CHARS} characters. -->`
     : "";
-  return `<!-- ${header.join("\n")} -->\n${element.html}${note}\n`;
+  return `<!-- ${header.join("\n")} -->\n${element.html}${truncation}\n`;
 }
 
 function isDebuggerAttached(wc: WebContents): boolean {

@@ -3,15 +3,17 @@ import { once } from "node:events";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, webContents } from "electron";
+import type { BrowserElementAttachment } from "@pi-desktop/shared";
 import { createBrowserElementPickChannels } from "../../apps/desktop/electron/main/browser-element-pick-channels";
 import { BrowserHost } from "../../apps/desktop/electron/main/browser-host";
 import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
 
 // E2E-BROWSER-element-pick-copies-selected-markup (#2393): the shipped Browser
 // chrome page, the real BrowserHost/BrowserPane guest, and Chromium's own
-// inspect mode. Only the plugin panel bridge is replaced by a minimal preload,
-// and the copy lands in a captured buffer instead of the developer clipboard.
+// inspect mode. Only the plugin panel bridge is replaced by a minimal preload;
+// the copy lands in a captured buffer instead of the developer clipboard, and
+// a sent element in a captured relay instead of a Composer.
 
 const artifactDir = process.env.BROWSER_PICK_ARTIFACT_DIR;
 const repoRoot = process.env.BROWSER_PICK_REPO_ROOT;
@@ -23,6 +25,7 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
 <style>
   body { margin: 0; font: 16px sans-serif; }
   #target { position: absolute; left: 40px; top: 40px; width: 420px; height: 220px; padding: 12px; background: #dde; }
+  #items { position: absolute; left: 40px; top: 330px; width: 300px; margin: 0; padding: 0 0 0 24px; line-height: 24px; }
 </style>
 <main><form id="target" onsubmit="steal()">
   <label>User <input name="user" value="alice"></label>
@@ -30,7 +33,7 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   <input name="otp" autocomplete="one-time-code" value="424242">
   <button type="button" onclick="alert(1)" aria-label="Save draft">Save</button>
   <script>window.fixtureScript = true;</script>
-</form></main>`;
+</form><ul id="items"><li>One</li><li>Two</li></ul></main>`;
 
 const PRELOAD = `const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("pluginBridge", {
@@ -77,11 +80,13 @@ async function probe() {
     onPresentationState: (state) => window.webContents.send("e2e-bridge-event:browser:state", state),
   });
   const copied: string[] = [];
+  const sent: BrowserElementAttachment[] = [];
   const picks = createBrowserElementPickChannels({
     host: () => host, canUseBrowser: () => true, writeClipboard: (text) => { copied.push(text); },
+    focusView: (id) => webContents.fromId(id)?.focus(), publish: (attachment) => { sent.push(attachment); },
   });
-  ipcMain.handle("e2e-bridge", async (_event, channel: string, payload: Record<string, unknown> | undefined) => {
-    const handled = picks.invoke("pi.browser", channel, payload);
+  ipcMain.handle("e2e-bridge", async (event, channel: string, payload: Record<string, unknown> | undefined) => {
+    const handled = picks.invoke("pi.browser", channel, payload, event.sender.id);
     if (handled) return handled;
     switch (channel) {
       case "app.getAppearance": return { base: "light", locale: "en" };
@@ -159,6 +164,28 @@ async function probe() {
     await waitFor("the bar to close after copying", pickUi, (ui) => ui.barHidden);
     stage("picked-and-copied");
 
+    // 1b. Pick the list, type a note with real keys, and send it with Ctrl+Enter.
+    await startPick();
+    const item = { x: 40 + 30, y: 340 };
+    wc.sendInputEvent({ type: "mouseMove", ...item });
+    wc.sendInputEvent({ type: "mouseDown", ...item, button: "left", clickCount: 1 });
+    wc.sendInputEvent({ type: "mouseUp", ...item, button: "left", clickCount: 1 });
+    await waitFor("the picked list", pickUi, (ui) => /^Selected <(ul|li)>/.test(ui.status));
+    await waitFor("the note to take focus from the page", () => chrome<boolean>(
+      "document.hasFocus() && document.activeElement?.id === 'pick-note'"), Boolean);
+    for (const keyCode of "Tighter") window.webContents.sendInputEvent({ type: "char", keyCode });
+    await waitFor("the typed note", () => chrome<string>("document.getElementById('pick-note').value"), (value) => value === "Tighter");
+    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Enter", modifiers: ["control"] });
+    await waitFor("the sent confirmation", pickUi, (ui) => ui.status === "Added to the chat");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].sessionId, "element-pick");
+    assert.equal(sent[0].note, "Tighter");
+    assert.match(sent[0].markup, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: [^\\n]*(ul|li)`));
+    assert(!sent[0].markup.includes("Note:"), "the note travels beside the markup");
+    assert.equal(copied.length, 1, "sending does not touch the clipboard");
+    await waitFor("the bar to close after sending", pickUi, (ui) => ui.barHidden);
+    stage("picked-and-sent");
+
     // 2. Escape in the page ends inspect mode without selecting anything.
     let before = await startPick();
     wc.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
@@ -178,7 +205,8 @@ async function probe() {
     assert.equal(copied.length, 1, "cancelled picks never copy");
     stage("cancellations");
 
-    console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, copiedCharacters: text.length })}`);
+    assert.equal(sent.length, 1, "cancelled picks never send");
+    console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, copiedCharacters: text.length, sentCharacters: sent[0].markup.length })}`);
   } finally {
     host.dispose();
     window.destroy();

@@ -35,7 +35,7 @@
         color: var(--fg);
       }
       body { padding-top: var(--pi-plugin-titlebar-height, 0px); overflow: hidden; }
-      button, input { font: inherit; color: inherit; }
+      button, input, textarea { font: inherit; color: inherit; }
       button {
         background: transparent;
         border: 0;
@@ -43,7 +43,7 @@
         cursor: pointer;
       }
       button:disabled { opacity: 0.35; cursor: default; }
-      button:focus-visible, input:focus-visible {
+      button:focus-visible, input:focus-visible, textarea:focus-visible {
         outline: 2px solid color-mix(in oklab, var(--accent) 58%, transparent);
         outline-offset: -2px;
       }
@@ -77,7 +77,7 @@
         background: color-mix(in oklab, var(--fg) 10%, transparent);
         color: var(--fg);
       }
-      form.url[hidden], .pick-bar[hidden], .text-btn[hidden], .icon-btn[hidden] { display: none; }
+      form.url[hidden], .pick-bar[hidden], .pick-note[hidden], .text-btn[hidden], .icon-btn[hidden] { display: none; }
       .pick-bar {
         display: flex;
         flex: 1;
@@ -105,6 +105,34 @@
         border-radius: 999px;
       }
       .text-btn:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); }
+      .pick-note {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: flex-end;
+        gap: 6px;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      .pick-note textarea {
+        flex: 1;
+        min-width: 0;
+        height: 52px;
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: color-mix(in oklab, var(--fg) 4%, transparent);
+        line-height: 1.35;
+        resize: none;
+      }
+      .send-btn {
+        flex: 0 0 auto;
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: var(--bg);
+      }
       form.url {
         display: flex;
         flex: 1;
@@ -172,6 +200,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5"/><path d="M19 5l-9 9"/><path d="M5 9v10h10"/></svg>
         </button>
       </div>
+      <div class="pick-note" id="pick-note-row" hidden>
+        <textarea id="pick-note" maxlength="4000" spellcheck="true" aria-label="Note"></textarea>
+        <button type="button" class="send-btn" id="pick-send">Send to chat</button>
+      </div>
       <div class="guest" id="guest">
         <div class="empty" id="empty">
           <h1 id="empty-title">No page open</h1>
@@ -190,6 +222,9 @@
       const pickStatus = document.getElementById("pick-status");
       const pickCopy = document.getElementById("pick-copy");
       const pickCancel = document.getElementById("pick-cancel");
+      const pickNoteRow = document.getElementById("pick-note-row");
+      const pickNote = document.getElementById("pick-note");
+      const pickSend = document.getElementById("pick-send");
       const form = document.getElementById("form");
       const input = document.getElementById("url");
       const guest = document.getElementById("guest");
@@ -225,6 +260,10 @@
           pickCancel: "Cancel",
           pickCopied: "Copied to clipboard",
           pickFailed: "Could not select an element",
+          pickNote: "Add a note for the agent (optional) · ⌘/Ctrl+Enter to send",
+          pickSend: "Send to chat",
+          pickSent: "Added to the chat",
+          pickSendFailed: "Could not add it to the chat",
         },
         zh: {
           back: "后退",
@@ -250,6 +289,10 @@
           pickCancel: "取消",
           pickCopied: "已复制到剪贴板",
           pickFailed: "无法选择元素",
+          pickNote: "给智能体补充说明（可选）· ⌘/Ctrl+Enter 发送",
+          pickSend: "发送到对话",
+          pickSent: "已添加到对话",
+          pickSendFailed: "无法添加到对话",
         },
       };
 
@@ -274,12 +317,14 @@
       };
 
       // Element picking (#2393): the host runs inspect mode on the guest page
-      // and keeps the picked markup; this chrome only shows the state and asks
-      // the host to copy it. `pickRequest` drops replies from an older pick.
+      // and keeps the picked markup; this chrome only shows the state, takes
+      // the user's note, and asks the host to copy the element or send it to
+      // the chat. `pickRequest` drops replies from an older pick.
       let pickRequest = 0;
       let pickPhase = "idle";
       let pickResult = null;
       let pickCloseTimer = 0;
+      let pickError = "pickFailed";
 
       const pickedLabel = (result) => {
         const name = result?.name ? ` “${result.name}”` : "";
@@ -297,10 +342,16 @@
         pickCopy.hidden = pickPhase !== "picked";
         pickCopy.textContent = t("pickCopy");
         pickCancel.textContent = t("pickCancel");
+        pickNoteRow.hidden = pickPhase !== "picked" && pickPhase !== "sending";
+        pickNote.disabled = pickSend.disabled = pickPhase === "sending";
+        pickNote.placeholder = t("pickNote");
+        pickNote.setAttribute("aria-label", t("pickNote"));
+        pickSend.textContent = t("pickSend");
         pickBar.title = pickPhase === "picked" ? pickResult?.selector ?? "" : "";
-        pickStatus.textContent = pickPhase === "picked" ? pickedLabel(pickResult)
+        pickStatus.textContent = pickPhase === "picked" || pickPhase === "sending" ? pickedLabel(pickResult)
           : pickPhase === "copied" ? t("pickCopied")
-          : pickPhase === "failed" ? t("pickFailed")
+          : pickPhase === "sent" ? t("pickSent")
+          : pickPhase === "failed" ? t(pickError)
           : active ? t("picking") : "";
         pickStatus.title = [pickStatus.textContent, pickBar.title].filter(Boolean).join("\n");
       }
@@ -312,9 +363,23 @@
         renderPick();
       };
 
+      const failPick = (key) => {
+        pickError = key;
+        setPickPhase("failed");
+      };
+
       const endPick = () => {
         pickRequest += 1;
+        pickNote.value = "";
         setPickPhase("idle");
+      };
+
+      // Show a short confirmation, then close the pick bar.
+      const finishPick = (phase, request) => {
+        setPickPhase(phase);
+        pickCloseTimer = setTimeout(() => {
+          if (request === pickRequest) endPick();
+        }, 1500);
       };
 
       const cancelPick = () => {
@@ -328,27 +393,39 @@
         setPickPhase("picking");
         bridge.invoke("browser.pickElement", navigationContext).then((result) => {
           if (request !== pickRequest) return;
-          if (result?.status === "picked") setPickPhase("picked", result);
-          else setPickPhase("idle");
+          if (result?.status !== "picked") return setPickPhase("idle");
+          setPickPhase("picked", result);
+          // The host gave this view focus back from the page.
+          pickNote.focus();
         }).catch((error) => {
           if (request !== pickRequest) return;
           console.warn("[pi.browser] element pick failed", error);
-          setPickPhase("failed");
+          failPick("pickFailed");
         });
       };
 
       const copyPick = () => {
         const request = pickRequest;
-        bridge.invoke("browser.copyPickedElement", { pickId: pickResult?.pickId }).then(() => {
-          if (request !== pickRequest) return;
-          setPickPhase("copied");
-          pickCloseTimer = setTimeout(() => {
-            if (request === pickRequest) endPick();
-          }, 1500);
+        bridge.invoke("browser.copyPickedElement", { pickId: pickResult?.pickId, note: pickNote.value }).then(() => {
+          if (request === pickRequest) finishPick("copied", request);
         }).catch((error) => {
           if (request !== pickRequest) return;
           console.warn("[pi.browser] copying the picked element failed", error);
-          setPickPhase("failed");
+          failPick("pickFailed");
+        });
+      };
+
+      const sendPick = () => {
+        if (pickPhase !== "picked") return;
+        const request = pickRequest;
+        const payload = { pickId: pickResult?.pickId, note: pickNote.value };
+        setPickPhase("sending", pickResult);
+        bridge.invoke("browser.sendPickedElement", payload).then(() => {
+          if (request === pickRequest) finishPick("sent", request);
+        }).catch((error) => {
+          if (request !== pickRequest) return;
+          console.warn("[pi.browser] sending the picked element failed", error);
+          failPick("pickSendFailed");
         });
       };
 
@@ -425,8 +502,14 @@
       pick.addEventListener("click", () => (pickPhase === "idle" ? startPick() : cancelPick()));
       pickCopy.addEventListener("click", copyPick);
       pickCancel.addEventListener("click", cancelPick);
+      pickSend.addEventListener("click", sendPick);
+      pickNote.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+        event.preventDefault();
+        sendPick();
+      });
       window.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || pickPhase === "idle") return;
+        if (event.key !== "Escape" || pickPhase === "idle" || event.isComposing) return;
         event.preventDefault();
         cancelPick();
       });

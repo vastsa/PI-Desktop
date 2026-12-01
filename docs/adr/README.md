@@ -437,3 +437,4 @@ git history.
 | plugin-view-placement-and-scope | [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) | Accepted (issue #2472; extends 0104) |
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Proposed (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
+| browser-element-pick-to-composer | [Browser element picks go to the Composer as HTML files](browser-element-pick-to-composer.md) | Accepted (issue #2393) |

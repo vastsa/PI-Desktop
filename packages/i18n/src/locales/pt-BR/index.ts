@@ -402,6 +402,8 @@ export const ptBR = {
     addFiles: "Adicionar arquivos",
     filesAttached: "{{count}} item(ns) adicionado(s) ao rascunho",
     fileLineReferenceLimit: "Adicione até {{count}} referências a linhas de arquivo por mensagem.",
+    browserElementFileLabel: "seleção-de-página",
+    browserElementUnavailable: "Não é possível adicionar o elemento selecionado a esta conversa agora.",
     filesPasted: "{{count}} arquivo(s) colado(s) salvo(s) na pasta temporária da sessão",
     largeTextPasted: "Texto longo colado salvo como @{{name}}",
     slashMenu: "Comandos",

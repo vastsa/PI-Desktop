@@ -1213,23 +1213,6 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
-
-Element picking (#2393) is a host-owned affordance of the bundled Browser
-chrome, not a `pi.browser` API. Main answers the panel channels
-`browser.pickElement`, `browser.cancelElementPick`, and
-`browser.copyPickedElement` only for the `pi.browser` chrome view; other
-plugins' calls fall through to the normal panel bridge. A pick runs Chromium
-inspect mode on the visible page only, one at a time, and ends on a click,
-Escape (page or chrome), main-frame navigation, a tab/session switch, hiding
-or closing the page, renderer reload, or a newer pick. The picked element and
-its descendants are serialized in Main with `<script>` elements and `on*`
-attributes removed, password, hidden, and credential-autocomplete input
-values redacted, long attribute values capped, and markup capped at 100,000
-characters. The chrome receives only a summary (tag, selector, accessible
-role/name, size); Main keeps the latest pick and writes it to the system
-clipboard (and clipboard history) only when the user chooses Copy, so the
-plugin needs no `clipboard.write` grant. The copied text is an HTML comment
-header (URL, title, selector, accessible role/name) followed by the markup.
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page
@@ -1238,6 +1221,30 @@ coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
+
+Element picking (#2393) is a host-owned affordance of the bundled Browser
+chrome, not a `pi.browser` API. Main answers the panel channels
+`browser.pickElement`, `browser.cancelElementPick`,
+`browser.copyPickedElement`, and `browser.sendPickedElement` only for the
+`pi.browser` chrome view while it holds `browser.cdp`; other plugins' calls
+fall through to the normal panel bridge. A pick runs Chromium inspect mode on
+the visible page only, one at a time, and ends on a click, Escape (page or
+chrome), main-frame navigation, a tab/session switch, hiding or closing the
+page, renderer reload, or a newer pick. The picked element and its descendants
+are serialized in Main with `<script>` elements and `on*` attributes removed,
+password, hidden, and credential-autocomplete input values redacted, long
+attribute values capped, and markup capped at 100,000 characters. The chrome
+receives only a summary (tag, selector, accessible role/name, size) and moves
+keyboard focus to an optional note of at most 4,000 characters. Main keeps the
+latest pick: Copy writes it to the system clipboard (and clipboard history),
+so the plugin needs no `clipboard.write` grant; Send to chat requires the page
+to still belong to the session it was picked in and relays
+`pi-desktop/composer/event/browserElement` `{ sessionId, markup, note }` to the
+main window, focusing it. The Composer of that session, when it accepts input,
+stores the markup as a pasted `<date>_<time>_<label>.html` file in the session
+scratch, inserts its card at the caret followed by the note, and otherwise
+shows an error toast. The text is an HTML comment header (URL, title,
+selector, accessible role/name; Copy adds the note) followed by the markup.
 
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`

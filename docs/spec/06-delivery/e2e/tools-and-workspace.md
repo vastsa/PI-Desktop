@@ -902,6 +902,32 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs**: `07-plugins/03-plugin-api.md` (browser element picking), issue #2393.
 - **Status**: Automated native Chromium/service paths.
 
+## E2E-BROWSER-element-pick-sends-note-to-composer: Send a picked element with a note
+
+- **Preconditions**: Same as E2E-BROWSER-element-pick-copies-selected-markup,
+  with a list on the page and the Browser page owned by a conversation.
+- **Steps**: Click the picker button, click a list item's parent list, type a
+  note in the note field that opens under the toolbar, and press ⌘/Ctrl+Enter
+  (or choose Send to chat).
+- **Expected**: After the pick, keyboard focus moves to the note field. Sending
+  relays one message for the conversation that owns the page: the sanitized
+  markup with its header comment and the note as separate text. The chrome
+  shows "Added to the chat" and closes. The clipboard is untouched. The
+  Composer of that conversation stores the markup as
+  `<date>_<time>_<label>.html` in the session scratch, inserts its file card
+  at the caret followed by the note, and keeps existing cards and draft text.
+  Another conversation ignores the message. A Composer that cannot accept
+  input shows an error toast. If the user switches conversations while the
+  file is stored, nothing is inserted. A pick from a page that moved to another
+  conversation is refused.
+- **Automation**: `node scripts/e2e-browser-element-pick.mjs` (real chrome
+  focus, typing, and relay), `composer-browser-element.test.mjs` (Composer
+  insert), `browser-element-picker.test.mjs` (relay checks), and
+  `browser-element-pick-chrome.test.mjs` (chrome states).
+- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
+  [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
+- **Status**: Automated native Chromium/service paths and Composer unit path.
+
 ## E2E-060: Files tab browsing stays inside the workspace
 
 - **Preconditions**: Workspace with file artifacts for nested source, large
