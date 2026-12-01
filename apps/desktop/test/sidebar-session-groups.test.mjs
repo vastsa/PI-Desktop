@@ -140,17 +140,18 @@ test("global pins honor session and project archives including normalized paths"
   );
 });
 
-test("matches local Windows project paths regardless of case", () => {
+test("matches local Windows project paths after slash normalization only", () => {
   const windowsSession = session({ projectPath: "C:\\Software\\AI" });
-  assert.equal(sessionMatchesProject(windowsSession, "C:\\SoftWare\\AI"), true);
-  assert.equal(sessionMatchesProject(windowsSession, "C:/software/ai/"), true);
+  assert.equal(sessionMatchesProject(windowsSession, "C:/Software/AI/"), true);
+  assert.equal(sessionMatchesProject(windowsSession, "C:\\SoftWare\\AI"), false);
+  assert.equal(sessionMatchesProject(windowsSession, "C:/software/ai/"), false);
 
   const groups = groupSidebarSessions(
     [
       session({ id: "software", projectPath: "C:\\Software\\AI" }),
       session({ id: "other", projectPath: "C:\\Software\\Other" }),
     ],
-    "C:/SoftWare/AI",
+    "C:/Software/AI",
   );
   assert.deepEqual(groups.projectSessions.map((item) => item.id), ["software"]);
 });
@@ -188,13 +189,27 @@ test("keeps case-sensitive local paths independent", () => {
   assert.deepEqual(groups.projectSessions.map((item) => item.id), ["upper"]);
 });
 
-test("folds Windows local identities with a locale-independent key", () => {
-  assert.equal(projectPathKey("C:\\Software\\AI"), "c:/software/ai");
-  assert.equal(projectPathKey("C:\\SoftWare\\AI"), "c:/software/ai");
-  assert.equal(sameProjectPath("C:\\Software\\AI", "C:\\SoftWare\\AI"), true);
-  assert.equal(projectPathKey("//Server/Share/App"), "//server/share/app");
-  assert.equal(sameProjectPath("//Server/Share/App", "//server/share/app"), true);
-  // Turkish locale maps I → ı; persistence keys must not follow that mapping.
+test("does not fold WSL or case-sensitive NTFS identities by prefix", () => {
+  assert.equal(
+    sameProjectPath(
+      "//wsl.localhost/Ubuntu/home/demo/App",
+      "//wsl.localhost/Ubuntu/home/demo/app",
+    ),
+    false,
+  );
+  assert.equal(
+    projectPathKey("//wsl.localhost/Ubuntu/home/demo/App"),
+    "//wsl.localhost/Ubuntu/home/demo/App",
+  );
+  assert.equal(
+    projectPathKey("//wsl.localhost/Ubuntu/home/demo/app"),
+    "//wsl.localhost/Ubuntu/home/demo/app",
+  );
+  assert.equal(sameProjectPath("C:/Projects/App", "C:/Projects/app"), false);
+  assert.equal(projectPathKey("C:/Projects/App"), "C:/Projects/App");
+  assert.equal(projectPathKey("C:\\Software\\AI"), "C:/Software/AI");
+  assert.equal(sameProjectPath("C:\\Software\\AI", "C:/Software/AI/"), true);
+  // Persistence keys keep the original case and do not follow the locale.
   assert.equal("I".toLocaleLowerCase("tr"), "ı");
-  assert.equal(projectPathKey("C:/AI"), "c:/ai");
+  assert.equal(projectPathKey("C:/AI"), "C:/AI");
 });

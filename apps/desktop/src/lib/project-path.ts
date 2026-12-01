@@ -6,6 +6,10 @@ export const REMOTE_COLLAPSE_PREFIX = "remote::";
 /**
  * Storage spelling of a project path: forward slashes, no trailing separator,
  * and no Windows extended-length prefix. Case is preserved.
+ *
+ * Whether two spellings name the same directory is decided by Host native
+ * path resolution (see `04-data-storage.md`, Project path aliases), not by
+ * prefix-based case folding in the renderer.
  */
 export function normalizeProjectPath(projectPath?: string | null): string | null {
   const value = projectPath?.trim();
@@ -22,46 +26,22 @@ export function normalizeProjectPath(projectPath?: string | null): string | null
 }
 
 /**
- * True for local identities that are known to be case-insensitive: Windows
- * drive paths (`C:/...`) and UNC paths (`//server/share`). Remote identities
- * and POSIX local paths stay exact, including siblings such as `/srv/App`
- * and `/srv/app`.
- */
-export function isCaseInsensitiveLocalIdentity(path: string): boolean {
-  if (path.startsWith(REMOTE_PROJECT_PREFIX) || path.startsWith(REMOTE_COLLAPSE_PREFIX)) {
-    return false;
-  }
-  return /^[A-Za-z]:(?:\/|$)/.test(path) || path.startsWith("//");
-}
-
-/** Remote identities and case-sensitive local paths keep their exact spelling. */
-export function isCaseSensitiveProjectIdentity(path: string): boolean {
-  return !isCaseInsensitiveLocalIdentity(path);
-}
-
-/**
  * Identity key for sidebar maps, preference records, and path equality.
  *
- * Only known case-insensitive local identities are folded, and the fold is
- * locale-independent so persistence keys do not follow the system locale.
- * Remote and case-sensitive local paths keep their exact spelling.
+ * The key is the slash-normalized spelling with case preserved, so drive,
+ * UNC, WSL, and case-sensitive NTFS paths stay independent until Host
+ * resolution proves an alias. Persistence keys do not depend on locale.
  */
 export function projectPathKey(projectPath?: string | null): string | null {
-  const normalized = normalizeProjectPath(projectPath);
-  if (!normalized || isCaseSensitiveProjectIdentity(normalized)) return normalized;
-  return normalized.toLowerCase();
+  return normalizeProjectPath(projectPath);
 }
 
-/** True when two sidebar/project paths refer to the same local or remote identity. */
+/** True when two sidebar/project paths share the same normalized spelling. */
 export function sameProjectPath(
   left?: string | null,
   right?: string | null,
 ): boolean {
   const a = normalizeProjectPath(left);
   const b = normalizeProjectPath(right);
-  if (a === null || b === null) return a === b;
-  if (isCaseInsensitiveLocalIdentity(a) && isCaseInsensitiveLocalIdentity(b)) {
-    return a.toLowerCase() === b.toLowerCase();
-  }
   return a === b;
 }

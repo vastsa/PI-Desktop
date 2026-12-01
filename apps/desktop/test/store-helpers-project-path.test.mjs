@@ -9,20 +9,34 @@ const {
   upsertWorkspace,
 } = await import("../src/stores/helpers/store-helpers.ts");
 
-test("promote and remove collapse local Windows path case variants", () => {
-  const opened = promoteProjectPath(["C:\\Software\\AI"], "C:\\SoftWare\\AI");
-  assert.deepEqual(opened, ["C:\\SoftWare\\AI"]);
-  assert.deepEqual(removeProjectPath(opened, "c:/software/ai/"), []);
+test("promote and remove collapse only slash and trailing-separator aliases", () => {
+  const opened = promoteProjectPath(["C:\\Software\\AI"], "C:/Software/AI/");
+  assert.deepEqual(opened, ["C:/Software/AI/"]);
+  assert.deepEqual(removeProjectPath(opened, "C:\\Software\\AI\\"), []);
 });
 
-test("upsertWorkspace replaces a local case variant instead of appending", () => {
+test("promote and upsert keep drive-letter and WSL case variants distinct", () => {
+  const opened = promoteProjectPath(["C:\\Software\\AI"], "C:\\SoftWare\\AI");
+  assert.deepEqual(opened, ["C:\\Software\\AI", "C:\\SoftWare\\AI"]);
+  assert.deepEqual(removeProjectPath(opened, "C:\\SoftWare\\AI"), ["C:\\Software\\AI"]);
+
+  const wsl = promoteProjectPath(
+    ["//wsl.localhost/Ubuntu/home/demo/App"],
+    "//wsl.localhost/Ubuntu/home/demo/app",
+  );
+  assert.deepEqual(wsl, [
+    "//wsl.localhost/Ubuntu/home/demo/App",
+    "//wsl.localhost/Ubuntu/home/demo/app",
+  ]);
+
   const merged = upsertWorkspace(
     [{ path: "C:\\Software\\AI", name: "Software" }],
     { path: "C:\\SoftWare\\AI", name: "SoftWare", branch: "main" },
   );
-  assert.deepEqual(merged, [
-    { path: "C:\\SoftWare\\AI", name: "SoftWare", branch: "main" },
-  ]);
+  assert.deepEqual(
+    merged.map((workspace) => workspace.path),
+    ["C:\\Software\\AI", "C:\\SoftWare\\AI"],
+  );
 });
 
 test("promote and upsert keep case-sensitive remote identities distinct", () => {
