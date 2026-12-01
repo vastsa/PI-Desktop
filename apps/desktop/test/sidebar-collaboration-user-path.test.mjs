@@ -11,7 +11,7 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const desktop = join(root, "apps/desktop");
 
-test("real sidebar gates grouping, discloses workers, opens their transcripts, and restores flat shortcuts", {
+test("real sidebar supports collaboration rows and guards pending session deletion", {
   skip: process.platform === "linux" && !process.env.DISPLAY && "Electron requires a display",
 }, async () => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-sidebar-collab-"));
@@ -69,6 +69,7 @@ test("real sidebar gates grouping, discloses workers, opens their transcripts, a
         key('Down'); await step('secondOption');
         key('Enter'); await step('multipleOpened');
         key('Enter'); await step('interact');
+        await step('deleteFeedback');
       }).then(() => app.exit(0), err => { console.error(err); app.exit(1); });
     `);
     const env = { ...process.env };

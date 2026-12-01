@@ -237,8 +237,39 @@ async function interact() {
   set({ plugins: [scoped] }); await settle();
   check(reads === beforeDisable, "Inert project rows triggered a scoped read with Recent hidden");
 }
+async function deleteFeedback() {
+  let release;
+  const calls = [];
+  set({
+    plugins: [], settings: {}, activeSessionId: null,
+    async deleteSession(id) {
+      calls.push(id);
+      await new Promise((resolve) => { release = resolve; });
+      set({ sessions: useAppStore.getState().sessions.filter((s) => s.id !== id) });
+    },
+  });
+  flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  const pending = () => row("otherWorker");
+  await waitFor(pending, "The fixture session is missing");
+  click(more(pending()));
+  const danger = () => $("[data-submenu-trigger=session-danger]");
+  await waitFor(danger, "The session menu did not open its Danger zone");
+  click(danger());
+  const deleteEntry = () => $("[data-action=delete-session]");
+  await waitFor(deleteEntry, "The session menu did not reveal Delete");
+  click(deleteEntry());
+  click(deleteEntry());
+  await waitFor(() => more(pending()).getAttribute("aria-disabled") === "true", "Delete did not disable the session menu");
+  check(pending().textContent.includes("Deleting Edit outline"), "The pending row has no deleting label");
+  click(more(pending()));
+  flushSync(() => pending().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+  check(calls.length === 1 && !deleteEntry(), "The pending row reopened its delete action");
+  release();
+  await waitFor(() => !pending(), "The row survived the successful deletion");
+}
+
 window.sidebarCollaborationProbe = {
-  flat, grouped, expanded, collapsed, singleOpened, pickerOpened, multipleOpened, interact,
+  flat, grouped, expanded, collapsed, singleOpened, pickerOpened, multipleOpened, interact, deleteFeedback,
   focusMore: () => more().focus(), moreOpened,
   moreClosed: () => waitFor(() => !$('.sidebar-row-menu') && document.activeElement === more(), "Escape did not return to More"),
   onChevron: () => waitFor(() => document.activeElement === toggle(), "Tab from More must focus the disclosure"),
