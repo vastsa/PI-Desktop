@@ -52,16 +52,19 @@ test('an explicit closed card preference survives a Host restart', { skip: !host
   }
 });
 
-test('card close gestures, Review All and delegate statistics have explicit owner-driven behavior', () => {
+test('card collapse, Review All and the delegate list have explicit owner-driven behavior', () => {
   const surface = readFileSync(new URL('../src/features/chat/context/ContextCardSurface.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(surface, /addEventListener\("pointerdown"|addEventListener\("focusin"|addEventListener\("keydown"/);
   assert.match(surface, /onClick=\{\(\) => onClose\(true\)\}/);
+  assert.match(surface, /chat\.contextCard\.collapse/);
   const card = readFileSync(new URL('../src/features/chat/context/SessionContextCard.tsx', import.meta.url), 'utf8');
   assert.match(card, /manual \?\? entryDefaultOpen/);
   assert.ok(card.includes('hidden={!visible}'));
   assert.match(card, /total: files\.total, onMore: \(\) => openReview\(\)/);
-  assert.match(card, /chat\.subagentCount/);
-  assert.match(card, /chat\.subagentStatus\.\$\{status\}/);
-  assert.match(card, /session-context-status-\$\{status\}/);
+  assert.match(card, /<DelegateGroup /);
+  assert.doesNotMatch(card, /GitContextDialog|chat\.contextCard\.history/);
   assert.doesNotMatch(card, /modalOpen=/);
+  const delegates = readFileSync(new URL('../src/features/chat/context/DelegateGroup.tsx', import.meta.url), 'utf8');
+  assert.match(delegates, /chat\.subagentStatus\.\$\{delegate\.status\}/);
+  assert.doesNotMatch(delegates, /onMore|contextCard\.all/);
 });

@@ -992,7 +992,8 @@ await pi.ui.showToast(answer.text);
 从普通插件主入口导出 `onContextCardItems({ id, sessionId, locale })`，返回完整条目数组，不要只返回预览部分。
 条目可包含 `id`、`title`、`detail`、`status` 和 `onSelect`；点击条目时，仅向本插件的
 `onContextCardAction({ id, sessionId, action, itemId, locale })` 发送该条目的 `onSelect`。
-组级点击使用 manifest 中的 `onAction`，不含 `itemId`。这些标识不是全局命令，不需要面板、HTML、CSS 或渲染器入口。
+声明 `onAction` 后，组的「全部」会直接调用它（不含 `itemId`），而不打开宿主列表；不声明则保留宿主的溢出列表。
+这些标识不是全局命令，不需要面板、HTML、CSS 或渲染器入口。
 参见[参数上限与生命周期](/spec/07-plugins/03-plugin-api#local-session-context-cards)。
 
 ### 6.16 输入框转换与建议

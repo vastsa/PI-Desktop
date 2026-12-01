@@ -38,14 +38,16 @@ The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
 values from action hooks are discarded. The plugin receives only the fields
 shown above, never credentials, a project path, message bodies or other rows.
 
-Only an explicit group click sends `onAction`; only a click on the exact row
-from the last successful read sends its `onSelect` and `itemId`. These are
-plugin-local messages, not host commands. A plugin performing other work in a
-callback still needs that work's existing permissions. The grant is invalidated
-by refresh, scope changes, selection changes and plugin/window reload. A hook
-that opens another session may finish normally; its reply cannot update that
-new session. An action timeout is not proof that no side effect occurred; do
-not retry automatically.
+For a nonempty group with manifest `onAction`, **All** invokes that action
+directly (no `itemId` and no host list dialog). Use it to open the plugin's
+full view. Omit `onAction` to retain the host's list dialog when rows overflow
+the preview. Only a click on the exact row from the last successful read sends
+its `onSelect` and `itemId`. These are plugin-local messages, not host commands.
+A callback still needs the existing permissions for any other work it performs.
+Refresh, scope changes, selection changes and plugin/window reload invalidate
+the grant. A hook that opens another session may finish normally; its reply
+cannot update that new session. An action timeout is not proof that no side
+effect occurred; do not retry automatically.
 
 ## 1. Design principles
 
