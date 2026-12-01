@@ -3575,13 +3575,21 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Preconditions**: An official-channel install of a package large enough or a mirror slow enough that the download phase lasts, a way to answer `market.cancelInstall`, and a view of the plugin directory, the install cache, and the Installed list.
 - **Steps**: 1) Start the install and hold the mirror response at zero bytes after entering the download phase. 2) Send `market.cancelInstall` for a different plugin, then press Cancel in the dialog without releasing the mirror response. 3) Watch the dialog and capture the RPC answer. 4) Inspect the plugin directory, the install cache, and the Installed list after the install ends. 5) Send `market.cancelInstall` again for the same id, for an install that is not running, and once after a separate install enters the `install` phase.
 - **Expected**: The wrong id returns `{ cancelled: false, id }` and leaves the active download alone. The matching call promptly answers `{ cancelled: true, id }` while the mirror is still stalled, and the install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019). The dialog closes quietly; no installed row, plugin directory, or partial package is left behind. A duplicate, inactive, or late call returns `{ cancelled: false, id }` and changes nothing.
+- **Before first progress**, hold the install at Host admission and send
+  Cancel before releasing admission. The matching cancellation succeeds with
+  the download worker still paused. Repeat with a different plugin id or Host
+  and verify the cancellation is refused.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md` §2, ADR 0276 §7
 - **Acceptance**: G (remote marketplace source) + Security
 - **Milestone**: M6+
 - **Status**: Partially automated by `cargo test -p host-core marketplace_rpc_tests`.
   The HTTP fixture sends only headers; the host test checks that a wrong id
   leaves the socket open, a matching id disconnects it, and no plugin row or
-  directory is created. This test does not exercise the desktop dialog.
+  directory is created. A second host test queues the install and cancel before
+  the first progress event and holds the download worker. Only cancellation for
+  the same Host and plugin id succeeds, and the install exits with
+  `PLUGIN_CANCELLED` once the worker is released. The desktop dialog remains
+  a manual check.
 
 ## E2E-PLUGIN-failed-install-lists-tried-mirrors: A failed install keeps the dialog open and lists the mirrors it tried with a copy action
 

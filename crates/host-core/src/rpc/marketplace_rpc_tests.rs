@@ -4,13 +4,15 @@
 #![allow(clippy::await_holding_lock)]
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio::time::timeout;
 
 use super::handle_request;
@@ -310,6 +312,80 @@ async fn browse_backs_off_a_failing_center_and_refresh_clears_it() {
     clear_browse_cache();
     browse(&state, &tx, json!({ "query": "abc" })).await;
     assert_eq!(center.searches().len(), 2);
+}
+
+#[test]
+fn market_cancel_reaches_an_install_queued_before_its_first_progress() {
+    const ID: &str = "acme.queued-download";
+    const WRONG_ID: &str = "acme.other";
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    let env = MarketEnv::hold();
+    env.point_at(OFFLINE_MARKET_URL);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (_data, state, _) = fixture_state();
+            let (_other_data, other_host, _) = fixture_state();
+            let (tx, mut events) = mpsc::unbounded_channel();
+            let (occupied, worker_started) = oneshot::channel();
+            let (release_worker, worker_gate) = oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                occupied.send(()).unwrap();
+                let _ = worker_gate.blocking_recv();
+            });
+            worker_started.await.unwrap();
+
+            let state_gate = state.lock().await;
+            let install = handle_request(state.clone(), "market.install", json!({ "id": ID }), tx.clone());
+            tokio::pin!(install);
+            let cancel = |host, id| {
+                handle_request(host, "market.cancelInstall", json!({ "id": id }), tx.clone())
+            };
+            let wrong_id = cancel(state.clone(), WRONG_ID);
+            let matching = cancel(state.clone(), ID);
+            tokio::pin!(wrong_id, matching);
+
+            // Queue the install before either cancel can look up its token.
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(install.as_mut().poll(&mut cx).is_pending());
+            assert!(wrong_id.as_mut().poll(&mut cx).is_pending());
+            assert!(matching.as_mut().poll(&mut cx).is_pending());
+            assert!(events.try_recv().is_err());
+            drop(state_gate);
+
+            let replies = async {
+                assert_eq!(
+                    wrong_id.await.unwrap(),
+                    json!({ "id": WRONG_ID, "cancelled": false })
+                );
+                assert_eq!(
+                    cancel(other_host, ID).await.unwrap(),
+                    json!({ "id": ID, "cancelled": false })
+                );
+                assert_eq!(
+                    matching.await.unwrap(),
+                    json!({ "id": ID, "cancelled": true })
+                );
+            };
+            // The download cannot run until the cancellation replies arrive.
+            tokio::select! {
+                result = &mut install => panic!("install finished before download could run: {result:?}"),
+                result = timeout(DEADLINE, replies) => result.expect("cancel waited for the download worker"),
+            }
+            assert!(events.try_recv().is_err());
+            release_worker.send(()).unwrap();
+
+            let error = timeout(DEADLINE, install).await.unwrap().unwrap_err();
+            assert_eq!(error.code, 1019);
+            assert_eq!(error.data, Some(json!({ "errorCode": "PLUGIN_CANCELLED" })));
+            let state = state.lock().await;
+            assert!(state.plugins.list().iter().all(|plugin| plugin.id != ID));
+            assert!(!state.plugins.installed_dir(ID).exists());
+        });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

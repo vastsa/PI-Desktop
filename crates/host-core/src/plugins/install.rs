@@ -191,7 +191,14 @@ impl PluginManager {
         granted_permissions: Option<Vec<String>>,
         observer: &mut dyn InstallObserver,
     ) -> Result<InstallResult> {
-        let info = self.market_download_info(plugin_id, version)?;
+        if observer.cancelled() {
+            return Err(anyhow!(super::progress::CANCELLED));
+        }
+        let info = self.market_download_info(plugin_id, version);
+        if observer.cancelled() {
+            return Err(anyhow!(super::progress::CANCELLED));
+        }
+        let info = info?;
         let mut report = DownloadReport::new(observer, &info.plugin_id, &info.version);
         let (package_path, shasum) = self.fetch_market_package(&info, &mut report)?;
         let marketplace = PluginMarketplaceMeta {

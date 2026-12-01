@@ -12,8 +12,10 @@
 
 use super::*;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::Notify;
 
 /// What an install is doing right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +142,7 @@ impl CancelToken {
 }
 
 type ActiveInstalls = HashMap<usize, (String, CancelToken)>;
+static INSTALL_REGISTERED: Notify = Notify::const_new();
 
 fn active_installs() -> std::sync::MutexGuard<'static, ActiveInstalls> {
     static ACTIVE: OnceLock<Mutex<ActiveInstalls>> = OnceLock::new();
@@ -160,18 +163,19 @@ impl Drop for ActiveInstall {
 /// Call only while holding the authenticated owner's AppState lock.
 pub(crate) fn arm_active_cancel(owner: usize, id: &str, token: &CancelToken) -> ActiveInstall {
     active_installs().insert(owner, (id.to_owned(), token.clone()));
+    INSTALL_REGISTERED.notify_waiters();
     ActiveInstall(owner)
 }
 
-pub(crate) fn has_active_install(owner: usize) -> bool {
-    active_installs().contains_key(&owner)
+pub(crate) fn install_registered() -> impl Future<Output = ()> {
+    INSTALL_REGISTERED.notified()
 }
 
-/// Flip only the matching install's flag without taking AppState.
-pub(crate) fn cancel_active_install(owner: usize, id: &str) -> bool {
+/// An active slot proves Host authorization. Flip only a matching token.
+pub(crate) fn cancel_active_install(owner: usize, id: Option<&str>) -> Option<bool> {
     active_installs()
         .get(&owner)
-        .is_some_and(|(active_id, token)| active_id == id && token.cancel())
+        .map(|(active_id, token)| Some(active_id.as_str()) == id && token.cancel())
 }
 
 /// The error a cancelled install ends with.
@@ -337,20 +341,24 @@ mod tests {
     fn cancel_active_install_flips_the_armed_token() {
         let owner = 0;
         let id = "demo.hello";
-        assert!(!cancel_active_install(owner, id), "nothing is running");
+        assert_eq!(cancel_active_install(owner, Some(id)), None);
         let token = CancelToken::default();
         let active = arm_active_cancel(owner, id, &token);
-        assert!(!cancel_active_install(owner + 1, id));
-        assert!(!cancel_active_install(owner, "demo.other"));
-        assert!(cancel_active_install(owner, id));
+        assert_eq!(cancel_active_install(owner + 1, Some(id)), None);
+        assert_eq!(
+            cancel_active_install(owner, Some("demo.other")),
+            Some(false)
+        );
+        assert_eq!(cancel_active_install(owner, None), Some(false));
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(true));
         assert!(token.is_cancelled());
         assert!(!token.begin_install());
-        assert!(!cancel_active_install(owner, id));
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(false));
         drop(active);
-        assert!(!has_active_install(owner));
+        assert_eq!(cancel_active_install(owner, Some(id)), None);
         let committed = CancelToken::default();
         let _active = arm_active_cancel(owner, id, &committed);
         assert!(committed.begin_install());
-        assert!(!cancel_active_install(owner, id));
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(false));
     }
 }

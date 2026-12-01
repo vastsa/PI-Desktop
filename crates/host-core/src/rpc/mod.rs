@@ -5,6 +5,7 @@ mod config_sync_rpc;
 mod file_batches;
 mod gen_ui;
 mod market_browse_rpc;
+mod market_install_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
 mod remote_tools;
@@ -1641,71 +1642,6 @@ async fn emit_notification(tx: &mpsc::UnboundedSender<String>, method: &str, par
     send_notification(tx, method, params);
 }
 
-/// Reports install progress to the renderer, and reads the cancel flag.
-///
-/// Throttled on purpose: an install reports every chunk of bytes it sees, and
-/// an interface needs a few of those per second rather than thousands. A phase
-/// change and the terminal report always go through, so a dialog never misses
-/// the transition it is displaying.
-struct RpcInstallObserver {
-    tx: mpsc::UnboundedSender<String>,
-    cancel: crate::plugins::CancelToken,
-    last: Option<std::time::Instant>,
-    last_phase: Option<crate::plugins::InstallPhase>,
-}
-
-impl crate::plugins::InstallObserver for RpcInstallObserver {
-    fn progress(&mut self, event: crate::plugins::InstallProgress) {
-        const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
-        let phase_changed = self.last_phase != Some(event.phase);
-        let terminal = event.error.is_some();
-        let due = self
-            .last
-            .map(|at| at.elapsed() >= MIN_INTERVAL)
-            .unwrap_or(true);
-        if !phase_changed && !terminal && !due {
-            return;
-        }
-        self.last = Some(std::time::Instant::now());
-        self.last_phase = Some(event.phase);
-        let tried: Vec<Value> = event
-            .tried
-            .iter()
-            .map(|mirror| {
-                json!({
-                    "source": mirror.source,
-                    "url": mirror.url,
-                    "error": mirror.error,
-                })
-            })
-            .collect();
-        send_notification(
-            &self.tx,
-            "plugin.installProgress",
-            json!({
-                "pluginId": event.plugin_id,
-                "version": event.version,
-                "phase": event.phase.as_str(),
-                "source": event.source,
-                "attempt": event.attempt,
-                "attempts": event.attempts,
-                "receivedBytes": event.received_bytes,
-                "totalBytes": event.total_bytes,
-                "tried": tried,
-                "error": event.error,
-            }),
-        );
-    }
-
-    fn cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
-
-    fn begin_install(&self) -> bool {
-        self.cancel.begin_install()
-    }
-}
-
 async fn wait_for_tool_cancellation(
     receiver: &mut Option<tokio::sync::watch::Receiver<bool>>,
 ) -> bool {
@@ -2010,40 +1946,29 @@ fn parse_capability_target(
         .map_err(|error| capability_err(error.to_string()))
 }
 
+fn check_request_authorization(state: &AppState) -> Result<(), JsonRpcError> {
+    if !state.handshook {
+        return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+    }
+    if state.shutting_down {
+        return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+    }
+    Ok(())
+}
+
 async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<Value, JsonRpcError> {
-    if method == "market.cancelInstall" {
-        let owner = Arc::as_ptr(&state) as usize;
-        // A registered install was admitted under this host's authenticated
-        // state and still owns that lock. Do not wait on the download here.
-        let active = crate::plugins::progress::has_active_install(owner);
-        if !active {
+    match method {
+        "market.install" => return market_install_rpc::install(state, params, tx).await,
+        "market.cancelInstall" => return market_install_rpc::cancel(&state, params).await,
+        "app.handshake" => {}
+        _ => {
             let st = state.lock().await;
-            if !st.handshook {
-                return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
-            }
-            if st.shutting_down {
-                return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
-            }
-        }
-        let id = params
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-        let cancelled = active && crate::plugins::progress::cancel_active_install(owner, id);
-        return Ok(json!({ "cancelled": cancelled, "id": id }));
-    }
-    if method != "app.handshake" {
-        let st = state.lock().await;
-        if !st.handshook {
-            return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
-        }
-        if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+            check_request_authorization(&st)?;
         }
     }
 
@@ -5909,57 +5834,6 @@ async fn handle_request(
             let st = state.lock().await;
             let plugin = st.plugins.market_get(id).map_err(plugin_err)?;
             Ok(json!({ "plugin": plugin }))
-        }
-        "market.install" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?
-                .to_owned();
-            let version = params
-                .get("version")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let enable = params
-                .get("enable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            let auto_update = params
-                .get("autoUpdate")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let granted = params
-                .get("grantedPermissions")
-                .cloned()
-                .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
-            let owner = Arc::as_ptr(&state) as usize;
-            let mut st = state.lock_owned().await;
-            if st.shutting_down {
-                return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
-            }
-            let cancel = crate::plugins::CancelToken::default();
-            let active = crate::plugins::progress::arm_active_cancel(owner, &id, &cancel);
-            let result = tokio::task::spawn_blocking(move || {
-                let _active = active;
-                let mut observer = RpcInstallObserver {
-                    tx,
-                    cancel,
-                    last: None,
-                    last_phase: None,
-                };
-                st.plugins.install_from_market_observed(
-                    &id,
-                    version.as_deref(),
-                    enable,
-                    auto_update,
-                    granted,
-                    &mut observer,
-                )
-            })
-            .await
-            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
-            .map_err(plugin_err)?;
-            Ok(json!({ "result": result }))
         }
         "market.checkUpdates" => {
             let refresh_remote = params

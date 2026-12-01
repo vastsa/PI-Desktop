@@ -154,10 +154,12 @@ phase change and the terminal report, so byte progress cannot flood the
 interface.
 
 `market.cancelInstall { id }` answers `{ cancelled, id }` without waiting for a
-running download to release the Host state lock. It signals only an active
-install for that plugin in the authenticated Host, including while the download
-waits for its first byte. The install checks the signal before trying another
-mirror and before the package is written. After it starts writing the plugin,
+running download to release the Host state lock. A cancel queued behind install
+admission can signal the install as soon as it registers, before the first
+progress event. Only a matching plugin in the authenticated Host can be
+cancelled, including while the download waits for its first byte. The install
+checks the signal before resolving the package, before trying another mirror,
+and before the package is written. After it starts writing the plugin,
 or after a cancellation is accepted, a further cancel returns `false`. A
 cancelled install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019), and the
 dialog closes quietly instead of reporting an error.
