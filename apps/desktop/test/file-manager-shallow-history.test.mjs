@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import { promisify } from "node:util";
+import test from "node:test";
+
+const run = promisify(execFile);
+const require = createRequire(import.meta.url);
+
+// A shallow clone reports no parents at the boundary commit, so a naive
+// `diff-tree --root` without a parent mislabels every existing file as added.
+// The history panel must instead ask for the missing history and show the real
+// change once the clone is completed.
+test("shallow clone commit detail rejects the boundary commit and works after unshallowing", async t => {
+  const full = await mkdtemp(join(tmpdir(), "fm-shallow-full-"));
+  const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-clone-"));
+  const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
+  const previousPi = globalThis.pi;
+  globalThis.pi = {
+    workspace: { get: async () => ({ path: shallow }) },
+    plugin: { getDataPath: async () => null, getSettings: async () => ({}) },
+  };
+  delete require.cache[entry];
+  const plugin = require(entry);
+  try {
+    await run("git", ["init", "-q", full]);
+    await run("git", ["-C", full, "config", "user.email", "test@example.com"]);
+    await run("git", ["-C", full, "config", "user.name", "Test"]);
+    await run("sh", ["-c", `printf 'one\\n' > README.md && printf 'x\\n' > other.txt && git add README.md other.txt`], { cwd: full });
+    await run("git", ["-C", full, "commit", "-qm", "init"]);
+    await run("sh", ["-c", `printf 'two\\n' > README.md && git add README.md`], { cwd: full });
+    await run("git", ["-C", full, "commit", "-qm", "second"]);
+    await run("git", ["clone", "-q", "--depth=1", "--no-local", full, shallow]);
+    const head = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+
+    await plugin.onLoad();
+    const payload = { workspacePath: shallow, rootPath: shallow };
+    const history = await plugin.onPanelInvoke("fm.git.history", payload);
+    assert.equal(history.ok, true, "a shallow repository stays viewable");
+    assert.equal(history.commits[0].oid, head);
+
+    const rejected = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, "GIT_SHALLOW");
+
+    await run("git", ["-C", shallow, "fetch", "--unshallow", "-q", "origin"]);
+    const completed = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
+    assert.equal(completed.ok, true);
+    assert.deepEqual(completed.files.map(file => ({ path: file.path, status: file.status })),
+      [{ path: "README.md", status: "M" }]);
+  } finally {
+    await plugin.onUnload();
+    globalThis.pi = previousPi;
+    delete require.cache[entry];
+    await rm(full, { recursive: true, force: true });
+    await rm(shallow, { recursive: true, force: true });
+  }
+});

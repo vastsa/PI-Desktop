@@ -15,6 +15,10 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
   const stale = () => fail("GIT_STALE", "The selected folder or branch changed. Refresh history.");
   const invalid = () => fail("GIT_COMMIT", "Select a commit on the current branch.");
   const layout = () => fail("GIT_LAYOUT", "Open an ordinary local repository to view its history.");
+  // A shallow clone drops the boundary commit's parents, so `git log` reports none and
+  // a `--root` diff would mislabel every existing file as added. Ask for history instead.
+  const shallow = async ctx => (await command(ctx, ["rev-parse", "--is-shallow-repository"], [0, 1])).stdout.toString("utf8").trim() === "true";
+  const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
     try { return await panelCommand(ctx, args, codes); }
     catch (err) {
@@ -31,7 +35,8 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     if (!dir) throw fail("GIT_REPO_ROOT", "Select the root of a local Git repository.");
     if (!dir.isDirectory() || (await stat(ctx.root))?.isSymbolicLink()) throw layout();
     // No linked worktrees, external object stores, grafts or indirection of primary metadata.
-    for (const name of ["commondir", "shallow", "objects/info/alternates", "objects/info/http-alternates", "info/grafts"]) {
+    // Shallow clones stay viewable: the boundary commit is rejected by commitDetail below.
+    for (const name of ["commondir", "objects/info/alternates", "objects/info/http-alternates", "info/grafts"]) {
       if (await stat(path.join(gd, name))) throw layout();
     }
     for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads"]) {
@@ -133,6 +138,7 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
           (await command(ctx, ["merge-base", "--is-ancestor", oid, head], [0, 1, 128])).code) throw invalid();
       const [row] = await commits(ctx, oid, 1);
       if (!row || row.commit.oid !== oid) throw invalid();
+      if (!row.parent && await shallow(ctx)) throw incomplete();
       const { entries, omitted } = await fileList(ctx, oid, row.parent);
       const files = entries.map(({ path, status }) => ({ path, status }));
       const result = { commit: row.commit, parent: row.parent || null, files, omitted };

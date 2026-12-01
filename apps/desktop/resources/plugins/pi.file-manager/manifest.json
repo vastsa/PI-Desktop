@@ -21,7 +21,7 @@
     "productivity",
     "community"
   ],
-  "changelog": "Desktop: Preserve directory navigation, filename validation and Git timeouts. 0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。0.11.0：文件与 Git 切换移到底部常驻栏。新增初始化引导、改动与历史页、批量暂存和远端同步操作。",
+  "changelog": "Desktop: Preserve directory navigation, filename validation and Git timeouts; shallow repositories explain incomplete history instead of labeling unchanged files as additions. 0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。0.11.0：文件与 Git 切换移到底部常驻栏。新增初始化引导、改动与历史页、批量暂存和远端同步操作。",
   "safetyNotes": "本地读写使用 Node fs，不经过宿主权限网关；限制在当前项目，宿主明确选择的外部文件除外。拒绝凭据路径，原子保存并记录写入审计，递归删除前确认。Git 远端操作仅由用户发起；拉取可能修改工作树，推送和带租约强推可能更新或改写已配置远端的历史。SSH 工作区只读。",
   "main": "main.js",
   "contributes": {
