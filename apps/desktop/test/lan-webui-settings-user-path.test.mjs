@@ -169,17 +169,17 @@ window.lanSettingsProbe = async () => {
   check(nextPath && nextPath !== firstPath, "the QR changes with the new code");
   q(".lan-dialog-close", dialog()).focus();
   check(!press("Tab", true) && document.activeElement === button(lanEn.newCode, dialog()), "Shift+Tab stays in the pairing dialog");
-  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now() });
+  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now(), toolApprovals: true });
   view.code = null;
   emit();
   await wait(() => !dialog() && q(".lan-device-name")?.textContent === "iPhone" && document.activeElement === button(lanEn.addDevice), "paired device appears directly and focus returns");
   const approvals = () => q('.lan-device [role="switch"][aria-label="Tool approvals for iPhone"]');
-  check(approvals().getAttribute("aria-checked") === "false", "pairing does not enable approval");
-  click(approvals());
-  await wait(() => approvals().getAttribute("aria-checked") === "true", "enable approvals for this device");
+  check(approvals().getAttribute("aria-checked") === "true", "approvals are available immediately after pairing");
   click(approvals());
   await wait(() => approvals().getAttribute("aria-checked") === "false", "disable approvals for this device");
-  check(writes.filter((action) => action.kind === "setToolApprovals").map((action) => action.id + ":" + action.enabled).join(",") === "device:true,device:false", "approval changes address only that device");
+  click(approvals());
+  await wait(() => approvals().getAttribute("aria-checked") === "true", "restore approvals for this device");
+  check(writes.filter((action) => action.kind === "setToolApprovals").map((action) => action.id + ":" + action.enabled).join(",") === "device:false,device:true", "approval changes address only that device");
   click(button(lanEn.remove));
   await wait(() => q(".lan-devices-empty")?.textContent === lanEn.noDevices, "device removed");
 
@@ -253,8 +253,8 @@ app.whenReady().then(async () => {
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "issueCode" }, { kind: "issueCode" }, { kind: "issueCode" },
-      { kind: "setToolApprovals", id: "device", enabled: true },
       { kind: "setToolApprovals", id: "device", enabled: false },
+      { kind: "setToolApprovals", id: "device", enabled: true },
       { kind: "revoke", id: "device" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
     ],

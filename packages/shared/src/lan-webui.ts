@@ -92,7 +92,7 @@ export interface LanDevice {
   id: string;
   label: string;
   lastActiveAt: number;
-  /** Desktop opted this device into one-time approvals for its own turns. */
+  /** Whether this device can decide one-time approvals for its own turns. */
   toolApprovals?: boolean;
 }
 export interface LanInterface {
