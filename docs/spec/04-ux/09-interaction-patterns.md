@@ -701,6 +701,9 @@ no eligible rows the sidebar does not request the collaboration list.
 - Settings → Info adds a persisted Automatic / Manual update preference.
   Automatic preserves the existing in-app flow where supported; Manual keeps
   scheduled checks but never starts an automatic download or install-on-quit.
+  Switching to Manual also cancels a download already in progress and clears
+  its progress indicator; switching back to Automatic can resume delivery of
+  the same version without treating it as dismissed.
   Installed Windows NSIS, packaged macOS, and Linux AppImage default to
   Automatic. Windows ZIP/portable defaults to Manual, with a warning before an
   explicit Automatic opt-in; packages without an automatic installer remain
