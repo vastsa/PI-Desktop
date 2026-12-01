@@ -33,6 +33,7 @@ import { SidebarCollaborationList, visibleCollaborationSessionOrder, type Collab
 import { useSidebarFamilyPages } from "../features/sessions/useSidebarFamilyPages";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
+  foldToHostSpelling,
   getGlobalPinnedSessions,
   normalizeProjectPath,
   projectPathKey,
@@ -733,8 +734,16 @@ export function Sidebar({
 
   const projectEntries = useMemo(() => {
     const byPath = new Map<string, ProjectEntry>();
+    // Spellings the Host resolved from the projects table. A raw tab or
+    // workspace spelling that differs only by case from one of these is the
+    // same directory the Host already confirmed (see 04-data-storage.md,
+    // Project path aliases), so it must not create a second sidebar entry.
+    const hostSpellings = filtered.flatMap((session) =>
+      session.projectPath ? [session.projectPath] : [],
+    );
     const add = (rawPath: string, name?: string, branch?: string, open = false) => {
-      const normalized = projectPathKey(rawPath);
+      const path = foldToHostSpelling(rawPath, hostSpellings) ?? rawPath;
+      const normalized = projectPathKey(path);
       if (!normalized) return;
       const existing = byPath.get(normalized);
       if (existing) {
@@ -743,13 +752,13 @@ export function Sidebar({
         if (branch && !existing.branch) existing.branch = branch;
         return;
       }
-      const meta = projectMetaFor(rawPath, projectMeta);
+      const meta = projectMetaFor(path, projectMeta);
       byPath.set(normalized, {
-        path: rawPath,
-        displayPath: openProjects.find((project) => sameProjectPath(project.path, rawPath))?.remote?.path
-          ?? (sameProjectPath(workspace?.path, rawPath) ? workspace?.remote?.path : undefined),
+        path,
+        displayPath: openProjects.find((project) => sameProjectPath(project.path, path))?.remote?.path
+          ?? (sameProjectPath(workspace?.path, path) ? workspace?.remote?.path : undefined),
         key: normalized,
-        name: projectName(rawPath, meta.name ?? name),
+        name: projectName(path, meta.name ?? name),
         sessions: [],
         open,
         active: normalized === activeProjectPath,
