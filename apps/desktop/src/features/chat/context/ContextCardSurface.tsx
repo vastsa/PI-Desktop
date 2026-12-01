@@ -1,29 +1,16 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { IconBranch, IconClose } from "../../../components/icons";
+import { IconBranch, IconChevronUp } from "../../../components/icons";
 import { Panel, TooltipButton } from "../../../components/ui";
 
-function BranchBadge({ branch, onOpen }: { branch?: string; onOpen: () => void }) {
-  const { t } = useTranslation();
-  if (!branch) return null;
-  return (
-    <TooltipButton type="button" className="session-context-branch" tooltip={t("chat.contextCard.history")}
-      ariaLabel={`${t("chat.contextCard.history")}: ${branch}`} onClick={onOpen}>
-      <IconBranch size={12} />
-      <span dir="auto">{branch}</span>
-    </TooltipButton>
-  );
-}
-
 /** Outside clicks, focus changes and Escape do not dismiss this card. */
-export function ContextCardSurface({ id, trigger, focusOnOpen, hidden = false, onClose, branch, onBranch, children }: {
+export function ContextCardSurface({ id, trigger, focusOnOpen, hidden = false, onClose, branch, children }: {
   id: string;
   trigger: RefObject<HTMLButtonElement | null>;
   focusOnOpen: boolean;
   hidden?: boolean;
   onClose: (restoreFocus: boolean) => void;
   branch?: string;
-  onBranch: () => void;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -40,11 +27,15 @@ export function ContextCardSurface({ id, trigger, focusOnOpen, hidden = false, o
         <header className="session-context-heading">
           <div>
             <h2 id={`${id}-title`}>{t("chat.contextCard.title")}</h2>
-            <BranchBadge branch={branch} onOpen={onBranch} />
+            {branch ? <p className="session-context-branch" title={`${t("chat.contextCard.branch")}: ${branch}`}>
+              <IconBranch size={12} aria-hidden />
+              <span dir="auto">{branch}</span>
+            </p> : null}
           </div>
-          <TooltipButton type="button" className="session-context-open" tooltip={t("common.close")}
+          {/* The header toggle reopens it, so the card folds away rather than closing. */}
+          <TooltipButton type="button" className="session-context-open" tooltip={t("chat.contextCard.collapse")}
             onClick={() => onClose(true)}>
-            <IconClose size={15} />
+            <IconChevronUp size={15} />
           </TooltipButton>
         </header>
         <div className="session-context-body">{children}</div>

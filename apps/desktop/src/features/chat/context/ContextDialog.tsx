@@ -4,8 +4,8 @@ import { IconClose } from "../../../components/icons";
 import { Button, OverlayBackdrop, TooltipButton, portalOverlay } from "../../../components/ui";
 import { useModalDialog } from "../../../lib/use-modal-dialog";
 
-export function ContextDialog({ title, subtitle, onClose, children, footer }: {
-  title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode;
+export function ContextDialog({ title, subtitle, onClose, children }: {
+  title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode;
 }) {
   const { t } = useTranslation();
   const heading = useId();
@@ -20,7 +20,6 @@ export function ContextDialog({ title, subtitle, onClose, children, footer }: {
         </TooltipButton>
       </header>
       <div className="session-context-dialog-scroll">{children}</div>
-      {footer && <footer>{footer}</footer>}
     </div>
   </OverlayBackdrop>);
 }

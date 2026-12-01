@@ -906,7 +906,28 @@ export type PluginViewContrib = {
   entry: string;
   /** Ascending sort key within the plugin-views menu group. Defaults to 0. */
   order?: number;
+  /**
+   * Where the host offers the view. `"workPanel"` (default) docks it in a
+   * conversation's work panel; `"sidebar"` adds an entry to the sidebar's
+   * primary navigation and shows the view as a full page in the main area.
+   */
+  placement?: PluginViewPlacement;
+  /**
+   * How many live instances of the view exist, and so which context one
+   * instance serves. `"global"` (default) keeps one page for the whole app;
+   * `"project"` keeps one page per project, so switching between
+   * conversations of the same project neither swaps nor reloads it;
+   * `"session"` keeps one page per conversation. The host names the
+   * instance's context in the entry URL: `piViewScope`, plus `piProjectPath`
+   * for project and session scope and `piSessionId` for session scope.
+   */
+  scope?: PluginViewScope;
 };
+
+export const PLUGIN_VIEW_PLACEMENTS = ["workPanel", "sidebar"] as const;
+export const PLUGIN_VIEW_SCOPES = ["global", "project", "session"] as const;
+export type PluginViewScope = (typeof PLUGIN_VIEW_SCOPES)[number];
+export type PluginViewPlacement = (typeof PLUGIN_VIEW_PLACEMENTS)[number];
 
 export type PluginCommand = {
   id: string;
@@ -1039,8 +1060,8 @@ export type PluginActiveSession = {
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
-   * One of the plugin's own `contributes.views`. Omitting it names the view only
-   * when the plugin contributes exactly one.
+   * One of the plugin's own work panel views. Omitting it names the view only
+   * when the plugin contributes exactly one (sidebar views are not counted).
    */
   readonly viewId?: string;
   /** Opaque subject for the view, the same value `piViewOpen` carries. */
@@ -1407,6 +1428,10 @@ export type PluginHostApi = {
      * Rejects with `INVALID_ARGUMENT` when no session is active, when the named
      * `sessionId` is no longer the one the user is looking at, or when `viewId`
      * does not name exactly one of the plugin's views.
+     *
+     * Only `placement: "workPanel"` views can be revealed: a plugin cannot take
+     * over the main area by opening its sidebar page. Sidebar views are ignored
+     * when `viewId` is omitted, and naming one rejects with `NOT_FOUND`.
      */
     revealView: (input?: PluginRevealViewInput) => Promise<void>;
   };
@@ -2470,6 +2495,16 @@ export function validateContributions(
     }
     if (view.acceptsTranscriptSelection !== undefined && typeof view.acceptsTranscriptSelection !== "boolean") {
       return `view "${view.id}" acceptsTranscriptSelection must be a boolean`;
+    }
+    if (view.placement !== undefined && !(PLUGIN_VIEW_PLACEMENTS as readonly unknown[]).includes(view.placement)) {
+      return `view "${view.id}" placement must be one of: ${PLUGIN_VIEW_PLACEMENTS.join(", ")}`;
+    }
+    if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
+      return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;
+    }
+    // A sidebar page is not in the transcript's "send selection" menu.
+    if (view.placement === "sidebar" && view.acceptsTranscriptSelection === true) {
+      return `view "${view.id}" cannot accept transcript selection in the sidebar`;
     }
     // `icon` is intentionally unchecked: an unknown token degrades to a letter
     // tile, so rejecting one would break a plugin over a cosmetic detail.

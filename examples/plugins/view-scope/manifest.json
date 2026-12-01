@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "demo.view-scope",
+  "name": "View Scope Demo",
+  "version": "0.1.0",
+  "description": "Example of view placement and scope: a global and a project-scoped sidebar page, plus a project-scoped and a session-scoped work panel view.",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "contributes": {
+    "views": [
+      {
+        "id": "board",
+        "title": {
+          "en": "Board",
+          "zh-CN": "看板"
+        },
+        "icon": "list-checks",
+        "entry": "views/board.html",
+        "placement": "sidebar"
+      },
+      {
+        "id": "project-board",
+        "title": {
+          "en": "Project overview",
+          "zh-CN": "项目总览"
+        },
+        "icon": "target",
+        "entry": "views/notes.html",
+        "placement": "sidebar",
+        "scope": "project"
+      },
+      {
+        "id": "project-notes",
+        "title": {
+          "en": "Project notes",
+          "zh-CN": "项目笔记"
+        },
+        "icon": "folder",
+        "entry": "views/notes.html",
+        "scope": "project"
+      },
+      {
+        "id": "notes",
+        "title": {
+          "en": "Conversation notes",
+          "zh-CN": "会话笔记"
+        },
+        "icon": "book",
+        "entry": "views/notes.html",
+        "scope": "session"
+      }
+    ]
+  },
+  "permissions": [
+    "ui.view"
+  ],
+  "engines": {
+    "piDesktop": ">=0.1.0"
+  }
+}

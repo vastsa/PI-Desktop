@@ -1,0 +1,143 @@
+/* Single-row subagent style: one raised card per delegation, in the same
+   tile language as the topology nodes, without the coordinator graph. */
+.subagent-row-card {
+  --subagent-avatar-surface: var(--ds-raised);
+  container: subagent-row / inline-size;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  border-radius: var(--radius-md);
+  background: var(--ds-raised);
+  box-shadow: var(--ds-raised-shadow);
+}
+
+.subagent-row-card:has(> .subagent-stop-button) {
+  padding-right: 10px;
+}
+
+.subagent-row-card-main.btn {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  border-radius: inherit;
+  padding: 10px 12px;
+  color: var(--ds-text-secondary);
+  text-align: start;
+}
+
+.subagent-row-card-main:hover:not(:disabled) {
+  background: var(--ds-bg-hover);
+}
+
+.subagent-row-card-main:disabled {
+  cursor: default;
+}
+
+.subagent-row-card-main:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ds-accent) 58%, transparent);
+  outline-offset: -2px;
+}
+
+.subagent-row-card-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.subagent-row-card-head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.subagent-row-card-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm-plus);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-row-card-model {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-row-card-description {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.subagent-row-card-status {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.subagent-row-card[data-status="running"] .subagent-row-card-status {
+  color: var(--ds-text-secondary);
+}
+
+.subagent-row-card[data-status="creating"] .subagent-row-card-status {
+  color: var(--ds-purple);
+}
+
+.subagent-row-card:is([data-status="failed"], [data-status="denied"]) .subagent-row-card-status {
+  color: var(--ds-error);
+}
+
+.subagent-row-card[data-status="timed_out"] .subagent-row-card-status {
+  color: var(--ds-warning);
+}
+
+.subagent-row-card-caret {
+  flex: none;
+  color: var(--ds-text-muted);
+}
+
+.subagent-row-card.open {
+  box-shadow:
+    var(--ds-raised-shadow),
+    0 0 0 2px color-mix(in oklab, var(--ds-accent) 22%, transparent);
+}
+
+.subagent-row-card.open .subagent-row-card-caret {
+  color: var(--ds-text-primary);
+}
+
+@container subagent-row (max-width: 420px) {
+  .subagent-row-card-main {
+    flex-wrap: wrap;
+  }
+
+  .subagent-row-card-status {
+    order: 3;
+    width: 100%;
+    padding-left: 38px;
+  }
+}
