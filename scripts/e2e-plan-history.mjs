@@ -108,11 +108,16 @@ app.whenReady().then(async () => {
       await fs.mkdir(process.env.PI_DESKTOP_E2E_EVIDENCE_DIR, { recursive: true });
       await fs.writeFile(path.join(process.env.PI_DESKTOP_E2E_EVIDENCE_DIR, "plan-history.png"), (await window.webContents.capturePage()).toPNG());
     }
-    const { session: goal } = await host.call("session.create", { title: "Goal history", mode: "goal", projectPath: workspace });
-    const goalSubmission = await submit(goal, "goal", "goal");
-    await resolve(goalSubmission.proposal, "reject");
-    await host.call("session.endTurn", { turnId: goalSubmission.proposal.turnId, createNotification: false });
-    const goals = await probe("planHistoryLoad", goal.id, ["rejected"], "zh-CN");
+    const { session: goal } = await host.call("session.create", { title: "Goal history", mode: "agent", projectPath: workspace });
+    const legacyGoal = { ...second.proposal, id: "legacy-goal", sessionId: goal.id,
+      kind: "goal", title: "goal", toolCallId: "legacy-goal-call", status: "rejected", action: "reject",
+      markdown: "# Exact goal\\n\\nEND-goal", plan: "# Exact goal\\n\\nEND-goal" };
+    await host.call("session.appendMessage", { sessionId: goal.id, message: {
+      id: "legacy-goal-tool", role: "tool", content: "Legacy goal", createdAt: legacyGoal.createdAt,
+      toolName: "SubmitGoal", toolCallId: "legacy-goal-call", toolStatus: "success",
+      toolResult: { details: { proposal: legacyGoal } },
+    } });
+    const goals = await probe("planHistoryLoad", goal.id, ["unknown"], "zh-CN", true);
     await host.call("session.appendCompaction", { sessionId: session.id, compaction: { id: "history-compaction",
       summary: "Earlier planning condensed", throughMessageId: second.message.id, tokensBefore: 100, createdAt: new Date().toISOString() } });
     await host.call("session.appendMessage", { sessionId: session.id, message: { id: "continued", role: "assistant", content: "continued after compaction", createdAt: new Date().toISOString() } });

@@ -4,6 +4,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
 import type { PlanProposal, SessionDetail, UiMessage } from "@pi-desktop/shared";
+import { planSubmission } from "../../apps/desktop/src/lib/plan-history";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { ToolRow } from "../../apps/desktop/src/features/chat/transcript/ToolRow";
@@ -25,10 +26,10 @@ function select(detail: SessionDetail) {
 }
 
 Object.assign(globalThis, {
-  async planHistoryLoad(id: string, statuses: string[], locale = "en") {
+  async planHistoryLoad(id: string, statuses: string[], locale = "en", legacy = false) {
     await ready;
     await i18n.changeLanguage(locale);
-    const { session } = await api.getSession(id, { messageLimit: 20, contentLimit: 16 });
+    const { session } = await api.getSession(id, { messageLimit: 20, contentLimit: legacy ? 1_000_000 : 16 });
     assert(session, "session read failed");
     select(session!);
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><History /></I18nextProvider>));
@@ -37,8 +38,9 @@ Object.assign(globalThis, {
     assert(cards.length === statuses.length, "missing historical submission card");
     for (const [index, card] of cards.entries()) {
       const message = session!.messages.filter(message => message.role === "tool")[index];
-      const proposal = message.planHistory!.proposal;
-      assert(proposal.status === statuses[index], "host approval status missing");
+      const proposal = planSubmission(message)!;
+      assert(proposal, "historical snapshot missing");
+      assert((message.planHistory?.proposal.status ?? "unknown") === statuses[index], "host approval status missing");
       assert(card.textContent?.includes(i18n.t(`planHistory.${statuses[index]}`)), "localized status missing");
       const title = card.querySelector<HTMLButtonElement>(".plan-history-title")!;
       if (title.getAttribute("aria-expanded") === "false") flushSync(() => title.click());

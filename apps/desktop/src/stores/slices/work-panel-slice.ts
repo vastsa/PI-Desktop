@@ -124,6 +124,7 @@ export function createWorkPanelSlice({
   "openSubagentTab"
   | "openWorkPanel"
   | "toggleWorkPanel"
+  | "acknowledgePluginViewOpen"
   | "openWorkPanelTab"
   | "openNewWorkPanelTab"
   | "replaceWorkPanelTab"
@@ -199,6 +200,7 @@ export function createWorkPanelSlice({
         },
         tab,
       );
+      if (next.tabs === context.tabs && next.activeTabId === context.activeTabId) return {};
       const fileRequest = nextFileRequest(tab) ?? context.fileRequest;
       const nextContext: WorkPanelContext = {
         open: true,
@@ -220,6 +222,22 @@ export function createWorkPanelSlice({
               workPanelFileRequest: fileRequest,
             }
           : {}),
+      };
+    });
+  },
+  acknowledgePluginViewOpen: (sessionId, tabId, requestId) => {
+    set((state) => {
+      const visible = state.activeSessionId === sessionId && !isSessionSelectionPending(sessionId);
+      const context = visible ? currentWorkPanelContext(state) : state.workPanelContexts[sessionId];
+      if (!context) return {};
+      const tab = context.tabs.find((item) => item.id === tabId);
+      const request = tab?.openRequest;
+      if (!request || request.id !== requestId || request.handled) return {};
+      const tabs = context.tabs.map((item) => item === tab
+        ? { ...item, openRequest: { ...request, handled: true } } : item);
+      return {
+        workPanelContexts: { ...state.workPanelContexts, [sessionId]: { ...context, tabs } },
+        ...(visible ? { workPanelTabs: tabs } : {}),
       };
     });
   },

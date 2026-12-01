@@ -1827,7 +1827,9 @@ travels as the view entry URL's `piViewOpen` query parameter, and once the
 document has finished loading it arrives as the `view:open` event. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
-is not discarded; re-opening the same location does nothing. The payload is
+is not discarded. Explicit opens carry an optional request identity: distinct
+ids deliver even for the same path; a repeated id is idempotent. Legacy calls
+without an id retain path deduplication. The payload is
 opaque to the host — each plugin decides what its `location` means — and it
 needs no permission and adds no SDK method.
 
@@ -1875,9 +1877,15 @@ Delivered today:
   `projectId` and `roots` when the folder belongs to a project group
   (ADR 0263).
 - `view:open` (docked work-panel views only; a detached `ui.panel` window never
-  receives it) — payload is `{ path: string }`, the location the host asked this
-  view to show. A view created with a location already carried it in its entry
-  URL; this event delivers a later one.
+  receives it) — payload is `{ path: string; requestId?: string }`. A cold
+  entry carries the path in `piViewOpen` and its optional id in
+  `piViewOpenRequestId`. Treat different ids as distinct requests, including
+  identical paths; deduplicate repeated ids, not their paths. Without an id,
+  retain legacy path deduplication. Ids are non-empty and at most 256 characters.
+  The host consumes identified requests in their owning tab, so ordinary
+  remounts and A-to-B-to-A session switches do not replay delivered commands.
+  A plugin recreation may restore the last subject into a new page; a live
+  page is never navigated to execute an open.
 - `view:selection` — payload is `{ sessionId: string; text: string }`. A view
   with `acceptsTranscriptSelection: true` receives this only when the user
   selects its item in the transcript menu. Register the listener in the
@@ -1981,3 +1989,8 @@ Renderer ES modules may import `react/jsx-runtime` or
 its runtimes alongside `react`, `react-dom`, and `react-dom/client`, before
 evaluating plugin entries. This keeps compiled JSX, hooks and context on the
 host React instance in production and development builds.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.
