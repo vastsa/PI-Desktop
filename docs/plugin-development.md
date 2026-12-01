@@ -1117,9 +1117,10 @@ exports.onContextCardAction = ({ id, action, sessionId, itemId }) => {
 ```
 
 Use the hook's `locale` for plugin-owned row text. A group may also declare its
-own `onAction`. Both action names are local messages to this same module; they
-are never command IDs. No panel, HTML, CSS or renderer entry is needed. See
-[limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
+own `onAction`: **All** invokes it directly instead of opening the host list.
+Omit it to keep the host overflow list. Both action names are local messages
+to this same module, never command IDs. No panel, HTML, CSS or renderer entry
+is needed. See [limits and lifecycle](spec/07-plugins/03-plugin-api.md#local-session-context-cards).
 
 ### 6.16 Composer transforms and suggestions
 

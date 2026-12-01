@@ -13,7 +13,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "As quebras de linha não acrescentam mais linhas vazias nem caracteres invisíveis extras. Desfazer restaura a última linha vazia excluída.",
       "As habilidades selecionadas no menu / aparecem como etiquetas individuais no campo de mensagem.",
       "Edite funções e habilidades incluídas nas configurações de Modos, organize funções privadas de agentes e limite tarefas delegadas às ferramentas e arquivos necessários.",
-      "Opcionalmente acompanhe subagentes ativos acima do Composer e pare um ou todos sem interromper o agente coordenador.",
+      "Acompanhe o estado e o uso dos subagentes no cartão de contexto da sessão e escolha Topologia ou Linhas individuais nas configurações de conversa.",
       "Comandos Bash longos devolvem o controle após a espera inicial e continuam em segundo plano; opcionalmente informam o resultado e retomam uma conversa ociosa.",
       "Envie texto selecionado e referências de linhas do Gerenciador de arquivos ao Composer, e cole arquivos de imagem como anexos de imagem.",
       "Servidores MCP legados se reconectam após falhas temporárias de HTTP+SSE, em vez de ficarem inutilizáveis.",

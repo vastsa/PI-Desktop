@@ -13,7 +13,7 @@ export const enEntries: ChangelogEntry[] = [
       "Composer line breaks no longer add phantom lines or characters, and undo restores a deleted empty last line.",
       "Skills selected from the / menu appear as individual chips in the composer.",
       "Edit bundled role and skill definitions in Modes, organize private agent roles, and scope delegated work to the tools and files each role needs.",
-      "Optionally follow active subagents above the Composer and stop one or all without stopping the coordinator.",
+      "Follow subagent status and usage in the session context card, and choose Topology or Single rows in Conversation settings.",
       "Long-running Bash commands return control after an initial wait and can continue in the background; optionally report results and resume an idle conversation when finished.",
       "Send selected text and file-line references from the File Manager to the Composer, and paste image files as image attachments.",
       "Reconnect legacy MCP servers after transient HTTP+SSE failures instead of leaving them unusable.",

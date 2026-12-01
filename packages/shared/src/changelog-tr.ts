@@ -13,7 +13,7 @@ export const trEntries: ChangelogEntry[] = [
       "İleti alanında satır sonları artık fazladan boş satır veya görünmez karakter eklemiyor. Geri al, silinen son boş satırı geri getiriyor.",
       "/ menüsünden seçilen beceriler ileti alanında ayrı etiketler olarak görünür.",
       "Modlar ayarlarında yerleşik rolleri ve becerileri düzenleyin, özel ajan rollerini düzenleyin ve devredilen işleri rolün ihtiyaç duyduğu araç ve dosyalarla sınırlayın.",
-      "Etkin alt ajanları isteğe bağlı olarak Composer'ın üzerinde izleyin; koordinatör ajanı durdurmadan birini veya tümünü durdurun.",
+      "Oturum bağlamı kartında alt ajanların durumunu ve kullanımını izleyin; sohbet ayarlarında Topoloji veya Tekil satırlar seçeneğini belirleyin.",
       "Uzun süren Bash komutları ilk beklemeden sonra kontrolü geri verir ve arka planda çalışmayı sürdürür; isteğe bağlı olarak sonucu bildirip boşta olan bir sohbeti devam ettirebilir.",
       "Dosya Yöneticisi'nden seçili metni ve dosya satırı referanslarını Composer'a gönderin, görsel dosyalarını görsel eki olarak yapıştırın.",
       "Eski MCP sunucuları geçici HTTP+SSE hatalarından sonra yeniden bağlanır ve kullanılamaz durumda kalmaz.",

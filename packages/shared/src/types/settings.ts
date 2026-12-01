@@ -40,18 +40,23 @@ export type CloseBehavior = "ask" | "tray" | "quit";
 export type TranscriptDisplayMode = "flat" | "command-first" | "fully-folded";
 
 /**
- * How subagents are presented (issue #2549).
+ * How subagents are presented in the transcript (issue #2549).
  *
- * - `transcript` (default): delegation cards show the topology in the transcript.
- * - `bar`: a session-scoped avatar row appears above the composer while work is
- *   active. The transcript uses ordinary expandable tool rows in place of cards,
- *   including after settlement. Tool history, lifecycle rows and Work panel
- *   records remain available.
+ * - `transcript` (default, "Topology"): each fan-out is a main-agent card
+ *   linked to one node per delegate.
+ * - `rows` ("Single rows"): each delegation is its own card with the
+ *   delegate's avatar, live status, model and description. Selecting it
+ *   opens the delegate's Work panel record.
+ *
+ * The retired `bar` value (an avatar row above the composer) is still read
+ * as `rows`, its closest transcript presentation, without rewriting the
+ * stored value. Tool history, lifecycle rows and Work panel records are the
+ * same in both styles.
  *
  * Presentation only: neither value changes what a delegate does or what the
  * host executes.
  */
-export type SubagentStyle = "transcript" | "bar";
+export type SubagentStyle = "transcript" | "rows";
 
 /**
  * Preferences for the user-supplied boot animation (D679 / ADR 0338).
@@ -275,7 +280,8 @@ export type AppSettings = {
   inlineVisualizations?: boolean;
   /**
    * Subagent presentation; see `SubagentStyle`. An absent or unknown value
-   * reads as `transcript`; reading a missing field never persists the default.
+   * reads as `transcript` and a stored legacy `bar` reads as `rows`; reading
+   * never persists either result.
    */
   subagentStyle?: SubagentStyle;
   /**
