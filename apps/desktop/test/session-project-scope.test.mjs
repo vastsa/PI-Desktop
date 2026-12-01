@@ -136,3 +136,29 @@ test("moving is refused for running sessions and unopened projects", async (t) =
   assert.equal(await f.get().moveSessionProject("s1", null), true, "already temporary is a no-op");
   assert.equal(f.moveRequests.length, 0);
 });
+
+test("moving between case-sensitive local paths is not skipped", async (t) => {
+  const f = fixture(t);
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: ["/srv/App", "/srv/app"],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: "/srv/App", updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", "/srv/app"), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: "/srv/app" });
+  assert.equal(f.get().sessions[0].projectPath, "/srv/app");
+});
+
+test("moving between Windows path case variants is a no-op", async (t) => {
+  const f = fixture(t);
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: ["C:\\Software\\AI"],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: "C:\\Software\\AI", updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", "C:\\SoftWare\\AI"), true);
+  assert.equal(f.moveRequests.length, 0);
+  assert.equal(f.get().sessions[0].projectPath, "C:\\Software\\AI");
+});

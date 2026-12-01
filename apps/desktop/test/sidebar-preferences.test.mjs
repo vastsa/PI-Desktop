@@ -661,3 +661,69 @@ test("home switcher collapses local Windows case variants and keeps remote ident
     new Set(["remote-project:alpha", "remote-project:Alpha"]),
   );
 });
+
+test("load and save keep case-sensitive local paths independent", () => {
+  const values = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, String(value));
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+    clear() {
+      values.clear();
+    },
+    key() {
+      return null;
+    },
+    get length() {
+      return values.size;
+    },
+  };
+
+  try {
+    saveSidebarPreferences({
+      sessionMeta: {},
+      projectMeta: {
+        "/srv/App": { name: "App upper", pinned: true },
+        "/srv/app": { name: "App lower", collapsed: true },
+      },
+      projectSort: "recent",
+      sessionView: { sort: "recent", archived: false },
+      openProjectPaths: ["/srv/App", "/srv/app"],
+    });
+
+    const loaded = loadSidebarPreferences();
+    assert.deepEqual(loaded.openProjectPaths, ["/srv/App", "/srv/app"]);
+    assert.equal(loaded.projectMeta["/srv/App"].name, "App upper");
+    assert.equal(loaded.projectMeta["/srv/app"].name, "App lower");
+    assert.equal(projectIsPinned("/srv/App", loaded.projectMeta), true);
+    assert.equal(projectIsPinned("/srv/app", loaded.projectMeta), false);
+    assert.equal(projectIsCollapsed("/srv/app", loaded.projectMeta), true);
+    assert.equal(projectIsCollapsed("/srv/App", loaded.projectMeta), false);
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test("home switcher keeps case-sensitive local paths apart", () => {
+  const projects = listSwitcherProjects({
+    openProjectPaths: ["/srv/App", "/srv/app"],
+    openProjects: [
+      { path: "/srv/App", name: "App" },
+      { path: "/srv/app", name: "app" },
+    ],
+    projectMeta: {},
+    projectSort: "name",
+  });
+  assert.equal(projects.length, 2);
+  assert.deepEqual(
+    new Set(projects.map((project) => project.path)),
+    new Set(["/srv/App", "/srv/app"]),
+  );
+});
