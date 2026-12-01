@@ -8,6 +8,7 @@ export const trEntries: ChangelogEntry[] = [
       "Aynı yerel ağdaki bir telefon, tablet veya bilgisayarı eşleştirerek masaüstü sohbetlerine tarayıcıdan devam edin, projelere göz atın ve oturum modelini değiştirin.",
       "Güvenilen bir LAN WebUI cihazı, oturum izinlerini değiştirmeden kendi başlattığı görevlerdeki araç isteklerini tek tek onaylayabilir veya reddedebilir.",
       "LAN WebUI mesajlarına dosya ve görsel ekleyin. Gönderim başarısız olursa taslak korunur.",
+      "LAN WebUI yeni bir sohbetle açılır ve sohbet ilk mesajla oluşturulur; son sohbetler ve projeler telefonda bir menü çekmecesinde, geniş tarayıcı pencerelerinde ise kenar çubuğunda yer alır.",
       "Dosya Yöneticisi bir kez açıldığında aynı projedeki diğer oturumlara da sekmesi eklenir. Sekmeyi kapatmak veya yan paneli açmak yalnızca geçerli oturumu etkiler.",
       "İleti alanında satır sonları artık fazladan boş satır veya görünmez karakter eklemiyor. Geri al, silinen son boş satırı geri getiriyor.",
       "/ menüsünden seçilen beceriler ileti alanında ayrı etiketler olarak görünür.",
