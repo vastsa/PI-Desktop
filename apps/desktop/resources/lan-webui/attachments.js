@@ -4,6 +4,8 @@
 (() => {
   const { el, icon } = window.LanKit;
   const noFiles = [];
+  /** Mirrors LAN_ATTACHMENT_LIMITS for the new-conversation page, before a conversation reports its own. */
+  const limits = Object.freeze({ count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 });
   const sizeLabel = (size) => size < 1024 ? `${size} B`
     : size < 1024 * 1024 ? `${Math.round(size / 1024)} KiB`
       : `${Math.round(size / (1024 * 1024) * 10) / 10} MiB`;
@@ -121,5 +123,5 @@
     return form;
   }
 
-  window.LanAttachments = { createDrafts, summary, chips, body };
+  window.LanAttachments = { createDrafts, summary, chips, body, limits };
 })();

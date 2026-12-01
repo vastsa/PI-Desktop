@@ -8,6 +8,7 @@ export const deEntries: ChangelogEntry[] = [
       "Kopple ein Smartphone, Tablet oder einen Computer im selben lokalen Netzwerk, um im Browser Desktop-Chats fortzusetzen, Projekte zu durchsuchen und Sitzungsmodelle zu wechseln.",
       "Ein vertrauenswürdiges LAN-WebUI-Gerät kann einzelne Tool-Anfragen für eigene Aufgaben zulassen oder ablehnen, ohne Sitzungsberechtigungen zu ändern.",
       "Hänge in der LAN-WebUI Dateien und Bilder an Nachrichten an. Schlägt der Versand fehl, bleibt der Entwurf erhalten.",
+      "Die LAN-WebUI öffnet mit einer neuen Unterhaltung, die erst mit der ersten Nachricht angelegt wird; letzte Unterhaltungen und Projekte liegen auf Smartphones in einem Menü und in breiten Browserfenstern in einer Seitenleiste.",
       "Nach dem ersten Öffnen ist der Dateimanager als Tab in anderen Sitzungen desselben Projekts verfügbar. Das Schließen des Tabs und das Öffnen der Seitenleiste betreffen nur die aktuelle Sitzung.",
       "Zeilenumbrüche im Eingabefeld erzeugen keine zusätzlichen Leerzeilen oder unsichtbaren Zeichen mehr. Rückgängig stellt eine gelöschte leere Schlusszeile wieder her.",
       "Im /-Menü ausgewählte Skills erscheinen als einzelne Chips im Eingabefeld.",

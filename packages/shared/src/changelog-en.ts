@@ -8,6 +8,7 @@ export const enEntries: ChangelogEntry[] = [
       "Pair a phone, tablet, or computer on the same local network to continue Desktop chats, browse projects, and switch session models in a browser.",
       "Let a trusted LAN WebUI device allow or deny individual tool requests in tasks it started, without changing session permissions.",
       "Attach files and images to LAN WebUI messages, with draft recovery if sending fails.",
+      "LAN WebUI opens on a new conversation that is created with its first message; recent conversations and projects sit in a menu drawer on phones and in a sidebar in wide browser windows.",
       "Open File Manager once to add its tab to other sessions in the same project. Closing it or opening the dock only affects the current session.",
       "Composer line breaks no longer add phantom lines or characters, and undo restores a deleted empty last line.",
       "Skills selected from the / menu appear as individual chips in the composer.",
