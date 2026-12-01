@@ -4950,14 +4950,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resolveSubagentModel(
     key: string,
     fresh = false,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
+    if (signal?.aborted) return undefined;
     const grants = this.subagentOverrideProviders;
     const cached = !fresh && Object.hasOwn(grants, key) ? grants[key] : undefined;
     if (cached) return cached;
     try {
       const result = await this.host.call<RuntimeProviderConfig | null>("provider.resolveSubagentModel", { key });
-      // A late response cannot authorize work in a newer turn or after disposal.
-      if (this.disposed || this.runCancelled || grants !== this.subagentOverrideProviders) return undefined;
+      // A late response cannot add a grant after its Task call was cancelled.
+      if (signal?.aborted || this.disposed || this.runCancelled || grants !== this.subagentOverrideProviders) return undefined;
       if (result && typeof result.id === "string" && typeof result.modelId === "string") {
         const provider = result;
         const pinned = this.subagentProviders[key];
@@ -5173,6 +5175,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resumedChainProvider(
     chain: DelegationChain,
     definition: SubagentDefinition,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
     const modelId = chain.latestModelId?.trim().toLowerCase();
     if (!modelId) return undefined;
@@ -5186,7 +5189,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       candidate?.modelId.trim().toLowerCase() === modelId;
     if (chain.latestModelKey) {
       const keyed = binding(chain.latestModelKey) ??
-        await this.resolveSubagentModel(chain.latestModelKey);
+        await this.resolveSubagentModel(chain.latestModelKey, false, signal);
       // A known binding must not silently become a different account with the
       // same model id after its grant disappears.
       return matches(keyed) ? keyed : undefined;
@@ -5198,10 +5201,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     ].find(matches);
   }
 
-  private delegationOverrideProvider(key: string, fresh = false): Promise<RuntimeProviderConfig | undefined> {
+  private delegationOverrideProvider(key: string, fresh = false, signal?: AbortSignal): Promise<RuntimeProviderConfig | undefined> {
     return !fresh && this.subagentModelKeys.has(key) && Object.hasOwn(this.subagentProviders, key)
       ? Promise.resolve(this.subagentProviders[key])
-      : this.resolveSubagentModel(key, fresh);
+      : this.resolveSubagentModel(key, fresh, signal);
   }
 
   private async revalidateDelegationModel(model: DelegationModelSelection, role: SubagentDefinition): Promise<RuntimeProviderConfig | undefined> {
@@ -5418,13 +5421,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } else if (resumedChain) {
           // Legacy transcript rows know only a model id. Preserve the previous
           // authorization and fallback behavior for legacy global roles.
-          const restored = await awaitAuthorization(this.resumedChainProvider(resumedChain, definition)).catch(() => undefined);
+          const restored = await awaitAuthorization(this.resumedChainProvider(resumedChain, definition, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           provider = restored ?? this.subagentProvider(definition);
           if (!restored) modelChangedFrom = resumedChain.latestModelId;
           if (provider) selected = this.legacyDelegationModelSelection(provider, definition);
         } else if (override && !this.isSessionModelOverride(override)) {
-          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner)).catch(() => undefined);
+          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           if (provider) selected = delegationModelSelection("override", override, provider);
         } else {

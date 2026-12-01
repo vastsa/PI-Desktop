@@ -10757,6 +10757,28 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
+  it("drops a model response received after the Task call is cancelled", async () => {
+    let resolveGrant!: (value: RuntimeProviderConfig) => void;
+    const pendingGrant = new Promise<RuntimeProviderConfig>(resolve => { resolveGrant = resolve; });
+    const host = { call: vi.fn().mockReturnValue(pendingGrant) };
+    const runtime = createRuntime({ subagents: [explorer], host });
+    const controller = new AbortController();
+    try {
+      const task = taskTool(runtime).execute("cancelled-task", {
+        agent: "explorer", task: "Review the change.", model: "test/model",
+      }, controller.signal);
+      expect(host.call).toHaveBeenCalledWith("provider.resolveSubagentModel", { key: "test/model" });
+      controller.abort();
+      expect((await task).details.error).toContain("parent turn ended");
+      resolveGrant({ ...provider, id: "test", modelId: "model" });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect((runtime as any).subagentOverrideProviders).toEqual({});
+    } finally {
+      resolveGrant({ ...provider, id: "test", modelId: "model" });
+      await runtime.dispose();
+    }
+  });
+
   it("rechecks an on-demand grant after revocation on the next prompt (#841)", async () => {
     const selected = { ...provider, modelId: "new-model", modelConfig: undefined };
     const host = { call: vi.fn().mockResolvedValue(selected) };
