@@ -171,3 +171,30 @@ test("keeps case-sensitive remote project identities distinct", () => {
   assert.equal(sameProjectPath("remote::[\"Host\",\"p1\"]", "remote::[\"host\",\"p1\"]"), false);
   assert.equal(projectPathKey("remote::[\"Host\",\"p1\"]"), "remote::[\"Host\",\"p1\"]");
 });
+
+test("keeps case-sensitive local paths independent", () => {
+  assert.equal(sameProjectPath("/srv/App", "/srv/app"), false);
+  assert.equal(projectPathKey("/srv/App"), "/srv/App");
+  assert.equal(projectPathKey("/srv/app"), "/srv/app");
+  assert.equal(sessionMatchesProject(session({ projectPath: "/srv/App" }), "/srv/app"), false);
+
+  const groups = groupSidebarSessions(
+    [
+      session({ id: "upper", projectPath: "/srv/App" }),
+      session({ id: "lower", projectPath: "/srv/app" }),
+    ],
+    "/srv/App",
+  );
+  assert.deepEqual(groups.projectSessions.map((item) => item.id), ["upper"]);
+});
+
+test("folds Windows local identities with a locale-independent key", () => {
+  assert.equal(projectPathKey("C:\\Software\\AI"), "c:/software/ai");
+  assert.equal(projectPathKey("C:\\SoftWare\\AI"), "c:/software/ai");
+  assert.equal(sameProjectPath("C:\\Software\\AI", "C:\\SoftWare\\AI"), true);
+  assert.equal(projectPathKey("//Server/Share/App"), "//server/share/app");
+  assert.equal(sameProjectPath("//Server/Share/App", "//server/share/app"), true);
+  // Turkish locale maps I → ı; persistence keys must not follow that mapping.
+  assert.equal("I".toLocaleLowerCase("tr"), "ı");
+  assert.equal(projectPathKey("C:/AI"), "c:/ai");
+});

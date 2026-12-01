@@ -39,3 +39,18 @@ test("promote and upsert keep case-sensitive remote identities distinct", () => 
     ["remote-project:alpha", "remote-project:Alpha"],
   );
 });
+
+test("promote and upsert keep case-sensitive local paths distinct", () => {
+  const opened = promoteProjectPath(["/srv/App"], "/srv/app");
+  assert.deepEqual(opened, ["/srv/App", "/srv/app"]);
+  assert.deepEqual(removeProjectPath(opened, "/srv/app"), ["/srv/App"]);
+
+  const workspaces = upsertWorkspace(
+    [{ path: "/srv/App", name: "App" }],
+    { path: "/srv/app", name: "app" },
+  );
+  assert.deepEqual(
+    workspaces.map((workspace) => workspace.path),
+    ["/srv/App", "/srv/app"],
+  );
+});
