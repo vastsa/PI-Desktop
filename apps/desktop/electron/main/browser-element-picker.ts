@@ -157,12 +157,8 @@ function commentSafe(value: string): string {
   return value.replace(/[\r\n]+/g, " ").replace(/-(?=-)/g, "- ");
 }
 
-/**
- * Text for a picked element: a context header, then its markup. The user's
- * note keeps its line breaks; like every header value it cannot end the
- * comment early.
- */
-export function formatPickedElement(element: PickedElement, note = ""): string {
+/** Text for a picked element: a context header, then its markup. */
+export function formatPickedElement(element: PickedElement): string {
   const header = [
     "Picked element",
     `URL: ${commentSafe(element.url)}`,
@@ -171,7 +167,6 @@ export function formatPickedElement(element: PickedElement, note = ""): string {
     ...(element.role
       ? [`Accessibility: ${commentSafe(element.role)}${element.name ? ` "${commentSafe(element.name)}"` : ""}`]
       : []),
-    ...(note ? [`Note: ${note.replace(/\r\n?/g, "\n").replace(/-(?=-)/g, "- ")}`] : []),
   ];
   const truncation = element.truncated
     ? `\n<!-- Markup truncated to the first ${MAX_PICKED_HTML_CHARS} characters. -->`

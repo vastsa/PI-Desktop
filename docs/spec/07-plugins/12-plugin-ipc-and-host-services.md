@@ -183,12 +183,12 @@ If the drop target changes while Main stores the reference, Main discards the
 unclaimed record only if its path still resolves to the original record path.
 
 The bundled Browser chrome (`pi.browser/browser`) also has host-owned panel
-channels: `browser.pickElement`, `browser.cancelElementPick`,
-`browser.copyPickedElement`, and `browser.sendPickedElement`. Main answers them
-before the plugin runtime only for `pi.browser` while it holds `browser.cdp`;
-other plugins fall through to their own channels. Sending relays the picked
-markup and the user's note to the Composer of the conversation that owns the
-Browser page. See `03-plugin-api.md` (browser element picking) and the
+channels: `browser.pickElement` and `browser.cancelElementPick`. Main answers
+them before the plugin runtime only for `pi.browser` while it holds
+`browser.cdp`; other plugins fall through to their own channels. A completed
+pick relays the picked markup to the Composer of the conversation that owns
+the Browser page, which inserts it as an HTML file card. See
+`03-plugin-api.md` (browser element picking) and the
 [element pick ADR](../../adr/browser-element-pick-to-composer.md).
 
 ## 4.1 Events (host → plugin process)

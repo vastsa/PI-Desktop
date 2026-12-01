@@ -28,7 +28,6 @@ import {
   editorSelectionRange,
   formatDroppedDirectoryPath,
   insertClipboardText,
-  isChipTokenChar,
   nextChipToken,
   normalizeClipboardLineEndings,
   preferClipboardText,
@@ -563,8 +562,8 @@ export function useComposerAttachments({
     }
   };
 
-  /** A Browser element sent from the work panel: an HTML file card, then the note (#2393). */
-  const attachBrowserElement = async ({ sessionId, markup, note }: BrowserElementAttachment) => {
+  /** A Browser element added from the work panel becomes an HTML file card at the caret (#2393). */
+  const attachBrowserElement = async ({ sessionId, markup }: BrowserElementAttachment) => {
     const editor = draft.ref.current;
     const state = useAppStore.getState();
     if (!editor || sessionId !== activeSessionId || state.activeSessionId !== sessionId) return;
@@ -588,16 +587,13 @@ export function useComposerAttachments({
       const caret = editorSelectionRange(editor).end;
       const source = readEditorValue(editor);
       const token = nextChipToken();
-      // A chip token character in the note would read as a card.
-      const text = [...note].filter(char => !isChipTokenChar(char)).join("");
-      const inserted = text ? `${token} ${text}` : token;
       const references = [
         ...snapshotReferences(sessionId).map(item => createFileReference(item.path, item.name, sessionId, item)),
         createFileReference(file.path, file.name, sessionId, { ...file, token }),
       ];
-      const value = source.slice(0, caret) + inserted + source.slice(caret);
+      const value = source.slice(0, caret) + token + source.slice(caret);
       writeComposerDraft(draftKey, { text: value, fileReferences: references.map(draftFileReference) }, projectPath ?? undefined);
-      draft.applyEditorDraft(value, references, caret + inserted.length);
+      draft.applyEditorDraft(value, references, caret + token.length);
       editor.focus();
     } catch (error) {
       if (isCurrent()) showErrorToast(error);

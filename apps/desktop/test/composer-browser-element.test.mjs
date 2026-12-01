@@ -5,8 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { IPC, browserElementFileName, parseBrowserElementAttachment } from "@pi-desktop/shared";
 
-// #2393: a Browser element the user sends from the work panel lands in the
-// Composer of its session as an HTML file card followed by the note.
+// #2393: a Browser element the user adds from the work panel lands in the
+// Composer of its session as an HTML file card at the caret.
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const hookSource = read("../src/features/chat/composer/hooks/useComposerAttachments.ts");
@@ -69,7 +69,6 @@ function composer({ sessionId = "s1", text = "Fix this: ", inputBlocked = false,
     editorSelectionRange: () => ({ start: editor.textContent.length, end: editor.textContent.length }),
     readEditorValue: (target) => target.textContent,
     nextChipToken: () => TOKEN,
-    isChipTokenChar: (char) => char.codePointAt(0) >= 0xe000 && char.codePointAt(0) <= 0xf8ff,
     snapshotReferences: () => [{ path: "/synthetic/project/README.md", name: "README.md", token: "\uE001" }],
     createFileReference: (path, name, owner, metadata) => ({ ...metadata, path, name, owner }),
     draftFileReference: (reference) => ({ path: reference.path, token: reference.token }),
@@ -80,9 +79,9 @@ function composer({ sessionId = "s1", text = "Fix this: ", inputBlocked = false,
   return { attach: environment.module.exports, editor, state, pastes, drafts, applied, pasting, environment };
 }
 
-test("a sent element becomes an HTML file card at the caret followed by the note", async () => {
+test("an added element becomes an HTML file card at the caret", async () => {
   const c = composer();
-  await c.attach({ sessionId: "s1", markup, note: "Make the list\ntighter" });
+  await c.attach({ sessionId: "s1", markup });
 
   assert.equal(c.pastes.length, 1);
   const [{ session, files: [file] }] = c.pastes;
@@ -91,9 +90,9 @@ test("a sent element becomes an HTML file card at the caret followed by the note
   assert.equal(file.mimeType, "text/html");
   assert.equal(new TextDecoder().decode(file.data), markup, "the file holds exactly the relayed markup");
 
-  assert.equal(c.editor.textContent, `Fix this: ${TOKEN} Make the list\ntighter`);
+  assert.equal(c.editor.textContent, `Fix this: ${TOKEN}`);
   const [{ references, caret }] = c.applied;
-  assert.equal(caret, c.editor.textContent.length, "the caret lands after the note");
+  assert.equal(caret, c.editor.textContent.length, "the caret lands after the card, ready for the request");
   assert.deepEqual(Array.from(references, (item) => item.token), ["\uE001", TOKEN], "existing cards are kept");
   assert.equal(references[1].path, "/scratch/s1/pasted/pasted-uuid-2026-12-01_18-36-20_界面选择.html");
   assert.equal(references[1].owner, "s1");
@@ -104,25 +103,14 @@ test("a sent element becomes an HTML file card at the caret followed by the note
   assert.deepEqual(c.state.toasts, []);
 });
 
-test("an empty note inserts only the card, and card characters in a note are dropped", async () => {
-  const bare = composer({ text: "" });
-  await bare.attach({ sessionId: "s1", markup, note: "" });
-  assert.equal(bare.editor.textContent, TOKEN);
-
-  const spoofed = composer({ text: "" });
-  await spoofed.attach({ sessionId: "s1", markup, note: "see \uE001 here" });
-  assert.equal(spoofed.editor.textContent, `${TOKEN} see  here`);
-  assert.equal(spoofed.applied[0].references.length, 2, "the note cannot conjure a card");
-});
-
 test("another session's element is ignored and a busy composer says so", async () => {
   const other = composer({ sessionId: "s2" });
-  await other.attach({ sessionId: "s1", markup, note: "" });
+  await other.attach({ sessionId: "s1", markup });
   assert.deepEqual(other.pastes, []);
   assert.deepEqual(other.state.toasts, [], "the composer of the target session handles it");
 
   const busy = composer({ inputBlocked: true });
-  await busy.attach({ sessionId: "s1", markup, note: "x" });
+  await busy.attach({ sessionId: "s1", markup });
   assert.deepEqual(busy.pastes, []);
   assert.deepEqual(busy.state.toasts, [{ message: "chat.browserElementUnavailable", variant: "error" }]);
 });
@@ -130,7 +118,7 @@ test("another session's element is ignored and a busy composer says so", async (
 test("switching away while the file is stored drops the insert; a store failure is shown", async () => {
   let release;
   const c = composer({ pause: new Promise((resolve) => { release = resolve; }) });
-  const pending = c.attach({ sessionId: "s1", markup, note: "late" });
+  const pending = c.attach({ sessionId: "s1", markup });
   c.state.activeSessionId = "s2";
   release();
   await pending;
@@ -139,7 +127,7 @@ test("switching away while the file is stored drops the insert; a store failure 
   assert.deepEqual(c.pasting, [true, false]);
 
   const failed = composer({ pasteFails: true });
-  await failed.attach({ sessionId: "s1", markup, note: "" });
+  await failed.attach({ sessionId: "s1", markup });
   assert.deepEqual(failed.state.toasts, [{ message: "scratch is read-only", variant: "error" }]);
   assert.equal(failed.editor.textContent, "Fix this: ");
 });
@@ -154,9 +142,10 @@ test("the Composer listens on the relay channel and drops malformed messages", (
   const received = [];
   const off = environment.module.exports((attachment) => received.push(attachment));
   const relay = listeners.get(IPC.event.composerBrowserElement);
-  relay({ sessionId: "s1", markup: "", note: "" });
-  relay({ sessionId: "s1", markup, note: "ok" });
-  assert.deepEqual(received, [{ sessionId: "s1", markup, note: "ok" }]);
+  relay({ sessionId: "s1", markup: "" });
+  relay({ sessionId: "../s1", markup });
+  relay({ sessionId: "s1", markup });
+  assert.deepEqual(received, [{ sessionId: "s1", markup }]);
   off();
   assert.equal(listeners.size, 0);
 

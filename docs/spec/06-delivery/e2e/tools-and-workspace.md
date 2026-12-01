@@ -878,52 +878,41 @@ journeys cover successful reads, saves and directory browsing.
   `05-security/01-security.md`, [background lifecycle ADR](../../../adr/browser-background-lifecycle.md).
 - **Status**: Automated native Chromium/service paths; isolated Desktop trial passed.
 
-## E2E-BROWSER-element-pick-copies-selected-markup: Pick a page element and copy it
+## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
-  profile, and a localhost form page containing a script, inline handlers,
-  password and one-time-code inputs. No real account or provider requests.
+  profile, and a localhost page owned by a conversation, with a list and a
+  form containing a script, inline handlers, password and one-time-code
+  inputs. No real account or provider requests.
 - **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
-  guest page. Click the picker button beside Open externally, click the form's
-  padding in the page, then choose Copy. Start three more picks and end them
-  with Escape in the page, Escape in the chrome, and a page navigation.
+  guest page. Click the picker button beside Open externally and click the
+  form's padding in the page. Make no other choice. Pick the list the same
+  way. Start three more picks and end them with Escape in the page, Escape in
+  the chrome, and a page navigation.
 - **Expected**: The picker is enabled only for a started page. While picking,
-  the address field becomes the pick bar with the "click an element" prompt;
-  the click selects the form (not the page's own click handling) and shows its
-  tag. Copy writes one text: a comment header with URL, title, and selector,
-  then the form and all descendants, with no script, no `on*` attribute, and
-  redacted password/one-time-code values. Each cancellation closes the bar and
-  turns Chromium inspect mode off; cancelled picks copy nothing.
+  the address field becomes the pick bar with the "click an element" prompt.
+  The click selects the form (not the page's own click handling) and alone
+  relays one message for the conversation that owns the page, with only the
+  session and one text: a comment header with URL, title, and selector, then
+  the form and all descendants, with no script, no `on*` attribute, and
+  redacted password/one-time-code values. The address bar returns at once
+  with no confirmation to dismiss, and the clipboard is untouched. The
+  Composer of that conversation stores the text as `<date>_<time>_<label>.html`
+  in the session scratch, inserts its file card at the caret, takes focus for
+  the user's request, and keeps existing cards and draft text. Another
+  conversation ignores the message. A Composer that cannot accept input shows
+  an error toast. If the user switches conversations while the file is stored,
+  nothing is inserted. A pick from a page that moved to another conversation
+  is refused, and the bar shows the failure until closed. Each cancellation
+  closes the bar, turns Chromium inspect mode off, and adds nothing.
 - **Automation**: `node scripts/e2e-browser-element-pick.mjs`
-  (`pnpm test:e2e:browser-element-pick`), `browser-element-picker.test.mjs`,
-  and `browser-host-element-pick.test.mjs`. The E2E replaces only the plugin
-  panel bridge with a minimal preload and captures the copy instead of writing
-  the developer's clipboard.
-- **Specs**: `07-plugins/03-plugin-api.md` (browser element picking), issue #2393.
-- **Status**: Automated native Chromium/service paths.
-
-## E2E-BROWSER-element-pick-sends-note-to-composer: Send a picked element with a note
-
-- **Preconditions**: Same as E2E-BROWSER-element-pick-copies-selected-markup,
-  with a list on the page and the Browser page owned by a conversation.
-- **Steps**: Click the picker button, click a list item's parent list, type a
-  note in the note field that opens under the toolbar, and press ⌘/Ctrl+Enter
-  (or choose Send to chat).
-- **Expected**: After the pick, keyboard focus moves to the note field. Sending
-  relays one message for the conversation that owns the page: the sanitized
-  markup with its header comment and the note as separate text. The chrome
-  shows "Added to the chat" and closes. The clipboard is untouched. The
-  Composer of that conversation stores the markup as
-  `<date>_<time>_<label>.html` in the session scratch, inserts its file card
-  at the caret followed by the note, and keeps existing cards and draft text.
-  Another conversation ignores the message. A Composer that cannot accept
-  input shows an error toast. If the user switches conversations while the
-  file is stored, nothing is inserted. A pick from a page that moved to another
-  conversation is refused.
-- **Automation**: `node scripts/e2e-browser-element-pick.mjs` (real chrome
-  focus, typing, and relay), `composer-browser-element.test.mjs` (Composer
-  insert), `browser-element-picker.test.mjs` (relay checks), and
-  `browser-element-pick-chrome.test.mjs` (chrome states).
+  (`pnpm test:e2e:browser-element-pick`; real inspect clicks and relay),
+  `composer-browser-element.test.mjs` (Composer insert),
+  `browser-element-picker.test.mjs` (serialization and relay checks),
+  `browser-host-element-pick.test.mjs` (pick lifecycle), and
+  `browser-element-pick-chrome.test.mjs` (chrome states). The E2E replaces
+  only the plugin panel bridge with a minimal preload and captures the relay
+  instead of a Composer.
 - **Specs**: `07-plugins/03-plugin-api.md` (browser element picking),
   [ADR](../../../adr/browser-element-pick-to-composer.md), issue #2393.
 - **Status**: Automated native Chromium/service paths and Composer unit path.

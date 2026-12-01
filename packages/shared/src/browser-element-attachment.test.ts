@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_BROWSER_ELEMENT_MARKUP_CHARS,
-  MAX_BROWSER_ELEMENT_NOTE_CHARS,
   browserElementFileName,
   parseBrowserElementAttachment,
 } from "./browser-element-attachment.js";
 
 describe("browser element attachment", () => {
   it("accepts the relayed shape and rejects anything else", () => {
-    const valid = { sessionId: "session_1-a", markup: "<!-- Picked element -->\n<p>x</p>\n", note: "" };
+    const valid = { sessionId: "session_1-a", markup: "<!-- Picked element -->\n<p>x</p>\n" };
     expect(parseBrowserElementAttachment(valid)).toEqual(valid);
     expect(parseBrowserElementAttachment({ ...valid, extra: true })).toEqual(valid);
     for (const invalid of [
@@ -19,8 +18,6 @@ describe("browser element attachment", () => {
       { ...valid, markup: "" },
       { ...valid, markup: 1 },
       { ...valid, markup: "x".repeat(MAX_BROWSER_ELEMENT_MARKUP_CHARS + 1) },
-      { ...valid, note: undefined },
-      { ...valid, note: "x".repeat(MAX_BROWSER_ELEMENT_NOTE_CHARS + 1) },
     ]) {
       expect(parseBrowserElementAttachment(invalid)).toBeUndefined();
     }

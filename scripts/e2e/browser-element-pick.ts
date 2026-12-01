@@ -3,17 +3,16 @@ import { once } from "node:events";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, webContents } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
 import type { BrowserElementAttachment } from "@pi-desktop/shared";
 import { createBrowserElementPickChannels } from "../../apps/desktop/electron/main/browser-element-pick-channels";
 import { BrowserHost } from "../../apps/desktop/electron/main/browser-host";
 import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
 
-// E2E-BROWSER-element-pick-copies-selected-markup (#2393): the shipped Browser
-// chrome page, the real BrowserHost/BrowserPane guest, and Chromium's own
-// inspect mode. Only the plugin panel bridge is replaced by a minimal preload;
-// the copy lands in a captured buffer instead of the developer clipboard, and
-// a sent element in a captured relay instead of a Composer.
+// E2E-BROWSER-element-pick-adds-reference-to-composer (#2393): the shipped
+// Browser chrome page, the real BrowserHost/BrowserPane guest, and Chromium's
+// own inspect mode. Only the plugin panel bridge is replaced by a minimal
+// preload, and an added element lands in a captured relay instead of a Composer.
 
 const artifactDir = process.env.BROWSER_PICK_ARTIFACT_DIR;
 const repoRoot = process.env.BROWSER_PICK_REPO_ROOT;
@@ -79,14 +78,12 @@ async function probe() {
     onState: () => {},
     onPresentationState: (state) => window.webContents.send("e2e-bridge-event:browser:state", state),
   });
-  const copied: string[] = [];
   const sent: BrowserElementAttachment[] = [];
   const picks = createBrowserElementPickChannels({
-    host: () => host, canUseBrowser: () => true, writeClipboard: (text) => { copied.push(text); },
-    focusView: (id) => webContents.fromId(id)?.focus(), publish: (attachment) => { sent.push(attachment); },
+    host: () => host, canUseBrowser: () => true, publish: (attachment) => { sent.push(attachment); },
   });
-  ipcMain.handle("e2e-bridge", async (event, channel: string, payload: Record<string, unknown> | undefined) => {
-    const handled = picks.invoke("pi.browser", channel, payload, event.sender.id);
+  ipcMain.handle("e2e-bridge", async (_event, channel: string, payload: Record<string, unknown> | undefined) => {
+    const handled = picks.invoke("pi.browser", channel, payload);
     if (handled) return handled;
     switch (channel) {
       case "app.getAppearance": return { base: "light", locale: "en" };
@@ -110,11 +107,11 @@ async function probe() {
     wc.setBackgroundThrottling(false);
 
     const chrome = <T>(script: string) => window.webContents.executeJavaScript(script) as Promise<T>;
-    const pickUi = () => chrome<{ pickDisabled: boolean; barHidden: boolean; status: string; copyHidden: boolean }>(`({
+    const pickUi = () => chrome<{ pickDisabled: boolean; barHidden: boolean; status: string; addressHidden: boolean }>(`({
       pickDisabled: document.getElementById("pick").disabled,
       barHidden: document.getElementById("pick-bar").hidden,
       status: document.getElementById("pick-status").textContent,
-      copyHidden: document.getElementById("pick-copy").hidden,
+      addressHidden: document.getElementById("form").hidden,
     })`);
     await waitFor("the picker button to enable", pickUi, (ui) => !ui.pickDisabled);
 
@@ -140,51 +137,40 @@ async function probe() {
       await waitFor(`${label}: inspect mode off`, async () => inspect.slice(before), (modes) => modes.at(-1) === "none");
     };
 
-    // 1. Pick the form container by clicking its padding, then copy it.
+    // 1. Pick the form container by clicking its padding. That click alone
+    //    adds it to the chat and gives the address bar back.
     await startPick();
     const x = 40 + 420, y = 40 + 230;
     wc.sendInputEvent({ type: "mouseMove", x, y });
     wc.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     wc.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-    const picked = await waitFor("the picked element", pickUi, (ui) => ui.status.startsWith("Selected"));
-    assert.match(picked.status, /^Selected <form>/);
-    assert.equal(picked.copyHidden, false);
-    await chrome("document.getElementById('pick-copy').click()");
-    await waitFor("the copied confirmation", pickUi, (ui) => ui.status === "Copied to clipboard");
-    assert.equal(copied.length, 1);
-    const text = copied[0];
+    await waitFor("the form to be added", async () => sent.length, (count) => count === 1);
+    const closed = await waitFor("the address bar to return", pickUi, (ui) => ui.barHidden && !ui.addressHidden);
+    assert.equal(closed.status, "", "no confirmation is left to dismiss");
+    assert.deepEqual(Object.keys(sent[0]).sort(), ["markup", "sessionId"], "only the reference travels; the request is typed in the Composer");
+    assert.equal(sent[0].sessionId, "element-pick");
+    const text = sent[0].markup;
     assert.match(text, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: form#target`));
-    assert.match(text, /<form id="target">/, "the element and its descendants are copied");
+    assert.match(text, /<form id="target">/, "the element and its descendants are added");
     assert.match(text, /name="user" value="alice"/);
     assert.match(text, /<button type="button" aria-label="Save draft">Save<\/button>/);
     for (const forbidden of ["onsubmit", "onclick", "<script", "fixtureScript", "hunter2", "424242"]) {
-      assert(!text.includes(forbidden), `copied markup must not contain ${forbidden}`);
+      assert(!text.includes(forbidden), `picked markup must not contain ${forbidden}`);
     }
     assert.equal(text.match(/\[redacted\]/g)?.length, 2, "password and one-time-code values are redacted");
-    await waitFor("the bar to close after copying", pickUi, (ui) => ui.barHidden);
-    stage("picked-and-copied");
+    stage("picked-form");
 
-    // 1b. Pick the list, type a note with real keys, and send it with Ctrl+Enter.
+    // 1b. Pick the list the same way.
     await startPick();
     const item = { x: 40 + 30, y: 340 };
     wc.sendInputEvent({ type: "mouseMove", ...item });
     wc.sendInputEvent({ type: "mouseDown", ...item, button: "left", clickCount: 1 });
     wc.sendInputEvent({ type: "mouseUp", ...item, button: "left", clickCount: 1 });
-    await waitFor("the picked list", pickUi, (ui) => /^Selected <(ul|li)>/.test(ui.status));
-    await waitFor("the note to take focus from the page", () => chrome<boolean>(
-      "document.hasFocus() && document.activeElement?.id === 'pick-note'"), Boolean);
-    for (const keyCode of "Tighter") window.webContents.sendInputEvent({ type: "char", keyCode });
-    await waitFor("the typed note", () => chrome<string>("document.getElementById('pick-note').value"), (value) => value === "Tighter");
-    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Enter", modifiers: ["control"] });
-    await waitFor("the sent confirmation", pickUi, (ui) => ui.status === "Added to the chat");
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].sessionId, "element-pick");
-    assert.equal(sent[0].note, "Tighter");
-    assert.match(sent[0].markup, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: [^\\n]*(ul|li)`));
-    assert(!sent[0].markup.includes("Note:"), "the note travels beside the markup");
-    assert.equal(copied.length, 1, "sending does not touch the clipboard");
-    await waitFor("the bar to close after sending", pickUi, (ui) => ui.barHidden);
-    stage("picked-and-sent");
+    await waitFor("the list to be added", async () => sent.length, (count) => count === 2);
+    await waitFor("the address bar to return after the list", pickUi, (ui) => ui.barHidden);
+    assert.equal(sent[1].sessionId, "element-pick");
+    assert.match(sent[1].markup, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: [^\\n]*(ul|li)`));
+    stage("picked-list");
 
     // 2. Escape in the page ends inspect mode without selecting anything.
     let before = await startPick();
@@ -202,11 +188,10 @@ async function probe() {
     await wc.executeJavaScript("location.href = '/next'");
     await assertEnded("navigation", before);
     await waitFor("the next page", async () => wc.getURL(), (url) => url.endsWith("/next"));
-    assert.equal(copied.length, 1, "cancelled picks never copy");
+    assert.equal(sent.length, 2, "cancelled picks never add anything to the chat");
     stage("cancellations");
 
-    assert.equal(sent.length, 1, "cancelled picks never send");
-    console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, copiedCharacters: text.length, sentCharacters: sent[0].markup.length })}`);
+    console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, addedCharacters: sent.map((entry) => entry.markup.length) })}`);
   } finally {
     host.dispose();
     window.destroy();

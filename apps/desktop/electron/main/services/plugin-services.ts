@@ -1,4 +1,4 @@
-import { clipboard, dialog, globalShortcut, ipcMain, shell, webContents, type BrowserWindow } from "electron";
+import { dialog, globalShortcut, ipcMain, shell, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createPluginWorkspaceReader } from "../remote/plugin-workspace-files";
@@ -162,7 +162,7 @@ export function createPluginServices({
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
       if (channel === FILE_LINES_ADD_CHANNEL) return addFileLinesFromView(pluginId, context?.senderId, payload, { ...fileManagerComposerContext, publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection) });
-      return browserElementPicks.invoke(pluginId, channel, payload, context?.senderId) ?? plugins.invokePanelBridge(pluginId, channel, payload, context);
+      return browserElementPicks.invoke(pluginId, channel, payload) ?? plugins.invokePanelBridge(pluginId, channel, payload, context);
     },
     // A panel reaching for an undeclared host is the shape an exfiltration
     // attempt takes, so it is logged like a denied API call rather than dropped
@@ -781,7 +781,6 @@ export function createPluginServices({
       sendToRenderer(IPC.event.browserPreview, { sessionId, tabId, ...(location ?? { revealOnly: true }) }),
   });
   const browserElementPicks = createBrowserElementPickChannels({ host: () => browserHost, canUseBrowser: () => plugins.getLoaded(BROWSER_PLUGIN_ID)?.permissions.has("browser.cdp") === true,
-    writeClipboard: (text) => { clipboard.writeText(text); clipboardHistory.recordText(text); }, focusView: (id) => webContents.fromId(id)?.focus(),
     publish: (attachment) => { getMainWindow()?.webContents.focus(); sendToRenderer(IPC.event.composerBrowserElement, attachment); } });
   pluginViews.onSurface = (surface) => browserHost.setChromeSurface(surface);
   plugins.setServices({
