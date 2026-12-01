@@ -1,5 +1,8 @@
 # 04. Data Storage (Schema v36)
 
+The Shared TypeScript schema version mirrors the current Rust storage version.
+Changing the storage schema does not by itself change the IPC protocol version.
+
 ### Project path aliases (#2148)
 
 The v27-to-v28 upgrade creates a verified database backup and atomically merges

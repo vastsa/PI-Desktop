@@ -318,13 +318,22 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
 
 ## 7. Phone usability and service targets (W07)
 
-- Phone: Projects → Sessions → Conversation is usable with one hand. Browser
-  Back returns to the prior list and position. Put New session and Send in
-  reach, row actions in a labeled menu, and the composer above the keyboard
-  and safe area. Desktop browsers may keep a persistent project/session rail.
-  Do not hijack standard browser navigation, zoom or copy.
+- Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
+  one composer pill) in the most recent project. The bar's title switches where
+  it runs; the bar's menu opens recent conversations, projects, Search, the
+  archive and Disconnect as a modal drawer. The conversation is created only
+  with its first message or a model choice, takes the page's place in history
+  and then sends that message or opens the model chooser itself. A failed
+  start keeps the draft and its files, and a retry reuses the same request, so
+  one draft never creates two conversations. Projects → Sessions → Conversation
+  stays usable with one hand: Browser Back returns to the prior list and
+  position, New conversation and Send stay in reach, row actions sit in a
+  labeled menu, and the composer stays above the keyboard and safe area.
+  Desktop browsers keep a persistent project/session rail. Do not hijack
+  standard browser navigation, zoom or copy.
 - Support 320 CSS px width, portrait/landscape, 200% zoom, visible keyboard
-  focus, 44 × 44 CSS px action targets, descriptive control names and status
+  focus, 44 × 44 CSS px action targets (the wide-window rail under a mouse
+  excepted, see below), descriptive control names and status
   text independent of color. Announce actionable state changes, not every
   token. Preserve Chinese IME composition; Enter for candidate selection must
   not submit. Ship localized controls/errors via Desktop's catalog conventions,
@@ -336,22 +345,33 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   shared radius, type and motion ramps, mirrored as tokens in the page's own
   stylesheet. Light or dark follows the phone's system preference. Phone-only
   deviations: 16 px reading size for answers, rows and form fields (iOS does
-  not zoom a 16 px field on focus), a New session capsule pinned within thumb
-  reach, a floating composer pill, list pages that lead with a large title
+  not zoom a 16 px field on focus), a light page on a soft grey plate under
+  white composer, sheets, drawer, fields and code cards, a New session capsule
+  pinned within thumb reach on lists, a floating composer pill, list pages that lead with a large title
   handing over to the bar on scroll, and rename in the action sheet instead of
   a native prompt. Floating layers enter with a fade and at most 8 px of
   travel, so their actions are tappable from the first frame; a sheet can also
   be pulled down to dismiss. A live refresh keeps the focused field, caret and
   draft; Back restores the list scroll position and closes any open menu.
   Wider windows keep one readable column under a full-width bar, move New
-  conversation into the bar, and show sheets as centred dialogs.
-- Home leads with Recent conversations across projects (running work always
-  listed), then Projects with Temporary first. One search covers project names
+  conversation into the bar, and show sheets as centred dialogs. Windows at
+  least 1024 CSS px wide add a persistent rail beside the page, like the
+  Desktop sidebar (the same contents as the phone drawer), with the open page
+  marked and a secondary click opening the row's organize menu. The
+  new-conversation page centres its greeting as Desktop does. The page drops
+  its Back and menu controls, reads on Desktop's
+  760 px chat column and gives the composer more room. With a mouse, rail rows
+  and reading text use Desktop density (34 px rows, 15 px text); touch keeps
+  44 × 44 px targets. Narrower windows and phones never show the rail.
+- The project and conversation list (`#/projects`, Search in the menu) leads
+  with Recent conversations across projects (running work always listed), then
+  Projects with Temporary first. One search covers project names
   and conversation titles and can be cleared in place. Row menus also open on
   long-press or secondary click. Archived items sit behind one Archived entry
   per list (`#/archived`, `#/p/:id/archived`) instead of a sticky filter.
-  Home's New conversation asks only for the destination. Home names the paired
-  device above Disconnect, and disconnecting asks for confirmation.
+  New conversation on a list opens the new-conversation page for that list's
+  project. The menu names the paired device beside Disconnect, and
+  disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
   in the composer (or the header when it is not editable). An empty one shows
   where it will run. Answers render the safe Markdown subset
@@ -364,7 +384,8 @@ plus 512 KiB for text and framing. Never silently truncate incoming files.
   entry, or a 30 s timeout; a failed send restores the text to the draft.
   While a reply runs without streamed text a working cue shows; the composer
   offers Stop alone until text is typed, then Queue. Jump to latest appears
-  once the reader scrolls away. Send and New conversation wait while offline.
+  once the reader scrolls away. Send and starting a conversation wait while
+  offline.
 - Qualification: physical iPhone/Safari and Android/Chrome on the same LAN,
   plus desktop Chromium; record browser/OS/build versions. Qualify listener
   start, shutdown and restart on every Desktop OS advertised as supported.

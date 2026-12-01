@@ -36,6 +36,25 @@ Panel chrome contract:
   `top: var(--pi-plugin-titlebar-height, 46px)`. The plugin owns that UI and
   should add `-webkit-app-region: no-drag` to its interactive controls.
 
+## view-scope
+
+Contributed view `placement` and `scope` (ADR plugin-view-placement-and-scope):
+
+- `board` — `placement: "sidebar"`: a left-navigation entry opening a full page
+- `project-board` — `placement: "sidebar"`, `scope: "project"`: a sidebar page
+  that shows the current project's page
+- `project-notes` — `scope: "project"`: one page per project; switching
+  between conversations of the same project keeps the page (its load time does
+  not change)
+- `notes` — `scope: "session"`: one page per conversation
+
+The scoped views share `views/notes.html` and read `piViewScope`,
+`piProjectPath`, and `piSessionId` from their URL.
+
+`pnpm test:e2e:plugin-view-scope` drives this plugin in the real app.
+
+Related spec: `docs/spec/07-plugins/03-plugin-api.md` § 6.0.
+
 ## ui-slots-lab
 
 Test plugin for the renderer UI slots (`docs/plugin-plan/`). It puts one

@@ -1,25 +1,23 @@
 # E2E Scenarios: Conversation and Sessions
 
-## E2E-SUBAGENT-composer-presence
+## E2E-SUBAGENT-styles
 
-Start delegates in a local session with the default **In transcript** style.
-Verify the delegation topology cards appear in the transcript and there is no
-avatar row above the input. Select **Composer bar** in Conversation settings:
-verify the same workers appear above the input and their `Task` calls are now
-ordinary expandable tool rows. Expand a row to inspect its tool history and
-check that no inline delegation card duplicates the bar.
+Start two delegates in a local session with the default **Topology** style.
+Select **Single rows** in Conversation settings and verify each `Task` renders
+exactly one compact card with avatar, status, model and description, not an
+expandable tool row. No strip appears above the composer in either style. Open a
+card to inspect its delegate in the Work panel. Enable reduced motion: the
+running avatar still has a distinct ring, without rotation.
 
-Collapse the task dock; inspect an avatar and open its Work panel record. With
-more than six workers, focus `+N`, enter the grouped roster, and dismiss it with
-Escape. Stop a worker while another runs: its settled status remains visible in
-the bar. After the last worker settles, verify the bar disappears but no inline
-cards return. The expandable `Task` rows, lifecycle rows and open Work panel
-record remain available. Switch sessions and restart to verify isolation and
-the saved style. Switch back to **In transcript** to restore the topology cards.
+Switch sessions and back to verify isolation. Stop one delegate while the other
+and the coordinator continue, then stop the rest separately from the parent.
+In **Single rows**, the settled cards and their records remain available without
+Stop actions. Lifecycle tool rows stay unchanged. Switch back to **Topology**
+to restore the fan-out presentation; check the saved choice across a restart.
 
-Production Electron captures (local streaming fixture): [Transcript only](/screenshots/subagent-presence/transcript-light.png), [Light, task dock collapsed](/screenshots/subagent-presence/bar-light-collapsed.png), [Dark, reduced motion](/screenshots/subagent-presence/card-dark-reduced-motion.png).
-Set `PI_SUBAGENT_SCREENSHOT_DIR` when running `node scripts/e2e-subagent-stop.mjs`
-to capture the same states.
+Coverage: `apps/desktop/test/subagent-conversation-user-path.test.mjs` and
+`node scripts/e2e-subagent-stop.mjs` with a local streaming fixture. Set
+`PI_SUBAGENT_SCREENSHOT_DIR` to retain captures.
 
 ## E2E-stop-navigation-running-state
 
@@ -4088,11 +4086,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      outside-root path does not load file bytes.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
+  5. Right-click the inline workspace image; choose Copy image, then
+     Download image.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
   - Clicking a resolved image chip opens the host `file:` tab, not the OS
     handler.
+  - Copy image places a PNG on the system clipboard; Download image saves
+    `pixel.png`. The file actions follow in the same menu.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `04-ux/08-component-spec.md` §8.3, ADR 0172, `08-meta/decisions-log.md` (D334)
 - **Acceptance**: C (conversation & stream), D (workspace), Security, Quality
@@ -4892,12 +4894,12 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 ## E2E-IMAGES-result-download
 
 - **Preconditions:** Agent conversation with two successful generated PNGs and a local image fixture.
-- **Steps:** Verify one selected card and two adjacent thumbnails, download the first result, select and download the second, inspect the narrow chat layout, open the selected image in the full-window viewer, navigate both directions, zoom in, close with Escape, and inspect Show in folder.
-- **Expected:** The selected card and download target follow thumbnail selection. The selected thumbnail has a light gray ring, and switching loaded images keeps the card and viewer image present with stable fit dimensions throughout. Rapid reverse navigation cancels a pending decode. Both downloaded PNGs match their saved bytes and have safe filenames. Chat and viewer thumbnails remain reachable at narrow widths; viewer selection, zoom and focus restoration work, and the selected image remains selected in chat. The originals remain available. The folder action uses the contained file reveal path.
+- **Steps:** Verify one selected card and two adjacent thumbnails, download the first result, select and download the second, inspect the narrow chat layout, open the selected image in the full-window viewer, navigate both directions, zoom in, copy the selected image from the viewer button, right-click the viewer image and choose Copy image, press Cmd/Ctrl+C, right-click a card image and choose Copy image, close with Escape, and inspect Show in folder.
+- **Expected:** The selected card and download target follow thumbnail selection. The selected thumbnail has a light gray ring, and switching loaded images keeps the card and viewer image present with stable fit dimensions throughout. Rapid reverse navigation cancels a pending decode. Both downloaded PNGs match their saved bytes and have safe filenames. Chat and viewer thumbnails remain reachable at narrow widths; viewer selection, zoom and focus restoration work, and the selected image remains selected in chat. Every copy path places a PNG on the system clipboard; the card shows a copied toast and the viewer shows an inline copied status. The image menu appears above the viewer, not behind it. The originals remain available. The folder action uses the contained file reveal path.
 - **Specs:** 03-runtime/21-image-generation.
 - **Acceptance:** Result actions and image browsing work without changing image storage or preview access.
 - **Milestone:** Post-MVP.
-- **Status:** Download and viewer interactions automated by `scripts/e2e-image-chat.mjs`; folder reveal uses the existing contained IPC path.
+- **Status:** Download and viewer interactions automated by `scripts/e2e-image-chat.mjs`; folder reveal uses the existing contained IPC path. Copy payload selection and PNG re-encoding are unit-tested in `apps/desktop/test/image-clipboard.test.mjs`, and the image menu in `apps/desktop/test/generated-image-context-menu.test.mjs`; the clipboard step itself is manual.
 
 ## E2E-CHAT-parenthesized-url: Complete URLs in user messages
 
@@ -4960,6 +4962,7 @@ renderer's durable transcript reads. No real model or provider is contacted.
 | --- | --- |
 | `/compact` typed while `composer/commands` fails | The submission is refused with `chat.slashCommandSourceUnavailable`, the draft survives, and no prompt reaches the session. The failed read is not cached, so the next submit retries it. |
 | A warm command source | A builtin still dispatches locally, while a template and an unknown alias still travel as prompt text. |
+| Submit `/compact` in an idle session while the summary response is delayed | The composer clears the command while compaction is running. A next prompt typed during compaction survives completion. |
 | A manual compaction that outlives its transport deadline | The host re-reads the durable compaction record and reports success when a new checkpoint landed, logs the mismatch, and rethrows the timeout when none did. A verdict the sidecar reported itself is never reconciled. |
 | A transcript window that reads empty for a session with history | The selection re-reads once, keeps the snapshot the user already has, and otherwise reports `chat.sessionTranscriptEmpty`; the empty page is never cached, so hover prefetch cannot re-serve it. |
 

@@ -6,7 +6,7 @@ import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt
 import { LanError, type LanChange, type LanRequest } from "./ports";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
-export type LanAsset = { type: string; body: string };
+export type LanAsset = { type: string; body: string | Uint8Array };
 export type LanServerHandler = {
   handle(request: LanRequest, key: string | null): Promise<unknown>;
   subscribe(listener: (change: LanChange) => void): () => void;

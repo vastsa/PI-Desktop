@@ -816,11 +816,13 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
-  Create a temporary conversation from its own entry, and one in B from Home's
-  New conversation picker. Reopen B's chat from Home's Recent list. Repeat with
+  Create a temporary conversation from its own entry, and one in B by switching
+  the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.
-  In a new B chat, type a draft, search for and select the other configured
-  model on the phone, and send. Retry during a running or queued turn and
+  On the new-conversation page for B, type a draft, choose a model (which
+  creates the chat and carries the draft), search for and select the other
+  configured model on the phone, and send. Fail the first start of a draft
+  with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
@@ -839,7 +841,13 @@ fixtures; do not use a user's running instance.
   survives the switch. Running work and a newer model choice are not overwritten.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
-  their project, and running sessions stay listed.
+  their project, and running sessions stay listed. No conversation exists until
+  the new-conversation page needs one; a failed start keeps the draft and its
+  file, and its retry creates exactly one conversation that sends both.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the new-conversation page (model choice, first send, project switch,
+  failed start and retry) with a fixture Desktop; the Desktop side, streaming
+  and concurrent sends stay manual.
 - **Acceptance:** B, C, D; W03, W04, W05.
 
 ### E2E-272: Resolve eligible tool requests on a trusted device
@@ -932,16 +940,24 @@ fixtures; do not use a user's running instance.
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
-- **Steps:** Run Projects → Sessions → New session → Send → Back. Repeat at
+- **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
   Chinese IME, keyboard-only navigation and a screen reader. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
-  30 runs. Record device/browser/OS and Desktop candidate/base revisions.
-- **Expected:** Reachable labeled actions, ≥44 CSS px targets, no obstructed
-  composer, horizontal page scrolling or accidental IME send. Back restores the
-  prior list position. Screen readers announce important states rather than
-  every token. At p95 the initial usable catalog and committed peer changes each
-  take ≤2 seconds; initial history fetch contains at most 100 items.
+  30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
+  a project and a conversation, organize a row with a secondary click, start a
+  new conversation and disconnect. Record device/browser/OS and Desktop
+  candidate/base revisions.
+- **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
+  obstructed composer, horizontal page scrolling or accidental IME send. Back
+  restores the prior list position. Screen readers announce important states
+  rather than every token. At p95 the initial usable catalog and committed
+  peer changes each take ≤2 seconds; initial history fetch contains at most
+  100 items. The rail marks the open page, lists a new conversation, never
+  covers the page, and is absent on phones, narrower windows and pairing.
+- **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
+  covers the phone journey at 390 CSS px (drawer, Search, lists, new
+  conversation) and the rail journey at 1280 CSS px with a fixture Desktop; real devices, screen readers and timing stay manual.
 - **Acceptance:** C, D; W07.
 
 ### E2E-277: Send files and images from the LAN browser

@@ -34,7 +34,6 @@ const chineseCatalogSource = await readFile(
 
 test("a topology node opens a real subagent tab in the work panel", () => {
   assert.match(transcriptSource, /const openSubagentTab = useAppStore\(\(s\) => s\.openSubagentTab\)/);
-  assert.match(transcriptSource, /const panelSelectionId =/);
   assert.match(transcriptSource, /openSubagentTab\(panelSelectionId, agentName \|\| undefined\)/);
   assert.match(
     transcriptSource,
