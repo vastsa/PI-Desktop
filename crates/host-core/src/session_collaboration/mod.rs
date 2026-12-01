@@ -63,11 +63,9 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
             "INVALID_ARGUMENT: cannot send a session message to itself"
         ));
     }
-    if sessions::session_mode(db, source)?.as_deref() != Some("agent")
-        || sessions::session_mode(db, target)?.as_deref() != Some("agent")
-    {
+    if !permissions::may_communicate(db, source)? || !permissions::may_communicate(db, target)? {
         return Err(anyhow!(
-            "PERMISSION_DENIED: session communication requires Agent mode"
+            "PERMISSION_DENIED: session communication requires a mode with permission: agent"
         ));
     }
     // A message sent during a ceiling-bound turn carries that turn's ceiling.

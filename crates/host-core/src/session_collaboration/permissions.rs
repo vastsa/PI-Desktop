@@ -19,6 +19,27 @@ pub(super) fn effective_mode(db: &Database, session_id: &str) -> Result<String> 
         .unwrap_or_else(|| "ask".into()))
 }
 
+/// Whether a session's mode grants agent-level communication rights.
+/// Authoritative check: run stage permission, then the mode definition
+/// snapshot's `permission`, then the builtin id. Custom modes with
+/// `permission: agent` participate; everything else fails closed.
+pub(super) fn may_communicate(db: &Database, session_id: &str) -> Result<bool> {
+    use crate::sessions::{tool_policy, ToolPolicy};
+    Ok(matches!(
+        tool_policy(db, session_id)?,
+        Some(ToolPolicy::Agent)
+    ))
+}
+
+fn require_communicable(db: &Database, session_id: &str) -> Result<()> {
+    if !may_communicate(db, session_id)? {
+        return Err(anyhow!(
+            "PERMISSION_DENIED: session communication requires a mode with permission: agent"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn check_target(db: &Database, session_id: &str, ceiling: &str) -> Result<()> {
     fn rank(mode: &str) -> u8 {
         match mode {
@@ -32,10 +53,5 @@ pub(super) fn check_target(db: &Database, session_id: &str, ceiling: &str) -> Re
             "PERMISSION_DENIED: target permission mode exceeds the sending session's authorization"
         ));
     }
-    if sessions::session_mode(db, session_id)?.as_deref() != Some("agent") {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: session communication requires Agent mode"
-        ));
-    }
-    Ok(())
+    require_communicable(db, session_id)
 }
