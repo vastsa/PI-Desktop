@@ -150,15 +150,30 @@ test("moving between case-sensitive local paths is not skipped", async (t) => {
   assert.equal(f.get().sessions[0].projectPath, "/srv/app");
 });
 
-test("moving between Windows path case variants is a no-op", async (t) => {
+test("moving between WSL path case variants is not skipped", async (t) => {
+  const f = fixture(t);
+  const from = "//wsl.localhost/Ubuntu/home/demo/App";
+  const to = "//wsl.localhost/Ubuntu/home/demo/app";
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: [from, to],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: from, updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", to), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: to });
+  assert.equal(f.get().sessions[0].projectPath, to);
+});
+
+test("moving between case-sensitive NTFS path spellings is not skipped", async (t) => {
   const f = fixture(t);
   f.set({
     activeSessionId: "s1",
-    openProjectPaths: ["C:\\Software\\AI"],
+    openProjectPaths: ["C:/Projects/App", "C:/Projects/app"],
     sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
-      projectPath: "C:\\Software\\AI", updatedAt: "2026-11-20T00:00:00Z" }],
+      projectPath: "C:/Projects/App", updatedAt: "2026-11-20T00:00:00Z" }],
   });
-  assert.equal(await f.get().moveSessionProject("s1", "C:\\SoftWare\\AI"), true);
-  assert.equal(f.moveRequests.length, 0);
-  assert.equal(f.get().sessions[0].projectPath, "C:\\Software\\AI");
+  assert.equal(await f.get().moveSessionProject("s1", "C:/Projects/app"), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: "C:/Projects/app" });
+  assert.equal(f.get().sessions[0].projectPath, "C:/Projects/app");
 });

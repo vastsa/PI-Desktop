@@ -567,7 +567,7 @@ test("home switcher collapses aliased paths and follows retained-tab recency", (
   assert.equal(projects.length, 2);
 });
 
-test("load and save merge local Windows path case variants without touching remote identities", () => {
+test("load and save keep Windows case variants and remote identities independent", () => {
   const values = new Map();
   const previousStorage = globalThis.localStorage;
   globalThis.localStorage = {
@@ -615,12 +615,16 @@ test("load and save merge local Windows path case variants without touching remo
     const loaded = loadSidebarPreferences();
     assert.deepEqual(loaded.openProjectPaths, [
       "C:\\Software\\AI",
+      "C:\\SoftWare\\AI\\",
       "remote-project:alpha",
       "remote-project:Alpha",
     ]);
-    assert.equal(projectIsPinned("C:\\SoftWare\\AI", loaded.projectMeta), true);
-    assert.equal(projectIsCollapsed("c:/software/ai", loaded.projectMeta), true);
-    assert.equal(loaded.projectMeta["c:/software/ai"].name, "Software");
+    assert.equal(projectIsPinned("C:\\Software\\AI", loaded.projectMeta), true);
+    assert.equal(projectIsPinned("C:\\SoftWare\\AI", loaded.projectMeta), false);
+    assert.equal(projectIsCollapsed("C:/SoftWare/AI", loaded.projectMeta), true);
+    assert.equal(projectIsCollapsed("C:/Software/AI", loaded.projectMeta), false);
+    assert.equal(loaded.projectMeta["C:/Software/AI"].name, "Software");
+    assert.equal(loaded.projectMeta["C:/SoftWare/AI"].collapsed, true);
     assert.equal(loaded.projectMeta["remote-project:alpha"].name, "Alpha");
     assert.equal(loaded.projectMeta["remote-project:Alpha"].name, "Alpha case");
     assert.equal(loaded.projectMeta['remote::["Host","p1"]'].collapsed, true);
@@ -630,21 +634,27 @@ test("load and save merge local Windows path case variants without touching remo
   }
 });
 
-test("home switcher collapses local Windows case variants and keeps remote identities apart", () => {
+test("home switcher keeps Windows case variants and remote identities apart", () => {
   const projects = listSwitcherProjects({
     openProjectPaths: ["C:\\Software\\AI", "C:\\SoftWare\\AI"],
     openProjects: [
       { path: "C:\\Software\\AI", name: "Software" },
       { path: "C:\\SoftWare\\AI", name: "SoftWare" },
     ],
-    workspace: { path: "C:/software/ai", name: "software" },
+    workspace: { path: "C:/Software/AI", name: "Software" },
     projectMeta: { "C:/Software/AI": { name: "AI workspace" } },
     projectSort: "name",
   });
 
-  assert.equal(projects.length, 1);
-  assert.equal(projects[0].path, "C:\\Software\\AI");
-  assert.equal(projects[0].name, "AI workspace");
+  assert.equal(projects.length, 2);
+  assert.deepEqual(
+    new Set(projects.map((project) => project.path)),
+    new Set(["C:\\Software\\AI", "C:\\SoftWare\\AI"]),
+  );
+  assert.equal(
+    projects.find((project) => project.path === "C:\\Software\\AI").name,
+    "AI workspace",
+  );
 
   const remote = listSwitcherProjects({
     openProjectPaths: ["remote-project:alpha", "remote-project:Alpha"],
