@@ -27,9 +27,11 @@ Desktop preserves an already-installed copy at the same or a newer version.
    `patches/file-manager-directory-location.patch` on the view source for
    directory locations sent by Desktop (#2113). The rebuild also carries a
    local change for shallow clones (#2678): `git-history.js` no longer refuses
-   a repository with a `.git/shallow` marker, rejects a parentless commit while
-   `git rev-parse --is-shallow-repository` is true with a `GIT_SHALLOW` failure,
-   and the view maps that code to a `git fetch --unshallow` hint.
+   a repository with a `.git/shallow` marker. The boundary is decided per
+   commit: only a commit whose OID is listed in `<git-dir>/shallow` is treated
+   as a shallow boundary and fails with `GIT_SHALLOW`, while a genuine root
+   commit (parentless but not listed) keeps its real `--root` diff, and the
+   view maps `GIT_SHALLOW` to a `git fetch --unshallow` hint.
 3. Run `pnpm typecheck`, `pnpm build` and `pnpm verify` in `views-src`.
    Copy `views/` from the build, never edit generated JavaScript by hand.
 4. Run upstream's `node scripts/prepare-package.mjs`. Copy the runtime files,

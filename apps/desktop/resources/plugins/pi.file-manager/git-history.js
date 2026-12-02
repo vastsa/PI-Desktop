@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_LIMIT = 100;
+const SHALLOW_LIMIT = 64 * 1024;
 const PATCH_BYTES = 96 * 1024;
 const LOG = ["log", "--no-patch", "--no-color", "--no-notes", "--no-decorate", "--no-show-signature", "-z",
   "--format=%H%x00%P%x00%an%x00%aI%x00%s"];
@@ -20,9 +21,18 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
   // Only a commit listed in `.git/shallow` is an actual boundary: a genuine root commit
   // (e.g. a local orphan branch inside a shallow clone) is parentless but complete, and
   // its `--root` diff is trustworthy.
+  // The shallow metadata is a protected Git path like the rest: an ordinary
+  // in-repository regular file only, read bounded by a size cap. Symlinks,
+  // special files or oversized markers are indirection and rejected without
+  // any read of their contents.
   const shallowBoundary = async (ctx, oid) => {
     const gd = line(await command(ctx, ["rev-parse", "--git-dir"], [0]));
-    try { return (await fs.readFile(path.join(gd, "shallow"), "utf8")).split(/\r?\n/).some(m => m.trim() === oid); }
+    const marker = path.join(gd, "shallow");
+    let entry;
+    try { entry = await fs.lstat(marker); }
+    catch (e) { if (e.code === "ENOENT") return false; throw layout(); }
+    if (entry.isSymbolicLink() || !entry.isFile() || entry.size > SHALLOW_LIMIT) throw layout();
+    try { return (await fs.readFile(marker, "utf8")).split(/\r?\n/).some(m => m.trim() === oid); }
     catch (e) { if (e.code === "ENOENT") return false; throw layout(); }
   };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
@@ -46,7 +56,7 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     for (const name of ["commondir", "objects/info/alternates", "objects/info/http-alternates", "info/grafts"]) {
       if (await stat(path.join(gd, name))) throw layout();
     }
-    for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads"]) {
+    for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads", "shallow"]) {
       if ((await stat(path.join(gd, name)))?.isSymbolicLink()) throw layout();
     }
     const top = line(await command(ctx, ["rev-parse", "--show-toplevel"]));

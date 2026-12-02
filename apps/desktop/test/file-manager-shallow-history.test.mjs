@@ -78,3 +78,58 @@ test("shallow clone commit detail rejects the boundary commit and works after un
     await rm(shallow, { recursive: true, force: true });
   }
 });
+
+// The shallow metadata is a protected Git path: only an ordinary in-repository
+// regular file may be read, bounded by a size cap. A symlinked or oversized
+// marker is indirection and must be rejected from its metadata alone, before
+// any read of its contents — the external target here never gets read, so the
+// failure code is GIT_LAYOUT rather than the GIT_SHALLOW of a real boundary.
+test("invalid shallow metadata is rejected without being read", async t => {
+  const full = await mkdtemp(join(tmpdir(), "fm-shallow-full-"));
+  const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-clone-"));
+  const outside = await mkdtemp(join(tmpdir(), "fm-shallow-outside-"));
+  const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
+  const previousPi = globalThis.pi;
+  globalThis.pi = {
+    workspace: { get: async () => ({ path: shallow }) },
+    plugin: { getDataPath: async () => null, getSettings: async () => ({}) },
+  };
+  delete require.cache[entry];
+  const plugin = require(entry);
+  try {
+    await run("git", ["init", "-q", full]);
+    await run("git", ["-C", full, "config", "user.email", "test@example.com"]);
+    await run("git", ["-C", full, "config", "user.name", "Test"]);
+    await run("sh", ["-c", `printf 'one\\n' > README.md && git add README.md`], { cwd: full });
+    await run("git", ["-C", full, "commit", "-qm", "init"]);
+    await run("git", ["clone", "-q", "--depth=1", "--no-local", full, shallow]);
+    const head = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+
+    await plugin.onLoad();
+    const payload = { workspacePath: shallow, rootPath: shallow };
+    const marker = join(shallow, ".git", "shallow");
+
+    // A symlinked marker pointing outside the repository is rejected as
+    // indirection; the contents (which here list the boundary OID) are never read.
+    const target = join(outside, "shallow");
+    await run("sh", ["-c", `printf '%s\\n' '${head}' > '${target}'`]);
+    await run("sh", ["-c", `rm -f '${marker}' && ln -s '${target}' '${marker}'`]);
+    const linked = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
+    assert.equal(linked.ok, false);
+    assert.equal(linked.code, "GIT_LAYOUT", "a symlinked shallow marker is not read");
+
+    // An oversized but well-formed marker exceeds the bounded-read cap: the
+    // rejection comes from the size alone, before any read of its contents.
+    await run("sh", ["-c", `rm -f '${marker}' && for i in $(seq 1 2000); do echo '${head}'; done > '${marker}'`]);
+    const oversized = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
+    assert.equal(oversized.ok, false);
+    assert.equal(oversized.code, "GIT_LAYOUT", "an oversized shallow marker is not read");
+  } finally {
+    await plugin.onUnload();
+    globalThis.pi = previousPi;
+    delete require.cache[entry];
+    await rm(full, { recursive: true, force: true });
+    await rm(shallow, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
