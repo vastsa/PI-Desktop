@@ -126,6 +126,18 @@ export const SERIALIZE_PICKED_ELEMENT = `function () {
   return { tagName: element.localName, selector, html: html.slice(0, MAX_HTML), length: html.length, frameUrl };
 }`;
 
+/**
+ * Inspect mode reports the node under the pointer, which can be a
+ * pseudo-element (a `::before` overlay on a styled button, a `::marker`) or
+ * a text node. Both stand for the element they belong to; no element's own
+ * name starts with a colon.
+ */
+const OWNING_ELEMENT = `function () {
+  let node = this;
+  while (node && (node.nodeType !== 1 || node.localName.charAt(0) === ":")) node = node.parentElement;
+  return node;
+}`;
+
 function errorWithCode(message: string, code: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
@@ -359,11 +371,11 @@ function waitForInspectedNode(
 }
 
 async function accessibilityOf(
-  backendNodeId: number,
+  objectId: string,
   send: ElementPickSend,
 ): Promise<{ role?: string; name?: string }> {
   try {
-    const tree = await send("Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: false }) as {
+    const tree = await send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false }) as {
       nodes?: Array<{ ignored?: boolean; role?: { value?: unknown }; name?: { value?: unknown } }>;
     };
     const node = tree?.nodes?.find((candidate) => !candidate.ignored);
@@ -378,25 +390,41 @@ async function accessibilityOf(
   }
 }
 
-async function serializeNode(backendNodeId: number, send: ElementPickSend): Promise<unknown> {
+type CallResult = { result?: { value?: unknown; objectId?: unknown }; exceptionDetails?: unknown };
+
+/** Read the element the picked node stands for: its role and name, and its markup. */
+async function readElement(
+  backendNodeId: number,
+  send: ElementPickSend,
+  signal: AbortSignal,
+): Promise<{ raw: unknown; ax: { role?: string; name?: string } } | null> {
   const resolved = await send("DOM.resolveNode", { backendNodeId, objectGroup: PICK_OBJECT_GROUP }) as {
     object?: { objectId?: unknown };
   };
-  const objectId = resolved?.object?.objectId;
-  if (typeof objectId !== "string") {
+  const nodeId = resolved?.object?.objectId;
+  if (typeof nodeId !== "string") {
     throw errorWithCode("The selected element is no longer in the page.", "UNAVAILABLE");
   }
+  const unreadable = () => errorWithCode("The selected element could not be read.", "UNAVAILABLE");
   try {
+    // The owner joins the node's object group, so one release frees both.
+    const owner = await send("Runtime.callFunctionOn", {
+      objectId: nodeId,
+      functionDeclaration: OWNING_ELEMENT,
+      silent: true,
+    }) as CallResult;
+    const objectId = owner?.result?.objectId;
+    if (owner?.exceptionDetails || typeof objectId !== "string") throw unreadable();
+    const ax = await accessibilityOf(objectId, send);
+    if (signal.aborted) return null;
     const result = await send("Runtime.callFunctionOn", {
       objectId,
       functionDeclaration: SERIALIZE_PICKED_ELEMENT,
       returnByValue: true,
       silent: true,
-    }) as { result?: { value?: unknown }; exceptionDetails?: unknown };
-    if (result?.exceptionDetails) {
-      throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
-    }
-    return result?.result?.value;
+    }) as CallResult;
+    if (result?.exceptionDetails) throw unreadable();
+    return { raw: result?.result?.value, ax };
   } finally {
     await send("Runtime.releaseObjectGroup", { objectGroup: PICK_OBJECT_GROUP }).catch((error: unknown) => {
       console.warn("Browser element pick release failed", error);
@@ -421,11 +449,9 @@ export async function pickElement(
     // The node id is only meaningful in the session that reported it.
     const inNodeSession: ElementPickSend = (method, params) => send(method, params, node.sessionId);
     const page = { url: wc.getURL(), title: wc.getTitle() };
-    const ax = await accessibilityOf(node.backendNodeId, inNodeSession);
-    if (signal.aborted) return CANCELLED;
-    const raw = await serializeNode(node.backendNodeId, inNodeSession);
-    if (signal.aborted) return CANCELLED;
-    const element = toPickedElement(raw, page, ax);
+    const read = await readElement(node.backendNodeId, inNodeSession, signal);
+    if (read === null || signal.aborted) return CANCELLED;
+    const element = toPickedElement(read.raw, page, read.ax);
     if (!element) throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
     return { status: "picked", element };
   } finally {

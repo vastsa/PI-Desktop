@@ -1233,8 +1233,9 @@ inspected in their own CDP sessions; other auto-attached targets are detached
 at once, and every frame session is detached when the pick ends. A pick ends
 on a click, Escape (page or
 chrome), main-frame navigation, a tab/session switch, hiding or closing the
-page, renderer reload, or a newer pick. The picked element and its descendants
-are serialized in Main with `<script>` elements and `on*` attributes removed,
+page, renderer reload, or a newer pick. A pseudo-element or text node under
+the pointer stands for the element it belongs to. The picked element and its
+descendants are serialized in Main with `<script>` elements and `on*` attributes removed,
 password, hidden, and credential-autocomplete input values redacted, long
 attribute values capped, and markup capped at 100,000 characters. The click is
 the user's choice, so a completed pick is added to the chat at once: Main

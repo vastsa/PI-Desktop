@@ -29,7 +29,8 @@ function guest({ responses = {}, failOn, gone = new Set() } = {}) {
     sent.push({ method, params, sessionId });
     if (method === failOn) throw new Error(`${method} failed`);
     if (gone.has(sessionId)) throw new Error("Session with given id not found.");
-    return responses[method] ?? {};
+    const answer = responses[method];
+    return typeof answer === "function" ? answer(params) : answer ?? {};
   };
   const listeners = () => wc.listenerCount("did-start-navigation") + wc.listenerCount("before-input-event")
     + wc.listenerCount("destroyed") + wc.debugger.listenerCount("message") + wc.debugger.listenerCount("detach");
@@ -43,14 +44,16 @@ function guest({ responses = {}, failOn, gone = new Set() } = {}) {
   return { wc, send, sent, methods, listeners, event };
 }
 
+// Runtime.callFunctionOn first finds the element the node stands for (a
+// remote object), then serializes it by value.
+const reading = (value) => (params) => (params.returnByValue ? { result: { value } } : { result: { objectId: "element-7" } });
+
 const readable = {
   "Accessibility.getPartialAXTree": {
     nodes: [{ ignored: false, role: { value: "button" }, name: { value: "Save\n draft" } }],
   },
   "DOM.resolveNode": { object: { objectId: "node-7" } },
-  "Runtime.callFunctionOn": {
-    result: { value: { tagName: "BUTTON", selector: "main > form > button", html: "<button>Save</button>", length: 21 } },
-  },
+  "Runtime.callFunctionOn": reading({ tagName: "BUTTON", selector: "main > form > button", html: "<button>Save</button>", length: 21 }),
 };
 
 test("a click in inspect mode returns the element after leaving inspect mode", async () => {
@@ -71,11 +74,14 @@ test("a click in inspect mode returns the element after leaving inspect mode", a
   assert.deepEqual(g.methods(), [
     "Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on",
     "Overlay.setInspectMode:none", "Overlay.disable",
-    "Accessibility.getPartialAXTree", "DOM.resolveNode", "Runtime.callFunctionOn", "Runtime.releaseObjectGroup",
-    "Target.setAutoAttach:off",
-  ], "inspect mode must be off before the page is read, the remote object released, and frames let go");
-  const read = g.sent.find((call) => call.method === "Runtime.callFunctionOn").params;
-  assert.equal(read.objectId, "node-7");
+    "DOM.resolveNode", "Runtime.callFunctionOn", "Accessibility.getPartialAXTree", "Runtime.callFunctionOn",
+    "Runtime.releaseObjectGroup", "Target.setAutoAttach:off",
+  ], "inspect mode must be off before the page is read, the remote objects released, and frames let go");
+  const [owner, read] = g.sent.filter((call) => call.method === "Runtime.callFunctionOn").map((call) => call.params);
+  assert.equal(owner.objectId, "node-7", "the reported node is resolved to the element it stands for");
+  assert.notEqual(owner.returnByValue, true);
+  assert.deepEqual(g.sent.find((call) => call.method === "Accessibility.getPartialAXTree").params, { objectId: "element-7", fetchRelatives: false });
+  assert.equal(read.objectId, "element-7", "that element is what gets serialized");
   assert.equal(read.returnByValue, true);
   assert.equal(g.listeners(), 0, "a finished pick must not leave listeners on the guest");
 });
@@ -150,9 +156,7 @@ test("cross-origin frames are inspected in their own sessions and the element is
   const g = guest({
     responses: {
       ...readable,
-      "Runtime.callFunctionOn": {
-        result: { value: { tagName: "button", selector: "button#inner", html: "<button>Inner</button>", frameUrl: "https://ads.invalid/frame" } },
-      },
+      "Runtime.callFunctionOn": reading({ tagName: "button", selector: "button#inner", html: "<button>Inner</button>", frameUrl: "https://ads.invalid/frame" }),
     },
   });
   const pending = pickElement(g.wc, new AbortController().signal, g.send);
@@ -181,8 +185,8 @@ test("cross-origin frames are inspected in their own sessions and the element is
     "Overlay.setInspectMode:none", "Overlay.disable",
     "Overlay.setInspectMode:none@f1", "Overlay.disable@f1",
     "Overlay.setInspectMode:none@f2", "Overlay.disable@f2",
-    "Accessibility.getPartialAXTree@f2", "DOM.resolveNode@f2", "Runtime.callFunctionOn@f2", "Runtime.releaseObjectGroup@f2",
-    "Target.setAutoAttach:off", "Target.detachFromTarget@f1", "Target.detachFromTarget",
+    "DOM.resolveNode@f2", "Runtime.callFunctionOn@f2", "Accessibility.getPartialAXTree@f2", "Runtime.callFunctionOn@f2",
+    "Runtime.releaseObjectGroup@f2", "Target.setAutoAttach:off", "Target.detachFromTarget@f1", "Target.detachFromTarget",
   ], "inspect mode ends everywhere, the node is read in its own session, then nested frames detach first");
   assert.deepEqual(g.sent.slice(-2).map((call) => call.params.sessionId), ["f2", "f1"]);
   assert.equal(g.listeners(), 0);

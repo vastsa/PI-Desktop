@@ -26,6 +26,8 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   #target { position: absolute; left: 40px; top: 40px; width: 420px; height: 220px; padding: 12px; background: #dde; }
   #items { position: absolute; left: 40px; top: 330px; width: 300px; margin: 0; padding: 0 0 0 24px; line-height: 24px; }
   #ad { position: absolute; left: 400px; top: 330px; width: 320px; height: 200px; border: 0; }
+  #cta { position: absolute; left: 40px; top: 420px; padding: 16px 24px; background: #cde; }
+  #cta::before { content: ""; position: absolute; inset: 0; }
 </style>
 <main><form id="target" onsubmit="steal()">
   <label>User <input name="user" value="alice"></label>
@@ -34,6 +36,7 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   <button type="button" onclick="alert(1)" aria-label="Save draft">Save</button>
   <script>window.fixtureScript = true;</script>
 </form><ul id="items"><li>One</li><li>Two</li></ul>
+<a id="cta" href="/download" onclick="window.ctaClicks = (window.ctaClicks || 0) + 1">Download</a>
 <iframe id="ad" title="Partner" src="__FRAME__"></iframe></main>`;
 
 // Served from another site (localhost vs 127.0.0.1), so site isolation puts
@@ -205,6 +208,22 @@ async function probe() {
     assert.equal(await frame.executeJavaScript("window.clicks || 0"), 0, "the pick click never reaches the frame's own handler");
     stage("picked-frame");
 
+    // 1d. A click on generated content (a ::before overlay, common on styled
+    //     buttons) is reported as the pseudo-element; the link it decorates is
+    //     added instead, and the link is not followed.
+    await startPick();
+    const overlay = { x: 40 + 4, y: 420 + 4 };
+    wc.sendInputEvent({ type: "mouseMove", ...overlay });
+    wc.sendInputEvent({ type: "mouseDown", ...overlay, button: "left", clickCount: 1 });
+    wc.sendInputEvent({ type: "mouseUp", ...overlay, button: "left", clickCount: 1 });
+    await waitFor("the decorated link to be added", async () => sent.length, (count) => count === 4);
+    await waitFor("the address bar to return after the link", pickUi, (ui) => ui.barHidden && ui.status === "");
+    assert.match(sent[3].markup, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: a#cta\\nAccessibility: link "Download" -->\\n`));
+    assert.match(sent[3].markup, /<a id="cta" href="\/download">Download<\/a>/);
+    assert.equal(wc.getURL(), `${origin}/`, "the picked link is not followed");
+    assert.equal(await wc.executeJavaScript("window.ctaClicks || 0"), 0);
+    stage("picked-pseudo-element");
+
     // 2. Escape in the page ends inspect mode without selecting anything.
     let before = await startPick();
     wc.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
@@ -221,7 +240,7 @@ async function probe() {
     await wc.executeJavaScript("location.href = '/next'");
     await assertEnded("navigation", before);
     await waitFor("the next page", async () => wc.getURL(), (url) => url.endsWith("/next"));
-    assert.equal(sent.length, 3, "cancelled picks never add anything to the chat");
+    assert.equal(sent.length, 4, "cancelled picks never add anything to the chat");
     stage("cancellations");
 
     console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, addedCharacters: sent.map((entry) => entry.markup.length) })}`);

@@ -24,6 +24,7 @@ function fakeGuest(sent) {
     sent.push(`${method}${detail}${sessionId ? `@${sessionId}` : ""}`);
     if (method === "DOM.resolveNode") return { object: { objectId: "node" } };
     if (method === "Runtime.callFunctionOn") {
+      if (!params.returnByValue) return { result: { objectId: "element" } };
       return { result: { value: { tagName: "A", selector: "nav > a", html: "<a href=\"/docs\">Docs</a>", length: 24 } } };
     }
     return {};

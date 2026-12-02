@@ -881,14 +881,16 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
-  profile, and a localhost page owned by a conversation, with a list, a
-  cross-site (out-of-process) iframe with an inline click handler, and a form
+  profile, and a localhost page owned by a conversation, with a list, a link
+  covered by a `::before` overlay, a cross-site (out-of-process) iframe with
+  an inline click handler, and a form
   containing a script, inline handlers, password and one-time-code inputs. No
   real account or provider requests.
 - **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
   guest page. Click the picker button beside Open externally and click the
   form's padding in the page. Make no other choice. Pick the list the same
-  way, then a button inside the iframe. Start three more picks and end them
+  way, then a button inside the iframe, then the link through its overlay.
+  Start three more picks and end them
   with Escape in the page, Escape in the chrome, and a page navigation.
 - **Expected**: The picker is enabled only for a started page. While picking,
   the address field becomes the pick bar with the "click an element" prompt.
@@ -898,7 +900,9 @@ journeys cover successful reads, saves and directory browsing.
   the form and all descendants, with no script, no `on*` attribute, and
   redacted password/one-time-code values. The iframe button is picked as
   itself (not the iframe), its header adds the frame's URL, and its own click
-  handler does not run. The address bar returns at once
+  handler does not run. A click on the overlay adds the link it decorates
+  (header with its selector and `link` role) and does not follow it. The
+  address bar returns at once
   with no confirmation to dismiss, and the clipboard is untouched. The
   Composer of that conversation stores the text as `<date>_<time>_<label>.html`
   in the session scratch, inserts its file card at the caret, takes focus for
