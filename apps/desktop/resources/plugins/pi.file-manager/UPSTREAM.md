@@ -46,7 +46,7 @@ Desktop preserves an already-installed copy at the same or a newer version.
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 42505 | `fc28350ebd0b11de3ba23c46fc75f687d2ff1c8876c93e5a91da40c9a4b65ba9` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
-| `git-history.js` | 9548 | `3acebc9991223ee6bb5d5426ffc7d05acc3c30eebace0124973ee7d49aaba2c9` |
+| `git-history.js` | 9950 | `30aa0eab140789d1d863c66c8ae4abacd6ad2522075e5129f463b48c31cc96df` |
 | `git-sync.js` | 20845 | `5cd653e600a31b7186c4542d0a70c6a8434c45f342732233af587539dd95b0aa` |
 | `main.js` | 153538 | `af73cc4c4efe015d1637b611171a8bd3d3695cd2b8fdaa9bdc33a470e4e37c47` |
 | `manifest.json` | 3624 | `f91d4490a2d069ae36b72cd44d7ba10c5644199d8967a0aed53c2f4ba4019157` |

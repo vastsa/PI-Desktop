@@ -17,7 +17,14 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
   const layout = () => fail("GIT_LAYOUT", "Open an ordinary local repository to view its history.");
   // A shallow clone drops the boundary commit's parents, so `git log` reports none and
   // a `--root` diff would mislabel every existing file as added. Ask for history instead.
-  const shallow = async ctx => (await command(ctx, ["rev-parse", "--is-shallow-repository"], [0, 1])).stdout.toString("utf8").trim() === "true";
+  // Only a commit listed in `.git/shallow` is an actual boundary: a genuine root commit
+  // (e.g. a local orphan branch inside a shallow clone) is parentless but complete, and
+  // its `--root` diff is trustworthy.
+  const shallowBoundary = async (ctx, oid) => {
+    const gd = line(await command(ctx, ["rev-parse", "--git-dir"], [0]));
+    try { return (await fs.readFile(path.join(gd, "shallow"), "utf8")).split(/\r?\n/).some(m => m.trim() === oid); }
+    catch (e) { if (e.code === "ENOENT") return false; throw layout(); }
+  };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
     try { return await panelCommand(ctx, args, codes); }
@@ -138,7 +145,7 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
           (await command(ctx, ["merge-base", "--is-ancestor", oid, head], [0, 1, 128])).code) throw invalid();
       const [row] = await commits(ctx, oid, 1);
       if (!row || row.commit.oid !== oid) throw invalid();
-      if (!row.parent && await shallow(ctx)) throw incomplete();
+      if (!row.parent && await shallowBoundary(ctx, oid)) throw incomplete();
       const { entries, omitted } = await fileList(ctx, oid, row.parent);
       const files = entries.map(({ path, status }) => ({ path, status }));
       const result = { commit: row.commit, parent: row.parent || null, files, omitted };

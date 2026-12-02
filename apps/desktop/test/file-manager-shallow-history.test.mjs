@@ -46,6 +46,25 @@ test("shallow clone commit detail rejects the boundary commit and works after un
     assert.equal(rejected.ok, false);
     assert.equal(rejected.code, "GIT_SHALLOW");
 
+    // A genuine root commit on a local orphan branch is parentless but complete even
+    // while the repository stays shallow: the shallow marker lists only the original
+    // boundary OID, so this commit must keep its real `--root` diff.
+    const branch = (await run("git", ["-C", shallow, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+    await run("git", ["-C", shallow, "config", "user.email", "test@example.com"]);
+    await run("git", ["-C", shallow, "config", "user.name", "Test"]);
+    await run("git", ["-C", shallow, "checkout", "-q", "--orphan", "fresh"]);
+    await run("git", ["-C", shallow, "rm", "-rq", "--cached", "."]);
+    await run("sh", ["-c", `printf 'new\\n' > new.txt && git add new.txt`], { cwd: shallow });
+    await run("git", ["-C", shallow, "commit", "-qm", "orphan root"]);
+    const rootOid = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+    const rootDetail = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
+    assert.equal(rootDetail.ok, true, "a genuine root commit is not a shallow boundary");
+    assert.deepEqual(rootDetail.files.map(file => ({ path: file.path, status: file.status })),
+      [{ path: "new.txt", status: "A" }]);
+    await run("sh", ["-c", "rm -f README.md other.txt"], { cwd: shallow });
+    await run("git", ["-C", shallow, "checkout", "-q", branch]);
+    await run("git", ["-C", shallow, "branch", "-qD", "fresh"]);
+
     await run("git", ["-C", shallow, "fetch", "--unshallow", "-q", "origin"]);
     const completed = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
     assert.equal(completed.ok, true);
