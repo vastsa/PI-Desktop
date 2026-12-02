@@ -28,12 +28,13 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   // before any Git history command runs: an ordinary in-repository regular file
   // only, size-checked on the opened file descriptor and read bounded by the cap,
   // so no history command ever sees indirection or unbounded metadata.
-  // The shallow snapshot binds the boundary decision to one validated state:
-  // the OID set plus the descriptor identity of the marker it was read from.
   // `open()` reads it before any Git command; the commit-detail path re-reads
   // it just before deciding a boundary, and a changed set or a different
   // descriptor fails closed (`GIT_STALE`) instead of trusting Git's parent
-  // lookup against a shallow set that no longer matches it.
+  // lookup against a shallow set that no longer matches it. The diff path is
+  // bound the same way: every Git command on the raw-diff and patch paths
+  // re-verifies the snapshot before it runs, so no diff is ever collected
+  // against a shallow state that changed during collection.
   const readShallow = async marker => {
     let info;
     try { info = await fs.lstat(marker); }
@@ -70,6 +71,15 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   };
   const rereadShallow = async ctx => {
     if (!await sameShallow(ctx.shallow, await readShallow(path.join(ctx.root, ".git", "shallow")))) throw stale();
+  };
+  // bound: re-verify the validated shallow snapshot immediately before every
+  // Git command on the diff path (raw diff collection and per-file patch
+  // reads). Metadata that changed mid-request fails closed with `GIT_STALE`
+  // before the command sees the repository, so no diff is ever collected
+  // against a shallow state the validated snapshot no longer describes.
+  const bound = async (ctx, args, codes) => {
+    await rereadShallow(ctx);
+    return command(ctx, args, codes);
   };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
@@ -134,7 +144,7 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   async function fileList(ctx, oid, parent) {
     let raw;
     try {
-      raw = (await command(ctx, ["diff-tree", "--root", "--no-commit-id", "-r", "--raw", "--no-abbrev", "-z", "--no-renames",
+      raw = (await bound(ctx, ["diff-tree", "--root", "--no-commit-id", "-r", "--raw", "--no-abbrev", "-z", "--no-renames",
         "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", ...(parent ? [parent] : []), oid, "--"])).stdout;
     } catch (err) { if (err.code === "GIT_LIMIT") return { entries: [], omitted: true }; throw err; }
     let offset = 0;
@@ -157,14 +167,14 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
     const ids = [file.before, file.after].filter(x => !/^0+$/.test(x));
     for (const id of ids) {
       // The mode in a tree entry is not proof of the referenced object's actual type.
-      if (line(await command(ctx, ["cat-file", "-t", id])) !== "blob") return { kind: "unavailable" };
-      const size = line(await command(ctx, ["cat-file", "-s", id]));
+      if (line(await bound(ctx, ["cat-file", "-t", id])) !== "blob") return { kind: "unavailable" };
+      const size = line(await bound(ctx, ["cat-file", "-s", id]));
       if (!/^\d+$/.test(size) || Number(size) > PATCH_BYTES) return { kind: "limit" };
     }
     if (file.before === file.after) return { kind: "mode" };
     let text;
     if (ids.length === 1) {
-      const bytes = (await command(ctx, ["cat-file", "blob", ids[0]])).stdout;
+      const bytes = (await bound(ctx, ["cat-file", "blob", ids[0]])).stdout;
       if (bytes.includes(0)) return { kind: "binary" };
       const rows = bytes.toString("utf8").split("\n");
       if (rows.at(-1) === "") rows.pop();
@@ -173,7 +183,7 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
       text = [hunk, ...rows.map(s => (add ? "+" : "-") + s)].join("\n");
       if (bytes.length && bytes.at(-1) !== 10) text += "\n\\ No newline at end of file";
     } else {
-      const out = (await command(ctx, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--unified=3", ...ids, "--"])).stdout;
+      const out = (await bound(ctx, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--unified=3", ...ids, "--"])).stdout;
       text = out.toString("utf8");
       if (out.includes(0) || /^Binary files /m.test(text)) return { kind: "binary" };
       // Omit synthetic filenames (git diff <blob> <blob> uses the hashes as labels).

@@ -146,3 +146,82 @@ test("invalid shallow metadata is rejected without being read", async t => {
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+// The diff collection itself is bound to the validated shallow snapshot: every
+// Git command on the raw-diff and patch paths re-verifies the snapshot before
+// it runs. A stub at the Git boundary replaces the marker just before the
+// `diff-tree` dispatch, simulating a shallow-state change during diff
+// collection: the request must fail closed with `GIT_STALE` and return no diff
+// result at all, and the same commit must still produce its real diff once the
+// marker matches the validated snapshot again.
+test("a shallow snapshot change during diff collection returns no diff result", async t => {
+  const full = await mkdtemp(join(tmpdir(), "fm-shallow-bound-full-"));
+  const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-bound-clone-"));
+  const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
+  const previousPi = globalThis.pi;
+  globalThis.pi = {
+    workspace: { get: async () => ({ path: shallow }) },
+    plugin: { getDataPath: async () => null, getSettings: async () => ({}) },
+  };
+  delete require.cache[entry];
+  const plugin = require(entry);
+  const childProcess = require("node:child_process");
+  const { writeFileSync, readFileSync } = require("node:fs");
+  const realSpawn = childProcess.spawn;
+  const payload = { workspacePath: shallow, rootPath: shallow };
+  const marker = join(shallow, ".git", "shallow");
+  let mutateBeforeDiffTree = null;
+  childProcess.spawn = (file, argv, ...rest) => {
+    if (mutateBeforeDiffTree && Array.isArray(argv) && argv.includes("diff-tree")) {
+      mutateBeforeDiffTree();
+      mutateBeforeDiffTree = null;
+    }
+    return realSpawn(file, argv, ...rest);
+  };
+  t.after(() => { childProcess.spawn = realSpawn; });
+  try {
+    await run("git", ["init", "-q", full]);
+    await run("git", ["-C", full, "config", "user.email", "test@example.com"]);
+    await run("git", ["-C", full, "config", "user.name", "Test"]);
+    await run("sh", ["-c", `printf 'one\\n' > README.md && git add README.md`], { cwd: full });
+    await run("git", ["-C", full, "commit", "-qm", "init"]);
+    await run("git", ["clone", "-q", "--depth=1", "--no-local", full, shallow]);
+    const head = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+    const original = readFileSync(marker, "utf8");
+
+    await plugin.onLoad();
+    // A genuine root commit takes the successful diff path: parentless but not
+    // a listed boundary, so its `--root` diff is collected.
+    await run("git", ["-C", shallow, "config", "user.email", "test@example.com"]);
+    await run("git", ["-C", shallow, "config", "user.name", "Test"]);
+    await run("git", ["-C", shallow, "checkout", "-q", "--orphan", "fresh"]);
+    await run("git", ["-C", shallow, "rm", "-rq", "--cached", "."]);
+    await run("sh", ["-c", `printf 'new\\n' > new.txt && git add new.txt`], { cwd: shallow });
+    await run("git", ["-C", shallow, "commit", "-qm", "orphan root"]);
+    const rootOid = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+
+    // Replace the marker (different contents and file instance) at the moment
+    // the diff-tree command is about to run: the pre-command re-verification
+    // must abort before the diff is collected.
+    mutateBeforeDiffTree = () => writeFileSync(marker, `${rootOid}\n`);
+    const interrupted = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
+    assert.equal(interrupted.ok, false, "a mid-diff shallow change fails closed");
+    assert.equal(interrupted.code, "GIT_STALE", "the request is refreshed, not served from a moved snapshot");
+    assert.equal(interrupted.files, undefined, "no diff result is returned");
+    assert.equal(interrupted.commit, undefined, "no commit detail is returned");
+
+    // With the marker matching the validated snapshot again, the same request
+    // returns the real diff: the successful diff path stays reachable.
+    writeFileSync(marker, original);
+    const completed = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
+    assert.equal(completed.ok, true);
+    assert.deepEqual(completed.files.map(file => ({ path: file.path, status: file.status })),
+      [{ path: "new.txt", status: "A" }]);
+  } finally {
+    await plugin.onUnload();
+    globalThis.pi = previousPi;
+    delete require.cache[entry];
+    await rm(full, { recursive: true, force: true });
+    await rm(shallow, { recursive: true, force: true });
+  }
+});
