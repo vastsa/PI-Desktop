@@ -197,10 +197,25 @@ export class OfflineSidecar {
   }
 }
 
+export function fixtureRestoreContext({ messages, compaction }, params) {
+  const excluded = new Set(params.excludeMessageIds ?? []);
+  const retained = messages.filter(({ id }) => !excluded.has(id));
+  return { session: {
+    messages: retained, compaction, overflow: false, omittedMessages: 0,
+    readBytes: Buffer.byteLength(JSON.stringify({ messages: retained, compaction })),
+  } };
+}
+
 export function fixtureHost({ history = [], instructions = false } = {}) {
   return async (method, params) => {
     switch (method) {
-      case "session.get": return { session: { id: params.id, messages: history } };
+      case "session.restoreContext": return fixtureRestoreContext({ messages: history }, params);
+      case "session.get": {
+        if (params.messageLimit === undefined) return { session: { id: params.id, messages: history } };
+        const messageEnd = Math.min(params.messageBefore ?? history.length, history.length);
+        const messageStart = Math.max(0, messageEnd - params.messageLimit);
+        return { session: { id: params.id, messages: history.slice(messageStart, messageEnd), messageStart, messageEnd, hasMoreBefore: messageStart > 0 } };
+      }
       case "session.appendMessage": {
         const message = params?.message;
         assert.ok(message && typeof message.id === "string", "session.appendMessage requires a message id");

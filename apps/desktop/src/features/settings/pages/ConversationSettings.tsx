@@ -40,6 +40,10 @@ export function ConversationSettings({
         <TranscriptDisplayModeRow settings={settings} saveSettings={saveSettings} />
         <AutoCollapseSettledGroupsRow settings={settings} saveSettings={saveSettings} />
         <ContextUsageDisplayRow settings={settings} saveSettings={saveSettings} />
+        <SettingsRow title={t("settings.sessionContextDefaultOpen")} description={t("settings.sessionContextDefaultOpenDesc")}>
+          <SettingsToggle checked={settings.sessionContextDefaultOpen !== false} label={t("settings.sessionContextDefaultOpen")}
+            onChange={() => void saveSettings({ sessionContextDefaultOpen: settings.sessionContextDefaultOpen === false })} />
+        </SettingsRow>
         <SettingsRow
           title={t("settings.smoothStreaming")}
           description={t("settings.smoothStreamingDesc")}
@@ -68,7 +72,7 @@ export function ConversationSettings({
           <SettingsMenuSelect label={t("settings.subagentStyle")} value={resolveSubagentStyle(settings)}
             options={[
               { id: "transcript", label: t("settings.subagentStyleTranscript") },
-              { id: "bar", label: t("settings.subagentStyleBar") },
+              { id: "rows", label: t("settings.subagentStyleRows") },
             ]}
             onChange={value => { if (isSubagentStyle(value)) void saveSettings({ subagentStyle: value }); }}
           />

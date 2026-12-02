@@ -1,5 +1,6 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
+import { carryProjectPluginView } from "../../lib/project-plugin-view-carry";
 import { api } from "../../lib/api";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
@@ -90,10 +91,19 @@ export function switchWorkPanelSession(
   );
   const session = createdSession ?? state.sessions.find((item) => item.id === nextSessionId);
   const received = receiveFileManagerEntry(state, session, switched.visible);
-  const visible = received?.context ?? switched.visible;
+  const carried = carryProjectPluginView({
+    pluginViews: state.pluginViews,
+    from: {
+      session: state.sessions.find((item) => item.id === state.activeSessionId),
+      context: state.activeSessionId ? switched.contexts[state.activeSessionId] ?? currentWorkPanelContext(state) : currentWorkPanelContext(state),
+    },
+    to: { session, context: received?.context ?? switched.visible },
+  });
+  const visible = carried ?? received?.context ?? switched.visible;
+  const changed = Boolean(received || carried);
   return {
     fileManagerTabReceipts: received?.receipts ?? state.fileManagerTabReceipts,
-    workPanelContexts: received && nextSessionId ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
+    workPanelContexts: changed && nextSessionId ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
     workPanelOpen: visible.open,
     workPanelTabs: visible.tabs,
     activeWorkPanelTabId: visible.activeTabId,

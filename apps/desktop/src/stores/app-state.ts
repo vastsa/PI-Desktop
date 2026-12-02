@@ -9,7 +9,6 @@ import type {
   AppSettings,
   AppVersionInfo,
   AskToolResolution,
-  ContextCompactionMark,
   Mode,
   ModelInfo,
   OnboardingState,
@@ -33,6 +32,7 @@ import type {
 import type { SettingsTabId } from "../lib/settings-search";
 import type { TranscriptSearchTarget, TranscriptView } from "../lib/transcript-reading";
 import type { TranscriptReadingPosition } from "../lib/transcript-reading-position";
+import type { TranscriptCompactionMark } from "../lib/transcript-compaction";
 import type {
   ProjectMeta,
   ProjectSort,
@@ -164,7 +164,7 @@ export type AppState = {
   /** Latest terminal outcome per session for compact sidebar feedback. */
   sessionOutcomes: Record<string, SidebarSessionOutcome>;
   /** Every checkpoint a session has installed, oldest first. */
-  sessionCompactions: Record<string, (ContextCompactionMark & { summary?: string })[]>;
+  sessionCompactions: Record<string, TranscriptCompactionMark[]>;
   providers: ProviderPublic[];
   recentModels: RecentModel[];
   rememberModel: (model: { providerId?: string; modelId?: string }) => void;
@@ -197,7 +197,12 @@ export type AppState = {
   toasts: ToastItem[];
   notifications: AppNotification[];
   unreadNotificationCount: number;
-  page: "chat" | "scheduled" | "plugins";
+  page: "chat" | "scheduled" | "plugins" | "pluginView";
+  /**
+   * `<pluginId>/<viewId>` of the sidebar plugin view the `pluginView` route
+   * shows; null on every other route.
+   */
+  pluginViewRef: string | null;
   /**
    * Settings is a modal dialog over the current page, not a route. The dialog
    * may still wait behind higher-priority startup overlays (guide, notice).
@@ -209,7 +214,7 @@ export type AppState = {
   settingsAnchor: string | null;
   /** Bumped by every setSettingsTab so a same-tab navigation is observable. */
   settingsTabNonce: number;
-  navStack: Array<{ page: AppState["page"]; sessionId?: string }>;
+  navStack: Array<{ page: AppState["page"]; sessionId?: string; pluginViewRef?: string }>;
   navIndex: number;
   error?: string | null;
   errorCode?: string | null;
@@ -250,6 +255,7 @@ export type AppState = {
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
   ) => Promise<boolean>;
+  sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   enqueuePrompt: (
     content: string,
@@ -377,6 +383,13 @@ export type AppState = {
   handleAgentEvent: (envelope: AgentEventEnvelope) => void;
   handlePlansChanged: (event: PlanningStateEvent) => void;
   setPage: (page: AppState["page"], opts?: { record?: boolean }) => void;
+  /** Show a sidebar plugin view as the center page, recorded in history. */
+  openPluginPage: (ref: string) => void;
+  /**
+   * Forget plugin pages whose view is no longer offered; leaves a stale page
+   * that is on screen for the conversation.
+   */
+  dropStalePluginPages: (liveRefs: ReadonlySet<string>) => void;
   /** Open the Settings dialog on its current (or the given) destination. */
   openSettings: (tab?: AppState["settingsTab"]) => void;
   closeSettings: () => void;

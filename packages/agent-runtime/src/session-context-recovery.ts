@@ -3,7 +3,7 @@ import type { Model, Api } from "@earendil-works/pi-ai";
 import type { ContextCompactionRecord, UiMessage } from "@pi-desktop/shared";
 import { contextBudgetLimitsFor } from "./context-budget.js";
 import { COMPACTION_RETAINED_TAIL_SHAPE, selectRecentTail } from "./compaction-tail.js";
-import { chainRowsToMessages } from "./delegation-history.js";
+import type { MessageEntry } from "./pi-runtime-types.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 import type { RuntimeHost } from "./host-client.js";
 
@@ -11,6 +11,7 @@ import type { RuntimeHost } from "./host-client.js";
  * recovery boundary before allowing the next request to use the recent tail. */
 export async function installRestoredContextRecovery(input: {
   history: UiMessage[];
+  modelEntries: MessageEntry[];
   recovery: { omittedMessages: number; previousSummary?: string };
   provider: RuntimeProviderConfig;
   model: Model<Api>;
@@ -18,11 +19,27 @@ export async function installRestoredContextRecovery(input: {
   sessionId: string;
   cancelled: () => boolean;
 }): Promise<ContextCompactionRecord> {
-  const rows = input.history.filter(row => !row.parentToolCallId && !row.nestedParentToolCallId);
-  const through = rows.at(-1);
-  if (!through) throw Object.assign(new Error("No durable message boundary is available for context recovery"), { errorCode: "CONTEXT_TOO_LARGE" });
+  // The boundary must survive both the Host's physical history read and the
+  // runtime projection. Error rows and synthetic tool carriers cannot anchor it.
+  const entryIndices = new Map(input.modelEntries.map((entry, index) => [entry.id, index]));
+  let through: UiMessage | undefined;
+  for (let index = input.history.length - 1; index >= 0; index--) {
+    const row = input.history[index];
+    if (row && entryIndices.has(row.id)) {
+      through = row;
+      break;
+    }
+  }
+  const throughIndex = through && entryIndices.get(through.id);
+  if (!through || throughIndex === undefined) {
+    throw Object.assign(new Error("No durable message boundary is available for context recovery"), { errorCode: "CONTEXT_TOO_LARGE" });
+  }
   const budget = contextBudgetLimitsFor(input.model);
-  const retainedTail = selectRecentTail(chainRowsToMessages(rows, input.provider, input.model), Math.max(1, Math.min(budget.keepRecentTokens, Math.floor(budget.hardLimit / 4))), { latestUserGoal: false });
+  const retainedTail = selectRecentTail(
+    input.modelEntries.slice(0, throughIndex + 1).map((entry) => entry.message),
+    Math.max(1, Math.min(budget.keepRecentTokens, Math.floor(budget.hardLimit / 4))),
+    { latestUserGoal: false },
+  );
   const previous = input.recovery.previousSummary?.slice(0, 16_384);
   const checkpoint: ContextCompactionRecord = {
     id: randomUUID(),
@@ -42,6 +59,5 @@ export async function installRestoredContextRecovery(input: {
   };
   if (input.cancelled()) throw Object.assign(new Error("Context recovery aborted"), { errorCode: "TURN_ABORTED" });
   await input.host.call("session.appendCompaction", { sessionId: input.sessionId, compaction: checkpoint });
-  if (input.cancelled()) throw Object.assign(new Error("Context recovery aborted"), { errorCode: "TURN_ABORTED" });
   return checkpoint;
 }

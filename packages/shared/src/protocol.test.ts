@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   IPC,
@@ -38,9 +39,18 @@ describe("Browser recovery IPC", () => {
 });
 
 describe("Plan protocol contracts", () => {
-  it("uses protocol v11/schema v16 and exposes the plan, schedule, and shell channels", () => {
+  it("matches the storage version defined by host-core", () => {
+    const hostSource = readFileSync(
+      new URL("../../../crates/host-core/src/db.rs", import.meta.url),
+      "utf8",
+    );
+    const version = /^pub const SCHEMA_VERSION: i64 = (\d+);$/m.exec(hostSource);
+    expect(version).not.toBeNull();
+    expect(SCHEMA_VERSION).toBe(Number(version?.[1]));
+  });
+
+  it("uses protocol v11 and exposes the plan, schedule, and shell channels", () => {
     expect(PROTOCOL_VERSION).toBe(11);
-    expect(SCHEMA_VERSION).toBe(16);
     expect(IPC_WHITELIST.has(IPC.invoke.plansPending)).toBe(true);
     expect(IPC_WHITELIST.has(IPC.invoke.plansResolve)).toBe(true);
     expect(IPC_WHITELIST.has(IPC.event.plansChanged)).toBe(true);

@@ -1845,26 +1845,60 @@
   font-weight: var(--font-weight-medium);
 }
 
-/* One transcript row per compaction: a quiet centred label the eye can skip.
- * The flanking pseudo-elements only centre it — no rule is drawn (D297). */
+/* One quiet, centered line per checkpoint; spacing, not a hairline, marks it (D297). */
 .transcript-compaction-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin: 14px 0;
   color: var(--ds-text-muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.transcript-compaction-row::before,
-.transcript-compaction-row::after {
-  flex: 1;
-  content: "";
+.transcript-compaction-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .transcript-compaction-detail {
   color: var(--ds-text-secondary);
+}
+
+/* The ghost button is inline copy, not a toolbar-sized control. */
+.btn.transcript-compaction-toggle {
+  padding: 0;
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.transcript-compaction-row[data-expanded] .transcript-compaction-head {
+  justify-content: space-between;
+}
+
+.transcript-compaction-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 4px;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.transcript-compaction-meta > * + *::before {
+  content: "·" / "";
+  margin-inline-end: 8px;
+}
+
+.transcript-compaction-summary {
+  margin-top: 8px;
+  max-height: min(50vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  padding: 8px 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

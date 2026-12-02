@@ -83,7 +83,7 @@ export function useMessageRevealRequest(messageId: string) {
  * Format a message timestamp for the toolbar.
  * Today → HH:mm:ss; other days → YYYY-MM-DD HH:mm:ss.
  */
-function formatMessageTime(iso: string, locale: string): string {
+export function formatMessageTime(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
