@@ -3,14 +3,19 @@ import { useTranslation } from "react-i18next";
 import { useUpdateState } from "../hooks/use-update-state";
 import { api } from "../lib/api";
 import { usePluginBrowseState } from "../features/plugins/browse-state";
+import {
+  SidebarPluginEntries,
+  useHasSidebarPluginEntries,
+} from "../features/plugin-pages/SidebarPluginEntries";
 import { useAppStore } from "../stores/app-store";
 import { IconClock, IconNewSession, IconPlug, IconSettings } from "./icons";
 import { cx, TooltipButton } from "./ui";
 
 /**
  * The sidebar's primary destinations, above the session lists: start a new
- * task, the Scheduled page and the plugin marketplace. Labelled rows rather
- * than footer icons, so each destination reads without a tooltip.
+ * task, the Scheduled page, the plugin marketplace, then plugin pages.
+ * Labelled rows rather than footer icons, so each destination reads without
+ * a tooltip.
  */
 export function SidebarPrimaryNav({
   onNewTask,
@@ -33,12 +38,14 @@ export function SidebarPrimaryNav({
   const showScheduled =
     scheduledTasksEnabled && sidebarModuleVisible(modules, "scheduled");
   const showPluginMarket = sidebarModuleVisible(modules, "pluginMarket");
+  const showPluginEntries = useHasSidebarPluginEntries();
   const openPluginMarket = () => {
     usePluginBrowseState.getState().setTab("market");
     setPage("plugins");
   };
 
-  if (!showNewTask && !showScheduled && !showPluginMarket) return null;
+  // Hiding every built-in destination must not hide plugin entries.
+  if (!showNewTask && !showScheduled && !showPluginMarket && !showPluginEntries) return null;
 
   return (
     <nav className="sidebar-primary-nav" aria-label={t("nav.primary")}>
@@ -92,6 +99,7 @@ export function SidebarPrimaryNav({
           <span className="sidebar-primary-label">{t("nav.pluginMarket")}</span>
         </button>
       )}
+      {showPluginEntries && <SidebarPluginEntries onBeforeNavigate={onBeforeNavigate} />}
     </nav>
   );
 }

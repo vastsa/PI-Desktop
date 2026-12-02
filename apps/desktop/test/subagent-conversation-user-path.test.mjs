@@ -209,6 +209,34 @@ window.probe = async () => {
     args: { sessionId, delegationIds: ["delegate-latest"] } }]), "stop was not scoped to the latest delegate");
   await useAppStore.getState().navigateTranscript({ sessionId, messageId: "seven-lines", query: "Line" });
   await until(() => open(longToggle), "search should reveal a folded user message");
+
+  // Single rows: every delegation is one card in the transcript, the delegate's
+  // own rows open in the Work panel, and nothing is pinned above the composer.
+  const styleSelect = q('[aria-haspopup="listbox"][aria-label="Subagent style"]');
+  click(styleSelect);
+  const styleOptions = [...document.querySelectorAll('[role="option"]')];
+  check(styleOptions.map((item) => item.textContent.trim()).join("|") === "Topology|Single rows", "subagent styles are Topology and Single rows");
+  click(styleOptions.find((item) => item.textContent.trim() === "Single rows"));
+  check(useAppStore.getState().settings.subagentStyle === "rows", "the style choice was not saved");
+  unfold(q("#main .turn-process > button"));
+  const card = (id) => q('#main .subagent-row-card[data-message-id="' + id + '"]');
+  await until(() => card("task-other"), "single rows did not replace the topology");
+  check(!q("#main .subagent-topology") && !q(".subagent-bar") && document.querySelectorAll("#main .subagent-row-card").length === 3,
+    "each of the three delegations should be exactly one card");
+  check(visible('#main .subagent-row-card[data-message-id="task-latest"]'), "a group with running delegates must stay open");
+  const firstText = card("task-first").textContent;
+  check(card("task-first").dataset.status === "completed" && firstText.includes("explorer") && firstText.includes("earlier-model medium")
+    && firstText.includes("Initial inspection.") && card("task-first").querySelector(".subagent-avatar-badge"),
+    "a card shows the avatar, status, model and description");
+  const ring = getComputedStyle(card("task-latest").querySelector(".subagent-avatar"), "::before");
+  check(card("task-latest").dataset.status === "running" && ring.animationName === "subagent-avatar-spin", "a running delegate turns its avatar ring");
+  check(card("task-other").querySelector(".subagent-stop-button") && !card("task-first").querySelector(".subagent-stop-button"),
+    "only running cards offer Stop");
+  click(card("task-other").querySelector(".subagent-row-card-main"));
+  check(useAppStore.getState().activeWorkPanelTabId === "subagent:delegate-other" && card("task-other").classList.contains("open")
+    && card("task-other").querySelector(".subagent-row-card-main").getAttribute("aria-expanded") === "true",
+    "a card opens its delegate in the side panel");
+  check(!q("#main .subagent-row-card .tool-row-body") && !q("#main .subagent-row-card .subagent-run"), "a card never expands inline");
 };
 `;
 

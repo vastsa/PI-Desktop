@@ -6,7 +6,7 @@ import { isLanMultipartContentType, MAX_MULTIPART_BYTES, readLanAttachmentPrompt
 import { LanError, type LanChange, type LanRequest } from "./ports";
 import { LABEL_MAX, MAX_DEVICES, type LanPairedDevice } from "./state";
 
-export type LanAsset = { type: string; body: string };
+export type LanAsset = { type: string; body: string | Uint8Array };
 export type LanServerHandler = {
   handle(request: LanRequest, key: string | null): Promise<unknown>;
   subscribe(listener: (change: LanChange) => void): () => void;
@@ -24,6 +24,7 @@ const SESSION_COOKIE = "pi_lan";
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 type Device = LanPairedDevice & {
+  toolApprovals: boolean;
   streams: Set<ServerResponse>;
   idempotent: Map<string, { fingerprint: string; result: Promise<unknown> }>;
 };
@@ -32,7 +33,12 @@ const secret = () => randomBytes(32).toString("base64url");
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 // An open page keeps its CSRF token across restart without persisting a second secret.
 const csrfFor = (token: string) => createHmac("sha256", token).update("pi-lan-csrf-v1").digest("base64url");
-const liveDevice = (paired: LanPairedDevice): Device => ({ ...paired, streams: new Set(), idempotent: new Map() });
+const liveDevice = (paired: LanPairedDevice): Device => ({
+  ...paired,
+  toolApprovals: paired.toolApprovals ?? true,
+  streams: new Set(),
+  idempotent: new Map(),
+});
 
 const sameSecret = (a: string, b: string) => {
   const left = Buffer.from(a);
@@ -270,7 +276,7 @@ export function createLanServer(options: {
         },
         canApproveTools() {
           requireDevice(device);
-          return device.toolApprovals === true && !response.destroyed;
+          return device.toolApprovals && !response.destroyed;
         },
       };
       const result = method === "POST" && key
@@ -412,14 +418,14 @@ export function createLanServer(options: {
 
     devices(): LanDevice[] {
       pruneExpired();
-      return [...devices.values()].map(({ id, label, lastActiveAt, toolApprovals }) => ({ id, label, lastActiveAt, toolApprovals: toolApprovals === true }));
+      return [...devices.values()].map(({ id, label, lastActiveAt, toolApprovals }) => ({ id, label, lastActiveAt, toolApprovals }));
     },
 
     setToolApprovals(id: string, enabled: boolean): void {
       pruneExpired();
       const device = devices.get(id);
       if (!device) throw new LanError(404, "NOT_FOUND");
-      if ((device.toolApprovals === true) === enabled) return;
+      if (device.toolApprovals === enabled) return;
       saveDevices([...devices.values()].map((entry) => entry === device ? { ...entry, toolApprovals: enabled } : entry));
       device.toolApprovals = enabled;
       changed();

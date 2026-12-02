@@ -564,7 +564,12 @@ Electron main after plugin permission and manifest-source checks:
   `sessionsChanged` renderer event; the renderer refreshes the session list,
   and plugins do not emit this UI synchronization event.
 
-`worktree.sessionContext({ sessionId })` is a local, read-only checkout snapshot for the message pane. It accepts no path or revision, returns `null` without a project/working Git tree, and never substitutes the parent checkout for a missing isolated worktree. The result contains the branch (null for detached HEAD), tip (null for an unborn branch), up to 30 commits and a truncation flag. Reads have a five-second deadline and a 256 KiB log limit. Commit text is display data; no mutation, external action, or fetch is requested.
+`worktree.sessionContext({ sessionId })` is a local, read-only checkout identity
+for the message pane. It accepts no path or revision, returns `null` without a
+project or Git working tree, and never substitutes the parent checkout for a
+missing isolated worktree. The bounded result is `{ branch, head }`: `branch` is
+null for detached HEAD and `head` is null for an unborn branch. Reads have a
+five-second deadline and never mutate, fetch, or return commit history.
 
 `review.sessionFiles({ sessionId })` returns `{ total, files }` for the context card: the latest recorded round per execution-root/file identity, up to 64 rows with counts and a snapshot navigation anchor. It uses Review's canonical turn ownership and deduplication, never a mutable Git diff, and transports no hunks or tool output.
 
