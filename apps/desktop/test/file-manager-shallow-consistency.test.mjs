@@ -30,13 +30,16 @@ const fakeStat = props => ({
 const stubFs = ({ versions }) => {
   // One marker snapshot per logical read: lstat peeks the current snapshot,
   // open consumes it and advances. Each snapshot carries its own inode so
-  // descriptor-identity changes can be scripted.
+  // descriptor-identity changes can be scripted. A `null` snapshot means the
+  // marker is gone (post-unshallow state).
   let opens = 0;
   const snapshot = () => versions[Math.min(opens, versions.length - 1)];
   const open = async markerPath => {
     if (!markerPath.endsWith("/.git/shallow")) throw new Error(`unexpected open: ${markerPath}`);
-    const { content, ino } = snapshot();
+    const snap = snapshot();
     opens += 1;
+    if (snap === null) { const e = new Error("no marker"); e.code = "ENOENT"; throw e; }
+    const { content, ino } = snap;
     return {
       stat: async () => fakeStat({ file: true, size: content.length, ino }),
       read: async (buffer, offset, length) => {
@@ -50,7 +53,9 @@ const stubFs = ({ versions }) => {
   };
   const lstat = async p => {
     if (p.endsWith("/.git/shallow")) {
-      return fakeStat({ file: true, size: snapshot().content.length, ino: snapshot().ino });
+      const snap = snapshot();
+      if (snap === null) { const e = new Error("no marker"); e.code = "ENOENT"; throw e; }
+      return fakeStat({ file: true, size: snap.content.length, ino: snap.ino });
     }
     if (p === `${ROOT}/.git`) return fakeStat({ dir: true });
     if (p === ROOT) return fakeStat({ file: true });
@@ -138,6 +143,23 @@ test("a replaced marker file with identical contents still fails closed", async 
     { content: `${BOUNDARY}\n`, ino: 11 },
   ] });
   // Same OID set through a different descriptor identity (inode 11).
+  const err = await history["fm.git.commitDetail"]({ oid: BOUNDARY }).then(
+    () => null,
+    error => error,
+  );
+  assert.equal(err?.code, "GIT_STALE");
+});
+
+test("a marker that disappears mid-request (unshallow) also fails closed", async () => {
+  // Open time: a shallow snapshot exists. By decision time the marker is gone
+  // (`git fetch --unshallow` removed it): the validated state no longer
+  // describes the repository, so the request must fail closed. Git can now
+  // resolve the full history, but the snapshot the request was authorized on
+  // has changed — a stale refresh, not a diff against moved metadata.
+  const { history } = makeHandler({ versions: [
+    { content: `${BOUNDARY}\n`, ino: 10 },
+    null,
+  ] });
   const err = await history["fm.git.commitDetail"]({ oid: BOUNDARY }).then(
     () => null,
     error => error,
