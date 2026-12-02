@@ -1341,10 +1341,14 @@
   plugin is authorized.
 
 ## US-UI-11 Empty draft reuse
-- Click New task twice.
-- Expect only one empty "New task" draft in the current project or Temporary
-  group and the home hero remains visible. Empty drafts in another scope are
-  not reused.
+- With an empty task B selected, let another session A in the same group
+  receive a background update so A's updated time is newer.
+- Expect B to stay the first row under Recent while it is empty and composing;
+  A and the other empty rows keep their ordinary updated-time order.
+- Click New task (or the project row's `+` for B's project). Expect the same
+  empty B to be reused rather than a second draft; after B's first message is
+  sent, New task creates a new durable empty slot. Empty drafts in another
+  scope are not reused.
 
 ## US-UI-12 Composer without workspace rail
 - On empty home, project home, and in a thread, expect no project / Local /

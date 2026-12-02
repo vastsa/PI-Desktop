@@ -517,11 +517,15 @@ shared capability contract:
   stands. The switcher
   lists "Temporary chat" first, so the next task can leave or join a project from
   the empty home.
-- New task resolves the temporary group by its most recent session: if that
-  session has `messageCount = 0`, it is selected and reused; otherwise a
+- New task resolves the target group's empty slot in order: the selected,
+  in-scope, eligible empty session is reused first (the task the user is
+  composing in), then that group's most recent empty session; otherwise a
   durable empty session is created immediately and appears in the sidebar. A
   project row's `+` and the empty-home switcher resolve their target group the
-  same way. Repeated clicks therefore keep one empty slot per target group; an
+  same way. While the selected slot stays empty, it also remains the first row
+  of Recent history even when a background append gives another session a
+  newer `updatedAt`; other empty rows keep their ordinary updated-time
+  position. Repeated clicks therefore keep one empty slot per target group; an
   empty slot remains persisted until the user deletes or archives it.
 - The conversation topbar's project crumb (or a "Temporary chat" crumb for a
   temporary session) opens a menu that moves an idle local conversation into
