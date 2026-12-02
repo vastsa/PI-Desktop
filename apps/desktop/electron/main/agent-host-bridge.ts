@@ -113,10 +113,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async prompt(request: TurnStartRequest) {
       const dispatchId = sessionMessageIdForPrompt(request);
       try {
-        const summary = await sessions.get(request.sessionId);
-        // A per-turn mode that would WIDEN the session's stored mode is a
-        // real escalation attempt — e.g. a queued remote turn whose session
-        // was lowered after admission. Refuse before the sidecar sees it.
+        // Host-core clamps ceiling-bound turns against the live session mode.
+        // Their queued effectivePermissionMode is only an admission snapshot.
+        const summary = request.permissionCeiling ? null : await sessions.get(request.sessionId);
         if (
           summary &&
           summary.permissionMode !== request.effectivePermissionMode &&
@@ -133,9 +132,8 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
             },
           );
         }
-        // A principal bound by the remote ceiling (a paired LAN browser) has
-        // it recorded on the durable turn; host-core then applies it to every
-        // tool decision of that turn, including its delegates.
+        // Host-core records the ceiling on the durable turn and applies it
+        // to each tool decision, including decisions for delegates.
         const promptRequest = {
           sessionId: request.sessionId,
           content: request.content,

@@ -855,27 +855,31 @@ fixtures; do not use a user's running instance.
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
   keep a Plan/Goal session for the Desktop-only case.
-- **Steps:** From the first browser, send a prompt and observe the pending tool
-  request. Enable its **Tool approvals** switch on Desktop, reload or reconnect,
-  allow one request and deny the next with a follow-up draft present. Race a
-  Desktop answer; retry the same request, reuse the key with a different decision,
-  try from a second browser, and disable the grant while a decision is in flight.
-  Repeat with a queued phone turn, a delegate and a turn that ends before the
-  response. Start a turn on Desktop and view a Plan/Goal from the browser.
-  Repeat with the session stored as `auto` (and `inherit` with an `auto`
-  default), then send the next turn from Desktop.
+- **Steps:** Pair the first browser, send a prompt under Ask, allow one request
+  and deny the next with a follow-up draft present. Race a Desktop answer,
+  retry the same request, reuse the key with a different decision, try from a
+  second browser, and disable the device's approvals during a decision. Check
+  the saved preference with a Desktop restart. Start a Desktop turn and view a
+  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  and Inherit with Auto as the Desktop default. Check queued delivery after a
+  mode change, delegated work, and a decision after its originating turn ends.
   Where ordinary browser input is supported, answer a typed choice question
   and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing alone shows the Desktop fallback. The opted-in device
-  sees only the supported tool action, no raw arguments, and only for one of
-  its own live requests. Allow runs the fixture once, deny does not run it,
-  and the first valid decision wins; drafts and Desktop navigation do not change.
-  Revoked, cross-device, mismatched, and already-settled requests cannot run.
-  Neither Plan/Goal nor a Desktop-originated request is web-approvable. The
-  browser cannot request a remembered grant or increase the stored permission
-  mode. Phone turns retain the `ask` ceiling even when queued or delegated;
-  the next Desktop turn uses the unchanged stored mode. A Host that cannot
-  record the ceiling refuses the send and keeps the draft.
+- **Expected:** Pairing enables one-time decisions for supported requests in
+  the device's own live turns. The card shows the operation label. Allow runs
+  the fixture once, and Deny prevents it from running. The first valid
+  decision wins. Drafts and Desktop navigation stay intact. Revoked,
+  cross-device, mismatched, and settled requests cannot run. Plan/Goal,
+  Desktop-originated requests, and requests from a device with approvals off
+  stay on Desktop. The browser has no operation for remembered grants or
+  changing the permission mode. Accept Edits allows in-workspace writes and
+  prompts for Bash. Explicit or inherited Auto lets both run. Queued work
+  follows the live Desktop policy within its recorded ceiling. A Host that
+  cannot record the ceiling refuses the send and keeps the draft.
+- **Automation:** The phone-sized browser E2E pairs and decides requests through
+  the HTTP listener. LAN integration tests cover scope, opt-out, and the
+  queued send through the Desktop bridge. Host-core's turn permission RPC
+  tests cover the live mode matrix and continuation guard.
 - **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
 - **Acceptance:** C, E; W04, W06.
 

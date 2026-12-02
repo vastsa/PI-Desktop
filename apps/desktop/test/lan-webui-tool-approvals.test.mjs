@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browser, createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
 
+const { createAgentHostBridge } = await import("../electron/main/agent-host-bridge.ts");
+const { IPC } = await import("@pi-desktop/shared");
+
 const sessionPath = "/v1/sessions/s-a1";
 const approvalPath = (id) => `${sessionPath}/tool-approvals/${id}`;
 
@@ -23,23 +26,17 @@ async function setup(t) {
   return { ...fixture, server, pair, origin };
 }
 
-test("a trusted browser can allow once and deny live tool requests from its own turn", async (t) => {
-  const { pair, origin, server, activeTurns, requestToolPermission, decisions, turns } = await setup(t);
-  const { client: phone, id } = await pair("Phone");
-  const { client: other, id: otherId } = await pair("Tablet");
+test("pairing lets a browser allow once and deny live tool requests from its own turn", async (t) => {
+  const { pair, origin, activeTurns, requestToolPermission, decisions, turns } = await setup(t);
+  const { client: phone } = await pair("Phone");
+  const { client: other } = await pair("Tablet");
   assert.equal((await phone.request("POST", `${sessionPath}/turns`, { text: "Check project files" })).status, 200);
   const turnId = activeTurns.get("s-a1");
   const requestId = requestToolPermission("s-a1");
   const decision = { turnId, decision: "allow-once" };
 
-  const waiting = (await phone.request("GET", sessionPath)).body;
-  assert.equal(waiting.waiting, "approval");
-  assert.equal(waiting.toolApproval ?? null, null, "pairing alone never grants approval");
-  assert.equal((await phone.request("POST", approvalPath(requestId), decision)).status, 403);
-  server.setToolApprovals(id, true);
-  server.setToolApprovals(otherId, true);
-
   const chat = (await phone.request("GET", sessionPath)).body;
+  assert.equal(chat.waiting, "approval");
   assert.deepEqual(chat.toolApproval, { requestId, turnId, toolName: "Bash" });
   assert.doesNotMatch(JSON.stringify(chat), /fixture-secret|fixture only|\/private\/workspace/);
   assert.equal((await other.request("GET", sessionPath)).body.toolApproval, null);
@@ -68,12 +65,14 @@ test("a trusted browser can allow once and deny live tool requests from its own 
 test("disabling tool approvals and ending a turn make a stale card inert", async (t) => {
   const { pair, server, activeTurns, decisions, requestToolPermission } = await setup(t);
   const { client, id } = await pair("Phone");
-  server.setToolApprovals(id, true);
   await client.request("POST", `${sessionPath}/turns`, { text: "Check project files" });
   const turnId = activeTurns.get("s-a1");
   const requestId = requestToolPermission("s-a1", "Edit");
   assert.equal((await client.request("GET", sessionPath)).body.toolApproval.requestId, requestId);
   server.setToolApprovals(id, false);
+  const chat = (await client.request("GET", sessionPath)).body;
+  assert.equal(chat.waiting, "approval");
+  assert.equal(chat.toolApproval, null, "Desktop can still decide");
   assert.equal((await client.request("POST", approvalPath(requestId), { turnId, decision: "allow-once" })).status, 403);
   server.setToolApprovals(id, true);
   activeTurns.delete("s-a1");
@@ -91,7 +90,6 @@ test("disabling tool approvals and ending a turn make a stale card inert", async
 test("revoking approval while the Host reads a pending request prevents dispatch", async (t) => {
   const { pair, server, activeTurns, decisions, requestToolPermission, workspaceDeps } = await setup(t);
   const { client, id } = await pair("Phone");
-  server.setToolApprovals(id, true);
   assert.equal((await client.request("POST", `${sessionPath}/turns`, { text: "Check project files" })).status, 200);
   const turnId = activeTurns.get("s-a1");
   const requestId = requestToolPermission("s-a1");
@@ -111,4 +109,74 @@ test("revoking approval while the Host reads a pending request prevents dispatch
   resume.resolve();
   assert.deepEqual(await response, { status: 403, body: { code: "TOOL_APPROVAL_DISABLED" } });
   assert.deepEqual(decisions, []);
+});
+
+test("revoking a device before its send is admitted keeps the turn from starting", { timeout: 5_000 }, async (t) => {
+  const { pair, server, turns, workspaceDeps } = await setup(t);
+  const { client, id } = await pair("Phone");
+  const host = workspaceDeps.getHost();
+  const read = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const call = host.call.bind(host);
+  t.mock.method(host, "call", async (method, params) => {
+    if (method === "session.list") {
+      read.resolve();
+      await resume.promise;
+    }
+    return call(method, params);
+  });
+
+  const sending = client.request("POST", `${sessionPath}/turns`, { text: "Check project files" });
+  await read.promise;
+  server.revoke(id);
+  resume.resolve();
+  assert.equal((await sending).status, 401);
+  assert.deepEqual(turns, []);
+});
+
+test("a paired browser submits and queues a turn under the Desktop permission policy", { timeout: 5_000 }, async (t) => {
+  const { pair, sessions, workspaceDeps } = await setup(t);
+  const { client } = await pair("Phone");
+  const session = sessions.find(({ id }) => id === "s-a1");
+  session.permissionMode = "auto";
+  const host = workspaceDeps.getHost();
+  const queued = [];
+  const prompts = [];
+  const drained = Promise.withResolvers();
+  const rpc = {
+    async call(method, params) {
+      if (method === "session.queuePush") {
+        queued.push(params);
+        return {};
+      }
+      if (method === "session.queueRemove") return { removed: true };
+      return host.call(method, params);
+    },
+  };
+  const { agentHost } = createAgentHostBridge({
+    channels: IPC.invoke,
+    getHost: () => rpc,
+    log: () => {},
+    async invoke(channel, [request]) {
+      assert.equal(channel, IPC.invoke.agentPrompt);
+      prompts.push(request);
+      if (prompts.length === 2) drained.resolve(request);
+      return { turnId: `runtime-${prompts.length}` };
+    },
+  });
+  workspaceDeps.getBridge().agentHost = agentHost;
+
+  const turnPath = `${sessionPath}/turns`;
+  const started = await client.request("POST", turnPath, { text: "Check project files", permissionMode: "ask" });
+  assert.equal(started.status, 200);
+  assert.equal(prompts[0].permissionMode, "auto", "only the Desktop policy determines the ceiling");
+  const followUp = await client.request("POST", turnPath, { text: "Check tests too", queue: true });
+  assert.equal(followUp.status, 200);
+  assert.equal(queued[0].permissionCeiling, "auto");
+
+  session.permissionMode = "ask";
+  agentHost.endTurn("s-a1", started.body.id, "completed");
+  const delivered = await drained.promise;
+  assert.equal(delivered.content, "Check tests too", "a Desktop mode change keeps the queued message");
+  assert.equal(delivered.permissionMode, "auto", "Host-core applies the live session mode under the ceiling");
 });

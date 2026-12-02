@@ -34,9 +34,7 @@ import {
   applyMessageUpdate,
   askToolOptionLabel,
   deltaStreamPayloadFits,
-  effectiveRemotePermissionMode,
   racpKindForAgentEvent,
-  remotePermissionCeiling,
   rolesAllowOperation,
 } from "@pi-desktop/shared";
 
@@ -61,6 +59,7 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
+import { TRUSTED_LAN_WEBUI_TURN, turnPermissionPolicy } from "./turn-permissions.js";
 import { hashInput, TurnQueue } from "./turn-queue.js";
 export { hashInput } from "./turn-queue.js";
 import { findActiveTurn, isActive, isTerminal, type TurnRecord } from "./turn-state.js";
@@ -100,6 +99,7 @@ export type StartTurnParams = {
   /** In-process only; a Host-started mode run continuation never queues. */
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
+  [TRUSTED_LAN_WEBUI_TURN]?: true;
   sessionId: string;
   idempotencyKey?: string;
   /** Main-private identity captured when authorizing a Live work scope. */
@@ -511,13 +511,10 @@ export class AgentHost {
         details: { expectedRevision: expected, revision: state.revision },
       });
     }
-    const ceilingInput = {
-      policy: this.policy,
-      pairedDevice: principal.pairedDevice ?? false,
-      approverOverride: principal.approverOverride ?? false,
-    };
-    const effectivePermissionMode = effectiveRemotePermissionMode({ ...ceilingInput, sessionMode: summary.permissionMode });
-    const permissionCeiling = remotePermissionCeiling(ceilingInput);
+    const { effectivePermissionMode, permissionCeiling } = turnPermissionPolicy(
+      summary.permissionMode, this.policy, principal,
+      summary.mode === "agent" && params[TRUSTED_LAN_WEBUI_TURN] === true,
+    );
     const admission: RacpTurnAdmission = forceQueue ? "queue" : params.admission ?? "reject_if_busy";
     const busy = this.isBusy(state);
     const modeOrigin = params[TRUSTED_MODE_ORIGIN];

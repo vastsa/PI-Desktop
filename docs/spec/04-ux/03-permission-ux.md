@@ -52,6 +52,12 @@ pending → denied
 - Replacing or resolving one request never removes another session's request
   or a newer request in the same session.
 
+For a paired [LAN WebUI device](../01-product/03-lan-webui-mvp.md#4-conversation-w04),
+the Desktop session's permission mode determines when tools need approval.
+The device can allow once or deny supported requests in its own live turn
+after pairing. Desktop handles all other decisions and can turn off browser
+tool approvals per device.
+
 ## 5. Waiting behavior
 
 - A local permission card has no automatic deadline or countdown.
