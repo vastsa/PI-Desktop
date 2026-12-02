@@ -1,4 +1,4 @@
-# Bundled File Manager uses the desktop SSH agent
+# ADR: Bundled File Manager uses the desktop SSH agent
 
 - Status: Accepted
 - Date: 2026-12-02
