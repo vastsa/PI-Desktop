@@ -47,43 +47,48 @@ export function sameProjectPath(
 }
 
 /**
- * Resolve a sidebar entry spelling onto the Host-confirmed spelling of the
- * same project. A fold is allowed only when the Host confirmed BOTH paths:
- * the raw spelling must itself appear exactly (after slash normalization)
- * among `hostPaths`, the spellings the Host resolved from the projects table
- * (see `04-data-storage.md`, Project path aliases).
- *
- * Resolving one session path does not confirm that a case-variant persisted
- * label names the same directory — on case-sensitive NTFS/WSL volumes it can
- * be an unrelated project — so an unconfirmed label keeps its own independent
- * entry. Remote identities and POSIX paths are returned unchanged, and
- * drive-letter / UNC / WSL prefixes are never lowercase-folded by the
- * renderer; alias confirmation is Host native path resolution's job.
+ * A Host-confirmed project identity for one raw sidebar spelling, produced by
+ * Main from native filesystem resolution plus the projects table
+ * (`pi-desktop/project/identities`).
  */
-export function foldToHostSpelling(
+export type HostProjectIdentity = {
+  /** The raw spelling the identity was resolved from (exact-match key). */
+  raw: string;
+  /** Host projects-table row id: the project identity, not a path. */
+  id: number | string;
+  /** The Host-confirmed spelling of the same project. */
+  path: string;
+};
+
+/**
+ * Resolve a sidebar entry spelling onto the Host project identity Main
+ * confirmed for that exact spelling. Matching is by normalized spelling
+ * only — the alias question ("do two case-variant spellings name the same
+ * directory?") is answered by native path resolution in Main, never by
+ * renderer-side case folding. An unconfirmed spelling resolves to `null`
+ * and keeps its own independent sidebar entry; remote identities and POSIX
+ * paths are never resolved, and drive-letter / UNC / WSL prefixes are never
+ * lowercase-folded by the renderer.
+ */
+export function resolveProjectIdentity(
   rawPath?: string | null,
-  hostPaths?: ReadonlyArray<string | null | undefined>,
-): string | null {
+  identities?: ReadonlyArray<HostProjectIdentity>,
+): HostProjectIdentity | null {
   const raw = normalizeProjectPath(rawPath);
   if (!raw) return null;
   // Remote ids are opaque; the Host cannot resolve them to a directory.
   if (raw.startsWith(REMOTE_PROJECT_PREFIX) || raw.startsWith(REMOTE_COLLAPSE_PREFIX)) {
-    return raw;
+    return null;
   }
   // Only Windows-local identities (drive letters, UNC/WSL UNC forms) are
-  // resolved against Host spellings; POSIX paths keep their exact spelling.
-  if (!/^[A-Za-z]:\//.test(raw) && !raw.startsWith("//")) return raw;
-  for (const host of hostPaths ?? []) {
-    const key = normalizeProjectPath(host);
-    if (!key) continue;
-    if (key.startsWith(REMOTE_PROJECT_PREFIX) || key.startsWith(REMOTE_COLLAPSE_PREFIX)) {
-      continue;
+  // resolved against Host identities; POSIX paths keep their exact spelling.
+  if (!/^[A-Za-z]:\//.test(raw) && !raw.startsWith("//")) return null;
+  for (const identity of identities ?? []) {
+    if (normalizeProjectPath(identity?.raw) === raw) {
+      const path = normalizeProjectPath(identity.path);
+      return path ? { raw, id: identity.id, path } : null;
     }
-    // Only an exact Host-confirmed identity may anchor this entry. A
-    // case-variant match is not confirmation: two spellings differing only
-    // by case stay independent until the Host confirms the alias.
-    if (key === raw) return key;
   }
   // No Host confirmation for this spelling — keep the raw identity.
-  return raw;
+  return null;
 }

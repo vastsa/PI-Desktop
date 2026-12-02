@@ -33,13 +33,14 @@ import { SidebarCollaborationList, visibleCollaborationSessionOrder, type Collab
 import { useSidebarFamilyPages } from "../features/sessions/useSidebarFamilyPages";
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
-  foldToHostSpelling,
   getGlobalPinnedSessions,
   normalizeProjectPath,
   projectPathKey,
+  resolveProjectIdentity,
   sameProjectPath,
   sessionArchived,
   sessionPinned,
+  type HostProjectIdentity,
 } from "../lib/sidebar-session-groups";
 import {
   updateProjectSessionExpansion,
@@ -732,21 +733,59 @@ export function Sidebar({
     [pinnedSessions],
   );
 
-  const projectEntries = useMemo(() => {
-    const byPath = new Map<string, ProjectEntry>();
-    // Spellings the Host resolved from the projects table. A raw tab or
-    // workspace spelling is resolved onto a Host spelling only when the Host
-    // confirmed that exact spelling (see 04-data-storage.md, Project path
-    // aliases); a case-variant persisted label is not Host-confirmed and
-    // keeps its own sidebar entry.
-    const hostSpellings = filtered.flatMap((session) =>
-      session.projectPath ? [session.projectPath] : [],
+  // Host-confirmed project identities for the raw sidebar spellings. Main
+  // resolves each spelling natively (realpath) and matches it against the
+  // projects table, so two case-variant spellings of one directory share a
+  // project id while distinct case-sensitive directories stay apart; the
+  // renderer never folds case itself.
+  const [hostIdentities, setHostIdentities] = useState<HostProjectIdentity[]>([]);
+  const identityInputs = useMemo(() => {
+    const inputs = [...openProjectPaths];
+    if (workspace?.path) inputs.push(workspace.path);
+    for (const session of filtered) {
+      if (session.projectPath) inputs.push(session.projectPath);
+    }
+    return inputs;
+  }, [openProjectPaths, workspace?.path, filtered]);
+  useEffect(() => {
+    if (identityInputs.length === 0) {
+      setHostIdentities([]);
+      return;
+    }
+    let cancelled = false;
+    void api.resolveProjectIdentities(identityInputs).then(
+      (resolved) => {
+        if (cancelled) return;
+        const identities: HostProjectIdentity[] = [];
+        for (const [raw, hit] of Object.entries(resolved.identities ?? {})) {
+          if (hit) identities.push({ raw, id: hit.id, path: hit.path });
+        }
+        setHostIdentities(identities);
+      },
+      () => {
+        if (!cancelled) setHostIdentities([]);
+      },
     );
+    return () => { cancelled = true; };
+  }, [identityInputs]);
+
+  const projectEntries = useMemo(() => {
+    const byKey = new Map<string, ProjectEntry>();
+    // Host-confirmed project identities for the raw tab/workspace/session
+    // spellings, resolved by Main from native filesystem resolution plus the
+    // projects table (`hostIdentities` below). Neither matching nor aliasing
+    // happens here: a spelling consumes the identity Main confirmed for that
+    // exact spelling, and entries merge on the Host project id — the same
+    // identity the session's `projectPath` carries. An unconfirmed spelling
+    // keeps its own entry.
+    const identityOf = (rawPath?: string | null) => resolveProjectIdentity(rawPath, hostIdentities);
     const add = (rawPath: string, name?: string, branch?: string, open = false) => {
-      const path = foldToHostSpelling(rawPath, hostSpellings) ?? rawPath;
+      const identity = identityOf(rawPath);
+      const path = identity?.path ?? rawPath;
       const normalized = projectPathKey(path);
       if (!normalized) return;
-      const existing = byPath.get(normalized);
+      const key = identity ? `host-project:${identity.id}` : normalized;
+      const existing = byKey.get(key);
       if (existing) {
         existing.open ||= open;
         if (name && existing.name === projectName(existing.path)) existing.name = name;
@@ -754,7 +793,7 @@ export function Sidebar({
         return;
       }
       const meta = projectMetaFor(path, projectMeta);
-      byPath.set(normalized, {
+      byKey.set(key, {
         path,
         displayPath: openProjects.find((project) => sameProjectPath(project.path, path))?.remote?.path
           ?? (sameProjectPath(workspace?.path, path) ? workspace?.remote?.path : undefined),
@@ -775,14 +814,17 @@ export function Sidebar({
     }
     if (workspace?.path) add(workspace.path, workspace.name, workspace.branch, true);
     for (const session of filtered) {
-      const sessionPath = projectPathKey(session.projectPath);
-      if (!sessionPath) continue;
       // A closed project remains discoverable in Projects, but its historical
       // sessions must not recreate a sidebar tab that the user just closed.
-      const entry = byPath.get(sessionPath);
+      const identity = identityOf(session.projectPath);
+      const key = identity
+        ? `host-project:${identity.id}`
+        : projectPathKey(session.projectPath);
+      if (!key) continue;
+      const entry = byKey.get(key);
       if (entry) entry.sessions.push(session);
     }
-    const result = [...byPath.values()].filter(
+    const result = [...byKey.values()].filter(
       (entry) => showArchived || !entry.meta.archived,
     );
     for (const entry of result) entry.sessions.sort(compareSessions);
@@ -819,6 +861,7 @@ export function Sidebar({
     displayProjectSort,
     sessionMeta,
     compareSessions,
+    hostIdentities,
   ]);
 
   // Look up project entries by normalized path so session rows can fetch the
