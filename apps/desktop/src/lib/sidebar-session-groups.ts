@@ -6,10 +6,11 @@ import {
   type SessionMeta,
 } from "./sidebar-preferences.ts";
 export {
-  foldToHostSpelling,
   normalizeProjectPath,
   projectPathKey,
+  resolveProjectIdentity,
   sameProjectPath,
+  type HostProjectIdentity,
 } from "./project-path.ts";
 import { normalizeProjectPath, projectPathKey, sameProjectPath } from "./project-path.ts";
 

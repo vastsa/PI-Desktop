@@ -85,7 +85,7 @@ test("sidebar hover refreshes the active project branch without activating a pro
 
 test("closed projects are not recreated from historical sidebar sessions", () => {
   assert.doesNotMatch(sidebarSource, /add\(session\.projectPath\)/);
-  assert.match(sidebarSource, /const entry = byPath\.get\(sessionPath\)/);
+  assert.match(sidebarSource, /const entry = byKey\.get\(key\)/);
   assert.match(sidebarSource, /if \(entry\) entry\.sessions\.push\(session\)/);
 });
 
