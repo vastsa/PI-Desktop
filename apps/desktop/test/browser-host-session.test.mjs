@@ -11,7 +11,7 @@ function deferred() {
   return { promise, resolve };
 }
 function harness() {
-  const roots = [], loads = [], panes = [], published = [], reveals = [];
+  const roots = [], loads = [], panes = [], published = [], presented = [], reveals = [];
   const createPane = (onState) => {
     let state = null;
     const pane = {
@@ -40,6 +40,7 @@ function harness() {
       return done.promise.then(root => root ? [root, "/scratch/" + sessionId] : ["/scratch/" + sessionId]);
     },
     onState: (state) => published.push(state),
+    onPresentationState: (state) => presented.push(state),
     onRevealView: (sessionId, tabId) => reveals.push({ sessionId, tabId }),
   });
   const surface = (visible = true) => host.setChromeSurface({
@@ -48,7 +49,7 @@ function harness() {
   });
   surface();
   host.setGuestHole("pi.browser", { x: 0, y: 30, width: 400, height: 570 });
-  return { host, roots, loads, panes, published, reveals, surface };
+  return { host, roots, loads, panes, published, presented, reveals, surface };
 }
 async function open(h, sessionId, tabId, url) {
   h.host.setChromeSession(sessionId, tabId, url);
@@ -67,6 +68,26 @@ test("BrowserPreview prepares a new resource tab without navigating or rewriting
   h.host.setChromeSession("A", "one", "A.html");
   assert.equal(h.host.getState().url, "A.html");
   assert.equal(h.loads.length, 2, "switching back must reuse the page");
+});
+
+test("the Browser chrome receives an already-loaded local preview on first attachment", async (t) => {
+  const h = harness();
+  t.after(() => h.host.dispose());
+  h.surface(false);
+  h.host.setGuestVisible("pi.browser", false);
+  await open(h, "A", "preview", "/projects/A/preview.html");
+  assert.throws(() => h.host.getStateForPlugin(), { code: "UNAVAILABLE" });
+  const current = h.host.getState();
+  assert.equal(current.url, "/projects/A/preview.html");
+  assert.equal(current.isLoading, false);
+
+  h.presented.length = 0;
+  h.surface();
+  assert.deepEqual(h.presented, [current]);
+  h.host.setGuestVisible("pi.browser", true);
+  assert.equal(h.panes[0].visible, true);
+  h.surface();
+  assert.equal(h.presented.length, 1, "bounds updates must not replay presentation state");
 });
 
 test("background navigation runs in that session's last selected tab", async () => {
