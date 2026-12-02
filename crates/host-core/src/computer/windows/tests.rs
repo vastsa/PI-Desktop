@@ -322,3 +322,113 @@ mod secure_desktop {
         );
     }
 }
+
+#[cfg(test)]
+mod native_validation {
+    use super::*;
+    use crate::computer::policy::{refusal_for_target, Denylist};
+    use crate::computer::TargetRefusal;
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    /// An isolated top-level window with 70 child buttons, so a uid past the
+    /// former 64-sibling resolve bound exists on a real desktop. WinForms
+    /// exposes the buttons to UI Automation through the MSAA bridge.
+    struct ButtonWindow(Child);
+
+    impl ButtonWindow {
+        fn spawn() -> Self {
+            let script = concat!(
+                "Add-Type -AssemblyName System.Windows.Forms;",
+                "$f = New-Object System.Windows.Forms.Form;",
+                "$f.Text = 'PI computer validation';",
+                "$f.Width = 420; $f.Height = 900;",
+                "for ($i = 0; $i -lt 70; $i++) {",
+                "$b = New-Object System.Windows.Forms.Button;",
+                "$b.Text = 'b' + $i; $b.Left = 10; $b.Top = 10 + ($i * 10);",
+                "$b.Width = 380; $b.Height = 9; $f.Controls.Add($b) };",
+                "[System.Windows.Forms.Application]::Run($f)",
+            );
+            let child = Command::new("powershell.exe")
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .spawn()
+                .expect("powershell.exe");
+            Self(child)
+        }
+    }
+
+    impl Drop for ButtonWindow {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Wait for the child's window to be enumerated as a target.
+    fn wait_for_target(desktop: &WindowsDesktop, pid: u32) -> Option<RawTarget> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if let Ok(targets) = desktop.list_targets() {
+                if let Some(found) = targets
+                    .into_iter()
+                    .find(|target| target.target.pid == pid as i32)
+                {
+                    return Some(found);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        None
+    }
+
+    /// The full native path on one isolated window: the pointer actions are
+    /// advertised for a node with bounds, a uid past the former 64-sibling
+    /// bound resolves and dispatches, and the executable identity is what the
+    /// denylist matches (#2727).
+    #[test]
+    #[ignore = "opens an isolated WinForms window on the live desktop"]
+    fn the_native_flow_advertises_pointer_actions_and_resolves_a_far_uid() {
+        let _guard = desktop();
+        let window = ButtonWindow::spawn();
+        let desktop = WindowsDesktop::new();
+        let raw = wait_for_target(&desktop, window.0.id()).expect("the test window appears");
+        let inspection = desktop
+            .inspect(&raw.target, 400)
+            .expect("inspect the test window");
+        assert!(
+            inspection.nodes.iter().any(|node| {
+                node.actions.contains(&ActionKind::RightClick)
+                    && node.actions.contains(&ActionKind::DoubleClick)
+            }),
+            "a node with bounds advertises the physical pointer actions"
+        );
+        let far = inspection
+            .nodes
+            .iter()
+            .find(|node| {
+                parse_uid(&node.uid)
+                    .map(|(path, _)| path.iter().sum::<usize>() > 64)
+                    .unwrap_or(false)
+            })
+            .expect("a uid past the former 64-sibling bound");
+        let action = Action {
+            kind: Some(ActionKind::Click),
+            uid: Some(far.uid.clone()),
+            ..Default::default()
+        };
+        desktop
+            .perform(&raw.target, Some(&far.uid), &action)
+            .expect("resolve and dispatch a uid past the former bound");
+        assert_eq!(
+            super::super::ffi::process_image_name(window.0.id()).as_deref(),
+            Some("powershell.exe"),
+            "the executable identity is what the denylist matches"
+        );
+        let denylist = Denylist::new(&["powershell.exe".to_string()]);
+        assert_eq!(
+            refusal_for_target(&raw, &[], &denylist),
+            Some(TargetRefusal::Denylisted)
+        );
+        drop(window);
+    }
+}
