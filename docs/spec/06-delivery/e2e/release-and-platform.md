@@ -1093,13 +1093,17 @@
   does not download. Then surface a newer version and verify automatic
   downloading resumes. 6) Launch the portable ZIP profile and confirm Manual
   is the default; inspect the warning before explicitly selecting Automatic.
-  7) On the installed package, switch from Automatic to Manual during an
-  active download. Verify the transfer stops, progress clears, and quitting
+  7) On the installed package, verify the preference selector remains enabled
+  during a download, then switch from Automatic to Manual. Verify the HTTP
+  connection closes (also after a redirect), progress clears, and quitting
   cannot install it. Repeat with a delayed check result that exposes its
   cancellation token only after Manual is selected. Switch back to Automatic
   before cancellation finishes and verify the same version downloads again
   after cleanup; late progress/completion from the cancelled transfer must
   not enable installation.
+  8) After a download completes, switch to Manual and back to Automatic.
+  Verify an already-settled download does not block retry, the verified cached
+  installer is reused, and Restart to update hands it to the native installer.
 - **Expected**: The preference persists per installation. Manual performs
   discovery only and stores the last reminded version so repeated checks and
   app restarts do not repeat the notice; the Info row remains actionable. A
@@ -1117,8 +1121,16 @@
 - **Status**: Setting selection/persistence covered by
   `pnpm test:e2e:settings-scroll`; dismissal, preference changes during download,
   delayed check results, and returning to automatic delivery are covered
-  by `updater-controller.test.mjs`. Packaged Windows installer journey remains
-  runner validation.
+  by `updater-controller.test.mjs`. `pnpm test:e2e:updater` runs a packaged Linux
+  Electron fixture (`app.isPackaged === true`) with the production Settings
+  page, preload, settings IPC, controller, and real `AppImageUpdater`. A
+  loopback feed verifies redirect cancellation, preference persistence across
+  process restarts, no installation on Manual quit, cached retry after
+  settlement, checksum verification, and installer file replacement/launch.
+  The Host settings store is a disposable JSON fixture; the installer payload
+  is a harmless executable that records its launch. This does not qualify
+  released AppImage/FUSE loading, NSIS, or signed macOS installation; those
+  native release journeys remain runner validation.
 
 ## E2E-217: Windows host starts on a clean x64-emulated ARM64 install
 
