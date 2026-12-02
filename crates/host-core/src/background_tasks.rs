@@ -409,6 +409,11 @@ fn register_task(
     (task, stop_rx)
 }
 
+/// A daemon descendant may keep the launcher's output pipes open long after a
+/// normal exit. Once the launcher has exited and its job is released, output
+/// draining is bounded instead of waiting forever for EOF.
+const OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Drain pipes into the shared rings, honour the stop signal, and record the
 /// terminal state. Detached from any turn: only a stop request or host
 /// shutdown ends it.
@@ -431,6 +436,7 @@ async fn supervise(
     let mut stopping = false;
     let mut stop_signal_sent = false;
     let mut lifecycle_failed = false;
+    let mut output_abandoned = false;
     let mut stdout_decoder = tools::Utf8Decoder::default();
     let mut stderr_decoder = tools::Utf8Decoder::default();
     // Reaping the process and draining its output are separate completion
@@ -444,8 +450,16 @@ async fn supervise(
             waited = &mut wait, if exit.is_none() => {
                 let cleanup = if stop_signal_sent && matches!(waited, Ok(Ok(_))) {
                     runner.ownership.cleanup_after_stopped_exit(runner.pid).await
-                } else {
+                } else if stop_signal_sent {
                     runner.ownership.terminate_fail_closed(runner.pid)
+                } else {
+                    // A normal exit must not kill detached descendants the
+                    // launcher left behind (daemons, orphaned grandchildren):
+                    // drop the job's kill-on-close containment instead of
+                    // terminating the tree. Stop, host shutdown, and a failed
+                    // stop keep the fail-closed semantics above.
+                    runner.ownership.release();
+                    Ok(())
                 };
                 exit = Some(waited);
                 if let Err(error) = cleanup {
@@ -465,7 +479,27 @@ async fn supervise(
                     }
                 }
             }
-            chunk = chunk_rx.recv(), if !output_closed => {
+            chunk = async {
+                if exit.is_some() {
+                    // The launcher is gone and its job released: a daemon
+                    // descendant may hold the pipes forever, so bound the
+                    // wait instead of blocking the supervisor on EOF.
+                    match tokio::time::timeout(
+                        OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT,
+                        chunk_rx.recv(),
+                    )
+                    .await
+                    {
+                        Ok(chunk) => chunk,
+                        Err(_) => {
+                            output_abandoned = true;
+                            None
+                        }
+                    }
+                } else {
+                    chunk_rx.recv().await
+                }
+            }, if !output_closed => {
                 let Some((is_stdout, bytes)) = chunk else {
                     output_closed = true;
                     continue;
@@ -485,6 +519,14 @@ async fn supervise(
         }
     }
     for reader in [stdout_reader, stderr_reader] {
+        if output_abandoned {
+            // The readers keep the abandoned pipes' read ends; aborting drops
+            // them so a daemon descendant's next write fails instead of
+            // buffering unbounded. This is an expected post-exit drain give-up,
+            // not a lifecycle failure.
+            reader.abort();
+            continue;
+        }
         match reader.await {
             Ok(Ok(())) => {}
             result => {
