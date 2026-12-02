@@ -236,7 +236,11 @@ class InspectSessions {
         await this.send("Overlay.setInspectMode", { mode: "none", highlightConfig: HIGHLIGHT_CONFIG }, sessionId);
         await this.send("Overlay.disable", undefined, sessionId);
       } catch (error) {
-        // The page or frame is gone, navigating, or its debugger session was
+        // A frame session only refuses once its frame is gone (a navigation
+        // tears cross-origin frames down before their detach event arrives),
+        // and its inspect mode went with it.
+        if (sessionId) continue;
+        // The page is gone, navigating, or its debugger session was
         // recovered; inspect mode does not outlive either. Keep it visible.
         console.warn("Browser element pick cleanup failed", error);
       }
@@ -254,12 +258,12 @@ class InspectSessions {
     this.wc.debugger.removeListener("message", this.onMessage);
     const frames = [...this.frames].reverse();
     this.frames.clear();
-    // Nested frames first, each through the session that attached it.
+    // Nested frames first, each through the session that attached it. A
+    // refusal means the frame (or the frame holding it) is already gone,
+    // which detached its session too.
     for (const [sessionId, parent] of frames) {
       if (!isDebuggerAttached(this.wc)) return;
-      await this.send("Target.detachFromTarget", { sessionId }, parent).catch((error: unknown) => {
-        console.warn("Browser element pick frame detach failed", error);
-      });
+      await this.send("Target.detachFromTarget", { sessionId }, parent).catch(() => undefined);
     }
   }
 

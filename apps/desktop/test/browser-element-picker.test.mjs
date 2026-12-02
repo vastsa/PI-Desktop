@@ -15,7 +15,7 @@ const settled = () => new Promise(setImmediate);
 
 // A guest WebContents seen through the events the picker listens to, plus a
 // CDP `send` that answers element-reading commands from fixtures.
-function guest({ responses = {}, failOn } = {}) {
+function guest({ responses = {}, failOn, gone = new Set() } = {}) {
   const wc = new EventEmitter();
   wc.debugger = new EventEmitter();
   wc.debugger.attached = true;
@@ -28,6 +28,7 @@ function guest({ responses = {}, failOn } = {}) {
   const send = async (method, params, sessionId) => {
     sent.push({ method, params, sessionId });
     if (method === failOn) throw new Error(`${method} failed`);
+    if (gone.has(sessionId)) throw new Error("Session with given id not found.");
     return responses[method] ?? {};
   };
   const listeners = () => wc.listenerCount("did-start-navigation") + wc.listenerCount("before-input-event")
@@ -202,6 +203,26 @@ test("frames that leave on their own are not detached again, and late frames are
   const detached = g.sent.filter((call) => call.method === "Target.detachFromTarget").map((call) => call.params.sessionId);
   assert.deepEqual(detached, ["f3", "f2"]);
   assert(!g.methods().includes("Overlay.enable@f3"), "a frame arriving after the pick ended is not inspected");
+  assert.equal(g.listeners(), 0);
+});
+
+test("a navigation that tears a frame down ends the pick without cleanup noise", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const gone = new Set();
+  const g = guest({ responses: readable, gone });
+  const pending = pickElement(g.wc, new AbortController().signal, g.send);
+  await settled();
+  g.event("Target.attachedToTarget", { sessionId: "f1", targetInfo: { type: "iframe" } });
+  await settled();
+  // The frame's process is gone before its detach event reaches Main.
+  gone.add("f1");
+  g.wc.emit("did-start-navigation", {}, "https://fixture.invalid/next", false, true);
+  assert.deepEqual(await pending, { status: "cancelled" });
+  assert.deepEqual(g.methods().slice(-5), [
+    "Overlay.setInspectMode:none", "Overlay.disable", "Overlay.setInspectMode:none@f1",
+    "Target.setAutoAttach:off", "Target.detachFromTarget",
+  ], "the page leaves inspect mode and the gone frame is still let go");
+  assert.equal(warnings.mock.callCount(), 0, "a gone frame is expected, not a failure");
   assert.equal(g.listeners(), 0);
 });
 
