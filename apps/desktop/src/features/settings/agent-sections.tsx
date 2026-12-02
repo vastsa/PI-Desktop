@@ -146,6 +146,16 @@ export function UpdatesRow({
         {t("updates.viewRelease")}
       </Button>
     );
+  } else if (update?.status === "available" && update.mode === "in-app") {
+    action = (
+      <Button
+        variant="primary"
+        onClick={() => void api.updatesDownload().catch(() => undefined)}
+      >
+        <IconDownload size={14} />
+        {t("updates.download")}
+      </Button>
+    );
   } else {
     // A failed check flips the primary action into an explicit retry; while a
     // check or download runs the button stays visible but inert.

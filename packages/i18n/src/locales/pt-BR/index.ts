@@ -206,6 +206,7 @@ export const ptBR = {
     checking: "Verificando atualizações…",
     upToDate: "Você está na versão mais recente.",
     available: "A versão {{version}} está disponível.",
+    download: "Baixar atualização",
     downloading: "Baixando atualização… {{percent}}%",
     downloaded: "A versão {{version}} está pronta para ser instalada.",
     restart: "Reiniciar para atualizar",

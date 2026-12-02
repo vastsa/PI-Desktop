@@ -138,10 +138,6 @@ export class AppUpdaterController {
   private state: UpdateState;
   /** Version whose notice the user dismissed; cleared when a new one appears. */
   private dismissedVersion?: string;
-  private activeDownloadCancellation?: {
-    version: string;
-    cancel: () => void;
-  };
   private manualRequested = false;
   private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
@@ -352,11 +348,8 @@ export class AppUpdaterController {
     const preferenceChanged =
       effectivePreference !== this.preference || mode !== previousMode;
     this.preference = effectivePreference;
-    const dismissed =
-      this.state.availableVersion !== undefined &&
-      this.dismissedVersion === this.state.availableVersion;
-    this.autoUpdater.autoDownload = mode === "in-app" && !dismissed;
-    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !dismissed;
+    this.autoUpdater.autoDownload = mode === "in-app";
+    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app";
     if (!preferenceChanged) return;
 
     const patch: Partial<UpdateState> = {
@@ -395,31 +388,35 @@ export class AppUpdaterController {
   }
 
   /**
-   * Records the user's decision to stop nudging about `availableVersion`
-   * until a newer version is detected (#1317). The banner hides itself from
-   * the pushed `dismissed` flag, so the decision survives restarts.
+   * Hides the ambient update banner without interrupting automatic delivery.
+   *
+   * - While downloading, only collapses the progress notice so the transfer
+   *   continues silently in the background and can notify once downloaded.
+   * - For downloaded or manual-available notices, persists banner dismissal for
+   *   `availableVersion` until a newer version appears or the user explicitly
+   *   checks/downloads, while keeping Settings and install-on-quit actionable.
    */
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
     if (!version) return;
+    if (this.state.status === "downloading") {
+      this.setState({ dismissed: true });
+      return;
+    }
     this.dismissedVersion = version;
-    if (this.state.mode === "in-app") {
-      this.autoUpdater.autoDownload = false;
-      this.autoUpdater.autoInstallOnAppQuit = false;
-    }
-    this.setState({
-      status:
-        this.state.status === "downloading" || this.state.status === "downloaded"
-          ? "available"
-          : this.state.status,
-      progressPercent: undefined,
-      dismissed: true,
-    });
-    if (this.activeDownloadCancellation?.version === version) {
-      this.activeDownloadCancellation.cancel();
-      this.activeDownloadCancellation = undefined;
-    }
+    this.setState({ dismissed: true });
     await this.persistDismissedVersionInOrder(version);
+  }
+
+  private clearDismissal(): void {
+    const hadPersisted = this.dismissedVersion !== undefined;
+    this.dismissedVersion = undefined;
+    if (hadPersisted) {
+      void this.persistDismissedVersionInOrder(null);
+    }
+    if (this.state.dismissed) {
+      this.setState({ dismissed: false });
+    }
   }
 
   private persistDismissedVersionInOrder(version: string | null): Promise<void> {
@@ -439,18 +436,10 @@ export class AppUpdaterController {
     result: Awaited<ReturnType<AppUpdater["checkForUpdates"]>>,
   ): void {
     const downloadPromise = result?.downloadPromise;
-    const cancellationToken = result?.cancellationToken;
-    if (!downloadPromise || !cancellationToken) return;
-    this.activeDownloadCancellation = {
-      version: result.updateInfo.version,
-      cancel: () => cancellationToken.cancel(),
-    };
+    if (!downloadPromise) return;
     // electron-updater emits `error` or `update-cancelled` before rejecting
     // this promise. The event handlers own diagnostics and state transitions.
     void downloadPromise.catch(() => undefined);
-    if (this.dismissedVersion === result.updateInfo.version) {
-      cancellationToken.cancel();
-    }
   }
 
   private attachListeners() {
@@ -497,7 +486,7 @@ export class AppUpdaterController {
         void this.persistDismissedVersionInOrder(null);
       }
       const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      const automatic = this.state.mode === "in-app";
       this.autoUpdater.autoDownload = automatic;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
@@ -528,7 +517,6 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
-      if (this.dismissedVersion === this.state.availableVersion) return;
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.
@@ -539,8 +527,7 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
       const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
-      this.activeDownloadCancellation = undefined;
+      const automatic = this.state.mode === "in-app";
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
         status: automatic ? "downloaded" : "available",
@@ -554,15 +541,15 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-cancelled", (info: UpdateInfo) => {
-      if (this.activeDownloadCancellation?.version === info.version) {
-        this.activeDownloadCancellation = undefined;
+      if (
+        this.state.status === "downloading" &&
+        this.state.availableVersion === info.version
+      ) {
+        this.setState({
+          status: "available",
+          progressPercent: undefined,
+        });
       }
-      if (this.dismissedVersion !== info.version) return;
-      this.setState({
-        status: "available",
-        progressPercent: undefined,
-        dismissed: true,
-      });
     });
     this.autoUpdater.on("error", (error: Error) => {
       // Auto checks fail quietly (offline, private repo, rate limits);
@@ -599,6 +586,11 @@ export class AppUpdaterController {
     if (this.state.mode === "disabled") {
       throw new Error("updates are disabled in development builds");
     }
+    const manual = Boolean(options.manual);
+    if (manual) {
+      this.manualRequested = true;
+      this.clearDismissal();
+    }
     if (
       this.state.status === "checking" ||
       this.state.status === "downloading" ||
@@ -606,7 +598,7 @@ export class AppUpdaterController {
     ) {
       return this.state;
     }
-    this.manualRequested = Boolean(options.manual);
+    this.manualRequested = manual;
     const timeoutMs = this.manualRequested
       ? MANUAL_CHECK_TIMEOUT_MS
       : AUTO_CHECK_TIMEOUT_MS;
@@ -645,15 +637,37 @@ export class AppUpdaterController {
     return this.state;
   }
 
-  /** Explicit download for in-app installs when a check was manual-only. */
+  /** Explicit download for in-app installs when an update is available. */
   async download(): Promise<UpdateState> {
+    await this.ensureSettingsLoaded();
     if (this.state.mode !== "in-app") {
       throw new Error("in-app download is not supported on this install");
     }
+    this.manualRequested = true;
+    this.clearDismissal();
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
     }
-    await this.autoUpdater.downloadUpdate();
+    this.autoUpdater.autoDownload = true;
+    this.autoUpdater.autoInstallOnAppQuit = true;
+    this.setState({
+      status: "downloading",
+      progressPercent: 0,
+      error: undefined,
+      dismissed: false,
+    });
+    try {
+      await this.autoUpdater.downloadUpdate();
+    } catch (error) {
+      if (this.getState().status === "downloading") {
+        this.setState({
+          status: "error",
+          error: error instanceof Error ? error.message : String(error),
+          progressPercent: undefined,
+        });
+      }
+      throw error;
+    }
     return this.state;
   }
 

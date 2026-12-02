@@ -176,9 +176,11 @@ test("updater gates delivery mode by platform and delivery policy", () => {
 test("renderer exposes the updates API, banner and settings row", () => {
   assert.match(apiSource, /updatesGetState:/);
   assert.match(apiSource, /updatesCheck:/);
+  assert.match(apiSource, /updatesDownload:/);
   assert.match(apiSource, /updatesInstall:/);
   assert.match(bannerSource, /update\.dismissed === true/);
   assert.match(bannerSource, /api\.updatesDismiss\(\)/);
+  assert.match(bannerSource, /setDismissedState\(null\)/);
   assert.match(apiSource, /onUpdateState:/);
   assert.match(bannerSource, /updates\.restart/);
   assert.match(bannerSource, /updates\.viewRelease/);
@@ -191,6 +193,8 @@ test("renderer exposes the updates API, banner and settings row", () => {
   assert.match(settingsSource, /<UpdatesRow[\s\S]*currentVersion=\{version\?\.version\}/);
   assert.match(settingsSource, /settings=\{settings\}/);
   assert.match(settingsSource, /saveSettings=\{saveSettings\}/);
+  assert.match(settingsSource, /api\.updatesDownload\(\)/);
+  assert.match(settingsSource, /updates\.download/);
   assert.match(settingsSource, /update-settings-notes/);
   assert.match(settingsSource, /updates\.whatsNew/);
   assert.match(settingsSource, /updates\.releaseNotes/);
@@ -232,6 +236,7 @@ test("check-for-updates is reachable from the application menu", () => {
     assert.match(source, /updates: \{/);
     for (const key of [
       "upToDate",
+      "download",
       "downloading",
       "downloaded",
       "restart",

@@ -46,8 +46,11 @@ the packaged `app-update.yml`, adopts existing baselines and staged updates from
 `%LOCALAPPDATA%`, preserves unknown or already-populated destinations, and
 removes the legacy directory only when empty. D628 adds a persisted per-install
 `updatePreference` (`automatic` or `manual`) in Host-owned app settings, excluded
-from portable configuration sync, plus a persisted banner dismissal that cancels
-the download and install-on-quit for that version. D364 keeps the ambient banner
+from portable configuration sync, plus ambient banner dismissal: closing a
+downloading banner only collapses the notice while the transfer continues in the
+background, and closing a downloaded or manual-available notice hides the banner
+without cancelling download, blocking install-on-quit, or preventing manual
+check/download recovery in Settings. D364 keeps the ambient banner
 consistent with that stored state.
 
 ## Consequences
