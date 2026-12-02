@@ -620,6 +620,26 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--ct-inline-padding);
+  /* The band stops one control-gap short of the viewport-fixed work-panel
+   * toggle, and beneath that toggle the transcript scrolls all the way to the
+   * window's top edge — with no band there, the scrolling content showed
+   * straight through the toggle's unpainted seat (issue #2713). Shift the band
+   * right over that strip and spend the same width as padding: the band now
+   * paints and drags across the toggle's seat, while every content edge —
+   * including the clamped action group — stays exactly where it was, because
+   * the margin and the extra padding cancel. The shift is the clamp's
+   * overshoot past the window's right-hand control lane (Windows/Linux) or
+   * bare edge (macOS): toggle-right − control-lane = inset on both platforms. */
+  margin-right: calc(
+    -1 *
+      (
+        var(--ds-work-panel-toggle-inset) + var(--ds-work-panel-toggle-size) +
+          8px - var(--ct-inline-padding)
+      )
+  );
+  padding-right: calc(
+    var(--ds-work-panel-toggle-inset) + var(--ds-work-panel-toggle-size) + 8px
+  );
   background: var(--ds-bg-primary);
   /* Keep the conversation surface visually continuous with the titlebar. */
   border-bottom: 0;
