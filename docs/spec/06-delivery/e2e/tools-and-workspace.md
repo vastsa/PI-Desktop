@@ -709,6 +709,9 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
