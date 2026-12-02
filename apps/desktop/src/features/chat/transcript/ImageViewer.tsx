@@ -1,29 +1,27 @@
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useChatNativeFilesAllowed, useChatSessionCapability } from "../../../hooks/use-chat-session-capability";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { IconChevronLeft, IconChevronRight, IconClose, IconDownload, IconExternal, IconFolder, IconMinus, IconPlus } from "../../../components/icons";
+import { IconChevronLeft, IconChevronRight, IconClose, IconDownload, IconExternal, IconFolder, IconGlobe, IconMinus, IconPlus } from "../../../components/icons";
 import { Button, TooltipButton } from "../../../components/ui";
-import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
-import { api } from "../../../lib/api";
 import { useBlockingOverlay } from "../../../lib/blocking-overlay";
 import { portalToBody } from "../../../lib/portal-visibility";
-import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
-import { useAppStore } from "../../../stores/app-store";
-import { CopyGeneratedImageButton, useCopyGeneratedImage, useGeneratedImageContextMenu } from "./CopyGeneratedImageButton";
-import { generatedImageDownloadName } from "./generated-image-download";
-import { GeneratedImageThumbnail, type GeneratedImageRef } from "./GeneratedImageThumbnail";
+import { CopyGeneratedImageButton, useCopyGeneratedImage, useImageContextMenu } from "./CopyGeneratedImageButton";
+import { ImageViewerThumbnail, useImageViewerSource, type ImageViewerItem } from "./ImageViewerThumbnail";
 
-export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose, focusReturnRef }: {
-  images: GeneratedImageRef[];
+/**
+ * Modal zoom viewer shared by generated images and transcript images. A local
+ * item is read through the bounded host image reader and offers copy,
+ * download, reveal, and the side panel; a remote item is only displayed, so it
+ * offers the browser instead.
+ */
+export function ImageViewer({ items, selectedIndex, onSelect, onClose, focusReturnRef }: {
+  items: ImageViewerItem[];
   selectedIndex: number;
   onSelect: (index: number) => void;
   onClose: () => void;
   focusReturnRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const paneSessionId = useSlotSessionId();
-  const sessionId = useAppStore((state) => paneSessionId || state.activeSessionId);
   const nativeFilesAllowed = useChatNativeFilesAllowed();
   const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -35,24 +33,27 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
   const [natural, setNatural] = useState<{ src: string; width: number; height: number } | null>(null);
   const [manualZoom, setManualZoom] = useState<{ src: string; value: number } | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const selected = images[selectedIndex];
-  const src = useReferencedImageDataUrl(selected?.path, selected?.mimeType);
+  const selected = items[selectedIndex];
+  const src = useImageViewerSource(selected);
   const size = selected && src && failedSrc !== src
-    ? knownNaturalSizesRef.current.get(selected.path) ?? (natural?.src === src ? natural : null)
+    ? knownNaturalSizesRef.current.get(selected.key) ?? (natural?.src === src ? natural : null)
     : null;
   const fit = size && viewport.width > 0 && viewport.height > 0
     ? Math.min(1, viewport.width / size.width, viewport.height / size.height)
     : 1;
   const zoom = manualZoom?.src === src ? manualZoom.value : fit;
-  const downloadName = generatedImageDownloadName(src, selected?.index ?? 0);
-  const openFile = useOpenChatFileRef();
+  // Only bytes the host reader produced can be copied or saved.
+  const localSrc = selected?.kind === "local" ? src : null;
+  const downloadName = selected?.kind === "local" && localSrc ? selected.downloadName(localSrc) : null;
   // Toasts render below the modal top layer, so copy feedback stays in the viewer.
   const [copyStatus, setCopyStatus] = useState<{ id: number; copied: boolean } | null>(null);
   const reportCopy = useCallback((copied: boolean) => {
     setCopyStatus((current) => ({ id: (current?.id ?? 0) + 1, copied }));
   }, []);
   const copyImage = useCopyGeneratedImage(reportCopy);
-  const imageMenu = useGeneratedImageContextMenu(src, selected?.index ?? 0, {
+  const imageMenu = useImageContextMenu(localSrc, {
+    label: selected?.label ?? "",
+    downloadName,
     container: dialogRef.current,
     onCopied: reportCopy,
   });
@@ -87,14 +88,17 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
   }, []);
 
   const selectImage = async (nextIndex: number) => {
-    if (nextIndex < 0 || nextIndex >= images.length) return;
+    if (nextIndex < 0 || nextIndex >= items.length) return;
     const request = ++navigationRequestRef.current;
     if (nextIndex === selectedIndex) {
       pendingIndexRef.current = null;
       return;
     }
     pendingIndexRef.current = nextIndex;
-    const thumbnail = dialogRef.current?.querySelectorAll<HTMLImageElement>(".generated-image-viewer-thumb img")[nextIndex];
+    // Index the thumbnails, not their images: one still loading has no <img>.
+    const thumbnail = dialogRef.current
+      ?.querySelectorAll(".generated-image-viewer-thumb")[nextIndex]
+      ?.querySelector("img");
     if (thumbnail?.src) {
       try {
         await thumbnail.decode();
@@ -103,7 +107,7 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
       }
       if (request !== navigationRequestRef.current) return;
       if (thumbnail.naturalWidth > 0 && thumbnail.naturalHeight > 0) {
-        knownNaturalSizesRef.current.set(images[nextIndex].path, {
+        knownNaturalSizesRef.current.set(items[nextIndex].key, {
           width: thumbnail.naturalWidth,
           height: thumbnail.naturalHeight,
         });
@@ -125,22 +129,17 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
   const changeZoom = (value: number) => {
     if (src) setManualZoom({ src, value: Math.min(4, Math.max(Math.min(0.1, fit), value)) });
   };
-  const reveal = async () => {
-    if (!localToolsAllowed || !nativeFilesAllowed || !selected) return;
-    try {
-      await api.fsReveal(selected.path, sessionId);
-    } catch {
-      useAppStore.getState().showToast(t("settings.imageRevealFailed"), { variant: "error" });
-    }
-  };
   if (!selected) return null;
 
   return portalToBody(
     <dialog
       ref={dialogRef}
       className="generated-image-viewer"
-      aria-label={t("settings.generatedImage", { index: selected.index + 1 })}
+      aria-label={selected.label}
       onCancel={(event) => { event.preventDefault(); closeViewer(); }}
+      // The dialog renders in the top layer, but React still bubbles through
+      // the transcript row that opened it; that row's menu would open hidden.
+      onContextMenu={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -151,35 +150,41 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
         // Cmd/Ctrl+C copies the shown image unless the user selected text.
         if (
           (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
-          event.key.toLowerCase() === "c" && src && downloadName &&
+          event.key.toLowerCase() === "c" && localSrc && downloadName &&
           !window.getSelection()?.toString()
         ) {
           event.preventDefault();
-          void copyImage(src);
+          void copyImage(localSrc);
         }
       }}
     >
       <header className="generated-image-viewer-header">
         <TooltipButton type="button" autoFocus onClick={closeViewer} tooltip={t("common.close")}><IconClose size={18} /></TooltipButton>
-        <strong>{t("settings.generatedImage", { index: selected.index + 1 })}</strong>
+        <strong>{selected.label}</strong>
         {copyStatus ? <span className="generated-image-viewer-status" role="status">
           {t(copyStatus.copied ? "chat.copied" : "chat.copyFailed")}
         </span> : null}
         <div className="generated-image-viewer-header-actions">
-          <TooltipButton type="button" onClick={() => { closeViewer(); void openFile(selected.path); }} tooltip={t("chat.previewFile")}><IconExternal size={18} /></TooltipButton>
-          {nativeFilesAllowed ? <TooltipButton type="button" onClick={() => void reveal()} tooltip={t("settings.revealGeneratedImage")}><IconFolder size={18} /></TooltipButton> : null}
-          {src && downloadName ? <CopyGeneratedImageButton dataUrl={src} onCopied={reportCopy} /> : null}
-          {src && downloadName ? <a href={src} download={downloadName} aria-label={t("settings.downloadGeneratedImage")} title={t("settings.downloadGeneratedImage")}><IconDownload size={18} /></a> : null}
+          {selected.kind === "remote" ? (
+            <TooltipButton type="button" onClick={() => { closeViewer(); selected.openInBrowser(); }} tooltip={t("chat.imagePreview.openInBrowser")}><IconGlobe size={18} /></TooltipButton>
+          ) : (
+            <>
+              <TooltipButton type="button" onClick={() => { closeViewer(); selected.openInSidePanel(); }} tooltip={t("chat.previewFile")}><IconExternal size={18} /></TooltipButton>
+              {nativeFilesAllowed ? <TooltipButton type="button" onClick={() => { if (localToolsAllowed) selected.reveal(); }} tooltip={t("settings.revealGeneratedImage")}><IconFolder size={18} /></TooltipButton> : null}
+              {localSrc && downloadName ? <CopyGeneratedImageButton dataUrl={localSrc} onCopied={reportCopy} /> : null}
+              {localSrc && downloadName ? <a href={localSrc} download={downloadName} aria-label={t("settings.downloadGeneratedImage")} title={t("settings.downloadGeneratedImage")}><IconDownload size={18} /></a> : null}
+            </>
+          )}
         </div>
       </header>
       <div className="generated-image-viewer-body">
-        {images.length > 1 ? <nav className="generated-image-viewer-thumbs" aria-label={t("chat.imagePreview.title")}>
-          {images.map((image, index) => <GeneratedImageThumbnail key={image.path} image={image} selected={index === selectedIndex} onSelect={() => void selectImage(index)} className="generated-image-viewer-thumb" />)}
+        {items.length > 1 ? <nav className="generated-image-viewer-thumbs" aria-label={t("chat.imagePreview.title")}>
+          {items.map((item, index) => <ImageViewerThumbnail key={item.key} item={item} selected={index === selectedIndex} onSelect={() => void selectImage(index)} className="generated-image-viewer-thumb" />)}
         </nav> : null}
         <div className="generated-image-viewer-viewport" ref={viewportRef}>
           {src && failedSrc !== src ? <img
             src={src}
-            alt={t("settings.generatedImage", { index: selected.index + 1 })}
+            alt={selected.label}
             draggable={false}
             onContextMenu={imageMenu.onContextMenu}
             data-sized={size ? "true" : undefined}
@@ -187,7 +192,7 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
             onLoad={(event) => {
               const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
               if (width > 0 && height > 0) {
-                knownNaturalSizesRef.current.set(selected.path, { width, height });
+                knownNaturalSizesRef.current.set(selected.key, { width, height });
                 setNatural({ src, width, height });
               }
             }}
@@ -196,10 +201,10 @@ export function GeneratedImageViewer({ images, selectedIndex, onSelect, onClose,
         </div>
       </div>
       <footer className="generated-image-viewer-footer">
-        {images.length > 1 ? <div className="generated-image-viewer-navigation">
+        {items.length > 1 ? <div className="generated-image-viewer-navigation">
           <TooltipButton type="button" disabled={selectedIndex === 0} onClick={() => move(-1)} tooltip={t("chat.imagePreview.previous")}><IconChevronLeft size={18} /></TooltipButton>
-          <span role="status">{t("chat.imagePreview.position", { current: selectedIndex + 1, total: images.length })}</span>
-          <TooltipButton type="button" disabled={selectedIndex === images.length - 1} onClick={() => move(1)} tooltip={t("chat.imagePreview.next")}><IconChevronRight size={18} /></TooltipButton>
+          <span role="status">{t("chat.imagePreview.position", { current: selectedIndex + 1, total: items.length })}</span>
+          <TooltipButton type="button" disabled={selectedIndex === items.length - 1} onClick={() => move(1)} tooltip={t("chat.imagePreview.next")}><IconChevronRight size={18} /></TooltipButton>
         </div> : null}
         <div className="generated-image-viewer-zoom">
           <TooltipButton type="button" disabled={!size || zoom <= Math.min(0.1, fit)} onClick={() => changeZoom(zoom / 1.25)} tooltip={t("menu.zoomOut")}><IconMinus size={18} /></TooltipButton>

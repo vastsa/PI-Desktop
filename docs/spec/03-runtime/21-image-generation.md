@@ -139,6 +139,11 @@ path. A missing or unreadable preview has no download or copy action; revealing 
 missing file reports an error. These actions do not move or overwrite the
 original scratch file.
 
+The same viewer implementation also serves transcript images (local and
+remote Markdown images and user image attachments, see
+`docs/spec/04-ux/08-component-spec.md`); this gallery keeps its own labels
+("Generated image N"), download names, and behavior.
+
 The renderer owns successful-result previews in the conversation. The bundled
 imagegen skill confirms generation in text and reports failures, but does not
 embed those same result paths as Markdown images; doing so duplicates the

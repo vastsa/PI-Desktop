@@ -383,7 +383,9 @@ export const ptBR = {
       fit: "Ajustar",
       error: "Não foi possível carregar esta imagem",
       retry: "Tentar novamente",
-      position: "{{current}} de {{total}}"
+      position: "{{current}} de {{total}}",
+      open: "Ver imagem",
+      openInBrowser: "Abrir no navegador"
     },
     emptyTitle: "Como posso ajudar você a construir?",
     emptyTitleInProject: "O que podemos construir em {{project}}?",
