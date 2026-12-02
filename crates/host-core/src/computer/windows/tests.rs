@@ -45,13 +45,64 @@ mod live {
     fn a_uid_path_longer_than_the_walk_allows_is_refused() {
         // The bound exists to stop a hostile uid from asking for a million
         // descents; it is checked before any COM call is made.
-        let deep = (0..MAX_RESOLVE_STEPS + 1)
+        let deep = (0..MAX_DEPTH + 1)
             .map(|index| index.to_string())
             .collect::<Vec<_>>()
             .join(".");
         let uid = format!("{deep}#ff");
         let (path, _) = parse_uid(&uid).expect("parse");
-        assert!(path.len() > MAX_RESOLVE_STEPS);
+        assert!(path.len() > MAX_DEPTH);
+        assert!(!path_within_walk_budget(&path));
+    }
+
+    #[test]
+    fn every_uid_the_walk_budget_can_emit_stays_resolvable() {
+        // The inspection budget is the resolve budget: the sibling named last
+        // within `MAX_NODES` must still pass the arithmetic check.
+        assert!(path_within_walk_budget(&[MAX_RESOLVE_STEPS - 1]));
+        assert!(!path_within_walk_budget(&[MAX_RESOLVE_STEPS]));
+        // A path near `usize::MAX` must fail on the u128 total, not wrap.
+        assert!(!path_within_walk_budget(&[usize::MAX, usize::MAX]));
+    }
+
+    #[test]
+    fn a_vanished_element_is_gone_and_a_busy_provider_is_retried() {
+        use super::super::ffi::{classify_code, Failure};
+        // UIAutomationCoreApi.h: UIA_E_ELEMENTNOTAVAILABLE = 0x80040201.
+        assert_eq!(classify_code(0x8004_0201_u32 as i32), Failure::Gone);
+        // RPC_E_CALL_REJECTED and RPC_E_SERVERCALL_RETRYLATER: "try later".
+        assert_eq!(classify_code(0x8001_0001_u32 as i32), Failure::Busy);
+        assert_eq!(classify_code(0x8001_010A_u32 as i32), Failure::Busy);
+        // RPC_E_SERVER_DIED is gone, not retryable.
+        assert_eq!(classify_code(0x8001_0007_u32 as i32), Failure::Gone);
+        // RPC_E_INVALID_PARAMETER is permanent and must not be retried.
+        assert_eq!(classify_code(0x8001_0010_u32 as i32), Failure::Other);
+        // A timeout keeps its own class.
+        assert_eq!(classify_code(0x8013_1505_u32 as i32), Failure::Timeout);
+    }
+
+    #[test]
+    fn a_patternless_element_with_bounds_advertises_the_physical_fallbacks() {
+        let actions = action_set(false, false, false, false, false, true);
+        assert!(actions.contains(&ActionKind::Click));
+        assert!(actions.contains(&ActionKind::RightClick));
+        assert!(actions.contains(&ActionKind::DoubleClick));
+        // Without bounds there is nothing to point at, so nothing is promised.
+        assert!(action_set(false, false, false, false, false, false).is_empty());
+        // A pattern keeps Click even where the element reports no rectangle.
+        let patterned = action_set(true, false, false, false, false, false);
+        assert_eq!(patterned, vec![ActionKind::Click]);
+    }
+
+    #[test]
+    fn the_application_identity_is_the_executable_name() {
+        let (key, name) = target_identity(Some("Notepad.exe"), "Notepad");
+        assert_eq!(key, "notepad.exe");
+        assert_eq!(name, "Notepad.exe");
+        // A process whose image name cannot be read falls back to its class.
+        let (key, name) = target_identity(None, "Notepad");
+        assert_eq!(key, "notepad");
+        assert_eq!(name, "Notepad");
     }
 }
 
