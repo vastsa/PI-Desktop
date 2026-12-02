@@ -47,15 +47,18 @@ export function sameProjectPath(
 }
 
 /**
- * Fold a raw Windows-local spelling onto the Host-resolved spelling of the
- * same directory. `hostPaths` must only contain spellings the Host confirmed
- * by native path resolution (paths resolved from the projects table), so a
- * fold never relies on the renderer guessing filesystem case rules.
+ * Resolve a sidebar entry spelling onto the Host-confirmed spelling of the
+ * same project. A fold is allowed only when the Host confirmed BOTH paths:
+ * the raw spelling must itself appear exactly (after slash normalization)
+ * among `hostPaths`, the spellings the Host resolved from the projects table
+ * (see `04-data-storage.md`, Project path aliases).
  *
- * Returns the Host spelling only when it is the unique case-insensitive match
- * and nothing matches exactly. Remote identities and POSIX paths are returned
- * unchanged, and an ambiguous match (two Host spellings differing only in
- * case, e.g. case-sensitive NTFS/WSL directories) stays unfolded.
+ * Resolving one session path does not confirm that a case-variant persisted
+ * label names the same directory — on case-sensitive NTFS/WSL volumes it can
+ * be an unrelated project — so an unconfirmed label keeps its own independent
+ * entry. Remote identities and POSIX paths are returned unchanged, and
+ * drive-letter / UNC / WSL prefixes are never lowercase-folded by the
+ * renderer; alias confirmation is Host native path resolution's job.
  */
 export function foldToHostSpelling(
   rawPath?: string | null,
@@ -68,20 +71,19 @@ export function foldToHostSpelling(
     return raw;
   }
   // Only Windows-local identities (drive letters, UNC/WSL UNC forms) are
-  // folded; POSIX paths keep their exact spelling.
+  // resolved against Host spellings; POSIX paths keep their exact spelling.
   if (!/^[A-Za-z]:\//.test(raw) && !raw.startsWith("//")) return raw;
-  let folded: string | null = null;
   for (const host of hostPaths ?? []) {
     const key = normalizeProjectPath(host);
     if (!key) continue;
     if (key.startsWith(REMOTE_PROJECT_PREFIX) || key.startsWith(REMOTE_COLLAPSE_PREFIX)) {
       continue;
     }
-    if (key === raw) return raw;
-    if (key.length === raw.length && key.toLowerCase() === raw.toLowerCase()) {
-      if (folded && folded !== key) return raw;
-      folded = key;
-    }
+    // Only an exact Host-confirmed identity may anchor this entry. A
+    // case-variant match is not confirmation: two spellings differing only
+    // by case stay independent until the Host confirms the alias.
+    if (key === raw) return key;
   }
-  return folded ?? raw;
+  // No Host confirmation for this spelling — keep the raw identity.
+  return raw;
 }

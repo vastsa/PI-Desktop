@@ -735,9 +735,10 @@ export function Sidebar({
   const projectEntries = useMemo(() => {
     const byPath = new Map<string, ProjectEntry>();
     // Spellings the Host resolved from the projects table. A raw tab or
-    // workspace spelling that differs only by case from one of these is the
-    // same directory the Host already confirmed (see 04-data-storage.md,
-    // Project path aliases), so it must not create a second sidebar entry.
+    // workspace spelling is resolved onto a Host spelling only when the Host
+    // confirmed that exact spelling (see 04-data-storage.md, Project path
+    // aliases); a case-variant persisted label is not Host-confirmed and
+    // keeps its own sidebar entry.
     const hostSpellings = filtered.flatMap((session) =>
       session.projectPath ? [session.projectPath] : [],
     );
