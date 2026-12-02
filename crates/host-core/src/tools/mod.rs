@@ -112,7 +112,7 @@ fn windows_breakaway_allowed() -> bool {
     queried != 0 && limits.LimitFlags & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0
 }
 
-const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(750);
+pub(crate) const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(750);
 const PROCESS_TERMINATION_TIMEOUT: Duration = Duration::from_millis(2_000);
 const OUTPUT_CHANNEL_CAPACITY: usize = 64;
 const OUTPUT_NOTIFICATION_INTERVAL: Duration = Duration::from_millis(100);
@@ -254,6 +254,29 @@ impl ProcessOwnership {
 
     #[cfg(not(windows))]
     fn close_now(&mut self) {}
+
+    /// Normal completion on Windows: drop the job's kill-on-close flag before
+    /// releasing the handle so descendants that intentionally outlived the
+    /// command (detached daemons) survive the close. The job can no longer be
+    /// used for termination afterwards.
+    #[cfg(windows)]
+    pub(crate) fn release(&mut self) {
+        if let Some(job) = self.job.take() {
+            let limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                CloseHandle(job);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn release(&mut self) {}
 
     /// On macOS distinguish a delivered stop from an already absent group.
     pub(crate) fn request_background_stop(&mut self, pid: u32) -> Result<bool, String> {
@@ -3110,6 +3133,7 @@ async fn drain_output(
     pid: u32,
     ownership: &mut ProcessOwnership,
     control: &mut Option<ChildStdin>,
+    kill_on_drain_timeout: bool,
 ) -> Result<(), String> {
     let drain = async {
         while let Some(chunk) = output_rx.recv().await {
@@ -3122,7 +3146,16 @@ async fn drain_output(
         .is_err()
     {
         control.take();
-        let termination_error = terminate_runner_tree(pid, ownership).err();
+        // A normal completion leaves intentionally detached descendants
+        // (daemons) that may hold the output pipes open; terminating the
+        // owned tree here would kill them. Give up on the drain instead and
+        // only reap the reading tasks.
+        let termination_error = if kill_on_drain_timeout {
+            terminate_runner_tree(pid, ownership).err()
+        } else {
+            ownership.release();
+            None
+        };
         stdout_task.abort();
         stderr_task.abort();
         let _ = stdout_task.await;
@@ -3355,6 +3388,10 @@ async fn run_foreground_bash(
 
     let mut stdout_task = stdout_task;
     let mut stderr_task = stderr_task;
+    // A normally completed runner leaves intentionally detached descendants
+    // (daemons) alive; timeout/cancel/stop still terminate the whole tree.
+    let normal_exit = matches!(stop, BashStop::Exited(Ok(Ok(_))));
+    let kill_on_drain_timeout = !normal_exit || !cfg!(windows);
     let drain_result = drain_output(
         &mut output_rx,
         &mut output_closed,
@@ -3367,12 +3404,16 @@ async fn run_foreground_bash(
         pid,
         &mut ownership,
         &mut control,
+        kill_on_drain_timeout,
     )
     .await;
     let stop = match drain_result {
         Ok(()) => stop,
         Err(error) => BashStop::LifecycleFailed(error),
     };
+    if normal_exit {
+        ownership.release();
+    }
     let stdout_tail = stdout.finish();
     let stderr_tail = stderr.finish();
     if let Some(job) = job.as_ref() {

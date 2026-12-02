@@ -12,6 +12,7 @@
 //! every running task, so an application exit never leaves orphans behind.
 
 use std::collections::{HashMap, VecDeque};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -409,6 +410,13 @@ fn register_task(
     (task, stop_rx)
 }
 
+/// Await the armed normal-exit grace deadline, if any.
+async fn grace_deadline(grace: &mut Option<Pin<Box<tokio::time::Sleep>>>) {
+    if let Some(sleep) = grace.as_mut() {
+        sleep.as_mut().await;
+    }
+}
+
 /// Drain pipes into the shared rings, honour the stop signal, and record the
 /// terminal state. Detached from any turn: only a stop request or host
 /// shutdown ends it.
@@ -425,6 +433,8 @@ async fn supervise(
     let stderr_reader = tokio::spawn(drain_pipe(stderr_pipe, false, chunk_tx.clone()));
     drop(chunk_tx);
 
+    let mut grace: Option<Pin<Box<tokio::time::Sleep>>> = None;
+    let mut readers_aborted = false;
     let mut wait = runner.wait_task;
     let mut exit = None;
     let mut output_closed = false;
@@ -444,6 +454,15 @@ async fn supervise(
             waited = &mut wait, if exit.is_none() => {
                 let cleanup = if stop_signal_sent && matches!(waited, Ok(Ok(_))) {
                     runner.ownership.cleanup_after_stopped_exit(runner.pid).await
+                } else if !stopping && matches!(waited, Ok(Ok(_))) && cfg!(windows) {
+                    // The launcher completed normally. Detached descendants are
+                    // intentionally long-lived, so release the kill-on-close
+                    // job instead of terminating the tree, and give the output
+                    // readers a bounded grace period before giving up on EOF
+                    // (a daemon may hold the pipes open forever).
+                    runner.ownership.release();
+                    grace = Some(Box::pin(tokio::time::sleep(tools::PIPE_DRAIN_TIMEOUT)));
+                    Ok(())
                 } else {
                     runner.ownership.terminate_fail_closed(runner.pid)
                 };
@@ -482,11 +501,20 @@ async fn supervise(
                     shared.truncated = true;
                 }
             }
+            _ = grace_deadline(&mut grace), if grace.is_some() => {
+                // Normal exit with a detached descendant holding the pipes;
+                // stop waiting for EOF and reap the readers.
+                output_closed = true;
+                readers_aborted = true;
+                stdout_reader.abort();
+                stderr_reader.abort();
+            }
         }
     }
     for reader in [stdout_reader, stderr_reader] {
         match reader.await {
             Ok(Ok(())) => {}
+            _ if readers_aborted => {}
             result => {
                 tracing::error!(task_id = %task.id, ?result, "background task output reader failed");
                 lifecycle_failed = true;
