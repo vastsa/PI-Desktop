@@ -243,6 +243,13 @@ async function main() {
   let firstTree = "";
   try {
     const { wc } = interactiveGuest;
+    // The click's in-viewport box check needs a laid-out guest: make the
+    // window visible and focused, re-assert the view bounds, and wait for a
+    // painted frame after the snapshots.
+    window.show();
+    window.moveTop();
+    window.focus();
+    interactiveGuest.view.setBounds({ x: 0, y: 0, width: 880, height: 630 });
     await newCdp.attach(wc);
     const first = await newCdp.snapshot(wc);
     firstTree = first.tree;
@@ -251,7 +258,12 @@ async function main() {
     snapshots = [first, second].filter((snap) => snap.tree.length > 0).length;
     newSurvived = !wc.isDestroyed();
     evaluateResult = await newCdp.evaluate(wc, "1 + 1");
+    const viewport = (await wc.executeJavaScript(
+      "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ w: innerWidth, h: innerHeight }))))",
+      true,
+    )) as { w: number; h: number };
     const buttonUid = uidFromTree(firstTree, "button");
+    stage(`production-new: viewport=${JSON.stringify(viewport)} buttonUid=${buttonUid ?? "none"}`);
     if (buttonUid) {
       await newCdp.click(wc, buttonUid);
       clicked =
