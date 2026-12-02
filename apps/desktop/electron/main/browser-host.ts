@@ -101,6 +101,11 @@ type ChromeSurface = {
   scale?: number;
 };
 
+function isBrowserChromeVisible(surface: ChromeSurface | null): boolean {
+  return surface?.visible === true &&
+    surface.pluginId === BROWSER_PLUGIN_ID && surface.viewId === BROWSER_VIEW_ID;
+}
+
 type BrowserRevealWaiter = {
   sessionId: string;
   resolve: () => void;
@@ -187,7 +192,12 @@ export class BrowserHost {
   }
 
   setChromeSurface(surface: ChromeSurface | null): void {
+    const wasVisible = isBrowserChromeVisible(this.chrome);
     this.chrome = surface;
+    // A page can load before the chrome subscribes or can read the visible state.
+    if (!wasVisible && isBrowserChromeVisible(surface)) {
+      this.deps.onPresentationState?.(this.currentPresentationState());
+    }
     this.applyGuest();
     this.resolveVisibleRevealWaiters();
   }
@@ -249,9 +259,7 @@ export class BrowserHost {
   }
 
   private isBrowserVisibleForSession(sessionId: string): boolean {
-    return this.chrome?.visible === true &&
-      this.chrome.pluginId === BROWSER_PLUGIN_ID &&
-      this.chrome.viewId === BROWSER_VIEW_ID &&
+    return isBrowserChromeVisible(this.chrome) &&
       this.active?.sessionId === sessionId;
   }
 
@@ -275,11 +283,7 @@ export class BrowserHost {
   }
 
   private assertBrowserViewVisible(): void {
-    if (
-      this.chrome?.visible === true &&
-      this.chrome.pluginId === BROWSER_PLUGIN_ID &&
-      this.chrome.viewId === BROWSER_VIEW_ID
-    ) return;
+    if (isBrowserChromeVisible(this.chrome)) return;
     throw Object.assign(
       new Error("Browser view must be visible before browser operations can run"),
       { code: "UNAVAILABLE" },
@@ -321,11 +325,15 @@ export class BrowserHost {
     if (this.active === page) this.deps.onPresentationState?.(state);
   }
 
-  private publishCurrent(): void {
-    const state = this.getState() ?? {
+  private currentPresentationState(): BrowserState {
+    return this.getState() ?? {
       url: "", title: "", isLoading: false, canGoBack: false, canGoForward: false,
       ...this.getContext(),
     };
+  }
+
+  private publishCurrent(): void {
+    const state = this.currentPresentationState();
     this.deps.onState(state);
     this.deps.onPresentationState?.(state);
   }
