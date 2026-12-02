@@ -21,20 +21,32 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
   // Only a commit listed in `.git/shallow` is an actual boundary: a genuine root commit
   // (e.g. a local orphan branch inside a shallow clone) is parentless but complete, and
   // its `--root` diff is trustworthy.
-  // The shallow metadata is a protected Git path like the rest: an ordinary
-  // in-repository regular file only, read bounded by a size cap. Symlinks,
-  // special files or oversized markers are indirection and rejected without
-  // any read of their contents.
-  const shallowBoundary = async (ctx, oid) => {
-    const gd = line(await command(ctx, ["rev-parse", "--git-dir"], [0]));
-    const marker = path.join(gd, "shallow");
-    let entry;
-    try { entry = await fs.lstat(marker); }
-    catch (e) { if (e.code === "ENOENT") return false; throw layout(); }
-    if (entry.isSymbolicLink() || !entry.isFile() || entry.size > SHALLOW_LIMIT) throw layout();
-    try { return (await fs.readFile(marker, "utf8")).split(/\r?\n/).some(m => m.trim() === oid); }
-    catch (e) { if (e.code === "ENOENT") return false; throw layout(); }
+  // The shallow metadata is a protected Git path like the rest, and it is consumed
+  // before any Git history command runs: an ordinary in-repository regular file
+  // only, size-checked on the opened file descriptor and read bounded by the cap,
+  // so no history command ever sees indirection or unbounded metadata.
+  const readShallow = async marker => {
+    let info;
+    try { info = await fs.lstat(marker); }
+    catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
+    if (info.isSymbolicLink() || !info.isFile() || info.size > SHALLOW_LIMIT) throw layout();
+    let handle;
+    try { handle = await fs.open(marker, "r"); }
+    catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.size > SHALLOW_LIMIT) throw layout();
+      const buffer = Buffer.alloc(Math.min(opened.size, SHALLOW_LIMIT));
+      let read = 0;
+      while (read < buffer.length) {
+        const chunk = await handle.read(buffer, read, buffer.length - read);
+        if (!chunk.bytesRead) break;
+        read += chunk.bytesRead;
+      }
+      return new Set(buffer.subarray(0, read).toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+    } finally { await handle.close(); }
   };
+  const shallowBoundary = (ctx, oid) => ctx.shallow !== null && ctx.shallow.has(oid);
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
     try { return await panelCommand(ctx, args, codes); }
@@ -56,9 +68,11 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
     for (const name of ["commondir", "objects/info/alternates", "objects/info/http-alternates", "info/grafts"]) {
       if (await stat(path.join(gd, name))) throw layout();
     }
-    for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads", "shallow"]) {
+    for (const name of ["HEAD", "config", "packed-refs", "objects", "objects/info", "objects/pack", "refs", "refs/heads"]) {
       if ((await stat(path.join(gd, name)))?.isSymbolicLink()) throw layout();
     }
+    // Consume the shallow marker before dispatching any Git history command.
+    ctx.shallow = await readShallow(path.join(gd, "shallow"));
     const top = line(await command(ctx, ["rev-parse", "--show-toplevel"]));
     if (path.relative(await fs.realpath(ctx.root), top)) throw layout();
     ctx.options = [`--git-dir=${gd}`, `--work-tree=${ctx.root}`, "-c", "log.showSignature=false", "-c", "color.ui=false"];

@@ -96,6 +96,13 @@ test("invalid shallow metadata is rejected without being read", async t => {
   };
   delete require.cache[entry];
   const plugin = require(entry);
+  // Spy on child_process.spawn: every Git invocation goes through it, while
+  // execFile (used by the setup helpers above) keeps its internal binding.
+  const childProcess = require("node:child_process");
+  const realSpawn = childProcess.spawn;
+  let spawns = 0;
+  childProcess.spawn = (...args) => { spawns += 1; return realSpawn(...args); };
+  t.after(() => { childProcess.spawn = realSpawn; });
   try {
     await run("git", ["init", "-q", full]);
     await run("git", ["-C", full, "config", "user.email", "test@example.com"]);
@@ -110,20 +117,26 @@ test("invalid shallow metadata is rejected without being read", async t => {
     const marker = join(shallow, ".git", "shallow");
 
     // A symlinked marker pointing outside the repository is rejected as
-    // indirection; the contents (which here list the boundary OID) are never read.
+    // indirection; the contents (which here list the boundary OID) are never read,
+    // and no Git history command is dispatched at all.
     const target = join(outside, "shallow");
     await run("sh", ["-c", `printf '%s\\n' '${head}' > '${target}'`]);
     await run("sh", ["-c", `rm -f '${marker}' && ln -s '${target}' '${marker}'`]);
+    spawns = 0;
     const linked = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
     assert.equal(linked.ok, false);
     assert.equal(linked.code, "GIT_LAYOUT", "a symlinked shallow marker is not read");
+    assert.equal(spawns, 0, "invalid shallow metadata is rejected before any Git command");
 
     // An oversized but well-formed marker exceeds the bounded-read cap: the
-    // rejection comes from the size alone, before any read of its contents.
+    // rejection comes from the size alone, before any read of its contents
+    // and before any Git history command runs.
     await run("sh", ["-c", `rm -f '${marker}' && for i in $(seq 1 2000); do echo '${head}'; done > '${marker}'`]);
+    spawns = 0;
     const oversized = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
     assert.equal(oversized.ok, false);
     assert.equal(oversized.code, "GIT_LAYOUT", "an oversized shallow marker is not read");
+    assert.equal(spawns, 0, "invalid shallow metadata is rejected before any Git command");
   } finally {
     await plugin.onUnload();
     globalThis.pi = previousPi;
