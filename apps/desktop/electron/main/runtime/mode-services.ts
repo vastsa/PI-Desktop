@@ -19,6 +19,7 @@ export function createModeServices(deps: {
   isQuitting: () => boolean;
 }): ModeServices {
   const catalog = createModeCatalogService({
+    composedBuiltins: true,
     logger: deps.logger,
     onChanged: (next: ModeCatalog) => deps.sendToRenderer(IPC.event.modesCatalogChanged, next),
   });

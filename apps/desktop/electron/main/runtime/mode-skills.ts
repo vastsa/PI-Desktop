@@ -53,6 +53,7 @@ export type ModeSkillCatalog = {
   definition: (mode: string) => Promise<{
     bundle?: { disabledSkills?: readonly string[] };
   } | undefined>;
+  assertEnabled?: (mode: string) => Promise<void>;
 };
 
 /** A skill document found in one mode's `skills/` folder. */
@@ -347,6 +348,7 @@ export async function enabledModeSkills(
   catalog: ModeSkillCatalog,
   mode: string,
 ): Promise<Array<{ id: string; name: string; description?: string }>> {
+  await catalog.assertEnabled?.(mode);
   const policy = await modeSkillPolicy(catalog, mode);
   if (!policy) return [];
   const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
@@ -385,6 +387,7 @@ export async function loadModeSkillDocument(
   // Policy first, and in the fresh order: the switch state decides before any
   // document is touched, so a skill turned off a moment ago cannot be loaded
   // through a stale catalog read.
+  await catalog.assertEnabled?.(scoped.mode);
   const policy = await modeSkillPolicy(catalog, scoped.mode);
   if (!policy) {
     // A legacy `mode.md` mode owns no private skills, so this id names nothing

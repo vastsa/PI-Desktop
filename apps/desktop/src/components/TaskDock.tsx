@@ -1,6 +1,6 @@
 import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { isModeRunOpen, type SessionTodo } from "@pi-desktop/shared";
+import type { SessionTodo } from "@pi-desktop/shared";
 import type { BackgroundTaskOutput, BackgroundTaskSummary } from "../lib/api";
 import { Button } from "./ui";
 import { IconChevronDown, IconChevronUp } from "./icons";
@@ -9,6 +9,7 @@ import { useAppStore } from "../stores/app-store";
 import { useBackgroundTasks } from "../features/chat/background-tasks/useBackgroundTasks";
 import { useSessionTodosRecovery } from "../features/chat/todos/useSessionTodosRecovery";
 import { useModesStore } from "../features/modes/modes-store";
+import { modeOverlayVisibility } from "../features/modes/mode-run-model";
 
 /**
  * The composer's shared Todo + background-task container.
@@ -22,20 +23,14 @@ import { useModesStore } from "../features/modes/modes-store";
  * rows. Filtering, removal and the badge all live in the hook, so this file stays
  * presentational.
  */
-/**
- * While a builtin Goal run is open, its status bar is the session's progress
- * surface, so the dock is hidden. The AI todo list and background tasks stay
- * in the session and show again once the run ends.
- */
 export function TaskDock({ sessionId }: { sessionId: string }) {
-  const goalRunOpen = useModesStore((state) => {
-    const run = state.runs[sessionId];
-    return Boolean(run && run.modeId === "goal" && isModeRunOpen(run.state));
-  });
-  return goalRunOpen ? null : <TaskDockPanel sessionId={sessionId} />;
+  const run = useModesStore((state) => state.runs[sessionId]);
+  const { todo, background } = modeOverlayVisibility(run);
+  if (!todo && !background) return null;
+  return <TaskDockPanel key={sessionId} sessionId={sessionId} showTodo={todo} showBackground={background} />;
 }
 
-function TaskDockPanel({ sessionId }: { sessionId: string }) {
+function TaskDockPanel({ sessionId, showTodo, showBackground }: { sessionId: string; showTodo: boolean; showBackground: boolean }) {
   const { t } = useTranslation();
   const snapshot = useAppStore((state) => state.sessionTodos[sessionId]);
   // The shimmer is an infinite animation. A run that ends early can leave an
@@ -48,7 +43,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
   // way the standalone dock did.
   useSessionTodosRecovery(sessionId);
 
-  const todos = snapshot?.todos ?? [];
+  const todos = showTodo ? snapshot?.todos ?? [] : [];
   const hasTodo = todos.length > 0;
 
   const progress = useMemo(
@@ -60,7 +55,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
   // cannot read itself: one tab rule then decides both the visible panel and
   // the badge on the tasks tab.
   const {
-    tasks,
+    tasks: sessionTasks,
     activeTab,
     openTasksTab,
     openTodoTab,
@@ -74,10 +69,12 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
     stop,
     cancelContinuation,
     remove,
-    error,
+    error: taskError,
     stoppingIds,
   } = useBackgroundTasks(sessionId, todos);
 
+  const tasks = showBackground ? sessionTasks : [];
+  const error = showBackground ? taskError : undefined;
   // Presence, the live count, and the header count describe the rows the
   // container can render. Host-core keeps a finished task in its registry as
   // history after its row leaves, so deriving them from the session's full

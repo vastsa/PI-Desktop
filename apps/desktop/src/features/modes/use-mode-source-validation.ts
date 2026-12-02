@@ -1,53 +1,58 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModeDocumentValidation } from "@pi-desktop/shared";
+import type { ModeBundleDraft } from "./mode-bundle-model";
 import { modesApi } from "./modes-api";
 
 export const MODE_VALIDATION_DELAY_MS = 400;
 
-/**
- * Debounced `modesValidate` for the source editor. Only the newest request
- * may answer, and an answer only applies to the exact text it checked, so a
- * slow reply never labels newer text. A failed request shows nothing rather
- * than a stale verdict.
- */
+type Draft = string | ModeBundleDraft;
+
+export function validateModeDraft(id: string, draft: Draft) {
+  return modesApi.validate(typeof draft === "string" ? { id, source: draft, format: "legacy" } : { id, ...draft });
+}
+
+/** Legacy compatibility is checked while editing; Save checks the full submitted draft. */
 export function useModeSourceValidation(
-  id: string | null,
-  source: string,
-  enabled: boolean,
+  document: { id: string } | null,
+  draft: Draft | null,
+  preview: boolean,
   delayMs: number = MODE_VALIDATION_DELAY_MS,
-): {
-  validation: ModeDocumentValidation | null;
-  pending: boolean;
-  /** Record an answer that came from elsewhere (a rejected save). */
-  record: (source: string, result: ModeDocumentValidation) => void;
-} {
-  // `result: null` records a failed request for that text.
-  const [answer, setAnswer] = useState<{ source: string; result: ModeDocumentValidation | null } | null>(null);
+) {
+  // Identity distinguishes reopening a document or reverting to the same text.
+  const key = useMemo(() => ({ document, draft }), [document, draft]);
+  const [answer, setAnswer] = useState<{ key: typeof key; result: ModeDocumentValidation | null } | null>(null);
   const sequence = useRef(0);
 
   useEffect(() => {
-    sequence.current += 1;
-    if (!enabled || !id) return;
-    const ticket = sequence.current;
+    if (!preview || !document || draft === null) return;
+    const ticket = ++sequence.current;
     const timer = window.setTimeout(() => {
-      void modesApi.validate({ id, source }).then(
+      if (ticket !== sequence.current) return;
+      void validateModeDraft(document.id, draft).then(
         (result) => {
-          if (ticket === sequence.current) setAnswer({ source, result });
+          if (ticket === sequence.current) setAnswer({ key, result });
         },
         (error: unknown) => {
           if (ticket !== sequence.current) return;
           console.warn("[modes] validation failed", error);
-          setAnswer({ source, result: null });
+          setAnswer({ key, result: null });
         },
       );
     }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [id, source, enabled, delayMs]);
+    return () => {
+      sequence.current += 1;
+      window.clearTimeout(timer);
+    };
+  }, [document, draft, key, preview, delayMs]);
 
-  const current = enabled && answer?.source === source ? answer : null;
+  const current = answer?.key === key ? answer : null;
   return {
     validation: current?.result ?? null,
-    pending: enabled && !!id && !current,
-    record: (checked, result) => setAnswer({ source: checked, result }),
+    pending: preview && !!document && draft !== null && !current,
+    record: (result: ModeDocumentValidation) => {
+      // A preview already in flight cannot supersede a Save result.
+      sequence.current += 1;
+      setAnswer({ key, result });
+    },
   };
 }

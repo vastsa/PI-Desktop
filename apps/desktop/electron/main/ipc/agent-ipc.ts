@@ -60,7 +60,7 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
-  modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
+  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -156,7 +156,7 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
+    const context = await sidecar.call<{ mode: string; projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
       "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
     );
     const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
@@ -192,6 +192,7 @@ export function registerAgentIpc({
     };
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
+    await modeRuns.assertEnabled(context.mode);
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
@@ -207,8 +208,10 @@ export function registerAgentIpc({
 
   async function queueGoal(request: AgentQueuePushRequest) {
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    await modeRuns.assertEnabled("goal");
     await modeRuns.definitionForPrompt("goal");
     return agentHostBridge.queue.push(request, async () => {
+      await modeRuns.assertEnabled("goal");
       await modeRuns.replaceGoal(request.sessionId);
       await modeRuns.resetGoalInput(request.sessionId);
     });
@@ -249,6 +252,7 @@ export function registerAgentIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
+      await modeRuns.assertEnabled("agent");
       setNotificationViewingSessionId(req.sessionId);
       return sidecar.call("agent.prompt", {
         sessionId: req.sessionId,
@@ -303,6 +307,8 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    // Reject stale selections before regenerate can abort a turn or truncate its history.
+    if (!modeOrigin) await modeRuns.assertEnabled(goalPromptMode(session.mode ?? "agent", req.startGoal));
     if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
       throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
     }
@@ -435,6 +441,7 @@ export function registerAgentIpc({
     let preparedMode: PreparedModeTurn | undefined;
     let modeDefinition: PreparedModeTurn["definition"] | undefined;
     try {
+      if (!modeOrigin) await modeRuns.assertEnabled(promptMode);
       preparedMode = await modeRuns.prepareTurn({
         sessionId: req.sessionId,
         turnId: durableTurnId,
@@ -442,6 +449,7 @@ export function registerAgentIpc({
         content: sessionMessage?.content ?? req.content,
         origin: modeOrigin ?? "user",
         startGoal: req.startGoal,
+        remoteWorkspace: Boolean(session.remoteWorkspace),
       });
       modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
     } catch (error) {
@@ -914,6 +922,10 @@ export function registerAgentIpc({
     if (!agentHostBridge) throw new Error("agent host unavailable");
     const sessionMessageId = sessionMessageIdForPrompt(req);
     if (goalStartRequested(req)) return queueGoal(req);
+    if (!host) throw new Error("host unavailable");
+    const { session } = await host.call<{ session?: { mode: string } }>("session.get", { id: req.sessionId, messageLimit: 0 });
+    if (!session) throw Object.assign(new Error("Session not found"), { errorCode: ErrorCodes.NOT_FOUND });
+    await modeRuns.assertEnabled(goalPromptMode(session.mode, req.startGoal));
     return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
   handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
@@ -1032,6 +1044,7 @@ export function registerAgentIpc({
         });
       }
       targetPermissionMode = resolution.targetPermissionMode;
+      await modeRuns.assertEnabled("agent");
     }
     const version =
       typeof resolution?.version === "number" &&

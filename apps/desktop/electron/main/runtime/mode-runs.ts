@@ -15,6 +15,8 @@ import type {
   ModeControlRequest,
   ModeDefinition,
   ModeResolveRequest,
+  ModeReviewArtifactRequest,
+  ModeReviewArtifactResult,
   ModeRunResult,
   ModeSettleResult,
   ModeTurnContext,
@@ -53,7 +55,7 @@ export function modeContinuationOrigin(request: object): Exclude<ModeTurnOrigin,
 
 export type PreparedModeTurn = { modeTurn?: ModeTurnContext; definition: ModeDefinition };
 
-export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string };
+export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string; workflowHandoff?: string };
 
 function totalTokens(usage: MessageUsage | undefined): number {
   if (!usage) return 0;
@@ -112,6 +114,7 @@ export function createModeRunCoordinator(deps: {
   }
 
   return {
+    assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
       const definition = await deps.catalog.definition(modeId);
       // Agent and Plan use the runtime's builtin instructions unless the user
@@ -140,10 +143,16 @@ export function createModeRunCoordinator(deps: {
       content: string;
       origin: ModeTurnOrigin;
       startGoal?: boolean;
+      remoteWorkspace?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
+      // Host-origin continuations own an existing snapshot. Only new user input is gated.
+      if (input.origin === "user") await deps.catalog.assertEnabled(sessionMode);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      const plain = isPlainMode(sessionMode);
+      const shipped = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
+      const composedBuiltin = shipped?.source === "builtin" && shipped.composition !== undefined;
+      if (plain && input.origin === "user" && !newGoal && !composedBuiltin) return undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
       let selected: ModeDefinition | undefined;
@@ -157,8 +166,8 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
       } else if (!run) {
-        if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = await this.definitionForPrompt(sessionMode);
+        selected = composedBuiltin ? shipped : await this.definitionForPrompt(sessionMode);
+        if (plain && !composedBuiltin) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -168,6 +177,7 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId,
           input: input.content,
           turnId: input.turnId,
+          ...(composedBuiltin ? { modeSnapshot: selected } : {}),
         });
       } else if (run.modeId !== sessionMode && !(run.modeId === "goal" && sessionMode === "agent" && input.origin !== "user")) {
         if (input.origin !== "user") throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
@@ -182,7 +192,9 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        if (input.origin !== "user" || selected?.composition || run?.composition || claim.run?.composition) {
+          throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        }
         return undefined;
       }
       turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
@@ -202,6 +214,13 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.workflowInputs ? {
+            workflowInputs: claim.workflowInputs,
+            workflowBudget: {
+              roundsCompleted: claim.run.roundsCompleted, tokensUsed: claim.run.tokensUsed,
+              maxTurns: claim.run.maxTurns, maxTokens: claim.run.maxTokens,
+            },
+          } : {}),
         },
       };
     },
@@ -247,6 +266,7 @@ export function createModeRunCoordinator(deps: {
         tokens: totalTokens(end.usage),
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
+        ...(end.reason === "completed" && end.workflowHandoff ? { handoff: end.workflowHandoff } : {}),
       });
       if (result.continue) scheduleContinuation(sessionId, "host");
     },
@@ -294,6 +314,10 @@ export function createModeRunCoordinator(deps: {
     /** Edit the objective or budget of an open run; applies from the next claim. */
     async update(request: ModeUpdateRequest): Promise<ModeSettleResult> {
       return host().call<ModeSettleResult>("modes.update", request);
+    },
+
+    async reviewArtifact(request: ModeReviewArtifactRequest): Promise<ModeReviewArtifactResult> {
+      return host().call<ModeReviewArtifactResult>("modes.reviewArtifact", request);
     },
 
     async resolve(request: ModeResolveRequest): Promise<ModeSettleResult> {

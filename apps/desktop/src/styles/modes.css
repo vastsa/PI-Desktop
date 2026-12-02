@@ -89,8 +89,108 @@
   gap: 6px;
 }
 
+.mode-run-actions:has(.mode-details-toggle) {
+  margin-inline-start: auto;
+}
+
+.mode-details-toggle[aria-expanded="true"] {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.mode-run-details {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-height: min(12rem, 24vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--ds-border-subtle);
+  padding: 8px 4px 4px;
+}
+
+.mode-run-details strong {
+  font-size: var(--text-xs-plus);
+  color: var(--ds-text-secondary);
+}
+
+.mode-run-details p {
+  max-width: 76ch;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-relaxed);
+  color: var(--ds-text-primary);
+  user-select: text;
+}
+
 .mode-run-confirm {
   color: var(--ds-text-primary);
+}
+
+.mode-decision-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  background: var(--ds-bg-composer);
+  box-shadow: var(--ds-shadow-composer);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.mode-decision-header,
+.mode-review-error {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.mode-decision-header h3 {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: inherit;
+  font-weight: var(--font-weight-strong);
+}
+
+.mode-artifact-review .field-textarea {
+  min-height: 0;
+  resize: none;
+}
+
+.mode-artifact-review {
+  display: grid;
+  min-width: 0;
+  flex: 1 0 100%;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.mode-artifact-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.mode-artifact-content {
+  max-block-size: min(12rem, 22vh);
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Inline run editor: full width under the summary row. */

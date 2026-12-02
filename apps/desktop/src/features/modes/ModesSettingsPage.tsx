@@ -7,18 +7,18 @@ import { useArmedDelete } from "../../hooks/use-armed-delete";
 import { useAppStore } from "../../stores/app-store";
 import { SettingsCard } from "../settings/primitives";
 import { modesApi } from "./modes-api";
+import { ModeEnabledToggle } from "./ModeEnabledToggle";
 import { setModeCatalog, useModesStore } from "./modes-store";
 import { refreshModeCatalog } from "./modes-sync";
 import { modeErrorMessage } from "./mode-run-model";
 import {
   bundleDraftDirty,
   bundleDraftFrom,
-  bundleReferencesChanged,
+  bundleIsVersioned,
+  bundleReferenceChange,
   disabledSkillsAfterToggle,
   modeDocumentFormat,
   modeSettingsTabs,
-  newBundleDraft,
-  newBundleProblem,
   setBundleList,
   type ModeBundleDraft,
   type ModeDocumentFormat,
@@ -35,7 +35,10 @@ import {
   type NewModeIdProblem,
 } from "./modes-settings-model";
 import { ModeTab, SkillsTab, SubagentsTab } from "./ModeBundleTabs";
-import { useModeSourceValidation } from "./use-mode-source-validation";
+import { useModeSourceValidation, validateModeDraft } from "./use-mode-source-validation";
+import { MODE_STARTERS, workflowStarterDraft, type ModeStarter } from "./mode-creation-templates";
+import { MODE_LABEL_KEYS } from "../chat/composer/model";
+import { ModeIcon } from "../chat/composer/ComposerModeIcon";
 import "../../styles/modes.css";
 
 /** Settings → Modes owns the catalog, detail navigation, and shared draft. */
@@ -49,7 +52,7 @@ type OpenDocument = {
   saved: boolean;
 };
 
-type IdForm = { purpose: "new" | "duplicate"; value: string };
+type IdForm = { purpose: "new"; value: string; starter: ModeStarter } | { purpose: "duplicate"; value: string };
 
 const ID_PROBLEM_KEYS: Record<NewModeIdProblem, string> = {
   invalid: "modes.settings.idInvalid",
@@ -85,26 +88,33 @@ export function ModesSettingsPage() {
   const [bundleSaved, setBundleSaved] = useState<ModeBundleDraft | null>(null);
 
   const readTicket = useRef(0);
+  const saveInFlight = useRef(false);
   const skillsTicket = useRef(0);
   const tabsId = useId();
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const { armed, setArmed } = useArmedDelete();
-  const editable = !!open;
   const removable = !!open && open.saved && (!open.builtin || !!open.filePath);
 
   const tabs = modeSettingsTabs(open?.format ?? "bundle");
   const activeTab: ModeSettingsTab = tabs.includes(tab) ? tab : "mode";
   const isBundle = open?.format === "bundle";
+  const shippedBundle = isBundle && open.builtin && !open.filePath;
+  const savedVersioned = bundleSaved ? bundleIsVersioned(bundleSaved.source) : undefined;
+  const draftVersioned = bundleDraft ? bundleIsVersioned(bundleDraft.source) : undefined;
+  const legacyBundle = isBundle && savedVersioned === false;
+  const formatChanged = isBundle && savedVersioned !== undefined && draftVersioned !== undefined
+    && savedVersioned !== draftVersioned;
 
   const busy = busyModeId !== null;
   const controlsDisabled = busy || loading;
   const dirty = !!open && (!open.saved || (isBundle
     ? bundleDraftDirty(bundleDraft, bundleSaved)
     : legacyDraft !== legacySaved));
+  const draft = isBundle ? bundleDraft : legacyDraft;
   const { validation, pending, record } = useModeSourceValidation(
-    isBundle ? null : (open?.id ?? null),
-    legacyDraft,
-    editable && !isBundle,
+    open,
+    draft,
+    !isBundle || legacyBundle,
   );
 
   useEffect(() => {
@@ -204,11 +214,10 @@ export function ModesSettingsPage() {
     readTicket.current += 1;
     setOpen({ id, builtin: false, format: "bundle", saved: false });
     setBundleDraft(
-      newBundleDraft({
+      workflowStarterDraft(idForm.starter, {
         id,
         label: labelFromModeId(id),
         description: t("modes.settings.templateDescription"),
-        prompt: t("modes.settings.templatePrompt"),
       }),
     );
     setBundleSaved(null);
@@ -254,18 +263,32 @@ export function ModesSettingsPage() {
     setIdForm(null);
     setTab("mode");
   };
+
   const save = async () => {
-    if (!open || controlsDisabled || !dirty) return;
+    if (!open || draft === null || controlsDisabled || saveInFlight.current || !dirty || saveBlocked) return;
     // A saved mode's write only touches the documents its map already names.
     // Changing that set would leave the old documents behind and write over
     // whatever sits at the new path — including files the mode does not manage.
-    if (open.format === "bundle" && bundleDraft && bundleReferencesChanged(bundleDraft, bundleSaved)) {
-      showToast(t("modes.settings.referencesFixed"), { variant: "error" });
-      return;
+    if (open.format === "bundle" && bundleDraft && draftVersioned !== undefined) {
+      const changed = bundleReferenceChange(bundleDraft, bundleSaved);
+      const fields = [changed.promptFile ? "promptFile" : "", changed.subagents ? "subagents" : ""].filter(Boolean);
+      if (fields.length) {
+        record({ ok: false, errors: [`${fields.join(" / ")}: ${t("modes.settings.referencesFixed")}`], warnings: [] });
+        setTab("mode");
+        return;
+      }
     }
     const ticket = readTicket.current;
+    saveInFlight.current = true;
     setBusyModeId(open.id);
     try {
+      const checked = await validateModeDraft(open.id, draft);
+      if (ticket !== readTicket.current) return;
+      record(checked);
+      if (!checked.ok || checked.errors.length) {
+        setTab("mode");
+        return;
+      }
       if (open.format === "bundle") {
         if (!bundleDraft) return;
         const next = await modesApi.writeBundle({
@@ -274,8 +297,8 @@ export function ModesSettingsPage() {
           prompt: bundleDraft.prompt,
           agents: bundleDraft.agents,
         });
-        if (next) setModeCatalog(next);
         if (ticket !== readTicket.current) return;
+        if (next) setModeCatalog(next);
         const filePath = next?.modes.find((entry) => entry.id === open.id && !entry.reserved)?.filePath;
         setBundleSaved(bundleDraft);
         setOpen((current) =>
@@ -284,9 +307,9 @@ export function ModesSettingsPage() {
         void loadSkills(open.id, ticket);
       } else {
         const source = legacyDraft;
-        const next = await modesApi.write({ id: open.id, source });
-        if (next) setModeCatalog(next);
+        const next = await modesApi.write({ id: open.id, source, format: "legacy" });
         if (ticket !== readTicket.current) return;
+        if (next) setModeCatalog(next);
         const filePath = next?.modes.find((entry) => entry.id === open.id && !entry.reserved)?.filePath;
         setLegacySaved(source);
         setOpen((current) =>
@@ -297,9 +320,13 @@ export function ModesSettingsPage() {
     } catch (error) {
       if (ticket !== readTicket.current) return;
       const rejected = rejectedValidation(error);
-      if (rejected && !isBundle) record(legacyDraft, rejected);
+      if (rejected?.errors.length) {
+        record(rejected);
+        setTab("mode");
+      }
       showToast(modeErrorMessage(t, error), { variant: "error" });
     } finally {
+      saveInFlight.current = false;
       setBusyModeId(null);
     }
   };
@@ -385,10 +412,7 @@ export function ModesSettingsPage() {
       labelFromModeId(open.id)
     : "";
   const knownErrors = !isBundle && !!validation && validation.errors.length > 0;
-  // A mode that has never been saved has no directory yet, so its first save
-  // must be able to create one: a `promptFile` and its text are both required.
-  const firstSaveProblem = isBundle && !bundleSaved && bundleDraft ? newBundleProblem(bundleDraft) : null;
-  const saveBlocked = knownErrors || !!firstSaveProblem;
+  const saveBlocked = knownErrors || formatChanged;
   const tabOptions = tabs.map((value) => ({
     value,
     label: t(TAB_LABEL_KEYS[value]),
@@ -413,6 +437,7 @@ export function ModesSettingsPage() {
             problem={idForm.value.trim() ? idProblem : null}
             disabled={controlsDisabled}
             onChange={(value) => setIdForm({ ...idForm, value })}
+            onStarter={(starter) => setIdForm((current) => current?.purpose === "new" ? { ...current, starter } : current)}
             onSubmit={() => void submitIdForm()}
             onCancel={() => { setIdForm(null); }}
           />
@@ -422,7 +447,7 @@ export function ModesSettingsPage() {
         <>
           <div className="modes-settings-page-head">
             <h2 ref={pageHeading} tabIndex={-1}>{t("modes.settings.listTitle")}</h2>
-            <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={() => setIdForm({ purpose: "new", value: "" })}>
+            <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={() => setIdForm({ purpose: "new", value: "", starter: "blank" })}>
               {t("modes.settings.newMode")}
             </Button>
           </div>
@@ -436,7 +461,8 @@ export function ModesSettingsPage() {
                   {group.map((entry) => {
                     const diagnostic = modeEntryDiagnostic(catalog, entry);
                     return (
-                      <div role="listitem" key={modeEntryKey(entry)}>
+                      <div role="listitem" className="flex items-center gap-2" key={modeEntryKey(entry)}>
+                        {!entry.reserved && <ModeEnabledToggle entry={entry} disabled={controlsDisabled} />}
                         <Button
                           type="button"
                           variant="ghost"
@@ -446,6 +472,7 @@ export function ModesSettingsPage() {
                           data-mode-id={entry.id}
                           onClick={() => { if (!entry.reserved) openEntry(entry.id); }}
                         >
+                          <span aria-hidden="true" className="shrink-0"><ModeIcon mode={entry.id} staged={entry.staged} icon={entry.icon} /></span>
                           <span className="modes-settings-row-copy">{entry.label || entry.id}</span>
                           {entry.customized && <Badge>{t("modes.settings.customized")}</Badge>}
                           {entry.staged && <Badge>{t("modes.settings.staged")}</Badge>}
@@ -488,6 +515,18 @@ export function ModesSettingsPage() {
               </Button>
             </div>
           </div>
+          {open.saved && (!isBundle || legacyBundle || formatChanged) ? (
+            <div className="modes-settings-validation-warnings" aria-live="polite" data-testid="modes-legacy-compatibility">
+              <p>{t("modes.settings.legacyDefinitionNote")}</p>
+              {validation?.legacyCompatibility?.length ? (
+                <ul>
+                  {validation.legacyCompatibility.map(({ path, issue }) => (
+                    <li key={path}><code>{path}</code>: {t("modes.settings.legacyCompatibility." + issue)}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           <div className="modes-settings-tabs" data-testid="modes-tabs" data-mode-id={open.id}>
             <SegmentedControl
               value={activeTab}
@@ -509,9 +548,13 @@ export function ModesSettingsPage() {
         >
           {value === activeTab && (value === "mode" || value === "prompt") && (isBundle ? (
             bundleDraft && <ModeTab
+              key={open.id}
               draft={bundleDraft}
               setDraft={setBundleDraft}
               section={value}
+              sourceErrors={validation?.errors}
+              versioned={draftVersioned ?? savedVersioned ?? !open.saved}
+              workflowLocked={shippedBundle}
               disabled={controlsDisabled}
             />
           ) : (
@@ -534,13 +577,13 @@ export function ModesSettingsPage() {
               setDraft={setBundleDraft}
               selected={roleSelection}
               onSelect={setRoleSelection}
-              disabled={controlsDisabled}
+              disabled={controlsDisabled || shippedBundle}
             />
           )}
           {value === activeTab && value === "skills" && (
             <SkillsTab
               state={skills}
-              busy={controlsDisabled || !open.saved}
+              busy={controlsDisabled || !open.saved || shippedBundle}
               onOpen={() => void openSkills()}
               onToggle={(id, enabled) => void saveSkill(id, enabled)}
             />
@@ -559,6 +602,7 @@ function ModeIdForm({
   problem,
   disabled,
   onChange,
+  onStarter,
   onSubmit,
   onCancel,
 }: {
@@ -567,6 +611,7 @@ function ModeIdForm({
   problem: NewModeIdProblem | null;
   disabled: boolean;
   onChange: (value: string) => void;
+  onStarter: (value: ModeStarter) => void;
   onSubmit: () => void;
   onCancel: () => void;
 }) {
@@ -589,6 +634,11 @@ function ModeIdForm({
           onChange={(event) => onChange(event.target.value)}
         />
       </Field>
+      {form.purpose === "new" ? (
+        <SegmentedControl value={form.starter} onChange={onStarter} disabled={disabled}
+          label={t("modes.settings.starterKind")}
+          options={MODE_STARTERS.map((value) => ({ value, label: t(value === "blank" ? "modes.settings.starterBlank" : MODE_LABEL_KEYS[value]) }))} />
+      ) : null}
       <Button type="submit" size="sm" variant="primary" disabled={disabled || empty || !!problem}>
         {t(form.purpose === "new" ? "modes.settings.create" : "modes.settings.duplicate")}
       </Button>

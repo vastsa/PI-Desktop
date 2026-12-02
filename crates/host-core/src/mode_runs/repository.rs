@@ -50,6 +50,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
     let active_origin: Option<String> = row.get(11)?;
     let completion_report: Option<String> = row.get(27)?;
     Ok(ModeRun {
+        workflow_decision: None,
+        composition: None,
         id: row.get(0)?,
         session_id: row.get(1)?,
         mode_id: row.get(2)?,
@@ -89,22 +91,46 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
 
 /// The session's open run, if any.
 pub fn open_run(conn: &Connection, session_id: &str) -> Result<Option<ModeRun>> {
-    Ok(conn
+    let mut run = conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM mode_runs WHERE session_id = ?1 AND state IN {OPEN_STATES}"
         ))?
         .query_row(params![session_id], from_row)
-        .optional()?)
+        .optional()?;
+    if let Some(run) = &mut run {
+        hydrate_workflow(conn, run)?;
+    }
+    Ok(run)
 }
 
 /// A run that belongs to `session_id`, in any state.
 pub fn owned(conn: &Connection, session_id: &str, run_id: &str) -> Result<ModeRun> {
-    conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM mode_runs WHERE id = ?1 AND session_id = ?2"
-    ))?
-    .query_row(params![run_id, session_id], from_row)
-    .optional()?
-    .ok_or_else(|| mode_error("MODE_RUN_NOT_FOUND"))
+    let mut run = conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM mode_runs WHERE id = ?1 AND session_id = ?2"
+        ))?
+        .query_row(params![run_id, session_id], from_row)
+        .optional()?
+        .ok_or_else(|| mode_error("MODE_RUN_NOT_FOUND"))?;
+    hydrate_workflow(conn, &mut run)?;
+    Ok(run)
+}
+
+fn hydrate_workflow(conn: &Connection, run: &mut ModeRun) -> Result<()> {
+    let projection: Option<String> = conn
+        .prepare_cached(
+            "SELECT json_extract(s.json, '$.composition') FROM mode_workflows w
+         JOIN mode_snapshots s ON s.hash=?2 WHERE w.run_id=?1",
+        )?
+        .query_row(params![run.id, run.snapshot_hash], |row| row.get(0))
+        .optional()?;
+    if let Some(projection) = projection {
+        run.composition = Some(serde_json::from_str(&projection)?);
+        if run.state.is_open() {
+            run.workflow_decision = super::workflow_store::decision(conn, &run.id)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn insert(conn: &Connection, run: &ModeRun) -> Result<()> {
@@ -336,8 +362,10 @@ pub(super) fn release_stale_claims_at(conn: &Connection, now: i64) -> Result<Vec
         conn.execute(
             "UPDATE mode_runs SET active_turn_id = NULL, active_origin = NULL,
                  pending_gate = NULL,
-                 state = CASE WHEN wait_reason = 'blocked' THEN 'waiting' ELSE 'paused' END,
-                 wait_reason = CASE WHEN wait_reason = 'blocked' THEN 'blocked' ELSE NULL END,
+                 state = CASE WHEN wait_reason = 'blocked' OR (wait_reason = 'approval' AND
+                   EXISTS(SELECT 1 FROM mode_workflows WHERE run_id = mode_runs.id)) THEN 'waiting' ELSE 'paused' END,
+                 wait_reason = CASE WHEN wait_reason = 'blocked' OR (wait_reason = 'approval' AND
+                   EXISTS(SELECT 1 FROM mode_workflows WHERE run_id = mode_runs.id)) THEN wait_reason ELSE NULL END,
                  advanced_in_turn = 0, active_since_ms = NULL,
                  revision = revision + 1, updated_at = ?2
              WHERE id = ?1",

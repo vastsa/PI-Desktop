@@ -13,6 +13,7 @@
 mod artifacts;
 mod budget;
 mod completion_report;
+mod composition_snapshot;
 mod engine;
 mod gates;
 mod model;
@@ -20,16 +21,22 @@ mod policy;
 mod repository;
 mod return_mode;
 mod snapshot;
+mod workflow;
+mod workflow_store;
 
 pub use engine::{
     claim_turn, configure_session_mode, control, open_run, prepare_session_mode, recover,
-    reset_goal_input, resolve, settle_turn, start, start_goal, store_session_snapshot, update,
-    verify_gate_command, PreparedMode,
+    reset_goal_input, resolve, settle_turn, start, start_builtin, start_goal,
+    store_session_snapshot, update, verify_gate_command, PreparedMode,
 };
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
 pub use model::{CompleteStageParams, GateResultParams, ModeRun, SessionParams, StartParams};
-pub use policy::{authorization, tool_policy, tool_policy_conn, Authorization, ToolPolicy};
+pub use policy::{
+    authorization, authorize_workflow_tool, tool_policy, tool_policy_conn, Authorization,
+    ToolPolicy,
+};
 pub use return_mode::settle_return;
+pub use workflow::review_artifact;
 
 /// Mode ids are `^[a-z][a-z0-9-]{0,39}$`, shared with `MODE_ID_RE` in
 /// `packages/shared/src/mode-definition.ts`.
@@ -67,3 +74,6 @@ mod elapsed_tests;
 
 #[cfg(test)]
 mod completion_report_tests;
+
+#[cfg(test)]
+mod workflow_tests;

@@ -54,6 +54,8 @@ export * from "./subagent-definition.js";
 export * from "./subagent-style.js";
 export * from "./mode-definition.js";
 export * from "./mode-definition-parse.js";
+export * from "./mode-composition-parse.js";
+export * from "./mode-recipe-source.js";
 export * from "./subagent-presets.js";
 export * from "./provider-presets.js";
 export * from "./provider-endpoint.js";

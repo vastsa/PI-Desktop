@@ -49,6 +49,7 @@ export type RemoteBackendOptions = {
   /** The host's routing key; the outward id of a forked session reuses it. */
   hostKey: string;
   client: RemoteRacpClient;
+  assertModeEnabled: (id: string) => Promise<void>;
   hostLabel?: string;
   onSnapshot?: (snapshot: RacpSessionSnapshot) => void;
   /**
@@ -151,6 +152,10 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
         errorCode: ErrorCodes.INTERNAL,
       });
     }
+    // Remote channels bypass local agent IPC. Check the host's selection, not the renderer mirror.
+    const { session } = await client.request<{ session: RacpSession }>("session/get", { sessionId: hostSessionId });
+    await options.assertModeEnabled(session.mode);
+    if (req.startGoal === true) await options.assertModeEnabled("goal");
     const idempotencyKey = "idempotencyKey" in req ? req.idempotencyKey : undefined;
     return client.request("turn/start", {
       sessionId: hostSessionId,
@@ -279,6 +284,7 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
         ) {
           throw capabilityUnavailable("remote sessions use the Host model configuration");
         }
+        if (config.mode !== undefined) await options.assertModeEnabled(config.mode);
         const { session } = await client.request<{ session: RacpSession }>("session/configure", {
           sessionId: parseRemoteSessionId(remoteSessionId)!.hostSessionId,
           ...(config.mode ? { mode: config.mode } : {}),
@@ -355,6 +361,7 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
       }
       case IPC.invoke.plansResolve: {
         const resolution = args[0] as PlanResolveRequest;
+        if (resolution.action === "approve") await options.assertModeEnabled("agent");
         const result = await client.request<RacpApprovalResult>("approval/respond", {
           approvalId: resolution.proposalId,
           // Contract decisions ("approve"/"reject") equal the plan actions.

@@ -1,5 +1,6 @@
 import {
   IPC,
+  MODE_ICONS,
   type ModeBundleContents,
   type ModeBundleSettingsRequest,
   type ModeBundleWriteRequest,
@@ -12,6 +13,8 @@ import {
   type ModeDocumentValidation,
   type ModeDocumentWriteRequest,
   type ModeResolveRequest,
+  type ModeReviewArtifactRequest,
+  type ModeReviewArtifactResult,
   type ModeRun,
   type ModeSkillsResult,
   type ModesChangedEvent,
@@ -69,6 +72,7 @@ export function parseModeCatalog(value: unknown): ModeCatalog | null {
     ) {
       continue;
     }
+    const icon = MODE_ICONS.find((value) => value === mode.icon);
     modes.push({
       id: mode.id,
       label: mode.label,
@@ -76,6 +80,8 @@ export function parseModeCatalog(value: unknown): ModeCatalog | null {
       source: mode.source,
       staged: mode.staged === true,
       available: mode.available,
+      enabled: mode.enabled === true,
+      ...(icon ? { icon } : {}),
       ...(mode.reserved === true ? { reserved: true } : {}),
       ...(mode.customized === true ? { customized: true } : {}),
       ...(typeof mode.filePath === "string" ? { filePath: mode.filePath } : {}),
@@ -124,12 +130,15 @@ function runResult(value: { run?: unknown; continue?: unknown } | null | undefin
   return { run: parseModeRun(value?.run), continue: value?.continue === true };
 }
 
+type ModeSourceRequest = ModeDocumentWriteRequest & { format?: "legacy" };
+
 export const modesApi = {
   catalog: () => invoke<unknown>(IPC.invoke.modesCatalog).then(parseModeCatalog),
+  setEnabled: (id: string, enabled: boolean) => invoke<unknown>(IPC.invoke.modesSetEnabled, id, enabled).then(parseModeCatalog),
   read: (id: string) => invoke<ModeDocumentReadResult>(IPC.invoke.modesRead, id),
-  validate: (request: ModeDocumentWriteRequest) =>
+  validate: (request: ModeSourceRequest | ModeBundleWriteRequest) =>
     invoke<ModeDocumentValidation>(IPC.invoke.modesValidate, request),
-  write: (request: ModeDocumentWriteRequest) =>
+  write: (request: ModeSourceRequest) =>
     invoke<unknown>(IPC.invoke.modesWrite, request).then(parseModeCatalog),
   remove: (id: string) => invoke<unknown>(IPC.invoke.modesDelete, id).then(parseModeCatalog),
   /**
@@ -155,6 +164,8 @@ export const modesApi = {
     invoke<{ run?: unknown; continue?: unknown }>(IPC.invoke.modesRunUpdate, request).then(runResult),
   resolveRun: (request: ModeResolveRequest) =>
     invoke<{ run?: unknown; continue?: unknown }>(IPC.invoke.modesRunResolve, request).then(runResult),
+  reviewArtifact: (request: ModeReviewArtifactRequest) =>
+    invoke<ModeReviewArtifactResult>(IPC.invoke.modesRunReviewArtifact, request),
   onCatalogChanged: (listener: (catalog: ModeCatalog) => void): (() => void) => {
     const bridge = window.piDesktop;
     if (!bridge?.on) return () => undefined;

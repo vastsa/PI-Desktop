@@ -118,6 +118,8 @@ impl Origin {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModeRun {
+    pub workflow_decision: Option<super::workflow_store::Decision>,
+    pub composition: Option<Value>,
     pub id: String,
     pub session_id: String,
     pub mode_id: String,
@@ -164,6 +166,12 @@ impl ModeRun {
         out.insert("state".into(), json!(self.state.as_str()));
         if let Some(reason) = self.wait_reason {
             out.insert("waitReason".into(), json!(reason.as_str()));
+        }
+        if let Some(decision) = &self.workflow_decision {
+            out.insert("workflowDecision".into(), json!(decision));
+        }
+        if let Some(composition) = &self.composition {
+            out.insert("composition".into(), composition.clone());
         }
         if let Some(error) = &self.last_error {
             out.insert("lastError".into(), json!(error));
@@ -299,6 +307,7 @@ pub struct GateResultParams {
 pub enum ResolveAction {
     Approve,
     Reject,
+    Start,
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +317,8 @@ pub struct ResolveParams {
     pub run_id: String,
     pub expected_revision: i64,
     pub action: ResolveAction,
+    pub artifact_revision: Option<i64>,
+    pub feedback: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -329,6 +340,7 @@ pub struct SettleParams {
     pub outcome: TurnOutcome,
     #[serde(default)]
     pub error: Option<String>,
+    pub handoff: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -375,6 +387,7 @@ pub struct ClaimResult {
     pub run: ModeRun,
     pub entered_stage: bool,
     pub definition: Option<Value>,
+    pub workflow_inputs: Option<Value>,
     pub changed: bool,
 }
 
@@ -387,6 +400,9 @@ impl ClaimResult {
         });
         if let Some(definition) = &self.definition {
             out["definition"] = definition.clone();
+        }
+        if let Some(inputs) = &self.workflow_inputs {
+            out["workflowInputs"] = inputs.clone();
         }
         out
     }
@@ -416,6 +432,12 @@ pub enum StageStatus {
         message: String,
     },
     Finished,
+    FinishedUnmet {
+        message: String,
+    },
+    AwaitingStartUnmet {
+        message: String,
+    },
 }
 
 /// `ModeStageOutcome`.
@@ -458,6 +480,12 @@ impl StageOutcome {
             } => json!({ "status": "goto", "nextStageId": next_stage_id, "message": message }),
             StageStatus::Blocked { message } => json!({ "status": "blocked", "message": message }),
             StageStatus::Finished => json!({ "status": "finished" }),
+            StageStatus::FinishedUnmet { message } => {
+                json!({ "status": "finished", "unmetReason": message })
+            }
+            StageStatus::AwaitingStartUnmet { message } => {
+                json!({ "status": "awaiting_approval", "unmetReason": message })
+            }
         };
         out["run"] = self.run.wire();
         out

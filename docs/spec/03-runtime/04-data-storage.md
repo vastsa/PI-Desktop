@@ -2272,3 +2272,21 @@ upgrade chain first. Reopening schema 33 does not repeat the repair or replace
 the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
+
+### Composed mode snapshots and decisions (schema 37)
+
+The transactional v36-to-v37 upgrade creates `pi.sqlite.v36.bak` before
+adding workflow storage. `mode_workflows` freezes the original request and
+holds the manual-start fence. When approval leads to manual start, the fence
+also names the exact approved artifact revision. `mode_workflow_artifacts`
+stores immutable submitted bytes, per-version decisions and bounded rejection
+feedback. `mode_workflow_turns` retains claim ownership for rejecting stale
+tool calls; `mode_workflow_handoffs` records at most one declared handoff per
+settled turn. All four tables cascade with their parent run.
+
+The migration widens `mode_gate_results.action` to include `approve` and
+`check`, preserving existing rows, IDs and evidence. It does not rewrite
+legacy runs, snapshots, sessions or Plan approvals. Fresh databases use the
+same schema; startup retains pending decisions but does not replay claims.
+Older Host binaries reject schema 37. Use the compatible backup to roll back;
+do not manually lower the version marker. See [composed modes](mode-composition.md).

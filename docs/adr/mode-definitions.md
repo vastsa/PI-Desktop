@@ -9,6 +9,21 @@
 - Date: 2026-11-07
 - Related: D198, D202, ADR 0053, ADR 0211
 
+Local Desktop turns use shipped composed recipes for the same three builtin
+IDs. The existing settings and picker IDs
+are not aliases. Main passes the shipped Agent or Plan snapshot into the
+existing claim path; Host verifies the selected ID and enforces that Plan work
+depends on an approved snapshot. Only the builtin Goal continuation or resume
+may use the existing split between Agent input preference and Goal execution.
+User bundles cannot declare a builtin ID. Settings can edit only the named
+prompt texts and their stage references on the actual builtin. Main stores
+those fields separately and compiles them against the shipped workflow;
+permissions, decisions, artifacts and identity cannot be overridden. A copy
+under a new ID includes the effective text and is independent. Schema 37
+stores versioned workflow state; existing runs keep their original snapshots.
+Keeping the legacy path available covers remote sessions and existing runs
+without making either a second execution path for the same claimed turn.
+
 ## Context
 
 Plan, Goal and Agent are closed, hard-coded modes whose behavior is spread over the
@@ -204,6 +219,37 @@ stage, gate index, action, result, evidence and timestamp, and existing
   Agent without changing the run, its snapshot or its claim.
 - IPC / RACP `mode` stays a string, so old clients sending `plan`, `goal` or `agent`
   keep working; builtin labels are localized and user labels are shown as written.
+
+### 10. Composition boundary (#2701)
+
+Versioned YAML uses the same staged engine, not a second Agent, Plan or Goal
+implementation. An explicit manifest version is independent of the persisted
+snapshot version: composed manifest v1 compiles to snapshot v2. Existing
+Markdown and unversioned directory manifests still compile to snapshot v1.
+A present invalid manifest activates no resources and does not fall back to
+a neighboring Markdown definition. Existing run snapshots are not rewritten.
+
+Versioned approval is a decision on one immutable Host-owned submission, not
+permission to run a tool. A separately declared manual start is a second
+decision even if a previous submission was approved. The database keeps the
+original request, workflow decisions and per-turn handoffs separate from the
+editable run input. Tool permissions and dispatch still belong to the existing
+Host authorization and claim paths; UI icon and overlays are presentation only.
+
+Schema 37 adds workflow rows keyed to the existing run and extends the gate
+audit action vocabulary. Upgrading from schema 36 backs up the database and
+preserves existing runs and gate records. Older Hosts reject the newer schema;
+the pre-upgrade backup remains the downgrade boundary. No definition files
+or legacy approvals are converted by the database migration.
+The desktop previews legacy compatibility without changing the compiler result
+or the directory. Workflow authoring uses a separate ID instead of guessing
+equivalence for shell gates, generic asks, or legacy retry cycles.
+
+Workflow turns have durable ownership separate from the bounded settlement
+cache, so a closed workflow's turn cannot inherit the next mode's tool policy.
+The approved text travels only with a live claim or an explicit review; change
+notifications expose revision/decision metadata and frozen presentation only.
+The sidecar completion channel cannot approve revisions or start work.
 
 ## Consequences
 

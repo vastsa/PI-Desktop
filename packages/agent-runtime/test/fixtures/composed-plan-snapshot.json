@@ -1,0 +1,94 @@
+{
+  "version": 2,
+  "id": "reviewed-change",
+  "label": "reviewed-change",
+  "description": "",
+  "permission": "agent",
+  "prompt": "",
+  "source": "user",
+  "artifacts": [
+    {
+      "id": "plan",
+      "path": "plans/{{run.id}}/{{artifact.revision}}.md",
+      "requiredHeadings": [],
+      "storage": "snapshot"
+    }
+  ],
+  "budget": {
+    "maxTurns": 20,
+    "maxTokens": null
+  },
+  "returnTo": "agent",
+  "stages": [
+    {
+      "id": "implement",
+      "prompt": "Implement only the approved snapshot.",
+      "permission": "agent",
+      "loop": false,
+      "onEnter": [],
+      "onCompaction": [],
+      "exit": [],
+      "composition": {
+        "inputs": [
+          "request",
+          "approved:plan"
+        ],
+        "output": {
+          "history": false
+        },
+        "guidance": [],
+        "roundReplyFallback": true,
+        "onPass": "finish"
+      }
+    },
+    {
+      "id": "draft",
+      "prompt": "Inspect the workspace and submit a plan.",
+      "permission": "contract",
+      "loop": false,
+      "onEnter": [],
+      "onCompaction": [],
+      "exit": [
+        {
+          "kind": "approve",
+          "artifact": "plan"
+        }
+      ],
+      "composition": {
+        "inputs": [
+          "request"
+        ],
+        "output": {
+          "artifact": "plan",
+          "history": false
+        },
+        "guidance": [],
+        "roundReplyFallback": true,
+        "onPass": {
+          "stage": "implement",
+          "approval": "manual"
+        },
+        "onUnmet": {
+          "stage": "draft",
+          "approval": "none"
+        }
+      }
+    }
+  ],
+  "composition": {
+    "entry": "draft",
+    "objective": false,
+    "ui": {
+      "icon": "clipboard",
+      "overlays": [
+        "todo",
+        "background"
+      ]
+    }
+  },
+  "bundle": {
+    "subagents": [],
+    "includeGlobalSubagents": false,
+    "disabledSkills": []
+  }
+}

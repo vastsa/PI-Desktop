@@ -132,6 +132,7 @@ function fixture({ onTurnEnded } = {}) {
     },
   });
   const planRuntime = createPlanRuntime({
+    assertModeEnabled: async () => {},
     runtimeState,
     planState: { approvedExecutionDrain: null },
     logger: { app() {} },

@@ -29,6 +29,7 @@ import {
   subagentModelSelectValue,
 } from "../../components/settings/subagent-models";
 import { useAppStore } from "../../stores/app-store";
+import { ModePromptFields } from "./ModePromptFields";
 import {
   addRoleReference,
   bundleList,
@@ -80,15 +81,26 @@ export function ModeTab({
   draft,
   setDraft,
   section,
+  sourceErrors,
+  versioned,
+  workflowLocked,
   disabled,
 }: {
   draft: ModeBundleDraft;
   setDraft: (next: ModeBundleDraft) => void;
   section: "mode" | "prompt";
+  sourceErrors?: readonly string[] | undefined;
+  versioned: boolean;
+  workflowLocked: boolean;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const diagnosticsId = useId();
+  const invalid = !!sourceErrors?.length;
   const includeGlobals = includeGlobalSubagents(draft.source);
+  if (section === "prompt" && versioned) {
+    return <ModePromptFields draft={draft} disabled={disabled} setDraft={setDraft} />;
+  }
   return section === "mode" ? (
       <SettingsCard title={t("modes.settings.modeMap")}>
         <SettingsRow
@@ -97,7 +109,7 @@ export function ModeTab({
           <SettingsToggle
             checked={includeGlobals}
             label={t("modes.settings.includeGlobalSubagents")}
-            disabled={disabled}
+            disabled={disabled || workflowLocked}
             onChange={() =>
               setDraft({
                 ...draft,
@@ -107,13 +119,23 @@ export function ModeTab({
           />
         </SettingsRow>
         <div className="modes-settings-tab-field">
-            <Textarea
-              className="modes-settings-source"
-              value={draft.source}
-              aria-label={t("modes.settings.modeMap")}
-              disabled={disabled}
-              onChange={(event) => setDraft({ ...draft, source: event.target.value })}
-            />
+          <Textarea
+            className="modes-settings-source"
+            value={draft.source}
+            aria-label={t("modes.settings.modeMap")}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? diagnosticsId : undefined}
+            disabled={disabled}
+            onChange={(event) => setDraft({ ...draft, source: event.target.value })}
+          />
+          {invalid && (
+            <div id={diagnosticsId} className="modes-settings-validation" data-testid="modes-validation">
+              <div className="modes-settings-validation-errors" role="alert">
+                <span>{t("modes.settings.errors")}</span>
+                <ul>{sourceErrors.map((error, index) => <li key={`${index}:${error}`}>{error}</li>)}</ul>
+              </div>
+            </div>
+          )}
         </div>
       </SettingsCard>
   ) : (

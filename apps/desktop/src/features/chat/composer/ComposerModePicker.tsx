@@ -7,11 +7,12 @@ import { IconCheck, IconChevronDown } from "../../../components/icons";
 import { useModesStore } from "../../modes/modes-store";
 import {
   modeDisplayLabel,
+  canInvokeMode,
+  pickerBuiltins,
   userModePickerEntries,
   type UserModePickerEntry,
 } from "../../modes/mode-picker-model";
 import { ModeIcon } from "./ComposerModeIcon";
-import { MODE_CYCLE } from "./model";
 import "../../../styles/modes.css";
 
 /**
@@ -43,8 +44,12 @@ export function ComposerModePicker({
 }) {
   const catalog = useModesStore((state) => state.catalog);
   const userEntries = userModePickerEntries(catalog);
-  const label = modeDisplayLabel(t, mode, catalog);
-  const staged = catalog?.modes.find((entry) => entry.id === mode && !entry.reserved)?.staged;
+  const pick = (id: Mode) => {
+    if (canInvokeMode(useModesStore.getState().catalog, id)) return onSelect(id);
+  };
+  const name = modeDisplayLabel(t, mode, catalog);
+  const label = canInvokeMode(catalog, mode) ? name : `${name} · ${t("modes.picker.unavailable")}`;
+  const entry = catalog?.modes.find((candidate) => candidate.id === mode && !candidate.reserved);
   // Only the builtin Plan negotiates a proposal, so only Plan has planning copy.
   const planningCopy = t("plan.planning");
   return (
@@ -79,7 +84,7 @@ export function ComposerModePicker({
           }}
         >
           <span className="composer-mode-chip-face" key={mode}>
-            <ModeIcon mode={mode} staged={staged} />
+            <ModeIcon mode={mode} staged={entry?.staged} icon={entry?.icon} />
             <span className="composer-mode-chip-label text-sm">{label}</span>
           </span>
           <IconChevronDown
@@ -90,7 +95,7 @@ export function ComposerModePicker({
         </TooltipButton>
       )}
     >
-      {MODE_CYCLE.map((candidate) => (
+      {pickerBuiltins(catalog).map((candidate) => (
         <button
           key={candidate}
           type="button"
@@ -100,7 +105,7 @@ export function ComposerModePicker({
           className={`composer-plus-item ${mode === candidate ? "active" : ""}`}
           onClick={async () => {
             setOpen(false);
-            await onSelect(candidate);
+            await pick(candidate);
           }}
         >
           <span className="flex-1 text-left">{modeDisplayLabel(t, candidate, catalog)}</span>
@@ -114,7 +119,7 @@ export function ComposerModePicker({
         controlsBlocked={controlsBlocked}
         onPick={async (candidate) => {
           setOpen(false);
-          await onSelect(candidate);
+          await pick(candidate);
         }}
       />
     </AnchoredMenu>
@@ -171,6 +176,7 @@ export function ComposerUserModeItems({
               void onPick(entry.id);
             }}
           >
+            {entry.icon ? <ModeIcon mode={entry.id} icon={entry.icon} /> : null}
             <span className="composer-mode-item-label flex-1 text-left">{entry.label}</span>
             {unavailable ? (
               <span className="composer-mode-item-note">{t("modes.picker.unavailable")}</span>

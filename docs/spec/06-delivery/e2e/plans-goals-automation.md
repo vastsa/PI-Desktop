@@ -26,6 +26,7 @@
    Remove an active run whose return mode is a YAML mode. The running turn
    releases its run context and applies the return mode's execution definition;
    the Host retains the full return-mode snapshot, including bundle metadata.
+   In the Modes list, switch off Plan and one custom mode. Both disappear from chat choices; Agent remains selectable. Reopen Settings and re-enable only Plan; the custom switch remains off. A stale send targeting the disabled mode must be rejected before replacing history or starting a run.
 7. In Settings → Modes, open an item from the built-in or custom group. The
    detail replaces the catalog. Definition, Prompt, Subagents and Skills
    switch the working pane without clearing the draft. Open a role; its
@@ -705,7 +706,9 @@ compaction injection.
   with exactly one ASCII space after each number, including `0 s`, in both
   languages. Resume/Pause/Edit/Remove are icon-only with localized accessible
   names; native clicks still resume/pause, open/cancel editing and arm/cancel
-  removal. Stop retains its text and confirmation. Timer lifecycle is unchanged.
+  removal. An ordinary composed run without Goal progress has no control bar.
+  With Todo and background enabled, both artifact review and manual start appear
+  above the task dock only while pending; resolving the decision preserves the task list.
   It never attaches to the user's app.
 - Rust elapsed tests cover all frozen states, deterministic clock rollback,
   pause/resume, duplicate settlement, offline recovery and populated v29 upgrade.
@@ -817,3 +820,59 @@ not a claim of installed-client or live-provider acceptance.
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.
+
+### E2E-MODE-COMPOSITION
+
+- **Command**: Build the JavaScript dependencies and current Host. Set
+  `PI_SCRATCH_DIR`, `PI_DESKTOP_HOST_BIN` and a test-only `PI_DESKTOP_AGENTS_DIR`,
+  then run `node scripts/e2e-mode-composition.mjs`. No model is used.
+- **Steps**: Save, copy, reopen and start Agent, Plan, Goal, read-only review,
+  and approved delivery recipes through the real catalog and Host. Reject plan r1 with feedback;
+  verify the revision claim receives r1 and the feedback, then preview, approve,
+  and start r2. Fail one evidence gate, continue, and complete
+  it. Run the read-only review to its limit. In the delivery recipe, reject r1,
+  approve r2, confirm start on r2, and submit insufficient proof. Retry and
+  finish the same run without replaying approval.
+- **Expected**: Agent finishes in one turn; inspect denies writes; approval
+  and explicit start are separate and bind the same immutable revision. A
+  missing or wrong revision cannot start approved work. Retries use new turn
+  IDs in the same run; both delivery claims see the exact bytes of r2. Usage,
+  budgets and declared handoffs survive stage transitions.
+- **Companion contract tests**: A normal round without a submission can repeat or take its configured `onUnmet` branch without approving an artifact. A failed submission takes `onUnmet`, not repeat. Both token and turn exhaustion prevent another automatic claim. Verify that Plan can reply before submitting revision one, and that Goal's editable handoff reminder appears only on a turn with granted history.
+  New definitions that specify both on the same stage fail validation. Ending a run or waiting
+  for manual start on the unmet branch does not publish a success reply.
+- **Settings and skill scope:** Type new keys into the prompt and guidance arrays, fill their fields,
+  save and reopen. Verify an invalid reference has a red diagnostic under the YAML and is not persisted.
+  In two isolated projects, exercise the model-facing Skill loader with global-only, project-only and
+  mode-only skills. The mode folder does not filter the global catalog or authorize other projects.
+- **Offline Sidecar E2E**: Run `pnpm --filter @pi-desktop/agent-runtime bundle`,
+  then `node scripts/e2e-mode-composition-sidecar.mjs` with `PI_SCRATCH_DIR` and
+  `PI_DESKTOP_HOST_BIN`. Optionally set `PI_DESKTOP_SIDECAR_ENTRY` to the
+  candidate bundle. The script creates isolated Host data and an empty agents
+  directory. All five recipes run through real Host claims, Sidecar, Main
+  event persistence, and settlement. The loopback model receives only the
+  declared workflow data and sees exactly one request per turn. The built-in Goal uses condition-to-prompt mappings. Edit a referenced reminder through Settings and check its text reaches only model requests that satisfy its condition. Inspect
+  cannot use `Write`. The Plan and delivery flows review r1, return feedback,
+  approve r2, and authorize r2 to start separately. Evidence retries keep the
+  run and approved version while claiming a fresh turn. Review stops at its
+  round limit. Explicit summaries supply declared handoffs; a normal reply
+  supplies one when no summary was submitted. A summary-only completion
+  persists exactly one assistant reply without creating another handoff.
+- **Settings interaction**: `apps/desktop/test/mode-definitions-user-path.test.mjs`
+  runs the real settings renderer, preload, Main IPC and mode storage against
+  a simulated run-state service. It selects and saves a template, opens the
+  exact review, rejects with feedback, approves a revision and starts it
+  independently. It also covers legacy copy, skills and private resources.
+  Compatibility previews identify legacy fields without rewriting files;
+  changing the format of an existing bundle does not enable Save.
+- **Dock interaction**: After building Desktop, run
+  `node scripts/e2e-goal-layout.mjs` with `PI_SCRATCH_DIR` and an isolated
+  Electron executable (`PI_DESKTOP_ELECTRON_BIN` if not locally installed).
+  It mounts the production Composer dock, Goal bar and shared TaskDock with
+  built CSS and a fixture transcript. At four widths in English and Chinese,
+  both bars contribute to the measured transcript reserve without overlap.
+  Expand progress, switch Todo and task tabs, open task logs, switch sessions
+  and toggle overlays; no collapse, hide or switch sends cancellation IPC.
+- **Named prompt fields**: Add, edit, delete, save and reopen fields in Settings; keep identically named fields independent across modes. The builtin Sidecar flow saves distinct `review` markers and checks which text reaches each stage’s model request.
+- **Companion model tests**: The three overlay flags are independent, and only
+  an active running turn advances the displayed round.

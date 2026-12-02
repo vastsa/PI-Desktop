@@ -8,7 +8,7 @@
  * without importing each other.
  */
 
-import { isAlias, isPair, isScalar, parseDocument, visit } from "yaml";
+import { isAlias, isMap, isPair, isScalar, parseDocument, visit } from "yaml";
 
 export type SplitDocument =
   | { ok: true; frontmatter?: string; body: string }
@@ -35,6 +35,12 @@ export function parseStrictModeYaml(source: string): YamlResult {
   const doc = parseDocument(source, { uniqueKeys: true, schema: "core", merge: false });
   const errors = doc.errors.map((error) => `frontmatter: ${error.message.split("\n")[0]}`);
   const structural = new Set<string>();
+  // toJS stringifies non-string map keys (e.g. true collides with "true").
+  // Reject them before conversion in the composed manifest's prompt namespace.
+  const prompts = doc.has("version") ? doc.get("prompts", true) : undefined;
+  if (isMap(prompts) && prompts.items.some(({ key }) => !isScalar(key) || typeof key.value !== "string")) {
+    structural.add("prompts: expected string prompt keys");
+  }
   visit(doc, {
     Pair(_key, pair) {
       if (isPair(pair) && isScalar(pair.key) && pair.key.value === "<<") {

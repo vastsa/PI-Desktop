@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::composition_snapshot::{self, Check, Composition, StageComposition, Storage};
 use super::{is_mode_id, mode_error_detail};
 use crate::db::{ms_to_ts, now_ms};
 
@@ -50,6 +51,8 @@ pub struct ModeDefinition {
     pub return_to: String,
     #[serde(default)]
     pub stages: Vec<ModeStage>,
+    #[serde(default)]
+    pub composition: Option<Composition>,
 }
 
 fn default_return_to() -> String {
@@ -65,6 +68,8 @@ pub struct ModeArtifact {
     pub template: Option<String>,
     #[serde(default)]
     pub required_headings: Vec<String>,
+    #[serde(default)]
+    pub storage: Option<Storage>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -87,6 +92,8 @@ pub struct ModeStage {
     pub exit: Vec<ModeGate>,
     #[serde(default)]
     pub next: Option<String>,
+    #[serde(default)]
+    pub composition: Option<StageComposition>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -108,6 +115,13 @@ pub enum ModeGate {
         on_fail: GateFailure,
     },
     Ask,
+    Approve {
+        artifact: String,
+    },
+    Check {
+        name: Check,
+        artifact: String,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -154,7 +168,7 @@ pub struct Snapshot {
     pub definition: ModeDefinition,
 }
 
-fn invalid(detail: impl std::fmt::Display) -> anyhow::Error {
+pub(super) fn invalid(detail: impl std::fmt::Display) -> anyhow::Error {
     mode_error_detail("MODE_SNAPSHOT_INVALID", detail)
 }
 
@@ -171,8 +185,11 @@ pub fn validate(value: &Value, mode: &str) -> Result<Snapshot> {
     if json.len() > MAX_SNAPSHOT_BYTES {
         return Err(invalid("modeSnapshot is larger than 256 KiB"));
     }
-    let definition: ModeDefinition = serde_json::from_value(value.clone()).map_err(invalid)?;
-    check(&definition, mode)?;
+    let definition = decode(value)?;
+    check(&definition, value, mode)?;
+    if definition.version == composition_snapshot::VERSION {
+        composition_snapshot::check_incoming(&definition, value)?;
+    }
     Ok(Snapshot {
         hash: sha256_hex(json.as_bytes()),
         json,
@@ -181,14 +198,38 @@ pub fn validate(value: &Value, mode: &str) -> Result<Snapshot> {
     })
 }
 
-fn check(definition: &ModeDefinition, mode: &str) -> Result<()> {
-    if definition.version != SNAPSHOT_VERSION {
-        return Err(invalid("version must be 1"));
+// Version 1 deliberately ignores extension keys, including future metadata.
+// Scrub only keys that would otherwise gain a different meaning under v2.
+fn decode(value: &Value) -> Result<ModeDefinition> {
+    let mut fields = value.clone();
+    if fields["version"] == SNAPSHOT_VERSION {
+        if let Some(root) = fields.as_object_mut() {
+            root.remove("composition");
+        }
+        for (collection, key) in [("artifacts", "storage"), ("stages", "composition")] {
+            if let Some(entries) = fields.get_mut(collection).and_then(Value::as_array_mut) {
+                for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+                    entry.remove(key);
+                }
+            }
+        }
+    }
+    serde_json::from_value(fields).map_err(invalid)
+}
+
+fn check(definition: &ModeDefinition, value: &Value, mode: &str) -> Result<()> {
+    let version = definition.version;
+    if !matches!(version, SNAPSHOT_VERSION | composition_snapshot::VERSION) {
+        return Err(invalid("unsupported snapshot version"));
     }
     if !is_mode_id(&definition.id) || definition.id != mode {
         return Err(invalid("id must equal the session mode"));
     }
-    if !is_mode_id(&definition.return_to) || definition.return_to == definition.id {
+    let builtin_agent =
+        version == composition_snapshot::VERSION && mode == "agent" && value["source"] == "builtin";
+    if !is_mode_id(&definition.return_to)
+        || (definition.return_to == definition.id && !builtin_agent)
+    {
         return Err(invalid("returnTo must name another mode"));
     }
     let budget = &definition.budget;
@@ -198,9 +239,14 @@ fn check(definition: &ModeDefinition, mode: &str) -> Result<()> {
     {
         return Err(invalid("budget.maxTurns is out of range"));
     }
+    let min_tokens = if version == composition_snapshot::VERSION {
+        1
+    } else {
+        MIN_TOKENS
+    };
     if budget
         .max_tokens
-        .is_some_and(|tokens| !(MIN_TOKENS..=MAX_SAFE_INTEGER).contains(&tokens))
+        .is_some_and(|tokens| !(min_tokens..=MAX_SAFE_INTEGER).contains(&tokens))
     {
         return Err(invalid("budget.maxTokens is out of range"));
     }
@@ -212,7 +258,7 @@ fn check(definition: &ModeDefinition, mode: &str) -> Result<()> {
         if !is_mode_id(&artifact.id) || !artifact_ids.insert(artifact.id.as_str()) {
             return Err(invalid(format!("artifact id `{}` is invalid", artifact.id)));
         }
-        if !valid_artifact_path(&artifact.path) {
+        if version == SNAPSHOT_VERSION && !valid_artifact_path(&artifact.path) {
             return Err(invalid(format!(
                 "artifact `{}` has an unsafe path",
                 artifact.id
@@ -238,8 +284,19 @@ fn check(definition: &ModeDefinition, mode: &str) -> Result<()> {
             return Err(invalid(format!("stage id `{}` is invalid", stage.id)));
         }
     }
-    for stage in &definition.stages {
-        check_stage(stage, &stage_ids, &artifact_ids)?;
+    if version == composition_snapshot::VERSION {
+        if definition
+            .stages
+            .iter()
+            .any(|stage| stage.exit.len() > MAX_GATES)
+        {
+            return Err(invalid("at most 8 exit gates per stage"));
+        }
+        composition_snapshot::check(definition, value)?;
+    } else {
+        for stage in &definition.stages {
+            check_stage(stage, &stage_ids, &artifact_ids)?;
+        }
     }
     Ok(())
 }
@@ -293,6 +350,9 @@ fn check_stage(
                     )));
                 }
                 continue;
+            }
+            ModeGate::Approve { .. } | ModeGate::Check { .. } => {
+                return Err(invalid("version 1 does not support composed gates"));
             }
         };
         if !(0..=MAX_RETRIES).contains(&on_fail.retries) {
@@ -393,7 +453,13 @@ pub fn load(conn: &Connection, hash: &str) -> Result<Option<Snapshot>> {
         return Ok(None);
     };
     let value: Value = serde_json::from_str(&json).map_err(invalid)?;
-    let definition: ModeDefinition = serde_json::from_value(value.clone()).map_err(invalid)?;
+    let definition = decode(&value)?;
+    if definition.version == composition_snapshot::VERSION {
+        if sha256_hex(json.as_bytes()) != hash {
+            return Err(invalid("stored snapshot hash does not match"));
+        }
+        check(&definition, &value, &definition.id)?;
+    }
     Ok(Some(Snapshot {
         hash: hash.to_string(),
         json,

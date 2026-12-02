@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 36 as const;
+export const SCHEMA_VERSION = 37 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
 export const APP_VERSION = "0.24.0";
@@ -273,6 +273,7 @@ export const IPC = {
     modesRunControl: "pi-desktop/modes/run/control",
     modesRunUpdate: "pi-desktop/modes/run/update",
     modesRunResolve: "pi-desktop/modes/run/resolve",
+    modesRunReviewArtifact: "pi-desktop/modes/run/review-artifact",
     /**
      * New-format `mode.yaml` bundle surface (issue #2544): read every document a
      * map references, write them all or none, copy a whole mode directory, and
@@ -281,6 +282,7 @@ export const IPC = {
     modesBundleRead: "pi-desktop/modes/bundle/read",
     modesBundleWrite: "pi-desktop/modes/bundle/write",
     modesCopy: "pi-desktop/modes/copy",
+    modesSetEnabled: "pi-desktop/modes/setEnabled",
     modesBundleSettings: "pi-desktop/modes/bundle/settings",
     modesSkills: "pi-desktop/modes/skills",
     modesSkillsOpen: "pi-desktop/modes/skills/open",

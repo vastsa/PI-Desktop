@@ -9,6 +9,7 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 
 const root = repositoryRoot();
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
+const { parse: parseYaml } = createRequire(join(root, "apps/desktop/package.json"))("yaml");
 
 const PROMPT = "Coordinate the review.\n";
 const ORACLE = [
@@ -31,7 +32,7 @@ const ORACLE = [
   "",
 ].join("\n");
 const FIXER = "---\nname: fixer\ndescription: Implements the fix.\ntools: [Read, Edit]\n---\n\nFix it.\n";
-const LEGACY_SOURCE = "---\nname: legacy-review\nlabel: Legacy review\npermission: agent\n---\nReview the diff.\n";
+const LEGACY_SOURCE = "---\nname: legacy-review\nlabel: Legacy review\npermission: agent\nstages:\n  assess:\n    loop: true\n---\nReview the diff.\n";
 const SKILL_DIR = "skills/verify-delivery";
 const SKILL_DOC = "---\nname: Verify delivery\ndescription: Check the result.\n---\n\nSee guides/checklist.md.\n";
 const SKILL_RESOURCE = "Checklist kept beside the skill.\n";
@@ -51,7 +52,8 @@ const BUNDLE = [
   "    path: report.md",
   "    template: templates/report.md",
   "stages:",
-  "  review: {}",
+  "  review:",
+  "    loop: true",
   "",
 ].join("\n");
 
@@ -60,6 +62,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
+import { parseDocument } from "yaml";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
@@ -67,6 +70,7 @@ import { ComposerModePicker } from "../../apps/desktop/src/features/chat/compose
 import { ModeRunStatusBar } from "../../apps/desktop/src/features/modes/ModeRunStatusBar";
 import { ModesSettingsPage } from "../../apps/desktop/src/features/modes/ModesSettingsPage";
 import { startModesSync } from "../../apps/desktop/src/features/modes/modes-sync";
+import { runPaletteCommand } from "../../apps/desktop/src/lib/commands";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { ToastHost } from "../../apps/desktop/src/components/Toast";
 
@@ -158,6 +162,11 @@ const typeInto = (element, value) => {
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+function addPromptField(name, text) {
+  typeInto(query('input[aria-label="' + t("modes.settings.promptFieldName") + '"]'), name);
+  click(button(t("modes.settings.addPromptField")));
+  typeInto(field(name), text);
+}
 async function enterId(action, id) {
   click(button(action));
   const form = await waitFor(() => query(".modes-settings-new"), "Mode id form did not open");
@@ -175,6 +184,36 @@ async function releaseReply() {
   await tick();
 }
 const sent = async (channel) => (await fixture("calls")).filter((call) => call.channel === channel).map((call) => call.input);
+
+window.modeSwitchProbe = async () => {
+  await waitFor(() => modeRow("sisyphus"), "Initial picker missing");
+  show("settings");
+  const modeSwitch = (id) => modeRow(id)?.closest('[role="listitem"]')?.querySelector('[role="switch"]');
+  const toggle = async (id, value) => {
+    click(await waitFor(() => modeSwitch(id), "Switch missing: " + id));
+    await waitFor(() => checked(modeSwitch(id)) === String(value), "Switch did not persist: " + id);
+  };
+  await toggle("plan", false);
+  await toggle("sisyphus", false);
+  let blockedCommand = false;
+  try { await runPaletteCommand("builtin.mode.plan"); } catch (error) { blockedCommand = error.message === t("modes.picker.unavailable"); }
+  show("picker");
+  const filtered = await waitFor(() => all('[role="menuitemradio"]').length && all('[role="menuitemradio"]'), "Filtered picker missing");
+  const afterDisable = filtered.map((item) => item.textContent.trim());
+  show("settings");
+  await toggle("plan", true);
+  const independent = checked(modeSwitch("sisyphus"));
+
+  // The non-composed catalog still supports the original Markdown builtin override.
+  await selectMode("goal");
+  const shipped = legacySource().value;
+  typeInto(legacySource(), shipped + "\nCheck the completed work.\n");
+  click(save());
+  click(await waitFor(() => button("Restore default"), "Builtin override was not saved"));
+  click(await waitFor(() => button("Click again to restore"), "Restore did not arm"));
+  await waitFor(() => legacySource()?.value === shipped && !button("Restore default"), "Builtin was not restored");
+  return { afterDisable, blockedCommand, independent, restore: await sent(IPC.invoke.modesDelete) };
+};
 
 window.modesProbe = async () => {
   try {
@@ -211,10 +250,13 @@ window.modesProbe = async () => {
     await waitFor(() => !query('[data-testid="mode-run-edit"]') && document.body.innerText.includes("Rounds 2/40"), "Run edit did not apply");
     await fixture("conflict");
     click(button("Resume"));
-    await waitFor(() => document.body.innerText.includes("changed in the meantime") && !button("Stop").disabled, "Revision conflict not shown");
-    click(button("Stop"));
-    click(await waitFor(() => button("Stop run"), "Stop confirmation not shown"));
-    await waitFor(() => !query('[data-testid="mode-run-bar"]'), "Stopped run still visible");
+    await waitFor(() => document.body.innerText.includes("changed in the meantime") && !button("Remove").disabled, "Revision conflict not shown");
+    const details = button("Objective");
+    if (!details || button("Stop")) throw new Error("Legacy run did not receive the shared controls");
+    click(details);
+    await waitFor(() => query(".mode-run-details p")?.textContent === "Review the docs too", "Edited objective missing");
+    click(details);
+    await waitFor(() => !query(".mode-run-details"), "Objective did not collapse");
     await fixture("next-run");
     click(await waitFor(() => button("Remove"), "New run was not shown"));
     click(await waitFor(() => button("Remove run"), "Remove confirmation not shown"));
@@ -223,6 +265,33 @@ window.modesProbe = async () => {
     result.runControl = await sent(IPC.invoke.modesRunControl);
     result.runUpdate = await sent(IPC.invoke.modesRunUpdate);
 
+    await fixture("workflow-review", 1);
+    await waitFor(() => query('.mode-artifact-content')?.textContent === "Immutable plan <v1>", "Revision 1 was not loaded inline");
+    const feedback = await waitFor(() => query(".mode-artifact-review textarea"), "Rejection feedback field not shown");
+    typeInto(feedback, "界".repeat(1366));
+    result.oversizeRejectionBlocked = button("Reject").disabled && feedback.getAttribute("aria-invalid") === "true";
+    typeInto(feedback, "Narrow scope and add verification.");
+    click(button("Reject"));
+    await waitFor(() => !button("Approve revision 1"), "Rejection did not apply");
+
+    await fixture("hold", IPC.invoke.modesRunReviewArtifact);
+    await fixture("workflow-review");
+    const approveVersion = await waitFor(() => button("Approve revision 2"), "Composed review not shown");
+    result.workflowApproveDisabled = approveVersion.disabled;
+    await waitFor(() => fixture("held"), "Snapshot load not held");
+    await fixture("release");
+    result.workflowPreview = (await waitFor(() => query(".mode-artifact-content"), "Exact version not displayed")).textContent;
+    click(await waitFor(() => !button("Approve revision 2")?.disabled && button("Approve revision 2"), "Reviewed version cannot be approved"));
+    const start = await waitFor(() => button("Start work on revision 2"), "Versioned start decision did not appear");
+    result.workflowWaitingStart = query('[data-testid="mode-decision-card"]').innerText;
+    click(start);
+    await waitFor(() => !button("Start work on revision 2"), "Start did not apply");
+    if (button("Run controls") || query('[data-testid="mode-decision-card"], [data-testid="mode-run-bar"]')) {
+      throw new Error("Ordinary custom run kept decision or progress chrome after start");
+    }
+    result.workflowResolve = (await sent(IPC.invoke.modesRunResolve)).slice(1);
+    result.workflowReview = await sent(IPC.invoke.modesRunReviewArtifact);
+
     show("settings");
     result.directory = (await waitFor(() => query('[data-testid="modes-directory"]'), "Settings list missing")).textContent;
     await selectMode("sisyphus");
@@ -230,6 +299,11 @@ window.modesProbe = async () => {
     result.detailReplacesCatalog = !modeRow("sisyphus") && !query('[data-testid="modes-directory"]');
     result.modeOnly = !prompt();
     result.source = modeSource().value;
+    const compatibility = () => query('[data-testid="modes-legacy-compatibility"]');
+    result.yamlCompatibility = (await waitFor(() => compatibility()?.innerText.includes("stages.review.loop") && compatibility(), "YAML compatibility missing")).innerText;
+    typeInto(modeSource(), "version: 1\n" + result.source);
+    result.inPlaceFormatChangeBlocked = save().disabled;
+    typeInto(modeSource(), result.source);
     selectTab("Prompt");
     result.prompt = prompt().value;
     result.promptOnly = !modeSource();
@@ -241,6 +315,7 @@ window.modesProbe = async () => {
     await selectMode("legacy-review");
     result.legacyTabs = tabLabels();
     result.legacySource = legacySource().value;
+    result.mdCompatibility = (await waitFor(() => compatibility()?.innerText.includes("stages.assess.loop") && compatibility(), "Markdown compatibility missing")).innerText;
 
     click(await enterId("Duplicate", "legacy-copy"));
     await waitFor(() => currentId() === "legacy-copy" && legacySource(), "Legacy duplicate did not open");
@@ -252,21 +327,76 @@ window.modesProbe = async () => {
     click(save());
     await waitFor(() => save()?.disabled, "Legacy duplicate did not save");
     showCatalog();
-    click(await enterId("New mode", "my-mode"));
+    const create = await enterId("New mode", "my-mode");
+    click(button("Plan", query('[aria-label="Workflow template"]')));
+    click(create);
     await waitFor(() => currentId() === "my-mode", "New mode not opened");
     result.newTabs = tabLabels();
     selectTab("Prompt");
-    result.newHasPrompt = prompt().value.length > 0;
+    result.newHasPrompt = field("plan-1").value.length > 0;
     result.newCanSave = !save().disabled;
     result.newDuplicateDisabled = button("Duplicate").disabled;
-    const starterPrompt = prompt().value;
-    typeInto(prompt(), "");
-    result.newBlankPromptBlocked = save().disabled;
-    typeInto(prompt(), starterPrompt);
+    typeInto(field("plan-2"), "Implement and verify the approved plan.");
+    addPromptField("handoff", "List pending plan decisions.");
+    click(button(t("modes.run.remove") + " plan-1"));
     click(save());
     await waitFor(() => save()?.disabled, "New bundle was not created");
+    showCatalog();
+    const newRow = await waitFor(() => modeRow("my-mode"), "Created mode missing from list");
+    result.newIconMatchesPlan = Boolean(newRow.querySelector("svg.lucide-clipboard-paste"));
     await selectMode("my-mode");
+    selectTab("Prompt");
+    result.customFields = [field("plan-2").value, field("handoff").value, Boolean(field("plan-1"))];
+
+    selectTab("Mode");
+    const original = modeSource().value;
+    const revised = "# Author note\n---\n" + original.replace(/prompt: \[\s*handoff\s*\]/, "prompt: [handoff, extraCheck]\n    guidance: [budgetInPrompt, followUp]");
+    if (!revised.includes("[handoff, extraCheck]")) throw new Error("Fixture stage prompt not found");
+    typeInto(modeSource(), revised);
+    selectTab("Prompt");
+    result.typedFieldStartsEmpty = field("extraCheck")?.value === "" && field("followUp")?.value === "";
+    selectTab("Mode");
+    const writesBefore = (await sent(IPC.invoke.modesBundleWrite)).length;
+    click(save());
+    const error = await waitFor(() => modeSource().nextElementSibling?.querySelector('[role="alert"]'), "YAML validation error not shown under the source");
+    result.invalidYaml = {
+      message: error.textContent,
+      linked: modeSource().getAttribute("aria-invalid") === "true"
+        && modeSource().getAttribute("aria-describedby") === modeSource().nextElementSibling.id,
+      writes: (await sent(IPC.invoke.modesBundleWrite)).length - writesBefore,
+    };
+    await fixture("hold", IPC.invoke.modesValidate, "my-mode");
+    click(save());
+    await waitFor(() => fixture("held"), "Save validation was not held");
+    await selectMode("sisyphus");
+    await releaseReply();
+    result.staleInvalidYamlHidden = !modeSource().nextElementSibling?.querySelector('[role="alert"]');
+    result.staleSaveDidNotWrite = (await sent(IPC.invoke.modesBundleWrite)).length === writesBefore;
+
+    await selectMode("my-mode");
+    typeInto(modeSource(), revised);
+    selectTab("Prompt");
+    typeInto(field("extraCheck"), "Check edge cases.\nRecord the result.");
+    typeInto(field("followUp"), "Tie follow-up to the findings.");
+    await fixture("hold", IPC.invoke.modesValidate, "my-mode");
+    click(save());
+    await waitFor(() => fixture("held"), "Valid save validation was not held");
+    await selectMode("sisyphus");
+    await releaseReply();
+    result.staleValidSaveDidNotWrite = (await sent(IPC.invoke.modesBundleWrite)).length === writesBefore;
+    await selectMode("my-mode");
+    typeInto(modeSource(), revised);
+    selectTab("Prompt");
+    typeInto(field("extraCheck"), "Check edge cases.\nRecord the result.");
+    typeInto(field("followUp"), "Tie follow-up to the findings.");
+    click(save());
+    await waitFor(() => save()?.disabled, "Typed prompt did not save");
+    await selectMode("my-mode");
+    selectTab("Prompt");
+    result.typedFieldReopened = field("extraCheck").value;
+    selectTab("Mode");
     result.newReopened = modeSource().value;
+    result.typedPromptReferenceReopened = result.newReopened.includes("[handoff, extraCheck]");
 
     await selectMode("sisyphus");
     click(await enterId("Duplicate", "sisyphus-copy"));
@@ -328,7 +458,7 @@ window.modesProbe = async () => {
     typeInto(modeSource(), modeSource().value.replace("prompts/orchestrator.md", "notes.md"));
     const writes = (await sent(IPC.invoke.modesBundleWrite)).length;
     click(save());
-    await waitFor(() => document.body.innerText.includes(t("modes.settings.referencesFixed")), "Reference change was not refused");
+    await waitFor(() => modeSource().nextElementSibling?.querySelector('[role="alert"]')?.textContent.includes("promptFile: " + t("modes.settings.referencesFixed")), "Reference error not below YAML");
     result.noUnmanagedWrite = (await sent(IPC.invoke.modesBundleWrite)).length === writes;
     await selectMode("legacy-review");
     await selectMode("sisyphus");
@@ -388,13 +518,34 @@ window.modesProbe = async () => {
     result.skillReenabled = checked(skillSwitch());
 
     await selectMode("goal");
-    const shipped = legacySource().value;
-    typeInto(legacySource(), shipped + "\nCheck the completed work.\n");
+    if (modeSource().disabled) throw new Error("Builtin YAML is not editable");
+    result.builtinGlobalLocked = button(t("modes.settings.includeGlobalSubagents")).disabled;
+    const builtinSource = modeSource().value;
+    const writesBeforeBuiltin = (await sent(IPC.invoke.modesBundleWrite)).length;
+    typeInto(modeSource(), builtinSource.replace("permission: work", "permission: inspect"));
     click(save());
-    click(await waitFor(() => button("Restore default"), "Builtin override was not saved"));
-    click(await waitFor(() => button("Click again to restore"), "Restore did not arm"));
-    await waitFor(() => legacySource()?.value === shipped && !button("Restore default"), "Builtin was not restored");
-    result.restore = await sent(IPC.invoke.modesDelete);
+    await waitFor(() => modeSource().nextElementSibling?.querySelector('[role="alert"]'), "Protected builtin YAML edit not refused below the source");
+    result.builtinWorkflowNotWritten = (await sent(IPC.invoke.modesBundleWrite)).length === writesBeforeBuiltin;
+    const builtinEdit = parseDocument(builtinSource);
+    builtinEdit.addIn(["stages", "work", "prompt"], "handoff");
+    builtinEdit.setIn(["stages", "work", "guidance", "hasHistory"], "goalChecklist");
+    typeInto(modeSource(), builtinEdit.toString());
+    selectTab("Prompt");
+    result.builtinEmptyFields = field("handoff")?.value === "" && field("goalChecklist")?.value === "";
+    result.builtinConditionNotAField = !field("hasHistory");
+    typeInto(field("handoff"), "Record remaining goal criteria.");
+    typeInto(field("goalChecklist"), "Check the known evidence.");
+    click(save());
+    await waitFor(() => save()?.disabled, "Builtin named field was not saved");
+    await selectMode("my-mode");
+    selectTab("Prompt");
+    result.customAfterBuiltin = field("handoff").value;
+    await selectMode("goal");
+    selectTab("Prompt");
+    result.builtinReopened = field("handoff").value;
+    result.builtinGuidanceReopened = field("goalChecklist").value;
+    selectTab("Mode");
+    result.builtinSavedSource = modeSource().value;
     return result;
   } finally {
     stopSync();
@@ -427,13 +578,21 @@ async function main() {
   win.webContents.session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (_details, reply) => reply({ cancel: true }));
   const calls = [];
   const opened = [];
-  const catalog = createModeCatalogService({ dir: join(dir, "modes") });
+  const catalog = createModeCatalogService({ dir: join(dir, "modes"), composedBuiltins: !process.argv.includes("--switch-probe") });
   let hold;
   let rejectNextControl = false;
   const { IPC } = await import(pathToFileURL(join(root, "packages/shared/src/protocol.ts")));
   ipcMain.handle("modes-ui:fixture", async (_event, command, ...args) => {
     if (command === "calls") return calls;
     if (command === "opened") return opened;
+    if (command === "workflow-review") {
+      const artifactRevision = args[0] ?? 2;
+      run = { ...run, id: "workflow-run", input: "Original planning request", state: "waiting", activeTurnId: undefined, waitReason: "approval", revision: 28 + artifactRevision,
+        composition: { entry: "design", objective: false, ui: { icon: "clipboard", overlays: [] } },
+        workflowDecision: { kind: "approval", artifactId: "plan", artifactRevision, expiresAtMs: Date.now() + 60000 } };
+      win.webContents.send(IPC.event.modesChanged, { sessionId: run.sessionId, run });
+      return;
+    }
     if (command === "budget-exhausted" || command === "next-run") {
       run = command === "budget-exhausted" ? { ...run, state: "budget_exhausted", revision: 9 }
         : { ...run, id: "run-2", state: "running", revision: 20 };
@@ -470,10 +629,10 @@ async function main() {
   registerModesIpc({
     catalog,
     registrar: { handle(channel, handler) {
-      ipcMain.handle(channel, async (_event, input) => {
+      ipcMain.handle(channel, async (_event, input, ...rest) => {
         calls.push({ channel, input });
         try {
-          const data = await handler(input);
+          const data = await handler(input, ...rest);
           const id = typeof input === "string" ? input : input?.id ?? input?.toId;
           if (hold?.channel === channel && hold.id === id && !hold.release) {
             await new Promise((release) => { hold.release = release; });
@@ -493,7 +652,16 @@ async function main() {
         }
         return moveRun({ pause: "paused", resume: "running", stop: "stopped", remove: "stopped" }[action]);
       },
-      resolve: async () => moveRun("running"),
+      reviewArtifact: async ({ artifactRevision }) => ({ artifact: { artifactId: "plan", revision: artifactRevision, content: "Immutable plan <v" + artifactRevision + ">" } }),
+      resolve: async ({ action }) => {
+        if (run.id !== "workflow-run") return moveRun("running");
+        if (action === "approve") {
+          run = { ...run, revision: 31, workflowDecision: { kind: "start", artifactId: "plan", artifactRevision: 2 } };
+          return { run, continue: false };
+        }
+        run = { ...run, workflowDecision: undefined };
+        return moveRun("running");
+      },
       update: async ({ input, budget }) => {
         run = { ...run, input, ...budget, revision: run.revision + 1 };
         return { run, continue: false };
@@ -505,7 +673,7 @@ async function main() {
   win.webContents.on("console-message", (event) => consoleMessages.push(event.message));
   try {
     await win.loadFile(join(dir, "index.html"));
-    return await win.webContents.executeJavaScript("window.modesProbe()");
+    return await win.webContents.executeJavaScript(process.argv.includes("--switch-probe") ? "window.modeSwitchProbe()" : "window.modesProbe()");
   } catch (err) {
     throw new Error(err.stack + "\\n" + consoleMessages.join("\\n"));
   }
@@ -528,10 +696,10 @@ async function writeFixture(files, directory) {
   }
 }
 
-async function runElectron(temp) {
+async function runElectron(temp, switchProbe) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(resolveElectronBinary(root).electronBinary, [join(temp, "main.mjs")], {
+  const child = spawn(process.env.PI_DESKTOP_ELECTRON_BIN ?? resolveElectronBinary(root).electronBinary, [join(temp, "main.mjs"), ...(switchProbe ? ["--switch-probe"] : [])], {
     env, cwd: root, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -561,7 +729,7 @@ async function runElectron(temp) {
   }
 }
 
-test("modes: grouped Electron settings create, copy and edit private mode documents", {
+for (const switchProbe of [true, false]) test(switchProbe ? "modes: independent builtin and custom chat switches" : "modes: grouped Electron settings create, copy and edit private mode documents", {
   timeout: 120_000,
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Requires an Electron display" : false,
 }, async (t) => {
@@ -618,8 +786,16 @@ test("modes: grouped Electron settings create, copy and edit private mode docume
       }, temp),
     ]);
 
-    const result = await runElectron(temp);
-    await t.test("grouped tabs, user mode picker, run controls and legacy restore", () => {
+    const result = await runElectron(temp, switchProbe);
+    if (switchProbe) {
+      assert.ok(result.afterDisable.includes("Agent") && result.afterDisable.includes("Goal"));
+      assert.ok(!result.afterDisable.includes("Plan") && !result.afterDisable.includes("Sisyphus"));
+      assert.equal(result.independent, "false");
+      assert.equal(result.blockedCommand, true);
+      assert.deepEqual(result.restore, ["goal"]);
+      return;
+    }
+    await t.test("grouped tabs, user mode picker, run controls and legacy compatibility", () => {
       assert.deepEqual(result.pickerLabels, ["Agent", "Plan", "Goal"]);
       assert.equal(result.unavailable, "true");
       assert.match(result.unavailableReason, /^Unavailable: .*invalid:/);
@@ -628,7 +804,20 @@ test("modes: grouped Electron settings create, copy and edit private mode docume
       assert.equal(result.invalidBudgetBlocked, true);
       const action = (expectedRevision, action, runId = "run-1") => ({ sessionId: "session-1", runId, expectedRevision, action });
       assert.deepEqual(result.runResolve, [action(3, "approve")]);
-      assert.deepEqual(result.runControl, [action(4, "pause"), action(10, "resume"), action(10, "stop"), action(20, "remove", "run-2")]);
+      assert.equal(result.workflowApproveDisabled, true);
+      assert.equal(result.workflowPreview, "Immutable plan <v2>");
+      assert.match(result.workflowWaitingStart, /Waiting to start/);
+      assert.doesNotMatch(result.workflowWaitingStart, /Round 2|Edit|Remove/);
+      assert.doesNotMatch(result.workflowWaitingStart, /∞/);
+      assert.equal(result.oversizeRejectionBlocked, true);
+      assert.ok(result.workflowReview.some((request) => request.artifactRevision === 1));
+      assert.deepEqual(result.workflowReview.at(-1), { sessionId: "session-1", runId: "workflow-run", artifactRevision: 2 });
+      assert.deepEqual(result.workflowResolve, [
+        { ...action(29, "reject", "workflow-run"), artifactRevision: 1, feedback: "Narrow scope and add verification." },
+        { ...action(30, "approve", "workflow-run"), artifactRevision: 2 },
+        { ...action(31, "start", "workflow-run"), artifactRevision: 2 },
+      ]);
+      assert.deepEqual(result.runControl, [action(4, "pause"), action(10, "resume"), action(20, "remove", "run-2")]);
       assert.deepEqual(result.runUpdate, [{ sessionId: "session-1", runId: "run-1", expectedRevision: 9,
         input: "Review the docs too", budget: { maxTurns: 40, maxTokens: 200000 },
       }]);
@@ -644,19 +833,25 @@ test("modes: grouped Electron settings create, copy and edit private mode docume
       assert.deepEqual(result.legacyTabs, ["Mode"]);
       assert.equal(result.legacyErrorsBlockSave, true);
       assert.equal(result.legacySource, LEGACY_SOURCE);
-      assert.deepEqual(result.restore, ["goal"]);
+      assert.match(result.yamlCompatibility, /stages\.review\.loop.*repeat/s);
+      assert.match(result.mdCompatibility, /stages\.assess\.loop.*repeat/s);
+      assert.doesNotMatch(result.mdCompatibility, /stages\.review\.loop/);
+      assert.equal(result.inPlaceFormatChangeBlocked, true);
     });
 
     await t.test("first Save creates YAML and Duplicate copies via the host without flattening", async () => {
       assert.deepEqual(result.newTabs, result.tabs);
       assert.equal(result.newDuplicateDisabled, true);
-      assert.equal(result.newBlankPromptBlocked, true);
       assert.equal(await readFile(join(modes, "legacy-copy/mode.md"), "utf8"), LEGACY_SOURCE.replace("name: legacy-review", "name: legacy-copy"));
       assert.equal(result.newCanSave, true);
       assert.equal(result.newHasPrompt, true);
-      assert.match(result.newReopened, /^name: my-mode\n/);
-      assert.match(result.newReopened, /^promptFile: prompts\/mode.md$/m);
-      assert.ok((await readFile(join(modes, "my-mode/prompts/mode.md"), "utf8")).trim());
+      assert.equal(result.newIconMatchesPlan, true);
+      const recipe = parseYaml(result.newReopened);
+      assert.equal(recipe.version, 1);
+      assert.equal(recipe.id, "my-mode");
+      assert.deepEqual(recipe.stages.draft.next.onPass, { stage: "implement", approval: "manual" });
+      assert.equal(recipe.promptFile, undefined);
+      await assert.rejects(readFile(join(modes, "my-mode/prompts/mode.md")), { code: "ENOENT" });
       assert.deepEqual(result.copyCalls, [{ fromId: "sisyphus", toId: "sisyphus-copy" }]);
       assert.equal(result.copyWasNotWritten, true);
       assert.equal(result.copyConflict, "sisyphus-copy");
@@ -675,6 +870,34 @@ test("modes: grouped Electron settings create, copy and edit private mode docume
       assert.equal(result.noUnmanagedWrite, true);
       assert.equal(await readFile(join(original, "notes.md"), "utf8"), NOTE);
       await assert.rejects(readFile(join(copy, "notes.md")), { code: "ENOENT" });
+    });
+
+    await t.test("named prompt add, edit and removal persist without sharing fields across modes", async () => {
+      assert.equal(result.typedFieldStartsEmpty, true);
+      assert.match(result.invalidYaml.message, /stages\.draft\.prompt:.*extraCheck/i);
+      assert.equal(result.invalidYaml.linked, true);
+      assert.equal(result.invalidYaml.writes, 0);
+      assert.equal(result.staleInvalidYamlHidden, true);
+      assert.equal(result.staleSaveDidNotWrite, true);
+      assert.equal(result.staleValidSaveDidNotWrite, true);
+      assert.equal(result.typedFieldReopened, "Check edge cases.\nRecord the result.");
+      assert.equal(result.typedPromptReferenceReopened, true);
+      const recipe = parseYaml(await readFile(join(modes, "my-mode/mode.yaml"), "utf8"));
+      assert.deepEqual(recipe.stages.draft.prompt, ["handoff", "extraCheck"]);
+      assert.deepEqual(recipe.stages.draft.guidance, ["budgetInPrompt", "followUp"]);
+      assert.equal(recipe.prompts.followUp, "Tie follow-up to the findings.");
+      assert.equal(Object.hasOwn(recipe.prompts, "plan-1"), false);
+      assert.deepEqual(result.customFields, ["Implement and verify the approved plan.", "List pending plan decisions.", false]);
+      assert.equal(result.customAfterBuiltin, "List pending plan decisions.");
+      assert.equal(result.builtinGlobalLocked, true);
+      assert.equal(result.builtinWorkflowNotWritten, true);
+      assert.equal(result.builtinEmptyFields, true);
+      assert.equal(result.builtinConditionNotAField, true);
+      assert.equal(result.builtinGuidanceReopened, "Check the known evidence.");
+      const goal = parseYaml(result.builtinSavedSource);
+      assert.equal(goal.stages.work.permission, "work");
+      assert.deepEqual(goal.stages.work.guidance, { firstTurn: "goal-start", hasHistory: "goalChecklist", lastTurn: "goal-final" });
+      assert.equal(result.builtinReopened, "Record remaining goal criteria.");
     });
 
     await t.test("primary model and alternative thinking persist in only the edited role", async () => {

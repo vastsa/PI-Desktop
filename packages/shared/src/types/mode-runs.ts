@@ -3,7 +3,7 @@
  * run state machine; every other layer only reads these shapes or calls the
  * `modes.*` Host RPCs with them.
  */
-import type { ModeDefinition, ModeDiagnostic } from "../mode-definition.js";
+import type { ModeComposition, ModeDefinition, ModeDiagnostic, ModeIcon } from "../mode-definition.js";
 
 export type ModeRunState =
   | "running"
@@ -34,6 +34,25 @@ export type ModeCompletionReport = {
   blockerReason?: string;
 };
 
+export type ModeWorkflowDecision =
+  | { kind: "approval"; artifactId: string; artifactRevision: number; expiresAtMs: number }
+  | { kind: "start"; artifactId: string; artifactRevision: number }
+  | { kind: "start"; artifactId?: never; artifactRevision?: never };
+
+export type ModeArtifactVersion = { artifactId: string; revision: number; content: string };
+export const MODE_REJECTION_FEEDBACK_MAX_BYTES = 4096;
+export type ModeRevisionContext = { artifact: ModeArtifactVersion; feedback?: string };
+
+/** Host-only inputs granted to a specific claim; never part of run notifications. */
+export type ModeWorkflowInputs = {
+  request?: string;
+  objective?: string;
+  history?: string[];
+  approved?: Record<string, ModeArtifactVersion>;
+  /** Rejected output sent only to the stage selected by the rejection edge. */
+  revisionContext?: ModeRevisionContext;
+};
+
 export type ModeRun = {
   id: string;
   sessionId: string;
@@ -44,6 +63,9 @@ export type ModeRun = {
   stageId: string;
   state: ModeRunState;
   waitReason?: ModeRunWaitReason;
+  workflowDecision?: ModeWorkflowDecision;
+  /** Presentation and objective binding frozen with the run's definition. */
+  composition?: ModeComposition;
   /** Last gate or turn failure shown to the user. */
   lastError?: string;
   /** Last submitted stage report; exit gates still decide successful completion. */
@@ -76,17 +98,18 @@ export type ModeClaimResult = {
   enteredStage: boolean;
   /** Snapshot the run executes; the runtime never re-reads the user file. */
   definition?: ModeDefinition;
+  workflowInputs?: ModeWorkflowInputs;
 };
 
 /** Outcome of `modes.completeStage` and `modes.gateResult`. */
 export type ModeStageOutcome =
   | { status: "failed"; gateIndex: number; message: string; retriesLeft: number; run: ModeRun }
   | { status: "run"; gateIndex: number; command: string; timeoutMinutes: number; run: ModeRun }
-  | { status: "awaiting_approval"; run: ModeRun }
+  | { status: "awaiting_approval"; unmetReason?: string; run: ModeRun }
   | { status: "advanced"; nextStageId: string; run: ModeRun }
   | { status: "goto"; nextStageId: string; message: string; run: ModeRun }
   | { status: "blocked"; message: string; run: ModeRun }
-  | { status: "finished"; run: ModeRun };
+  | { status: "finished"; unmetReason?: string; run: ModeRun };
 
 export type ModeSettleResult = { run: ModeRun | null; continue: boolean };
 
@@ -105,7 +128,7 @@ export type ModeUpdateRequest = {
   input?: string;
   budget?: ModeRunBudget;
 };
-export type ModeResolveAction = "approve" | "reject";
+export type ModeResolveAction = "approve" | "reject" | "start";
 
 export type ModeControlRequest = {
   sessionId: string;
@@ -119,8 +142,15 @@ export type ModeResolveRequest = {
   runId: string;
   expectedRevision: number;
   action: ModeResolveAction;
+  /** Required for composed artifact review decisions and starts bound to an approved artifact. */
+  artifactRevision?: number;
+  /** Optional user feedback for a versioned rejection, not an authorization. */
+  feedback?: string;
 };
 
+
+export type ModeReviewArtifactRequest = { sessionId: string; runId: string; artifactRevision: number };
+export type ModeReviewArtifactResult = { artifact: ModeArtifactVersion };
 /** Trusted per-turn context Electron main hands the sidecar for a run turn. */
 export type ModeTurnContext = {
   runId: string;
@@ -129,16 +159,21 @@ export type ModeTurnContext = {
   enteredStage: boolean;
   input: string;
   artifactPaths: Record<string, string>;
+  workflowInputs?: ModeWorkflowInputs;
+  workflowBudget?: { roundsCompleted: number; tokensUsed: number; maxTurns: number | null; maxTokens: number | null };
 };
 
 /** Renderer-facing catalog entry. Unavailable entries carry diagnostics. */
 export type ModeCatalogEntry = {
+  icon?: ModeIcon,
   id: string;
   label: string;
   description: string;
   source: "builtin" | "user";
   staged: boolean;
   available: boolean;
+  /** Independent of document validity; false excludes the mode from new chat input. */
+  enabled: boolean;
   /** A user document outside a builtin's folder that claims its id; reported, not loaded. */
   reserved?: boolean;
   /**
@@ -162,10 +197,14 @@ export type ModeCatalog = {
  */
 export type ModeDocumentReadResult = { id: string; source: string; filePath?: string; builtin: boolean };
 
+export type LegacyModeCompatibility = { path: string; issue: "run" | "ask" | "loop" | "retry" | "permission" };
+
 export type ModeDocumentValidation = {
   ok: boolean;
   errors: string[];
   warnings: string[];
+  /** Read-only migration diagnostics; they do not change validity or execution. */
+  legacyCompatibility?: LegacyModeCompatibility[];
 };
 
 export type ModeDocumentWriteRequest = { id: string; source: string };

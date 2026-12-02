@@ -100,9 +100,42 @@ export type ModeArtifact = {
   id: string;
   /** Workspace-relative POSIX path; may contain `{{run.id}}`. */
   path: string;
+  /** Snapshots use a versioned path and Host-owned immutable content. */
+  storage?: "snapshot";
   /** Template content resolved at load time, copied on first stage enter. */
   template?: string;
   requiredHeadings: string[];
+};
+
+export const COMPOSED_MODE_SNAPSHOT_VERSION = 2;
+export const MODE_ICONS = ["terminal", "clipboard", "target", "search", "workflow"] as const;
+export const MODE_OVERLAYS = ["goal", "todo", "background"] as const;
+export const MODE_GUIDANCE = ["plan", "review", "completionAudit", "blockerAudit", "budgetInPrompt"] as const;
+export const MODE_CHECKS = ["artifact:nonempty"] as const;
+
+export type ModeIcon = (typeof MODE_ICONS)[number];
+export type ModeOverlay = (typeof MODE_OVERLAYS)[number];
+export type ModeGuidance = (typeof MODE_GUIDANCE)[number];
+export const MODE_GUIDANCE_CONDITIONS = ["firstTurn", "hasHistory", "lastTurn"] as const;
+export type ModeGuidanceCondition = (typeof MODE_GUIDANCE_CONDITIONS)[number];
+/** String references retain their legacy unconditional behavior. */
+export type ModeStageGuidance = ModeGuidance | { text: string; when?: ModeGuidanceCondition };
+export const MODE_GUIDANCE_LIMIT = 32;
+export type ModeCheck = (typeof MODE_CHECKS)[number];
+export type ModeInput = "request" | "objective" | "history" | `approved:${string}`;
+export type ModeDestination = "finish" | { stage: string; approval: "manual" | "none" };
+export type ModeComposition = {
+  entry: string;
+  objective: boolean;
+  ui: { icon: ModeIcon; overlays: ModeOverlay[] };
+};
+export type ModeStageComposition = {
+  inputs: ModeInput[];
+  output: { artifact?: string; history: boolean };
+  guidance: ModeStageGuidance[];
+  roundReplyFallback: boolean;
+  onPass: ModeDestination;
+  onUnmet?: ModeDestination;
 };
 
 export type ModeInject =
@@ -114,7 +147,9 @@ export type ModeGateFailure = { retries: number; goto?: string };
 export type ModeGate =
   | { kind: "require"; artifact: string; onFail: ModeGateFailure }
   | { kind: "run"; command: string; timeoutMinutes: number; onFail: ModeGateFailure }
-  | { kind: "ask" };
+  | { kind: "ask" }
+  | { kind: "approve"; artifact: string }
+  | { kind: "check"; name: ModeCheck; artifact: string };
 
 export type ModeStage = {
   id: string;
@@ -126,13 +161,15 @@ export type ModeStage = {
   exit: ModeGate[];
   /** Next stage; absent on the final stage. */
   next?: string;
+  composition?: ModeStageComposition;
 };
 
 export type ModeBudget = { maxTurns: number | null; maxTokens: number | null };
 
 /** Normalized, self-contained definition. This is the persisted snapshot. */
 export type ModeDefinition = {
-  version: typeof MODE_DEFINITION_VERSION;
+  version: typeof MODE_DEFINITION_VERSION | typeof COMPOSED_MODE_SNAPSHOT_VERSION;
+  composition?: ModeComposition;
   id: string;
   label: string;
   description: string;

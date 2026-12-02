@@ -4377,6 +4377,14 @@ async fn handle_request(
                 let authorization = crate::mode_runs::authorization(&st.db, &p.session_id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                     .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+                crate::mode_runs::authorize_workflow_tool(
+                    &st.db,
+                    &authorization,
+                    &p.session_id,
+                    p.turn_id.as_deref(),
+                    &p.tool_name,
+                )
+                .map_err(modes_rpc::error)?;
                 modes_rpc::verify_gate_call(&st, &p, remote_workspace.is_some())?;
                 authorization
             };
@@ -4786,6 +4794,18 @@ async fn handle_request(
                         return Ok(result);
                     }
                 };
+
+                {
+                    let st = state.lock().await;
+                    crate::mode_runs::authorize_workflow_tool(
+                        &st.db,
+                        &authorization,
+                        &p.session_id,
+                        p.turn_id.as_deref(),
+                        &p.tool_name,
+                    )
+                    .map_err(modes_rpc::error)?;
+                }
 
                 let ws_path = workspace_path.map(PathBuf::from);
                 tracing::debug!(tool = %p.tool_name, admission_wait_ms = tool_permit.wait_ms,
@@ -5222,6 +5242,14 @@ async fn handle_request(
             else {
                 return Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND"));
             };
+            crate::mode_runs::authorize_workflow_tool(
+                &st.db,
+                &authorization,
+                session_id,
+                params.get("turnId").and_then(Value::as_str),
+                tool_name,
+            )
+            .map_err(modes_rpc::error)?;
             let effective_pm = turn_permissions::effective_tool_mode(
                 &st.db,
                 session_id,

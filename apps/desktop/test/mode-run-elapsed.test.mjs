@@ -45,18 +45,6 @@ await build({
 const require = createRequire(import.meta.url);
 const { modeRunElapsedMs, formatModeRunElapsed, renderPanel, EN_TRANSLATION, ZH_TRANSLATION } = require(entry);
 const EN_UNITS = { day: "d", hour: "h", minute: "m", second: "s" };
-const ZH_UNITS = { day: "天", hour: "小时", minute: "分", second: "秒" };
-const translation = (units) => ({
-  settings: { modeGoal: "Goal" },
-  modes: { run: {
-    rounds: "Rounds {{completed}}/{{max}}",
-    elapsed: EN_TRANSLATION.modes.run.elapsed,
-    elapsedDayUnit: units.day,
-    elapsedHourUnit: units.hour,
-    elapsedMinuteUnit: units.minute,
-    elapsedSecondUnit: units.second,
-  } },
-});
 const RUN = {
   id: "run-1", sessionId: "session-1", modeId: "goal", snapshotHash: "hash",
   input: "finish", stageId: "work", state: "paused", revision: 2,
@@ -120,13 +108,14 @@ test("legacy runs ignore createdAt, and invalid or backward clocks cannot add ti
 
 test("the real status panel renders spaced Latin units in both languages immediately after rounds", async (t) => {
   t.mock.method(Date, "now", () => 90_061_000);
-  const html = await renderPanel({ ...RUN, state: "running", elapsedMs: 0, activeSinceMs: 0 }, "en", translation(EN_UNITS));
-  assert.match(html, /class="mode-run-rounds">Rounds 2\/20<\/span><span class="mode-run-elapsed"/);
+  const html = await renderPanel({ ...RUN, state: "running", activeTurnId: "turn-3", elapsedMs: 0, activeSinceMs: 0 }, "en", EN_TRANSLATION);
+  assert.match(html, /class="mode-run-rounds">Round 3 \/ 20<\/span><span class="mode-run-elapsed"/);
   assert.match(html, /title="Elapsed 1 d 1 h 1 m 1 s" aria-label="Elapsed 1 d 1 h 1 m 1 s">1 d 1 h 1 m 1 s<\/span>/);
   assert.ok(html.indexOf("mode-run-elapsed") < html.indexOf("mode-run-actions"));
-  const legacy = await renderPanel({ ...RUN, state: "running", revision: 3 }, "en", translation(EN_UNITS));
+  const legacy = await renderPanel({ ...RUN, state: "running", revision: 3 }, "en", EN_TRANSLATION);
   assert.match(legacy, /class="mode-run-elapsed"[^>]*>0 s<\/span>/);
-  const chinese = await renderPanel({ ...RUN, revision: 4, elapsedMs: 86_401_000 }, "zh-CN", ZH_TRANSLATION);
+  const chinese = await renderPanel({ ...RUN, revision: 4, maxTurns: null, elapsedMs: 86_401_000 }, "zh-CN", ZH_TRANSLATION);
+  assert.match(chinese, /class="mode-run-rounds">第 2 轮<\/span><span class="mode-run-elapsed"/);
   assert.match(chinese, /class="mode-run-elapsed"[^>]*>1 d 1 s<\/span>/);
   assert.ok(chinese.includes(ZH_TRANSLATION.modes.run.elapsed.replace("{{duration}}", "1 d 1 s")));
 });
