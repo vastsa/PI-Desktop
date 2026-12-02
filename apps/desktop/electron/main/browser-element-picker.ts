@@ -5,9 +5,12 @@ import type { WebContents } from "electron";
  *
  * The picker drives Chromium's own inspect mode over CDP (`Overlay`), so the
  * hover highlight is drawn by the browser and no script is injected into the
- * page while the user is choosing. Once the user clicks, the chosen node is
- * serialized once in the page and validated here: page output is untrusted
- * data and only bounded strings leave this module.
+ * page while the user is choosing. Cross-origin iframes render in their own
+ * process, out of reach of the page's inspect mode, so each one is attached
+ * for the duration of the pick and inspected in its own session. Once the
+ * user clicks, the chosen node is serialized once in its document and
+ * validated here: page output is untrusted data and only bounded strings
+ * leave this module.
  */
 
 /** Characters of serialized HTML kept for one picked element. */
@@ -22,6 +25,8 @@ const PICK_OBJECT_GROUP = "pi-browser-element-pick";
 export type PickedElement = {
   url: string;
   title: string;
+  /** Document URL when the element is inside an iframe. */
+  frameUrl?: string;
   tagName: string;
   selector: string;
   /** Accessibility role and name, matching what `browser_snapshot` prints. */
@@ -35,7 +40,12 @@ export type ElementPickResult =
   | { status: "picked"; element: PickedElement }
   | { status: "cancelled" };
 
-export type ElementPickSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+/** Send a CDP command to the page, or to an attached frame `sessionId`. */
+export type ElementPickSend = (
+  method: string,
+  params?: Record<string, unknown>,
+  sessionId?: string,
+) => Promise<unknown>;
 
 const CANCELLED: ElementPickResult = { status: "cancelled" };
 
@@ -112,11 +122,16 @@ export const SERIALIZE_PICKED_ELEMENT = `function () {
     }
   }
   const html = clone.outerHTML;
-  return { tagName: element.localName, selector, html: html.slice(0, MAX_HTML), length: html.length };
+  const frameUrl = window !== window.top ? document.URL : undefined;
+  return { tagName: element.localName, selector, html: html.slice(0, MAX_HTML), length: html.length, frameUrl };
 }`;
 
 function errorWithCode(message: string, code: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
+}
+
+function boundedUrl(value: string): string {
+  return value.length > MAX_URL_CHARS ? `${value.slice(0, MAX_URL_CHARS - 1)}…` : value;
 }
 
 function boundedLabel(value: unknown): string | undefined {
@@ -134,7 +149,7 @@ export function toPickedElement(
 ): PickedElement | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
-  const { tagName, selector, html, length } = record;
+  const { tagName, selector, html, length, frameUrl } = record;
   if (typeof tagName !== "string" || !/^[a-z][a-z0-9-]{0,63}$/i.test(tagName)) return null;
   if (typeof selector !== "string" || typeof html !== "string" || !html) return null;
   const kept = html.slice(0, MAX_PICKED_HTML_CHARS);
@@ -142,8 +157,9 @@ export function toPickedElement(
   const role = boundedLabel(ax.role);
   const name = boundedLabel(ax.name);
   return {
-    url: page.url.length > MAX_URL_CHARS ? `${page.url.slice(0, MAX_URL_CHARS - 1)}…` : page.url,
+    url: boundedUrl(page.url),
     title: boundedLabel(page.title) ?? "",
+    ...(typeof frameUrl === "string" && frameUrl ? { frameUrl: boundedUrl(frameUrl) } : {}),
     tagName: tagName.toLowerCase(),
     selector: selector.slice(0, MAX_SELECTOR_CHARS),
     ...(role ? { role } : {}),
@@ -163,6 +179,7 @@ export function formatPickedElement(element: PickedElement): string {
     "Picked element",
     `URL: ${commentSafe(element.url)}`,
     ...(element.title ? [`Title: ${commentSafe(element.title)}`] : []),
+    ...(element.frameUrl ? [`Frame: ${commentSafe(element.frameUrl)}`] : []),
     `Selector: ${commentSafe(element.selector)}`,
     ...(element.role
       ? [`Accessibility: ${commentSafe(element.role)}${element.name ? ` "${commentSafe(element.name)}"` : ""}`]
@@ -178,17 +195,110 @@ function isDebuggerAttached(wc: WebContents): boolean {
   return !wc.isDestroyed() && wc.debugger.isAttached();
 }
 
-async function stopInspecting(wc: WebContents, send: ElementPickSend): Promise<void> {
-  if (!isDebuggerAttached(wc)) return;
-  try {
-    await send("Overlay.setInspectMode", { mode: "none", highlightConfig: HIGHLIGHT_CONFIG });
-    await send("Overlay.disable");
-  } catch (error) {
-    // The page is gone, navigating, or its debugger session was recovered;
-    // inspect mode does not outlive either. Keep the failure visible.
-    console.warn("Browser element pick cleanup failed", error);
+const AUTO_ATTACH = { waitForDebuggerOnStart: false, flatten: true };
+
+/**
+ * The page session plus every iframe session auto-attached during one pick.
+ * Out-of-process iframes (and the iframes inside them) are attached as they
+ * appear and inspected alongside the page; other targets such as workers are
+ * let go at once. `release` hands every attached frame back.
+ */
+class InspectSessions {
+  /** Attached iframe session → the session that attached it (undefined = page). */
+  private readonly frames = new Map<string, string | undefined>();
+  private inspecting = false;
+
+  private readonly wc: WebContents;
+  private readonly send: ElementPickSend;
+
+  constructor(wc: WebContents, send: ElementPickSend) {
+    this.wc = wc;
+    this.send = send;
+    wc.debugger.on("message", this.onMessage);
   }
+
+  /** Whether `sessionId` (falsy = the page) belongs to this pick. */
+  owns(sessionId: string | undefined): boolean {
+    return !sessionId || this.frames.has(sessionId);
+  }
+
+  async start(): Promise<void> {
+    this.inspecting = true;
+    await this.inspect(undefined);
+  }
+
+  /** Leave inspect mode everywhere; the frames stay attached for reading. */
+  async stop(): Promise<void> {
+    this.inspecting = false;
+    if (!isDebuggerAttached(this.wc)) return;
+    for (const sessionId of [undefined, ...this.frames.keys()]) {
+      try {
+        await this.send("Overlay.setInspectMode", { mode: "none", highlightConfig: HIGHLIGHT_CONFIG }, sessionId);
+        await this.send("Overlay.disable", undefined, sessionId);
+      } catch (error) {
+        // The page or frame is gone, navigating, or its debugger session was
+        // recovered; inspect mode does not outlive either. Keep it visible.
+        console.warn("Browser element pick cleanup failed", error);
+      }
+    }
+  }
+
+  async release(): Promise<void> {
+    // Attach events sent before auto-attach is off arrive before its reply,
+    // so every frame this pick attached is known once it returns.
+    if (isDebuggerAttached(this.wc)) {
+      await this.send("Target.setAutoAttach", { autoAttach: false, ...AUTO_ATTACH }).catch((error: unknown) => {
+        console.warn("Browser element pick could not stop attaching frames", error);
+      });
+    }
+    this.wc.debugger.removeListener("message", this.onMessage);
+    const frames = [...this.frames].reverse();
+    this.frames.clear();
+    // Nested frames first, each through the session that attached it.
+    for (const [sessionId, parent] of frames) {
+      if (!isDebuggerAttached(this.wc)) return;
+      await this.send("Target.detachFromTarget", { sessionId }, parent).catch((error: unknown) => {
+        console.warn("Browser element pick frame detach failed", error);
+      });
+    }
+  }
+
+  private async inspect(sessionId: string | undefined): Promise<void> {
+    // A frame session starts with its DOM agent off, and Overlay needs it.
+    if (sessionId) await this.send("DOM.enable", undefined, sessionId);
+    await this.send("Overlay.enable", undefined, sessionId);
+    await this.send("Overlay.setInspectMode", { mode: "searchForNode", highlightConfig: HIGHLIGHT_CONFIG }, sessionId);
+    await this.send("Target.setAutoAttach", { autoAttach: true, ...AUTO_ATTACH }, sessionId);
+  }
+
+  private readonly onMessage = (_event: unknown, method: string, params: unknown, eventSession?: string) => {
+    const parent = eventSession || undefined;
+    if (!this.owns(parent)) return;
+    const record = (params ?? {}) as { sessionId?: unknown; targetInfo?: { type?: unknown } };
+    const sessionId = typeof record.sessionId === "string" ? record.sessionId : undefined;
+    if (!sessionId) return;
+    if (method === "Target.detachedFromTarget") {
+      this.frames.delete(sessionId);
+      return;
+    }
+    if (method !== "Target.attachedToTarget") return;
+    if (record.targetInfo?.type !== "iframe") {
+      void this.send("Target.detachFromTarget", { sessionId }, parent).catch((error: unknown) => {
+        console.warn("Browser element pick target detach failed", error);
+      });
+      return;
+    }
+    this.frames.set(sessionId, parent);
+    if (!this.inspecting) return;
+    this.inspect(sessionId).catch((error: unknown) => {
+      // That frame stays unpickable (it may already be gone); the page and
+      // other frames keep working.
+      console.warn("Browser element pick could not inspect a frame", error);
+    });
+  };
 }
+
+type InspectedNode = { backendNodeId: number; sessionId?: string };
 
 /**
  * Resolve with the backend node the user clicked, or null when the pick ends
@@ -198,11 +308,11 @@ async function stopInspecting(wc: WebContents, send: ElementPickSend): Promise<v
 function waitForInspectedNode(
   wc: WebContents,
   signal: AbortSignal,
-  send: ElementPickSend,
-): Promise<number | null> {
+  sessions: InspectSessions,
+): Promise<InspectedNode | null> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const finish = (backendNodeId: number | null, error?: unknown) => {
+    const finish = (node: InspectedNode | null, error?: unknown) => {
       if (settled) return;
       settled = true;
       wc.debugger.removeListener("message", onMessage);
@@ -211,17 +321,19 @@ function waitForInspectedNode(
       wc.removeListener("before-input-event", onInput);
       wc.removeListener("destroyed", onEnd);
       signal.removeEventListener("abort", onEnd);
-      void stopInspecting(wc, send).then(() => {
+      void sessions.stop().then(() => {
         if (error) reject(error);
-        else resolve(backendNodeId);
+        else resolve(node);
       });
     };
     const onEnd = () => finish(null);
-    const onMessage = (_event: unknown, method: string, params: unknown) => {
+    const onMessage = (_event: unknown, method: string, params: unknown, eventSession?: string) => {
+      const sessionId = eventSession || undefined;
+      if (!sessions.owns(sessionId)) return;
       if (method === "Overlay.inspectModeCanceled") { finish(null); return; }
       if (method !== "Overlay.inspectNodeRequested") return;
       const id = Number((params as { backendNodeId?: unknown } | null)?.backendNodeId);
-      if (Number.isInteger(id) && id > 0) finish(id);
+      if (Number.isInteger(id) && id > 0) finish({ backendNodeId: id, ...(sessionId ? { sessionId } : {}) });
     };
     const onNavigation = (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => {
       if (isMainFrame && !isInPlace) finish(null);
@@ -238,9 +350,7 @@ function waitForInspectedNode(
     wc.once("destroyed", onEnd);
     signal.addEventListener("abort", onEnd, { once: true });
     if (signal.aborted) { finish(null); return; }
-    send("Overlay.enable")
-      .then(() => send("Overlay.setInspectMode", { mode: "searchForNode", highlightConfig: HIGHLIGHT_CONFIG }))
-      .catch((error: unknown) => finish(null, error));
+    sessions.start().catch((error: unknown) => finish(null, error));
   });
 }
 
@@ -300,14 +410,21 @@ export async function pickElement(
   signal: AbortSignal,
   send: ElementPickSend,
 ): Promise<ElementPickResult> {
-  const backendNodeId = await waitForInspectedNode(wc, signal, send);
-  if (backendNodeId === null || signal.aborted || wc.isDestroyed()) return CANCELLED;
-  const page = { url: wc.getURL(), title: wc.getTitle() };
-  const ax = await accessibilityOf(backendNodeId, send);
-  if (signal.aborted) return CANCELLED;
-  const raw = await serializeNode(backendNodeId, send);
-  if (signal.aborted) return CANCELLED;
-  const element = toPickedElement(raw, page, ax);
-  if (!element) throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
-  return { status: "picked", element };
+  const sessions = new InspectSessions(wc, send);
+  try {
+    const node = await waitForInspectedNode(wc, signal, sessions);
+    if (node === null || signal.aborted || wc.isDestroyed()) return CANCELLED;
+    // The node id is only meaningful in the session that reported it.
+    const inNodeSession: ElementPickSend = (method, params) => send(method, params, node.sessionId);
+    const page = { url: wc.getURL(), title: wc.getTitle() };
+    const ax = await accessibilityOf(node.backendNodeId, inNodeSession);
+    if (signal.aborted) return CANCELLED;
+    const raw = await serializeNode(node.backendNodeId, inNodeSession);
+    if (signal.aborted) return CANCELLED;
+    const element = toPickedElement(raw, page, ax);
+    if (!element) throw errorWithCode("The selected element could not be read.", "UNAVAILABLE");
+    return { status: "picked", element };
+  } finally {
+    await sessions.release();
+  }
 }

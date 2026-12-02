@@ -47,8 +47,12 @@ cancellation adds nothing. An unwanted card is removed like any other card.
 Picking needs no new plugin permission or clipboard grant. A third-party
 plugin gains neither the channels nor Composer access.
 
-Picking uses the main frame's inspect mode. Elements inside cross-origin
-iframes may not be pickable. The markup has no screenshot or computed
+Cross-origin iframes render in their own process, where the page's inspect
+mode cannot reach. A pick therefore auto-attaches them (and frames nested in
+them) through the guest's debugger, inspects each in its own session, reads
+the clicked node in the session that reported it, and detaches them all when
+it ends. The header names the frame's document URL, and the selector is
+relative to that document. The markup has no screenshot or computed
 styles. Those can be added beside the HTML file later without changing the
 relay.
 

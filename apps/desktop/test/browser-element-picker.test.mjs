@@ -25,15 +25,21 @@ function guest({ responses = {}, failOn } = {}) {
   wc.getURL = () => "https://fixture.invalid/form";
   wc.getTitle = () => "Fixture form";
   const sent = [];
-  const send = async (method, params) => {
-    sent.push({ method, params });
+  const send = async (method, params, sessionId) => {
+    sent.push({ method, params, sessionId });
     if (method === failOn) throw new Error(`${method} failed`);
     return responses[method] ?? {};
   };
   const listeners = () => wc.listenerCount("did-start-navigation") + wc.listenerCount("before-input-event")
     + wc.listenerCount("destroyed") + wc.debugger.listenerCount("message") + wc.debugger.listenerCount("detach");
-  const methods = () => sent.map((call) => call.params?.mode ? `${call.method}:${call.params.mode}` : call.method);
-  return { wc, send, sent, methods, listeners };
+  // "Method[:mode|:on|:off][@session]" for compact order assertions.
+  const methods = () => sent.map(({ method, params, sessionId }) => {
+    const detail = params?.mode ? `:${params.mode}` : typeof params?.autoAttach === "boolean" ? `:${params.autoAttach ? "on" : "off"}` : "";
+    return `${method}${detail}${sessionId ? `@${sessionId}` : ""}`;
+  });
+  // CDP events from the page (no session) or from an attached frame session.
+  const event = (method, params = {}, sessionId = "") => wc.debugger.emit("message", {}, method, params, sessionId);
+  return { wc, send, sent, methods, listeners, event };
 }
 
 const readable = {
@@ -50,8 +56,8 @@ test("a click in inspect mode returns the element after leaving inspect mode", a
   const g = guest({ responses: readable });
   const pending = pickElement(g.wc, new AbortController().signal, g.send);
   await settled();
-  assert.deepEqual(g.methods(), ["Overlay.enable", "Overlay.setInspectMode:searchForNode"]);
-  g.wc.debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 7 });
+  assert.deepEqual(g.methods(), ["Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on"]);
+  g.event("Overlay.inspectNodeRequested", { backendNodeId: 7 });
   const result = await pending;
   assert.deepEqual(result, {
     status: "picked",
@@ -62,10 +68,11 @@ test("a click in inspect mode returns the element after leaving inspect mode", a
     },
   });
   assert.deepEqual(g.methods(), [
-    "Overlay.enable", "Overlay.setInspectMode:searchForNode",
+    "Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on",
     "Overlay.setInspectMode:none", "Overlay.disable",
     "Accessibility.getPartialAXTree", "DOM.resolveNode", "Runtime.callFunctionOn", "Runtime.releaseObjectGroup",
-  ], "inspect mode must be off before the page is read, and the remote object released");
+    "Target.setAutoAttach:off",
+  ], "inspect mode must be off before the page is read, the remote object released, and frames let go");
   const read = g.sent.find((call) => call.method === "Runtime.callFunctionOn").params;
   assert.equal(read.objectId, "node-7");
   assert.equal(read.returnByValue, true);
@@ -86,7 +93,7 @@ test("Escape, main-frame navigation, teardown, and abort end the pick without re
       g.wc.emit("did-start-navigation", {}, "https://fixture.invalid/next", false, true);
     },
     destroyed: (g) => { g.wc.destroyed = true; g.wc.emit("destroyed"); },
-    inspectCancelled: (g) => g.wc.debugger.emit("message", {}, "Overlay.inspectModeCanceled", {}),
+    inspectCancelled: (g) => g.event("Overlay.inspectModeCanceled"),
     abort: (_g, controller) => controller.abort(),
   };
   for (const [name, end] of Object.entries(endings)) {
@@ -111,7 +118,8 @@ test("a lost debugger session cancels without sending cleanup to it", async () =
   g.wc.debugger.attached = false;
   g.wc.debugger.emit("detach", {}, "target closed");
   assert.deepEqual(await pending, { status: "cancelled" });
-  assert.deepEqual(g.methods(), ["Overlay.enable", "Overlay.setInspectMode:searchForNode"]);
+  assert.deepEqual(g.methods(), ["Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on"]);
+  assert.equal(g.listeners(), 0);
 });
 
 test("failures stay visible: inspect mode errors and unreadable elements reject", async (t) => {
@@ -123,16 +131,78 @@ test("failures stay visible: inspect mode errors and unreadable elements reject"
   const thrown = guest({ responses: { ...readable, "Runtime.callFunctionOn": { exceptionDetails: { text: "boom" } } } });
   const pending = pickElement(thrown.wc, new AbortController().signal, thrown.send);
   await settled();
-  thrown.wc.debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 7 });
+  thrown.event("Overlay.inspectNodeRequested", { backendNodeId: 7 });
   await assert.rejects(pending, { code: "UNAVAILABLE", message: /could not be read/ });
-  assert.equal(thrown.methods().at(-1), "Runtime.releaseObjectGroup");
+  assert.deepEqual(thrown.methods().slice(-2), ["Runtime.releaseObjectGroup", "Target.setAutoAttach:off"]);
+  assert.equal(thrown.listeners(), 0);
 
   const gone = guest({ responses: { ...readable, "DOM.resolveNode": {} } });
   const lost = pickElement(gone.wc, new AbortController().signal, gone.send);
   await settled();
-  gone.wc.debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 7 });
+  gone.event("Overlay.inspectNodeRequested", { backendNodeId: 7 });
   await assert.rejects(lost, { code: "UNAVAILABLE", message: /no longer in the page/ });
   assert(warnings.mock.callCount() >= 1, "the failed inspect-mode cleanup is logged");
+});
+
+test("cross-origin frames are inspected in their own sessions and the element is read where it was clicked", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const g = guest({
+    responses: {
+      ...readable,
+      "Runtime.callFunctionOn": {
+        result: { value: { tagName: "button", selector: "button#inner", html: "<button>Inner</button>", frameUrl: "https://ads.invalid/frame" } },
+      },
+    },
+  });
+  const pending = pickElement(g.wc, new AbortController().signal, g.send);
+  await settled();
+  g.event("Target.attachedToTarget", { sessionId: "f1", targetInfo: { type: "iframe" } });
+  g.event("Target.attachedToTarget", { sessionId: "w1", targetInfo: { type: "worker" } });
+  await settled();
+  g.event("Target.attachedToTarget", { sessionId: "f2", targetInfo: { type: "iframe" } }, "f1");
+  g.event("Target.attachedToTarget", { sessionId: "x1", targetInfo: { type: "iframe" } }, "stranger");
+  g.event("Overlay.inspectNodeRequested", { backendNodeId: 99 }, "stranger");
+  await settled();
+  assert.deepEqual(g.methods().slice(3), [
+    "DOM.enable@f1", "Target.detachFromTarget", "Overlay.enable@f1", "Overlay.setInspectMode:searchForNode@f1",
+    "Target.setAutoAttach:on@f1",
+    "DOM.enable@f2", "Overlay.enable@f2", "Overlay.setInspectMode:searchForNode@f2", "Target.setAutoAttach:on@f2",
+  ], "frames (also nested ones) are inspected, other targets let go, and unknown sessions ignored");
+  assert.deepEqual(g.sent.find((call) => call.method === "Target.detachFromTarget").params, { sessionId: "w1" });
+
+  g.event("Overlay.inspectNodeRequested", { backendNodeId: 7 }, "f2");
+  const result = await pending;
+  assert.equal(result.status, "picked");
+  assert.equal(result.element.frameUrl, "https://ads.invalid/frame");
+  assert.equal(result.element.selector, "button#inner");
+  assert.match(formatPickedElement(result.element), /\nTitle: Fixture form\nFrame: https:\/\/ads\.invalid\/frame\nSelector: button#inner\n/);
+  assert.deepEqual(g.methods().slice(12), [
+    "Overlay.setInspectMode:none", "Overlay.disable",
+    "Overlay.setInspectMode:none@f1", "Overlay.disable@f1",
+    "Overlay.setInspectMode:none@f2", "Overlay.disable@f2",
+    "Accessibility.getPartialAXTree@f2", "DOM.resolveNode@f2", "Runtime.callFunctionOn@f2", "Runtime.releaseObjectGroup@f2",
+    "Target.setAutoAttach:off", "Target.detachFromTarget@f1", "Target.detachFromTarget",
+  ], "inspect mode ends everywhere, the node is read in its own session, then nested frames detach first");
+  assert.deepEqual(g.sent.slice(-2).map((call) => call.params.sessionId), ["f2", "f1"]);
+  assert.equal(g.listeners(), 0);
+  assert.equal(warnings.mock.callCount(), 0);
+});
+
+test("frames that leave on their own are not detached again, and late frames are still let go", async () => {
+  const g = guest({ responses: readable });
+  const controller = new AbortController();
+  const pending = pickElement(g.wc, controller.signal, g.send);
+  await settled();
+  g.event("Target.attachedToTarget", { sessionId: "f1", targetInfo: { type: "iframe" } });
+  g.event("Target.attachedToTarget", { sessionId: "f2", targetInfo: { type: "iframe" } });
+  g.event("Target.detachedFromTarget", { sessionId: "f1" });
+  controller.abort();
+  g.event("Target.attachedToTarget", { sessionId: "f3", targetInfo: { type: "iframe" } });
+  assert.deepEqual(await pending, { status: "cancelled" });
+  const detached = g.sent.filter((call) => call.method === "Target.detachFromTarget").map((call) => call.params.sessionId);
+  assert.deepEqual(detached, ["f3", "f2"]);
+  assert(!g.methods().includes("Overlay.enable@f3"), "a frame arriving after the pick ended is not inspected");
+  assert.equal(g.listeners(), 0);
 });
 
 test("page-provided element data is validated and its header cannot break out of the comment", () => {
@@ -155,7 +225,9 @@ test("page-provided element data is validated and its header cannot break out of
 
 test("page URL and title are bounded", () => {
   const page = { url: `data:text/html,${"a".repeat(5_000)}`, title: `  ${"T".repeat(300)}\n` };
-  const element = toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>" }, page);
+  const element = toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>", frameUrl: 42 }, page);
+  assert.equal(element.frameUrl, undefined, "a non-string frame URL is dropped");
+  assert.equal(toPickedElement({ tagName: "p", selector: "p", html: "<p>x</p>", frameUrl: page.url }, page).frameUrl.length, 2_048);
   assert.equal(element.url.length, 2_048);
   assert.ok(element.url.endsWith("…"));
   assert.equal(element.title.length, 200);

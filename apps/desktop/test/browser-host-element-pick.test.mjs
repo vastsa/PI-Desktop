@@ -19,8 +19,9 @@ function fakeGuest(sent) {
   const wc = new EventEmitter();
   wc.debugger = new EventEmitter();
   wc.debugger.isAttached = () => true;
-  wc.debugger.sendCommand = async (method, params) => {
-    sent.push(params?.mode ? `${method}:${params.mode}` : method);
+  wc.debugger.sendCommand = async (method, params, sessionId) => {
+    const detail = params?.mode ? `:${params.mode}` : typeof params?.autoAttach === "boolean" ? `:${params.autoAttach ? "on" : "off"}` : "";
+    sent.push(`${method}${detail}${sessionId ? `@${sessionId}` : ""}`);
     if (method === "DOM.resolveNode") return { object: { objectId: "node" } };
     if (method === "Runtime.callFunctionOn") {
       return { result: { value: { tagName: "A", selector: "nav > a", html: "<a href=\"/docs\">Docs</a>", length: 24 } } };
@@ -87,13 +88,31 @@ test("picking reads the element the user clicks on the visible page", async () =
   await h.open("A", "one");
   const pick = h.host.pickElement("A", "one");
   await settled();
-  assert.deepEqual(h.sent, ["Overlay.enable", "Overlay.setInspectMode:searchForNode"]);
-  h.guests[0].debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 3 });
+  assert.deepEqual(h.sent, ["Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on"]);
+  h.guests[0].debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 3 }, "");
   const result = await pick;
   assert.equal(result.status, "picked");
   assert.equal(result.element.selector, "nav > a");
   assert.equal(result.element.url, "https://fixture.invalid/");
+  assert.equal(h.sent.at(-1), "Target.setAutoAttach:off");
   assert.equal(h.listening(h.guests[0]), 0);
+  h.host.dispose();
+});
+
+test("a click inside a cross-origin frame is read through that frame's session", async () => {
+  const h = harness();
+  await h.open("A", "one");
+  const pick = h.host.pickElement("A", "one");
+  await settled();
+  const guest = h.guests[0];
+  guest.debugger.emit("message", {}, "Target.attachedToTarget", { sessionId: "frame-1", targetInfo: { type: "iframe" } }, "");
+  await settled();
+  assert(h.sent.includes("Overlay.setInspectMode:searchForNode@frame-1"), "the host routes frame commands to their session");
+  guest.debugger.emit("message", {}, "Overlay.inspectNodeRequested", { backendNodeId: 3 }, "frame-1");
+  assert.equal((await pick).status, "picked");
+  assert(h.sent.includes("DOM.resolveNode@frame-1"));
+  assert.deepEqual(h.sent.slice(-2), ["Target.setAutoAttach:off", "Target.detachFromTarget"]);
+  assert.equal(h.listening(guest), 0);
   h.host.dispose();
 });
 
@@ -126,14 +145,15 @@ test("switching, hiding, or closing the page cancels a pending pick", async (t) 
       await settled();
       end(h);
       assert.deepEqual(await pick, { status: "cancelled" });
-      assert.equal(h.sent.at(-1), "Overlay.disable", "inspect mode is turned off");
+      assert.deepEqual(h.sent.slice(-3), ["Overlay.setInspectMode:none", "Overlay.disable", "Target.setAutoAttach:off"],
+        "inspect mode and frame attaching are turned off");
       assert.equal(h.listening(h.guests[1]), 0);
       h.host.dispose();
     });
   }
 });
 
-test("a new pick replaces the pending one only after its inspect mode is off", async () => {
+test("a new pick replaces the pending one only after its inspect mode and frame attaching are off", async () => {
   const h = harness();
   await h.open("A", "one");
   const first = h.host.pickElement();
@@ -142,9 +162,9 @@ test("a new pick replaces the pending one only after its inspect mode is off", a
   assert.deepEqual(await first, { status: "cancelled" });
   await settled();
   assert.deepEqual(h.sent, [
-    "Overlay.enable", "Overlay.setInspectMode:searchForNode",
-    "Overlay.setInspectMode:none", "Overlay.disable",
-    "Overlay.enable", "Overlay.setInspectMode:searchForNode",
+    "Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on",
+    "Overlay.setInspectMode:none", "Overlay.disable", "Target.setAutoAttach:off",
+    "Overlay.enable", "Overlay.setInspectMode:searchForNode", "Target.setAutoAttach:on",
   ]);
   h.host.cancelElementPick();
   assert.deepEqual(await second, { status: "cancelled" });

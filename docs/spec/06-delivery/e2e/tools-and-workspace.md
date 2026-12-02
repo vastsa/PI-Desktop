@@ -881,21 +881,24 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-BROWSER-element-pick-adds-reference-to-composer: Pick a page element into the chat
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
-  profile, and a localhost page owned by a conversation, with a list and a
-  form containing a script, inline handlers, password and one-time-code
-  inputs. No real account or provider requests.
+  profile, and a localhost page owned by a conversation, with a list, a
+  cross-site (out-of-process) iframe with an inline click handler, and a form
+  containing a script, inline handlers, password and one-time-code inputs. No
+  real account or provider requests.
 - **Steps**: Load the shipped Browser chrome page with the real BrowserHost and
   guest page. Click the picker button beside Open externally and click the
   form's padding in the page. Make no other choice. Pick the list the same
-  way. Start three more picks and end them with Escape in the page, Escape in
-  the chrome, and a page navigation.
+  way, then a button inside the iframe. Start three more picks and end them
+  with Escape in the page, Escape in the chrome, and a page navigation.
 - **Expected**: The picker is enabled only for a started page. While picking,
   the address field becomes the pick bar with the "click an element" prompt.
   The click selects the form (not the page's own click handling) and alone
   relays one message for the conversation that owns the page, with only the
   session and one text: a comment header with URL, title, and selector, then
   the form and all descendants, with no script, no `on*` attribute, and
-  redacted password/one-time-code values. The address bar returns at once
+  redacted password/one-time-code values. The iframe button is picked as
+  itself (not the iframe), its header adds the frame's URL, and its own click
+  handler does not run. The address bar returns at once
   with no confirmation to dismiss, and the clipboard is untouched. The
   Composer of that conversation stores the text as `<date>_<time>_<label>.html`
   in the session scratch, inserts its file card at the caret, takes focus for

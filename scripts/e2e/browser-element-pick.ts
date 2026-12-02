@@ -25,6 +25,7 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   body { margin: 0; font: 16px sans-serif; }
   #target { position: absolute; left: 40px; top: 40px; width: 420px; height: 220px; padding: 12px; background: #dde; }
   #items { position: absolute; left: 40px; top: 330px; width: 300px; margin: 0; padding: 0 0 0 24px; line-height: 24px; }
+  #ad { position: absolute; left: 400px; top: 330px; width: 320px; height: 200px; border: 0; }
 </style>
 <main><form id="target" onsubmit="steal()">
   <label>User <input name="user" value="alice"></label>
@@ -32,7 +33,16 @@ const FIXTURE = `<!doctype html><title>Pick fixture</title>
   <input name="otp" autocomplete="one-time-code" value="424242">
   <button type="button" onclick="alert(1)" aria-label="Save draft">Save</button>
   <script>window.fixtureScript = true;</script>
-</form><ul id="items"><li>One</li><li>Two</li></ul></main>`;
+</form><ul id="items"><li>One</li><li>Two</li></ul>
+<iframe id="ad" title="Partner" src="__FRAME__"></iframe></main>`;
+
+// Served from another site (localhost vs 127.0.0.1), so site isolation puts
+// it in its own renderer process: an out-of-process iframe.
+const FRAME = `<!doctype html><title>Partner</title>
+<body style="margin: 0; background: #fed">
+<button id="inner" style="margin: 40px; width: 200px; height: 80px"
+  onclick="window.clicks = (window.clicks || 0) + 1">Inner</button>
+<script>window.frameScript = true;</script></body>`;
 
 const PRELOAD = `const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("pluginBridge", {
@@ -55,13 +65,16 @@ async function probe() {
   stage("app-ready");
   const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.end(request.url === "/next" ? "<!doctype html><title>Next</title><p>Next page</p>" : FIXTURE);
+    if (request.url === "/frame") response.end(FRAME);
+    else if (request.url === "/next") response.end("<!doctype html><title>Next</title><p>Next page</p>");
+    else response.end(FIXTURE.replace("__FRAME__", frameUrl));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
+  const frameUrl = `http://localhost:${address.port}/frame`;
 
   const preload = join(artifactDir, "bridge-preload.cjs");
   writeFileSync(preload, PRELOAD);
@@ -172,6 +185,26 @@ async function probe() {
     assert.match(sent[1].markup, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nSelector: [^\\n]*(ul|li)`));
     stage("picked-list");
 
+    // 1c. Pick inside the cross-origin iframe. sendInputEvent only reaches the
+    //     main frame, so this click goes through Chromium's input router the
+    //     way a real one does.
+    const frame = await waitFor("the out-of-process frame", async () =>
+      wc.mainFrame.framesInSubtree.find((candidate) => candidate.url === frameUrl), Boolean);
+    assert(frame && frame.osProcessId !== wc.mainFrame.osProcessId, "the fixture iframe must render out of process");
+    await startPick();
+    const inner = { x: 400 + 140, y: 330 + 80 };
+    await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...inner, button: "none" });
+    await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", ...inner, button: "left", clickCount: 1 });
+    await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", ...inner, button: "left", clickCount: 1 });
+    await waitFor("the frame element to be added", async () => sent.length, (count) => count === 3);
+    await waitFor("the address bar to return after the frame", pickUi, (ui) => ui.barHidden);
+    const framed = sent[2].markup;
+    assert.match(framed, new RegExp(`^<!-- Picked element\\nURL: ${origin}/\\nTitle: Pick fixture\\nFrame: ${frameUrl}\\nSelector: button#inner\\nAccessibility: button "Inner" -->\\n`));
+    assert.match(framed, /<button id="inner" style="[^"]*">Inner<\/button>/);
+    assert(!framed.includes("onclick"), "frame markup is sanitized the same way");
+    assert.equal(await frame.executeJavaScript("window.clicks || 0"), 0, "the pick click never reaches the frame's own handler");
+    stage("picked-frame");
+
     // 2. Escape in the page ends inspect mode without selecting anything.
     let before = await startPick();
     wc.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
@@ -188,7 +221,7 @@ async function probe() {
     await wc.executeJavaScript("location.href = '/next'");
     await assertEnded("navigation", before);
     await waitFor("the next page", async () => wc.getURL(), (url) => url.endsWith("/next"));
-    assert.equal(sent.length, 2, "cancelled picks never add anything to the chat");
+    assert.equal(sent.length, 3, "cancelled picks never add anything to the chat");
     stage("cancellations");
 
     console.log(`BROWSER_ELEMENT_PICK ${JSON.stringify({ ok: true, addedCharacters: sent.map((entry) => entry.markup.length) })}`);

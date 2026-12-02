@@ -589,14 +589,15 @@ export class BrowserHost {
     this.cancelElementPick();
     const controller = new AbortController();
     const run = (async (): Promise<ElementPickResult> => {
-      // The previous pick turns inspect mode off asynchronously; starting
-      // before it finishes would let its cleanup end this pick's mode.
+      // The previous pick turns inspect mode and frame attaching off
+      // asynchronously; starting before it finishes would let its cleanup
+      // end this pick's.
       await previous?.settled;
       if (controller.signal.aborted) return { status: "cancelled" };
       const wc = this.requireWebContents(page);
       await withCdpDeadline(page, wc, () => page.cdp.attach(wc), "pick attach");
-      return runElementPick(wc, controller.signal, (method, params) =>
-        withCdpDeadline(page, wc, () => wc.debugger.sendCommand(method, params ?? {}), `pick ${method}`));
+      return runElementPick(wc, controller.signal, (method, params, frameSession) =>
+        withCdpDeadline(page, wc, () => wc.debugger.sendCommand(method, params ?? {}, frameSession), `pick ${method}`));
     })();
     const pick = { page, controller, settled: run.then(() => undefined, () => undefined) };
     this.elementPick = pick;

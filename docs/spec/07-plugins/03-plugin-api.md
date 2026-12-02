@@ -1227,7 +1227,11 @@ chrome, not a `pi.browser` API. Main answers the panel channels
 `browser.pickElement` and `browser.cancelElementPick` only for the
 `pi.browser` chrome view while it holds `browser.cdp`; other plugins' calls
 fall through to the normal panel bridge. A pick runs Chromium inspect mode on
-the visible page only, one at a time, and ends on a click, Escape (page or
+the visible page only, one at a time. Out-of-process (cross-origin) iframes,
+including nested ones, are auto-attached for the duration of the pick and
+inspected in their own CDP sessions; other auto-attached targets are detached
+at once, and every frame session is detached when the pick ends. A pick ends
+on a click, Escape (page or
 chrome), main-frame navigation, a tab/session switch, hiding or closing the
 page, renderer reload, or a newer pick. The picked element and its descendants
 are serialized in Main with `<script>` elements and `on*` attributes removed,
@@ -1242,7 +1246,9 @@ the pick bar until closed. The Composer of that session, when it accepts
 input, stores the markup as a pasted `<date>_<time>_<label>.html` file in the
 session scratch and inserts its card at the caret, where the user writes the
 request; otherwise it shows an error toast. The text is an HTML comment header
-(URL, title, selector, accessible role/name) followed by the markup.
+(page URL, title, the frame's document URL when the element is inside an
+iframe, selector within that document, accessible role/name) followed by the
+markup.
 
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`
