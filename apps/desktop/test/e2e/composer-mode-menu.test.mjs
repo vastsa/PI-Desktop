@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { build } from "esbuild";
-import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
-import { readComposerSource } from "./helpers/source-contracts.mjs";
+import { resolveElectronBinary } from "../../../../scripts/e2e/boot.mjs";
+import { readComposerSource } from "../helpers/source-contracts.mjs";
 
 // Exercise the controlled toolbar, including its portaled menus and the actual
 // configureActiveSession boundary. Share one immutable observation per process.
@@ -16,7 +16,7 @@ async function observeToolbar() {
   const dir = await mkdtemp(join(tmpdir(), "pi-composer-menu-"));
   try {
     await build({
-      entryPoints: [fileURLToPath(new URL("./helpers/composer-menu-probe.jsx", import.meta.url))],
+      entryPoints: [fileURLToPath(new URL("../helpers/composer-menu-probe.jsx", import.meta.url))],
       outfile: join(dir, "renderer.js"), bundle: true, jsx: "automatic", loader: { ".css": "empty" },
       define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
       plugins: [{ name: "vite-url", setup(builder) {
@@ -39,10 +39,8 @@ async function observeToolbar() {
       }).catch(error => { console.error(error); app.exit(1); });`);
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const { electronBinary } = resolveElectronBinary();
-    const virtualDisplay = process.platform === "linux" && !env.DISPLAY;
-    const { stdout } = await promisify(execFile)(virtualDisplay ? "xvfb-run" : electronBinary,
-      virtualDisplay ? ["--auto-servernum", electronBinary, main] : [main], { env, timeout: 60_000 });
+    const electronBinary = process.env.PI_DESKTOP_ELECTRON_BIN ?? resolveElectronBinary().electronBinary;
+    const { stdout } = await promisify(execFile)(electronBinary, [main], { env, timeout: 60_000 });
     const result = stdout.split(/\r?\n/).find(line => line.startsWith("MENU_PROBE="));
     assert.ok(result, "Electron did not return the toolbar observations");
     return JSON.parse(result.slice("MENU_PROBE=".length));
