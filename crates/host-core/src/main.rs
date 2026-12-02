@@ -69,6 +69,12 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(exit_code);
     }
 
+    // Before any window is measured: computer use reports and clicks in
+    // physical desktop pixels, which only holds when the process is per-monitor
+    // DPI aware. Declaring it here is the single earliest safe point.
+    #[cfg(target_os = "windows")]
+    computer::declare_process_awareness();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
