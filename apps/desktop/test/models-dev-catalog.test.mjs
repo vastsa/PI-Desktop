@@ -909,6 +909,31 @@ test("an unanchored relay stays generic when owner aliases disagree on capacity"
   }), undefined, "conflicting owner limits must not be chosen by catalog order");
 });
 
+test("retired Sonnet 4.5 metadata remains available only as an exact relay fallback", async () => {
+  const catalogPath = fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url));
+  let snapshot = catalogFixture;
+  const catalog = new ModelsDevCatalog({ catalogPath, fetchImpl: async () => responseFor(snapshot) });
+  assert.equal(await catalog.ensureLoaded(), true);
+  assert.equal(await catalog.refresh(), true);
+
+  const relay = { vendorKey: "custom", baseUrl: "https://relay.example/v1" };
+  const modelId = "claude-sonnet-4-5";
+  for (const id of [modelId, "claude-sonnet-4-5-20250929"]) {
+    const config = catalog.modelConfigFor({ ...relay, modelId: id });
+    assert.equal(config.contextWindow, 200_000);
+    assert.equal(config.maxTokens, 64_000);
+    assert.equal(config.toolCall, true);
+    assert.equal(config.baseUrl, relay.baseUrl);
+  }
+  assert.equal(catalog.findModel({ ...relay, modelId })?.cost, undefined);
+  assert.equal(catalog.findModel({ ...relay, modelId: `${modelId}-thinking` }), undefined);
+  assert.equal(catalog.findModel({ ...relay, baseUrl: "https://api.anthropic.com", modelId }), undefined);
+
+  snapshot = { anthropic: { models: { [modelId]: { id: modelId, limit: { context: 123_456 } } } } };
+  assert.equal(await catalog.refresh(), true);
+  assert.equal(catalog.findModel({ ...relay, modelId })?.limit.context, 123_456);
+});
+
 test("unique leaf enrichment coexists with exact-id borrowing and unknown misses", async (t) => {
   const catalog = await loadFixtureCatalog(t, {
     gateway: { api: "https://gateway.example/v1", models: {} },
