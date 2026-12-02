@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ModeDocumentValidation, ModeSkillsResult } from "@pi-desktop/shared";
+import type { LegacyModeCompatibility, ModeDocumentValidation, ModeSkillsResult } from "@pi-desktop/shared";
 import { Badge, Button, Field, Input, SegmentedControl, Textarea } from "../../components/ui";
 import { useArmedDelete } from "../../hooks/use-armed-delete";
 import { useAppStore } from "../../stores/app-store";
@@ -69,6 +69,15 @@ const TAB_LABEL_KEYS: Record<ModeSettingsTab, string> = {
 
 export function ModesSettingsPage() {
   const { t } = useTranslation();
+  function legacyIssueText(issue: LegacyModeCompatibility["issue"]) {
+    switch (issue) {
+      case "ask": return t("modes.settings.legacyCompatibility.ask");
+      case "loop": return t("modes.settings.legacyCompatibility.loop");
+      case "permission": return t("modes.settings.legacyCompatibility.permission");
+      case "retry": return t("modes.settings.legacyCompatibility.retry");
+      case "run": return t("modes.settings.legacyCompatibility.run");
+    }
+  }
   const catalog = useModesStore((state) => state.catalog);
   const showToast = useAppStore((state) => state.showToast);
   const [open, setOpen] = useState<OpenDocument | null>(null);
@@ -521,7 +530,7 @@ export function ModesSettingsPage() {
               {validation?.legacyCompatibility?.length ? (
                 <ul>
                   {validation.legacyCompatibility.map(({ path, issue }) => (
-                    <li key={path}><code>{path}</code>: {t("modes.settings.legacyCompatibility." + issue)}</li>
+                    <li key={path}><code>{path}</code>: {legacyIssueText(issue)}</li>
                   ))}
                 </ul>
               ) : null}

@@ -120,19 +120,27 @@ test("the real status panel renders spaced Latin units in both languages immedia
   assert.ok(chinese.includes(ZH_TRANSLATION.modes.run.elapsed.replace("{{duration}}", "1 d 1 s")));
 });
 
-test("Resume, Pause, Edit and Remove are icon-only with localized accessible names; Stop stays text", async () => {
+test("Goal and legacy runs offer named icon controls and details, not a separate Stop action", async () => {
   for (const [language, catalog] of [["en", EN_TRANSLATION], ["zh-CN", ZH_TRANSLATION]]) {
-    for (const state of ["paused", "running"]) {
-      const html = await renderPanel({ ...RUN, state }, language, catalog);
-      const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
-      for (const action of [state === "running" ? "pause" : "resume", "edit", "remove"]) {
-        const button = buttons.find(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run[action]}"`));
-        assert.ok(button, `${language}/${state}: ${action} accessible name missing`);
-        assert.match(button[2], /<svg\b[^>]*aria-hidden="true"/);
-        assert.equal(button[2].replace(/<[^>]*>/g, "").trim(), "", `${action} must not show text`);
-        assert.doesNotMatch(button[1], /\bdisabled/);
+    for (const run of [
+      { ...RUN, composition: { objective: true, ui: { overlays: ["goal"] } } },
+      { ...RUN, modeId: "legacy-review" },
+    ]) {
+      for (const state of ["paused", "running"]) {
+        const html = await renderPanel({ ...run, state }, language, catalog);
+        const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
+        for (const action of [state === "running" ? "pause" : "resume", "edit", "remove"]) {
+          const button = buttons.find(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run[action]}"`));
+          assert.ok(button, `${language}/${run.modeId}/${state}: ${action} accessible name missing`);
+          assert.match(button[2], /<svg\b[^>]*aria-hidden="true"/);
+          assert.equal(button[2].replace(/<[^>]*>/g, "").trim(), "", `${action} must not show text`);
+          assert.doesNotMatch(button[1], /\bdisabled/);
+        }
+        assert.ok(buttons.some(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run.objective}"`)
+          && attrs.includes('aria-expanded="false"')), "objective disclosure is available");
+        assert.ok(!buttons.some(([, attrs, body]) => body.replace(/<[^>]*>/g, "").trim() === catalog.modes.run.stop
+          || attrs.includes(`aria-label="${catalog.modes.run.stop}"`)), "no separate Stop action");
       }
-      assert.ok(buttons.some(([, , body]) => body === catalog.modes.run.stop), "Stop remains a text action");
     }
   }
 });

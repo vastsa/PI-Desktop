@@ -56,11 +56,12 @@ async function withDockRender(run) {
   });
   try {
     const { TaskDock } = await server.ssrLoadModule("/src/components/TaskDock.tsx");
+    const { ComposerDock } = await server.ssrLoadModule("/src/components/ComposerDock.tsx");
     const { useAppStore } = await server.ssrLoadModule("/src/stores/app-store.ts");
     const { useModesStore } = await server.ssrLoadModule("/src/features/modes/modes-store.ts");
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
-    const render = (fixture) => {
+    const render = (fixture, stackProps) => {
       const sessionId = "session-dock-render";
       // The checklist side is the only other content the container can show.
       const snapshot = fixture.todos
@@ -78,7 +79,8 @@ async function withDockRender(run) {
         createElement(
           I18nextProvider,
           { i18n },
-          createElement(TaskDock, { sessionId: "session-dock-render" }),
+          stackProps ? createElement(ComposerDock, { variant: "docked", sessionId, localToolsAllowed: true, ...stackProps },
+            createElement("textarea")) : createElement(TaskDock, { sessionId }),
         ),
       );
     };
@@ -163,7 +165,7 @@ test("a finished row the container still shows raises no live count", async () =
   });
 });
 
-test("an open Goal run hides the container; the checklist returns once the run ends", async () => {
+test("Goal, Todo and background work render independently above the input", async () => {
   await withDockRender(({ render }) => {
     const running = task("t-running", "running");
     const fixture = {
@@ -171,11 +173,39 @@ test("an open Goal run hides the container; the checklist returns once the run e
       sessionTasks: [running],
       todos: [{ content: "ship the dock fix", status: "in_progress", priority: "high" }],
     };
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "running" } }), "");
-    assert.equal(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "paused" } }), "");
-    assert.match(render({ ...fixture, run: { id: "run-1", modeId: "goal", state: "finished" } }), /ship the dock fix/);
-    // Only the builtin Goal takes the dock's place.
-    assert.match(render({ ...fixture, run: { id: "run-2", modeId: "review", state: "running" } }), /ship the dock fix/);
+    const stack = (overlays, state = "running", props = {}, activeTab = "todo", modeId = "goal") => render({
+      ...fixture, collapsed: false, activeTab,
+      run: { id: "run-1", modeId, state, stageId: "work", roundsCompleted: 0, composition: { ui: { overlays } } },
+    }, props);
+    for (const state of ["running", "paused"]) {
+      for (const [tab, row] of [["todo", "ship the dock fix"], ["tasks", "pnpm dev t-running"]]) {
+        const html = stack(["goal", "todo", "background"], state, {}, tab);
+        assert.match(html, /role="tablist"/);
+        const goal = html.indexOf('data-testid="mode-run-bar"');
+        const taskDock = html.indexOf('class="dock is-expanded"');
+        assert.ok(goal >= 0 && taskDock > goal && html.indexOf(row) > taskDock && html.indexOf("<textarea") > html.indexOf(row),
+          `${state}/${tab}: Goal, task dock, then input`);
+      }
+    }
+    const tasksOnly = stack(["background"], "running", {}, "todo", "review");
+    assert.match(tasksOnly, /pnpm dev t-running/);
+    assert.doesNotMatch(tasksOnly, /mode-run-bar|ship the dock fix|role="tablist"/);
+    const todoOnly = stack(["todo"]);
+    assert.match(todoOnly, /ship the dock fix/);
+    assert.doesNotMatch(todoOnly, /mode-run-bar|pnpm dev t-running|role="tablist"/);
+    const goalOnly = stack(["goal"]);
+    assert.match(goalOnly, /mode-run-bar/);
+    assert.doesNotMatch(goalOnly, /dock-header/);
+    const finished = stack(["goal"], "finished");
+    assert.match(finished, /ship the dock fix/);
+    assert.match(finished, /role="tablist"/);
+    assert.doesNotMatch(finished, /mode-run-bar/);
+    const remote = stack(["goal", "todo", "background"], "running", { localToolsAllowed: false });
+    assert.match(remote, /mode-run-bar/);
+    assert.doesNotMatch(remote, /dock-header/);
+    const noSession = stack(["goal", "todo", "background"], "running", { sessionId: null });
+    assert.match(noSession, /<textarea/);
+    assert.doesNotMatch(noSession, /mode-run-bar|dock-header/);
   });
 });
 
