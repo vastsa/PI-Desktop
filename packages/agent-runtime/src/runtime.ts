@@ -237,7 +237,6 @@ import { PathMutex } from "./path-lock.js";
 import { DelegationChainRegistry } from "./delegation-chain.js";
 import { retainedTailForContext } from "./checkpoint-retained-tail.js";
 import { readArchivedTaskRows } from "./session-history-archive.js";
-import { installRestoredContextRecovery } from "./session-context-recovery.js";
 import {
   extractReadFiles,
   isReadOnlyToolName,
@@ -1171,11 +1170,11 @@ export type AgentRuntimeOptions = {
    * session's agent carries only its own history). */
   history?: UiMessage[];
   /** Restore overflow is explicit and must checkpoint before a model request. */
-  historyRecovery?: { omittedMessages: number; previousSummary?: string };
   /** Older delegation history remains on disk until a task tool needs it. */
   archivedHistory?: boolean;
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
+  checkpointAnchorIndex?: number;
   compactionSettings?: ContextCompactionSettings;
   /**
    * Which compaction family to use. Tests set it explicitly; production reads
@@ -1922,7 +1921,6 @@ export class DesktopAgentRuntime {
   /** Transcript rows used to rebuild a resumed delegate's context (ADR 0279):
    * the seed history at launch plus every row this session's delegates emit. */
   private readonly transcriptHistory: UiMessage[];
-  private historyRecovery?: AgentRuntimeOptions["historyRecovery"];
   private archivedHistory = false;
   private archiveLoad?: Promise<void>;
   /** Row ids already in `transcriptHistory` from live delegate events, so a
@@ -2088,6 +2086,7 @@ export class DesktopAgentRuntime {
   private readonly systemJournal = new SystemTranscriptJournal();
   private composedSections: Record<string, string> = {};
   private activeCompaction?: ContextCompactionRecord;
+  private readonly restoredCheckpointAnchor?: { checkpointId: string; entryId: string };
   private compactionEnabled: boolean;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
@@ -2193,9 +2192,19 @@ export class DesktopAgentRuntime {
     const runtimeApiKey = providerRequestKey(this.provider);
 
     this.transcriptHistory = [...(opts.history ?? [])];
-    this.historyRecovery = opts.historyRecovery;
     this.archivedHistory = opts.archivedHistory === true;
-    this.fullEntries = this.historyToEntries(this.transcriptHistory, opts.compaction?.throughMessageId);
+    let entryHistory = this.transcriptHistory;
+    let boundaryId = opts.compaction?.throughMessageId;
+    if (opts.compaction && opts.checkpointAnchorIndex !== undefined) {
+      // Keep the real row ID available for the live prompt or completion.
+      boundaryId = randomUUID();
+      this.restoredCheckpointAnchor = { checkpointId: opts.compaction.id, entryId: boundaryId };
+      entryHistory = [...entryHistory];
+      entryHistory.splice(opts.checkpointAnchorIndex, 0, {
+        id: boundaryId, role: "assistant", content: "", createdAt: opts.compaction.createdAt, status: "complete",
+      });
+    }
+    this.fullEntries = this.historyToEntries(entryHistory, boundaryId);
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
     this.delegationChains.hydrate(
@@ -3371,6 +3380,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // have no issuing assistant call to attach to (ADR codemode-sandbox-boundary).
       if (m.nestedParentToolCallId) continue;
       const timestamp = Date.parse(m.createdAt) || Date.now();
+      if (m.id === this.restoredCheckpointAnchor?.entryId) {
+        append(m.id, {
+          role: "assistant", content: [], api, provider: this.model.provider, model: this.model.id,
+          usage: usageToPi(undefined), stopReason: "stop", timestamp,
+        });
+        continue;
+      }
       if (m.role === "system" && m.modelSystem) {
         // An update recorded while a tool ran sits between the call and its
         // result. It keeps the carrier: Pi holds the update until the results
@@ -3526,15 +3542,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (isRecord(checkpoint.details) && checkpoint.details.systemMessageJson) {
       this.systemJournal.rememberCheckpoint(checkpoint.details.systemMessageJson);
     }
+    const anchorId = this.restoredCheckpointAnchor?.checkpointId === checkpoint.id
+      ? this.restoredCheckpointAnchor.entryId
+      : checkpoint.throughMessageId;
     const throughIndex = entries.findIndex(
-      (entry) => entry.id === checkpoint.throughMessageId,
+      (entry) => entry.id === anchorId,
     );
     if (throughIndex < 0) return entries;
     const compactionEntry: CompactionEntry = {
       type: "compaction",
       id: checkpoint.id,
       seq: throughIndex + 1,
-      parentId: checkpoint.throughMessageId,
+      parentId: anchorId,
       timestamp: timestampMs(checkpoint.createdAt),
       summary: checkpoint.summary,
       tokensBefore: checkpoint.tokensBefore,
@@ -6401,38 +6420,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const rows = await readArchivedTaskRows(this.host, this.sessionId);
       if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
       const liveIds = new Set(this.transcriptHistory.map(row => row.id));
-      this.transcriptHistory.unshift(...rows.filter(row => !liveIds.has(row.id)));
+      const archived = rows.filter(row => !liveIds.has(row.id));
+      for (let end = archived.length; end > 0;) {
+        const start = Math.max(0, end - 1024);
+        this.transcriptHistory.unshift(...archived.slice(start, end));
+        end = start;
+      }
       this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
       this.archivedHistory = false;
     })().catch(error => { this.archiveLoad = undefined; throw error; }));
-  }
-
-  private async recoverRestoredContext(): Promise<void> {
-    const recovery = this.historyRecovery;
-    if (!recovery) return;
-    if (!this.compactionEnabled) throw Object.assign(new Error("Active history exceeds the restore budget while automatic context recovery is disabled"), { errorCode: "CONTEXT_TOO_LARGE" });
-    const recovered = await installRestoredContextRecovery({
-      history: this.transcriptHistory,
-      modelEntries: this.fullEntries,
-      recovery,
-      provider: this.provider,
-      model: this.model,
-      host: this.host,
-      sessionId: this.sessionId,
-      cancelled: () => this.runCancelled || this.disposed,
-    });
-    // Acknowledged persistence is final even if Stop landed during the write.
-    this.historyRecovery = undefined;
-    if (!this.disposed) {
-      this.activeCompaction = recovered;
-      this.fullEntries = this.historyToEntries(this.transcriptHistory, recovered.throughMessageId);
-      this.setAgentMessages(this.liveSessionContext().messages);
-      this.emit({ type: "compaction_end", reason: "threshold", ok: true, tokensBefore: recovered.tokensBefore,
-        firstKeptMessageId: recovered.firstKeptMessageId, willRetry: false, fallback: "retained_tail", mark: contextCompactionMark(recovered) });
-    }
-    if (this.runCancelled || this.disposed) {
-      throw Object.assign(turnAbortedError("Context recovery aborted"), { errorCode: "TURN_ABORTED" });
-    }
   }
 
   /** `TaskList`: report on the session's delegations (ADR 0089). */
@@ -8875,7 +8871,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   async compactManually(): Promise<void> {
-    if (this.historyRecovery) throw Object.assign(new Error("Continue the session to install its bounded recovery checkpoint before manual compaction"), { errorCode: "CONTEXT_TOO_LARGE" });
     if (this.disposed) throw new Error("runtime disposed");
     if (this.agent.state.isStreaming || this.compactionInProgress) {
       throw Object.assign(new Error("session already has an active turn"), {
@@ -9736,18 +9731,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setMode("agent");
     this.autonomousExecution = true;
 
-    if (this.historyRecovery) {
-      // Stop and recovery events must address this turn while the Host saves the checkpoint.
-      this.setAgentActivity({ phase: "starting", since: Date.now() });
-      try {
-        await this.recoverRestoredContext();
-        if (this.runCancelled || this.disposed) throw turnAbortedError("Plan execution aborted during context recovery");
-      } catch (error) {
-        this.terminateParentTurn();
-        throw error;
-      }
-    }
-
     const kind = execution.kind === "goal" ? "goal" : "plan";
     const instruction =
       kind === "goal"
@@ -9966,7 +9949,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // must include capability negotiation, not observe a falsely idle turn.
       await this.batchPlanner.negotiate(Boolean(this.remoteWorkspace));
       if (this.runCancelled || this.disposed) throw turnAbortedError("Turn aborted during Host capability negotiation");
-      await this.recoverRestoredContext();
       // The run context decides this turn's policy level, CompleteStage and
       // the stage brief, so it is applied before the tools are rebuilt.
       const modeTurn = typeof input === "string" ? undefined : input.modeTurn;
@@ -10350,7 +10332,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.streamSink.dispose();
     this.disposed = true;
     this.archiveLoad = undefined;
-    this.historyRecovery = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
     this.steeringWaitAbort?.abort();

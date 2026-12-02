@@ -61,6 +61,23 @@ test("the line limit counts UTF-8 bytes and includes CRLF", async () => {
   }
 });
 
+test("the string ceiling counts decoded UTF-16 code units and excludes line delimiters", async () => {
+  const bytes = Buffer.from("中🙂x\r\n中🙂\r\n");
+  for (let split = 0; split <= bytes.length; split++) {
+    const input = new PassThrough();
+    const events = [];
+    readNdjsonLines(input, (line) => events.push(line), {
+      maxLineCodeUnits: 3,
+      onFrameError: ({ observedCodeUnits }) => events.push(observedCodeUnits),
+    });
+    const ended = once(input, "end");
+    input.write(bytes.subarray(0, split));
+    input.end(bytes.subarray(split));
+    await ended;
+    assert.deepEqual(events, [4, "中🙂"], `split at byte ${split}`);
+  }
+});
+
 test("the discarded EOF tail is reported once and listeners are removed", async () => {
   const input = new PassThrough();
   const errors = [];

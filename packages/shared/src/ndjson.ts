@@ -7,7 +7,6 @@ interface NdjsonInput {
   off(event: "end" | "close", listener: () => void): unknown;
 }
 
-export const DEFAULT_NDJSON_MAX_LINE_BYTES = 64 * 1024 * 1024;
 const BLOCK_CODE_UNITS = 4096;
 const ERROR_PREFIX_CODE_UNITS = 2048;
 
@@ -19,12 +18,16 @@ export type NdjsonFrameError = {
   /** UTF-8 bytes seen at detection, including LF if seen. */
   observedBytes: number;
   limitBytes: number;
+  observedCodeUnits: number;
+  limitCodeUnits: number;
   error: Error;
 };
 
 type NdjsonOptions = {
   /** UTF-8 byte limit including any CR and LF delimiters. */
   maxLineBytes?: number;
+  /** Maximum decoded JavaScript string length, excluding CR/LF delimiters. */
+  maxLineCodeUnits?: number;
   onFrameError?: (error: NdjsonFrameError) => void;
 };
 
@@ -67,14 +70,15 @@ function framePrefix(parts: Iterable<string>): string {
 export function readNdjsonLines(
   input: NdjsonInput,
   onLine: (line: string) => void,
-  { maxLineBytes, onFrameError }: NdjsonOptions = {},
+  { maxLineBytes, maxLineCodeUnits, onFrameError }: NdjsonOptions = {},
 ): NdjsonLineReader {
-  if (maxLineBytes !== undefined && (!Number.isSafeInteger(maxLineBytes) || maxLineBytes < 1 || maxLineBytes > DEFAULT_NDJSON_MAX_LINE_BYTES)) {
-    throw new RangeError(`NDJSON line limit must be between 1 and ${DEFAULT_NDJSON_MAX_LINE_BYTES} bytes`);
+  for (const limit of [maxLineBytes, maxLineCodeUnits]) {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      throw new RangeError("NDJSON line limits must be positive safe integers");
+    }
   }
-  // Callers opt into a byte cap together with their own request-error mapping.
-  // Importers and other existing readers retain lossless, uncapped framing.
   const limitBytes = maxLineBytes ?? Number.POSITIVE_INFINITY;
+  const limitCodeUnits = maxLineCodeUnits ?? Number.POSITIVE_INFINITY;
   const reportFrameError = (failure: NdjsonFrameError) => {
     if (!onFrameError) throw failure.error;
     onFrameError(failure);
@@ -86,6 +90,8 @@ export function readNdjsonLines(
   let fragmentUnits = 0;
   let bufferedBytes = 0;
   let afterHighSurrogate = false;
+  let bufferedCodeUnits = 0;
+  let trailingCr = false;
 
   const resetFrame = () => {
     blocks = [];
@@ -93,6 +99,8 @@ export function readNdjsonLines(
     fragmentUnits = 0;
     bufferedBytes = 0;
     afterHighSurrogate = false;
+    bufferedCodeUnits = 0;
+    trailingCr = false;
   };
   const close = () => {
     if (closed) return;
@@ -119,36 +127,46 @@ export function readNdjsonLines(
     }
   };
   const accept = (part: string, hasLf: boolean, atEof = false) => {
-    const observedBytes = bufferedBytes + utf8Bytes(part, afterHighSurrogate) + Number(hasLf);
-    if (observedBytes > limitBytes) {
+    const observedBytes = maxLineBytes === undefined ? 0 : bufferedBytes + utf8Bytes(part, afterHighSurrogate) + Number(hasLf);
+    const endsWithCr = part ? part.endsWith("\r") : trailingCr;
+    const units = bufferedCodeUnits + part.length;
+    const observedCodeUnits = units - Number(endsWithCr);
+    if (observedBytes > limitBytes || observedCodeUnits > limitCodeUnits) {
       const prefix = framePrefix([...blocks, ...fragments, part]);
       resetFrame();
       discarding = !hasLf;
       reportFrameError({
-        kind: "limit", prefix, observedBytes, limitBytes,
-        error: new RangeError("NDJSON line exceeds the byte limit"),
+        kind: "limit", prefix, observedBytes, limitBytes, observedCodeUnits, limitCodeUnits,
+        error: new RangeError(observedBytes > limitBytes
+          ? "NDJSON line exceeds the byte limit"
+          : "NDJSON line exceeds the JavaScript string length limit"),
       });
       return;
     }
     if (!hasLf && !atEof) {
       bufferedBytes = observedBytes;
-      if (part) afterHighSurrogate = isHighSurrogate(part.charCodeAt(part.length - 1));
+      bufferedCodeUnits = units;
+      trailingCr = endsWithCr;
+      if (maxLineBytes !== undefined && part) afterHighSurrogate = isHighSurrogate(part.charCodeAt(part.length - 1));
       buffer(part);
       return;
     }
-    const parts = [...blocks, ...fragments, part];
+    const parts = [...blocks, ...fragments];
+    if (part) parts.push(part);
     resetFrame();
+    if (endsWithCr) parts[parts.length - 1] = parts[parts.length - 1].slice(0, -1);
     let line: string;
     try {
       line = parts.join("");
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       reportFrameError({
-        kind: "assembly", prefix: framePrefix(parts), observedBytes, limitBytes, error,
+        kind: "assembly", prefix: framePrefix(parts), observedBytes, limitBytes,
+        observedCodeUnits, limitCodeUnits, error,
       });
       return;
     }
-    onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
+    onLine(line);
   };
   const onData = (chunk: string) => {
     let start = 0;
@@ -168,7 +186,7 @@ export function readNdjsonLines(
   };
   const onEnd = () => {
     try {
-      if (!closed && !discarding && bufferedBytes > 0) accept("", false, true);
+      if (!closed && !discarding && bufferedCodeUnits > 0) accept("", false, true);
     } finally {
       close();
     }

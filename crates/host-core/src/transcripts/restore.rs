@@ -12,13 +12,6 @@ use super::{
     transcript_path, MessageRecord, TranscriptLayout,
 };
 
-const PAGE_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_REVIEW_UPDATES: usize = 8192;
-
-#[derive(Debug, thiserror::Error)]
-#[error("history page exceeds the transcript read budget")]
-pub(crate) struct ReadLimit;
-
 #[derive(Default)]
 pub(crate) struct HistoryPage {
     pub messages: Vec<MessageRecord>,
@@ -52,7 +45,7 @@ pub(crate) fn history_page(
             .unwrap_or(layout.message_count());
         let mut read = PageRead {
             reader,
-            remaining: PAGE_BYTES,
+            bytes_read: 0,
         };
         let mut page = HistoryPage::default();
         for position in (0..end).rev() {
@@ -88,9 +81,6 @@ pub(crate) fn history_page(
         if page.messages.iter().any(|message| message.role == "tool") {
             // Keep the existing display projection for tool review states.
             // These append-only updates can occur on either side of a page.
-            if layout.tool_review_state_offsets.len() > MAX_REVIEW_UPDATES {
-                return Err(ReadLimit.into());
-            }
             let mut states = Vec::new();
             for &offset in &layout.tool_review_state_offsets {
                 let (line, invalid_utf8) = read.line(layout, offset, "tool_review_state")?;
@@ -125,7 +115,7 @@ pub(super) fn check_generation(
 
 pub(super) struct PageRead {
     pub(super) reader: File,
-    pub(super) remaining: u64,
+    pub(super) bytes_read: u64,
 }
 
 impl PageRead {
@@ -151,14 +141,11 @@ impl PageRead {
         let span = next
             .checked_sub(offset)
             .ok_or_else(layout::invalid_boundary)?;
-        if span > self.remaining {
-            return Err(ReadLimit.into());
-        }
         self.reader.seek(SeekFrom::Start(offset))?;
         let mut raw = Vec::new();
         let mut reader = BufReader::new((&mut self.reader).take(span));
         reader.read_until(b'\n', &mut raw)?;
-        self.remaining -= span - reader.into_inner().limit();
+        self.bytes_read += raw.len() as u64;
         let (line, invalid_utf8) = match String::from_utf8(raw) {
             Ok(line) => (line, false),
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
@@ -221,26 +208,5 @@ mod tests {
         write_transcript(dir.path(), "s1", date, &latest.messages[..2]).unwrap();
         let after_rewrite = history_page(dir.path(), "s1", Some("C"), 1).unwrap();
         assert_eq!(after_rewrite.messages[0].id, "B");
-    }
-
-    #[test]
-    fn oversized_message_is_rejected_before_reading_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("transcript");
-        std::fs::write(&path, b"sample").unwrap();
-        let mut read = PageRead {
-            reader: File::open(&path).unwrap(),
-            remaining: 4,
-        };
-        let layout = TranscriptLayout {
-            file_len: 6,
-            ..Default::default()
-        };
-        assert!(read
-            .line(&layout, 0, "message")
-            .unwrap_err()
-            .is::<ReadLimit>());
-        assert_eq!(read.reader.stream_position().unwrap(), 0);
-        assert_eq!(read.remaining, 4);
     }
 }

@@ -1166,38 +1166,41 @@ Minimal interface:
   Both channels are explicitly included in the preload IPC allowlist.
 Large-session transport and restoration:
 
-- Host responses use a 64 MiB serialized NDJSON frame budget. An over-budget
-  result returns `LIMIT_EXCEEDED` for the original request ID with the
-  `host-response` scope. It does not restart the Host or retry mutations.
-- Readers bound incomplete frames, release over-budget buffers, and resume at
-  the following LF boundary. One failed frame cannot poison later replies on
-  the same connection. Diagnostics never include the discarded payload.
-- `session.restoreContext` is an internal model read. It fixes a transcript
-  generation, reads the latest valid checkpoint and its boundary carrier plus
-  subsequent messages, and bounds decoded bodies to 8 MiB / 2,048 active rows.
-  The complete archived prefix stays on disk. Replies include `readBytes`,
-  `overflow` and `omittedMessages`; file bytes are not token estimates.
-  Display `contentLimit` never applies to this model context. The current
-  prompt and background completion are excluded by their durable IDs.
-- On restore overflow, automatic recovery retains a provider-valid recent
-  tail under the model context budget, carries the previous summary, and
-  first persists an explicit `restore_budget` fallback checkpoint. Its notice
-  states which older range was not summarized; it does not claim to summarize
-  unread messages. Persistence failure or cancellation prevents model admission.
-  Disabled automatic recovery and manual compaction report a scoped error.
-- Checkpoint installation releases archived model entries. TaskList / Task
-  resume load old task rows only when requested, with a bounded retained byte
-  budget; restored chains never overwrite running chains or current grants.
-- There is no fixed total session-file size limit. Explicit full-history RPC
-  reads above the 32 MiB file read budget fail before body decoding; callers
-  use bounded windows. First-time index construction and explicit whole-history
-  operations can still take time proportional to the retained history.
-- RACP `session.historyPage` cursors use each ID's first logical position with
-  its last payload, including retried physical appends. Large fork replies
-  contain a display window and cursors while the child stays complete on disk.
-- Oversized read-only pages may be retried with a smaller message window.
-  A single record that exceeds the response budget reports a request error;
-  history is never silently truncated or rewritten to satisfy transport limits.
+- Host stdout accepts frames up to the JavaScript engine's native string
+  ceiling, measured in decoded UTF-16 code units. A response above that ceiling
+  rejects its matching request with `LIMIT_EXCEEDED` and `host-response` scope.
+  The reader discards through LF, then resumes processing later frames on the
+  connection. Diagnostic output excludes the payload. The stdin limit stays 64 MiB.
+- `session.restoreContext` pages over a single transcript generation. The
+  first page includes the latest checkpoint and starts at its boundary carrier.
+  With no valid checkpoint it starts at the beginning. `nextCursor` advances
+  through the complete active range, and `readBytes` counts decoded source reads.
+  The current prompt and background completion are excluded by durable ID. If
+  an excluded message is the checkpoint boundary carrier, the page returns
+  `excludedCheckpointAnchor` as a zero-based insertion index into that page's
+  `messages`, without the carrier payload. The runtime uses a separate entry
+  ID at that position so the live message can still use its durable ID.
+  Display `contentLimit` never applies. A changed generation invalidates restore.
+- A transport-sized read page can be retried with a smaller window. A single
+  record that cannot fit yields a scoped error. Restore never rewrites the
+  checkpoint because of transcript bytes or row count. Provider context budgets
+  still govern native model compaction.
+- TaskList and Task resume load archived task rows on demand, without an
+  aggregate byte budget. Restored chains preserve live runs and current grants.
+  RACP `session.historyPage` orders IDs by first position and uses the latest
+  payload of each ID.
+- Explicit full `session.get` and fork replies keep their complete projections.
+  There is no fixed transcript-size policy. Pages allow reading a transcript
+  larger than one frame. `session.getMetadata` returns decorated session summary
+  fields without opening the transcript and is used by context-free plugin completion.
+- Internal lossless consumers (`TaskList`, Task resume, and plugin context)
+  start a snapshot with Host `session.get({ id, messageLimit, messageRevision: null })`.
+  Each continuation passes the returned opaque `messageRevision` and the prior
+  page's `messageStart` as `messageBefore`. The revision freezes the original
+  transcript byte prefix and physical tail. Verified appends leave the snapshot
+  readable without adding new rows to it. A rewrite invalidates the continuation,
+  even when the byte length and row count stay the same. Ordinary display reads
+  omit `messageRevision`.
 
 - `session/delete`
 - `session/rename({ id, title }) -> { ok: boolean }` trims the title and

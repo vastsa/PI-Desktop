@@ -292,7 +292,7 @@ async function runtimeFor(
     return reusable;
   }
 
-  const { history, compaction, recovery } = await restoreSessionHistory(hostProxy, sessionId, {
+  const { history, compaction, checkpointAnchorIndex } = await restoreSessionHistory(hostProxy, sessionId, {
     currentPrompt,
     userMessageId: params.userMessageId,
     backgroundCompletionId: params.backgroundCompletion?.id,
@@ -326,7 +326,7 @@ async function runtimeFor(
     codemodeEnabled: config.codemodeEnabled,
     history,
     compaction,
-    historyRecovery: recovery,
+    checkpointAnchorIndex,
     archivedHistory: true,
     compactionSettings: params.compactionSettings,
     pluginTools,

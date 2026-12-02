@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DesktopAgentRuntime } from "./runtime.js";
 
-import { readArchivedSessionHistory as restoreSessionHistory } from "./session-history-archive.js";
+import { readArchivedSessionHistory as restoreSessionHistory, readArchivedTaskRows } from "./session-history-archive.js";
 
 const createdAt = "2026-10-08T00:00:00Z";
 const row = (id: string, role: UiMessage["role"] = "assistant", content = id): UiMessage => ({
@@ -14,7 +14,7 @@ const checkpoint = (id: string, throughMessageId: string): ContextCompactionReco
 });
 const attachmentContext = { supportsVision: false };
 
-type Request = { id: string; messageLimit: number; messageBefore?: number };
+type Request = { id: string; messageLimit: number; messageBefore?: number; messageRevision: string | null };
 
 function historyHost(
   rows: UiMessage[],
@@ -22,6 +22,7 @@ function historyHost(
     maxPage?: number;
     maxBytes?: number;
     compaction?: ContextCompactionRecord;
+    revision?: string;
     afterFirstPage?: () => void;
   } = {},
 ) {
@@ -34,6 +35,7 @@ function historyHost(
       expect(request.messageLimit).toBeGreaterThan(0);
       expect(request).not.toHaveProperty("contentLimit");
       requests.push(request);
+      if (request.messageBefore === undefined) expect(request.messageRevision).toBeNull();
       const messageEnd = Math.min(request.messageBefore ?? rows.length, rows.length);
       const messageStart = Math.max(0, messageEnd - Math.min(request.messageLimit, options.maxPage ?? Infinity));
       const selected = rows.slice(messageStart, messageEnd);
@@ -42,7 +44,8 @@ function historyHost(
       }
       // First appearance controls position and the latest payload wins, as in host-core.
       const messages = [...new Map(selected.map((message) => [message.id, message])).values()];
-      const session = { messages, messageStart, messageEnd, hasMoreBefore: messageStart > 0, compaction: options.compaction };
+      const session = { messages, messageStart, messageEnd, hasMoreBefore: messageStart > 0,
+        compaction: options.compaction, messageRevision: options.revision ?? "original" };
       if (requests.length === 1) options.afterFirstPage?.();
       return { session } as T;
     },
@@ -75,6 +78,7 @@ describe("cold session history restoration", () => {
     });
     expect(restored).toEqual({ history: [previousPrompt, latest, task, delegate, carrier, result], compaction: active });
     expect(host.requests.map(({ messageBefore }) => messageBefore)).toEqual([undefined, 5, 2]);
+    expect(host.requests.map(({ messageRevision }) => messageRevision)).toEqual([null, "original", "original"]);
   });
 
   it("sends the checkpoint, a tool pair split across pages, and the current prompt once on cold resume", async () => {
@@ -139,6 +143,16 @@ describe("cold session history restoration", () => {
     expect(host.requests.at(-1)?.messageBefore).toBeGreaterThan(0);
   });
 
+  it("restores all archived task rows across pages above the former aggregate byte budget", async () => {
+    const text = "界".repeat(350_000);
+    const rows = Array.from({ length: 35 }, (_, index) => row(`task-${index}`, "user", `${index}:${text}`));
+    const host = historyHost(rows, { maxPage: 8 });
+    const restored = await readArchivedTaskRows(host, "session-1");
+    expect(restored.map(message => message.id)).toEqual(rows.map(message => message.id));
+    expect(restored[0]?.content).toBe(rows[0].content);
+    expect(restored.at(-1)?.content).toBe(rows.at(-1)?.content);
+  });
+
   it("explains a single unsendable page without retrying forever or returning partial context", async () => {
     const host = historyHost([row("m1", "assistant", "雪".repeat(1_000)), row("newest")], { maxBytes: 400 });
     await expect(restoreSessionHistory(host, "session-1", { attachmentContext })).rejects.toMatchObject({
@@ -152,6 +166,18 @@ describe("cold session history restoration", () => {
     const rows = [row("m1"), row("m2"), row("m3")];
     const host = historyHost(rows, { maxPage: 1, afterFirstPage: () => { rows.length = 1; } });
     await expect(restoreSessionHistory(host, "session-1", { attachmentContext })).rejects.toMatchObject({ errorCode: "INTERNAL" });
+  });
+
+  it("rejects a same-length replacement between 32-row pages", async () => {
+    const rows = Array.from({ length: 64 }, (_, index) => row(`row-${index}`, "user", "old"));
+    const settings = { revision: "original", afterFirstPage() {
+      rows.splice(0, rows.length, ...rows.map(message => ({ ...message, content: "new" })));
+      settings.revision = "rewritten";
+    } };
+    const host = historyHost(rows, settings);
+    await expect(readArchivedTaskRows(host, "session-1")).rejects.toMatchObject({ errorCode: "INTERNAL" });
+    expect(host.requests.map(({ messageBefore, messageRevision }) => [messageBefore, messageRevision]))
+      .toEqual([[undefined, null], [32, "original"]]);
   });
 
   it("preserves the legacy tail exclusion without mistaking an automatic prompt for a user row", async () => {

@@ -1,9 +1,9 @@
+import { constants as bufferConstants } from "node:buffer";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   ErrorCodes,
   MAX_HOST_STDIN_LINE_BYTES,
-  MAX_HOST_STDOUT_LINE_BYTES,
   type NdjsonFrameError,
   PROTOCOL_VERSION,
   readNdjsonLines,
@@ -39,8 +39,8 @@ export type HostProcessOptions = {
    * (D340); entries here are applied on top.
    */
   env?: Record<string, string | undefined>;
-  /** Optional lower cap for a single host stdout frame. */
-  maxResponseLineBytes?: number;
+  /** Test seam for the engine's decoded string length ceiling. */
+  maxResponseLineCodeUnits?: number;
   /** Receives raw stderr text as it arrives; the embedding host owns redaction and logging. */
   onStderr: StderrHandler;
   /**
@@ -66,7 +66,7 @@ function isHostOverloaded(error: unknown): boolean {
 function responseIdFromPrefix(prefix: string): string | undefined {
   // Host emits the ID immediately after jsonrpc. Match only a complete,
   // top-level ID at the start of the response envelope.
-  const header = /^[ \t\r]*\{[ \t\r]*(?:"jsonrpc"[ \t\r]*:[ \t\r]*"2\.0"[ \t\r]*,[ \t\r]*)?"id"[ \t\r]*:[ \t\r]*"([0-9a-f-]{36})"[ \t\r]*(?=[,}])/;
+  const header = /^[ \t\r]*\{[ \t\r]*(?:"jsonrpc"[ \t\r]*:[ \t\r]*"2\.0"[ \t\r]*,[ \t\r]*)?"id"[ \t\r]*:[ \t\r]*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"[ \t\r]*(?=[,}])/;
   return header.exec(prefix)?.[1];
 }
 
@@ -151,7 +151,7 @@ export class HostProcess {
     });
 
     this.stdoutReader = readNdjsonLines(this.child.stdout, (line) => this.onLine(line), {
-      maxLineBytes: options.maxResponseLineBytes ?? MAX_HOST_STDOUT_LINE_BYTES,
+      maxLineCodeUnits: options.maxResponseLineCodeUnits ?? bufferConstants.MAX_STRING_LENGTH,
       onFrameError: (failure) => this.onResponseFrameError(failure),
     });
   }
@@ -232,19 +232,23 @@ export class HostProcess {
     return () => this.exitHandlers.delete(handler);
   }
 
-  private onResponseFrameError({ kind, prefix, observedBytes, limitBytes }: NdjsonFrameError) {
+  private onResponseFrameError({ kind, prefix, observedCodeUnits, limitCodeUnits }: NdjsonFrameError) {
     const id = responseIdFromPrefix(prefix);
     const pending = id === undefined ? undefined : this.pending.get(id);
     const message = kind === "limit"
-      ? "Host response exceeds the stdout line byte limit"
+      ? "Host response exceeds the JavaScript string length limit"
       : "Host response line could not be assembled";
     const errorCode = kind === "limit" ? ErrorCodes.LIMIT_EXCEEDED : ErrorCodes.INTERNAL;
-    pending?.reject(Object.assign(new Error(message), {
-      code: kind === "limit" ? 1002 : 1000,
-      errorCode,
-      data: { errorCode, scope: "host-response", observedBytes, limitBytes },
-    }));
-    console.warn(`[RPC] ${message} (${observedBytes} bytes observed, limit ${limitBytes})`);
+    if (id !== undefined && pending) {
+      this.pending.delete(id);
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.reject(Object.assign(new Error(message), {
+        code: kind === "limit" ? 1002 : 1000,
+        errorCode,
+        data: { errorCode, scope: "host-response", observedCodeUnits, limitCodeUnits },
+      }));
+    }
+    console.warn(`[RPC] ${message} (${observedCodeUnits} UTF-16 code units observed, limit ${limitCodeUnits})`);
   }
 
   private onLine(line: string) {

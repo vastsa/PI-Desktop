@@ -1,59 +1,67 @@
-//! Bounded model-context restoration, independent of retained historical bodies.
-use std::collections::HashMap;
+//! Lossless pages of active model context, independent of compacted bodies.
 use std::fs::File;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 
-use super::restore::{check_generation, PageRead, ReadLimit};
+use super::restore::{check_generation, PageRead};
 use super::{
     binary_storage, layout, transcript_path, CompactionRecord, MessageRecord, TranscriptLayout,
 };
 
-const CONTEXT_BYTES: u64 = 8 * 1024 * 1024;
-const CONTEXT_ROWS: usize = 2048;
+const DEFAULT_PAGE_ROWS: usize = 32;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ContextRead {
     pub messages: Vec<MessageRecord>,
     pub compaction: Option<CompactionRecord>,
-    pub overflow: bool,
-    pub omitted_messages: usize,
+    pub next_position: Option<usize>,
+    pub excluded_checkpoint_anchor: Option<usize>,
+    pub generation: String,
     pub read_bytes: u64,
 }
 
-fn span(layout: &TranscriptLayout, offset: u64) -> u64 {
-    [
-        &layout.message_offsets,
-        &layout.compaction_offsets,
-        &layout.tool_review_state_offsets,
-    ]
-    .into_iter()
-    .filter_map(|offsets| {
-        offsets
-            .get(offsets.partition_point(|&at| at <= offset))
-            .copied()
-    })
-    .min()
-    .unwrap_or(layout.file_len)
-    .saturating_sub(offset)
+fn read_message(
+    read: &mut PageRead,
+    layout: &TranscriptLayout,
+    position: usize,
+) -> Result<MessageRecord> {
+    let (line, invalid) = read.line(layout, layout.message_offsets[position], "message")?;
+    ensure!(!invalid, "invalid active context UTF-8");
+    let record = binary_storage::read::<MessageRecord>(line.trim_end())?;
+    if layout.message_ids[position].as_deref() != Some(record.id.as_str()) {
+        return Err(layout::invalid_boundary());
+    }
+    Ok(record)
 }
 
 pub(crate) fn read_context(
     data_dir: &Path,
     session_id: &str,
     excluded: &[String],
+    position: usize,
+    expected_generation: Option<&str>,
+    limit: Option<usize>,
 ) -> Result<ContextRead> {
     let path = transcript_path(data_dir, session_id)?;
     layout::with_layout_recovery(data_dir, session_id, |layout| {
+        let generation = format!(
+            "{:?}:{}:{:?}",
+            layout.identity, layout.file_len, layout.modification_stamp
+        );
+        ensure!(
+            expected_generation.is_none_or(|expected| expected == generation),
+            "transcript changed during context restore"
+        );
         if layout.message_offsets.is_empty() {
             return Ok(ContextRead {
                 messages: vec![],
                 compaction: None,
-                overflow: false,
-                omitted_messages: 0,
+                next_position: None,
+                excluded_checkpoint_anchor: None,
+                generation,
                 read_bytes: 0,
             });
         }
@@ -61,9 +69,13 @@ pub(crate) fn read_context(
         check_generation(&reader, &path, layout)?;
         let mut read = PageRead {
             reader,
-            remaining: CONTEXT_BYTES,
+            bytes_read: 0,
         };
-        let checkpoint = if let Some(&offset) = layout.compaction_offsets.last() {
+        let checkpoint = if let Some(&offset) = layout
+            .compaction_offsets
+            .last()
+            .filter(|_| expected_generation.is_none() || !excluded.is_empty())
+        {
             let (line, invalid) = read.line(layout, offset, "compaction")?;
             if invalid {
                 return Err(anyhow::anyhow!("invalid checkpoint UTF-8"));
@@ -75,109 +87,71 @@ pub(crate) fn read_context(
         } else {
             None
         };
-        let mut index = HashMap::new();
-        for (position, id) in layout.message_ids.iter().enumerate() {
-            let Some(id) = id.as_deref() else {
-                return Err(layout::invalid_boundary());
-            };
-            let entry = index.entry(id).or_insert((position, position));
-            entry.1 = position;
-        }
-        let mut ordered: Vec<_> = index
-            .iter()
-            .map(|(&id, &(first, last))| (first, last, id))
-            .collect();
-        ordered.sort_unstable_by_key(|entry| entry.0);
-        let boundary = checkpoint.as_ref().and_then(|checkpoint| {
-            ordered
-                .iter()
-                .position(|entry| entry.2 == checkpoint.through_message_id)
-        });
-        // An invalid checkpoint must never suppress otherwise intact history.
-        let checkpoint = if boundary.is_some() { checkpoint } else { None };
-        let start = boundary.map(|position| position + 1).unwrap_or(0);
-        let mut selected = Vec::new();
-        let mut planned = 0;
-        let mut first = ordered.len();
-        for position in (start..ordered.len()).rev() {
-            let (_, payload, id) = ordered[position];
-            if excluded.iter().any(|excluded| excluded == id) {
-                first = position;
-                continue;
-            }
-            let bytes = span(layout, layout.message_offsets[payload]);
-            if selected.len() == CONTEXT_ROWS || bytes > read.remaining.saturating_sub(planned) {
-                break;
-            }
-            planned += bytes;
-            selected.push(position);
-            first = position;
-        }
-        let mut overflow = first > start;
-        let mut records = Vec::new();
-        // Keep the real checkpoint boundary and its nearest assistant carrier.
-        // This preserves thought signatures when a tool group crosses it.
-        if !overflow {
-            if let Some(boundary) = boundary {
-                let mut prefix = Vec::new();
-                let mut position = boundary;
-                loop {
-                    let offset = layout.message_offsets[ordered[position].1];
-                    if span(layout, offset) > read.remaining.saturating_sub(planned) {
-                        overflow = true;
-                        break;
-                    }
-                    let (line, invalid) = read.line(layout, offset, "message")?;
-                    if invalid {
-                        return Err(anyhow::anyhow!("invalid context boundary UTF-8"));
-                    }
-                    let record = binary_storage::read::<MessageRecord>(line.trim_end())?;
-                    if record.id != ordered[position].2 {
-                        return Err(layout::invalid_boundary());
-                    }
-                    let carrier = record.role == "assistant"
+        let ordered = layout.canonical_positions()?;
+        let mut start = position;
+        let mut checkpoint = checkpoint;
+        let mut first_record = None;
+        if expected_generation.is_none() {
+            if let Some(boundary) = checkpoint.as_ref().and_then(|checkpoint| {
+                ordered.iter().position(|&position| {
+                    layout.message_ids[position].as_deref()
+                        == Some(checkpoint.through_message_id.as_str())
+                })
+            }) {
+                // Preserve the nearest assistant carrier for tool groups crossing the boundary.
+                start = boundary;
+                while start > 0 {
+                    let record = read_message(&mut read, layout, ordered[start])?;
+                    if record.role == "assistant"
                         && !record
                             .meta
                             .as_ref()
-                            .is_some_and(|meta| meta.get("parentToolCallId").is_some());
-                    prefix.push(record);
-                    if carrier || position == 0 {
+                            .is_some_and(|meta| meta.get("parentToolCallId").is_some())
+                    {
+                        first_record = Some(record);
                         break;
                     }
-                    position -= 1;
+                    start -= 1;
                 }
-                if !overflow {
-                    prefix.reverse();
-                    records = prefix;
-                }
+            } else {
+                checkpoint = None;
             }
         }
-        if overflow {
-            records.clear();
-        }
-        selected.reverse();
-        for position in selected {
-            let offset = layout.message_offsets[ordered[position].1];
-            let (line, invalid) = read.line(layout, offset, "message")?;
-            if invalid {
-                return Err(anyhow::anyhow!("invalid active context UTF-8"));
+        ensure!(start <= ordered.len(), "invalid context cursor");
+        let end = start
+            .saturating_add(limit.unwrap_or(DEFAULT_PAGE_ROWS))
+            .min(ordered.len());
+        let mut messages = Vec::new();
+        let mut excluded_checkpoint_anchor = None;
+        for (position, &entry) in ordered[start..end].iter().enumerate() {
+            let id = layout.message_ids[entry]
+                .as_deref()
+                .ok_or_else(layout::invalid_boundary)?;
+            if !excluded.iter().any(|excluded_id| excluded_id == id) {
+                let cached = if position == 0 {
+                    first_record.take()
+                } else {
+                    None
+                };
+                messages.push(match cached {
+                    Some(record) => record,
+                    None => read_message(&mut read, layout, entry)?,
+                });
+            } else if checkpoint
+                .as_ref()
+                .is_some_and(|checkpoint| checkpoint.through_message_id == id)
+            {
+                excluded_checkpoint_anchor = Some(messages.len());
             }
-            let record = binary_storage::read::<MessageRecord>(line.trim_end())?;
-            if record.id != ordered[position].2 {
-                return Err(layout::invalid_boundary());
-            }
-            records.push(record);
-        }
-        if records.is_empty() && overflow {
-            return Err(ReadLimit.into());
         }
         check_generation(&read.reader, &path, layout)?;
         Ok(ContextRead {
-            messages: records,
-            compaction: checkpoint,
-            overflow,
-            omitted_messages: if overflow { first } else { start },
-            read_bytes: CONTEXT_BYTES - read.remaining,
+            messages,
+            compaction: checkpoint.filter(|_| expected_generation.is_none()),
+            excluded_checkpoint_anchor,
+            next_position: (end < ordered.len()).then_some(end),
+            generation,
+            read_bytes: read.bytes_read,
         })
     })
 }
@@ -187,6 +161,50 @@ mod tests {
     use super::*;
     use crate::transcripts::{append_compaction, append_message};
     use serde_json::json;
+
+    #[test]
+    fn builds_one_canonical_index_for_one_thousand_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let date = "2026-11-26T00:00:00Z";
+        let rows = (0..32_000)
+            .map(|i| MessageRecord {
+                id: format!("m{i}"),
+                role: "user".into(),
+                tool_name: None,
+                is_error: false,
+                blocks: json!([{ "type": "text", "text": "fixture" }]),
+                meta: None,
+                created_at: date.into(),
+            })
+            .collect::<Vec<_>>();
+        crate::transcripts::write_transcript(dir.path(), "many", date, &rows).unwrap();
+        layout::CANONICAL_INDEX_BUILDS.with(|builds| builds.set(0));
+        let shared = layout::session_layout(dir.path(), "many").unwrap();
+        let mut page = read_context(dir.path(), "many", &[], 0, None, Some(32)).unwrap();
+        for i in 0..1000 {
+            assert_eq!(page.messages.len(), 32);
+            assert_eq!(page.messages[0].id, rows[i * 32].id);
+            if let Some(next) = page.next_position {
+                assert!(i < 999);
+                page = read_context(
+                    dir.path(),
+                    "many",
+                    &[],
+                    next,
+                    Some(&page.generation),
+                    Some(32),
+                )
+                .unwrap();
+            } else {
+                assert_eq!(i, 999);
+            }
+        }
+        assert!(std::sync::Arc::ptr_eq(
+            &shared,
+            &layout::session_layout(dir.path(), "many").unwrap()
+        ));
+        layout::CANONICAL_INDEX_BUILDS.with(|builds| assert_eq!(builds.get(), 1));
+    }
 
     #[test]
     fn increasing_compacted_prefix_does_not_increase_context_body_reads() {
@@ -238,8 +256,8 @@ mod tests {
                 &row("recent".into(), "recent".into()),
             )
             .unwrap();
-            let context = read_context(root.path(), session, &[]).unwrap();
-            assert!(!context.overflow);
+            let context = read_context(root.path(), session, &[], 0, None, None).unwrap();
+            assert_eq!(context.next_position, None);
             assert_eq!(context.messages.len(), 2);
             assert_eq!(
                 context.messages[0].blocks[0]["text"]

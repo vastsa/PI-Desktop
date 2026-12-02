@@ -1,4 +1,4 @@
-# ADR: Bounded session context restoration
+# ADR: Paged session context restoration
 
 - Status: Accepted
 - Date: 2026-11-26
@@ -6,39 +6,31 @@
 
 ## Context
 
-Display paging already bounded the conversation view, while cold Agent launch
-still reconstructed every historical body. A single response could exceed the
-JavaScript string limit and poison the shared Host stdout reader. Paging all
-bodies into one runtime fixed the frame limit but still consumed memory in
-proportion to the complete retained history.
+Display paging already bounded the conversation view while cold Agent launch
+reconstructed every historical body. A single response could exceed the
+JavaScript string limit and poison the shared Host stdout reader. Existing
+full-history and archive callers depend on complete projections.
 
 ## Decision
 
-Keep complete transcripts under Rust ownership. Introduce internal bounded
-context and logical history reads, preserving checkpoint carriers and tool
-signatures. Daily model restoration reads the active checkpoint and tail;
-archived task history is loaded on demand. Bound response serialization and
-explicit Host frame reception, returning errors by request ID and resuming at
-the next LF boundary. Keep existing import readers lossless by opting into
-frame limits only where error correlation is implemented.
-
-When the active range exceeds the restore budget, automatic recovery persists
-an explicit retained-tail checkpoint before provider admission. Its notice
-identifies unread older history as unsummarized, preserving the visible file.
-Disabled recovery and failed persistence end the scoped operation. No fixed
-limit is imposed on total session-file size.
+Keep complete transcripts under Rust ownership. Restore the active checkpoint,
+its boundary carrier, and the subsequent model context through lossless pages
+from one transcript generation. Archived Task history loads on demand. The
+Host response reader detects the native JavaScript string ceiling, correlates
+errors by request ID, and resumes at the next LF boundary. Read-only consumers
+can retry over-ceiling pages with a smaller window. Preserve normal provider
+context limits, checkpoint compaction, and the existing Host stdin guard.
 
 ## Consequences
 
-Normal restoration body memory depends on the active context budget rather
-than archived text volume. First-time indexing and explicit full-history
-operations retain their proportional cost. A single oversized record may
-still require a smaller or different read; its error leaves other requests
-usable. Existing small fork replies stay complete; larger replies carry a
-page and physical cursors. This changes no persisted schema or data ownership.
+Cold restore body reads depend on active context rather than the size of the
+compacted prefix. First-time indexing and explicit full-history reads retain
+their proportional cost. Individual rows that exceed the engine's maximum
+string size report a scoped error. The change keeps the persisted schema and
+existing session and plugin data ownership.
 
 ## Alternatives
 
-Increasing string or heap limits preserves the failure mode. Paging all
-history into one process preserves linear memory growth. Silently taking the
-last N messages would lose checkpoint, tool-pair and delegation semantics.
+Hard history byte or row limits reject or omit previously valid content.
+Reading all historical bodies eagerly defeats checkpoint-based restoration.
+Raising a fixed frame cap leaves the JavaScript string failure present.

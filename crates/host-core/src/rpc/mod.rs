@@ -2954,7 +2954,7 @@ async fn handle_request(
                 };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(sessions::fork_response::for_rpc(*session))
+                serde_json::to_value(*session)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
             )?;
             Ok(json!({ "session": session }))
@@ -3012,6 +3012,10 @@ async fn handle_request(
         "session.restoreContext" => {
             let st = state.lock().await;
             session_restore::restore_context(&st.db, &params)
+        }
+        "session.getMetadata" => {
+            let st = state.lock().await;
+            session_restore::get_metadata(&st.db, &params)
         }
         "session.get" => {
             let st = state.lock().await;

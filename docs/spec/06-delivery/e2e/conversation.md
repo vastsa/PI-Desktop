@@ -5173,27 +5173,25 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 ## E2E-CHAT-large-session-isolation
 
-- Run `node scripts/e2e-large-session.mjs --large` against the task-candidate
-  Host binary and built Agent runtime. The fixture owns isolated data and uses
-  a loopback model; it never reads a user's conversation or paid provider.
-- Construct over 600 MiB of canonical retained history, a valid checkpoint,
-  and recent messages. Open a bounded tail, request the previous physical
-  page, restart the sidecar, and continue the conversation. Verify the summary,
-  recent turn, Unicode, and exactly one new prompt in the provider request.
-  Assert that the restore reads fewer than 2 MiB and retains fewer than eight
-  rows for this fixture; 620 MiB is a sample size, never an application limit.
-  A Rust test multiplies the compacted prefix by ten and asserts the same
-  bounded body-read cost. First-time layout indexing is a separate cost.
-- Restore a separate multi-page history without a checkpoint and verify its
-  first and last messages survive. Existing tool-pair and checkpoint restore
-  suites cover context-boundary semantics. Restore-budget tests cover explicit
-  fallback persistence before provider admission, disabled recovery and a failed
-  checkpoint write. Fork tests retain the older-page cursor; logical history
-  tests traverse nonadjacent duplicate IDs without repetition or loss.
-- In the same Host connection, request an uncapped over-budget response while
-  another session appends a message. Only the over-budget ID fails with
-  `LIMIT_EXCEEDED`; the other append and a subsequent read succeed without a
-  restart. Unit/stream tests also cover split UTF-8, CRLF, EOF, and a legal
-  reply immediately following an oversized frame in the same chunk.
-- Specs: `03-runtime/01-ipc-protocol.md`. Automation:
-  `test:e2e:large-session`, `ndjson-stream.test.mjs`, and targeted runtime tests.
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page, cold-start the sidecar, and continue. The
+  provider receives the checkpoint summary, recent Unicode content, and a
+  single copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.

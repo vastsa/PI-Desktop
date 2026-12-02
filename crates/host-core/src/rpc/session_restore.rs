@@ -29,17 +29,12 @@ pub(super) fn history_page(db: &Database, params: &Value) -> Result<Value, JsonR
         .and_then(Value::as_u64)
         .filter(|limit| *limit > 0)
         .ok_or_else(|| rpc_err(1002, "positive messageLimit required", "INVALID_PARAMS"))?
-        .min(1_000) as usize;
+        .try_into()
+        .map_err(|_| rpc_err(1002, "invalid messageLimit", "INVALID_PARAMS"))?;
     let Some(summary) = sessions::session_summary(db, id).map_err(internal)? else {
         return Ok(json!({ "messages": [], "hasMoreBefore": false }));
     };
-    let page = restore::history_page(db.data_dir(), id, before, limit).map_err(|error| {
-        if error.is::<restore::ReadLimit>() {
-            rpc_err(1002, error.to_string(), "LIMIT_EXCEEDED")
-        } else {
-            internal(error)
-        }
-    })?;
+    let page = restore::history_page(db.data_dir(), id, before, limit).map_err(internal)?;
     // Use the same turn attribution as session.get, without returning the
     // session summary or unrelated compaction and plan records to RACP.
     let mut result = session_display::serialize(
@@ -89,46 +84,64 @@ pub(super) fn restore_context(db: &Database, params: &Value) -> Result<Value, Js
         .map(|ids| {
             ids.iter()
                 .filter_map(Value::as_str)
-                .take(2)
                 .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default();
-    let read = crate::transcripts::context_restore::read_context(db.data_dir(), id, &excluded)
-        .map_err(|error| {
-            if error.is::<restore::ReadLimit>() {
-                rpc_err(
-                    1002,
-                    "A single active context record exceeds the restore budget",
-                    "LIMIT_EXCEEDED",
-                )
-            } else {
-                internal(error)
-            }
-        })?;
+    let continuation = match params.get("cursor") {
+        None => None,
+        Some(cursor) => Some((
+            cursor
+                .get("position")
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|position| *position > 0)
+                .ok_or_else(|| rpc_err(1002, "invalid cursor position", "INVALID_PARAMS"))?,
+            cursor
+                .get("generation")
+                .and_then(Value::as_str)
+                .filter(|generation| !generation.is_empty())
+                .ok_or_else(|| rpc_err(1002, "invalid cursor generation", "INVALID_PARAMS"))?,
+        )),
+    };
+    let limit = match params.get("messageLimit") {
+        Some(limit) => Some(
+            limit
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|limit| *limit > 0)
+                .ok_or_else(|| rpc_err(1002, "positive messageLimit required", "INVALID_PARAMS"))?,
+        ),
+        None => None,
+    };
+    let read = crate::transcripts::context_restore::read_context(
+        db.data_dir(),
+        id,
+        &excluded,
+        continuation.map_or(0, |cursor| cursor.0),
+        continuation.map(|cursor| cursor.1),
+        limit,
+    )
+    .map_err(internal)?;
     Ok(json!({ "session": {
         "messages": read.messages.into_iter().map(sessions::record_to_ui).collect::<Vec<_>>(),
         "compaction": read.compaction,
-        "overflow": read.overflow,
-        "omittedMessages": read.omitted_messages,
+        "nextCursor": read.next_position.map(|position| json!({"position": position, "generation": read.generation})),
+        "excludedCheckpointAnchor": read.excluded_checkpoint_anchor,
         "readBytes": read.read_bytes,
     }}))
 }
 
-/// Reject obviously unbounded legacy reads before parsing the retained bodies.
-/// This is a request budget, not a session-size limit: pages remain available.
-pub(super) fn preflight_full_read(db: &Database, id: &str) -> Result<(), JsonRpcError> {
-    let path = crate::transcripts::transcript_path(db.data_dir(), id).map_err(internal)?;
-    match std::fs::metadata(path) {
-        Ok(metadata) if metadata.len() > 32 * 1024 * 1024 => Err(rpc_err(
-            1002,
-            "Full history exceeds the per-request read budget; use a history window",
-            "LIMIT_EXCEEDED",
-        )),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(internal(error.into())),
-    }
+pub(super) fn get_metadata(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+    let session = sessions::session_summary(db, id)
+        .map_err(internal)?
+        .map(|summary| remote_tools::session_value(db, summary))
+        .transpose()?;
+    Ok(json!({ "session": session }))
 }
 
 pub(super) fn get_session(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
@@ -142,6 +155,23 @@ pub(super) fn get_session(db: &Database, params: &Value) -> Result<Value, JsonRp
         .and_then(|v| v.as_str())
         .map(str::to_owned);
     let message_limit = params.get("messageLimit").and_then(|v| v.as_i64());
+    let snapshot = params.get("messageRevision");
+    let revision = match snapshot {
+        None | Some(Value::Null) => None,
+        Some(Value::String(revision)) if !revision.is_empty() => Some(revision.as_str()),
+        Some(_) => return Err(rpc_err(1002, "invalid messageRevision", "INVALID_PARAMS")),
+    };
+    if snapshot.is_some()
+        && (message_limit.is_none()
+            || message_around.is_some()
+            || message_before.is_some() != revision.is_some())
+    {
+        return Err(rpc_err(
+            1002,
+            "messageRevision requires a tail or continuation window",
+            "INVALID_PARAMS",
+        ));
+    }
     if message_before.is_some_and(|value| value < 0)
         || message_limit.is_some_and(|value| value <= 0)
         || (message_around.is_some() && (message_before.is_some() || message_limit.is_none()))
@@ -167,10 +197,7 @@ pub(super) fn get_session(db: &Database, params: &Value) -> Result<Value, JsonRp
             "INVALID_PARAMS",
         ));
     }
-    if message_limit.is_none() {
-        preflight_full_read(db, id)?;
-    }
-    let session = sessions::get_session_with_options(
+    let (session, revision) = sessions::get_session_with_snapshot(
         db,
         id,
         sessions::SessionReadOptions {
@@ -179,8 +206,13 @@ pub(super) fn get_session(db: &Database, params: &Value) -> Result<Value, JsonRp
             message_limit,
             content_limit,
         },
+        snapshot.is_some(),
+        revision,
     )
     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-    let session = remote_tools::decorate_session(db, session_display::serialize(db, session)?)?;
+    let mut session = remote_tools::decorate_session(db, session_display::serialize(db, session)?)?;
+    if let Some(revision) = revision {
+        session["messageRevision"] = json!(revision);
+    }
     Ok(json!({ "session": session }))
 }

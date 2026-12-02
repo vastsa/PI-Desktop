@@ -3,11 +3,12 @@ import { hydrateAttachmentHistory, type AttachmentHistoryContext } from "./attac
 
 const PAGE_MESSAGES = 32;
 
-type HistoryRequest = { id: string; messageLimit: number; messageBefore?: number };
+type HistoryRequest = { id: string; messageLimit: number; messageBefore?: number; messageRevision: string | null };
 type HistoryWindow = {
   messages: UiMessage[];
   messageStart: number;
   messageEnd: number;
+  messageRevision: string;
   hasMoreBefore: boolean;
   compaction?: ContextCompactionRecord;
 };
@@ -21,16 +22,16 @@ type RestoreOptions = {
   taskRowsOnly?: boolean;
 };
 
-/** Read the canonical transcript in bounded frames, leaving model and delegation replay unchanged. */
-export async function readArchivedSessionHistory(
+/** Read an uncapped transcript through restartable physical windows. */
+export async function readSessionHistoryPages(
   host: HistoryHost,
   sessionId: string,
-  options: RestoreOptions,
-): Promise<{ history: UiMessage[]; compaction?: ContextCompactionRecord }> {
+  taskRowsOnly = false,
+): Promise<{ history: UiMessage[]; compaction?: ContextCompactionRecord } | null> {
   let messageLimit = PAGE_MESSAGES;
   let messageBefore: number | undefined;
+  let messageRevision: string | undefined;
   let compaction: ContextCompactionRecord | undefined;
-  let retainedBytes = 0;
   const newestById = new Map<string, UiMessage>();
 
   for (;;) {
@@ -39,6 +40,7 @@ export async function readArchivedSessionHistory(
       const detail = await host.call<{ session?: HistoryWindow | null }>("session.get", {
         id: sessionId,
         messageLimit,
+        messageRevision: messageRevision ?? null,
         ...(messageBefore !== undefined ? { messageBefore } : {}),
       });
       page = detail.session;
@@ -54,10 +56,12 @@ export async function readArchivedSessionHistory(
       continue;
     }
     if (!page) {
+      if (messageBefore === undefined) return null;
       throw Object.assign(new Error("session not found while restoring history"), { errorCode: ErrorCodes.SESSION_NOT_FOUND });
     }
-    const { messages, messageStart, messageEnd, hasMoreBefore } = page;
+    const { messages, messageStart, messageEnd, hasMoreBefore, messageRevision: revision } = page;
     if (
+      typeof revision !== "string" || !revision || (messageRevision !== undefined && revision !== messageRevision) ||
       !Number.isSafeInteger(messageStart) || !Number.isSafeInteger(messageEnd) ||
       messageStart < 0 || messageEnd < messageStart || messageEnd - messageStart > messageLimit ||
       hasMoreBefore !== (messageStart > 0) || !Array.isArray(messages) ||
@@ -68,17 +72,17 @@ export async function readArchivedSessionHistory(
         errorCode: ErrorCodes.INTERNAL,
       });
     }
-    // The successful tail read fixes the end position and active checkpoint.
-    // Earlier windows can carry historical dividers, and the live tail can grow.
-    if (messageBefore === undefined) compaction = page.compaction;
+    // The successful tail read freezes the original prefix and active checkpoint.
+    if (messageBefore === undefined) {
+      messageRevision = revision;
+      compaction = page.compaction ?? undefined;
+    }
 
     // Match host-core's first-position, last-payload deduplication across physical pages.
     // Moving duplicate keys avoids retaining an additional copy of their old payloads.
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
-      if (options.taskRowsOnly && !(message.role === "user" || message.toolName === "Task" || message.parentToolCallId)) continue;
-      retainedBytes += new TextEncoder().encode(JSON.stringify(message)).length;
-      if (retainedBytes > 16 * 1024 * 1024) throw Object.assign(new Error("Archived task history exceeds the on-demand restore budget"), { errorCode: ErrorCodes.LIMIT_EXCEEDED });
+      if (taskRowsOnly && !(message.role === "user" || message.toolName === "Task" || message.parentToolCallId)) continue;
       const newest = newestById.get(message.id);
       newestById.delete(message.id);
       newestById.set(message.id, newest ?? message);
@@ -87,16 +91,21 @@ export async function readArchivedSessionHistory(
     messageBefore = messageStart;
   }
 
-  // The caller sends these rows separately. Exclude them before computing the
-  // shared attachment byte budget, after resolving any duplicate payloads.
-  const restored: UiMessage[] = [];
-  for (const message of newestById.values()) {
-    if (message.id === options.backgroundCompletionId) continue;
-    if (options.currentPrompt !== undefined && message.role === "user" && message.id === options.userMessageId) continue;
-    restored.push(message);
-  }
-  newestById.clear();
-  restored.reverse();
+  return { history: Array.from(newestById.values()).reverse(), ...(compaction ? { compaction } : {}) };
+}
+
+/** Restore raw model or delegation data with the caller's attachment semantics. */
+export async function readArchivedSessionHistory(
+  host: HistoryHost,
+  sessionId: string,
+  options: RestoreOptions,
+): Promise<{ history: UiMessage[]; compaction?: ContextCompactionRecord }> {
+  const pages = await readSessionHistoryPages(host, sessionId, options.taskRowsOnly);
+  if (!pages) throw Object.assign(new Error("session not found while restoring history"), { errorCode: ErrorCodes.SESSION_NOT_FOUND });
+  const { history: messages, compaction } = pages;
+  // Exclude prompt rows before computing the shared attachment budget.
+  const restored = messages.filter(message => message.id !== options.backgroundCompletionId &&
+    !(options.currentPrompt !== undefined && message.role === "user" && message.id === options.userMessageId));
 
   const history = await hydrateAttachmentHistory(restored, options.attachmentContext);
   // Older callers without a stable ID match the last user row by content.

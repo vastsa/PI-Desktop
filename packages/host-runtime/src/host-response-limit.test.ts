@@ -8,7 +8,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
   spawn: vi.fn(),
 }));
 
-const maxResponseLineBytes = 256;
+const maxResponseLineCodeUnits = 256;
 const privatePayload = "private text 中🙂\u2028\u2029";
 
 type Request = { id: string; method: string; params: { id?: string; sessionId?: string } };
@@ -34,7 +34,7 @@ function fixture() {
   const host = new HostProcess({
     binaryPath: "unused-host-binary",
     dataDir: "unused-data-dir",
-    maxResponseLineBytes,
+    maxResponseLineCodeUnits,
     onStderr: () => {},
   });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -53,7 +53,7 @@ it("rejects only the matching session RPC and keeps the same child available", a
     const rejected = expect(first).rejects.toMatchObject({
       code: 1002,
       errorCode: "LIMIT_EXCEEDED",
-      data: { scope: "host-response", limitBytes: maxResponseLineBytes },
+      data: { scope: "host-response", limitCodeUnits: maxResponseLineCodeUnits },
     });
     const second = host.call("session.get", { id: "session-b" }, 1000);
     const fulfilled = expect(second).resolves.toEqual({ session: { messages: [{ content: privatePayload }] } });
@@ -99,20 +99,19 @@ it("ignores an oversized frame with a nested or unknown ID", async () => {
   }
 });
 
-it("surfaces a small host-side response limit error without retrying a mutation", async () => {
+it("accepts multibyte text at the exact decoded string length ceiling", async () => {
   const { host, stdout, requests, warn } = fixture();
   try {
-    const pending = host.call("session.activateRevision", { sessionId: "session-a" }, 1000);
-    const data = { errorCode: "LIMIT_EXCEEDED", scope: "host-response", limitBytes: 64 * 1024 * 1024 };
-    const rejected = expect(pending).rejects.toMatchObject({ code: 1002, errorCode: "LIMIT_EXCEEDED", data });
-    stdout.write(frame({
-      jsonrpc: "2.0", id: requests[0].id,
-      error: { code: 1002, message: "Host response exceeds the stdout line byte limit", data },
-    }));
-    await rejected;
-    expect(requests).toHaveLength(1);
+    const pending = host.call("session.get", { id: "session-a" }, 1000);
+    const envelope = { jsonrpc: "2.0", id: requests[0].id, result: "" };
+    const width = maxResponseLineCodeUnits - JSON.stringify(envelope).length;
+    envelope.result = "中".repeat(width - 2) + "🙂";
+    const wire = Buffer.from(`${JSON.stringify(envelope)}\r\n`);
+    expect(wire.length).toBeGreaterThan(maxResponseLineCodeUnits);
+    stdout.write(wire.subarray(0, wire.length - 3));
+    stdout.write(wire.subarray(wire.length - 3));
+    await expect(pending).resolves.toBe(envelope.result);
     expect(warn).not.toHaveBeenCalled();
-    expect(host.isAvailable()).toBe(true);
   } finally {
     await host.dispose();
   }
