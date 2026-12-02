@@ -349,6 +349,11 @@ the workspace root, Bash's working directory, or any implicit directory walk.
 
 ## 4b. Session scratch directory (D114)
 
+After durable session deletion, the Host detaches the session's scratch directory
+from its original path. A blocking worker removes the detached tree outside the
+shared Host state lock, one tree at a time. The scratch sweep schedules remaining
+detached trees for cleanup after an interrupted run.
+
 Temporary/intermediate files an agent produces (one-off scripts, downloaded
 data, drafts) must not dirty the user's project or its git status. Each
 session gets a scratch directory outside the workspace:

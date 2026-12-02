@@ -40,7 +40,7 @@ function parseDevice(value: unknown): LanPairedDevice {
   }
   return {
     id: value.id, label: value.label, tokenHash: value.tokenHash,
-    lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt, toolApprovals: value.toolApprovals === true,
+    lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt, toolApprovals: value.toolApprovals,
   };
 }
 

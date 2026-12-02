@@ -317,6 +317,12 @@ the owner's record for the translated ID, never from the declarers. If owner
 aliases disagree on capabilities or limits, no owner record is borrowed. When
 the owner publishes no matching record, the existing shared catalog matching
 rules still apply.
+For an unanchored relay that still lists `claude-sonnet-4-5` or
+`claude-sonnet-4-5-20250929`, or when a user enters either exact ID on that
+relay, missing metadata falls back to the last reviewed models.dev owner
+record. The fallback applies after current catalog matching (never over an
+owner conflict), supplies no prices or transport, and adds no ID to any
+provider's model list. It remains available after an explicit catalog refresh.
 
 `source: "cache"` reads Host caches and configured bindings without network.
 `source: "refresh"` probes the selected endpoint/account and decorates returned

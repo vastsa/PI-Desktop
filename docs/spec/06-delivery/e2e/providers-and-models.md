@@ -1743,6 +1743,8 @@ with only Host API controlled. Running-turn configuration remains queued.
      request through the real Anthropic adapter to an intercepted HTTP boundary.
      Confirm the sibling does not supply chat limits, reasoning levels or effort
      mappings.
+  6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
+     IDs with the owner records absent; repeat after a catalog refresh.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1750,13 +1752,19 @@ with only Host API controlled. Running-turn configuration remains queued.
   exact models.dev match supplies its chat limits and reasoning shape. The
   selected adapter keeps its wire behavior, and Copilot Bearer authentication
   remains unchanged.
+  The retired Sonnet 4.5 IDs keep their known limits and capabilities on the
+  relay without borrowing prices or routing, inventing variants, or adding IDs
+  to a named provider's model list. Current catalog matches and endpoint-reported
+  limits still take precedence.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security
 - **Milestone**: M6+
 - **Status**: OAuth-to-runtime-binding-to-adapter HTTP contract automated in
-  `apps/desktop/test/vendor-oauth-login.test.mjs`. Full provider-dialog journey
-  Draft. No live account or paid provider request is required for this fixture.
+  `apps/desktop/test/vendor-oauth-login.test.mjs`; relay discovery, lookup, and
+  refresh covered by `provider-endpoint-metadata.test.mjs` and
+  `models-dev-catalog.test.mjs`. Full provider-dialog journey Draft. No live
+  account or paid provider request is required for these fixtures.
 
 ## E2E-PROVIDER-custom-form-excludes-account-formats: Keep account APIs out of new custom services
 
@@ -2353,8 +2361,9 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   never reaches login and is retryable. Multiple same-vendor accounts retain
   separate credentials. The standalone bundle executes the actual ChatGPT and
   Meta OAuth flows from outside the repository with empty `NODE_PATH`, including
-  PKCE, callback validation and token conversion. Legacy Codex credentials remain
-  unchanged; account deletion leaves the installation identity and other accounts.
+  PKCE, callback validation and token conversion. The ChatGPT authorization URL
+  carries `agent_name_hint=PI-Desktop`. Legacy Codex credentials remain unchanged;
+  account deletion leaves the installation identity and other accounts.
 - **Acceptance**: Offline identity/account/module-loading contracts pass.
 - **Status**: Offline integration covered. Installed Electron artifact loading,
   Anthropic/Codex/Copilot flow execution and final migration packaging NOT RUN.
@@ -2368,6 +2377,8 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   downloads, multiple artifacts, text/response IDs and physical usage provenance.
 - Shared/Main/Host tests replay parent, delegate and image records, including late
   old-turn usage, and assert one ledger entry per physical operation.
+- Replay an equal-total snapshot without optional cache fields. The Host keeps
+  the existing cache counts and can still add pricing to the same operation.
 - Production sidecar hosted-search E2E covers seven scenarios with offline
   providers, delegation and persisted restore. Standalone OAuth tests execute
   actual login modules outside the repository with mocked external I/O.

@@ -311,6 +311,7 @@ export const tr = {
     branchTitle: "{{title}} (dal)",
     deleteTask: "Sil",
     deleteTaskConfirm: "Silinsin mi?",
+    deletingTask: "Siliniyor · {{title}}…",
     batchArchive: "{{count}} oturumu arşivle",
     batchDelete: "{{count}} oturumu sil",
     batchDeleteConfirm: "{{count}} oturum silinsin mi?",

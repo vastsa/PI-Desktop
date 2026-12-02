@@ -32,17 +32,21 @@ impl Fixture {
             root: PathBuf::from(session["session"]["projectPath"].as_str().unwrap()),
             session_id: session["session"]["id"].as_str().unwrap().to_owned(),
         };
+        fixture.set_permission_mode("auto").await;
+        fixture
+    }
+
+    async fn set_permission_mode(&self, mode: &str) {
         sessions::configure_session_with_thinking(
-            &fixture.state.lock().await.db,
-            &fixture.session_id,
+            &self.state.lock().await.db,
+            &self.session_id,
             "agent",
             None,
             None,
             None,
-            Some("auto"),
+            Some(mode),
         )
         .unwrap();
-        fixture
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
@@ -139,7 +143,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn a_phone_turn_asks_desktop_in_an_auto_session_and_leaves_the_session_unchanged() {
+async fn a_remote_ask_ceiling_still_applies_in_an_auto_session() {
     let fixture = Fixture::new().await;
     let phone = fixture.begin(Some("ask")).await;
 
@@ -207,6 +211,55 @@ async fn a_phone_turn_asks_desktop_in_an_auto_session_and_leaves_the_session_unc
 }
 
 #[tokio::test]
+async fn a_lan_turn_follows_the_live_desktop_tool_policy() {
+    let fixture = Fixture::new().await;
+    fixture
+        .state
+        .lock()
+        .await
+        .db
+        .set_setting("app", &json!({ "defaultPermissionMode": "auto" }))
+        .unwrap();
+    let lan_turn = fixture.begin(Some("auto")).await;
+
+    let (write, request) = fixture.write(&lan_turn, "lan-auto", None).await;
+    assert!(request.is_none(), "an auto session needs no approval");
+    assert_eq!(write.await.unwrap().unwrap()["ok"], true);
+    assert!(fixture.root.join("lan-auto.txt").exists());
+    fixture.end(&lan_turn).await;
+
+    for (mode, allows_write, allows_bash) in [
+        ("inherit", true, true),
+        ("accept-edits", true, false),
+        ("ask", false, false),
+    ] {
+        fixture.set_permission_mode(mode).await;
+        let lan_turn = fixture.begin(Some("auto")).await;
+        for (tool, allowed) in [("Write", allows_write), ("Bash", allows_bash)] {
+            let result = fixture
+                .rpc(
+                    "permissions.evaluate",
+                    json!({
+                        "sessionId": fixture.session_id,
+                        "turnId": lan_turn,
+                        "toolName": tool,
+                        "args": { "path": "fixture.txt", "command": "true" },
+                    }),
+                )
+                .await
+                .unwrap();
+            let expected = if allowed {
+                json!("allow-once")
+            } else {
+                Value::Null
+            };
+            assert_eq!(result["decision"], expected, "{mode}: {tool}");
+        }
+        fixture.end(&lan_turn).await;
+    }
+}
+
+#[tokio::test]
 async fn an_unusable_ceiling_starts_no_turn() {
     let fixture = Fixture::new().await;
     let error = fixture
@@ -222,7 +275,7 @@ async fn an_unusable_ceiling_starts_no_turn() {
 }
 
 #[tokio::test]
-async fn a_session_created_during_a_phone_turn_starts_no_broader() {
+async fn a_session_created_during_a_ceiling_bound_turn_starts_no_broader() {
     let fixture = Fixture::new().await;
     assert_eq!(fixture.child_mode().await, "auto");
     let phone = fixture.begin(Some("ask")).await;
@@ -232,7 +285,7 @@ async fn a_session_created_during_a_phone_turn_starts_no_broader() {
 }
 
 #[tokio::test]
-async fn a_phone_turn_cannot_arrange_an_automatic_desktop_continuation() {
+async fn a_ceiling_bound_turn_cannot_arrange_an_automatic_desktop_continuation() {
     let fixture = Fixture::new().await;
     fixture
         .state
@@ -241,21 +294,24 @@ async fn a_phone_turn_cannot_arrange_an_automatic_desktop_continuation() {
         .db
         .set_setting("app", &json!({ "backgroundJobContinuationEnabled": true }))
         .unwrap();
-    let phone = fixture.begin(Some("ask")).await;
-    let error = fixture
-        .rpc(
-            "tools.execute",
-            json!({
-                "sessionId": fixture.session_id,
-                "turnId": phone,
-                "toolCallId": "background",
-                "toolName": "Bash",
-                "args": { "command": "true", "runInBackground": true, "notifyOnExit": true },
-                "runInBackground": true,
-                "mode": "agent",
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.data.unwrap()["errorCode"], "PERMISSION_DENIED");
+    for ceiling in ["ask", "auto"] {
+        let turn = fixture.begin(Some(ceiling)).await;
+        let error = fixture
+            .rpc(
+                "tools.execute",
+                json!({
+                    "sessionId": fixture.session_id,
+                    "turnId": turn,
+                    "toolCallId": "background",
+                    "toolName": "Bash",
+                    "args": { "command": "true", "runInBackground": true, "notifyOnExit": true },
+                    "runInBackground": true,
+                    "mode": "agent",
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "PERMISSION_DENIED");
+        fixture.end(&turn).await;
+    }
 }

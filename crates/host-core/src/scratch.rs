@@ -35,7 +35,59 @@ pub fn session_dir(data_dir: &Path, session_id: &str) -> Option<PathBuf> {
     Some(base_dir(data_dir).join(session_id))
 }
 
+const PENDING_REMOVAL_PREFIX: &str = ".pending-removal-";
+static REMOVAL_SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub fn retire_session_dir(data_dir: &Path, session_id: &str) {
+    if !std::fs::symlink_metadata(base_dir(data_dir)).is_ok_and(|metadata| metadata.is_dir()) {
+        return;
+    }
+    let Some(dir) = session_dir(data_dir, session_id) else {
+        return;
+    };
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()) {
+        return;
+    }
+    let pending = dir.with_file_name(format!("{PENDING_REMOVAL_PREFIX}{}", uuid::Uuid::new_v4()));
+    // Detach the old directory before a worker can touch it or its name can be reused.
+    match std::fs::rename(&dir, &pending) {
+        Ok(()) => schedule_removal(pending),
+        Err(error) => {
+            tracing::warn!(path = %dir.display(), %error, "could not detach session scratch")
+        }
+    }
+}
+
+fn schedule_removal(path: PathBuf) {
+    tokio::spawn(async move {
+        let _slot = REMOVAL_SLOT.lock().await;
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => tracing::info!(
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "session scratch cleanup completed"
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(path = %path.display(), %error, "scratch cleanup failed")
+                }
+            }
+        })
+        .await
+        {
+            tracing::warn!(%error, "session scratch cleanup task failed");
+        }
+    });
+}
+
+fn is_pending_removal(name: &str) -> bool {
+    name.strip_prefix(PENDING_REMOVAL_PREFIX)
+        .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
+}
+
 /// Remove a session's scratch directory (idempotent, best-effort).
+#[cfg(test)]
 pub fn remove_session_dir(data_dir: &Path, session_id: &str) {
     if let Some(dir) = session_dir(data_dir, session_id) {
         if dir.exists() {
@@ -61,6 +113,10 @@ pub fn sweep(data_dir: &Path, live_session_ids: &HashSet<String>) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
+        if is_pending_removal(&name) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            schedule_removal(path);
+            continue;
+        }
         let stale = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -100,6 +156,60 @@ mod tests {
         remove_session_dir(dir.path(), "s1");
         assert!(!s.exists());
         remove_session_dir(dir.path(), "s1");
+    }
+
+    #[tokio::test]
+    async fn retirement_releases_session_path_before_cleanup_and_preserves_reuse() {
+        let root = tempdir().unwrap();
+        let slot = REMOVAL_SLOT.lock().await;
+        let session = session_dir(root.path(), "s1").unwrap();
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join("old.txt"), "old").unwrap();
+
+        retire_session_dir(root.path(), "s1");
+        assert!(!session.exists());
+        let pending = std::fs::read_dir(base_dir(root.path()))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(is_pending_removal(
+            pending.file_name().unwrap().to_str().unwrap()
+        ));
+        assert!(pending.join("old.txt").is_file());
+        std::fs::create_dir(&session).unwrap();
+        std::fs::write(session.join("new.txt"), "new").unwrap();
+        drop(slot);
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while pending.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(session.join("new.txt")).unwrap(),
+            "new"
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_resumes_detached_scratch_after_restart() {
+        let root = tempdir().unwrap();
+        let pending =
+            base_dir(root.path()).join(format!("{PENDING_REMOVAL_PREFIX}{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&pending).unwrap();
+        std::fs::write(pending.join("leftover"), "data").unwrap();
+        sweep(root.path(), &HashSet::new());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while pending.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[test]

@@ -1715,6 +1715,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
   `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
 
+For the large-scratch variant, give a disposable session a scratch tree with
+many small files. Delay the Host deletion response to verify that the same
+row displays a localized deleting label and refuses repeated deletion. Confirm
+that the row leaves after acknowledgement and that another Host read responds
+while the detached scratch tree is physically removed. Restart with a detached
+tree left on disk and verify that the Host resumes its cleanup.
+
 ## E2E-021a: Rename session title persists without changing activity
 
 - **Preconditions**: A project-scoped session and a path-less session exist;
@@ -4955,6 +4962,7 @@ renderer's durable transcript reads. No real model or provider is contacted.
 | --- | --- |
 | `/compact` typed while `composer/commands` fails | The submission is refused with `chat.slashCommandSourceUnavailable`, the draft survives, and no prompt reaches the session. The failed read is not cached, so the next submit retries it. |
 | A warm command source | A builtin still dispatches locally, while a template and an unknown alias still travel as prompt text. |
+| Submit `/compact` in an idle session while the summary response is delayed | The composer clears the command while compaction is running. A next prompt typed during compaction survives completion. |
 | A manual compaction that outlives its transport deadline | The host re-reads the durable compaction record and reports success when a new checkpoint landed, logs the mismatch, and rethrows the timeout when none did. A verdict the sidecar reported itself is never reconciled. |
 | A transcript window that reads empty for a session with history | The selection re-reads once, keeps the snapshot the user already has, and otherwise reports `chat.sessionTranscriptEmpty`; the empty page is never cached, so hover prefetch cannot re-serve it. |
 
