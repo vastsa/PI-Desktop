@@ -1112,10 +1112,10 @@ export const api = {
   setSidebarPreferences: (value: unknown) => invoke<void>(IPC.invoke.sidebarPreferencesSet, value),
   listProjects: () =>
     invoke<{ projects: ProjectRecord[] }>(IPC.invoke.projectList),
-  resolveProjectIdentities: (paths: string[]) =>
+  resolveProjectIdentities: (rawPaths: string[]) =>
     invoke<{ identities: Record<string, { id: number; path: string } | null> }>(
       IPC.invoke.projectIdentities,
-      { paths },
+      { rawPaths },
     ),
   listProjectGroups: () =>
     invoke<{ groups: ProjectGroupRecord[] }>(IPC.invoke.projectGroupList),

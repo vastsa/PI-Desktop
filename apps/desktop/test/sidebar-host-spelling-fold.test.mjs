@@ -210,7 +210,7 @@ test("Main confirms identities by native resolution plus the projects table", as
   assert.match(block, /byReal\.get\(real\)/);
   assert.doesNotMatch(block, /toLowerCase\(|toLocaleLowerCase\(/);
   const apiSource = await readFile(new URL("../src/lib/api.ts", import.meta.url), "utf8");
-  assert.match(apiSource, /resolveProjectIdentities: \(paths: string\[\]\)/);
+  assert.match(apiSource, /resolveProjectIdentities: \(rawPaths: string\[\]\)/);
   const protocolSource = await readFile(
     new URL("../../../packages/shared/src/protocol.ts", import.meta.url),
     "utf8",

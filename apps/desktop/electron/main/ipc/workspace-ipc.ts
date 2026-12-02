@@ -268,9 +268,9 @@ export function registerWorkspaceIpc({
   // project row turns a resolution into an identity. A spelling that cannot
   // be resolved or matches no row stays unconfirmed (null) and keeps its own
   // sidebar entry.
-  handle(IPC.invoke.projectIdentities, async (input: { paths?: unknown } = {}) => {
+  handle(IPC.invoke.projectIdentities, async (input: { rawPaths?: unknown } = {}) => {
     if (!host) throw new Error("host unavailable");
-    const requested = [...new Set((Array.isArray(input.paths) ? input.paths : [])
+    const requested = [...new Set((Array.isArray(input.rawPaths) ? input.rawPaths : [])
       .filter((p): p is string => typeof p === "string" && isAbsolute(p)
         && p.length <= 4096 && !/[\u0000-\u001f]/.test(p)))];
     const { projects } = (await host.call("projects.list")) as { projects?: ProjectRecord[] };
