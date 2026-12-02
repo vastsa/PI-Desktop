@@ -7,6 +7,12 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { projectPathKey, resolveProjectIdentity } = await import(
   "../src/lib/project-path.ts"
 );
+const {
+  buildProjectEntries,
+  collectProjectIdentityInputs,
+  parseHostProjectIdentities,
+  projectEntryKey,
+} = await import("../src/lib/sidebar-project-entries.ts");
 
 /**
  * Issue #2663: `C:\Software\AI` and `C:\SoftWare\AI` showed as two sidebar
@@ -196,11 +202,11 @@ test("independent directory with a session on only one spelling keeps both entri
 
 test("Main confirms identities by native resolution plus the projects table", async () => {
   const ipcSource = await readFile(
-    new URL("../electron/main/ipc/workspace-ipc.ts", import.meta.url),
+    new URL("../electron/main/ipc/project-identity-ipc.ts", import.meta.url),
     "utf8",
   );
   const block = ipcSource.match(
-    /handle\(IPC\.invoke\.projectIdentities, async \(input[\s\S]*?return \{ identities \};/,
+    /registrar\.handle\(IPC\.invoke\.projectIdentities, async \(input[\s\S]*?return \{ identities \};/,
   )?.[0] ?? "";
   assert.match(block, /host\.call\("projects\.list"\)/);
   // Native resolution of both the project rows and each requested spelling;
@@ -209,8 +215,17 @@ test("Main confirms identities by native resolution plus the projects table", as
   assert.match(block, /await realpath\(raw\)/);
   assert.match(block, /byReal\.get\(real\)/);
   assert.doesNotMatch(block, /toLowerCase\(|toLocaleLowerCase\(/);
-  const apiSource = await readFile(new URL("../src/lib/api.ts", import.meta.url), "utf8");
-  assert.match(apiSource, /resolveProjectIdentities: \(rawPaths: string\[\]\)/);
+  const ipcModuleSource = await readFile(
+    new URL("../src/lib/project-identities-ipc.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(ipcModuleSource, /export function resolveProjectIdentities/);
+  // workspace-ipc wires the domain module instead of inlining the handler.
+  const workspaceSource = await readFile(
+    new URL("../electron/main/ipc/workspace-ipc.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(workspaceSource, /registerProjectIdentityIpc\(\{ handle }, getHost\)/);
   const protocolSource = await readFile(
     new URL("../../../packages/shared/src/protocol.ts", import.meta.url),
     "utf8",
@@ -219,16 +234,126 @@ test("Main confirms identities by native resolution plus the projects table", as
 });
 
 test("Sidebar merges project entries on Host project identities, not renderer spelling folds", async () => {
+  const entriesSource = await readFile(
+    new URL("../src/lib/sidebar-project-entries.ts", import.meta.url),
+    "utf8",
+  );
+  const block = entriesSource.match(
+    /export function buildProjectEntries[\s\S]*?const result = \[\.\.\.byKey\.values\(\)\]/,
+  )?.[0] ?? "";
+  assert.match(block, /resolveProjectIdentity\(rawPath, hostIdentities\)/);
+  const keyBlock = entriesSource.match(
+    /export function projectEntryKey[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(keyBlock, /host-project:\$\{identity\.id\}/);
+  // No renderer-side case folding of prefixes: the key functions from
+  // project-path.ts are the only folding-adjacent helpers, and they preserve case.
+  assert.doesNotMatch(block + keyBlock, /toLowerCase\(|toLocaleLowerCase\(/);
+  // The sidebar consumes the builder instead of inlining identity logic.
   const sidebarSource = await readFile(
     new URL("../src/components/Sidebar.tsx", import.meta.url),
     "utf8",
   );
-  const block = sidebarSource.match(
-    /const projectEntries = useMemo\(\(\) => \{[\s\S]*?const result = \[\.\.\.byKey\.values\(\)\]/,
-  )?.[0] ?? "";
-  assert.match(block, /resolveProjectIdentity\(rawPath, hostIdentities\)/);
-  assert.match(block, /host-project:\$\{identity\.id\}/);
-  // No renderer-side case folding of prefixes: the key functions from
-  // project-path.ts are the only folding-adjacent helpers, and they preserve case.
-  assert.doesNotMatch(block, /toLowerCase\(|toLocaleLowerCase\(/);
+  assert.match(sidebarSource, /buildProjectEntries\(\{/);
+  assert.match(sidebarSource, /activeProjectKey/);
+});
+
+test("an alias-restored active project yields one entry that is still active", () => {
+  // The persisted tab/label spelling and the Host session path differ only in
+  // case; Main confirms one project id for both. The entry must merge on that
+  // id AND the active comparison must resolve through the same identity, or
+  // the restored project loses its active marker.
+  const identities = identitiesFor([
+    ["C:\\Software\\AI", 7, "C:/SoftWare/AI"],
+    ["C:\\SoftWare\\AI", 7, "C:/SoftWare/AI"],
+  ]);
+  const session = { id: "s1", title: "t", projectPath: "C:\\SoftWare\\AI" };
+  const entries = buildProjectEntries({
+    openProjectPaths: ["C:\\Software\\AI"],
+    openProjects: [{ path: "C:/SoftWare/AI", name: "AI" }],
+    workspace: { path: "C:\\Software\\AI" },
+    activeRawPath: "C:\\Software\\AI",
+    sessions: [session],
+    projectMeta: {},
+    showArchived: false,
+    displayProjectSort: "recent",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].active, true);
+  assert.equal(entries[0].sessions.length, 1);
+  assert.equal(entries[0].path, "C:/SoftWare/AI");
+  // Both spellings resolve to the same identity key: selection and grouping
+  // never compare raw spellings against canonical ones.
+  const keyFromTab = projectEntryKey(
+    resolveProjectIdentity("C:\\Software\\AI", identities),
+    "C:\\Software\\AI",
+  );
+  const keyFromSession = projectEntryKey(
+    resolveProjectIdentity("C:\\SoftWare\\AI", identities),
+    "C:\\SoftWare\\AI",
+  );
+  assert.equal(keyFromTab, keyFromSession);
+  // Restoring the project through the session's canonical spelling keeps the
+  // same single entry active.
+  const restored = buildProjectEntries({
+    openProjectPaths: ["C:\\SoftWare\\AI"],
+    openProjects: [{ path: "C:/SoftWare/AI", name: "AI" }],
+    workspace: { path: "C:\\SoftWare\\AI" },
+    activeRawPath: "C:\\SoftWare\\AI",
+    sessions: [session],
+    projectMeta: {},
+    showArchived: false,
+    displayProjectSort: "recent",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].active, true);
+  assert.equal(restored[0].sessions.length, 1);
+});
+
+test("distinct NTFS/WSL directories stay separate and only the matching one is active", () => {
+  const identities = identitiesFor([
+    ["//wsl.localhost/Ubuntu/home/demo/App", 11, "//wsl.localhost/Ubuntu/home/demo/App"],
+    ["//wsl.localhost/Ubuntu/home/demo/app", 12, "//wsl.localhost/Ubuntu/home/demo/app"],
+  ]);
+  const sessionOf = (projectPath) => ({ id: projectPath, title: "t", projectPath });
+  const entries = buildProjectEntries({
+    openProjectPaths: [
+      "//wsl.localhost/Ubuntu/home/demo/App",
+      "//wsl.localhost/Ubuntu/home/demo/app",
+    ],
+    openProjects: [],
+    workspace: { path: "//wsl.localhost/Ubuntu/home/demo/App" },
+    activeRawPath: "//wsl.localhost/Ubuntu/home/demo/App",
+    sessions: [sessionOf("//wsl.localhost/Ubuntu/home/demo/App"), sessionOf("//wsl.localhost/Ubuntu/home/demo/app")],
+    projectMeta: {},
+    showArchived: false,
+    displayProjectSort: "recent",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.equal(entries.length, 2);
+  const actives = entries.filter((entry) => entry.active);
+  assert.equal(actives.length, 1);
+  assert.equal(actives[0].key, projectPathKey("//wsl.localhost/Ubuntu/home/demo/App"));
+  assert.equal(entries[0].sessions.length, 1);
+  assert.equal(entries[1].sessions.length, 1);
+});
+
+test("identity inputs and resolve parsing cover every raw sidebar spelling", () => {
+  const inputs = collectProjectIdentityInputs(
+    ["C:\\Software\\AI"],
+    "C:\\Software\\AI",
+    [{ projectPath: "C:/SoftWare/AI" }, { projectPath: null }],
+  );
+  assert.deepEqual(inputs, ["C:\\Software\\AI", "C:\\Software\\AI", "C:/SoftWare/AI"]);
+  const parsed = parseHostProjectIdentities({
+    "C:\\Software\\AI": { id: 7, path: "C:/SoftWare/AI" },
+    "C:/missing": null,
+  });
+  assert.deepEqual(parsed, [{ raw: "C:\\Software\\AI", id: 7, path: "C:/SoftWare/AI" }]);
+  assert.deepEqual(parseHostProjectIdentities(undefined), []);
 });

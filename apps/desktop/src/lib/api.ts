@@ -1112,11 +1112,6 @@ export const api = {
   setSidebarPreferences: (value: unknown) => invoke<void>(IPC.invoke.sidebarPreferencesSet, value),
   listProjects: () =>
     invoke<{ projects: ProjectRecord[] }>(IPC.invoke.projectList),
-  resolveProjectIdentities: (rawPaths: string[]) =>
-    invoke<{ identities: Record<string, { id: number; path: string } | null> }>(
-      IPC.invoke.projectIdentities,
-      { rawPaths },
-    ),
   listProjectGroups: () =>
     invoke<{ groups: ProjectGroupRecord[] }>(IPC.invoke.projectGroupList),
   createRemoteProjectGroup: (name: string, hostKey: string, path: string) =>

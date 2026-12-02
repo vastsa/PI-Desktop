@@ -1,6 +1,13 @@
 import { RemoteProjectGroups } from "./remote/RemoteProjectGroups";
 import { groupRemoteProjectSessions } from "../lib/remote-project-catalog";
-import { compareProjectGroups } from "../lib/project-order";
+import {
+  buildProjectEntries,
+  collectProjectIdentityInputs,
+  parseHostProjectIdentities,
+  projectEntryKey,
+  type ProjectEntry,
+} from "../lib/sidebar-project-entries";
+import { resolveProjectIdentities } from "../lib/project-identities-ipc";
 import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
 import {
   useCallback,
@@ -138,19 +145,6 @@ import {
   IconTrash,
   IconX,
 } from "./icons";
-
-type ProjectEntry = {
-  path: string;
-  displayPath?: string;
-  key: string;
-  name: string;
-  sessions: SessionSummary[];
-  open: boolean;
-  active: boolean;
-  meta: ProjectMeta;
-  /** Best-effort git branch from the project workspace, if known. */
-  branch?: string;
-};
 
 /** Private MIME so a sidebar session drag is never mistaken for an OS file drop. */
 const SESSION_DRAG_MIME = "application/x-pi-desktop-session";
@@ -513,7 +507,6 @@ export function Sidebar({
   const displaySessionSort: Exclude<SessionSort, "manual"> =
     sessionSort === "manual" ? "recent" : sessionSort;
   const displayProjectSort: ProjectSort = projectSort;
-  const activeProjectPath = projectPathKey(activeProjectPathState ?? workspace?.path);
   const selectedSessionId = selectingSessionId ?? activeSessionId;
   const openProjectPaths = useMemo(
     () =>
@@ -739,28 +732,21 @@ export function Sidebar({
   // project id while distinct case-sensitive directories stay apart; the
   // renderer never folds case itself.
   const [hostIdentities, setHostIdentities] = useState<HostProjectIdentity[]>([]);
-  const identityInputs = useMemo(() => {
-    const inputs = [...openProjectPaths];
-    if (workspace?.path) inputs.push(workspace.path);
-    for (const session of filtered) {
-      if (session.projectPath) inputs.push(session.projectPath);
-    }
-    return inputs;
-  }, [openProjectPaths, workspace?.path, filtered]);
+  const identityInputs = useMemo(
+    () =>
+      collectProjectIdentityInputs(openProjectPaths, workspace?.path, filtered),
+    [openProjectPaths, workspace?.path, filtered],
+  );
   useEffect(() => {
     if (identityInputs.length === 0) {
       setHostIdentities([]);
       return;
     }
     let cancelled = false;
-    void api.resolveProjectIdentities(identityInputs).then(
+    void resolveProjectIdentities(identityInputs).then(
       (resolved) => {
         if (cancelled) return;
-        const identities: HostProjectIdentity[] = [];
-        for (const [raw, hit] of Object.entries(resolved.identities ?? {})) {
-          if (hit) identities.push({ raw, id: hit.id, path: hit.path });
-        }
-        setHostIdentities(identities);
+        setHostIdentities(parseHostProjectIdentities(resolved.identities));
       },
       () => {
         if (!cancelled) setHostIdentities([]);
@@ -769,100 +755,46 @@ export function Sidebar({
     return () => { cancelled = true; };
   }, [identityInputs]);
 
-  const projectEntries = useMemo(() => {
-    const byKey = new Map<string, ProjectEntry>();
-    // Host-confirmed project identities for the raw tab/workspace/session
-    // spellings, resolved by Main from native filesystem resolution plus the
-    // projects table (`hostIdentities` below). Neither matching nor aliasing
-    // happens here: a spelling consumes the identity Main confirmed for that
-    // exact spelling, and entries merge on the Host project id — the same
-    // identity the session's `projectPath` carries. An unconfirmed spelling
-    // keeps its own entry.
-    const identityOf = (rawPath?: string | null) => resolveProjectIdentity(rawPath, hostIdentities);
-    const add = (rawPath: string, name?: string, branch?: string, open = false) => {
-      const identity = identityOf(rawPath);
-      const path = identity?.path ?? rawPath;
-      const normalized = projectPathKey(path);
-      if (!normalized) return;
-      const key = identity ? `host-project:${identity.id}` : normalized;
-      const existing = byKey.get(key);
-      if (existing) {
-        existing.open ||= open;
-        if (name && existing.name === projectName(existing.path)) existing.name = name;
-        if (branch && !existing.branch) existing.branch = branch;
-        return;
-      }
-      const meta = projectMetaFor(path, projectMeta);
-      byKey.set(key, {
-        path,
-        displayPath: openProjects.find((project) => sameProjectPath(project.path, path))?.remote?.path
-          ?? (sameProjectPath(workspace?.path, path) ? workspace?.remote?.path : undefined),
-        key: normalized,
-        name: projectName(path, meta.name ?? name),
-        sessions: [],
-        open,
-        active: normalized === activeProjectPath,
-        meta,
-        branch,
-      });
-    };
-    for (const path of openProjectPaths) {
-      const record = openProjects.find(
-        (project) => sameProjectPath(project.path, path),
-      );
-      add(path, record?.name, record?.branch, true);
-    }
-    if (workspace?.path) add(workspace.path, workspace.name, workspace.branch, true);
-    for (const session of filtered) {
-      // A closed project remains discoverable in Projects, but its historical
-      // sessions must not recreate a sidebar tab that the user just closed.
-      const identity = identityOf(session.projectPath);
-      const key = identity
-        ? `host-project:${identity.id}`
-        : projectPathKey(session.projectPath);
-      if (!key) continue;
-      const entry = byKey.get(key);
-      if (entry) entry.sessions.push(session);
-    }
-    const result = [...byKey.values()].filter(
-      (entry) => showArchived || !entry.meta.archived,
-    );
-    for (const entry of result) entry.sessions.sort(compareSessions);
-    result.sort((a, b) =>
-      compareProjectGroups(
-        {
-          key: a.key,
-          name: a.name,
-          sessions: a.sessions,
-          archived: a.meta.archived,
-          pinned: a.meta.pinned,
-          manualOrder: a.meta.order,
-        },
-        {
-          key: b.key,
-          name: b.name,
-          sessions: b.sessions,
-          archived: b.meta.archived,
-          pinned: b.meta.pinned,
-          manualOrder: b.meta.order,
-        },
-        displayProjectSort,
+  // Raw active-project spelling; the entry key below resolves it through the
+  // same Host identity the entries merge on, so an alias-restored project
+  // keeps its active marker and its sessions.
+  const activeProjectKey = useMemo(
+    () =>
+      projectEntryKey(
+        resolveProjectIdentity(activeProjectPathState ?? workspace?.path, hostIdentities),
+        activeProjectPathState ?? workspace?.path,
       ),
-    );
-    return result;
-  }, [
-    filtered,
-    openProjectPaths,
-    openProjects,
-    workspace,
-    activeProjectPath,
-    projectMeta,
-    showArchived,
-    displayProjectSort,
-    sessionMeta,
-    compareSessions,
-    hostIdentities,
-  ]);
+    [activeProjectPathState, workspace?.path, hostIdentities],
+  );
+
+  const projectEntries = useMemo(
+    () =>
+      buildProjectEntries({
+        openProjectPaths,
+        openProjects,
+        workspace,
+        activeRawPath: activeProjectPathState ?? workspace?.path,
+        sessions: filtered,
+        projectMeta,
+        showArchived,
+        displayProjectSort,
+        compareSessions,
+        hostIdentities,
+      }),
+    [
+      filtered,
+      openProjectPaths,
+      openProjects,
+      workspace,
+      activeProjectPathState,
+      projectMeta,
+      showArchived,
+      displayProjectSort,
+      sessionMeta,
+      compareSessions,
+      hostIdentities,
+    ],
+  );
 
   // Look up project entries by normalized path so session rows can fetch the
   // workspace name (and any other project metadata) for the hover card.
@@ -1229,7 +1161,10 @@ export function Sidebar({
   const selectProject = async (path: string): Promise<boolean> => {
     const normalized = projectPathKey(path);
     if (!normalized) return false;
-    if (normalized === activeProjectPath) return true;
+    // Compare through the same Host-confirmed identity the entries merge on:
+    // an alias spelling of the active project must not re-activate it.
+    const identity = resolveProjectIdentity(path, hostIdentities);
+    if (projectEntryKey(identity, path) === activeProjectKey) return true;
     try {
       return Boolean(await activateProject(path));
     } catch (error) {
