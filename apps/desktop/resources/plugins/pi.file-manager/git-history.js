@@ -1,6 +1,6 @@
 "use strict";
 
-const fs = require("node:fs/promises");
+const defaultFs = require("node:fs/promises");
 const path = require("node:path");
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_LIMIT = 100;
@@ -12,7 +12,10 @@ const safeModes = new Set(["000000", "100644", "100755"]);
 const clean = (s, n) => s.slice(0, n).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ");
 const line = r => r.stdout.toString("utf8").replace(/\r?\n$/, "");
 
-function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
+function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: fsOverride }) {
+  // The filesystem layer is injectable so the contract tests can stub file
+  // boundaries; production always uses the real `node:fs/promises`.
+  const fs = fsOverride ?? defaultFs;
   const stale = () => fail("GIT_STALE", "The selected folder or branch changed. Refresh history.");
   const invalid = () => fail("GIT_COMMIT", "Select a commit on the current branch.");
   const layout = () => fail("GIT_LAYOUT", "Open an ordinary local repository to view its history.");
@@ -25,6 +28,12 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
   // before any Git history command runs: an ordinary in-repository regular file
   // only, size-checked on the opened file descriptor and read bounded by the cap,
   // so no history command ever sees indirection or unbounded metadata.
+  // The shallow snapshot binds the boundary decision to one validated state:
+  // the OID set plus the descriptor identity of the marker it was read from.
+  // `open()` reads it before any Git command; the commit-detail path re-reads
+  // it just before deciding a boundary, and a changed set or a different
+  // descriptor fails closed (`GIT_STALE`) instead of trusting Git's parent
+  // lookup against a shallow set that no longer matches it.
   const readShallow = async marker => {
     let info;
     try { info = await fs.lstat(marker); }
@@ -43,10 +52,25 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
         if (!chunk.bytesRead) break;
         read += chunk.bytesRead;
       }
-      return new Set(buffer.subarray(0, read).toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+      return {
+        stat: { dev: opened.dev, ino: opened.ino },
+        oids: new Set(buffer.subarray(0, read).toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean)),
+      };
     } finally { await handle.close(); }
   };
-  const shallowBoundary = (ctx, oid) => ctx.shallow !== null && ctx.shallow.has(oid);
+  const shallowBoundary = (ctx, oid) => ctx.shallow !== null && ctx.shallow.oids.has(oid);
+  const sameShallow = (previous, next) => {
+    if (previous === null || next === null) return previous === next;
+    if (previous.oids.size !== next.oids.size) return false;
+    for (const oid of previous.oids) if (!next.oids.has(oid)) return false;
+    // Same OID set through a replaced file (different descriptor identity) is
+    // still a change: the validated snapshot must describe one file instance.
+    if (previous.stat && next.stat && (previous.stat.dev !== next.stat.dev || previous.stat.ino !== next.stat.ino)) return false;
+    return true;
+  };
+  const rereadShallow = async ctx => {
+    if (!await sameShallow(ctx.shallow, await readShallow(path.join(ctx.root, ".git", "shallow")))) throw stale();
+  };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
     try { return await panelCommand(ctx, args, codes); }
@@ -169,7 +193,13 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail }) {
           (await command(ctx, ["merge-base", "--is-ancestor", oid, head], [0, 1, 128])).code) throw invalid();
       const [row] = await commits(ctx, oid, 1);
       if (!row || row.commit.oid !== oid) throw invalid();
-      if (!row.parent && await shallowBoundary(ctx, oid)) throw incomplete();
+      if (!row.parent) {
+        // Fail closed when the validated shallow state no longer describes the
+        // repository Git just inspected: refresh instead of risking a `--root`
+        // diff against a boundary that moved mid-request.
+        await rereadShallow(ctx);
+        if (await shallowBoundary(ctx, oid)) throw incomplete();
+      }
       const { entries, omitted } = await fileList(ctx, oid, row.parent);
       const files = entries.map(({ path, status }) => ({ path, status }));
       const result = { commit: row.commit, parent: row.parent || null, files, omitted };

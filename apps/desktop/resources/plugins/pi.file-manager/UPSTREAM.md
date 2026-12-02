@@ -34,7 +34,11 @@ Desktop preserves an already-installed copy at the same or a newer version.
    view maps `GIT_SHALLOW` to a `git fetch --unshallow` hint. The
    `<git-dir>/shallow` metadata is a protected path: it is validated
    (ordinary in-repository regular file, size checked on the opened file
-   descriptor, bounded read) before any Git history command runs.
+   descriptor, bounded read) before any Git history command runs, and the
+   validated snapshot (OID set plus descriptor identity) is re-checked just
+   before the boundary decision: metadata that changed mid-request fails
+   closed with `GIT_STALE` instead of risking a `--root` diff against a
+   boundary that moved.
 3. Run `pnpm typecheck`, `pnpm build` and `pnpm verify` in `views-src`.
    Copy `views/` from the build, never edit generated JavaScript by hand.
 4. Run upstream's `node scripts/prepare-package.mjs`. Copy the runtime files,
@@ -51,7 +55,7 @@ Desktop preserves an already-installed copy at the same or a newer version.
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 42505 | `fc28350ebd0b11de3ba23c46fc75f687d2ff1c8876c93e5a91da40c9a4b65ba9` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
-| `git-history.js` | 11185 | `fa28c3529a3435cec1de131e7848126dd23bd2b77f1a99fd0fb52e54c548d4da` |
+| `git-history.js` | 12912 | `c980d265e5bf3f7984a2a7e2be2f4bc7970872563fd08cbbddd0fb0e95680ac0` |
 | `git-sync.js` | 20845 | `5cd653e600a31b7186c4542d0a70c6a8434c45f342732233af587539dd95b0aa` |
 | `main.js` | 153538 | `af73cc4c4efe015d1637b611171a8bd3d3695cd2b8fdaa9bdc33a470e4e37c47` |
 | `manifest.json` | 3624 | `f91d4490a2d069ae36b72cd44d7ba10c5644199d8967a0aed53c2f4ba4019157` |
