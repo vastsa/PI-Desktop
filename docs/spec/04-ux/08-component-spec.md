@@ -1369,6 +1369,8 @@ entirely inside the plugin's isolated page:
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
   runs immediately in the calling session's connected page. A blank tab stays empty.
+- When the Browser toolbar becomes visible, it receives the selected tab's
+  current state, including a preview that finished loading before attachment.
 - The browser stays in the side panel. Collapsing it, switching conversations,
   navigating to Settings, unmounting chrome or reloading the shell does not stop
   a retained page or its AI operations. Main detaches presentation on shell reload

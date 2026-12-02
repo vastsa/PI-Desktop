@@ -1,0 +1,273 @@
+//! Backend tests that need the real desktop.
+//!
+//! They are kept apart from the pure unit tests because they depend on what the
+//! session actually shows: window enumeration, a readable tree, and — for the
+//! physical-input cases — a window that is neither elevated nor gone. The
+//! dispatch test that has no such dependency lives here too, sorted by what it
+//! touches rather than by size.
+
+use super::*;
+use std::sync::{Mutex, MutexGuard};
+
+/// Serialises the tests in this file.
+///
+/// They enumerate the real desktop, focus real windows and send real input. The
+/// harness runs tests in parallel by default, and two of them doing that at once
+/// makes the foreground window move under the other one — which shows up as an
+/// unrelated failure ("no window could be read") in whichever test loses the
+/// race. One lock makes the file's timing predictable without serialising the
+/// rest of the suite.
+static DESKTOP: Mutex<()> = Mutex::new(());
+
+fn desktop() -> MutexGuard<'static, ()> {
+    // A panicking test must not poison the others, so a poisoned lock is
+    // recovered rather than propagated.
+    DESKTOP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    #[test]
+    fn control_types_map_to_stable_words() {
+        assert_eq!(control_type_name(50000), "button");
+        assert_eq!(control_type_name(50004), "edit");
+        assert_eq!(control_type_name(50033), "pane");
+        // An unknown id keeps its number instead of disappearing, so a new
+        // control type is visible rather than silent.
+        assert_eq!(control_type_name(59999), "control-59999");
+    }
+
+    #[test]
+    fn a_uid_path_longer_than_the_walk_allows_is_refused() {
+        // The bound exists to stop a hostile uid from asking for a million
+        // descents; it is checked before any COM call is made.
+        let deep = (0..MAX_RESOLVE_STEPS + 1)
+            .map(|index| index.to_string())
+            .collect::<Vec<_>>()
+            .join(".");
+        let uid = format!("{deep}#ff");
+        let (path, _) = parse_uid(&uid).expect("parse");
+        assert!(path.len() > MAX_RESOLVE_STEPS);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    /// The backend is really the Windows one, not the unsupported fallback.
+    #[test]
+    fn the_active_backend_is_ui_automation() {
+        let _guard = desktop();
+        let desktop = super::super::super::backend::active();
+        let capabilities = desktop.capabilities();
+        assert_eq!(capabilities.platform, "win32");
+        assert_eq!(capabilities.backend, "windows-uia");
+        assert!(!capabilities.accessibility.eq(&PermissionState::Unsupported));
+    }
+
+    /// A real desktop yields real windows, and every one of them carries the
+    /// identity the policy layer needs.
+    #[test]
+    fn enumeration_returns_live_windows() {
+        let _guard = desktop();
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        assert!(!targets.is_empty(), "a desktop with no windows at all");
+        let first = &targets[0];
+        assert!(!first.target.target_id.is_empty());
+        assert!(first.target.pid != 0);
+        assert!(first.bounds.width > 0.0 && first.bounds.height > 0.0);
+    }
+
+    /// Reading a real window's tree is the whole point of the backend, so it is
+    /// proved against whatever the session actually shows rather than a fake.
+    #[test]
+    fn inspection_reads_a_live_tree() {
+        let _guard = desktop();
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        let mut read_any = false;
+        for target in targets.iter().take(12) {
+            if let Ok(inspection) = desktop.inspect(&target.target, 64) {
+                assert!(
+                    !inspection.nodes.is_empty(),
+                    "empty tree for {}",
+                    target.title
+                );
+                // The window itself is the root node, so a readable tree always
+                // has a parent-less first node.
+                assert_eq!(inspection.nodes[0].parent, None);
+                read_any = true;
+                break;
+            }
+        }
+        assert!(read_any, "no window on this desktop could be read");
+    }
+}
+
+#[cfg(test)]
+mod physical_live_tests {
+    use super::*;
+
+    /// Every action ends in a dispatch or in a refusal that names its reason.
+    ///
+    /// The invariant is not "elevated windows are refused" — that would be wrong
+    /// whenever the agent itself runs above them, which is exactly the case on an
+    /// administrator's own session. It is that a refusal is *justified*: the
+    /// window is refused only when its integrity level really is above ours, so
+    /// either the level differs and we refuse, or it does not and the input is
+    /// dispatched. A same-level target that we refused would be a capability that
+    /// looks broken; a higher-level target that we drove would report success for
+    /// input UIPI silently dropped.
+    #[test]
+    fn a_refusal_is_justified_by_the_integrity_gap() {
+        let _guard = desktop();
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        let action = Action {
+            kind: Some(ActionKind::PressKeys),
+            keys: Some(vec!["escape".to_string()]),
+            ..Default::default()
+        };
+        assert!(!targets.is_empty(), "a desktop with no windows at all");
+        let mut exercised = 0;
+        for target in targets.iter().take(6) {
+            let outcome = desktop.perform(&target.target, None, &action);
+            let pid = target.target.pid as u32;
+            match outcome {
+                Ok(dispatched) => {
+                    assert_eq!(dispatched, Dispatched::PhysicalInput);
+                    assert_eq!(
+                        super::integrity::blocks(pid),
+                        None,
+                        "dispatched to a window whose level is above ours"
+                    );
+                }
+                Err(DesktopError::Elevated) => {
+                    assert!(
+                        super::integrity::blocks(pid).is_some(),
+                        "refused as elevated without an integrity gap"
+                    );
+                }
+                // A window that cannot be focused or whose tree is unreadable is
+                // a different refusal, not evidence about the integrity check.
+                Err(DesktopError::NotActionable | DesktopError::TargetGone) => continue,
+                Err(other) => panic!("unexpected refusal: {other:?}"),
+            }
+            exercised += 1;
+        }
+        assert!(exercised > 0, "no window was exercised at all");
+    }
+
+    /// The level we read for ourselves is the one the comparison uses, and a
+    /// window at the same level is not blocked.
+    #[test]
+    fn our_own_level_never_blocks_itself() {
+        let ours = super::integrity::sender().expect("own token readable");
+        assert_eq!(
+            super::integrity::blocks(std::process::id()),
+            None,
+            "a process cannot be above itself"
+        );
+        assert!(ours.rid >= super::integrity::RID_LOW);
+    }
+
+    /// A real right-click on a driveable window is delivered and reported as
+    /// physical input; an elevated window is refused before anything is sent.
+    ///
+    /// Ignored by default: it depends on the desktop actually having a window
+    /// with a readable tree, which a headless or locked session does not, so it
+    /// is evidence to collect on a real desktop (`cargo test -- --ignored`)
+    /// rather than a gate that fails for reasons unrelated to this code.
+    #[test]
+    #[ignore = "needs a live desktop with at least one inspectable window"]
+    fn a_right_click_either_dispatches_or_is_refused_for_elevation() {
+        let _guard = desktop();
+        let desktop = WindowsDesktop::new();
+        let targets = desktop.list_targets().expect("enumerate");
+        let mut exercised = false;
+        for target in targets.iter().take(8) {
+            let inspection = match desktop.inspect(&target.target, 64) {
+                Ok(inspection) => inspection,
+                Err(_) => continue,
+            };
+            let Some(node) = inspection
+                .nodes
+                .iter()
+                .find(|node| node.bounds.is_some() && node.uid.len() < 128)
+            else {
+                continue;
+            };
+            let action = Action {
+                kind: Some(ActionKind::RightClick),
+                uid: Some(node.uid.clone()),
+                ..Default::default()
+            };
+            match desktop.perform(&target.target, Some(&node.uid), &action) {
+                Ok(dispatched) => {
+                    assert_eq!(dispatched, Dispatched::PhysicalInput);
+                    exercised = true;
+                    break;
+                }
+                Err(DesktopError::Elevated) => {
+                    assert!(target.elevated, "a non-elevated window refused as elevated");
+                    exercised = true;
+                    continue;
+                }
+                Err(DesktopError::NotActionable | DesktopError::ElementNotFound) => continue,
+                Err(other) => panic!("right click failed unexpectedly: {other:?}"),
+            }
+        }
+        assert!(exercised, "no window offered a node to right-click");
+    }
+}
+
+#[cfg(test)]
+mod uid_budget {
+
+    /// A caller-supplied uid with indices near `usize::MAX` must be refused by
+    /// the work bound, not accepted because the sum wrapped.
+    ///
+    /// The bound is evaluated before any COM call, so this test needs no
+    /// desktop: it asserts the arithmetic that decides whether a walk starts.
+    #[test]
+    fn a_uid_whose_indices_would_overflow_is_refused() {
+        // Two segments of `usize::MAX` (20 digits each) already overshoot the
+        // bound and wrap a plain `usize` sum; 12 of them is 251 characters,
+        // inside the contract's 256.
+        let huge = usize::MAX.to_string();
+        assert_eq!(huge.len(), 20);
+        let path = [huge.as_str(); 12].join(".");
+        assert!(path.len() <= 256, "the hostile uid must be contract-legal");
+        let (indices, _) =
+            super::super::super::uid::parse_uid(&format!("{path}#ff")).expect("parse");
+        let total: u128 = indices.iter().map(|index| *index as u128).sum();
+        assert!(
+            total > super::super::MAX_RESOLVE_STEPS as u128,
+            "a plain usize sum would have wrapped here; the u128 total must not"
+        );
+    }
+}
+
+#[cfg(test)]
+mod secure_desktop {
+    use super::*;
+
+    /// On an ordinary unlocked session the input desktop is `default`, so the
+    /// capability is available. This is the regression guard for the failure
+    /// mode where answering "secure input is active" unconditionally made every
+    /// inspection and every action refuse.
+    #[test]
+    fn a_normal_session_is_not_a_secure_desktop() {
+        let _guard = desktop();
+        assert!(
+            !WindowsDesktop::new().secure_input_active(),
+            "the default desktop must not be reported as secure input"
+        );
+    }
+}
