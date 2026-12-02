@@ -1,14 +1,16 @@
 # Computer Use v1
 
-> Status: Stage 1 implemented, device-unverified. This page is the
+> Status: Stage 1 and the Windows stage 2 backend implemented. This page is the
 > authoritative contract for the capability described in
 > [ADR 0342](../../adr/0342-os-computer-use-capability.md) and amended by
-> [ADR 0344](../../adr/0344-computer-use-whole-desktop-grant.md). The agent is
-> the only caller; the spoken entry point is specified here and built in
-> stage 3. The refusals, the loop, and the tool's own paths are unit-covered;
-> no real application has been driven, and Windows and Linux report
-> `COMPUTER_PLATFORM_UNSUPPORTED` until stage 2. See
-> [computer-use evidence](../../implementation/computer-use-evidence.md).
+> [ADR 0344](../../adr/0344-computer-use-whole-desktop-grant.md) and
+> [ADR 0347](../../adr/0347-windows-computer-use-patterns-with-physical-fallback.md).
+> The agent is the only caller; the spoken entry point is specified here and built
+> in stage 3. The refusals, the loop, the tool's own paths, and the Windows
+> backend's tree and pattern dispatch are covered by unit tests, and the Windows
+> backend additionally proves enumeration and tree reads against a live desktop.
+> Linux reports `COMPUTER_PLATFORM_UNSUPPORTED` until its stage 2 backend lands.
+> See [computer-use evidence](../../implementation/computer-use-evidence.md).
 
 ## Scope
 
@@ -266,7 +268,7 @@ measured — so only inspection and input are platform work.
 | Platform | Inspection and input | Stage | Notes |
 |---|---|---|---|
 | macOS | `AXUIElement` actions behind the Accessibility TCC grant; `CGEventPostToPid` for keys into the granted app | 1 | Hand-declared framework FFI, no new crates; secure input refuses both capture and input. The accessibility window is joined to the `CGWindowList` entry by window id through `_AXUIElementGetWindow`, resolved with `dlsym` and falling back to a geometry match (D683) — the window server and accessibility disagree about a window's frame whenever Stage Manager shows a thumbnail, so geometry alone refuses every off-stage window. A grant's geometry is accessibility's frame, because element bounds, the coordinate clamp, the drawn cursor, and the capture crop are all in it |
-| Windows | UI Automation patterns, with window-targeted messages as the fallback | 2 | A window owned by a higher-integrity process is refused, never silently dropped |
+| Windows | UI Automation patterns first: `InvokePattern`/`LegacyIAccessible` for a click, `ValuePattern` for text, `SelectionItemPattern` for selection, `ScrollItem`/`Scroll` for scrolling, all reported as `accessibility-action`. When a pattern is absent — and always for right-click, double-click, and key chords, which have none — the action falls back to real pointer or keyboard input and reports `physical-input` | 2 | Input is refused only when the target integrity level is above ours: the check compares integrity RIDs (so a medium-plus target above a medium agent is caught, where an elevation flag would not be), re-runs on every action, and names both levels. A physical action also re-resolves the window under its click point, and verifies the foreground window before a key chord, so a window that moved or was covered between inspection and dispatch is refused instead of clicked. UI Automation is created through `CUIAutomation8` so `IUIAutomation2` connection and transaction timeouts bound a hung provider, and a timeout is reported as `COMPUTER_TIMEOUT` rather than as a missing element |
 | Linux / X11 | AT-SPI actions, best effort | 2 | Requires an accessibility bus; absent toolkit support is reported, not guessed |
 | Linux / Wayland | Input refused | — | No portable synthetic input exists; capture stays available through the portal |
 
