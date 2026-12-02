@@ -1646,6 +1646,10 @@ share that child; sessions in different workspaces use separate children.
 A projectless session uses the user's home directory. Idle cached connections
 may be closed under the runtime's connection limit and are reconnected when
 the session needs them again.
+Session assembly connects at most 16 active servers per workspace. Servers
+beyond that cap stay configured but unconnected, and their status reports
+`skippedOverCap: true` so `mcp.list` and the Settings page show why they
+produced no tools instead of dropping them silently.
 Stopping a session aborts its in-flight user MCP tool calls. The client sends
 `notifications/cancelled` for each active request without closing a connection
 used by other sessions; a completed or canceled tool call is never replayed.
@@ -1682,6 +1686,7 @@ type McpServerStatus = {
  toolNames?: string[]
  message?: string
  updatedAt: number
+ skippedOverCap?: boolean
 }
 ```
 
@@ -1838,6 +1843,7 @@ When authorization-server metadata has no `registration_endpoint` and no reusabl
 - `McpServerStatus` includes:
   - `hasOauth: boolean` — whether the server has an encrypted OAuth secret stored in host-core (`secret:mcp:<serverId>:oauth`).
   - `authRequired: boolean` — flags that a connection attempt or `tools/call` returned HTTP 401 Unauthorized and user re-authentication is required.
+  - `skippedOverCap: boolean` — the server stayed above the per-workspace active-server cap at the last session assembly and was not connected; its configuration is intact.
 - OAuth tokens (`accessToken`, `refreshToken`, `expiresAt`, `resource`, `clientId`, `redirectUris`) are persisted exclusively in host-core encrypted secrets under `secret:mcp:<serverId>:oauth` and never exposed to the renderer. Authorization-server endpoints must be HTTPS (loopback HTTP is the only exception). Token-endpoint error bodies stay in main-process logs and are not copied into renderer events.
 
 ## 12c. Subagent API (D202)

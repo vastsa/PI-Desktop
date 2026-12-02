@@ -1420,6 +1420,7 @@ export const ptBR = {
     mcpAdded: "Adicionado {{name}}",
     mcpSaved: "Salvo {{name}}",
     mcpDuplicate: "Já existe um servidor MCP com este ID ou nome neste nível.",
+    mcpSkippedOverCap: "Acima do limite de servidores ativos; configurado, mas não conectado.",
     mcpProjectSubtitle: "Ativo apenas em {{project}}.",
     mcpEmpty: "Nenhum servidor MCP nesta pasta",
     mcpMarket: {

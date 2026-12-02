@@ -1604,6 +1604,7 @@ sklm: {
     mcpAdded: "{{name}} 추가됨",
     mcpSaved: "{{name}} 저장됨",
     mcpDuplicate: "이 수준에 같은 ID 또는 이름의 MCP 서버가 이미 있습니다.",
+    mcpSkippedOverCap: "동시 서버 상한을 초과하여 구성되었지만 연결되지 않았습니다.",
     mcpProjectSubtitle: "{{project}}에서만 활성 상태입니다.",
     mcpEmpty: "이 폴더에 MCP 서버 없음",
     mcpMarket: {

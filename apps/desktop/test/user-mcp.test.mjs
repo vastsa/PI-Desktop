@@ -337,6 +337,48 @@ test("a disabled server contributes nothing and is never connected", async (t) =
   assert.equal(rt.statusFor("stub").state, "idle");
 });
 
+/** A runtime whose clients never spawn: enough to exercise admission alone. */
+function fakeRuntime(t) {
+  const instance = new UserMcpRuntime({
+    createClient: () => ({
+      connect: async () => [{ name: "lookup" }],
+      callTool: async () => ({}),
+      getTools: () => [{ name: "lookup" }],
+      isConnected: () => true,
+      close: () => {},
+      ping: async () => {},
+    }),
+    connectTimeoutMs: 5_000,
+    callTimeoutMs: 5_000,
+  });
+  t.after(() => instance.disposeAll());
+  return instance;
+}
+
+test("servers beyond the active cap are flagged in statuses instead of dropped silently (#2734)", async (t) => {
+  const rt = fakeRuntime(t);
+  const servers = Array.from({ length: 17 }, (_, index) =>
+    stubRecord(stubDir(), { id: `server-${index}`, label: `Server ${index}`, transport: "http", url: "http://localhost/mcp" }),
+  );
+  rt.setRecords(servers);
+
+  const tools = await rt.toolsForProject(null);
+  assert.equal(tools.length, 16);
+
+  const statuses = rt.listStatuses(null);
+  const flagged = statuses.filter((status) => status.skippedOverCap).map((status) => status.serverId);
+  assert.deepEqual(flagged, ["server-16"]);
+  assert.equal(statuses.filter((status) => !status.skippedOverCap).length, 16);
+
+  // Other workspaces were never assembled, so none of their statuses is flagged.
+  assert.ok(rt.listStatuses("/other-repo").every((status) => !status.skippedOverCap));
+
+  // Freeing a slot and reassembling clears the flag.
+  rt.setRecords(servers.slice(0, 16));
+  await rt.toolsForProject(null);
+  assert.ok(rt.listStatuses(null).every((status) => !status.skippedOverCap));
+});
+
 // Scope has to hold at dispatch too: a session assembled before the user
 // narrowed the scope still remembers the tool name.
 test("a call is refused once the server no longer applies to the session", async (t) => {

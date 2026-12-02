@@ -305,9 +305,15 @@ export function AgentMcpPage() {
           ? { projectPath: selectedProjectPath }
           : {}),
       });
+      // Test and OAuth results carry probe state only; keep the over-cap flag
+      // from the last session assembly so the badge cannot flicker away (#2734).
       setStatuses((current) => [
         ...current.filter((status) => status.serverId !== server.id),
-        result.status,
+        {
+          ...result.status,
+          skippedOverCap:
+            current.find((status) => status.serverId === server.id)?.skippedOverCap,
+        },
       ]);
       if (result.status.state === "ready") {
         showToast(t("extensions.mcp.testReady", { count: result.status.toolCount }), {
@@ -351,9 +357,14 @@ export function AgentMcpPage() {
       if (event.serverId !== server.id) return;
 
       if (event.kind === "done") {
+        // Keep the over-cap flag from the last session assembly (#2734).
         setStatuses((current) => [
           ...current.filter((status) => status.serverId !== server.id),
-          event.status,
+          {
+            ...event.status,
+            skippedOverCap:
+              current.find((status) => status.serverId === server.id)?.skippedOverCap,
+          },
         ]);
         showToast(t("extensions.mcp.authReady", { count: event.status.toolCount }), {
           variant: "success",
@@ -619,6 +630,11 @@ export function AgentMcpPage() {
                 {status.state === "ready"
                   ? t("extensions.mcp.toolCount", { count: status.toolCount })
                   : t(`extensions.mcp.state.${status.state}`)}
+              </span>
+            ) : null}
+            {status?.skippedOverCap ? (
+              <span className="agent-capability-badge is-status is-failed">
+                {t("settings.mcpSkippedOverCap")}
               </span>
             ) : null}
             {needsAuth ? (

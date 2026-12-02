@@ -102,6 +102,12 @@ export type McpServerStatus = {
   updatedAt: number;
   hasOauth?: boolean;
   authRequired?: boolean;
+  /**
+   * The server stayed above the per-workspace active-server cap, so the
+   * session assembler never connected it (#2734). Its configuration is
+   * intact; disable or remove other servers to bring it under the cap.
+   */
+  skippedOverCap?: boolean;
 };
 
 /** A user MCP server plus whatever the runtime knows about its connection. */
