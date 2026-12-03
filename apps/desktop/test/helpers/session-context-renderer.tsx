@@ -48,6 +48,10 @@ const notes: ContextCardGroup = { pluginId: "demo.notes", id: "notes", generatio
   { id: "plan", title: "Search plan", detail: "Keep original paths." },
   { id: "risk", title: "Moved files", detail: "Readers follow renames." },
 ] };
+const collaborators: ContextCardGroup = { pluginId: "pi.session-orchestrator", id: "collaborators", generation: "", title: "Collaboration sessions", previewCount: 3,
+  items: Array.from({ length: 23 }, (_, index) => ({ id: `collaborator-${index}`, title: `Collaboration worker ${index + 1}`, detail: "Worker session",
+    status: index === 20 ? "running" : "completed", onSelect: "openSession" })) };
+let showCollaborators = false;
 const longList = Array.from({ length: 55 }, (_, n) => ({ id: `passive-${n}`, title: `Check ${n + 1}` }));
 let fullList = false, manyFiles = false, failGit = false, failPlugin = false, failReview = false;
 let generation = "";
@@ -80,6 +84,7 @@ Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke
       return failPlugin ? failure() : ok(id === demo ? [
         { ...checks, generation, items: fullList ? [...checks.items, ...longList] : checks.items },
         { ...notes, generation },
+        ...(showCollaborators ? [{ ...collaborators, generation }] : []),
       ] : []);
     case IPC.invoke.pluginContextCardAction: return ok(undefined);
     case IPC.invoke.sessionContextFiles: {
@@ -244,6 +249,32 @@ async function delegatePhase() {
   flushSync(() => useAppStore.setState({ messages: demoMessages, runningSessions: {} }));
   await until(() => delegateRows().length === 2, "Settled fixture restored");
 }
+async function collaboration() {
+  showCollaborators = true;
+  refreshPlugins();
+  await until(() => group(collaborators.title), "Collaboration group loaded");
+  const section = group(collaborators.title)!, list = section.querySelector("ul")!;
+  const rows = () => [...list.querySelectorAll("li")];
+  check(rows().length === 23 && !section.querySelector(".session-context-more"), "All 23 collaboration sessions are inline without an All action");
+  check(rows()[0].textContent?.includes("Collaboration worker 21") && rows()[1].textContent?.includes("Worker session"), "Running is first, with the relationship shown");
+  const rowHeight = rows()[0].getBoundingClientRect().height;
+  check(rows()[0].querySelector(".session-context-collaboration-icon") && !rows()[0].querySelector(".subagent-avatar"), "A session is visually distinct from a subagent");
+  flushSync(() => useAppStore.setState({ runningSessions: { "collaborator-20": false, "collaborator-2": true } }));
+  await until(() => rows()[0].textContent?.includes("Collaboration worker 3") && rows()[0].dataset.status === "running", "Live execution supersedes the plugin snapshot");
+  flushSync(() => useAppStore.setState({ runningSessions: {} }));
+  await until(() => rows()[0].textContent?.includes("Collaboration worker 21"), "Snapshot order restored");
+  check(Math.abs(list.clientHeight - 5.5 * rowHeight) < 1 && list.scrollHeight > list.clientHeight, "The collaboration list shows exactly five and a half rows before scrolling");
+  list.scrollTop = list.scrollHeight;
+  check(list.scrollTop > 0, "The list can scroll to the final collaboration session");
+  const item = button(rows().at(-1), "Collaboration worker 23")!;
+  press(item);
+  await until(() => !item.disabled, "Collaboration session action settled");
+  check(JSON.stringify(actions.at(-1)) === JSON.stringify({ sessionId: demo, pluginId: collaborators.pluginId, id: collaborators.id, generation, itemId: "collaborator-22" }),
+    "The last row opens through the current session's plugin action");
+  showCollaborators = false;
+  refreshPlugins();
+  await until(() => !group(collaborators.title), "Default contributions restored");
+}
 async function contributions() {
   await open(); const count = actions.length, itemGeneration = generation, finish = holdNext(IPC.invoke.pluginContextCardAction);
   const item = button(plugin(), "Index tests")!, more = button(plugin(), copy.allAction)!;
@@ -351,4 +382,4 @@ async function ownership() {
   flushSync(() => useAppStore.setState({ page: "plugins" }));
   check(!trigger() && !dialog(), "Leaving chat unmounts even the modal portal");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership } });
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership } });

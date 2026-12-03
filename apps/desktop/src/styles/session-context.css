@@ -90,20 +90,19 @@
   min-height: 24px; padding: 2px 4px; gap: 2px; font-size: var(--text-xs); font-weight: var(--font-weight-normal);
   font-variant-numeric: tabular-nums; color: var(--ds-text-secondary);
 }
-.session-context-preview, .session-context-full-list, .session-context-delegate-list { list-style: none; padding: 0; margin: 0; }
+.session-context-preview, .session-context-full-list, .session-context-roster { list-style: none; padding: 0; margin: 0; }
 .session-context-preview { max-height: 9rem; overflow-y: auto; scrollbar-width: thin; }
 .session-context-count { padding: 2px 6px; color: var(--ds-text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-/* Subagents scroll in place instead of opening a list: the list grows with
-   its rows up to five and a half, so a cut-off row says there is more. Rows
-   are sized in em so the two text lines still fit at a larger type scale. */
-.session-context-delegates { --delegate-row-height: 3.75em; }
-.session-context-delegate-list {
-  max-height: calc(var(--delegate-row-height) * 5.5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+/* Rosters grow to five and a half rows. Size in em so both text lines
+   still fit at a larger type scale. The cut-off row hints at scrolling. */
+.session-context-roster {
+  --context-roster-row-height: 3.75em;
+  max-height: calc(var(--context-roster-row-height) * 5.5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   font-size: var(--text-sm);
 }
 .session-context-delegate.btn {
   --subagent-avatar-surface: var(--ds-bg-elevated-opaque);
-  display: flex; width: 100%; height: var(--delegate-row-height); justify-content: flex-start; gap: 10px; padding: 0 6px 0 8px;
+  display: flex; width: 100%; height: var(--context-roster-row-height); justify-content: flex-start; gap: 10px; padding: 0 6px 0 8px;
   border-radius: var(--radius-2xs); text-align: start; font-size: var(--text-sm); font-weight: var(--font-weight-normal); color: var(--ds-text-primary);
 }
 .session-context-delegate-main { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
@@ -119,6 +118,23 @@
 .session-context-delegate-time { color: var(--ds-text-secondary); font-size: var(--text-xs); }
 .session-context-delegate-meta { color: var(--ds-text-muted); font-size: var(--text-xs); }
 .session-context-delegate-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-2xs); }
+.session-context-collaboration-row, .session-context-collaboration-row.btn {
+  display: flex; width: 100%; height: var(--context-roster-row-height); align-items: center; justify-content: flex-start;
+  gap: 8px; padding: 0 8px; text-align: start; border-radius: var(--radius-2xs);
+  font-size: var(--text-sm); font-weight: var(--font-weight-normal); color: var(--ds-text-primary);
+}
+.session-context-collaboration-icon {
+  flex: none; display: grid; place-items: center; inline-size: 26px; block-size: 26px;
+  border-radius: var(--radius-xs); background: var(--ds-bg-chip); color: var(--ds-text-secondary);
+}
+.session-context-collaboration-text {
+  display: grid; flex: 1; min-width: 0; gap: 2px; line-height: var(--leading-compact-plus);
+  font-weight: var(--font-weight-medium);
+}
+.session-context-collaboration-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-context-collaboration-text small { color: var(--ds-text-muted); font-size: var(--text-xs); font-weight: var(--font-weight-normal); }
+.session-context-collaboration-status.badge { flex: 0 1 auto; max-inline-size: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-context-collaboration-open { color: var(--ds-text-muted); }
 .session-context-row, .session-context-row.btn {
   display: grid; grid-template-columns: minmax(0, 1fr) fit-content(38%); width: 100%; min-height: 24px;
   align-items: baseline; justify-content: normal; gap: 8px; text-align: start; padding: 4px 4px 4px 20px;
