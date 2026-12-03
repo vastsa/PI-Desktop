@@ -496,7 +496,7 @@ export function createProjectSlice({
       };
       const isOpen =
         isRemovedPath(get().activeProjectPath) ||
-        get().openProjectPaths.some((openPath) => isRemovedPath(openPath));
+        get().openProjectPaths.some((openPath) => !isRemovedPath(openPath));
       if (isOpen) {
         // A broken fallback open project (missing directory) must not abort
         // the remaining cleanup or the list refresh below (#2719).
@@ -504,12 +504,16 @@ export function createProjectSlice({
           await get().closeProjectPath(path);
         } catch {
           // Deletion already succeeded on the host; drop stale state instead.
+          // The filters must KEEP everything that is not a removed path
+          // (`isRemovedPath` is a "should be dropped" predicate, so it is
+          // negated here): an unrelated open project and its workspace stay
+          // open while the stale entries of the deleted roots are dropped.
           set((current) => ({
             openProjectPaths: current.openProjectPaths.filter(
-              (openPath) => isRemovedPath(openPath),
+              (openPath) => !isRemovedPath(openPath),
             ),
             openProjects: current.openProjects.filter(
-              (project) => isRemovedPath(project.path),
+              (project) => !isRemovedPath(project.path),
             ),
             ...(current.workspace && isRemovedPath(current.workspace.path)
               ? { workspace: null, activeProjectPath: undefined }

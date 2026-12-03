@@ -24,8 +24,9 @@ mod window_snap_rpc;
 mod worktree_rpc;
 
 #[cfg(test)]
+mod project_group_delete_tests;
+#[cfg(test)]
 mod session_mode_create_tests;
-
 #[cfg(test)]
 mod session_mode_migration_tests;
 
