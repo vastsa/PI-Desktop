@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Type } from "typebox";
-import { type Agent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import { type Agent, type AgentContext, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream,
   getCurrentTools,
@@ -177,6 +177,19 @@ const commandShell: CommandShellOption = {
   available: true,
   isDefault: true,
 };
+
+async function prepareRuntimeModelRequest(runtime: DesktopAgentRuntime, _turn: unknown) {
+  const view = runtime as unknown as {
+    prepareUpcomingModelRequest: (retention: "active_turn") => Promise<void>;
+    rebuiltAgentContext: () => AgentContext;
+    prepareModelRequest: (context: AgentContext) => { context: AgentContext };
+    modelRequestMessages: (messages: AgentMessage[]) => Parameters<typeof normalizeContext>[0]["messages"];
+  };
+  await view.prepareUpcomingModelRequest("active_turn");
+  const { context } = view.prepareModelRequest(view.rebuiltAgentContext());
+  return { context: { ...context, tools: context.tools ?? [], systemPrompt: getCurrentSystemMessage(context.messages)?.content ?? "" },
+    messages: view.modelRequestMessages(context.messages) };
+}
 
 function createRuntime(
   overrides: Partial<{
@@ -4240,10 +4253,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     };
     type RuntimeTestView = {
       agent: { state: { tools: RuntimeTestTool[]; systemPrompt: string } };
-      prepareNextTurn: (input: never) => Promise<{
-        context: { tools: RuntimeTestTool[] };
-      }>;
-    };
+          };
 
     const enabled = createRuntime({ jevApiKey: "fixture-key" });
     try {
@@ -4257,7 +4267,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
         query: "JevClassify",
       });
       expect(result?.details.activated).toEqual(["JevClassify"]);
-      const next = await view.prepareNextTurn({
+      const next = await prepareRuntimeModelRequest(enabled, {
         context: { systemPrompt: "", messages: [], tools },
         messages: [],
         newMessages: [],
@@ -4593,7 +4603,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       false,
     );
 
-    const next = await (runtime as any).prepareNextTurn({
+    const next = await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "", messages: [], tools: agent.state.tools },
       messages: [],
       newMessages: [],
@@ -4612,9 +4622,8 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     expect(next.context.tools.some((tool: any) => tool.name === "BrowserPreview")).toBe(
       true,
     );
-    // The Pi loop declares changes immediately before conversion; preparation
-    // only changes the executable tool catalog.
-    expect(getCurrentTools(next.context.messages).some((tool) => tool.name === "BrowserPreview")).toBe(false);
+    // Request preparation now declares changes immediately before conversion.
+    expect(getCurrentTools(next.context.messages).some((tool) => tool.name === "BrowserPreview")).toBe(true);
 
     await runtime.dispose();
   });
@@ -4626,7 +4635,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       (tool: any) => tool.name === "ToolSearch",
     );
     await search.execute("search-1", { query: "BrowserPreview" });
-    await (runtime as any).prepareNextTurn({
+    await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "", messages: [], tools: agent.state.tools },
       messages: [],
       newMessages: [],
@@ -4642,9 +4651,8 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
     expect(agent.state.tools.some((tool: any) => tool.name === "BrowserPreview")).toBe(
       true,
     );
-    // Reset retains executability; Pi declares it at the next dispatch, not
-    // while this test calls preparation helpers outside the agent loop.
-    expect(getCurrentTools(agent.state.messages).some((tool) => tool.name === "BrowserPreview")).toBe(false);
+    // Request preparation has already installed the sticky declaration.
+    expect(getCurrentTools(agent.state.messages).some((tool) => tool.name === "BrowserPreview")).toBe(true);
     await runtime.dispose();
   });
 });
@@ -5222,8 +5230,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
     const internal = runtime as any;
     const agent = internal.agent;
     agent.continue = vi.fn(async () => undefined);
-    vi.spyOn(internal, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(internal, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    vi.spyOn(internal, "contextBudget").mockReturnValue({ tokens: 225_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     const runCompaction = vi.spyOn(internal, "runCompaction").mockResolvedValue(false);
     const execution: PlanExecution = {
       id: "oversized-plan",
@@ -5248,6 +5255,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect((runtime as any).fullEntries.at(-1).message.content).toContain(
       execution.plan,
@@ -7059,7 +7067,6 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     });
     agent.waitForIdle = vi.fn(async () => undefined);
     agent.continue = vi.fn(async () => undefined);
-    (runtime as any).automaticCompactionNeeded = vi.fn(() => false);
     (runtime as any).runCompaction = vi.fn(async () => {
       expect(agent.state.messages.filter((message: any) => message.role !== "system")).toEqual([user]);
       return true;
@@ -7072,6 +7079,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
       "overflow",
       true,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect(agent.continue).toHaveBeenCalledOnce();
     expect((runtime as any).overflowRecoveryAttempted).toBe(true);
@@ -8404,8 +8412,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const model = (runtime as any).model;
     const before = requestTranscript(model, normalizeContext({ messages: [...(runtime as any).agent.state.messages] }));
 
-    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
-    const after = requestTranscript(model, normalizeContext({ messages: reminded.context.messages }));
+    const reminded = await prepareRuntimeModelRequest(runtime, nextTurn);
+    const after = requestTranscript(model, normalizeContext({ messages: reminded.messages }));
 
     // Issue #2458: the leading system message is the cached prefix; the
     // reminder may only grow the tail.
@@ -8424,7 +8432,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       requestHeadroom: 32_000,
     });
 
-    const reminded = await (runtime as any).prepareNextTurn(nextTurn);
+    const reminded = await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(reminded.context.messages.at(-1)).toMatchObject({
       role: "system",
@@ -8439,7 +8447,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
   it("compacts a long tool loop at the soft threshold after a reminder", async () => {
     const onEvent = vi.fn();
     const runtime = createRuntime({ onEvent });
-    const prepareNextTurn = (runtime as any).prepareNextTurn.bind(runtime);
+    const prepareNextTurn = (turn: unknown) => prepareRuntimeModelRequest(runtime, turn);
     const handleAgentEvent = (runtime as any).handleAgentEvent.bind(runtime);
     vi.spyOn(runtime as any, "contextBudget")
       .mockReturnValueOnce({
@@ -8504,6 +8512,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     const events = onEvent.mock.calls.map(([envelope]) => (envelope as any).event);
     expect(events.filter((event) => event.type === "turn_end")).toHaveLength(3);
@@ -8618,16 +8627,17 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       .spyOn(runtime as any, "runCompaction")
       .mockResolvedValue(true);
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
     expect(runCompaction).toHaveBeenCalledWith(
       "threshold",
       false,
       "active_turn",
+      expect.objectContaining({ model: expect.any(Object) }),
     );
     expect((runtime as any).pendingModelCompaction).toBe(false);
 
     // The request is consumed, so the next boundary compacts nothing.
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
     expect(runCompaction).toHaveBeenCalledOnce();
 
     await runtime.dispose();
@@ -8647,7 +8657,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     // Nothing is over the boundary, so a failed courtesy compaction is not a
     // reason to refuse the request the way the hard-limit guard is.
     await expect(
-      (runtime as any).prepareNextTurn(nextTurn),
+      prepareRuntimeModelRequest(runtime, nextTurn),
     ).resolves.toBeDefined();
     await runtime.dispose();
   });
@@ -8675,8 +8685,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       });
     const compact = vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    const first = await (runtime as any).prepareNextTurn(nextTurn);
-    await (runtime as any).prepareNextTurn(nextTurn);
+    const first = await prepareRuntimeModelRequest(runtime, nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(compact).toHaveBeenCalledOnce();
     expect(first.context.systemPrompt).not.toContain("<context_budget>");
@@ -9462,8 +9472,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
-      "checkpoint remained above the safe model context budget",
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
+      "CONTEXT_COMPACTION_FAILED",
     );
     await runtime.dispose();
   });
@@ -9794,7 +9804,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       return false;
     });
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request: summary relay unavailable",
     );
     await runtime.dispose();
@@ -9836,7 +9846,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_COMPACTION_FAILED",
     );
     await runtime.dispose();
@@ -9857,7 +9867,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     });
     const runCompaction = vi.spyOn(runtime as any, "runCompaction");
 
-    await expect((runtime as any).prepareNextTurn(nextTurn)).rejects.toThrow(
+    await expect(prepareRuntimeModelRequest(runtime, nextTurn)).rejects.toThrow(
       "CONTEXT_TOO_LARGE",
     );
     expect(runCompaction).not.toHaveBeenCalled();
@@ -9921,8 +9931,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(runtime as any, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({ tokens: 225_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
     await runtime.prompt("oversized request", "user-preflight");
@@ -9965,7 +9974,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({ tokens: 205_000, hardLimit: 224_000, requestHeadroom: 32_000 });
     let releaseCheckpoint!: () => void;
     let checkpointStarted!: () => void;
     const checkpointGate = new Promise<void>((resolve) => {
@@ -10241,7 +10250,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     expect(generateCompaction).not.toHaveBeenCalled();
     expect(host.call).not.toHaveBeenCalled();
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(generateCompaction).toHaveBeenCalledOnce();
     expect(host.call).toHaveBeenCalledWith(
@@ -10321,7 +10330,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
       }),
     );
 
-    const pending = (runtime as any).prepareNextTurn(nextTurn);
+    const pending = prepareRuntimeModelRequest(runtime, nextTurn);
     await Promise.resolve();
 
     expect(runtime.getStatus().isRunning).toBe(true);
@@ -10350,7 +10359,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     });
     const generateCompaction = vi.spyOn(runtime as any, "generateCompaction");
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(generateCompaction).not.toHaveBeenCalled();
     await runtime.dispose();
@@ -10377,7 +10386,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     const prefix = { ...agent.state.messages[index], sections: { rules: "Keep checkpoint rules" } };
     agent.state.messages[index] = prefix as any;
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     // The point of this family: the window is bought back without paying for a
     // summary, so no provider request is made at all.
@@ -10421,7 +10430,7 @@ describe("DesktopAgentRuntime inline context compaction", () => {
       summaryResult(),
     );
 
-    await (runtime as any).prepareNextTurn(nextTurn);
+    await prepareRuntimeModelRequest(runtime, nextTurn);
 
     expect(
       host.call.mock.calls.find(
@@ -14544,7 +14553,7 @@ describe("DesktopAgentRuntime early context compaction", () => {
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue(softBudget);
     const compact = vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(true);
 
-    await (runtime as any).prepareNextTurn({
+    await prepareRuntimeModelRequest(runtime, {
       context: { systemPrompt: "base", messages: [], tools: [] },
       newMessages: [],
     });

@@ -4367,8 +4367,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
      tooltip on macOS (`⌥+Enter`) and Windows/Linux (`Alt+Enter`).
   5. Race steering against turn completion, Stop, and a pending plan approval;
      switch sessions while a rejected request is pending.
-  6. Change the next-turn model while running, then steer. Verify the active
-     model and permission configuration remain unchanged.
+  6. Change the model while running, then steer. Verify the current request
+     and its retries keep the original binding, the next normal request uses
+     the accepted selection, and the permission ceiling stays fixed. See
+     [E2E-MODEL-active-request-switch](providers-and-models.md#e2e-model-active-request-switch).
   7. Steer while the parent waits for background delegates; leave them running
      and verify the parent receives the correction before their reports finish.
   8. Reload after completion and simulate a crash after a streaming reply was

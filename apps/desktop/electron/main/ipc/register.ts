@@ -1,3 +1,4 @@
+import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
@@ -297,6 +298,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
   });
   registerSidebarCollaborationIpc(registrar, getHost);
+  registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
+    enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
+    resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,

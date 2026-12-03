@@ -1084,6 +1084,7 @@ function registerIpc() {
     approvedExecutionIdsBySession,
     claimedExecutionSessions,
     resolveAgentRuntimeLaunch,
+    resolveSessionModel: createdSessionLaunchRuntime.resolveSessionModel,
     finishTurn,
     lockAbortReason,
     finishApprovedExecution,

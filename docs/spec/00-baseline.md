@@ -221,9 +221,10 @@
 46. Plan recovery and shells: **a startup transaction marks prior pending,
     queued, and running Plan work interrupted before serving RPC, with no
     replay; an already-approved interrupted execution leaves the session Agent.
-    Configuration is idle-only and each session has one running turn.
-    The renderer may stage one latest next-turn configuration while a turn is
-    running, but it submits that choice only after the host reports idle.
+    Generic configuration is idle-only and each session has one running turn.
+    The renderer stages mode and permission changes until the Host reports idle.
+    Desktop-owned model selection can save during an admitted turn and apply at
+    the next normal request under the [request-boundary model switching ADR](../adr/desktop-request-boundary-model-switching.md).
     `defaultCommandShell` selects the platform catalog entry; unavailable
     persisted choices fall back to the first available platform shell, each
     turn pins effective ID/dialect, and host rejects stale identity before

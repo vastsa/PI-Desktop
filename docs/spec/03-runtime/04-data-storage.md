@@ -986,7 +986,7 @@ within the same host can list the pending row and its original `expires_at`;
 `plans.pending` returns no terminal rows, so rejected, expired, approved,
 completed, and interrupted cards are not rehydrated.
 
-Serves: mid-session model switches ("next turn only", spec 13 §4), the
+Serves: mid-session model switches (Desktop next normal request, spec 13 §4), the
 per-message cost chip's session rollup (benchmark §3.2), failed/aborted badges
 (§3.8), and retry lineage.
 
