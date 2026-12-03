@@ -123,3 +123,26 @@ test("a restored dismissal blocks that release and a newer release resumes autom
   assert.deepEqual(persisted, [null]);
   controller.dispose();
 });
+
+test("a late progress event for an opted-out release keeps the settled available state", async () => {
+  const updater = new FakeUpdater();
+  const { controller } = createController({
+    updater,
+    settings: { updatePreference: "automatic", updateDismissedVersion: "0.16.1" },
+  });
+
+  await controller.check();
+  // The persisted opt-out settles this release on the manual path.
+  assert.equal(controller.getState().status, "available");
+  assert.equal(controller.getState().dismissed, true);
+
+  // A late `download-progress` event (e.g. a stale staged download from the
+  // previous session) must not flip back to `downloading`, which would show
+  // misleading progress and block Settings' manual download.
+  updater.emit("download-progress", { percent: 42.4 });
+  const state = controller.getState();
+  assert.equal(state.status, "available");
+  assert.equal(state.progressPercent, undefined);
+  assert.equal(state.dismissed, true);
+  controller.dispose();
+});

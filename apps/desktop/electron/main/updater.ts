@@ -537,7 +537,11 @@ export class AppUpdaterController {
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
       // A dismissed banner only hides the top notice (#2725); progress keeps
-      // flowing so Settings → Info shows the live download.
+      // flowing so Settings → Info shows the live download. A *persisted*
+      // delivery opt-out for the same version keeps the old exit preference:
+      // a late progress event must not flip the settled `available` state
+      // back to `downloading` and block the manual download (#2740 review).
+      if (this.dismissedVersion === this.state.availableVersion) return;
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.
