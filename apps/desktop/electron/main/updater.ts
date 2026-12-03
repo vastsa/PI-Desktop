@@ -145,6 +145,13 @@ export class AppUpdaterController {
    * cannot promote install-on-quit without explicit user action.
    */
   private bannerDismissedVersion?: string;
+  /**
+   * The persisted delivery opt-out as restored from settings at startup
+   * (#2740 review): only this variant arms the late-progress guard. A banner
+   * the user closes in the current session is not a restored exit preference
+   * and must never block live progress.
+   */
+  private restoredOptOutVersion?: string;
   private activeDownloadCancellation?: {
     version: string;
     cancel: () => void;
@@ -305,6 +312,10 @@ export class AppUpdaterController {
           dismissedVersion.length <= 128
         ) {
           this.dismissedVersion = dismissedVersion;
+          // Mark the exit preference as *restored* (#2740 review): the late
+          // progress guard only applies to this persisted opt-out, never to
+          // a banner the user closed in this session.
+          this.restoredOptOutVersion = dismissedVersion;
           if (this.state.availableVersion === dismissedVersion) {
             this.setState({ dismissed: true });
           }
@@ -425,6 +436,7 @@ export class AppUpdaterController {
   private clearDismissal(): void {
     if (!this.dismissedVersion) return;
     this.dismissedVersion = undefined;
+    this.restoredOptOutVersion = undefined;
     this.bannerDismissedVersion = undefined;
     void this.persistDismissedVersionInOrder(null);
     if (this.state.dismissed) this.setState({ dismissed: false });
@@ -501,6 +513,7 @@ export class AppUpdaterController {
       // A newly discovered version supersedes any earlier dismissal.
       if (this.dismissedVersion && this.dismissedVersion !== info.version) {
         this.dismissedVersion = undefined;
+        this.restoredOptOutVersion = undefined;
         this.bannerDismissedVersion = undefined;
         void this.persistDismissedVersionInOrder(null);
       }
@@ -537,11 +550,12 @@ export class AppUpdaterController {
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
       // A dismissed banner only hides the top notice (#2725); progress keeps
-      // flowing so Settings → Info shows the live download. A *persisted*
-      // delivery opt-out for the same version keeps the old exit preference:
-      // a late progress event must not flip the settled `available` state
-      // back to `downloading` and block the manual download (#2740 review).
-      if (this.dismissedVersion === this.state.availableVersion) return;
+      // flowing so Settings → Info shows the live download — including after
+      // a banner closed in THIS session (#2740 review). Only a *restored*
+      // persisted exit preference keeps the old guard: a late progress event
+      // must not flip the settled `available` state back to `downloading`
+      // and block the manual download.
+      if (this.restoredOptOutVersion === this.state.availableVersion) return;
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.

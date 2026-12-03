@@ -88,6 +88,16 @@ test("dismissing an in-app update hides the banner but never blocks updating to 
   assert.equal(controller.getState().status, "downloading");
   assert.equal(controller.getState().dismissed, true);
   assert.deepEqual(persisted, ["0.16.1"]);
+
+  // Progress keeps flowing after the banner closes (#2740 review): a normal
+  // event for the running download must update the percentage even though
+  // the banner stays hidden — the session dismissal is not a restored
+  // exit preference, so the late-progress guard does not apply.
+  updater.emit("download-progress", { percent: 57.0 });
+  const afterProgress = controller.getState();
+  assert.equal(afterProgress.status, "downloading");
+  assert.equal(afterProgress.progressPercent, 57);
+  assert.equal(afterProgress.dismissed, true);
   controller.dispose();
 });
 
