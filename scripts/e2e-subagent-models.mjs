@@ -11,7 +11,7 @@ const resolutions = [];
 const scenarios = new Map();
 const events = [];
 const pending = new Map();
-const histories = new Map();
+const archivedHistories = new Map();
 let dynamicEnabled = true;
 let sequence = 0;
 const server = createServer(async (req, res) => {
@@ -117,12 +117,20 @@ const lines = readNdjsonLines(child.stdout, (line) => {
         ? { id: message.id, result: model("dynamic") }
         : { id: message.id, error: { code: -32000, message: "model is not enabled for delegation" } });
     } else if (method === "session.get") {
-      const rows = histories.get(params.id) ?? [];
+      const rows = archivedHistories.get(params.id) ?? [];
       const messageEnd = Math.min(params.messageBefore ?? rows.length, rows.length);
       const messageStart = Math.max(0, messageEnd - params.messageLimit);
-      send({ id: message.id, result: { session: { messages: rows.slice(messageStart, messageEnd), messageStart, messageEnd, hasMoreBefore: messageStart > 0 } } });
+      const messageRevision = `fixture-${params.id}`;
+      send({ id: message.id, result: { session: {
+        messages: rows.slice(messageStart, messageEnd),
+        messageStart, messageEnd, messageRevision, hasMoreBefore: messageStart > 0,
+      } } });
+    } else if (method === "session.restoreContext") {
+      send({ id: message.id, result: { session: {
+        messages: [], compaction: null, nextCursor: null, readBytes: 0,
+      } } });
     } else {
-      send({ id: message.id, result: method === "session.restoreContext" ? { session: { messages: histories.get(params.id) ?? [], overflow: false, omittedMessages: 0, readBytes: 128 } } : {} });
+      send({ id: message.id, result: {} });
     }
   } else if (message.id != null) {
     const entry = pending.get(message.id);
@@ -160,7 +168,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     ...(inheritCatalog ? [definition("worker", undefined, { inheritTools: true, tools: [] })] : []),
   ];
   const marker = `scenario-${id}`;
-  if (options.history) histories.set(sessionId, options.history);
+  if (options.archivedHistory) archivedHistories.set(sessionId, options.archivedHistory);
   const before = requests.length;
   scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` } });
   await rpc("agent.prompt", {
@@ -295,7 +303,7 @@ try {
       parentToolCallId: "old-task", agentName: "explorer", providerId: "fixture", modelId: "parent" },
   ];
   await run("resume-private-collision", { agent: "explorer", resume: "old-delegation" }, "parent", [], "resume-restarted", {
-    history: restartedHistory,
+    archivedHistory: restartedHistory,
     bindings: { "fixture/private": { ...model("parent"), id: "private-account", headers: { "x-fixture-account": "private-account" } } },
   });
   await run("session-inheritance", { agent: "explorer", model: "fixture/parent" }, "parent", []);
