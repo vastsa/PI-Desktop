@@ -1177,9 +1177,10 @@ Large-session transport and restoration:
   first page includes the latest valid checkpoint and starts at its boundary
   carrier. A terminated partial write is skipped, so a torn checkpoint can
   fall back to the preceding valid checkpoint. Complete encoded storage
-  corruption in a record being read still raises an error. With no valid
-  checkpoint, restore starts at the beginning. `nextCursor` advances through
-  the complete active range, and `readBytes` counts decoded source reads.
+  corruption in a record being read still raises an error. If there is no
+  complete checkpoint, or its boundary row is absent, restore starts at the
+  beginning. `nextCursor` advances through the complete active range, and
+  `readBytes` counts decoded source reads.
   The current prompt and background completion are excluded by durable ID. If
   an excluded message is the checkpoint boundary carrier, the page returns
   `excludedCheckpointAnchor` as a zero-based insertion index into that page's

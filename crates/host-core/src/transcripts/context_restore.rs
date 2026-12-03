@@ -33,11 +33,11 @@ fn latest_checkpoint(
         else {
             continue;
         };
-        if let Some(boundary) = ordered.iter().position(|&position| {
+        let boundary = ordered.iter().position(|&position| {
             layout.message_ids[position].as_deref() == Some(checkpoint.through_message_id.as_str())
-        }) {
-            return Ok(Some((checkpoint, boundary)));
-        }
+        });
+        // A complete checkpoint with no surviving anchor requires a full restore.
+        return Ok(boundary.map(|position| (checkpoint, position)));
     }
     Ok(None)
 }
@@ -90,10 +90,10 @@ pub(crate) fn read_context(
             while start > 0 {
                 let carrier = read.message(layout, ordered[start])?.filter(|record| {
                     record.role == "assistant"
-                        && !record
+                        && record
                             .meta
                             .as_ref()
-                            .is_some_and(|meta| meta.get("parentToolCallId").is_some())
+                            .is_none_or(|meta| meta.get("parentToolCallId").is_none())
                 });
                 if carrier.is_some() {
                     first_record = carrier;
@@ -175,6 +175,17 @@ mod tests {
         }
     }
 
+    fn checkpoint(id: &str, through: &str) -> CompactionRecord {
+        serde_json::from_value(json!({
+            "id": id,
+            "summary": "Fixture summary",
+            "throughMessageId": through,
+            "tokensBefore": 10,
+            "createdAt": CREATED_AT,
+        }))
+        .unwrap()
+    }
+
     fn append_fixture_bytes(data_dir: &Path, bytes: &[u8]) {
         use std::io::Write;
 
@@ -214,15 +225,7 @@ mod tests {
         let mut anchor = message("boundary");
         anchor.role = "user".into();
         append_message(root, "s", CREATED_AT, &anchor).unwrap();
-        let checkpoint = serde_json::from_value(json!({
-            "id": "valid",
-            "summary": "Valid summary",
-            "throughMessageId": anchor.id,
-            "tokensBefore": 10,
-            "createdAt": CREATED_AT,
-        }))
-        .unwrap();
-        append_compaction(root, "s", CREATED_AT, &checkpoint).unwrap();
+        append_compaction(root, "s", CREATED_AT, &checkpoint("valid", &anchor.id)).unwrap();
         append_fixture_bytes(
             root,
             br#"{"type":"compaction","id":"torn","summary":"interrupted"#,
@@ -254,6 +257,20 @@ mod tests {
         assert!(boundary_page.compaction.is_none());
         assert!(boundary_page.messages.is_empty());
         assert_eq!(boundary_page.excluded_checkpoint_anchor, Some(0));
+    }
+
+    #[test]
+    fn cold_context_reads_full_history_when_latest_checkpoint_has_no_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        append_message(root, "s", CREATED_AT, &message("before")).unwrap();
+        append_message(root, "s", CREATED_AT, &message("boundary")).unwrap();
+        append_compaction(root, "s", CREATED_AT, &checkpoint("old", "boundary")).unwrap();
+        append_compaction(root, "s", CREATED_AT, &checkpoint("latest", "missing")).unwrap();
+
+        let page = read_context(root, "s", &[], 0, None, Some(1)).unwrap();
+        assert!(page.compaction.is_none());
+        assert_eq!(page.messages[0].id, "before");
     }
 
     #[test]
