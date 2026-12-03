@@ -169,7 +169,14 @@ test("Code Integrity evidence gates the fatal branch", async () => {
       cb(null, xmlEvent("2026-12-04T02:59:30.000Z", "pi-desktop-host-core.exe"));
     else cb(null, "");
   };
-  const options = { platform: "win32", run, executablePath: actualPath, now };
+  const options = {
+    platform: "win32",
+    run,
+    executablePath: actualPath,
+    now,
+    launchStartedAtMs: Date.parse("2026-12-04T02:59:00.000Z"),
+  };
+  const mapper = { mapDeviceVolume: () => "C:" };
   assert.equal(
     await findCodeIntegrityBlockEvidence(options),
     true,
@@ -200,10 +207,12 @@ test("Code Integrity evidence gates the fatal branch", async () => {
     await findCodeIntegrityBlockEvidence({ platform: "linux", run, now, executablePath: actualPath }),
     false,
   );
-  // Volume-device spellings must match drive-letter spellings below the root.
+  // Volume-device spellings only correlate when the device volume is reliably
+  // mapped to the same drive letter (#2744 review: preserve volume identity).
   assert.equal(
     await findCodeIntegrityBlockEvidence({
-      platform: "win32",
+      ...options,
+      mapDeviceVolume: undefined,
       run: (_c, _a, _o, cb) =>
         cb(
           null,
@@ -212,11 +221,65 @@ test("Code Integrity evidence gates the fatal branch", async () => {
             "\\Device\\HarddiskVolume3\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe",
           ),
         ),
-      now,
-      executablePath: actualPath,
+    }),
+    false,
+    "a device-volume spelling without a reliable mapping is no evidence",
+  );
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      ...options,
+      ...mapper,
+      run: (_c, _a, _o, cb) =>
+        cb(
+          null,
+          xmlEvent(
+            "2026-12-04T02:59:30.000Z",
+            "\\Device\\HarddiskVolume3\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe",
+          ),
+        ),
     }),
     true,
-    "\\Device\\HarddiskVolumeN spellings correlate with the drive-letter path",
+    "\\Device\\HarddiskVolumeN correlates when mapped to the same drive",
+  );
+  // Cross-drive counterexample (#2744 review): an identical relative suffix on
+  // another drive is a different binary and must never be evidence.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      ...options,
+      run: (_c, _a, _o, cb) =>
+        cb(
+          null,
+          xmlEvent(
+            "2026-12-04T02:59:30.000Z",
+            "D:\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe",
+          ),
+        ),
+    }),
+    false,
+    "a same-suffix path on another drive is no evidence (volume identity)",
+  );
+  // Previous-launch counterexample (#2744 review): the same path, still inside
+  // the 10-minute window, but from a launch BEFORE this attempt started.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      ...options,
+      launchStartedAtMs: Date.parse("2026-12-04T02:59:50.000Z"),
+      run: (_c, _a, _o, cb) =>
+        cb(null, xmlEvent("2026-12-04T02:51:00.000Z", actualPath)),
+    }),
+    false,
+    "a same-path event from the previous launch (9 min ago) is no evidence",
+  );
+  // No launch boundary: the correlation cannot be confirmed.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      ...options,
+      launchStartedAtMs: undefined,
+      run: (_c, _a, _o, cb) =>
+        cb(null, xmlEvent("2026-12-04T02:59:30.000Z", actualPath)),
+    }),
+    false,
+    "without a launch boundary nothing can be confirmed — keep the retry path",
   );
   // Without a resolvable executable path nothing can be correlated reliably.
   assert.equal(
@@ -236,7 +299,12 @@ test("main stops restarting on a Windows block and pushes a named status", () =>
   // a Code Integrity event first and otherwise rethrows the neutral error, so
   // the supervisor's normal retry path stays (#2744 review).
   assert.match(lifecycleSrc, /if \(!isWindowsSpawnBlocked\(process\.platform, message\)\) throw error;/);
-  assert.match(lifecycleSrc, /const evidence = await findCodeIntegrityBlockEvidence\(\{\s*executablePath: hostCorePath,\s*\}\);/);
+  assert.match(lifecycleSrc, /const launchStartedAtMs = Date\.now\(\);/);
+  assert.match(
+    lifecycleSrc,
+    /const evidence = await findCodeIntegrityBlockEvidence\(\{\s*executablePath: hostCorePath,\s*launchStartedAtMs,\s*\}\);/,
+    "evidence is anchored to this launch attempt's start time",
+  );
   assert.match(lifecycleSrc, /if \(!evidence\)[\s\S]*?throw error;/);
   assert.match(lifecycleSrc, /throw new WindowsExecutableBlockedError\(\);/);
   assert.doesNotMatch(

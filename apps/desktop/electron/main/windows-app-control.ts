@@ -52,37 +52,69 @@ function normalizeWindowsPath(path: string): string {
   return p;
 }
 
-/** Strip the drive-letter root: `c:\a\b` and `\a\b` compare equal. */
-function stripDrive(path: string): string {
-  return path.replace(/^[a-z]:/, "");
+const DRIVE_ROOT_RE = /^[a-z]:/;
+const DEVICE_VOLUME_ROOT_RE = /^\\device\\harddiskvolume(\d+)/;
+const UNC_ROOT_RE = /^\\\\[^\\]+\\[^\\]+/;
+
+/**
+ * Identity of the volume a path lives on, when it can be told reliably:
+ * `drive:c` for drive-letter roots, `device:3` for `\Device\HarddiskVolume3`
+ * (the number IS the volume identity), `unc:server\share` for UNC roots.
+ * Device volumes have no reliable drive-letter mapping without a resolver,
+ * so a device path and a drive path never compare unless `mapDeviceVolume`
+ * resolves the device volume to a drive letter.
+ */
+function volumeIdentityOf(
+  path: string,
+  mapDeviceVolume?: (deviceVolume: string) => string | null,
+): string | null {
+  const drive = path.match(DRIVE_ROOT_RE);
+  if (drive) return `drive:${drive[0]}`;
+  const device = path.match(DEVICE_VOLUME_ROOT_RE);
+  if (device) {
+    if (!mapDeviceVolume) return null;
+    const mapped = mapDeviceVolume(`\\Device\\HarddiskVolume${device[1]}`);
+    if (!mapped) return null;
+    const mappedPath = normalizeWindowsPath(mapped);
+    const mappedDrive = mappedPath.match(DRIVE_ROOT_RE);
+    if (!mappedDrive) return null;
+    return `drive:${mappedDrive[0]}`;
+  }
+  const unc = path.match(UNC_ROOT_RE);
+  if (unc) return `unc:${unc[0]}`;
+  return null;
 }
 
-/** Strip a device-volume root: `\device\harddiskvolume4\a\b` -> `\a\b`. */
-function stripDeviceVolume(path: string): string {
-  return path.replace(/^\\device\\harddiskvolume\d+/, "");
+/** Remove the volume root, leaving the comparable suffix (`\apps\pi\...`). */
+function stripVolumeRoot(path: string): string {
+  return path
+    .replace(DRIVE_ROOT_RE, "")
+    .replace(DEVICE_VOLUME_ROOT_RE, "")
+    .replace(UNC_ROOT_RE, "");
 }
 
 /**
  * Whether an event-recorded executable path refers to the same on-disk binary
- * as the process' own path. Volume-device spellings (`\Device\HarddiskVolumeN`)
- * are matched against drive-letter spellings by their suffix below the root.
+ * as the process' own path. Volume identity is preserved (#2744 review):
+ * `C:\Apps\PI\pi-desktop-host-core.exe` and `D:\Apps\PI\...` are different
+ * binaries even with an identical suffix, and a `\Device\HarddiskVolumeN`
+ * spelling only matches a drive-letter spelling when `mapDeviceVolume`
+ * reliably resolves the device volume to that drive letter.
  */
 export function windowsExecutablePathsReferToSameBinary(
   actualPath: string,
   eventPath: string,
+  options: {
+    mapDeviceVolume?: (deviceVolume: string) => string | null;
+  } = {},
 ): boolean {
   const a = normalizeWindowsPath(actualPath);
   const e = normalizeWindowsPath(eventPath);
   if (!a || !e) return false;
-  const aNoDrive = stripDrive(a);
-  const eNoDrive = stripDrive(e);
-  return (
-    a === e ||
-    aNoDrive === eNoDrive ||
-    stripDeviceVolume(e) === aNoDrive ||
-    stripDeviceVolume(a) === eNoDrive ||
-    stripDeviceVolume(a) === stripDeviceVolume(e)
-  );
+  const aVolume = volumeIdentityOf(a, options.mapDeviceVolume);
+  const eVolume = volumeIdentityOf(e, options.mapDeviceVolume);
+  if (!aVolume || !eVolume || aVolume !== eVolume) return false;
+  return stripVolumeRoot(a) === stripVolumeRoot(e);
 }
 
 /**
@@ -129,6 +161,15 @@ export function findCodeIntegrityBlockEvidence(
     platform?: string;
     run?: ExecFileFn;
     executablePath?: string | null;
+    /**
+     * When THIS launch attempt started (epoch ms). A block event is evidence
+     * only when it happened at or after this boundary: an event from a
+     * previous launch minutes ago is history, not proof for this failure.
+     * Without a boundary the correlation cannot be confirmed and the caller
+     * stays on the retry path (#2744 review).
+     */
+    launchStartedAtMs?: number;
+    mapDeviceVolume?: (deviceVolume: string) => string | null;
     now?: () => number;
   } = {},
 ): Promise<boolean> {
@@ -139,6 +180,9 @@ export function findCodeIntegrityBlockEvidence(
     options.executablePath === undefined ? null : options.executablePath;
   const now = options.now ?? Date.now;
   if (!executablePath) return Promise.resolve(false);
+  if (typeof options.launchStartedAtMs !== "number" || !Number.isFinite(options.launchStartedAtMs))
+    return Promise.resolve(false);
+  const launchStartedAtMs = options.launchStartedAtMs;
   return new Promise((resolve) => {
     run(
       "wevtutil",
@@ -155,17 +199,22 @@ export function findCodeIntegrityBlockEvidence(
         if (error || typeof stdout !== "string") return resolve(false);
         const at = now();
         for (const event of parseBlockEvents(stdout)) {
-          // Time correlation: only events inside the evidence window count.
+          // Time correlation: the event must sit inside the evidence window
+          // AND at or after this launch attempt started. An event from a
+          // previous launch (even minutes ago) is not evidence for this one.
           if (event.timeMs === null) continue;
           const age = at - event.timeMs;
           if (age < -FUTURE_SKEW_MS || age > CODE_INTEGRITY_EVIDENCE_WINDOW_MS)
             continue;
+          if (event.timeMs < launchStartedAtMs - FUTURE_SKEW_MS) continue;
           // Path correlation: the event must name this install's executable.
           // A basename-only record cannot be tied to an install location and
           // stays unreliable.
           const correlated = event.paths.some((p) =>
             p.includes("\\") || p.includes("/")
-              ? windowsExecutablePathsReferToSameBinary(executablePath, p)
+              ? windowsExecutablePathsReferToSameBinary(executablePath, p, {
+                  mapDeviceVolume: options.mapDeviceVolume,
+                })
               : false,
           );
           if (correlated) return resolve(true);
