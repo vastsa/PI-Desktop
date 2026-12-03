@@ -505,6 +505,17 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Delete only the durable session row without touching transcript files.
+    /// Callers wrapping multiple deletions in one transaction defer file removal
+    /// until after `commit()` succeeds.
+    pub fn delete_session_row(&self, id: &str) -> Result<bool> {
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+            .execute(params![id])?;
+        Ok(deleted > 0)
+    }
+
     /// Delete a project row by canonical path. Returns whether a row existed so
     /// callers can report an idempotent removal.
     pub fn delete_project(&self, path: &str) -> Result<bool> {
