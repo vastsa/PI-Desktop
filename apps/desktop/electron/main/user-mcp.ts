@@ -101,6 +101,11 @@ export class UserMcpRuntime {
   // workspace keeps its own answer, because a global server can be switched off
   // per project and a project server can override a global one.
   private workspaces = new Map<string, { projectPath: string | null; keys: string[] }>();
+  // Servers left above the active cap at the last session assembly, keyed like
+  // `workspaces`. They were excluded from that workspace's session (a shared
+  // HTTP connection may still serve another workspace), and the flag must be
+  // visible in their status instead of only in a log line (#2734).
+  private skippedOverCap = new Map<string, Set<string>>();
   private options: UserMcpRuntimeOptions;
 
   // Spelled out rather than a constructor parameter property, because the test
@@ -127,6 +132,12 @@ export class UserMcpRuntime {
       keys.push(key);
     }
     this.workspaces.set(workspaceIdentity(projectPath), { projectPath, keys });
+    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    if (skipped) {
+      for (const key of skipped) {
+        if (!keys.includes(key)) skipped.delete(key);
+      }
+    }
     const listed = new Set([...this.workspaces.values()].flatMap((workspace) => workspace.keys));
     for (const key of [...this.records.keys()]) {
       if (!listed.has(key)) this.records.delete(key);
@@ -159,7 +170,11 @@ export class UserMcpRuntime {
 
   /** Per-server connection state for the Extensions page. */
   listStatuses(projectPath: string | null = null): McpServerStatus[] {
-    return this.listedRecords(projectPath).map((record) => this.statusForRecord(record));
+    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    return this.listedRecords(projectPath).map((record) => {
+      const status = this.statusForRecord(record);
+      return skipped?.has(recordKey(record)) ? { ...status, skippedOverCap: true } : status;
+    });
   }
 
   private listedKeys(workspace: string): string[] {
@@ -243,6 +258,10 @@ export class UserMcpRuntime {
   async toolsForProject(projectPath: string | null | undefined): Promise<UserMcpToolDescriptor[]> {
     const active = this.listedRecords(projectPath).filter((record) => isActiveInProject(record, projectPath));
     const admitted = active.slice(0, MAX_ACTIVE_SERVERS);
+    this.skippedOverCap.set(
+      workspaceIdentity(projectPath),
+      new Set(active.slice(MAX_ACTIVE_SERVERS).map((record) => recordKey(record))),
+    );
     if (admitted.length < active.length) {
       this.options.log?.("warn", "user mcp servers skipped over the active cap", {
         limit: MAX_ACTIVE_SERVERS,
