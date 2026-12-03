@@ -281,13 +281,18 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.dataset.sized"), "true");
   win.setContentSize(600, 700);
   await wait("innerWidth === 600");
-  assert.ok(await evaluate("(() => {"
+  const narrow = await evaluate("(() => {"
     + " const strip = document.querySelector('.generated-image-viewer-thumbs');"
     + " const footer = document.querySelector('.generated-image-viewer-footer');"
     + " const bounds = strip.getBoundingClientRect();"
-    + " return bounds.left >= 0 && bounds.right <= innerWidth"
-    + " && bounds.bottom <= footer.getBoundingClientRect().top;"
-    + " })()"), "the thumbnail strip remains reachable above the controls in a narrow viewer");
+    + " const label = footer.querySelector('strong');"
+    + " return { stripLeft: bounds.left, stripRight: bounds.right, stripBottom: bounds.bottom,"
+    + " viewportWidth: innerWidth, footerTop: footer.getBoundingClientRect().top,"
+    + " labelWidth: label.clientWidth, labelScrollWidth: label.scrollWidth };"
+    + " })()");
+  assert.ok(narrow.stripLeft >= 0 && narrow.stripRight <= narrow.viewportWidth, JSON.stringify(narrow));
+  assert.ok(narrow.stripBottom <= narrow.footerTop, JSON.stringify(narrow));
+  assert.ok(narrow.labelScrollWidth <= narrow.labelWidth, JSON.stringify(narrow));
   press("Escape");
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("document.activeElement.classList.contains('generated-image-preview')"), true);
