@@ -95,7 +95,7 @@ pub struct TranscriptLayout {
     pub(crate) identity: FileIdentity,
     pub(super) modification_stamp: Option<String>,
     append_lineage: Option<uuid::Uuid>,
-    canonical_positions: OnceLock<Option<Vec<usize>>>,
+    canonical_positions: OnceLock<Vec<usize>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -136,26 +136,26 @@ impl TranscriptLayout {
     }
 
     /// Canonical order follows first appearance, with offsets for latest payloads.
-    pub(super) fn canonical_positions(&self) -> Result<&[usize]> {
-        self.canonical_positions
-            .get_or_init(|| {
-                #[cfg(test)]
-                CANONICAL_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
-                let mut by_id = HashMap::new();
-                let mut ordered = Vec::new();
-                for (position, id) in self.message_ids.iter().enumerate() {
+    /// Unidentified rows retain their positions so the reader can classify them.
+    pub(super) fn canonical_positions(&self) -> &[usize] {
+        self.canonical_positions.get_or_init(|| {
+            #[cfg(test)]
+            CANONICAL_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+            let mut by_id = HashMap::new();
+            let mut ordered = Vec::new();
+            for (position, id) in self.message_ids.iter().enumerate() {
+                if let Some(id) = id.as_deref() {
                     let next = ordered.len();
-                    let index = *by_id.entry(id.as_deref()?).or_insert(next);
-                    if index == next {
-                        ordered.push(position);
-                    } else {
+                    let index = *by_id.entry(id).or_insert(next);
+                    if index != next {
                         ordered[index] = position;
+                        continue;
                     }
                 }
-                Some(ordered)
-            })
-            .as_deref()
-            .ok_or_else(invalid_boundary)
+                ordered.push(position);
+            }
+            ordered
+        })
     }
 
     /// A physical snapshot freezes the complete byte prefix and its row count.

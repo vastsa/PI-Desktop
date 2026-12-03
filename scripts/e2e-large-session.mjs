@@ -147,6 +147,12 @@ try {
   results.contextReadBytes = restored.session.readBytes;
   results.contextRows = restored.session.messages.length;
 
+  // Simulate an interrupted append while the Host is stopped. The next prompt
+  // terminates each partial record before cold restore reads the transcript.
+  await host.dispose();
+  await appendFile(path, '{"type":"compaction","id":"interrupted","summary":"partial');
+  await appendFile(legacyPath, '{"type":"message","id":"interrupted","role":"assistant"');
+  await startHost();
 
   server = createServer(async (req, res) => {
     try {

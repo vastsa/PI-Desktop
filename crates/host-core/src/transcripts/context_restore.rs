@@ -6,9 +6,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 
 use super::restore::{check_generation, PageRead};
-use super::{
-    binary_storage, layout, transcript_path, CompactionRecord, MessageRecord, TranscriptLayout,
-};
+use super::{layout, transcript_path, CompactionRecord, MessageRecord, TranscriptLayout};
 
 const DEFAULT_PAGE_ROWS: usize = 32;
 
@@ -23,18 +21,25 @@ pub(crate) struct ContextRead {
     pub read_bytes: u64,
 }
 
-fn read_message(
+fn latest_checkpoint(
     read: &mut PageRead,
     layout: &TranscriptLayout,
-    position: usize,
-) -> Result<MessageRecord> {
-    let (line, invalid) = read.line(layout, layout.message_offsets[position], "message")?;
-    ensure!(!invalid, "invalid active context UTF-8");
-    let record = binary_storage::read::<MessageRecord>(line.trim_end())?;
-    if layout.message_ids[position].as_deref() != Some(record.id.as_str()) {
-        return Err(layout::invalid_boundary());
+    ordered: &[usize],
+) -> Result<Option<(CompactionRecord, usize)>> {
+    for &offset in layout.compaction_offsets.iter().rev() {
+        let Some(checkpoint) = read
+            .record::<CompactionRecord>(layout, offset, "compaction")
+            .context("decode active checkpoint")?
+        else {
+            continue;
+        };
+        if let Some(boundary) = ordered.iter().position(|&position| {
+            layout.message_ids[position].as_deref() == Some(checkpoint.through_message_id.as_str())
+        }) {
+            return Ok(Some((checkpoint, boundary)));
+        }
     }
-    Ok(record)
+    Ok(None)
 }
 
 pub(crate) fn read_context(
@@ -71,83 +76,77 @@ pub(crate) fn read_context(
             reader,
             bytes_read: 0,
         };
-        let checkpoint = if let Some(&offset) = layout
-            .compaction_offsets
-            .last()
-            .filter(|_| expected_generation.is_none() || !excluded.is_empty())
-        {
-            let (line, invalid) = read.line(layout, offset, "compaction")?;
-            if invalid {
-                return Err(anyhow::anyhow!("invalid checkpoint UTF-8"));
-            }
-            Some(
-                binary_storage::read::<CompactionRecord>(line.trim_end())
-                    .context("decode active checkpoint")?,
-            )
+        let ordered = layout.canonical_positions();
+        let mut checkpoint = if expected_generation.is_none() {
+            latest_checkpoint(&mut read, layout, ordered)?
         } else {
             None
         };
-        let ordered = layout.canonical_positions()?;
         let mut start = position;
-        let mut checkpoint = checkpoint;
         let mut first_record = None;
-        if expected_generation.is_none() {
-            if let Some(boundary) = checkpoint.as_ref().and_then(|checkpoint| {
-                ordered.iter().position(|&position| {
-                    layout.message_ids[position].as_deref()
-                        == Some(checkpoint.through_message_id.as_str())
-                })
-            }) {
-                // Preserve the nearest assistant carrier for tool groups crossing the boundary.
-                start = boundary;
-                while start > 0 {
-                    let record = read_message(&mut read, layout, ordered[start])?;
-                    if record.role == "assistant"
+        if let Some((_, boundary)) = checkpoint.as_ref() {
+            // Preserve the nearest assistant carrier for tool groups crossing the boundary.
+            start = *boundary;
+            while start > 0 {
+                let carrier = read.message(layout, ordered[start])?.filter(|record| {
+                    record.role == "assistant"
                         && !record
                             .meta
                             .as_ref()
                             .is_some_and(|meta| meta.get("parentToolCallId").is_some())
-                    {
-                        first_record = Some(record);
-                        break;
-                    }
-                    start -= 1;
+                });
+                if carrier.is_some() {
+                    first_record = carrier;
+                    break;
                 }
-            } else {
-                checkpoint = None;
+                start -= 1;
             }
         }
         ensure!(start <= ordered.len(), "invalid context cursor");
         let end = start
             .saturating_add(limit.unwrap_or(DEFAULT_PAGE_ROWS))
             .min(ordered.len());
+        let page = &ordered[start..end];
+        let is_excluded = |entry: usize| {
+            layout.message_ids[entry]
+                .as_ref()
+                .is_some_and(|id| excluded.contains(id))
+        };
+        // Continuations only need the checkpoint when this page omits a row
+        // that could be its structural anchor.
+        if expected_generation.is_some() && page.iter().copied().any(is_excluded) {
+            checkpoint = latest_checkpoint(&mut read, layout, ordered)?;
+        }
         let mut messages = Vec::new();
         let mut excluded_checkpoint_anchor = None;
-        for (position, &entry) in ordered[start..end].iter().enumerate() {
-            let id = layout.message_ids[entry]
-                .as_deref()
-                .ok_or_else(layout::invalid_boundary)?;
-            if !excluded.iter().any(|excluded_id| excluded_id == id) {
-                let cached = if position == 0 {
-                    first_record.take()
-                } else {
-                    None
-                };
-                messages.push(match cached {
-                    Some(record) => record,
-                    None => read_message(&mut read, layout, entry)?,
-                });
-            } else if checkpoint
-                .as_ref()
-                .is_some_and(|checkpoint| checkpoint.through_message_id == id)
-            {
-                excluded_checkpoint_anchor = Some(messages.len());
+        for (position, &entry) in page.iter().enumerate() {
+            if is_excluded(entry) {
+                if checkpoint.as_ref().is_some_and(|(checkpoint, _)| {
+                    layout.message_ids[entry].as_deref()
+                        == Some(checkpoint.through_message_id.as_str())
+                }) {
+                    excluded_checkpoint_anchor = Some(messages.len());
+                }
+                continue;
+            }
+            let cached = if position == 0 {
+                first_record.take()
+            } else {
+                None
+            };
+            if let Some(record) = match cached {
+                Some(record) => Some(record),
+                None => read.message(layout, entry)?,
+            } {
+                messages.push(record);
             }
         }
         check_generation(&read.reader, &path, layout)?;
         Ok(ContextRead {
             messages,
-            compaction: checkpoint.filter(|_| expected_generation.is_none()),
+            compaction: checkpoint
+                .filter(|_| expected_generation.is_none())
+                .map(|(checkpoint, _)| checkpoint),
             excluded_checkpoint_anchor,
             next_position: (end < ordered.len()).then_some(end),
             generation,
@@ -159,8 +158,119 @@ pub(crate) fn read_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcripts::{append_compaction, append_message};
+    use crate::transcripts::{append_compaction, append_message, binary_storage};
     use serde_json::json;
+
+    const CREATED_AT: &str = "2026-11-26T00:00:00Z";
+
+    fn message(id: &str) -> MessageRecord {
+        MessageRecord {
+            id: id.into(),
+            role: "assistant".into(),
+            tool_name: None,
+            is_error: false,
+            blocks: json!([{ "type": "text", "text": id }]),
+            meta: None,
+            created_at: CREATED_AT.into(),
+        }
+    }
+
+    fn append_fixture_bytes(data_dir: &Path, bytes: &[u8]) {
+        use std::io::Write;
+
+        File::options()
+            .append(true)
+            .open(transcript_path(data_dir, "s").unwrap())
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
+
+    #[test]
+    fn cold_context_pages_over_a_terminated_torn_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        append_message(root, "s", CREATED_AT, &message("before")).unwrap();
+        append_fixture_bytes(root, br#"{"type":"message","id":"torn","role":"assistant""#);
+        append_message(root, "s", CREATED_AT, &message("after")).unwrap();
+
+        let mut page = read_context(root, "s", &[], 0, None, Some(1)).unwrap();
+        let mut ids = Vec::new();
+        loop {
+            ids.extend(page.messages.into_iter().map(|message| message.id));
+            let Some(next) = page.next_position else {
+                break;
+            };
+            page = read_context(root, "s", &[], next, Some(&page.generation), Some(1)).unwrap();
+        }
+        assert_eq!(ids, ["before", "after"]);
+    }
+
+    #[test]
+    fn cold_context_uses_the_latest_complete_checkpoint_after_a_torn_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        append_message(root, "s", CREATED_AT, &message("before")).unwrap();
+        let mut anchor = message("boundary");
+        anchor.role = "user".into();
+        append_message(root, "s", CREATED_AT, &anchor).unwrap();
+        let checkpoint = serde_json::from_value(json!({
+            "id": "valid",
+            "summary": "Valid summary",
+            "throughMessageId": anchor.id,
+            "tokensBefore": 10,
+            "createdAt": CREATED_AT,
+        }))
+        .unwrap();
+        append_compaction(root, "s", CREATED_AT, &checkpoint).unwrap();
+        append_fixture_bytes(
+            root,
+            br#"{"type":"compaction","id":"torn","summary":"interrupted"#,
+        );
+        append_message(root, "s", CREATED_AT, &message("after")).unwrap();
+        let page = read_context(root, "s", &[], 0, None, None).unwrap();
+
+        assert_eq!(page.compaction.unwrap().id, "valid");
+        assert_eq!(
+            page.messages
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["before", "boundary", "after"],
+        );
+
+        let excluded = [anchor.id];
+        let first = read_context(root, "s", &excluded, 0, None, Some(1)).unwrap();
+        assert_eq!(first.compaction.unwrap().id, "valid");
+        let boundary_page = read_context(
+            root,
+            "s",
+            &excluded,
+            first.next_position.unwrap(),
+            Some(&first.generation),
+            Some(1),
+        )
+        .unwrap();
+        assert!(boundary_page.compaction.is_none());
+        assert!(boundary_page.messages.is_empty());
+        assert_eq!(boundary_page.excluded_checkpoint_anchor, Some(0));
+    }
+
+    #[test]
+    fn cold_context_still_reports_complete_binary_storage_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        append_message(root, "s", CREATED_AT, &message("before")).unwrap();
+        let mut corrupt = serde_json::to_value(message("corrupt")).unwrap();
+        corrupt["type"] = json!("message");
+        corrupt["binaryStorage"] = json!({"version": 999, "data": [], "refs": [], "texts": []});
+        append_fixture_bytes(root, format!("{corrupt}\n").as_bytes());
+        let error = read_context(root, "s", &[], 0, None, None)
+            .err()
+            .expect("the complete encoded row must be reported");
+
+        assert!(binary_storage::is_error(&error), "{error:#}");
+    }
 
     #[test]
     fn builds_one_canonical_index_for_one_thousand_pages() {

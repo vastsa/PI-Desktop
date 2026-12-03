@@ -5196,9 +5196,12 @@ Build two actual runtimes with identical configuration and different scratch dir
   a complete unwindowed read and an independent append on the same connection.
   The large fixture contains about 620 MiB. Traverse every physical page and
   verify that its messages and bodies survive.
-- Open the tail and preceding page, cold-start the sidecar, and continue. The
-  provider receives the checkpoint summary, recent Unicode content, and a
-  single copy of the new prompt. Body reads stay under 2 MiB for the compacted
+- Open the tail and preceding page. Stop the Host and leave an interrupted
+  checkpoint append in the compacted session and an interrupted message
+  append in the uncheckpointed session. Restart the Host, append a prompt to
+  each session, and continue with a fresh sidecar. The provider receives the
+  preceding valid checkpoint summary, recent Unicode content, and a single
+  copy of the new prompt. Body reads stay under 2 MiB for the compacted
   fixture. First-time layout indexing is measured separately from body reads.
 - Restore an active history over 8 MiB without a checkpoint. Verify every row's
   ID, role, and full body in the Host replies consumed by the sidecar. The

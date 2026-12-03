@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
+use serde::de::DeserializeOwned;
 
 use super::{
     apply_tool_review_states, binary_storage, layout, parse_tool_review_state, sniff_line_kind,
@@ -59,23 +60,12 @@ pub(crate) fn history_page(
                 page.has_more_before = true;
                 break;
             }
-            let (line, invalid_utf8) =
-                read.line(layout, layout.message_offsets[payload], "message")?;
-            let record = match binary_storage::read::<MessageRecord>(line.trim_end()) {
-                Ok(record) => record,
-                Err(error)
-                    if binary_storage::is_torn_eof(&error)
-                        || (invalid_utf8 && !binary_storage::is_error(&error)) =>
-                {
-                    tracing::warn!(%error, "skipping torn history message");
-                    continue;
-                }
-                Err(error) => return Err(error).context("decode indexed history message"),
-            };
-            if id != Some(record.id.as_str()) {
-                return Err(layout::invalid_boundary());
+            if let Some(record) = read
+                .message(layout, payload)
+                .context("decode indexed history message")?
+            {
+                page.messages.push(record);
             }
-            page.messages.push(record);
         }
         page.messages.reverse();
         if page.messages.iter().any(|message| message.role == "tool") {
@@ -119,6 +109,41 @@ pub(super) struct PageRead {
 }
 
 impl PageRead {
+    pub(super) fn message(
+        &mut self,
+        layout: &TranscriptLayout,
+        position: usize,
+    ) -> Result<Option<MessageRecord>> {
+        let record =
+            self.record::<MessageRecord>(layout, layout.message_offsets[position], "message")?;
+        if record.as_ref().is_some_and(|record| {
+            layout.message_ids[position].as_deref() != Some(record.id.as_str())
+        }) {
+            return Err(layout::invalid_boundary());
+        }
+        Ok(record)
+    }
+
+    pub(super) fn record<T: DeserializeOwned>(
+        &mut self,
+        layout: &TranscriptLayout,
+        offset: u64,
+        kind: &str,
+    ) -> Result<Option<T>> {
+        let (line, invalid_utf8) = self.line(layout, offset, kind)?;
+        match binary_storage::read(line.trim_end()) {
+            Ok(record) => Ok(Some(record)),
+            Err(error)
+                if binary_storage::is_torn_eof(&error)
+                    || (invalid_utf8 && !binary_storage::is_error(&error)) =>
+            {
+                tracing::warn!(kind, "skipping unreadable transcript record");
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn line(
         &mut self,
         layout: &TranscriptLayout,
