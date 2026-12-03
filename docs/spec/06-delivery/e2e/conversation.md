@@ -5186,3 +5186,28 @@ Build two actual runtimes with identical configuration and different scratch dir
 - **Specs linked**: `04-ux/08-component-spec.md`
 - **Status**: Renderer interactions and resize covered by
   `apps/desktop/test/subagent-conversation-user-path.test.mjs`.
+
+## E2E-CHAT-large-session-isolation
+
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page, cold-start the sidecar, and continue. The
+  provider receives the checkpoint summary, recent Unicode content, and a
+  single copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.
