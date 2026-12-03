@@ -2,9 +2,10 @@
 
 ## E2E-MODEL-active-request-switch
 
-- **Preconditions:** Built Desktop and native Host, an isolated temporary home,
-  data directory and Chromium profile, empty MCP/agent catalog, and a local HTTP
-  simulated provider. No installed user app or real provider credentials.
+- **Preconditions:** Built Desktop with Pi 1.8.0 and a native Host supporting
+  paginated context restore, an isolated temporary home, data directory and
+  Chromium profile, an empty MCP/agent catalog, and a local HTTP simulated
+  provider. No installed user app or real provider credentials.
 - **Steps:** Submit through the real Composer. A returns a Bash tool call that
   blocks at the fixture's loopback HTTP barrier. While that tool is running,
   open the actual model menu, select the provider section and B, and observe
@@ -24,7 +25,9 @@
   and old-turn ACK after finalization/new launch. Runtime tests also cover a
   summary on B that persists with B's attribution while C receives the next
   request and the steering accepted during preparation, plus local failure and
-  Stop before adapter dispatch.
+  Stop before adapter dispatch. The runtime fixtures restore an excluded
+  checkpoint anchor across pages before switching and verify that lazy archive
+  loading after compaction preserves the active child binding and chain.
 
 ## E2E-provider-refresh-remote-identity
 

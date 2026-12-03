@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope, ContextCompactionRecord, PlanExecution, UiMessage } from "@pi-desktop/shared";
 import { DesktopAgentRuntime, type RuntimeProviderConfig } from "./runtime.js";
+import { restoreSessionHistory } from "./session-history-restore.js";
 
 function barrier() {
   let resolve!: () => void;
@@ -31,7 +32,8 @@ function fixture(options: {
   toolRequest?: number;
   compaction?: boolean;
   history?: UiMessage[];
-  checkpoint?: ContextCompactionRecord;
+  restored?: Awaited<ReturnType<typeof restoreSessionHistory>>;
+  readArchive?: (params: unknown) => unknown;
   initial?: RuntimeProviderConfig;
   subagents?: ConstructorParameters<typeof DesktopAgentRuntime>[0]["subagents"];
   pluginTools?: ConstructorParameters<typeof DesktopAgentRuntime>[0]["pluginTools"];
@@ -57,7 +59,7 @@ function fixture(options: {
   });
   const runtime = new DesktopAgentRuntime({
     sessionId: "switch-session", mode: "agent", provider: options.initial ?? provider("A"), history: options.history, subagents: options.subagents, pluginTools: options.pluginTools, thinkingLevel: "off",
-    compaction: options.checkpoint,
+    ...options.restored,
     trustedExtensions: options.trustedExtensions, readPluginModelContext: options.readPluginModelContext,
     compactionSettings: { enabled: options.compaction ?? false, reserveTokens: 0, keepRecentTokens: 0 },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -66,6 +68,8 @@ function fixture(options: {
         return { version: 1, supported: false } as T;
       }
       if (method === "session.appendMessage") return undefined as T;
+      if (method === "backgroundJobs.capabilities") return { version: 1, supported: false } as T;
+      if (method === "session.get" && options.readArchive) return options.readArchive(params) as T;
       if (method === "session.appendCompaction") {
         const { compaction } = params as { compaction: ContextCompactionRecord };
         checkpoints.push(compaction);
@@ -375,19 +379,39 @@ describe("active task model selection", () => {
     } finally { release.resolve(); await f.runtime.dispose(); vi.useRealTimers(); }
   });
 
-  it("keeps the existing child's A binding and grant while the parent uses B", async () => {
+  it.each([false, true])("keeps the existing child's A binding while the parent uses B (lazy archive: %s)", async archive => {
     const childStarted = barrier(); const parentSwitched = barrier(); const releaseChild = barrier();
     let parentRequests = 0;
-    const f = fixture({ subagents: [{ name: "reader", description: "Read sample files", tools: ["Read"],
-      prompt: "Inspect the sample files and report.", source: "builtin" }],
+    let archiveReads = 0;
+    const oldTask: UiMessage = {
+      id: "archived-task-row", role: "tool", content: "Archived result", createdAt: "2026-12-01T00:00:00.000Z",
+      toolCallId: "archived-task-call", toolName: "Task", toolArgs: { agent: "reader", task: "Archived inspection objective" },
+      toolResult: { details: { delegationId: "archived-delegation", status: "completed" } },
+    };
+    const f = fixture({
+      compaction: archive, result: archive ? "Inventory record. ".repeat(3_400) : undefined,
+      readArchive: params => {
+        expect(archive).toBe(true);
+        expect(params).toMatchObject({ id: "switch-session", messageRevision: null });
+        archiveReads++;
+        return { session: { messages: [oldTask], messageStart: 0, messageEnd: 1, hasMoreBefore: false, messageRevision: "archived" } };
+      },
+      subagents: [{ name: "reader", description: "Read sample files", tools: ["Read"],
+        prompt: "Inspect the sample files and report.", source: "builtin" }],
       onRequest: async body => {
-        if (!JSON.stringify(body.tools ?? []).includes('"name":"Task"') && JSON.stringify(body.messages).includes("Unique child inspection brief")) {
+        if (body.model === "A" && !JSON.stringify(body.tools ?? []).includes('"name":"Task"') && JSON.stringify(body.messages).includes("Unique child inspection brief")) {
           childStarted.resolve(); await releaseChild.promise;
           return sse("A", false, 10, 0, "Child inspection completed.");
         }
         parentRequests++;
         if (parentRequests === 1) return sse("A", { name: "Task", args: { agent: "reader", task: "Unique child inspection brief" } });
         if (parentRequests === 2) return sse("A", true);
+        if (archive && parentRequests === 3) return sse("B", false, 10, 0, "Checkpoint while the child is active.");
+        if (archive && parentRequests === 4) {
+          expect(archiveReads).toBe(0);
+          expect(f.checkpoints).toHaveLength(1);
+          return sse("B", { name: "TaskList", args: {} });
+        }
         if (body.model === "B") parentSwitched.resolve();
         return sse(String(body.model));
       },
@@ -396,11 +420,24 @@ describe("active task model selection", () => {
       const running = f.prompt();
       await Promise.race([childStarted.promise, running.then(() => { throw new Error("Delegate did not start"); })]);
       await f.entered.promise;
-      f.select("B"); f.release.resolve();
+      f.select("B", 1, archive ? small("B") : provider("B")); f.release.resolve();
       await parentSwitched.promise;
       expect(f.requests.at(-1)?.body.model).toBe("B");
       expect(f.bindings.at(-1)).toEqual(expect.arrayContaining(["provider-A", "provider-B"]));
       expect(f.requests[1].headers.get("authorization")).toBe("Bearer key-A");
+      if (archive) {
+        const messages = JSON.stringify(f.requests.at(-1)?.body.messages);
+        expect(archiveReads).toBe(1);
+        const taskList = f.events.find(({ event }) => event.type === "tool_start" && event.toolName === "TaskList")?.event;
+        const list = f.events.find(({ event }) => event.type === "tool_end" &&
+          taskList?.type === "tool_start" && event.toolCallId === taskList.toolCallId)?.event;
+        expect(list).toMatchObject({ type: "tool_end", isError: false, result: { details: {
+          delegations: [expect.objectContaining({ agent: "reader", modelId: "A", status: "running" })],
+          resumable: [expect.objectContaining({ delegationId: "archived-delegation", objective: "Archived inspection objective" })],
+        } } });
+        expect(messages).toContain("archived-delegation");
+        expect(messages).toContain("Checkpoint while the child is active.");
+      }
       releaseChild.resolve(); await running;
       expect(f.requests.filter(request => request.body.model === "A")).toHaveLength(3);
       expect(f.bindings.at(-1)).not.toContain("provider-A");
@@ -515,14 +552,26 @@ it.each([false, true])("projects restored checkpoint reasoning for final B (repl
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     compat: { thinkingFormat: "deepseek", requiresReasoningContentOnAssistantMessages: enabled },
   } });
-  const f = fixture({ initial: withReplay("A", !replay),
-    history: [{ id: "older", role: "user", content: "Older task", status: "complete", createdAt }],
-    checkpoint: { id: "checkpoint", throughMessageId: "older", summary: "checkpoint-marker",
-      tokensBefore: 500, createdAt,
-      details: { retainedTailMode: "active_turn", retainedReasoning: [{ thinking: retained, text: "checkpoint answer" }] },
-      retainedTail: [{ role: "user", content: "Older task", timestamp: Date.parse(createdAt) }],
-    },
-  });
+  const row = (id: string, content: string): UiMessage => ({ id, role: "user", content, status: "complete", createdAt });
+  const checkpoint: ContextCompactionRecord = {
+    id: "checkpoint", throughMessageId: "user-1", summary: "checkpoint-marker", tokensBefore: 500, createdAt,
+    details: { retainedTailMode: "active_turn", retainedReasoning: [{ thinking: retained, text: "checkpoint answer" }] },
+    retainedTail: [{ role: "user", content: "Retained user message", timestamp: Date.parse(createdAt) }],
+  };
+  const cursor = { position: 1, generation: "checkpoint-snapshot" };
+  const pages: unknown[] = [];
+  const restored = await restoreSessionHistory({ async call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+    expect(method).toBe("session.restoreContext");
+    expect(params.excludeMessageIds).toEqual(["user-1"]);
+    pages.push(params.cursor);
+    return { session: params.cursor
+      ? { messages: [row("recent", "Recent context after checkpoint")], excludedCheckpointAnchor: 0, readBytes: 32 }
+      : { messages: [row("older", "Archived task marker")], compaction: checkpoint, nextCursor: cursor, readBytes: 32 },
+    } as T;
+  } }, "switch-session", { currentPrompt: "Read notes and finish", userMessageId: "user-1", attachmentContext: { supportsVision: false } });
+  expect(pages).toEqual([undefined, cursor]);
+  expect(restored.checkpointAnchorIndex).toBe(1);
+  const f = fixture({ initial: withReplay("A", !replay), restored });
   try {
     const running = f.prompt();
     expect(await Promise.race([f.entered.promise.then(() => "tool"), running.then(() => f.events.at(-1))])).toBe("tool");
@@ -536,7 +585,11 @@ it.each([false, true])("projects restored checkpoint reasoning for final B (repl
     const messages = f.requests[1].body.messages as { role: string; tool_calls?: { id: string }[]; tool_call_id?: string }[];
     const body = JSON.stringify(messages);
     expect(body.includes(retained)).toBe(replay);
-    expect(body.split("checkpoint-marker")).toHaveLength(2);
+    for (const text of [checkpoint.summary, "Retained user message", "Recent context after checkpoint", "Read notes and finish"]) {
+      expect(JSON.stringify(f.requests[0].body.messages).split(text)).toHaveLength(2);
+      expect(body.split(text)).toHaveLength(2);
+    }
+    expect(body).not.toContain("Archived task marker");
     expect(body.split(steering)).toHaveLength(2);
     const calls = messages.flatMap(message => message.tool_calls ?? []);
     expect(calls).toHaveLength(1);
