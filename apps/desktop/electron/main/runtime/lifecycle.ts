@@ -10,6 +10,7 @@ import {
   type HostStatusEvent,
 } from "@pi-desktop/shared";
 import { isGlibcUnsupportedError, GLIBC_UNSUPPORTED_STATUS } from "../linux-glibc";
+import { resolveHostBinary } from "../host-process";
 import {
   DB_SCHEMA_TOO_NEW_STATUS,
   detectRuntimeArch,
@@ -89,7 +90,17 @@ export function createRuntimeLifecycle({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!isWindowsSpawnBlocked(process.platform, message)) throw error;
-      const evidence = await findCodeIntegrityBlockEvidence();
+      // Correlate the log with the actual host-core executable path; when it
+      // cannot be resolved the query stays uncorrelated and returns false.
+      let hostCorePath: string | null = null;
+      try {
+        hostCorePath = resolveHostBinary();
+      } catch {
+        hostCorePath = null;
+      }
+      const evidence = await findCodeIntegrityBlockEvidence({
+        executablePath: hostCorePath,
+      });
       if (!evidence) {
         logger.app(
           "runtime",

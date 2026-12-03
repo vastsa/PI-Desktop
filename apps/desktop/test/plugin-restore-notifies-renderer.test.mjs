@@ -56,6 +56,7 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
       isGlibcUnsupportedError: () => false,
       GLIBC_UNSUPPORTED_STATUS: "unsupported glibc",
     },
+    "../host-process": { resolveHostBinary: () => "pi-desktop-host-core" },
     "../host-boot-diagnostics": {
       DB_SCHEMA_TOO_NEW_STATUS: "schema too new",
       detectRuntimeArch: () => ({ mismatch: false }),
