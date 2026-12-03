@@ -16,6 +16,8 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
+const SECOND_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC";
+
 const fixture = `
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -32,6 +34,7 @@ import { useAppStore } from "./stores/app-store";
 import "./styles/globals.css";
 
 const PNG = "data:image/png;base64,${PNG_BASE64}";
+const secondGeneratedPng = "data:image/png;base64,${SECOND_PNG_BASE64}";
 const sessionId = "fixture";
 const message = (id, role, content, extra = {}) => ({
   id, role, content, status: "complete", createdAt: "2026-12-02T00:00:00.000Z", ...extra,
@@ -51,7 +54,7 @@ const answer = message("answer", "assistant", [
   "Here are the charts.",
   "![First chart](/fixture/out/first.png)",
   "![Remote cat](https://images.example/cat.png)",
-  "![Second chart](/fixture/out/second.png)",
+  "[![Second chart](/fixture/out/second.png)](https://destination.example/details)",
   "![Missing chart](/fixture/out/missing.png)",
 ].join("\\n\\n"));
 const messages = [user, generated, answer];
@@ -63,7 +66,7 @@ window.piDesktop = { platform: "darwin", on() { return () => {}; }, invoke: asyn
   if (channel === IPC.invoke.fsReadImageDataUrl) {
     return args.ref.includes("missing")
       ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
-      : { ok: true, data: { kind: "image", dataUrl: PNG } };
+      : { ok: true, data: { kind: "image", dataUrl: args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
   }
   if (channel === IPC.invoke.fsResolveRef) {
     const absolutePath = args.ref.startsWith("/") ? args.ref : "/fixture/" + args.ref;
@@ -175,6 +178,7 @@ app.whenReady().then(async () => {
   assert.equal(viewer.download, "second.png");
   assert.match(viewer.src, /^data:image\\/png;base64,/);
   assert.deepEqual(await evaluate("window.fx.tabs()"), [], "the side panel stays closed");
+  assert.deepEqual(await evaluate("window.fx.ipc('browserOpenExternal')"), [], "clicking the image does not follow its wrapping link");
 
   // A remote image shows with zoom, and only offers the browser.
   press("Left");
@@ -257,6 +261,33 @@ app.whenReady().then(async () => {
   assert.deepEqual(viewer.steps, [false, true]);
   assert.deepEqual(viewer.actions, ["Preview in the side panel", "Show in folder", "Copy image", "Download"]);
   assert.equal(viewer.download, "generated-image-1.png");
+  const previews = "document.querySelectorAll('dialog[open] .generated-image-viewer-thumb')";
+  await wait(previews + ".length === 2 && " + previews + "[1].querySelector('img')?.naturalWidth === 2");
+  await evaluate("(() => { const next = " + previews + "[1].querySelector('img');"
+    + " const decode = next.decode.bind(next);"
+    + " next.decode = () => new Promise((resolve) => { window.fx.finishThumbnail = () => decode().then(resolve); });"
+    + " })()");
+  await click(previews + "[1]");
+  await wait("typeof window.fx.finishThumbnail === 'function'");
+  assert.equal((await state()).heading, "Generated image 1", "keep the current image while the target decodes");
+  await click(previews + "[0]");
+  await evaluate("window.fx.finishThumbnail(); window.fx.frames()");
+  assert.equal((await state()).heading, "Generated image 1", "reselecting the current image cancels the pending move");
+  await evaluate("delete " + previews + "[1].querySelector('img').decode");
+  await click(previews + "[1]");
+  await wait("window.fx.viewer()?.position === '2 of 2'");
+  assert.equal((await state()).download, "generated-image-2.png");
+  assert.equal(await evaluate(previews + "[1].getAttribute('aria-current')"), "true");
+  assert.equal(await evaluate("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.dataset.sized"), "true");
+  win.setContentSize(600, 700);
+  await wait("innerWidth === 600");
+  assert.ok(await evaluate("(() => {"
+    + " const strip = document.querySelector('.generated-image-viewer-thumbs');"
+    + " const footer = document.querySelector('.generated-image-viewer-footer');"
+    + " const bounds = strip.getBoundingClientRect();"
+    + " return bounds.left >= 0 && bounds.right <= innerWidth"
+    + " && bounds.bottom <= footer.getBoundingClientRect().top;"
+    + " })()"), "the thumbnail strip remains reachable above the controls in a narrow viewer");
   press("Escape");
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("document.activeElement.classList.contains('generated-image-preview')"), true);

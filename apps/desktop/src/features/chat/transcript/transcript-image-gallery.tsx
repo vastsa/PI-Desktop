@@ -172,10 +172,15 @@ export function useTranscriptImageButton(
     tabIndex: 0,
     title: t("chat.imagePreview.open"),
     "aria-label": transcriptImageLabel(image),
-    onClick: open,
+    onClick: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      open();
+    },
     onKeyDown: (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
+      event.stopPropagation();
       open();
     },
   };

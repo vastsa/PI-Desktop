@@ -119,10 +119,11 @@ Successful results appear in one rounded image card. A batch with multiple
 successful images has a thumbnail strip beside the selected image; selecting a
 thumbnail updates the card and its download target without hiding failed-result
 messages. The strip remains reachable in narrow windows. Opening the card shows a
-lightbox over the dimmed conversation with previous/next buttons and keyboard
-navigation across the batch, zoom and fit controls, and a way back to the
-existing file panel; a click outside the image closes it. Switching
-images never displays the previous image under the newly selected thumbnail.
+lightbox over the dimmed conversation. A thumbnail strip allows direct batch
+selection alongside previous/next and keyboard navigation. The viewer offers
+zoom, fit, and a way to open the existing file panel. A click outside the image
+and controls closes it. Selecting another thumbnail commits the selection with
+the new image.
 Switching between loaded images keeps the card and viewer image visible without a
 blank placeholder frame. The viewer keeps fitted dimensions stable while the
 next image decodes, and the latest navigation wins during rapid input. The selected

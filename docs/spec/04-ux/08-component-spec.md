@@ -2142,9 +2142,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   as the accessible name; Enter or Space opens the viewer, Escape closes it,
   and focus returns to the image or attachment chip that opened it.
   Previous/next and the arrow keys cover the images of the same message in
-  document order:
-  the inline images of one assistant message, or the image attachments of
-  one user message. A local image keeps every
+  document order. A click on an image wrapped in a Markdown link opens the
+  viewer without following that link. The gallery includes the inline images
+  of one assistant message or the image attachments of one user message.
+  A local image keeps every
   viewer action — Preview in the side panel (the previous click target),
   Show in folder, Copy image, Download, and Cmd/Ctrl+C. A remote image is
   displayed only: its toolbar offers Open in browser, which follows the

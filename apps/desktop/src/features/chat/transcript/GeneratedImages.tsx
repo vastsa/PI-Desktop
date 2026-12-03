@@ -168,6 +168,7 @@ export function GeneratedImages({ message }: { message: UiMessage }) {
       {viewerIndex !== null && images[viewerIndex] ? (
         <ImageViewer
           items={items}
+          showThumbnails
           selectedIndex={viewerIndex}
           onSelect={(index) => {
             setViewerIndex(index);

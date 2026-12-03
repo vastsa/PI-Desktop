@@ -177,6 +177,7 @@
 /* Floating pills keep the theme so the controls read on any image. */
 .generated-image-viewer-toolbar,
 .generated-image-viewer-caption,
+.generated-image-viewer-thumbs,
 .generated-image-viewer-zoom,
 .generated-image-viewer .generated-image-viewer-step {
   border: 1px solid var(--ds-border-default);
@@ -210,6 +211,32 @@
 .generated-image-viewer .generated-image-viewer-step.is-previous { left: 16px; }
 .generated-image-viewer .generated-image-viewer-step.is-next { right: 16px; }
 .generated-image-viewer .generated-image-viewer-step:hover:not(:disabled) { background: var(--ds-bg-hover); }
+.generated-image-viewer-thumbs {
+  box-sizing: border-box;
+  position: absolute;
+  left: 50%;
+  bottom: 68px;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  overflow-x: auto;
+  transform: translateX(-50%);
+  border-radius: var(--radius-lg);
+}
+.generated-image-viewer button.generated-image-viewer-thumb {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-secondary);
+}
+.generated-image-viewer-thumb[aria-current="true"] {
+  box-shadow: 0 0 0 2px var(--ds-bg-primary), 0 0 0 4px var(--ds-border-strong);
+}
+.generated-image-viewer-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .generated-image-viewer-footer {
   position: absolute;
   left: 50%;

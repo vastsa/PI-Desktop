@@ -4093,7 +4093,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   6. Click the inline workspace image, click the image in the viewer, then
      click the dimmed area beside it. Press Enter on the image and Escape.
      In the same reply add `![cat](https://example.com/cat.png)`; click it
-     and choose Open in browser.
+     and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
@@ -4107,7 +4107,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
     it open; clicking beside it or pressing Escape closes it, and focus
     returns to the image. The remote
     image shows in the viewer with Open in browser only (no copy, download,
-    or reveal), and Open in browser follows the Link open destination.
+    or reveal), and Open in browser follows the Link open destination. A click
+    on a linked image opens the viewer without following the wrapping link.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `04-ux/08-component-spec.md` §8.3, ADR 0172, `08-meta/decisions-log.md` (D334)
 - **Acceptance**: C (conversation & stream), D (workspace), Security, Quality
