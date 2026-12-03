@@ -2570,3 +2570,35 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-152-adoption.md`.
+
+## E2E-PI-180-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.8.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, image-generation,
+  and patch-gate suites against the installed 1.8.0 packages. Generate through
+  fixture transports with a catalogued OpenRouter `/images` model, a
+  catalogued chat-route model, and an uncatalogued OpenRouter id. Continue a
+  native Pi session whose Pi settings still carry `enableInstallTelemetry`.
+  Run the offline hosted-search scenarios against a freshly built sidecar.
+- **Expected:** `/images` models post to `{baseUrl}/images`; chat-route and
+  uncatalogued models post to `{baseUrl}/chat/completions`; no image request
+  is retried. Native sessions send pi-coding-agent's identity with Pi
+  attribution and report 1.8.0, while Desktop-owned paths keep
+  `attribution: null`. DeepSeek Flash keeps mid-conversation system updates
+  from the installed catalog. Hosted-search capture, replay, and local
+  request-error mapping from the Desktop patches remain intact. No provider
+  credentials or live services are used.
+- **Coverage:** `pi-images.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`, `flash-transcript.test.ts`,
+  `pi-ai-provider-sync.test.ts`, `anthropic-oauth-retry.test.mjs`,
+  `vendor-oauth-login.test.mjs`, `scripts/pi-patch-hash.test.mjs`,
+  `pnpm check:pi-patches`, `pnpm check:pi-dependencies`, plus the existing
+  `test:e2e:hosted-search`, `test:e2e:images`, and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md),
+  [image generation](../../03-runtime/21-image-generation.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.
