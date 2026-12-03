@@ -63,10 +63,18 @@ function projectMcpPath(projectPath: string | null): string {
   return projectPath ? `${projectPath}/.agents/servers` : "<project-root>/.agents/servers";
 }
 
+/**
+ * Runtime status comes from the effective session list: when the viewed
+ * project reuses a global id, host-side admission keeps only the project
+ * definition, so every status under that id belongs to the project row and
+ * the shadowed global row has no runtime state of its own (#2734).
+ */
 function statusFor(
   statuses: readonly McpServerStatus[],
   server: McpServerRecord,
+  shadowedByProject: boolean,
 ): McpServerStatus | undefined {
+  if (shadowedByProject) return undefined;
   return statuses.find((status) => status.serverId === server.id);
 }
 
@@ -508,7 +516,9 @@ export function AgentMcpPage() {
   const renderRow = (server: McpServerRecord, level: AgentCapabilityLevel) => {
     const key = rowKey(level, server.id);
     const name = server.label || server.id;
-    const status = statusFor(statuses, server);
+    const shadowed =
+      level === "global" && projectServers.some((item) => item.id === server.id);
+    const status = statusFor(statuses, server, shadowed);
     const busy = rowBusy.isBusy(key);
     const testing = testingId === server.id;
     const authorizing = authorizingId === server.id;
@@ -748,6 +758,12 @@ export function AgentMcpPage() {
     );
   }
 
+  const editing = editor?.editing ?? null;
+  const editingShadowed =
+    !!editing &&
+    editor?.level === "global" &&
+    projectServers.some((item) => item.id === editing.id);
+
   return (
     <AgentCapabilityPage
       toolbar={
@@ -861,7 +877,7 @@ export function AgentMcpPage() {
           setDraft={(draft) => setEditor((current) => (current ? { ...current, draft } : current))}
           editing={editor.editing}
           saving={saving}
-          status={editor.editing ? statusFor(statuses, editor.editing) : undefined}
+          status={editor.editing ? statusFor(statuses, editor.editing, editingShadowed) : undefined}
           testing={testingId === editor.editing?.id}
           projects={[]}
           currentProjectPath={editor.projectPath ?? selectedProjectPath}
