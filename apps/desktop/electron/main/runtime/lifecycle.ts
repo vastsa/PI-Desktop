@@ -18,6 +18,9 @@ import {
 import type { Logger } from "../logger";
 import {
   WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+  WindowsExecutableBlockedError,
+  findCodeIntegrityBlockEvidence,
+  isWindowsSpawnBlocked,
   isWindowsExecutableBlockedError,
 } from "../windows-app-control";
 import type { PluginRuntime } from "../plugin-runtime";
@@ -74,6 +77,37 @@ export function createRuntimeLifecycle({
   let runtimeArchCache: ReturnType<typeof detectRuntimeArch> | null = null;
 
   /**
+   * A `spawn UNKNOWN` failure on Windows is only a candidate policy block.
+   * The fatal branch is taken only when Windows' Code Integrity log confirms
+   * a block event for the host-core executable; without that evidence the
+   * original error is rethrown unchanged so the supervisor keeps its normal
+   * retry path (#2744 review).
+   */
+  const startHostNamed = async (): Promise<void> => {
+    try {
+      await startHost();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isWindowsSpawnBlocked(process.platform, message)) throw error;
+      const evidence = await findCodeIntegrityBlockEvidence();
+      if (!evidence) {
+        logger.app(
+          "runtime",
+          "warn",
+          "host spawn failed without policy evidence; recovery continues",
+          { code: ErrorCodes.HOST_UNAVAILABLE, data: message },
+        );
+        throw error;
+      }
+      logger.app("runtime", "error", "windows blocked the host-core executable", {
+        code: ErrorCodes.HOST_UNAVAILABLE,
+        data: message,
+      });
+      throw new WindowsExecutableBlockedError();
+    }
+  };
+
+  /**
    * Fatal boot refusals a restart can never fix (D380): the schema check comes
    * first because its stderr line is the more specific one.
    */
@@ -124,7 +158,7 @@ export function createRuntimeLifecycle({
   const supervisor = new RuntimeSupervisor({
     start: {
       host: async () => {
-        await startHost();
+        await startHostNamed();
         const sidecar = runtimeState.sidecar;
         const host = runtimeState.host;
         if (sidecar && host) sidecar.setHost(host);
@@ -241,13 +275,13 @@ export function createRuntimeLifecycle({
       data: { protocolVersion: PROTOCOL_VERSION },
     });
     try {
-      await startHost();
+      await startHostNamed();
     } catch (error) {
       if (isQuitting() || !(error instanceof Error) ||
           error.message !== "host RPC timeout: app.handshake") throw error;
       // startHost disposes the timed-out child before rejecting.
       logger.app("runtime", "warn", "retrying host startup after handshake timeout");
-      await startHost();
+      await startHostNamed();
     }
     // Plugin rows are resolved in the host, so the app language is pushed once
     // the process answers. The startup sequence re-applies it with the stored

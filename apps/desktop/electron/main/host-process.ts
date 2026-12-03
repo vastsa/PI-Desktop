@@ -11,10 +11,6 @@ import {
   glibcMissingSymbol,
 } from "./linux-glibc";
 import { DbSchemaTooNewError, parseSchemaTooNew } from "./host-boot-diagnostics";
-import {
-  WindowsExecutableBlockedError,
-  isWindowsSpawnBlocked,
-} from "./windows-app-control";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
 
@@ -93,14 +89,10 @@ export function diagnoseHostFailure({
       errorCode: ErrorCodes.HOST_UNAVAILABLE,
     });
   }
-  // Windows Application Control (Smart App Control, endpoint security) blocks
-  // the unsigned host-core before it starts: Node reports `spawn UNKNOWN` and
-  // no restart helps, so name it for the UI (issue #2743).
-  if (isWindowsSpawnBlocked(process.platform, message) || isWindowsSpawnBlocked(process.platform, lastStderr)) {
-    return Object.assign(new WindowsExecutableBlockedError(), {
-      errorCode: ErrorCodes.HOST_UNAVAILABLE,
-    });
-  }
+  // A Windows policy block is NOT decided here: `spawn UNKNOWN` text without
+  // concrete Code Integrity evidence is only a candidate, so diagnosis stays
+  // neutral and the fatal naming happens in the lifecycle after evidence
+  // (findCodeIntegrityBlockEvidence) confirms the block (#2744 review).
   return null;
 }
 
