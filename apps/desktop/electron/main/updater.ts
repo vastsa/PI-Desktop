@@ -396,30 +396,27 @@ export class AppUpdaterController {
 
   /**
    * Records the user's decision to stop nudging about `availableVersion`
-   * until a newer version is detected (#1317). The banner hides itself from
-   * the pushed `dismissed` flag, so the decision survives restarts.
+   * until a newer version is detected (#1317) or an explicit check or
+   * download clears it (#2725). The banner hides itself from the pushed
+   * `dismissed` flag, so the decision survives restarts. Dismissal only
+   * hides the notice: an active download keeps running and install-on-quit
+   * stays enabled, so closing the banner can never block updating to that
+   * version (#2725).
    */
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
     if (!version) return;
     this.dismissedVersion = version;
-    if (this.state.mode === "in-app") {
-      this.autoUpdater.autoDownload = false;
-      this.autoUpdater.autoInstallOnAppQuit = false;
-    }
-    this.setState({
-      status:
-        this.state.status === "downloading" || this.state.status === "downloaded"
-          ? "available"
-          : this.state.status,
-      progressPercent: undefined,
-      dismissed: true,
-    });
-    if (this.activeDownloadCancellation?.version === version) {
-      this.activeDownloadCancellation.cancel();
-      this.activeDownloadCancellation = undefined;
-    }
+    this.setState({ dismissed: true });
     await this.persistDismissedVersionInOrder(version);
+  }
+
+  /** Clears a banner dismissal so checks and downloads can surface again. */
+  private clearDismissal(): void {
+    if (!this.dismissedVersion) return;
+    this.dismissedVersion = undefined;
+    void this.persistDismissedVersionInOrder(null);
+    if (this.state.dismissed) this.setState({ dismissed: false });
   }
 
   private persistDismissedVersionInOrder(version: string | null): Promise<void> {
@@ -448,9 +445,8 @@ export class AppUpdaterController {
     // electron-updater emits `error` or `update-cancelled` before rejecting
     // this promise. The event handlers own diagnostics and state transitions.
     void downloadPromise.catch(() => undefined);
-    if (this.dismissedVersion === result.updateInfo.version) {
-      cancellationToken.cancel();
-    }
+    // Dismissal only hides the banner (#2725); it must not cancel an
+    // in-flight download.
   }
 
   private attachListeners() {
@@ -528,7 +524,8 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
-      if (this.dismissedVersion === this.state.availableVersion) return;
+      // A dismissed banner only hides the top notice (#2725); progress keeps
+      // flowing so Settings → Info shows the live download.
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.
@@ -538,16 +535,18 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      // A dismissed banner only hides the top notice (#2725); the downloaded
+      // state and install-on-quit must survive so Settings → Info keeps
+      // offering "Restart to update".
       this.activeDownloadCancellation = undefined;
+      const automatic = this.state.mode === "in-app";
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
         status: automatic ? "downloaded" : "available",
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 100 : undefined,
-        dismissed,
+        dismissed: this.dismissedVersion === info.version,
         manualReminder: automatic
           ? false
           : this.manualReminderFor(info.version),
@@ -607,6 +606,9 @@ export class AppUpdaterController {
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);
+    // A manual check re-surfaces a dismissed update banner so the user can
+    // act on the version they asked about (#2725).
+    if (this.manualRequested) this.clearDismissal();
     const timeoutMs = this.manualRequested
       ? MANUAL_CHECK_TIMEOUT_MS
       : AUTO_CHECK_TIMEOUT_MS;
@@ -653,6 +655,8 @@ export class AppUpdaterController {
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
     }
+    // An explicit download overrides any banner dismissal (#2725).
+    this.clearDismissal();
     await this.autoUpdater.downloadUpdate();
     return this.state;
   }

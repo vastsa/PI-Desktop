@@ -141,6 +141,21 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /autoUpdater\.on\("error"/);
   assert.match(
     updaterSource,
+    /if \(this\.manualRequested\) this\.clearDismissal\(\)/,
+    "a manual check clears a banner dismissal so the update can be taken (#2725)",
+  );
+  assert.match(
+    updaterSource,
+    /banner only hides the top notice \(#2725\)/i,
+    "download progress and downloaded state survive a banner dismissal (#2725)",
+  );
+  assert.match(
+    updaterSource,
+    /const automatic = this\.state\.mode === "in-app";\s*\n\s*this\.autoUpdater\.autoInstallOnAppQuit = automatic;/,
+    "dismissal must not disable install-on-quit for a downloaded update (#2725)",
+  );
+  assert.match(
+    updaterSource,
     /github\.com\/vastsa\/PI-Desktop\/releases/,
     "releases fallback URL",
   );
@@ -176,6 +191,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
 test("renderer exposes the updates API, banner and settings row", () => {
   assert.match(apiSource, /updatesGetState:/);
   assert.match(apiSource, /updatesCheck:/);
+  assert.match(apiSource, /updatesDownload:/);
   assert.match(apiSource, /updatesInstall:/);
   assert.match(bannerSource, /update\.dismissed === true/);
   assert.match(bannerSource, /api\.updatesDismiss\(\)/);
@@ -235,6 +251,7 @@ test("check-for-updates is reachable from the application menu", () => {
       "downloading",
       "downloaded",
       "restart",
+      "download",
       "whatsNew",
       "releaseNotes",
       "closeReleaseNotes",
