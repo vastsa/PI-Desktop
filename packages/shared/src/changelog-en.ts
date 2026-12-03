@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
+      "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",
+      "Agents can show screenshots and saved images inline in the conversation instead of only linking to the file.",
+      "The session context card opens on its own only when new context arrives, once per visit, and plugins can show compact lists in it.",
+      "Collaboration lists keep every worker session reachable in a scrollable area, and the parent session shows when child work is active.",
+      "Custom modes with Agent permissions can now send and receive collaboration messages.",
+      "LAN WebUI browsers now follow the Desktop session's tool permissions, and newly paired devices can decide individual tool requests by default.",
+      "MCP settings flag servers skipped because a workspace already has 16 active servers, and stopping a legacy server while it connects no longer leaves a connection open.",
+      "Very long conversations open faster by loading recent context first and older history on demand, and recover cleanly after an interrupted save.",
+      "The work panel browser shows the current page state as soon as its toolbar appears.",
+      "The Dock and taskbar no longer show an unread count; task results appear in the session sidebar and system notifications.",
+      "The Pi runtime is updated to 1.8.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [
