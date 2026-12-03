@@ -720,15 +720,20 @@ async function main() {
           : [];
       const append = (message) =>
         host.call("session.appendMessage", { sessionId, message });
-      const user = (id, text, rootId, count, active) => ({
+      const truncate = (fromMessageId) =>
+        host.call("session.truncateFrom", { sessionId, fromMessageId });
+      const rootUserId = randomUUID();
+      const activate = (revisionIndex) =>
+        host.call("session.activateRevision", { sessionId, rootUserId, revisionIndex, prefix: [] });
+      const user = (id, text, revision) => ({
         id,
         role: "user",
         content: text,
         createdAt: new Date().toISOString(),
         status: "complete",
-        revisionRootId: rootId,
-        revisionCount: count,
-        activeRevision: active,
+        revisionRootId: revision?.rootUserId,
+        revisionCount: revision?.revisionCount,
+        activeRevision: revision?.activeRevision,
       });
       const assistant = (id, text) => ({
         id,
@@ -739,60 +744,44 @@ async function main() {
       });
       const ids = (messages) => messages.map((message) => message.id);
 
-      // One live branch, archived twice: the second archive must refresh the
-      // reference, not mint a variant.
+      // Use the real regenerate path to create history before saving a live
+      // variant. The second save must refresh its reference, not mint a variant.
+      await append(user(rootUserId, "original prompt"));
+      await append(assistant(randomUUID(), "original answer"));
+      const firstRegenerate = await truncate(rootUserId);
       const first = randomUUID();
       const firstAnswer = randomUUID();
       const laterAnswer = randomUUID();
-      await append(user(first, "first prompt", first, 1, 1));
+      await append(user(first, "regenerated prompt", firstRegenerate.revision));
       await append(assistant(firstAnswer, "first answer"));
       const archived = await host.call("session.saveActiveRevision", { sessionId });
       await append(assistant(laterAnswer, "a later answer on the same branch"));
       const refreshed = await host.call("session.saveActiveRevision", { sessionId });
 
       const references = readRevisions().filter((line) => line.type === "revision_live");
-      const listed = await host.call("session.listRevisions", {
-        sessionId,
-        rootUserId: first,
-      });
-      const restored = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 1,
-        prefix: [],
-      });
+      const listed = await host.call("session.listRevisions", { sessionId, rootUserId });
+      const restored = await activate(2);
 
-      // A regenerate of that prompt discards the second turn, which takes the
-      // branch out of the transcript: it has to be stored in full first.
+      // Regenerate again, then discard the new variant so it has to be stored
+      // in full before leaving the transcript.
+      const secondRegenerate = await truncate(first);
       const second = randomUUID();
       const secondAnswer = randomUUID();
-      await append(user(second, "second prompt", first, 2, 2));
+      await append(user(second, "second regeneration", secondRegenerate.revision));
       await append(assistant(secondAnswer, "second answer"));
       await host.call("session.saveActiveRevision", { sessionId });
-      const truncated = await host.call("session.truncateFrom", {
-        sessionId,
-        fromMessageId: second,
-      });
+      const truncated = await truncate(second);
       const storedForSecond = readRevisions().filter(
-        (line) => line.type === "revision" && line.revisionIndex === 2,
+        (line) => line.type === "revision" && line.revisionIndex === 3,
       );
-      const backToFirst = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 1,
-        prefix: [],
-      });
-      const backToSecond = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 2,
-        prefix: [],
-      });
+      const backToFirst = await activate(2);
+      const backToSecond = await activate(3);
 
       const checks = {
-        "archives the live branch as revision 1": archived.saved?.activeRevision === 1,
+        "archives the live branch as revision 2":
+          archived.saved?.archived === true && archived.saved?.activeRevision === 2,
         "a second archive refreshes instead of minting": refreshed.saved?.archived === false,
-        "still one variant after the refresh": refreshed.saved?.revisionCount === 1,
+        "still two variants after the refresh": refreshed.saved?.revisionCount === 2,
         "the live branch was written as a reference": references.length >= 2,
         "the reference carries no payload": references.every(
           (line) => !("messages" in line) && !("turns" in line),
@@ -800,17 +789,18 @@ async function main() {
         "the reference does not grow with the branch": references.every(
           (line) => JSON.stringify(line).length < 200,
         ),
-        "one variant is listed": listed.revisions.length === 1,
-        "it counts the whole live branch": listed.revisions[0]?.messageCount === 3,
+        "original and regenerated variants are listed": listed.revisions.length === 2,
+        "it counts the whole live branch":
+          listed.revisions.find((revision) => revision.revisionIndex === 2)?.messageCount === 3,
         "the reference resolves to the branch as it stands": ids(restored.messages).join() ===
           [first, firstAnswer, laterAnswer].join(),
         "the regenerate discarded the second turn": truncated.discardedCount === 2,
         "the branch that left is stored in full": storedForSecond.some(
-          (line) => (line.messages ?? []).length === 2,
+          (line) => ids(line.messages ?? []).join() === [second, secondAnswer].join(),
         ),
-        "variant 2 restores its own messages":
+        "variant 3 restores its own messages":
           ids(backToSecond.messages).join() === [second, secondAnswer].join(),
-        "variant 1 restores the grown branch":
+        "variant 2 restores the grown branch":
           ids(backToFirst.messages).join() === [first, firstAnswer, laterAnswer].join(),
       };
       const failed = Object.entries(checks)
@@ -820,7 +810,7 @@ async function main() {
         "E2E-SESSION-revision-round-trip",
         failed.length === 0,
         failed.length === 0
-          ? `refs=${references.length} stored=${storedForSecond.length} v1=3 v2=2`
+          ? `refs=${references.length} stored=${storedForSecond.length} v2=3 v3=2`
           : `failed: ${failed.join("; ")}`,
       );
     }
