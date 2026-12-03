@@ -28,7 +28,6 @@ pub struct SystemGrep<'a> {
     pub ignore_root: &'a Path,
     pub root_kind: ToolRoot,
     pub scoped: bool,
-    pub include: Option<&'a str>,
     pub mode: &'a str,
     pub case_insensitive: bool,
     pub head_limit: usize,
@@ -102,11 +101,7 @@ fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<Value> {
     if req.scoped {
         args.push("--no-ignore-parent".into());
     }
-    args.extend(super::ignore_rules::rg_args(
-        req.ignore_root,
-        req.scoped,
-        req.include,
-    ));
+    args.extend(super::ignore_rules::rg_args(req.ignore_root, req.scoped));
     args.push("-e".into());
     args.push(req.pattern.to_string());
     args.push("--".into());

@@ -2233,11 +2233,6 @@ fn tool_grep(
         .map(|v| v.min(BUDGET_SEARCH.max_lines as u64) as usize)
         .filter(|v| *v > 0)
         .unwrap_or(GREP_DEFAULT_HEAD_LIMIT);
-    let include_pattern = args
-        .get("include")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
     let case_insensitive = args
         .get("caseInsensitive")
         .and_then(|v| v.as_bool())
@@ -2249,21 +2244,25 @@ fn tool_grep(
         search_dir.as_path()
     };
 
-    // Prefer a system `rg` when one is installed (Codex's search default).
-    // The result shape, budgets, newest-first order, and scoped-ignore rule
-    // stay host-defined; a missing or failing binary falls through.
-    if let Some(value) = grep_rg::try_system_rg(grep_rg::SystemGrep {
-        pattern,
-        search_dir: &search_dir,
-        workspace_root: root,
-        ignore_root,
-        root_kind,
-        scoped,
-        include: include_pattern,
-        mode,
-        case_insensitive,
-        head_limit,
-    }) {
+    // rg's include globs take precedence over the credential type filter.
+    // Apply custom includes only in the host walker.
+    if let Some(value) = include
+        .is_none()
+        .then(|| {
+            grep_rg::try_system_rg(grep_rg::SystemGrep {
+                pattern,
+                search_dir: &search_dir,
+                workspace_root: root,
+                ignore_root,
+                root_kind,
+                scoped,
+                mode,
+                case_insensitive,
+                head_limit,
+            })
+        })
+        .flatten()
+    {
         return Ok(mint_grep_tags(
             root,
             roots,
@@ -4309,16 +4308,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn workspace_search_keeps_plain_source_in_a_directory_with_a_credential_suffix() {
+    async fn workspace_search_keeps_plain_source_in_directories_with_credential_names() {
         let dir = tempfile::tempdir().unwrap();
         let scoped = dir.path().join("metadata.key");
         std::fs::create_dir(&scoped).unwrap();
         std::fs::write(scoped.join(".npmrc"), "needle\n").unwrap();
         std::fs::write(scoped.join("source.rs"), "needle\n").unwrap();
+        let env = dir.path().join(".env.local");
+        std::fs::create_dir(&env).unwrap();
+        std::fs::write(env.join("settings.rs"), "needle\n").unwrap();
 
         let workspace = Some(dir.path());
         let grep = |args| async move { execute_tool(workspace, None, "Grep", &args, 5_000).await };
         let check = || async {
+            let found = grep(json!({
+                "pattern": "needle", "outputMode": "filesWithMatches"
+            }))
+            .await;
+            assert!(found.ok);
+            let files = found.content["files"].as_array().unwrap();
+            assert_eq!(files.len(), 2);
+            assert!(files.contains(&json!(".env.local/settings.rs")));
+            assert!(files.contains(&json!("metadata.key/source.rs")));
+
             let found = grep(json!({
                 "path": "metadata.key", "include": "*", "pattern": "needle",
                 "outputMode": "filesWithMatches"

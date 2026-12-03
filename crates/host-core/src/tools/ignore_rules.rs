@@ -14,7 +14,6 @@
 //!    default), honored by unscoped walks.
 
 use ignore::WalkBuilder;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::workspace::normalize_lexical;
@@ -187,7 +186,7 @@ pub fn configure_walker(walker: &mut WalkBuilder, ignore_root: &Path, scoped: bo
 }
 
 /// Extra `rg` arguments implementing the same layers.
-pub fn rg_args(ignore_root: &Path, scoped: bool, include: Option<&str>) -> Vec<String> {
+pub fn rg_args(ignore_root: &Path, scoped: bool) -> Vec<String> {
     let mut args = Vec::new();
     if !scoped {
         for dir in DEFAULT_IGNORE_DIRS {
@@ -209,42 +208,38 @@ pub fn rg_args(ignore_root: &Path, scoped: bool, include: Option<&str>) -> Vec<S
             args.extend(["--ignore-file".into(), file.to_string_lossy().into_owned()]);
         }
     }
-    if let Some(include) = include {
-        args.extend(["--glob".into(), include.into()]);
-    }
-    // The last matching rg glob wins; a search include cannot override these.
+    args.extend(["--glob".into(), "!**/.git/objects".into()]);
+
+    // Types match only files and cannot re-include paths ignored by rg.
+    // Start with all files, then exclude credentials, then allow templates.
+    add_rg_type(&mut args, "pidesktopfiles", "*");
+    args.extend(["--type".into(), "pidesktopfiles".into()]);
     for name in SENSITIVE_FILE_NAMES {
-        args.extend(["--iglob".into(), format!("!{name}")]);
+        add_rg_type(&mut args, "pidesktopsecret", name);
     }
     for suffix in SENSITIVE_SUFFIXES {
-        args.extend(["--iglob".into(), format!("!*{suffix}")]);
+        add_rg_type(&mut args, "pidesktopsecret", &format!("?*{suffix}"));
     }
-    push_rg_env_exclusions(&mut args, "", ENV_TEMPLATE_SUFFIXES);
-    args.extend(["--glob".into(), "!**/.git/objects".into()]);
+    add_rg_type(&mut args, "pidesktopsecret", ".env.*");
+    args.extend(["--type-not".into(), "pidesktopsecret".into()]);
+    for suffix in ENV_TEMPLATE_SUFFIXES {
+        add_rg_type(&mut args, "pidesktoptemplate", &format!(".env{suffix}"));
+        add_rg_type(&mut args, "pidesktoptemplate", &format!(".env.*{suffix}"));
+    }
+    args.extend(["--type".into(), "pidesktoptemplate".into()]);
     args
 }
 
-// Positive globs would override ordinary ignores. Walk allowed suffixes from
-// right to left, emitting only exclusions for names that stop or diverge.
-fn push_rg_env_exclusions(args: &mut Vec<String>, matched: &str, endings: &[&str]) {
-    let mut next = BTreeMap::<char, Vec<&str>>::new();
-    for ending in endings {
-        let Some(ch) = ending.chars().next_back() else {
-            return; // A full template suffix makes every prefix safe.
-        };
-        next.entry(ch)
-            .or_default()
-            .push(&ending[..ending.len() - ch.len_utf8()]);
+fn add_rg_type(args: &mut Vec<String>, kind: &str, pattern: &str) {
+    let mut definition = format!("{kind}:");
+    for ch in pattern.chars() {
+        if ch.is_ascii_alphabetic() {
+            definition.extend(['[', ch.to_ascii_lowercase(), ch.to_ascii_uppercase(), ']']);
+        } else {
+            definition.push(ch);
+        }
     }
-    // When only the dot remains, the `.env.` prefix already supplies it.
-    if !endings.contains(&".") {
-        args.extend(["--iglob".into(), format!("!.env.{matched}")]);
-    }
-    let chars: String = next.keys().copied().collect();
-    args.extend(["--iglob".into(), format!("!.env.*[!{chars}]{matched}")]);
-    for (ch, remaining) in next {
-        push_rg_env_exclusions(args, &format!("{ch}{matched}"), &remaining);
-    }
+    args.extend(["--type-add".into(), definition]);
 }
 
 #[cfg(test)]
@@ -293,10 +288,10 @@ mod tests {
 
     #[test]
     fn rg_args_keep_only_denylist_when_scoped() {
-        let scoped = rg_args(Path::new("/nonexistent"), true, None);
-        assert!(scoped.contains(&"!*.pem".to_string()));
+        let scoped = rg_args(Path::new("/nonexistent"), true);
+        assert!(scoped.contains(&"--type-not".to_string()));
         assert!(!scoped.contains(&"!node_modules".to_string()));
-        let unscoped = rg_args(Path::new("/nonexistent"), false, None);
+        let unscoped = rg_args(Path::new("/nonexistent"), false);
         assert!(unscoped.contains(&"!node_modules".to_string()));
         assert!(unscoped.contains(&"!*.log".to_string()));
     }
@@ -308,6 +303,8 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("nested/.git/objects")).unwrap();
+        std::fs::create_dir(dir.path().join("nested/.env.local")).unwrap();
+        std::fs::write(dir.path().join(".ignore"), ".env.ignored.example\n").unwrap();
         for name in [
             ".npmrc",
             "nested/.NPMRC",
@@ -315,19 +312,23 @@ mod tests {
             ".env",
             ".env.local",
             ".ENV.PRODUCTION",
+            ".env.ignored.example",
             ".env.example.json",
             ".env.notexample",
             ".env.example",
             ".env.sample",
+            ".pem",
+            "nested/server.PEM",
             "nested/.env.dev.TEMPLATE",
+            "nested/.env.local/ordinary.rs",
             "source.rs",
         ] {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
-        for (scoped, include) in [(false, None), (true, Some("*"))] {
+        for scoped in [false, true] {
             let output = std::process::Command::new(&rg)
                 .args(["--files", "--no-config", "--hidden"])
-                .args(rg_args(dir.path(), scoped, include))
+                .args(rg_args(dir.path(), scoped))
                 .current_dir(dir.path())
                 .output()
                 .unwrap();
@@ -340,7 +341,10 @@ mod tests {
                 [
                     ".env.example",
                     ".env.sample",
+                    ".ignore",
+                    ".pem",
                     "nested/.env.dev.TEMPLATE",
+                    "nested/.env.local/ordinary.rs",
                     "source.rs"
                 ]
             );

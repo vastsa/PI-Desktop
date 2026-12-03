@@ -40,10 +40,11 @@ root) for:
 - credential files: `*.p12`, `*.pfx`, `credentials.json` (Google), and `.npmrc`
   regardless of contents
 
-File-name matching is case-insensitive. `Glob` and `Grep` drop matching files
-from their results silently; an explicit `Read`, `Write`, or `Edit` (including
-the `Edit` move destination) fails with `WORKSPACE_PATH_DENIED`, and an
-outside-path grant does not lift the denial. `Bash` is not filtered (§6).
+File-name matching is case-insensitive. `Glob` and `Grep` skip matching files
+without opening them, but can still traverse directories with matching names
+outside `.git/objects`. An explicit `Read`, `Write`, or `Edit` (including the
+`Edit` move destination) fails with `WORKSPACE_PATH_DENIED`, and an outside-path
+grant does not lift the denial. `Bash` is not filtered (§6).
 
 > Read may be allowed with an explicit permission prompt in a later revision;
 > MVP fails closed.
@@ -89,6 +90,9 @@ Syntax: gitignore-compatible subset.
 | Read | `WORKSPACE_PATH_DENIED` on a denylisted file; otherwise permission-gated when the explicit path is outside; `TOOL_DENIED` after denial |
 | Write/Edit | `WORKSPACE_PATH_DENIED` on a denylisted file or move destination; otherwise permission-gated when the explicit path is outside; `TOOL_DENIED` after denial |
 | Bash | path sandbox still enforced by host; ignore file does not expand bash powers |
+
+`Grep` with `include` uses the in-process walker so the include cannot
+override the denylist.
 
 ## 7. Diagnostics
 

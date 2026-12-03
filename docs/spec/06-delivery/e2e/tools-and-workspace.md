@@ -2139,10 +2139,11 @@ are withdrawn with ADR 0165.
 ## E2E-234: Workspace security denylist and ignore layers
 
 - **Preconditions**: A synthetic project containing `.env`, `.env.example`, `.npmrc`,
-  `server.pem`, `keys/id_rsa`, `notes.txt`, `node_modules/pkg/index.js`,
-  `generated/out.txt`, `debug.log`, and a root `.pi-desktopignore` with
-  `generated/`. Every fixture file except the ignore file contains the word
-  `needle`; use no real credentials. The session is Agent in `auto` mode.
+  `server.pem`, `keys/id_rsa`, `.env.local/settings.rs`, `notes.txt`,
+  `node_modules/pkg/index.js`, `generated/out.txt`, `debug.log`, and a root
+  `.pi-desktopignore` with `generated/`. Every fixture file except the ignore
+  file contains the word `needle`; use no real credentials. The session is Agent
+  in `auto` mode.
 - **Steps**: 1) Ask for `Read` of `.env`, `.npmrc`, and `.env.example`.
   2) Ask for `Write` and `Edit` of `.npmrc` and `Write` to `keys/id_rsa`.
   3) Run an unscoped `Grep` for `needle` and a `Glob` for `**/*`.
@@ -2151,10 +2152,11 @@ are withdrawn with ADR 0165.
   `PI_DESKTOP_DISABLE_RG=1`. 6) Read and write ordinary source.
 - **Expected**: Protected reads and changes fail with `WORKSPACE_PATH_DENIED`;
   `.npmrc` and `keys/id_rsa` remain unchanged. The template read and ordinary
-  source operations succeed. Unscoped searches include `notes.txt` and
-  `.env.example` but not `.env`, `.npmrc`, `server.pem`, `keys/id_rsa`,
-  `node_modules`, `generated`, or `debug.log`. The search scoped to `.npmrc`
-  returns no matches; each of the two other scoped searches returns one hit.
+  source operations succeed. Unscoped searches include `notes.txt`,
+  `.env.example`, and `.env.local/settings.rs` but not `.env`, `.npmrc`,
+  `server.pem`, `keys/id_rsa`, `node_modules`, `generated`, or `debug.log`.
+  The search scoped to `.npmrc` returns no matches; each of the two other
+  scoped searches returns one hit.
   The in-process walker and the `rg` fast path produce the same file set.
 - **Specs linked**: `03-runtime/15-workspace-ignore-rules.md`,
   `03-runtime/08-error-codes.md` §3.3, D032
@@ -2162,7 +2164,7 @@ are withdrawn with ADR 0165.
 - **Milestone**: M3+
 - **Status**: unit-covered by `crates/host-core/src/tools/mod.rs`
   (`security_denylist_blocks_read_write_edit_and_hides_search_results`,
-  `workspace_search_keeps_plain_source_in_a_directory_with_a_credential_suffix`,
+  `workspace_search_keeps_plain_source_in_directories_with_credential_names`,
   `recursive_workspace_search_does_not_follow_file_links`,
   `default_ignores_and_workspace_ignore_file_hide_unscoped_walks_only`) and
   `tools/ignore_rules.rs`. The rendered Electron journey is not automated.
