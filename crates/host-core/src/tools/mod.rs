@@ -263,25 +263,38 @@ impl ProcessOwnership {
     /// survive a normal exit. Timeout, cancellation, stop, and lifecycle-error
     /// paths keep the full kill semantics via terminate_fail_closed/close_now.
     #[cfg(windows)]
-    pub(crate) fn release(&mut self) {
+    pub(crate) fn release(&mut self) -> Result<(), String> {
         if let Some(job) = self.job.take() {
             // An all-zero limit set clears JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            // the only flag this code ever sets.
+            // the only flag this code ever sets. A failed call must be
+            // diagnosable (#2738 review): the containment state is unknown, so
+            // the supervisor marks the lifecycle failed instead of assuming
+            // the release succeeded.
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            unsafe {
+            let cleared = unsafe {
                 SetInformationJobObject(
                     job,
                     JobObjectExtendedLimitInformation,
                     (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
+                ) != 0
+            };
+            unsafe {
                 CloseHandle(job);
             }
+            if !cleared {
+                return Err(
+                    "SetInformationJobObject failed while releasing the shell runner job".into(),
+                );
+            }
         }
+        Ok(())
     }
 
     #[cfg(not(windows))]
-    pub(crate) fn release(&mut self) {}
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 
     /// On macOS distinguish a delivered stop from an already absent group.
     pub(crate) fn request_background_stop(&mut self, pid: u32) -> Result<bool, String> {
@@ -3397,7 +3410,9 @@ async fn run_foreground_bash(
     // behind: drop the job's kill-on-close containment instead of closing a
     // still-armed job (Drop would terminate the remaining members).
     if runner_exited_normally {
-        ownership.release();
+        // A failed release leaves the containment state unknown; the error is
+        // diagnosable but the drain must proceed (#2738 review).
+        let _ = ownership.release();
     }
     let drain_result = drain_output(
         &mut output_rx,
