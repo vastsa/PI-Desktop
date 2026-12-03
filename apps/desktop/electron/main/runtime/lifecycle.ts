@@ -85,6 +85,9 @@ export function createRuntimeLifecycle({
    * retry path (#2744 review).
    */
   const startHostNamed = async (): Promise<void> => {
+    // The launch boundary anchors evidence correlation: a Code Integrity event
+    // only proves THIS attempt's block when it happened at/after this time.
+    const launchStartedAtMs = Date.now();
     try {
       await startHost();
     } catch (error) {
@@ -100,6 +103,7 @@ export function createRuntimeLifecycle({
       }
       const evidence = await findCodeIntegrityBlockEvidence({
         executablePath: hostCorePath,
+        launchStartedAtMs,
       });
       if (!evidence) {
         logger.app(
