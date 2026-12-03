@@ -1588,7 +1588,7 @@ sklm: {
     mcpAdded: "已新增 {{name}}",
     mcpSaved: "已保存 {{name}}",
     mcpDuplicate: "此级别已存在相同 ID 或名称的 MCP 服务器。",
-    mcpSkippedOverCap: "超出同时连接上限，已配置但未连接。",
+    mcpSkippedOverCap: "超出同时连接上限，未纳入本项目的会话。",
     mcpProjectSubtitle: "仅在 {{project}} 中生效。",
     mcpEmpty: "此目录中没有 MCP 服务器",
     mcpMarket: {

@@ -123,7 +123,13 @@ export function AgentMcpPage() {
     return {
       global: global.servers ?? [],
       project: project.servers ?? [],
-      statuses: [...(global.statuses ?? []), ...(project.statuses ?? [])],
+      // The open workspace can differ from the project being viewed here, and
+      // over-cap admission is per workspace (#2734): global-row statuses must
+      // come from the project-scoped fetch, which names the viewed project.
+      statuses: [
+        ...((selectedProjectPath ? globalEffective : global).statuses ?? []),
+        ...(project.statuses ?? []),
+      ],
       globalOverrides: selectedProjectPath
         ? Object.fromEntries(
             deriveProjectOverrides(global.servers ?? [], globalEffective.servers ?? []),
@@ -633,7 +639,9 @@ export function AgentMcpPage() {
               </span>
             ) : null}
             {status?.skippedOverCap ? (
-              <span className="agent-capability-badge is-status is-failed">
+              // Not a transport failure: the server may even be connected for
+              // another workspace. What failed is this project's admission.
+              <span className="agent-capability-badge is-status is-over-cap">
                 {t("settings.mcpSkippedOverCap")}
               </span>
             ) : null}

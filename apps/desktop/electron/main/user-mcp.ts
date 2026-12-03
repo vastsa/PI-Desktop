@@ -102,7 +102,8 @@ export class UserMcpRuntime {
   // per project and a project server can override a global one.
   private workspaces = new Map<string, { projectPath: string | null; keys: string[] }>();
   // Servers left above the active cap at the last session assembly, keyed like
-  // `workspaces`. They stay configured but unconnected, and the flag must be
+  // `workspaces`. They were excluded from that workspace's session (a shared
+  // HTTP connection may still serve another workspace), and the flag must be
   // visible in their status instead of only in a log line (#2734).
   private skippedOverCap = new Map<string, Set<string>>();
   private options: UserMcpRuntimeOptions;

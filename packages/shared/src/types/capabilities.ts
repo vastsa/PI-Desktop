@@ -103,9 +103,10 @@ export type McpServerStatus = {
   hasOauth?: boolean;
   authRequired?: boolean;
   /**
-   * The server stayed above the per-workspace active-server cap, so the
-   * session assembler never connected it (#2734). Its configuration is
-   * intact; disable or remove other servers to bring it under the cap.
+   * The server stayed above the per-workspace active-server cap, so it was
+   * excluded from that workspace's session (#2734); it may still be connected
+   * for another workspace. Its configuration is intact; disable or remove
+   * other servers to bring it under the cap.
    */
   skippedOverCap?: boolean;
 };
