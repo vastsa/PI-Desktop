@@ -206,7 +206,7 @@ overrides:
 
 patchedDependencies:
   '@earendil-works/pi-agent-core@1.8.0': 6b0f73a0f81182104828f96515afc8f4ba6050fce6ce56d11f84aa4f7e29d5ec
-  '@earendil-works/pi-ai@1.8.0': ed584569c8be0c8265f40c27d72600ddb3325528515699b3114dc5566f8dda6a
+  '@earendil-works/pi-ai@1.8.0': a720506b3714d4839be643373fd4b50f1462d401e4d571999b31a7cc0315baf9
   '@earendil-works/pi-coding-agent@1.8.0': 65b1549dc1b9dfe44390207a14ed9598f19d43dcc9cdd9bc5bc1a352de05b3d1
 
 importers:
