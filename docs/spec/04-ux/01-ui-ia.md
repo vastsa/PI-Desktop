@@ -93,7 +93,9 @@ destination, chat as the home surface, tools and permissions inline.
   chrome; while Extensions is active, the sidebar Plugin market row performs one
   Back step as the only pointer affordance. Neither the main titlebar nor the
   sidebar has a notification action (D130/D117 superseded by issue #2431); the
-  durable local inbox keeps feeding sidebar outcome badges. In work-panel preview mode, MainChat is unmounted
+  durable local inbox feeds session outcome indicators in the sidebar. The Dock
+  and taskbar show the standard application icon without a task unread count.
+  In work-panel preview mode, MainChat is unmounted
   and a window-level 46px chrome row keeps New Task, sidebar, and native window
   controls available without owning a drag or no-drag rectangle across the
   panel. The panel header alone owns dragging in the preview pane; its actual
