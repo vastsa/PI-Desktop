@@ -490,11 +490,13 @@ export function createProjectSlice({
           // Recent projects are a best-effort renderer cache.
         }
       }
+      const isRemovedPath = (candidate?: string | null): boolean => {
+        const normalized = normalizeProjectPath(candidate);
+        return normalized !== null && removedKeys.has(normalized);
+      };
       const isOpen =
-        removedKeys.has(normalizeProjectPath(get().activeProjectPath)) ||
-        get().openProjectPaths.some(
-          (openPath) => removedKeys.has(normalizeProjectPath(openPath)),
-        );
+        isRemovedPath(get().activeProjectPath) ||
+        get().openProjectPaths.some((openPath) => isRemovedPath(openPath));
       if (isOpen) {
         // A broken fallback open project (missing directory) must not abort
         // the remaining cleanup or the list refresh below (#2719).
@@ -504,13 +506,12 @@ export function createProjectSlice({
           // Deletion already succeeded on the host; drop stale state instead.
           set((current) => ({
             openProjectPaths: current.openProjectPaths.filter(
-              (openPath) => !removedKeys.has(normalizeProjectPath(openPath)),
+              (openPath) => isRemovedPath(openPath),
             ),
             openProjects: current.openProjects.filter(
-              (project) => !removedKeys.has(normalizeProjectPath(project.path)),
+              (project) => isRemovedPath(project.path),
             ),
-            ...(current.workspace &&
-            removedKeys.has(normalizeProjectPath(current.workspace.path))
+            ...(current.workspace && isRemovedPath(current.workspace.path)
               ? { workspace: null, activeProjectPath: undefined }
               : {}),
           }));
