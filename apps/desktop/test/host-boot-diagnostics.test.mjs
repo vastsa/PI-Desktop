@@ -140,32 +140,94 @@ test("a Windows spawn UNKNOWN block is recognised and named", () => {
 });
 
 test("Code Integrity evidence gates the fatal branch", async () => {
+  const now = () => Date.parse("2026-12-04T03:00:00.000Z");
+  const actualPath = "C:\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe";
+  const xmlEvent = (time, processName) =>
+    `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">` +
+    `<System><TimeCreated SystemTime="${time}"/></System>` +
+    `<EventData><Data Name="ProcessName">${processName}</Data></EventData></Event>`;
   const calls = [];
   const run = (cmd, args, opts, cb) => {
     calls.push([cmd, args.join(" ")]);
-    if (calls.length === 1) cb(null, "Event ID: 3033\npi-desktop-host-core.exe was blocked");
+    if (calls.length === 1)
+      cb(null, xmlEvent("2026-12-04T02:59:30.000Z", actualPath));
     else if (calls.length === 2) cb(new Error("no events"), "");
-    else cb(null, "Event ID: 3033\nsome-other.exe was blocked");
+    else if (calls.length === 3)
+      // Stale event: same install path but from a much earlier session.
+      cb(null, xmlEvent("2026-12-03T09:00:00.000Z", actualPath));
+    else if (calls.length === 4)
+      // Same-named executable in a different install directory.
+      cb(
+        null,
+        xmlEvent(
+          "2026-12-04T02:59:30.000Z",
+          "C:\\OtherApp\\pi-desktop-host-core.exe",
+        ),
+      );
+    else if (calls.length === 5)
+      // Recent but basename-only: cannot be correlated to an install location.
+      cb(null, xmlEvent("2026-12-04T02:59:30.000Z", "pi-desktop-host-core.exe"));
+    else cb(null, "");
   };
+  const options = { platform: "win32", run, executablePath: actualPath, now };
   assert.equal(
-    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    await findCodeIntegrityBlockEvidence(options),
     true,
-    "a Code Integrity block event naming host-core is evidence",
+    "a recent Code Integrity block event naming THIS executable path is evidence",
   );
   assert.match(calls[0][1], /CodeIntegrity/);
   assert.equal(
-    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    await findCodeIntegrityBlockEvidence(options),
     false,
     "a failed log query is no evidence — the retry path stays",
   );
   assert.equal(
-    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    await findCodeIntegrityBlockEvidence(options),
     false,
-    "block events for other executables are no evidence",
+    "a stale same-path block event is no evidence for this launch",
   );
   assert.equal(
-    await findCodeIntegrityBlockEvidence({ platform: "linux", run }),
+    await findCodeIntegrityBlockEvidence(options),
     false,
+    "a same-named executable in another install directory is no evidence",
+  );
+  assert.equal(
+    await findCodeIntegrityBlockEvidence(options),
+    false,
+    "a basename-only event cannot be correlated to this install",
+  );
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({ platform: "linux", run, now, executablePath: actualPath }),
+    false,
+  );
+  // Volume-device spellings must match drive-letter spellings below the root.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: (_c, _a, _o, cb) =>
+        cb(
+          null,
+          xmlEvent(
+            "2026-12-04T02:59:30.000Z",
+            "\\Device\\HarddiskVolume3\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe",
+          ),
+        ),
+      now,
+      executablePath: actualPath,
+    }),
+    true,
+    "\\Device\\HarddiskVolumeN spellings correlate with the drive-letter path",
+  );
+  // Without a resolvable executable path nothing can be correlated reliably.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: (_c, _a, _o, cb) => cb(null, xmlEvent("2026-12-04T02:59:30.000Z", actualPath)),
+      now,
+      executablePath: null,
+    }),
+    false,
+    "no reliable path correlation — keep the retry path",
   );
 });
 
@@ -174,7 +236,7 @@ test("main stops restarting on a Windows block and pushes a named status", () =>
   // a Code Integrity event first and otherwise rethrows the neutral error, so
   // the supervisor's normal retry path stays (#2744 review).
   assert.match(lifecycleSrc, /if \(!isWindowsSpawnBlocked\(process\.platform, message\)\) throw error;/);
-  assert.match(lifecycleSrc, /const evidence = await findCodeIntegrityBlockEvidence\(\);/);
+  assert.match(lifecycleSrc, /const evidence = await findCodeIntegrityBlockEvidence\(\{\s*executablePath: hostCorePath,\s*\}\);/);
   assert.match(lifecycleSrc, /if \(!evidence\)[\s\S]*?throw error;/);
   assert.match(lifecycleSrc, /throw new WindowsExecutableBlockedError\(\);/);
   assert.doesNotMatch(
