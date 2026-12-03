@@ -19,13 +19,15 @@ function createClient(t, fixture, options = {}) {
 const initializes = (fixture) => fixture.requests.filter(({ message }) => message.method === "initialize");
 const toolCalls = (fixture) => fixture.requests.filter(({ message }) => message.method === "tools/call");
 
-test("a session 404 recovers the same tool call with a fresh handshake and no duplicate execution", async (t) => {
+test("a session 404 repairs the connection for the next explicit call without replay", async (t) => {
   const fixture = await startSessionServer(t);
   const client = createClient(t, fixture);
   await client.connect();
   assert.equal(describeMcpContent((await client.callTool("echo", { first: true })).content), '{"first":true}');
   fixture.expire();
 
+  await assert.rejects(client.callTool("echo", { expiredCall: true }), { code: "HTTP_ERROR", status: 404 });
+  assert.equal(fixture.executions.length, 1, "the failed call is not resent");
   const result = await client.callTool("echo", { afterExpiry: true });
 
   assert.equal(describeMcpContent(result.content), '{"afterExpiry":true}');
@@ -56,14 +58,17 @@ test("concurrent expired calls share a handshake, including a late old-session 4
   };
   const first = client.callTool("echo", { first: true });
   const late = client.callTool("echo", { late: true });
-  const outcomes = Promise.all([first, late]);
-  await first;
+  const outcomes = Promise.allSettled([first, late]);
+  await assert.rejects(first, { code: "HTTP_ERROR", status: 404 });
   releaseLate.resolve();
-  await outcomes;
+  for (const result of await outcomes) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.status, 404);
+  }
   await client.ping();
   assert.equal(initializes(fixture).length, 2);
-  assert.equal(fixture.executions.length, 2);
-  assert.equal(toolCalls(fixture).length, 4);
+  assert.equal(fixture.executions.length, 0);
+  assert.equal(toolCalls(fixture).length, 2);
   assert.equal(client.isConnected(), true);
 });
 
@@ -86,6 +91,7 @@ test("an accepted call on the retiring connection finishes once without closing 
   const held = client.callTool("echo", { held: true });
   await accepted.promise;
   fixture.expire();
+  await assert.rejects(client.callTool("echo", { expiredCall: true }), { status: 404 });
   await client.callTool("echo", { recovered: true });
   release.resolve();
   assert.equal(describeMcpContent((await held).content), "accepted once");
@@ -95,19 +101,19 @@ test("an accepted call on the retiring connection finishes once without closing 
   assert.equal(toolCalls(fixture).length, 3);
 });
 
-test("persistent session 404 is retried once and a later explicit call can recover", async (t) => {
+test("persistent session 404 reconnects once without replay and a later explicit call can succeed", async (t) => {
   const fixture = await startSessionServer(t);
   const client = createClient(t, fixture);
   await client.connect();
   fixture.rejectCalls = true;
   await assert.rejects(client.callTool("echo", {}), { code: "HTTP_ERROR", status: 404 });
   assert.equal(initializes(fixture).length, 2);
-  assert.equal(toolCalls(fixture).length, 2);
+  assert.equal(toolCalls(fixture).length, 1);
   assert.equal(fixture.executions.length, 0);
-  assert.equal(client.isConnected(), false);
+  assert.equal(client.isConnected(), true);
   fixture.rejectCalls = false;
   await client.callTool("echo", {});
-  assert.equal(initializes(fixture).length, 3);
+  assert.equal(initializes(fixture).length, 2);
   assert.equal(fixture.executions.length, 1);
 });
 
@@ -127,14 +133,15 @@ test("a failed recovery handshake is bounded and the next explicit call can try 
   assert.equal(fixture.executions.length, 1);
 });
 
-test("recovery refuses a tool removed from the new catalog", async (t) => {
+test("recovery refreshes removed tools while preserving the original failure", async (t) => {
   const fixture = await startSessionServer(t);
   const client = createClient(t, fixture);
   await client.connect();
   fixture.expire();
   fixture.tools = [{ name: "replacement" }];
-  await assert.rejects(client.callTool("echo", {}), { code: "TOOL_NOT_FOUND" });
+  await assert.rejects(client.callTool("echo", {}), { code: "HTTP_ERROR", status: 404 });
   assert.deepEqual(client.getTools().map(({ name }) => name), ["replacement"]);
+  await assert.rejects(client.callTool("echo", {}), { code: "TOOL_NOT_FOUND" });
   assert.equal(toolCalls(fixture).length, 1);
   assert.equal(fixture.executions.length, 0);
 });
@@ -162,9 +169,12 @@ test("cancelling one recovery waiter preserves a concurrent caller's handshake",
   const [cancelledResult, peerResult] = await outcomes;
   assert.equal(cancelledResult.status, "rejected");
   assert.equal(cancelledResult.reason.code, "TOOL_ABORTED");
-  assert.equal(peerResult.status, "fulfilled");
+  assert.equal(peerResult.status, "rejected");
+  assert.equal(peerResult.reason.status, 404);
   assert.equal(initializes(fixture).length, 2);
-  assert.deepEqual(fixture.executions.map(({ message }) => message.params.arguments), [{ peer: true }]);
+  assert.equal(fixture.executions.length, 0);
+  await client.callTool("echo", { separateExplicitCall: true });
+  assert.equal(fixture.executions.length, 1);
 });
 
 test("closing during recovery prevents resurrection and stale cleanup cannot close a later connection", { timeout: 5_000 }, async (t) => {
@@ -333,10 +343,34 @@ test("a call arriving during recovery validates the fresh catalog before dispatc
   const joining = client.callTool("echo", { joining: true });
   const results = Promise.allSettled([first, joining]);
   release.resolve();
-  for (const result of await results) {
-    assert.equal(result.status, "rejected");
-    assert.equal(result.reason.code, "TOOL_NOT_FOUND");
-  }
+  const [original, newcomer] = await results;
+  assert.equal(original.status, "rejected");
+  assert.equal(original.reason.status, 404);
+  assert.equal(newcomer.status, "rejected");
+  assert.equal(newcomer.reason.code, "TOOL_NOT_FOUND");
   assert.equal(fixture.executions.length, 0);
   assert.equal(toolCalls(fixture).length, 1);
+});
+
+
+test("a generic HTTP 404 after execution reconnects but never replays an unknown outcome", async (t) => {
+  const fixture = await startSessionServer(t);
+  const client = createClient(t, fixture);
+  await client.connect();
+  let replacedResponse = false;
+  fixture.onRequest = (request, res) => {
+    if (request.message.method !== "tools/call" || replacedResponse) return false;
+    replacedResponse = true;
+    fixture.executions.push(request);
+    res.writeHead(404, { "content-type": "text/plain" }).end("Not Found");
+    return true;
+  };
+  await assert.rejects(client.callTool("echo", { ambiguous: true }), { code: "HTTP_ERROR", status: 404 });
+  assert.equal(initializes(fixture).length, 2);
+  assert.equal(toolCalls(fixture).length, 1);
+  assert.deepEqual(fixture.executions.map(({ message }) => message.params.arguments), [{ ambiguous: true }]);
+  assert.equal(client.isConnected(), true);
+  await client.callTool("echo", { separateExplicitCall: true });
+  assert.equal(initializes(fixture).length, 2);
+  assert.equal(fixture.executions.length, 2);
 });

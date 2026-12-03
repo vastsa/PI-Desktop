@@ -57,6 +57,8 @@ test("E2E-MCP-HTTP-session-expiry: a registered tool recovers without Test conne
   assert.equal(describeMcpContent(first.content), '{"beforeExpiry":true}');
   fixture.expire();
   fixture.tools = [{ name: "echo" }, { name: "new_tool" }];
+  await assert.rejects(runtime.callTool(name, { expiredCall: true }, project), { code: "HTTP_ERROR", status: 404 });
+  assert.equal(fixture.executions.length, 1, "the failed invocation must not be replayed");
   const recovered = await runtime.callTool(name, { afterExpiry: true }, project);
   assert.equal(describeMcpContent(recovered.content), '{"afterExpiry":true}');
   assert.equal(fixture.executions.length, 2);
@@ -70,14 +72,29 @@ test("E2E-MCP-HTTP-session-expiry: a registered tool recovers without Test conne
   fixture.expire();
   fixture.rejectCalls = true;
   await assert.rejects(runtime.callTool(name, {}, project), { code: "HTTP_ERROR", status: 404 });
-  assert.equal(initializes().length, 3, "persistent expiry has only one recovery attempt");
-  assert.equal(runtime.statusFor("expiry-e2e").state, "failed");
-  assert.deepEqual(await runtime.toolsForProject(project), []);
-  assert.equal(initializes().length, 3, "assembly must not redial a failed server");
+  assert.equal(initializes().length, 3, "one failed call repairs the session at most once");
+  assert.equal(runtime.statusFor("expiry-e2e").state, "ready");
+  assert.equal((await runtime.toolsForProject(project)).length, 2);
+  assert.equal(initializes().length, 3, "assembly reuses the repaired connection");
   fixture.rejectCalls = false;
   await runtime.callTool(name, { laterExplicitCall: true }, project);
-  assert.equal(initializes().length, 4);
+  assert.equal(initializes().length, 3);
   assert.equal(fixture.executions.length, 3);
+
+  let replacedResponse = false;
+  fixture.onRequest = (request, res) => {
+    if (request.message.method !== "tools/call" || replacedResponse) return false;
+    replacedResponse = true;
+    fixture.executions.push(request);
+    res.writeHead(404, { "content-type": "text/plain" }).end("Not Found");
+    return true;
+  };
+  await assert.rejects(runtime.callTool(name, { outcomeUnknown: true }, project), { status: 404 });
+  assert.equal(fixture.executions.length, 4, "an executed call followed by a generic 404 is not replayed");
+  assert.equal(initializes().length, 4);
+  await runtime.callTool(name, { nextSeparateCall: true }, project);
+  assert.equal(fixture.executions.length, 5);
+  assert.equal(initializes().length, 4);
 
   await host.call("mcp.setEnabled", { id: "expiry-e2e", level: "global", enabled: false });
   await refresh();

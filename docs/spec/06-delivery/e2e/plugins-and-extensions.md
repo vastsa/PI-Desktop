@@ -3670,19 +3670,23 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
      tools with the real user MCP runtime, and call the discovered tool.
   2. Delete the server-side session while keeping its endpoint available; call
-     the same tool again without searching or testing the connection.
-  3. Reject the new session too, verify bounded failure, then restore the server
-     and call again. Disable it through the real registry and try once more.
+     the tool, observe its failure and automatic session repair, then make a
+     separate explicit call without searching or testing the connection.
+  3. Reject another call, verify bounded repair without tool replay, restore the
+     server and call again. Also execute an echo but replace its HTTP response
+     with a generic `404`; verify one execution and a preserved failure. Disable
+     the server through the real registry and try once more.
   4. In focused integration coverage, hold old replies and recovery initialization
      to exercise concurrency, cancellation, close, configuration/scope changes,
      both orderings of an expired settings probe and pending call, completed
      background recovery after caller cancellation/timeout, removed tools, and
      the original call deadline.
 - **Expected**: One fresh initialization without the stale id, refreshed tool
-  catalog and ready status, and one execution per successful logical call. Calls
-  rejected by session `404` are re-sent at most once; concurrent calls share
-  recovery. No retry loop, stale connection resurrection, or dispatch after
-  disablement. Ordinary failures and already accepted executions are not replayed.
+  catalog and ready status. The failed call remains failed and is never resent,
+  whether the `404` was genuine session expiry or a generic post-execution
+  failure. Separate explicit calls reuse the new session; concurrent failures
+  share recovery. No retry loop, stale connection resurrection, dispatch after
+  disablement, or replay of an accepted execution.
 - **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038; ADR 0056.
 - **Acceptance**: E — Tools and permissions; G — Plugin lifecycle; Quality.
 - **Milestone**: Maintenance.

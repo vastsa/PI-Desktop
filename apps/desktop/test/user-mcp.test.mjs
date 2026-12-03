@@ -1040,7 +1040,8 @@ test("HTTP session recovery refreshes the runtime's status and newly discovered 
   await rt.callTool("mcp_expired_echo", {}, "/repo");
   fixture.expire();
   fixture.tools = [{ name: "echo" }, { name: "new_tool" }];
-  await rt.callTool("mcp_expired_echo", {}, "/repo");
+  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 404 });
+  await rt.callTool("mcp_expired_new_tool", {}, "/repo");
   const status = rt.statusFor("expired");
   assert.equal(status.state, "ready");
   assert.equal(status.toolCount, 2);
@@ -1055,7 +1056,7 @@ test("a removed tool still refreshes the recovered HTTP catalog and is not repla
   await rt.toolsForProject("/repo");
   fixture.expire();
   fixture.tools = [{ name: "replacement" }];
-  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { code: "TOOL_NOT_FOUND" });
+  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { code: "HTTP_ERROR", status: 404 });
   assert.equal(rt.statusFor("expired").state, "ready");
   assert.deepEqual(rt.statusFor("expired").toolNames, ["replacement"]);
   assert.equal(rt.hasTool("mcp_expired_replacement"), true);
@@ -1097,9 +1098,12 @@ test("a second runtime call during HTTP session recovery awaits the same discove
   const second = rt.callTool("mcp_expired_echo", { second: true }, "/repo");
   const results = Promise.allSettled([first, second]);
   release.resolve();
-  assert.ok((await results).every((result) => result.status === "fulfilled"));
+  const [original, newcomer] = await results;
+  assert.equal(original.status, "rejected");
+  assert.equal(original.reason.status, 404);
+  assert.equal(newcomer.status, "fulfilled");
   assert.equal(fixture.requests.filter(({ message }) => message.method === "initialize").length, 2);
-  assert.equal(fixture.executions.length, 2);
+  assert.equal(fixture.executions.length, 1);
   assert.equal(rt.statusFor("expired").state, "ready");
 });
 
@@ -1153,7 +1157,7 @@ test("a late settings ping cannot mark a freshly recovered HTTP session failed",
   const probe = rt.refreshStatuses("/repo");
   await pingSent.promise;
   fixture.expire();
-  await rt.callTool("mcp_expired_echo", {}, "/repo");
+  await assert.rejects(rt.callTool("mcp_expired_echo", {}, "/repo"), { status: 404 });
   release.resolve();
   await probe;
   assert.equal(rt.statusFor("expired").state, "ready");
@@ -1177,10 +1181,11 @@ test("a session-expired probe before a pending call's 404 cannot pin recovery as
   fixture.expire();
   fixture.tools = [{ name: "echo" }, { name: "new_tool" }];
   const pending = rt.callTool("mcp_expired_echo", {}, "/repo");
+  const rejected = assert.rejects(pending, { status: 404 });
   await callSent.promise;
   await rt.refreshStatuses("/repo");
   release.resolve();
-  await pending;
+  await rejected;
   assert.equal(rt.statusFor("expired").state, "ready");
   assert.equal(rt.statusFor("expired").toolCount, 2);
   assert.equal(rt.hasTool("mcp_expired_new_tool"), true);

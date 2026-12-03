@@ -356,8 +356,8 @@ export class UserMcpRuntime {
           errorCode: "TOOL_NOT_FOUND",
         });
       }
-      // Only the client can identify a session-404 rejection before dispatch;
-      // this runtime must not replay arbitrary failed tools/call responses.
+      // The client repairs stateful HTTP sessions, but neither layer may replay
+      // a failed tools/call whose execution outcome is unknown.
       try {
         const result = await entry.client.callTool(found.toolName, args, signal, assertActive);
         this.adoptConnectedTools(entry);

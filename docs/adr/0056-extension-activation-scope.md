@@ -54,9 +54,10 @@ app-local `<data>/agent-capabilities/mcp.json`, exposed as `mcp.list`,
 the processes in `UserMcpRuntime`, reusing the plugin bridge's `McpServerClient`:
 a server connects when a session that can see it is assembled. A failed handshake
 is not redialled by session assembly, but a later explicit tool call can retry it.
-A stateful HTTP session-404 rejection permits one shared re-handshake, fresh tool
-validation, and one re-send within the original call deadline; arbitrary execution
-failures are never replayed. An edit that changes transport, command, args, env,
+A stateful HTTP `404` permits one shared re-handshake and fresh tool discovery
+within the original call deadline, without resending the failed tool call. HTTP
+status alone does not prove a pre-dispatch rejection, so the unknown execution
+outcome remains a failure; later explicit calls use the repaired connection. An edit that changes transport, command, args, env,
 url, or headers drops the connection while label,
 description, or scope do not. Tool names carry the `mcp_` prefix
 (`userMcpToolName`), distinct from the bridge's `plugin_`, so an audit line names

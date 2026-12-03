@@ -347,42 +347,42 @@ export class McpServerClient {
 
   async callTool(toolName: string, args: unknown, signal?: AbortSignal, beforeDispatch?: () => void): Promise<unknown> {
     const lifecycle = this.lifecycle;
-    let validateCatalog = !this.isConnected();
     await this.waitForConnection(signal);
     const started = Date.now();
     const deadline = started + (this.opts.callTimeoutMs ?? MCP_CALL_TIMEOUT_MS);
+    const assertActive = () => {
+      if (lifecycle !== this.lifecycle) throw mcpError("UNAVAILABLE", "mcp session closed");
+      if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
+      beforeDispatch?.();
+    };
     try {
-      for (let attempt = 0; ; attempt += 1) {
-        if (lifecycle !== this.lifecycle) throw mcpError("UNAVAILABLE", "mcp session closed");
-        if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
-        beforeDispatch?.();
-        // This includes calls that joined another caller's recovery handshake.
-        if (validateCatalog && !this.tools.some((tool) => tool.name === toolName)) {
-          throw mcpError("TOOL_NOT_FOUND", `unknown mcp tool: ${toolName}`);
-        }
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw mcpError("TIMEOUT", "mcp tool call timed out");
-        let result: { content?: unknown; isError?: boolean } | null;
-        try {
-          result = (await this.request("tools/call", { name: toolName, arguments: args ?? {} }, remaining, signal)) as {
-            content?: unknown; isError?: boolean;
-          } | null;
-        } catch (error) {
-          // A session 404 rejects the request before tool dispatch. Other failures
-          // may follow a mutation and must never replay tools/call.
-          if (attempt > 0 || !(error instanceof McpHttpSessionExpiredError)) throw error;
-          if (lifecycle !== this.lifecycle) throw mcpError("UNAVAILABLE", "mcp session closed");
-          beforeDispatch?.();
-          await this.waitForConnection(signal, deadline - Date.now());
-          validateCatalog = true;
-          continue;
-        }
-        if (result && typeof result === "object" && result.isError) {
-          throw mcpError("TOOL_FAILED", describeMcpContent(result.content) || "mcp tool failed");
-        }
-        this.audit(true, toolName, Date.now() - started);
-        return result ?? null;
+      assertActive();
+      // This includes new calls that joined another caller's recovery handshake.
+      if (!this.tools.some((tool) => tool.name === toolName)) {
+        throw mcpError("TOOL_NOT_FOUND", `unknown mcp tool: ${toolName}`);
       }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw mcpError("TIMEOUT", "mcp tool call timed out");
+      let result: { content?: unknown; isError?: boolean } | null;
+      try {
+        result = (await this.request("tools/call", { name: toolName, arguments: args ?? {} }, remaining, signal)) as {
+          content?: unknown; isError?: boolean;
+        } | null;
+      } catch (error) {
+        if (error instanceof McpHttpSessionExpiredError) {
+          // A proxy or handler may return 404 after execution. Repair the session
+          // for later explicit calls, but never replay an unknown tool outcome.
+          assertActive();
+          await this.waitForConnection(signal, deadline - Date.now());
+          assertActive();
+        }
+        throw error;
+      }
+      if (result && typeof result === "object" && result.isError) {
+        throw mcpError("TOOL_FAILED", describeMcpContent(result.content) || "mcp tool failed");
+      }
+      this.audit(true, toolName, Date.now() - started);
+      return result ?? null;
     } catch (error) {
       this.audit(false, toolName, Date.now() - started, error);
       throw error;

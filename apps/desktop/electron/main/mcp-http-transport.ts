@@ -6,7 +6,7 @@ const MAX_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 type McpError = Error & { code?: string; status?: number };
 
-/** Only a stateful request rejected at the HTTP session boundary can be replayed. */
+/** A stateful HTTP 404 invalidates the session, without proving whether a tool ran. */
 export class McpHttpSessionExpiredError extends Error {
   readonly code = "HTTP_ERROR";
   readonly status = 404;
