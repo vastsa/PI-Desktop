@@ -201,3 +201,65 @@ test("a restored dismissal blocks that release and a newer release resumes autom
   assert.deepEqual(persisted, [null]);
   controller.dispose();
 });
+
+test("a manual check clears a session-only dismissal while the download is in flight", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  assert.equal(controller.getState().status, "downloading");
+
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  // An explicit manual check re-surfaces the banner even though the check
+  // itself cannot run while a download is in flight, without restarting the
+  // download or touching install-on-quit or persistence (#2725).
+  await controller.check({ manual: true });
+
+  assert.equal(controller.getState().status, "downloading");
+  assert.equal(controller.getState().dismissed, false);
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(persisted, []);
+  controller.dispose();
+});
+
+test("a manual check clears a session-only dismissal after the download finished", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  await controller.dismiss();
+
+  updater.emit("update-downloaded", {
+    version: updater.nextVersion,
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  assert.equal(controller.getState().status, "downloaded");
+  assert.equal(controller.getState().dismissed, true);
+
+  // The same explicit reconsideration applies once the release is staged:
+  // the manual check clears the session-only dismissal so the banner and
+  // Settings entry come back, without re-running the check itself.
+  await controller.check({ manual: true });
+
+  assert.equal(controller.getState().status, "downloaded");
+  assert.equal(controller.getState().dismissed, false);
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(persisted, []);
+  controller.dispose();
+});

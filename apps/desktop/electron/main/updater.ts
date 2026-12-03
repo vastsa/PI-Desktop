@@ -637,6 +637,17 @@ export class AppUpdaterController {
       this.state.status === "downloading" ||
       this.state.status === "downloaded"
     ) {
+      // A download is already in flight or staged, so there is nothing to
+      // re-check. But an explicit manual check is still an explicit request
+      // to reconsider a dismissed release (#2725): clear a session-only
+      // banner dismissal so the banner comes back once the download
+      // settles, without touching the staged download or install-on-quit.
+      // Only the session flag is cleared here: nothing is persisted and no
+      // download is restarted.
+      if (options.manual && this.sessionDismissedVersion) {
+        this.sessionDismissedVersion = undefined;
+        this.setState({ dismissed: false });
+      }
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);
