@@ -57,6 +57,51 @@ const DEVICE_VOLUME_ROOT_RE = /^\\device\\harddiskvolume(\d+)/;
 const UNC_ROOT_RE = /^\\\\[^\\]+\\[^\\]+/;
 
 /**
+ * Production volume-identity resolver: ask Windows itself which drive letter
+ * each `\Device\HarddiskVolumeN` maps to. `QueryDosDevice` is the canonical
+ * API (the same one the OS uses to resolve DOS devices), so this never
+ * guesses a mapping from the drive-letter suffix of a path. Runs one
+ * PowerShell process over all fixed-letter candidates; any failure (PS
+ * unavailable, timeout, unparsable output) yields null and the caller keeps
+ * the conservative no-mapping behavior. Only reached on the Windows spawn
+ * failure path, so the startup cost never touches a healthy boot.
+ */
+const QUERY_DOS_DEVICE_SCRIPT =
+  "Add-Type -Namespace Win32 -Name DosDevices -MemberDefinition " +
+  "'[DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] " +
+  "public static extern uint QueryDosDevice(string lpDeviceName, " +
+  "System.Text.StringBuilder lpTargetPath, int max);'; " +
+  "foreach ($c in [char[]](67..90)) { " +
+  "$sb=New-Object System.Text.StringBuilder 1024; " +
+  "$letter=$c.ToString()+':'; " +
+  "if ([Win32.DosDevices]::QueryDosDevice($letter, $sb, 1024) -gt 0) { " +
+  "Write-Output ($letter+' '+$sb.ToString()) } }";
+
+const VOLUME_MAP_LINE_RE =
+  /^([A-Za-z]:)\s+(\\Device\\HarddiskVolume\d+)\s*$/;
+
+export function resolveWindowsDeviceVolumeMap(
+  run: ExecFileFn = execFile,
+): Promise<Map<string, string> | null> {
+  return new Promise((resolve) => {
+    run(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", QUERY_DOS_DEVICE_SCRIPT],
+      { timeout: 5_000 },
+      (error, stdout) => {
+        if (error || typeof stdout !== "string") return resolve(null);
+        const map = new Map<string, string>();
+        for (const line of String(stdout).split(/\r?\n/)) {
+          const match = line.match(VOLUME_MAP_LINE_RE);
+          if (match) map.set(normalizeWindowsPath(match[2]), match[1]);
+        }
+        resolve(map.size > 0 ? map : null);
+      },
+    );
+  });
+}
+
+/**
  * Identity of the volume a path lives on, when it can be told reliably:
  * `drive:c` for drive-letter roots, `device:3` for `\Device\HarddiskVolume3`
  * (the number IS the volume identity), `unc:server\share` for UNC roots.
@@ -156,7 +201,7 @@ function parseBlockEvents(xml: string): ParsedBlockEvent[] {
  * this launch in time and location — absence of reliable evidence keeps the
  * retry path (#2744 review).
  */
-export function findCodeIntegrityBlockEvidence(
+export async function findCodeIntegrityBlockEvidence(
   options: {
     platform?: string;
     run?: ExecFileFn;
@@ -183,6 +228,20 @@ export function findCodeIntegrityBlockEvidence(
   if (typeof options.launchStartedAtMs !== "number" || !Number.isFinite(options.launchStartedAtMs))
     return Promise.resolve(false);
   const launchStartedAtMs = options.launchStartedAtMs;
+  // Production volume identity comes from Windows itself (QueryDosDevice via
+  // PowerShell) when the caller does not supply a resolver. A failed or
+  // unparsable resolution keeps the conservative no-mapping behavior: a
+  // device-volume event spelling then never matches, and the retry path
+  // stays. An explicit `mapDeviceVolume` (tests) always wins.
+  const volumeMap = options.mapDeviceVolume
+    ? null
+    : await resolveWindowsDeviceVolumeMap(run);
+  const mapDeviceVolume =
+    options.mapDeviceVolume ??
+    (volumeMap
+      ? (deviceVolume: string) =>
+          volumeMap.get(normalizeWindowsPath(deviceVolume)) ?? null
+      : undefined);
   return new Promise((resolve) => {
     run(
       "wevtutil",
@@ -206,14 +265,19 @@ export function findCodeIntegrityBlockEvidence(
           const age = at - event.timeMs;
           if (age < -FUTURE_SKEW_MS || age > CODE_INTEGRITY_EVIDENCE_WINDOW_MS)
             continue;
-          if (event.timeMs < launchStartedAtMs - FUTURE_SKEW_MS) continue;
+          // Strict lower bound: an event recorded BEFORE this launch attempt
+          // started is known history — an adjacent earlier attempt (or any
+          // pre-launch event) must never become evidence for this one, no
+          // matter how close it is. Clock-skew tolerance applies only to the
+          // future side, where a writer ahead of us is distinguishable.
+          if (event.timeMs < launchStartedAtMs) continue;
           // Path correlation: the event must name this install's executable.
           // A basename-only record cannot be tied to an install location and
           // stays unreliable.
           const correlated = event.paths.some((p) =>
             p.includes("\\") || p.includes("/")
               ? windowsExecutablePathsReferToSameBinary(executablePath, p, {
-                  mapDeviceVolume: options.mapDeviceVolume,
+                  mapDeviceVolume,
                 })
               : false,
           );

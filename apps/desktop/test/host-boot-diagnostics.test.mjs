@@ -22,6 +22,7 @@ import {
   findCodeIntegrityBlockEvidence,
   isWindowsExecutableBlockedError,
   isWindowsSpawnBlocked,
+  resolveWindowsDeviceVolumeMap,
   WINDOWS_EXECUTABLE_BLOCKED_STATUS,
   WindowsExecutableBlockedError,
 } from "../electron/main/windows-app-control.ts";
@@ -147,27 +148,25 @@ test("Code Integrity evidence gates the fatal branch", async () => {
     `<System><TimeCreated SystemTime="${time}"/></System>` +
     `<EventData><Data Name="ProcessName">${processName}</Data></EventData></Event>`;
   const calls = [];
+  const wevtResponses = [
+    xmlEvent("2026-12-04T02:59:30.000Z", actualPath),
+    null, // failed log query
+    // Stale event: same install path but from a much earlier session.
+    xmlEvent("2026-12-03T09:00:00.000Z", actualPath),
+    // Same-named executable in a different install directory.
+    xmlEvent("2026-12-04T02:59:30.000Z", "C:\\OtherApp\\pi-desktop-host-core.exe"),
+    // Recent but basename-only: cannot be correlated to an install location.
+    xmlEvent("2026-12-04T02:59:30.000Z", "pi-desktop-host-core.exe"),
+  ];
   const run = (cmd, args, opts, cb) => {
     calls.push([cmd, args.join(" ")]);
-    if (calls.length === 1)
-      cb(null, xmlEvent("2026-12-04T02:59:30.000Z", actualPath));
-    else if (calls.length === 2) cb(new Error("no events"), "");
-    else if (calls.length === 3)
-      // Stale event: same install path but from a much earlier session.
-      cb(null, xmlEvent("2026-12-03T09:00:00.000Z", actualPath));
-    else if (calls.length === 4)
-      // Same-named executable in a different install directory.
-      cb(
-        null,
-        xmlEvent(
-          "2026-12-04T02:59:30.000Z",
-          "C:\\OtherApp\\pi-desktop-host-core.exe",
-        ),
-      );
-    else if (calls.length === 5)
-      // Recent but basename-only: cannot be correlated to an install location.
-      cb(null, xmlEvent("2026-12-04T02:59:30.000Z", "pi-desktop-host-core.exe"));
-    else cb(null, "");
+    // The production resolver runs PowerShell first; keep it failing here so
+    // the conservative no-mapping behavior is exercised for every case in
+    // this test that does not pass an explicit mapper.
+    if (cmd === "powershell.exe") return cb(new Error("no resolver"), "");
+    const response = wevtResponses.shift();
+    if (response === null) cb(new Error("no events"), "");
+    else cb(null, response);
   };
   const options = {
     platform: "win32",
@@ -182,7 +181,8 @@ test("Code Integrity evidence gates the fatal branch", async () => {
     true,
     "a recent Code Integrity block event naming THIS executable path is evidence",
   );
-  assert.match(calls[0][1], /CodeIntegrity/);
+  assert.match(calls[0][0], /powershell/);
+  assert.match(calls[1][1], /CodeIntegrity/);
   assert.equal(
     await findCodeIntegrityBlockEvidence(options),
     false,
@@ -291,6 +291,145 @@ test("Code Integrity evidence gates the fatal branch", async () => {
     }),
     false,
     "no reliable path correlation — keep the retry path",
+  );
+});
+
+test("evidence time lower bound: events before this launch attempt never count", async () => {
+  const now = () => Date.parse("2026-12-04T03:00:00.000Z");
+  const actualPath = "C:\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe";
+  const xmlEvent = (time, processName) =>
+    `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">` +
+    `<System><TimeCreated SystemTime="${time}"/></System>` +
+    `<EventData><Data Name="ProcessName">${processName}</Data></EventData></Event>`;
+  const launchStartedAtMs = Date.parse("2026-12-04T02:59:00.000Z");
+  const run = (response) => (_c, _a, _o, cb) => cb(null, response);
+
+  // Adjacent earlier attempt (#2744 review): the same binary, well inside the
+  // 10-minute evidence window, but recorded 30s BEFORE this launch started.
+  // The former `launchStartedAtMs - 60s` tolerance accepted exactly this.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: run(xmlEvent("2026-12-04T02:58:30.000Z", actualPath)),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    false,
+    "a same-path event 30s before the launch is history, not evidence",
+  );
+
+  // The boundary itself is inclusive: the attempt's own block event counts.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: run(xmlEvent("2026-12-04T02:59:00.000Z", actualPath)),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    true,
+    "an event recorded at this launch's start is evidence",
+  );
+
+  // Just after the boundary still counts.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: run(xmlEvent("2026-12-04T02:59:01.000Z", actualPath)),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    true,
+    "an event just after the launch boundary is evidence",
+  );
+});
+
+test("the production path resolves device volumes with QueryDosDevice", async () => {
+  const now = () => Date.parse("2026-12-04T03:00:00.000Z");
+  const actualPath = "C:\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe";
+  const deviceEventPath =
+    "\\Device\\HarddiskVolume3\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe";
+  const xmlEvent = (time, processName) =>
+    `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">` +
+    `<System><TimeCreated SystemTime="${time}"/></System>` +
+    `<EventData><Data Name="ProcessName">${processName}</Data></EventData></Event>`;
+  const launchStartedAtMs = Date.parse("2026-12-04T02:59:00.000Z");
+  const commands = [];
+  const runWith = (psStdout, psError) => (_cmd, args, _o, cb) => {
+    commands.push([_cmd, args.join(" ")]);
+    if (_cmd === "powershell.exe") {
+      if (psError) cb(new Error(psError), "");
+      else cb(null, psStdout);
+    } else cb(null, xmlEvent("2026-12-04T02:59:30.000Z", deviceEventPath));
+  };
+
+  // The production call path (no explicit mapper) must consult the real
+  // resolver: QueryDosDevice over the drive letters, not a suffix guess.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: runWith("C: \\Device\\HarddiskVolume3\r\nD: \\Device\\HarddiskVolume4\r\n", null),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    true,
+    "QueryDosDevice maps HarddiskVolume3 to C: and the device-spelled event correlates",
+  );
+  const psCall = commands.find(([cmd]) => cmd === "powershell.exe");
+  assert.ok(psCall, "the production path asked Windows for the volume map");
+  assert.match(psCall[1], /QueryDosDevice/);
+  assert.match(psCall[1], /-NoProfile/);
+
+  // A mapping to a DIFFERENT volume is not evidence (volume identity holds).
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: runWith("C: \\Device\\HarddiskVolume4\r\n", null),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    false,
+    "HarddiskVolume3 mapped to a different letter never matches a C: path",
+  );
+
+  // A failed resolution keeps the conservative no-mapping behavior.
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({
+      platform: "win32",
+      run: runWith("", "ps unavailable"),
+      now,
+      executablePath: actualPath,
+      launchStartedAtMs,
+    }),
+    false,
+    "a failed volume resolution leaves the device-spelled event uncorrelated",
+  );
+});
+
+test("resolveWindowsDeviceVolumeMap parses QueryDosDevice output only", async () => {
+  const parsed = await resolveWindowsDeviceVolumeMap((_c, _a, _o, cb) =>
+    cb(
+      null,
+      "C: \\Device\\HarddiskVolume3\r\nD: \\Device\\HarddiskVolume4\r\n\r\ngarbage line\r\n",
+    ),
+  );
+  assert.deepEqual(
+    [...parsed.entries()],
+    [["\\device\\harddiskvolume3", "C:"], ["\\device\\harddiskvolume4", "D:"]],
+  );
+  assert.equal(
+    await resolveWindowsDeviceVolumeMap((_c, _a, _o, cb) => cb(null, "no mappings here")),
+    null,
+    "unparsable output yields no map",
+  );
+  assert.equal(
+    await resolveWindowsDeviceVolumeMap((_c, _a, _o, cb) => cb(new Error("x"), "")),
+    null,
+    "a failed query yields no map",
   );
 });
 
