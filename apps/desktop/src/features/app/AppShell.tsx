@@ -232,7 +232,9 @@ export function AppShell() {
                     {backendDown.fatal
                       ? backendDown.message === "GLIBC_UNSUPPORTED"
                         ? t("status.unsupportedGlibc")
-                        : backendDown.message === "DB_SCHEMA_TOO_NEW"
+                        : backendDown.message === "WINDOWS_EXECUTABLE_BLOCKED"
+                          ? t("status.windowsExecutableBlocked")
+                          : backendDown.message === "DB_SCHEMA_TOO_NEW"
                           ? t("status.dbSchemaTooNew", {
                               found: backendDown.schema?.found ?? "?",
                               supported: backendDown.schema?.supported ?? "?",

@@ -11,6 +11,10 @@ import {
   glibcMissingSymbol,
 } from "./linux-glibc";
 import { DbSchemaTooNewError, parseSchemaTooNew } from "./host-boot-diagnostics";
+import {
+  WindowsExecutableBlockedError,
+  isWindowsSpawnBlocked,
+} from "./windows-app-control";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
 
@@ -86,6 +90,14 @@ export function diagnoseHostFailure({
   }
   if (glibcMissingSymbol(lastStderr) || glibcMissingSymbol(message)) {
     return Object.assign(new GlibcUnsupportedError(), {
+      errorCode: ErrorCodes.HOST_UNAVAILABLE,
+    });
+  }
+  // Windows Application Control (Smart App Control, endpoint security) blocks
+  // the unsigned host-core before it starts: Node reports `spawn UNKNOWN` and
+  // no restart helps, so name it for the UI (issue #2743).
+  if (isWindowsSpawnBlocked(process.platform, message) || isWindowsSpawnBlocked(process.platform, lastStderr)) {
+    return Object.assign(new WindowsExecutableBlockedError(), {
       errorCode: ErrorCodes.HOST_UNAVAILABLE,
     });
   }
