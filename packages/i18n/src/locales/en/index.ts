@@ -1451,6 +1451,7 @@ sklm: {
     mcpAdded: "Added {{name}}",
     mcpSaved: "Saved {{name}}",
     mcpDuplicate: "An MCP server with this ID or name already exists at this level.",
+    mcpSkippedOverCap: "Over the active-server cap; excluded from this project's session.",
     mcpProjectSubtitle: "Active only in {{project}}.",
     mcpEmpty: "No MCP servers in this folder",
     mcpMarket: {

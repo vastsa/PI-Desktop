@@ -4,8 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { IPC } from "@pi-desktop/shared";
+
 import { UserMcpRuntime, configurationChanged } from "../electron/main/user-mcp.ts";
 import { McpServerClient } from "../electron/main/plugin-mcp.ts";
+import { registerMcpIpc } from "../electron/main/ipc/mcp-ipc.ts";
 
 /**
  * A stdio MCP server small enough to read: it answers the handshake, advertises
@@ -335,6 +338,90 @@ test("a disabled server contributes nothing and is never connected", async (t) =
 
   assert.deepEqual(await rt.toolsForProject("/repo"), []);
   assert.equal(rt.statusFor("stub").state, "idle");
+});
+
+/** A runtime whose clients never spawn: enough to exercise admission alone. */
+function fakeRuntime(t) {
+  const instance = new UserMcpRuntime({
+    createClient: () => ({
+      connect: async () => [{ name: "lookup" }],
+      callTool: async () => ({}),
+      getTools: () => [{ name: "lookup" }],
+      isConnected: () => true,
+      close: () => {},
+      ping: async () => {},
+    }),
+    connectTimeoutMs: 5_000,
+    callTimeoutMs: 5_000,
+  });
+  t.after(() => instance.disposeAll());
+  return instance;
+}
+
+test("servers beyond the active cap are flagged in statuses instead of dropped silently (#2734)", async (t) => {
+  const rt = fakeRuntime(t);
+  const servers = Array.from({ length: 17 }, (_, index) =>
+    stubRecord(stubDir(), { id: `server-${index}`, label: `Server ${index}`, transport: "http", url: "http://localhost/mcp" }),
+  );
+  rt.setRecords(servers);
+
+  const tools = await rt.toolsForProject(null);
+  assert.equal(tools.length, 16);
+
+  const statuses = rt.listStatuses(null);
+  const flagged = statuses.filter((status) => status.skippedOverCap).map((status) => status.serverId);
+  assert.deepEqual(flagged, ["server-16"]);
+  assert.equal(statuses.filter((status) => !status.skippedOverCap).length, 16);
+
+  // Other workspaces were never assembled, so none of their statuses is flagged.
+  assert.ok(rt.listStatuses("/other-repo").every((status) => !status.skippedOverCap));
+
+  // Freeing a slot by removing an admitted server readmits the skipped one:
+  // it contributes tools again and loses its flag.
+  rt.setRecords([...servers.slice(0, 15), servers[16]]);
+  const readmitted = await rt.toolsForProject(null);
+  assert.ok(readmitted.some((tool) => tool.fullName === "mcp_server_16_lookup"));
+  assert.ok(rt.listStatuses(null).every((status) => !status.skippedOverCap));
+});
+
+// The settings page can view a project other than the one open in the window;
+// over-cap admission is per workspace, so `mcp.list` must flag the queried
+// project's servers, not the open workspace's (#2734).
+test("mcp.list reports over-cap flags for the queried project, not the open workspace (#2734)", async (t) => {
+  const rt = fakeRuntime(t);
+  const servers = Array.from({ length: 17 }, (_, index) =>
+    stubRecord(stubDir(), { id: `server-${index}`, label: `Server ${index}`, transport: "http", url: "http://localhost/mcp" }),
+  );
+  const viewed = projectDir("viewed");
+  const open = projectDir("open");
+  const handlers = new Map();
+  registerMcpIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => ({ call: async () => ({ servers }) }),
+    userMcp: rt,
+    currentWorkspacePath: () => open,
+    refreshUserMcp: async (projectPath) => {
+      rt.setRecords(servers, projectPath ?? null);
+      return servers;
+    },
+    describeError: (error) => error.message,
+    sendToRenderer: () => {},
+    searchMcpMarket: async () => ({ entries: [] }),
+  });
+
+  // The real flow refreshes a workspace's list before assembling its session.
+  rt.setRecords(servers, viewed);
+  await rt.toolsForProject(viewed);
+
+  const viewedList = await handlers.get(IPC.invoke.mcpList)({ projectPath: viewed });
+  const viewedStatuses = viewedList.statuses.filter((status) => status.skippedOverCap).map((status) => status.serverId);
+  assert.deepEqual(viewedStatuses, ["server-16"]);
+
+  // The same servers queried without a project read the open workspace, whose
+  // last assembly never skipped anything.
+  const openList = await handlers.get(IPC.invoke.mcpList)({});
+  assert.equal(openList.statuses.length, 17);
+  assert.ok(openList.statuses.every((status) => !status.skippedOverCap));
 });
 
 // Scope has to hold at dispatch too: a session assembled before the user
