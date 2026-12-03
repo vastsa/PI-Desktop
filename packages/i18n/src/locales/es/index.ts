@@ -1602,6 +1602,7 @@ sklm: {
     "mcpAdded": "Añadido {{name}}",
     "mcpSaved": "Guardado {{name}}",
     "mcpDuplicate": "Ya existe un servidor MCP con este ID o nombre en este nivel.",
+    "mcpSkippedOverCap": "Supera el límite de servidores activos; excluido de la sesión de este proyecto.",
     "mcpMarket": {
       browse: "Mercado",
       back: "Mis servidores",
