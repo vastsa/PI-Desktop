@@ -117,6 +117,9 @@ test("a session dismissal survives update-downloaded for the same version and ke
   assert.equal(state.status, "downloaded");
   assert.equal(state.dismissed, true);
   assert.equal(state.availableVersion, "0.16.1");
+  // Session banner dismissal must not disable install-on-quit at completion:
+  // with automatic updates enabled the staged release still installs on quit.
+  assert.equal(updater.autoInstallOnAppQuit, true);
   assert.deepEqual(updater.cancellations, []);
   assert.deepEqual(persisted, []);
   // Settings can still hand the staged release to the installer.

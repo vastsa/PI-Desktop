@@ -563,7 +563,12 @@ export class AppUpdaterController {
       const sessionDismissed = this.sessionDismissedVersion === info.version;
       const dismissed =
         this.dismissedVersion === info.version || sessionDismissed;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      // Install-on-quit follows the automatic-update policy only: a session
+      // banner dismissal (#2725) hides the ready banner but must not disable
+      // installing the completed release at quit. Only a legacy persisted
+      // opt-out (or manual mode) keeps install-on-quit off.
+      const automatic =
+        this.state.mode === "in-app" && this.dismissedVersion !== info.version;
       this.activeDownloadCancellation = undefined;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       // A session dismissal (#2725) keeps the banner hidden but must not
