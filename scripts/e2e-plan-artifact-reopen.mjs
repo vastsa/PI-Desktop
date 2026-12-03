@@ -140,6 +140,8 @@ class Cdp {
     return response.result.value;
   }
   async click(selector) {
+    // Bring the intended native page forward before waiting for rendered bounds.
+    await this.send("Page.bringToFront");
     const point = () => until(() => this.evaluate(async (selector) => {
       const node = [...document.querySelectorAll(selector)].find((node) => {
         const box = node.getBoundingClientRect();
@@ -358,9 +360,20 @@ async function drive(cdpPort, inspectorPort) {
   await selectSession(sessionIds.A);
   await until(() => shell.evaluate((selector) => Boolean(document.querySelector(selector)), artifactButton), "real PlanHistoryCard artifact");
   await clickArtifact();
-  const pluginTarget = await until(async () => (await targets()).find((target) => target.type === "page" && target.url.includes("pi.file-manager") && target.url.includes("/views/index.html")), "bundled File Manager native page", 30_000);
-  assert(pluginTarget.url.includes("/resources/plugins/pi.file-manager/"), `Expected bundled plugin, got ${pluginTarget.url}`);
-  plugin = await Cdp.connect(pluginTarget);
+  const pluginCandidates = new Map();
+  plugin = await until(async () => {
+    const candidates = (await targets()).filter((target) => target.type === "page" && target.url.includes("pi.file-manager") && target.url.includes("/views/index.html"));
+    for (const target of candidates) {
+      let client = pluginCandidates.get(target.id);
+      if (!client) {
+        client = await Cdp.connect(target);
+        pluginCandidates.set(target.id, client);
+      }
+      if (await client.evaluate(() => document.visibilityState === "visible")) return client;
+    }
+    return null;
+  }, "visible bundled File Manager native page", 30_000);
+  assert(plugin.target.url.includes("/resources/plugins/pi.file-manager/"), `Expected bundled plugin, got ${plugin.target.url}`);
   await until(() => planVisible(), "initial plan document text", 30_000);
   results.push({ name: "initial card click displays actual plan text", ok: true });
   await capture("initial-open");
@@ -524,7 +537,7 @@ try {
   const cdpPort = await port();
   const inspectorPort = extended ? await port() : null;
   desktopLog = createWriteStream(join(runRoot, "desktop.log"), { flags: "a" });
-  child = spawn(electronBinary, [`--remote-debugging-port=${cdpPort}`, ...(extended ? [`--inspect=${inspectorPort}`] : []), `--user-data-dir=${join(runRoot, "profile")}`, "."], {
+  child = spawn(electronBinary, ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", `--remote-debugging-port=${cdpPort}`, ...(extended ? [`--inspect=${inspectorPort}`] : []), `--user-data-dir=${join(runRoot, "profile")}`, "."], {
     cwd: appDir, env: { ...isolatedEnv, PI_DESKTOP_HOST_BIN: hostBin, ...(extended ? { PI_DESKTOP_PLAN_UI_PROBE: "1" } : {}) },
     stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
   });
