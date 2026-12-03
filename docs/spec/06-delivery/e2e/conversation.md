@@ -4080,7 +4080,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      other attachment, continuing the body text instead of heading it, and that
      hovering or focusing it reveals its preview card.
   2. Click the chip. Confirm the image viewer opens on that attachment, with
-     the message's other image attachments as thumbnails. Choose Preview in
+     previous/next over the message's other image attachments. Choose Preview in
      the side panel and confirm the host files viewer opens on that
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
@@ -4090,7 +4090,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      `mimeType: "image/png"` returns `missing`, not a data URL.
   5. Right-click the inline workspace image; choose Copy image, then
      Download image.
-  6. Click the inline workspace image, then press Enter on it and Escape.
+  6. Click the inline workspace image, click the image in the viewer, then
+     click the dimmed area beside it. Press Enter on the image and Escape.
      In the same reply add `![cat](https://example.com/cat.png)`; click it
      and choose Open in browser.
 - **Expected**:
@@ -4102,7 +4103,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
     did not load still opens the file directly.
   - Copy image places a PNG on the system clipboard; Download image saves
     `pixel.png`. The file actions follow in the same menu.
-  - Escape closes the viewer and focus returns to the image. The remote
+  - The viewer floats over the dimmed conversation. Clicking the image keeps
+    it open; clicking beside it or pressing Escape closes it, and focus
+    returns to the image. The remote
     image shows in the viewer with Open in browser only (no copy, download,
     or reveal), and Open in browser follows the Link open destination.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,

@@ -2135,15 +2135,21 @@ Single message render — either user (plaintext) or assistant (markdown streami
   `http(s)` Markdown image, or a loaded image attachment of a user message
   opens the same modal zoom viewer the image-generation card uses
   (`ImageViewer`, see `docs/spec/03-runtime/21-image-generation.md`). The
-  image is a `role="button"` with its alt text (else its file name) as the
-  accessible name; Enter or Space opens the viewer, Escape closes it, and
-  focus returns to the image or attachment chip that opened it. Thumbnails
-  and previous/next cover the images of the same message in document order:
+  viewer is a lightbox: the image floats, fitted without upscaling, over the
+  dimmed and blurred conversation; its actions and close button float at the
+  top right, previous/next at the side edges, and the caption (name and
+  position) with the zoom controls at the bottom. A click anywhere outside
+  the image and the controls closes the viewer; a click on the image does
+  not. The image is a `role="button"` with its alt text (else its file name)
+  as the accessible name; Enter or Space opens the viewer, Escape closes it,
+  and focus returns to the image or attachment chip that opened it.
+  Previous/next and the arrow keys cover the images of the same message in
+  document order:
   the inline images of one assistant message, or the image attachments of
   one user message. A local image keeps every
   viewer action — Preview in the side panel (the previous click target),
   Show in folder, Copy image, Download, and Cmd/Ctrl+C. A remote image is
-  displayed only: its header offers Open in browser, which follows the
+  displayed only: its toolbar offers Open in browser, which follows the
   configured link target exactly as the old click did, and no copy,
   download, or reveal, because the renderer CSP cannot fetch remote bytes
   and the main process does not fetch them either. A remote image is

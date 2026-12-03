@@ -94,10 +94,11 @@ window.fx = {
     if (!dialog) return null;
     const image = dialog.querySelector(".generated-image-viewer-viewport img");
     return {
-      heading: dialog.querySelector(".generated-image-viewer-header strong").textContent,
-      position: dialog.querySelector(".generated-image-viewer-navigation [role=status]")?.textContent ?? null,
-      thumbs: [...dialog.querySelectorAll(".generated-image-viewer-thumb")].map((item) => item.getAttribute("aria-label")),
-      actions: [...dialog.querySelectorAll(".generated-image-viewer-header-actions [aria-label]")]
+      heading: dialog.querySelector(".generated-image-viewer-caption strong").textContent,
+      position: dialog.querySelector(".generated-image-viewer-caption [role=status]")?.textContent ?? null,
+      // Whether previous and next can be used.
+      steps: [...dialog.querySelectorAll(".generated-image-viewer-step")].map((item) => !item.disabled),
+      actions: [...dialog.querySelectorAll(".generated-image-viewer-actions [aria-label]")]
         .map((item) => item.getAttribute("aria-label")),
       download: dialog.querySelector("a[download]")?.getAttribute("download") ?? null,
       src: image?.getAttribute("src") ?? null,
@@ -169,7 +170,7 @@ app.whenReady().then(async () => {
   let viewer = await state();
   assert.equal(viewer.heading, "Second chart");
   assert.equal(viewer.position, "3 of 3");
-  assert.deepEqual(viewer.thumbs, ["First chart", "Remote cat", "Second chart"]);
+  assert.deepEqual(viewer.steps, [true, false]);
   assert.deepEqual(viewer.actions, ["Preview in the side panel", "Show in folder", "Copy image", "Download"]);
   assert.equal(viewer.download, "second.png");
   assert.match(viewer.src, /^data:image\\/png;base64,/);
@@ -205,6 +206,17 @@ app.whenReady().then(async () => {
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("window.fx.focused()"), "Remote cat");
 
+  // Like a lightbox: a click on the image keeps it, a click beside it closes.
+  await click(image("First chart"));
+  await wait("window.fx.viewer()?.loaded");
+  assert.equal(await evaluate("window.fx.viewer() && window.fx.viewer().steps.length"), 2);
+  await click("document.querySelector('.generated-image-viewer-viewport img')");
+  await evaluate("window.fx.frames()");
+  assert.equal((await state()).heading, "First chart");
+  await click("document.querySelector('.generated-image-viewer-viewport')");
+  await wait("!window.fx.viewer()");
+  assert.equal(await evaluate("window.fx.focused()"), "First chart");
+
   // The side panel and the file manager stay one action away.
   await click(image("First chart"));
   await wait("Boolean(window.fx.viewer())");
@@ -231,7 +243,7 @@ app.whenReady().then(async () => {
   await wait("window.fx.viewer()?.position === '2 of 2'");
   viewer = await state();
   assert.equal(viewer.heading, "after.png");
-  assert.deepEqual(viewer.thumbs, ["before.png", "after.png"]);
+  assert.deepEqual(viewer.steps, [true, false]);
   assert.deepEqual(viewer.actions, ["Preview in the side panel", "Show in folder", "Copy image", "Download"]);
   await click(action("Preview in the side panel"));
   await wait("!window.fx.viewer() && window.fx.tabs().includes('/fixture/attachments/" + "b".repeat(64) + "')");
@@ -242,7 +254,7 @@ app.whenReady().then(async () => {
   viewer = await state();
   assert.equal(viewer.heading, "Generated image 1");
   assert.equal(viewer.position, "1 of 2");
-  assert.deepEqual(viewer.thumbs, ["Generated image 1", "Generated image 2"]);
+  assert.deepEqual(viewer.steps, [false, true]);
   assert.deepEqual(viewer.actions, ["Preview in the side panel", "Show in folder", "Copy image", "Download"]);
   assert.equal(viewer.download, "generated-image-1.png");
   press("Escape");
