@@ -59,7 +59,7 @@ test('session context: native and contributed navigation, layout, focus and sess
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
         for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['collaboration', 'collaboration'], ['contributions'],
-          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership']]) {
+          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership'], ['autoReveal']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
           if (name === 'wide' || name === 'narrow') await key('Enter', 'Enter', 13);

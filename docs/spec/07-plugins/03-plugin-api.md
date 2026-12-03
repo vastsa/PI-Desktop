@@ -68,6 +68,15 @@ the grant. A hook that opens another session may finish normally; its reply
 cannot update that new session. An action timeout is not proof that no side
 effect occurred; do not retry automatically.
 
+After a durable write, a process plugin may call
+`pi.ui.refreshContextCard(cardId, sessionId)` with its own declared card and
+the affected local session. This is a refresh hint, not a push payload or a
+request to open the card. The host requires `ui.contextCards`, validates the
+selected session and both project scopes, coalesces bursts, and drops hints
+when the selection, registration, or scope no longer matches. The shell
+pulls a fresh bounded snapshot; only newly admitted item IDs can qualify for
+automatic reveal, which remains a shell decision.
+
 ## 1. Design principles
 
 1. Small and stable

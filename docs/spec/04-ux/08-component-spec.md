@@ -900,12 +900,17 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-toggle for the visible local message pane. Conversation settings control its
-default on entry (`sessionContextDefaultOpen`, on when missing); manual toggles
-never rewrite that preference. Closed or ineligible panes do not issue reads.
-Reveal the first settled snapshot at once, without focusing on automatic open.
-Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
-another owner's data or dispatch a superseded plugin grant. The overlay sits
+entry for the visible eligible local message pane. There is no open-on-entry
+setting. Load a bounded snapshot while closed, but hide the entry when there
+are no displayable groups; a branch alone is not content. Historical content
+and native subagents make the entry available without opening it. A new file
+snapshot or an explicitly refreshed plugin group with a new row can open once
+per visit, without moving focus. If the window is unfocused, an editor is
+focused, or a modal is open, indicate new content on the entry instead. Never
+replay a suppressed reveal. A manual collapse blocks more automatic reveals
+for that visit. Clearing all groups folds the surface. Keep manual retry on
+read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
+superseded plugin grant or reuse another owner's data. The overlay sits
 12px below the navigation, 340–410px wide subject to the available space.
 It does not move the transcript, composer or resize handles. Only the toolbar
 toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
