@@ -93,7 +93,7 @@ Examples:
 - `pi-desktop/session/getScratchPath`
 - `pi-desktop/session/openScratchPath`
 - `pi-desktop/session/collaboration`
-- `pi-desktop/session/collaboration/list()` — read-only, bounded discovery for the native sidebar, used only for registered collaboration hierarchies. Returns `SessionCollaborationList` (up to 100 local Agent sessions and 8 creation links per parent); no transcript or mutation operation is exposed.
+- `pi-desktop/session/collaboration/list()` — read-only, bounded discovery for the native sidebar, used only for registered collaboration hierarchies. Returns `SessionCollaborationList` (up to 100 local Agent sessions and 100 available creation links per parent); no transcript or mutation operation is exposed.
 - `pi-desktop/session/usageCost`
 - `pi-desktop/session/gitContext({ sessionId })` — the active local session's Git branch and tip only; no renderer-provided path, ref or executable. See `worktree.sessionContext` in the Host RPC protocol.
 
@@ -698,6 +698,8 @@ type SessionCollaborationSummary = {
   }>;
 };
 ```
+
+`createdSessions` contains up to 100 non-deleted children, newest creation first.
 
 `available` is `false` when the referenced session was deleted or is otherwise
 absent; the host then also falls back to the Session ID as the title. The
@@ -1646,6 +1648,12 @@ share that child; sessions in different workspaces use separate children.
 A projectless session uses the user's home directory. Idle cached connections
 may be closed under the runtime's connection limit and are reconnected when
 the session needs them again.
+Session assembly connects at most 16 active servers per workspace. Servers
+beyond that cap are excluded from that workspace's session (a shared HTTP
+connection may still serve another workspace), and their status reports
+`skippedOverCap: true` so `mcp.list` and the Settings page show why they
+produced no tools instead of dropping them silently. `mcp.list` reports
+statuses for the project the query names, falling back to the open workspace.
 Stopping a session aborts its in-flight user MCP tool calls. The client sends
 `notifications/cancelled` for each active request without closing a connection
 used by other sessions; a completed or canceled tool call is never replayed.
@@ -1682,6 +1690,7 @@ type McpServerStatus = {
  toolNames?: string[]
  message?: string
  updatedAt: number
+ skippedOverCap?: boolean
 }
 ```
 
@@ -1838,6 +1847,7 @@ When authorization-server metadata has no `registration_endpoint` and no reusabl
 - `McpServerStatus` includes:
   - `hasOauth: boolean` — whether the server has an encrypted OAuth secret stored in host-core (`secret:mcp:<serverId>:oauth`).
   - `authRequired: boolean` — flags that a connection attempt or `tools/call` returned HTTP 401 Unauthorized and user re-authentication is required.
+  - `skippedOverCap: boolean` — the server stayed above the per-workspace active-server cap at the last session assembly and was excluded from that workspace's session; its configuration is intact and it may still be connected for another workspace.
 - OAuth tokens (`accessToken`, `refreshToken`, `expiresAt`, `resource`, `clientId`, `redirectUris`) are persisted exclusively in host-core encrypted secrets under `secret:mcp:<serverId>:oauth` and never exposed to the renderer. Authorization-server endpoints must be HTTPS (loopback HTTP is the only exception). Token-endpoint error bodies stay in main-process logs and are not copied into renderer events.
 
 ## 12c. Subagent API (D202)

@@ -54,17 +54,36 @@ use super::backend::{
     Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
 use super::uid::{identity_digest, make_uid, parse_uid};
-use super::{Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect};
+use super::{Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect, MAX_NODES};
 
 /// How deep one walk descends. A desktop application nests panes deeply, but a
 /// path longer than this is a document tree that the node budget stops anyway;
 /// the cap keeps a pathological provider from recursing without bound.
 const MAX_DEPTH: usize = 32;
 /// How many elements one action resolution re-walks before giving up.
-const MAX_RESOLVE_STEPS: usize = 64;
+///
+/// This matches the inspection budget: a `uid` may name any node a walk emits,
+/// and the walk stops at `MAX_NODES`, so a tighter bound here would advertise
+/// nodes that the same backend then refuses to resolve.
+const MAX_RESOLVE_STEPS: usize = MAX_NODES;
 /// The window's own name is read separately from its tree; a name longer than
 /// this is a hostile window padding a model context.
 const MAX_NAME_CHARS: usize = 200;
+
+/// Whether a caller-supplied `uid` path can have come from a walk within the
+/// node budget.
+///
+/// Indices are accumulated in `u128` so a path near `usize::MAX` cannot wrap
+/// into a passing sum; the strict comparison keeps this arithmetic check and
+/// the per-sibling budget in `resolve` in agreement (a path that costs the
+/// whole budget cannot have been walked).
+fn path_within_walk_budget(path: &[usize]) -> bool {
+    if path.len() > MAX_DEPTH {
+        return false;
+    }
+    let total: u128 = path.iter().map(|index| *index as u128).sum();
+    total < MAX_RESOLVE_STEPS as u128
+}
 
 pub struct WindowsDesktop;
 
@@ -126,7 +145,7 @@ impl WindowsDesktop {
         let focused = element_bool(root, |element| unsafe { element.CurrentHasKeyboardFocus() });
         let bounds = element_bounds(root);
         let has_value = !password && has_settable_value(root);
-        let actions = available_actions(root, has_value);
+        let actions = available_actions(root, has_value, bounds.is_some());
         let index = nodes.len();
         nodes.push(Node {
             uid: make_uid(path, &role, label.as_deref()),
@@ -175,20 +194,18 @@ impl WindowsDesktop {
         uid: &str,
     ) -> Result<IUIAutomationElement, DesktopError> {
         let (path, digest) = parse_uid(uid).ok_or(DesktopError::ElementNotFound)?;
-        // The bound is on the *work*, not on the number of entries: a path of 64
-        // entries each naming sibling 10000 costs 640 000 COM calls, every one of
-        // them able to wait for a transaction timeout and to sleep under a retry.
-        // A legitimate tree never needs more than `MAX_DEPTH` descents.
+        // The bound is on the *work*, not on the number of entries: a path of
+        // entries each naming a high sibling costs one COM call per preceding
+        // sibling, every one of them able to wait for a transaction timeout and
+        // to sleep under a retry. A legitimate tree never needs more than
+        // `MAX_DEPTH` descents, and the sum bound below is exactly the number of
+        // nodes one walk can visit, so every `uid` inspection emits resolves.
         //
         // The arithmetic must not overflow: a `uid` is caller-supplied and can
         // hold indices near `usize::MAX`, whose plain sum wraps in a release
         // build and would then pass the check it was meant to fail. Everything is
         // accumulated in `u128`, which cannot wrap for any input.
-        if path.len() > MAX_DEPTH {
-            return Err(DesktopError::ElementNotFound);
-        }
-        let total: u128 = path.iter().map(|index| *index as u128).sum();
-        if total > MAX_RESOLVE_STEPS as u128 {
+        if !path_within_walk_budget(&path) {
             return Err(DesktopError::ElementNotFound);
         }
         let mut current = window.clone();
@@ -266,6 +283,8 @@ impl Desktop for WindowsDesktop {
         let mut targets = Vec::with_capacity(windows.len());
         for window in windows {
             let rect = window.rect();
+            let (app_key, app_name) =
+                target_identity(window.exe_name.as_deref(), &window.class_name);
             targets.push(RawTarget {
                 target: TargetRef {
                     // The handle is the identity Windows itself uses, and it is
@@ -276,9 +295,9 @@ impl Desktop for WindowsDesktop {
                     // the handle plus the process id is as close to a stable
                     // window number as Win32 offers.
                     window: u64::from(window.pid) << 16 | u64::from(window.hwnd.0 as u32 & 0xffff),
-                    app_key: window.class_name.to_ascii_lowercase(),
+                    app_key,
                 },
-                app_name: window.class_name.clone(),
+                app_name,
                 title: window.title,
                 bounds: rect,
                 elevated: window.elevated,
@@ -299,6 +318,10 @@ impl Desktop for WindowsDesktop {
         // window that did not move produces the same rectangle the grant holds.
         let rect = ffi::visible_frame(hwnd).ok_or(DesktopError::TargetGone)?;
         let title = ffi::read_window_title(hwnd);
+        let (app_key, _) = target_identity(
+            ffi::process_image_name(target.pid as u32).as_deref(),
+            &ffi::read_window_class(hwnd),
+        );
         Ok(Measured {
             bounds: Rect {
                 x: f64::from(rect.left),
@@ -306,7 +329,7 @@ impl Desktop for WindowsDesktop {
                 width: f64::from(rect.right - rect.left),
                 height: f64::from(rect.bottom - rect.top),
             },
-            app_key: ffi::read_window_class(hwnd).to_ascii_lowercase(),
+            app_key,
             title,
         })
     }
@@ -811,9 +834,16 @@ fn has_settable_value(element: &IUIAutomationElement) -> bool {
 /// The actions this element can actually perform.
 ///
 /// Only patterns that are really present are advertised: a model that is told a
-/// pane is clickable, and then refused, spends a step learning nothing.
-fn available_actions(element: &IUIAutomationElement, has_value: bool) -> Vec<ActionKind> {
-    let mut actions = Vec::new();
+/// pane is clickable, and then refused, spends a step learning nothing. The two
+/// pointer actions are the exception the platform forces: no UI Automation
+/// pattern expresses a secondary or a double click, and a provider without an
+/// invoke pattern has no click either, so an element with a rectangle to point
+/// at advertises the physical fallbacks `perform` implements.
+fn available_actions(
+    element: &IUIAutomationElement,
+    has_value: bool,
+    has_bounds: bool,
+) -> Vec<ActionKind> {
     // SAFETY: the element is live for the duration of the call.
     let can_invoke = unsafe {
         element
@@ -827,31 +857,69 @@ fn available_actions(element: &IUIAutomationElement, has_value: bool) -> Vec<Act
             )
             .is_ok()
     };
-    if can_invoke || can_legacy {
-        actions.push(ActionKind::Click);
-    }
-    if has_value {
-        actions.push(ActionKind::SetValue);
-    }
     // SAFETY: as above.
-    if unsafe {
+    let can_select = unsafe {
         element
             .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
             .is_ok()
-    } {
-        actions.push(ActionKind::Select);
-    }
-    if unsafe {
+    };
+    let can_scroll = unsafe {
         element
             .GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
             .is_ok()
             || element
                 .GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
                 .is_ok()
-    } {
+    };
+    action_set(
+        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds,
+    )
+}
+
+/// The advertised action set, split from the element so the policy is testable.
+fn action_set(
+    can_invoke: bool,
+    can_legacy: bool,
+    has_value: bool,
+    can_select: bool,
+    can_scroll: bool,
+    has_bounds: bool,
+) -> Vec<ActionKind> {
+    let mut actions = Vec::new();
+    if can_invoke || can_legacy || has_bounds {
+        actions.push(ActionKind::Click);
+    }
+    if has_bounds {
+        // No pattern exists for either action, so the physical fallback is the
+        // only implementation; withholding them would make the capability
+        // unreachable through the answer gate rather than safer.
+        actions.push(ActionKind::RightClick);
+        actions.push(ActionKind::DoubleClick);
+    }
+    if has_value {
+        actions.push(ActionKind::SetValue);
+    }
+    if can_select {
+        actions.push(ActionKind::Select);
+    }
+    if can_scroll {
         actions.push(ActionKind::Scroll);
     }
     actions
+}
+
+/// The application identity the denylist and the self-target check match.
+///
+/// Windows names an application by its executable (`Notepad.exe`,
+/// `1Password.exe`), which is also how the built-in denylist entries are
+/// spelled. The window class is kept only as a fallback for a process whose
+/// image name could not be read — an elevated or protected process, which the
+/// elevation refusal already covers.
+fn target_identity(exe_name: Option<&str>, class_name: &str) -> (String, String) {
+    let name = exe_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(class_name);
+    (name.to_ascii_lowercase(), name.to_string())
 }
 
 /// Map a UI Automation failure onto the contract's refusals.

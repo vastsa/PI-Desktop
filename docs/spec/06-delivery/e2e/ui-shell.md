@@ -5,11 +5,12 @@
 
 ## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
 
-- Enter an isolated local conversation. Hold one source: no partial card, then
-  one complete default-open card without stealing focus. Close and reopen by
-  keyboard: no new source reads, loading frame or entry animation. Save the
-  default closed, restart, and verify no automatic reads. Measure the nav gap
-  and unchanged transcript/composer geometry at both widths.
+- Enter an empty local conversation: no entry or popup, even with Git metadata.
+  Enter one with historical groups: entry only. Add a new file snapshot or an
+  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
+  while editing or after manual collapse: indicate new content without showing
+  the overlay or replaying it later. Measure the nav gap and unchanged
+  transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
   disabled. With a compatible File Manager in a supported local repository,
@@ -23,6 +24,9 @@
   Each row shows its model and recorded elapsed time, total tokens and output
   speed where available. Only five and a half rows fit before inline scrolling;
   the group has no All button. A row opens that delegate's recorded transcript.
+- Seed 23 collaboration sessions with a running session outside the preview.
+  Verify all 23 are in one group, the running session moves to the top, no All
+  button is present, and scrolling the 5.5-row list reaches a clickable last row.
 - A plugin group with `onAction` runs it directly via **All**; otherwise overflow
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
@@ -31,7 +35,11 @@
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
-  its workers. Check folded, expanded, load more, pin, orphan and disabled plugin.
+  its workers, including families larger than eight when in the discovery window.
+  Verify the expanded worker list scrolls after 6.5 rows and reveals a selected
+  worker below the fold. Start and settle multiple workers: the creator shows
+  running while any remain active, in both folded and expanded states. Check
+  load more, pin, orphan and disabled plugin.
 - Before opening any work panel, check eligible bundled Files and Browser chrome
   prewarm without attachment, a session, location or access to workspace data.
   Open two files and revisit one; preserve editor drafts and view identity.
@@ -432,28 +440,25 @@
   outcome is acknowledged. 5) Abort a fourth turn. 6) Repeat each terminal
   RPC. 7) Confirm neither the main titlebar nor the sidebar has a bell
   (issue #2431); the remaining steps verify durable inbox state through the
-  host fixture rather than a visible inbox. 8) Mark one
-  row read and confirm its session has no terminal sidebar mark, then
-  close/reopen the popover and restart the app. 9) Select the other session
+  host fixture. 8) Mark one row read through the fixture, refresh the session
+  list, and restart the app. 9) Select the other session
   from its terminal-marked sidebar row. 10) Generate a host fixture with 205
-  eligible terminal turns. 11) Use Mark all read, then Clear. 12) While a
+  eligible terminal turns. 11) Call `notification.markAllRead`, then
+  `notification.clear` through the fixture. 12) While a
   native task banner and a renderer refresh are still in flight, deliver a
   delayed `notification.changed` payload for a cleared/read durable id and a
-  duplicate payload for an id that is already present. 13) On Windows, create
-  one unread successful outcome while the bell has no failure rows. Open the
-  empty bell popover, use Mark all read, then create another success and use
-  Clear. 14) Create enough unread outcomes for a two-digit count and inspect
-  the taskbar overlay before and after marking all outcomes read.
+  duplicate payload for an id that is already present. 13) Create enough unread
+  completions and failures for a two-digit count. Inspect the application icon
+  in the Dock or taskbar, then restart the app with the unread records intact
+  and inspect the icon again.
 - **Expected**: A's visible-current completion creates no row or terminal
   sidebar mark. Restoring/focusing the app with A already visible clears A's
-  matching durable outcome and taskbar count without clearing B. Exactly two
+  matching durable outcome while B stays unread. Exactly two
   rows exist, newest first: the unfocused A completion and background B failure,
   with localized labels, snapshotted session titles, and B's stable code.
   Abort/repeated terminal calls create no row. No bell is rendered.
-  Badge and Unread show the exact unread count without opening implicitly
-  reading rows. Read state and both
-  records survive restart. Row selection marks it read and activates its bound
-  project/session. The fixture retains exactly the newest 200 rows. Mark all
+  The host query reports the exact unread count. Read state and both records
+  survive restart. The fixture retains exactly the newest 200 rows. Mark all
   preserves rows with zero unread. Selecting the other session clears its
   terminal sidebar mark and marks its task notification read; neither mark
   returns after refresh or restart. Clear empties only the inbox and leaves
@@ -462,14 +467,9 @@
   banner or row, and a delayed pre-clear event cannot resurrect the cleared
   item; a genuinely new post-clear turn still produces exactly one row and
   banner. Each newly accepted task notification plays one soft in-app chime;
-  duplicate, delayed, and historical rows do not replay it. On Windows, the
-  taskbar overlay is a smooth black circular badge with a centered white system-font numeral. Its visual weight matches common
-  Windows taskbar badges for both single- and two-digit counts. A success-only
-  outcome increments the taskbar badge without adding a bell row or bell
-  count; both toolbar actions remain enabled when relevant and clear the
-  taskbar badge. The badge also clears when no unread outcomes remain. The
-  underlying taskbar button keeps the
-  PI-Desktop `P` icon and PI-Desktop name while the overlay is present.
+  duplicate, delayed, and historical rows do not replay it. Unread results
+  appear on their session rows. The application icon has no unread badge after
+  tasks finish or after restart.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `03-runtime/01-ipc-protocol.md`,
   `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`,
@@ -1962,24 +1962,12 @@
 - Short windows scroll the content region rather than stacking the composer over
   the checklist; when the checklist is absent, no empty spacer remains.
 
-## US-UI-65 Durable notification inbox (D117/D130)
-- Verify a focused-current completion leaves the inbox unchanged, then
-  populate it through background/unfocused completed and failed task rows,
-  including one long session title. Inspect the expanded sidebar footer and
-  popover in light/dark themes at default and narrow supported widths.
-- Expect no titlebar bell, a stable 32px footer bell in the former Help position,
-  a non-overlapping `1`–`99` / `99+` badge,
-  dense 360px-or-narrower list, localized kind/session/time/error content, and
-  distinct text/icon/unread-dot semantics without nested cards or clipped text.
-- Switch All/Unread; use Tab, arrow keys, Home/End, Enter/Space, Escape, and
-  outside click. Focus order remains predictable, row activation opens the
-  correct session, and Escape restores focus to the bell.
-- Mark all read and Clear expose icon tooltips/accessible names, disabled and
-  empty states remain understandable, and reduced-motion mode changes the
-  popover instantly without suppressing focus or unread state.
-- While a task banner is pending, mark its row read and then clear the inbox;
-  inject a delayed duplicate event afterwards. The old row, sidebar mark, and
-  native banner stay dismissed, while a new post-clear task appears once.
+## US-UI-65 Session outcome indicators (D117)
+- Complete a turn in the focused session, then create a background completion
+  and failure. Confirm that only the background sessions have unread outcome
+  indicators and that the Dock or taskbar displays the standard app icon.
+- Restart and reopen one of the marked sessions from the sidebar. Its unread
+  indicator clears and the other session stays marked.
 
 ## US-UI-66 Application update notice layout
 - In a conversation with the docked composer visible, exercise manual

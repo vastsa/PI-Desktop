@@ -6,7 +6,6 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension, StatementStatus};
 use serde_json::{json, Value};
 
-const MAX_CREATED_SESSIONS: i64 = 8;
 pub(super) const MAX_DISCOVERABLE_SESSIONS: i64 = 100;
 
 /// A ledger reference survives the deletion of the session it points at, so it
@@ -35,7 +34,7 @@ fn created_sessions(db: &Database, session_id: &str) -> Result<Vec<Value>> {
         WHERE l.created_by_session_id=?1 AND s.deleted_at IS NULL
         ORDER BY l.created_at DESC,l.session_id DESC LIMIT ?2",
     )?;
-    let rows = statement.query_map(params![session_id, MAX_CREATED_SESSIONS], |row| {
+    let rows = statement.query_map(params![session_id, MAX_DISCOVERABLE_SESSIONS], |row| {
         Ok(json!({"sessionId":row.get::<_, String>(0)?,"title":row.get::<_, String>(1)?,"available":true}))
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -69,8 +69,8 @@ import {
 } from "../lib/latex-math";
 import { useAppStore } from "../stores/app-store";
 import { useReferencedImageDataUrl } from "../lib/use-referenced-image-data-url";
-import { copyImageDataUrlToClipboard } from "../lib/image-clipboard";
-import { imageDownloadName } from "../lib/image-download-name";
+import { useTranscriptImageButton } from "../features/chat/transcript/transcript-image-gallery";
+import { copyMarkdownImage, downloadMarkdownImage } from "./markdown-image-actions";
 import { absoluteImagePath, remarkLocalImagePaths } from "../lib/markdown-image-paths";
 import { remarkNormalizeWrappedMarkdownLinkDestinations } from "../lib/markdown-link-destinations";
 import { useOpenChatFileRef } from "../hooks/use-preview-target";
@@ -711,8 +711,8 @@ function Anchor({
 /**
  * Local image references can't load over the renderer origin; the host
  * resolves them into a bounded data URL so they render inline. Missing,
- * escaped, or oversized files fall back to a chip. Remote images render
- * inline and click through to the browser tab.
+ * escaped, or oversized files fall back to a chip. In a transcript message a
+ * click opens the message's image viewer; elsewhere it opens the file or URL.
  */
 function MarkdownImage({
   node: _node,
@@ -741,6 +741,10 @@ function MarkdownImage({
   const dataUrl = useReferencedImageDataUrl(isRemote ? null : localRef);
 
   const { t } = useTranslation();
+  const viewerTrigger = useTranscriptImageButton(isRemote
+    ? localToolsAllowed ? { kind: "url", url: source, alt } : null
+    : dataUrl && localRef ? { kind: "file", path: localRef, baseDir, alt } : null,
+  () => (isRemote ? openHttpUrl(source) : localRef && openFileRef(localRef, baseDir)));
 
   /*
     A file the renderer can already show is still a file whose folder the user
@@ -774,7 +778,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-remote"
         title={urlTitle}
-        onClick={localToolsAllowed ? () => openHttpUrl(source) : undefined}
+        {...viewerTrigger}
       />
     );
   }
@@ -786,7 +790,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-local"
         title={rel ? fileTitle : source}
-        onClick={localRef ? () => openFileRef(localRef, baseDir) : undefined}
+        {...viewerTrigger}
         onContextMenu={onLocalContextMenu}
       />
     );
@@ -807,24 +811,6 @@ function MarkdownImage({
     );
   }
   return <img {...rest} src={source} alt={alt ?? ""} />;
-}
-
-async function copyMarkdownImage(dataUrl: string, t: (key: string) => string) {
-  const { showToast } = useAppStore.getState();
-  try {
-    await copyImageDataUrlToClipboard(dataUrl);
-    showToast(t("chat.copied"));
-  } catch {
-    showToast(t("chat.copyFailed"), { variant: "error" });
-  }
-}
-
-/** Saves the shown bytes under the referenced file's own name. */
-function downloadMarkdownImage(dataUrl: string, reference: string) {
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = imageDownloadName(reference);
-  link.click();
 }
 
 function Table({

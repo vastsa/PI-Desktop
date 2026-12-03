@@ -10,6 +10,7 @@ type Dependencies = {
   currentWorkspacePath: () => string | null;
   pluginActiveInProject: (pluginId: string, path: string | null) => boolean;
   locale: () => string;
+  sendRefresh?: (sessionId: string, cards: { pluginId: string; id: string }[]) => void;
 };
 type Loaded = NonNullable<ReturnType<PluginRuntime["getLoaded"]>>;
 type Grant = Pick<ContextCardGroup, "id" | "pluginId" | "onAction"> & {
@@ -47,10 +48,12 @@ function actionRequest(input: unknown): input is ContextCardActionRequest {
 }
 
 /** Owns at most one selection's action allowlist; retains neither row text nor plugin processes. */
-export function createPluginContextCards({ plugins, selection, currentWorkspacePath, pluginActiveInProject, locale }: Dependencies) {
+export function createPluginContextCards({ plugins, selection, currentWorkspacePath, pluginActiveInProject, locale, sendRefresh }: Dependencies) {
   let current: Snapshot | null = null;
   let latestRead = 0;
   let waitingForSelection: (() => void) | undefined;
+  const pending = new Map<string, { plugin: Loaded; id: string; revision: number }>();
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   function invalidate() {
     current?.reads.abort();
@@ -58,6 +61,9 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
   }
   function selectionChanged() {
     invalidate();
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    pending.clear();
     waitingForSelection?.();
   }
   // A child React effect can issue the read one IPC turn before the shell
@@ -77,6 +83,29 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     const id = plugin.manifest.id;
     return plugin.ready && !plugin.disposing && !!plugin.child && plugin.permissions.has("ui.contextCards") &&
       plugins.getLoaded(id) === plugin && pluginActiveInProject(id, session.projectPath) && pluginActiveInProject(id, currentWorkspacePath());
+  }
+
+  function refresh(plugin: Loaded, id: unknown, sessionId: unknown) {
+    if (!plugin.permissions.has("ui.contextCards")) throw error("PERMISSION_DENIED", "Context card grant required");
+    if (typeof id !== "string" || !plugin.manifest.contributes?.contextCards?.some(card => card.id === id) || !localId(sessionId)) {
+      throw error("INVALID_ARGUMENT", "A declared context card and local session ID are required");
+    }
+    const session = selection();
+    const workspace = currentWorkspacePath();
+    if (!session || session.id !== sessionId || session.projectPath?.startsWith("remote-project:") ||
+        workspace?.startsWith("remote-project:") || !eligible(plugin, session)) return;
+    const key = JSON.stringify([plugin.manifest.id, id]);
+    if (pending.size < MAX_GROUPS || pending.has(key)) pending.set(key, { plugin, id, revision: scopeVersion(plugin) });
+    refreshTimer ??= setTimeout(() => {
+      refreshTimer = undefined;
+      const batch = [...pending.values()];
+      pending.clear();
+      if (selection() !== session || currentWorkspacePath() !== workspace) return;
+      const admitted = batch.filter(row => eligible(row.plugin, session) && row.revision === scopeVersion(row.plugin))
+        .map(row => ({ pluginId: row.plugin.manifest.id, id: row.id }));
+      if (admitted.length) sendRefresh?.(sessionId, admitted);
+    }, 350);
+    refreshTimer.unref?.();
   }
 
   async function read(sessionId: unknown, ownsSelection: () => boolean): Promise<ContextCardGroup[]> {
@@ -117,6 +146,7 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
       const group: ContextCardGroup = {
         pluginId, id: card.id, generation: randomUUID(), title: resolvePluginLocalizedString(card.title, state.locale, card.id),
         previewCount: card.previewCount ?? 3, items: answer.value, ...(card.onAction && { onAction: card.onAction }),
+        ...(card.layout && { layout: card.layout, maxVisibleRows: card.maxVisibleRows, rowStyle: card.rowStyle }),
       };
       const size = Buffer.byteLength(JSON.stringify(group)) + (groups.length ? 1 : 0);
       if (bytes + size > MAX_BYTES) return;
@@ -153,5 +183,5 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
     if (selection()?.id !== state.session.id) return;
     if (!stillAllowed()) throw stale();
   }
-  return { read, act, selectionChanged };
+  return { read, act, selectionChanged, refresh };
 }

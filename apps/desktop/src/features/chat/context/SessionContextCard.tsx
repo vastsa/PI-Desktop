@@ -15,7 +15,9 @@ import { ContextReadError } from "./ContextDialog";
 import { ContextGroup, type Group } from "./ContextGroup";
 import { ContextGroupDialog } from "./ContextGroupDialog";
 import { DelegateGroup } from "./DelegateGroup";
+import { InlineContextGroup, isOfficialCollaborationGroup } from "./InlineContextGroup";
 import { useContextPane } from "./context-pane";
+import { canAutoRevealContext, cardGroupKey, hasNewContext, type RevealSnapshot } from "./context-visibility";
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
 
@@ -36,35 +38,60 @@ function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLEle
   const { t } = useTranslation();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const defaultOpen = useAppStore(state => state.settings?.sessionContextDefaultOpen !== false);
-  const [entryDefaultOpen] = useState(defaultOpen);
-  const [manual, setManual] = useState<boolean | null>(null);
-  const visible = manual ?? entryDefaultOpen;
+  const [mode, setMode] = useState<"closed" | "auto" | "manual">("closed");
+  const [unread, setUnread] = useState(false);
+  const autoHandled = useRef(false);
+  const previous = useRef<RevealSnapshot | undefined>(undefined);
+  const hintsSeen = useRef<readonly { pluginId: string; id: string }[] | undefined>(undefined);
+  const { messages } = useTranscriptView(session.id);
+  const running = useAppStore(state => !!state.runningSessions[session.id]);
+  const context = useSessionContext(session, messages, running);
+  const { files, contributed, delegates, ready, failed, hints, reviewRevision } = context;
+  const hasContent = !!(files?.files.length || delegates.length || contributed?.some(group => group.items.length));
   const close = useCallback((restore: boolean) => {
-    setManual(false);
+    autoHandled.current = true;
+    setMode("closed");
     if (restore) trigger.current?.focus({ preventScroll: true });
   }, []);
-  const [visited, setVisited] = useState(false);
-  if (visible && !visited) setVisited(true);
+  useLayoutEffect(() => {
+    if (!ready || reviewRevision === undefined) return;
+    const freshHints = hintsSeen.current !== hints ? hints ?? [] : [];
+    hintsSeen.current = hints;
+    const next: RevealSnapshot = {
+      fileKeys: files?.files.flatMap(file => file.snapshotIds) ?? previous.current?.fileKeys ?? [],
+      fileRevision: files ? reviewRevision : previous.current?.fileRevision ?? reviewRevision,
+      pluginKeys: contributed ? new Map(contributed.map(group => [cardGroupKey(group.pluginId, group.id), group.items.map(item => item.id)])) : previous.current?.pluginKeys ?? new Map(),
+      hintedGroups: freshHints,
+    };
+    const added = previous.current && hasNewContext(previous.current, next);
+    previous.current = next;
+    if (!hasContent) { setMode("closed"); setUnread(false); return; }
+    if (!added || mode !== "closed") return;
+    if (!autoHandled.current && canAutoRevealContext(document)) setMode("auto");
+    else setUnread(true);
+    autoHandled.current = true;
+  }, [ready, files, contributed, hasContent, hints, reviewRevision, mode]);
+  // An error is not content and cannot pop a card. Keep explicit retry available.
+  if (!hasContent && !failed) return null;
+  const visible = mode !== "closed" && (hasContent || (!!failed && mode === "manual"));
   return <>
     <TooltipButton ref={trigger} type="button" className="ct-icon-btn session-context-toggle" tooltip={t("chat.contextCard.title")}
-      aria-expanded={visible} aria-controls={visible ? id : undefined} aria-haspopup="dialog"
-      onClick={() => visible ? close(true) : setManual(true)}><IconListChecks size={15} /></TooltipButton>
-    {(visible || visited) && createPortal(<SessionContextCard session={session} id={id} trigger={trigger} visible={visible}
-      focusOnOpen={manual === true} onClose={close} />, pane)}
+      data-new-content={unread || undefined} aria-expanded={visible} aria-controls={visible ? id : undefined} aria-haspopup="dialog"
+      onClick={() => { if (visible) close(true); else { setUnread(false); setMode("manual"); } }}><IconListChecks size={15} /></TooltipButton>
+    {createPortal(<SessionContextCard session={session} id={id} trigger={trigger} visible={visible}
+      context={context} focusOnOpen={mode === "manual"} onClose={close} />, pane)}
   </>;
 }
 
-function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClose }: {
+function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClose, context }: {
   session: SessionSummary; id: string; trigger: RefObject<HTMLButtonElement | null>;
   visible: boolean; focusOnOpen: boolean; onClose: (restore: boolean) => void;
+  context: ReturnType<typeof useSessionContext>;
 }) {
   const { t } = useTranslation();
   const [list, setList] = useState<string | null>(null);
   useEffect(() => { if (!visible) setList(null); }, [visible]);
-  const { messages } = useTranscriptView(session.id);
-  const running = useAppStore(state => !!state.runningSessions[session.id]);
-  const { git, files, contributed, grantsCurrent, delegates, ready, failed, retry } = useSessionContext(session, messages, running, visible);
+  const { git, files, contributed, grantsCurrent, delegates, ready, failed, retry } = context;
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const active = () => {
@@ -113,12 +140,16 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
       meta: <span className="diff-counts" aria-label={t("chat.reviewChangeCounts", file)}><span className="diff-count-add">+{file.additions}</span> <span className="diff-count-del">−{file.deletions}</span></span>,
       onSelect: () => openReview(file.snapshotIds) })),
   } : undefined;
-  const contributedGroups: Group[] = [];
-  for (const group of contributed ?? []) {
-    if (!group.items.length || actions.current.get(group) === "failed") continue;
+  const previews = new Map<string, Group>();
+  const contributedGroups = (contributed ?? []).flatMap(group => {
+    if (!group.items.length || actions.current.get(group) === "failed") return [];
     const key = JSON.stringify([group.pluginId, group.id]);
-    contributedGroups.push({ id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
-      previewCount: group.previewCount, busy: !grantsCurrent || actions.current.get(group) === "pending",
+    const busy = !grantsCurrent || actions.current.get(group) === "pending";
+    if (group.layout === "inlineList" || isOfficialCollaborationGroup(group)) {
+      return [<InlineContextGroup key={key} group={group} busy={busy} onAction={item => void run(group, item)} />];
+    }
+    const preview: Group = { id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
+      previewCount: group.previewCount, busy,
       // A declared group action is the plugin's own complete destination, so
       // All goes there; groups without one keep the host's data-only list.
       ...(group.onAction
@@ -127,8 +158,10 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
       rows: group.items.map(item => ({ id: item.id, title: item.title, detail: item.detail,
         meta: item.status && (item.status === "idle" ? t("sessionCollaboration.statusIdle") : t(`chat.subagentStatus.${item.status}`)),
         onSelect: item.onSelect ? () => void run(group, item.id) : undefined })),
-    });
-  }
+    };
+    previews.set(key, preview);
+    return [<ContextGroup key={key} group={preview} />];
+  });
 
   const branch = git?.branch || (git?.head ? t("chat.contextCard.detached") : undefined);
   const empty = !changes && !delegates.length && !contributedGroups.length;
@@ -137,11 +170,11 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
     {changes && <ContextGroup group={changes} />}
     {delegates.length > 0 && <DelegateGroup delegates={delegates} visible={visible}
       onOpen={item => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined))} />}
-    {contributedGroups.map(group => <ContextGroup key={group.id} group={group} />)}
+    {contributedGroups}
     {failed && <ContextReadError onRetry={retry} />}
     {empty && !branch && !failed && <p role="status" className="session-context-note">{t("chat.contextCard.empty")}</p>}
   </ContextCardSurface>
-    {list !== null && <ContextGroupDialog group={contributedGroups.find(group => group.id === list)}
+    {list !== null && <ContextGroupDialog group={previews.get(list)}
       sessionTitle={session.title} onClose={() => setList(null)} />}
   </>;
 }
