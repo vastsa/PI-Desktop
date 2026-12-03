@@ -138,6 +138,12 @@ export class AppUpdaterController {
   private state: UpdateState;
   /** Version whose notice the user dismissed; cleared when a new one appears. */
   private dismissedVersion?: string;
+  /**
+   * Version whose notice was hidden for this session only (#2725). Separate
+   * from the persisted `dismissedVersion` so a session dismissal survives
+   * `update-downloaded` for the same version without ever blocking installs.
+   */
+  private sessionDismissedVersion?: string;
   private activeDownloadCancellation?: {
     version: string;
     cancel: () => void;
@@ -410,6 +416,10 @@ export class AppUpdaterController {
       this.state.status === "downloading" ||
       this.state.status === "downloaded"
     ) {
+      // Remember the dismissal per session so a later `update-downloaded`
+      // for the same version does not re-surface the banner mid-session,
+      // while Settings can still install the staged release (#2725).
+      this.sessionDismissedVersion = version;
       this.setState({ dismissed: true });
       return;
     }
@@ -503,7 +513,12 @@ export class AppUpdaterController {
         this.dismissedVersion = undefined;
         void this.persistDismissedVersionInOrder(null);
       }
-      const dismissed = this.dismissedVersion === info.version;
+      if (this.sessionDismissedVersion !== info.version) {
+        this.sessionDismissedVersion = undefined;
+      }
+      const dismissed =
+        this.dismissedVersion === info.version ||
+        this.sessionDismissedVersion === info.version;
       const automatic = this.state.mode === "in-app" && !dismissed;
       this.autoUpdater.autoDownload = automatic;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
@@ -545,15 +560,21 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
-      const dismissed = this.dismissedVersion === info.version;
+      const sessionDismissed = this.sessionDismissedVersion === info.version;
+      const dismissed =
+        this.dismissedVersion === info.version || sessionDismissed;
       const automatic = this.state.mode === "in-app" && !dismissed;
       this.activeDownloadCancellation = undefined;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
+      // A session dismissal (#2725) keeps the banner hidden but must not
+      // downgrade the staged release: Settings can still install it, while
+      // a persisted dismissal stays on the available/manual path.
+      const staged = this.state.mode === "in-app" && (automatic || sessionDismissed);
       this.setState({
-        status: automatic ? "downloaded" : "available",
+        status: staged ? "downloaded" : "available",
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
-        progressPercent: automatic ? 100 : undefined,
+        progressPercent: staged ? 100 : undefined,
         dismissed,
         manualReminder: automatic
           ? false
@@ -616,9 +637,10 @@ export class AppUpdaterController {
     this.manualRequested = Boolean(options.manual);
     // A manual check is an explicit request to reconsider a dismissed release,
     // so clear the banner dismissal (#2725) instead of staying locked out.
-    if (options.manual && this.dismissedVersion) {
+    if (options.manual && (this.dismissedVersion || this.sessionDismissedVersion)) {
       this.dismissedVersion = undefined;
       void this.persistDismissedVersionInOrder(null);
+      this.sessionDismissedVersion = undefined;
       this.autoUpdater.autoDownload = this.state.mode === "in-app";
       this.autoUpdater.autoInstallOnAppQuit = this.state.mode === "in-app";
       this.setState({ dismissed: false });
@@ -670,9 +692,10 @@ export class AppUpdaterController {
       return this.state;
     }
     // An explicit download overrides any banner dismissal (#2725).
-    if (this.dismissedVersion) {
+    if (this.dismissedVersion || this.sessionDismissedVersion) {
       this.dismissedVersion = undefined;
       void this.persistDismissedVersionInOrder(null);
+      this.sessionDismissedVersion = undefined;
       this.setState({ dismissed: false });
     }
     await this.autoUpdater.downloadUpdate();

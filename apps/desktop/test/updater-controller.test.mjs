@@ -88,6 +88,42 @@ test("dismissing a downloading update only hides the banner and keeps the downlo
   controller.dispose();
 });
 
+test("a session dismissal survives update-downloaded for the same version and keeps installs available", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  assert.equal(controller.getState().status, "downloading");
+
+  // User closes the banner while the download is in flight.
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  // The download completes and electron-updater emits update-downloaded for
+  // the same version: the banner must stay hidden for this session, without
+  // a persisted dismissal and without blocking a Settings install.
+  updater.emit("update-downloaded", {
+    version: updater.nextVersion,
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  const state = controller.getState();
+  assert.equal(state.status, "downloaded");
+  assert.equal(state.dismissed, true);
+  assert.equal(state.availableVersion, "0.16.1");
+  assert.deepEqual(updater.cancellations, []);
+  assert.deepEqual(persisted, []);
+  // Settings can still hand the staged release to the installer.
+  assert.doesNotThrow(() => controller.install());
+  controller.dispose();
+});
+
 test("a manual check clears a restored dismissal so the release can be downloaded again", async () => {
   const updater = new FakeUpdater();
   const persisted = [];
