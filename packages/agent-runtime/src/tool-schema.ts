@@ -3,8 +3,8 @@
  *
  * `Read`, `Glob`, `Grep`, and `BrowserPreview` declare their canonical argument
  * as `Type.Optional` so the `file_path` / `query` alias spelling validates too;
- * "exactly one spelling" is enforced by `requireAliasedParams` at execute time
- * instead (D273). TypeBox 1.x then omits `required` altogether when no property
+ * argument normalization requires one unambiguous value (D273).
+ * TypeBox 1.x then omits `required` altogether when no property
  * is required — on the root and on nested objects and array `items`. The
  * OpenAI chat/completions adapter forwards `parameters` verbatim while only the
  * Anthropic adapter fills `required ?? []`. A relay that decodes the missing

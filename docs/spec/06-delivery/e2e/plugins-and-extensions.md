@@ -2076,6 +2076,10 @@ window; opening a normal panel afterward must still work.
   binding rather than another definition's private account. Runtime tests also
   cover own pins/fallbacks, opted-in bindings, visible fallback metadata, live-key
   reauthorization, and late RPC responses crossing parent turns.
+- In `packages/agent-runtime/src/runtime.test.ts`, hold the resolver reply for
+  a new or resumed Task, cancel the call, and release the reply. No delegate
+  starts from the cancelled call. A later Task in the same parent turn must
+  request authorization again and may start when the new request is allowed.
 
 ## E2E-181: An imported skill is listed in the next session catalog
 

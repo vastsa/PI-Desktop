@@ -10,6 +10,7 @@ import { resolveMcpToolSelection } from "./mcp-tool-selection.js";
 import { concreteResponseModel } from "./response-model.js";
 import { BatchPlanner, withBatchTurn } from "./batch-planner.js";
 import { TOOL_EXECUTION_SPECS, resolveBatchExecutionMode, toolExecutionMode, withDynamicTaskExecutionMode } from "./tool-execution-policy.js";
+import { normalizeAliasedToolParams } from "./tool-param-aliases.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { TOOL_ACTIVATION_SECTION, toolDeclarationPolicy, toolActivationSection, restoredToolActivation, syncToolActivation, type ToolDeclarationPolicy } from "./fixed-tool-declarations.js";
 import { orderSystemRows, SystemTranscriptJournal } from "./system-transcript-journal.js";
@@ -1315,32 +1316,6 @@ const MAX_COMMAND_TIMEOUT_SECONDS = 21_600;
  * clamps to {@link MAX_COMMAND_TIMEOUT_SECONDS} (D273 / D329).
  */
 const MAX_ACCEPTED_COMMAND_TIMEOUT = 100_000_000;
-/**
- * Argument names models reach for instead of ours, mapped to the canonical
- * name. Every strong model has `file_path`/`query` burned in from pretraining
- * and sends them regardless of what the schema says, so the schema accepts both
- * spellings and {@link normalizeToolParams} folds the alias away before the
- * host sees the call (D273). Weaker models — issue #454 pinned longcat 2.0 —
- * reach for `filepath` / `filename` / `filePath` / `file` instead; folding
- * those the same way rescues the turn before the model gives up on the tool
- * and silently falls back to Bash.
- */
-const PATH_ARG_ALIASES = {
-  file_path: "path",
-  filepath: "path",
-  filePath: "path",
-  filename: "path",
-  fileName: "path",
-  file: "path",
-} as const;
-const TOOL_PARAM_ALIASES: Record<string, Record<string, string>> = {
-  Read: { ...PATH_ARG_ALIASES },
-  Write: { ...PATH_ARG_ALIASES },
-  Edit: { ...PATH_ARG_ALIASES },
-  BrowserPreview: { ...PATH_ARG_ALIASES },
-  Glob: { query: "pattern" },
-  Grep: { query: "pattern" },
-};
 const TOOL_OUTPUT_UPDATE_THROTTLE_MS = 100;
 const READ_ONLY_CORE_TOOLS = new Set(["Read", "Glob", "Grep"]);
 /**
@@ -1422,8 +1397,7 @@ function commandShellToolDescription(
 
 /**
  * A canonical argument that an alias can stand in for. It has to be optional in
- * the schema — the alias satisfies it — so {@link requireAliasedParams} enforces
- * "exactly one spelling" after {@link normalizeToolParams} has run.
+ * the schema — the alias satisfies it — so normalization requires one value.
  */
 function pathParam(description: string) {
   return Type.Optional(Type.String({ description }));
@@ -1436,78 +1410,23 @@ function aliasParam(canonical: string) {
   );
 }
 
-/**
- * Fails a call that named neither the canonical argument nor its alias. Without
- * this the now-optional canonical argument would reach the host as `undefined`
- * and surface as a confusing host-side error instead of a schema one.
- */
-function requireAliasedParams(toolName: string, params: unknown): void {
-  const aliases = TOOL_PARAM_ALIASES[toolName];
-  if (!aliases || !isRecord(params)) return;
-  for (const canonical of new Set(Object.values(aliases))) {
-    if (params[canonical] !== undefined) continue;
-    // A weaker model that keeps hitting this error gives up on the tool and
-    // silently switches to Bash (issue #454). Naming the accepted spellings and
-    // showing a minimal example lets the next call self-correct instead of the
-    // whole turn falling back to shell.
-    const acceptedAliases = Object.keys(aliases).filter(
-      (alias) => aliases[alias] === canonical,
-    );
-    const aliasHint =
-      acceptedAliases.length > 0
-        ? ` (the alias${acceptedAliases.length > 1 ? "es" : ""} ${acceptedAliases
-            .map((name) => `\`${name}\``)
-            .join(", ")} ${acceptedAliases.length > 1 ? "are" : "is"} also accepted)`
-        : "";
-    throw Object.assign(
-      new Error(
-        `Invalid arguments for ${toolName}: \`${canonical}\` is required${aliasHint}. Example: {"${canonical}": "..."}.`,
-      ),
-      { errorCode: "INVALID_ARGUMENT" },
-    );
-  }
-}
-
-/**
- * Folds aliased argument names onto the canonical ones and reads a Bash
- * `timeout` that arrived in milliseconds as seconds (D273). Both rewrites are
- * silent: the call succeeds as the model intended rather than costing a turn on
- * a validation error the model cannot see. Returns `params` unchanged when
- * there is nothing to rewrite so the common path allocates nothing.
- */
 function normalizeToolParams(toolName: string, params: unknown): unknown {
   if (!isRecord(params)) return params;
-  const aliases = TOOL_PARAM_ALIASES[toolName];
+  if (toolName !== "Bash") return normalizeAliasedToolParams(toolName, params);
+
   // A value above the honoured seconds ceiling is the millisecond habit (D273 /
   // D329). In-range values, including 600 and 1800, are seconds the agent chose.
-  const timeoutIsMs =
-    toolName === "Bash" &&
-    typeof params.timeout === "number" &&
-    Number.isFinite(params.timeout) &&
-    params.timeout > MAX_COMMAND_TIMEOUT_SECONDS;
-  const aliased = aliases
-    ? Object.keys(aliases).filter((alias) => params[alias] !== undefined)
-    : [];
-  if (aliased.length === 0 && !timeoutIsMs) return params;
-  const next = { ...params };
-  for (const alias of aliased) {
-    const canonical = aliases![alias];
-    // The canonical spelling wins if a call carries both; either way the alias
-    // is dropped so the host and the transcript never see it.
-    if (next[canonical] === undefined) next[canonical] = next[alias];
-    delete next[alias];
+  const timeout = params.timeout;
+  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= MAX_COMMAND_TIMEOUT_SECONDS) {
+    return params;
   }
-  if (timeoutIsMs) {
-    // Above the honoured seconds ceiling is milliseconds (D273 / D329).
-    next.timeout = Math.min(
+  return {
+    ...params,
+    timeout: Math.min(
       MAX_COMMAND_TIMEOUT_SECONDS,
-      Math.max(
-        MIN_COMMAND_TIMEOUT_SECONDS,
-        Math.round((params.timeout as number) / 1000),
-      ),
-    );
-  }
-  return next;
+      Math.max(MIN_COMMAND_TIMEOUT_SECONDS, Math.round(timeout / 1000)),
+    ),
+  };
 }
 
 function commandTimeoutMs(params: unknown): number {
@@ -1930,7 +1849,7 @@ export class DesktopAgentRuntime {
   private baseProjectInstructions?: ProjectInstructions;
   private projectInstructions?: ProjectInstructions;
   /** Weak argument identity binds preparation to the exact validated call, without retained IDs. */
-  private preparedPathToolArgs = new WeakMap<object, unknown>();
+  private preparedPathToolArgs = new WeakMap<object, Record<string, unknown>>();
   private builtinTools = new WeakSet<AgentTool>();
   private instructionExecution = new AsyncLocalStorage<(instructions: ProjectInstructions | undefined) => void>();
   private projectMemory?: string;
@@ -4043,17 +3962,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         parameters: Type.Object(
           scheduledToolParameters[toolName] ?? parameters[toolName] ?? { command: Type.String() },
         ),
-        // Normalizing here, above the write lock, means every consumer below
-        // this line — the lock key, the host call, the transcript record — sees
-        // canonical argument names only (D273).
+        // Direct calls normalize here so locking and Host dispatch always use
+        // canonical arguments, just as in a prepared call (D273).
         execute: async (toolCallId, rawParams, signal, onUpdate) => {
-          const prepared = typeof rawParams === "object" && rawParams !== null
-            && this.preparedPathToolArgs.has(rawParams);
-          const params = prepared
-            ? this.preparedPathToolArgs.get(rawParams as object)
-            : normalizeToolParams(toolName, rawParams);
-          if (prepared) this.preparedPathToolArgs.delete(rawParams as object);
-          requireAliasedParams(toolName, params);
+          const key = isRecord(rawParams) ? rawParams : undefined;
+          const prepared = key && this.preparedPathToolArgs.get(key);
+          const params = prepared ?? normalizeToolParams(toolName, rawParams);
+          if (key && prepared) this.preparedPathToolArgs.delete(key);
           if (READ_ONLY_CORE_TOOLS.has(toolName)) {
             await this.waitForBatchWritableDelegations(toolCallId, signal);
           }
@@ -4683,23 +4598,26 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * main to authorize and resolve a `providerId/modelId` key outside the
    * opted-in launch catalog. Grants live in a separate cache so they cannot
    * rewrite definition pins or change launch-time reuse matching. Each new
-   * parent turn replaces the cache so revoked grants must be authorized again.
+   * parent turn replaces the cache; a cancelled Task cannot populate it.
    */
   private async resolveSubagentModel(
     key: string,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
     const grants = this.subagentOverrideProviders;
+    const cancelled = () => signal?.aborted || this.disposed || this.runCancelled ||
+      this.turnHadError || grants !== this.subagentOverrideProviders;
+    if (cancelled()) return undefined;
     const cached = grants[key];
     if (cached) return cached;
     try {
-      const result = await (this.host as any).call(
+      const result = await this.host.call<RuntimeProviderConfig | null>(
         "provider.resolveSubagentModel",
         { key },
       );
-      // A late response cannot authorize work in a newer turn or after disposal.
-      if (this.disposed || grants !== this.subagentOverrideProviders) return undefined;
+      if (cancelled()) return undefined;
       if (result && typeof result === "object" && "modelId" in result) {
-        const provider = result as RuntimeProviderConfig;
+        const provider = result;
         const pinned = this.subagentProviders[key];
         if (pinned && pinned.id !== provider.id) {
           // Another account's opt-in must use its exact provider-id key.
@@ -4915,6 +4833,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resumedChainProvider(
     chain: DelegationChain,
     definition: SubagentDefinition,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
     const modelId = chain.latestModelId?.trim().toLowerCase();
     if (!modelId) return undefined;
@@ -4928,7 +4847,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       candidate?.modelId.trim().toLowerCase() === modelId;
     if (chain.latestModelKey) {
       const keyed = binding(chain.latestModelKey) ??
-        await this.resolveSubagentModel(chain.latestModelKey);
+        await this.resolveSubagentModel(chain.latestModelKey, signal);
       // A known binding must not silently become a different account with the
       // same model id after its grant disappears.
       return matches(keyed) ? keyed : undefined;
@@ -5086,6 +5005,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             `Delegating to ${definition.name} needs a non-empty \`task\` brief.`,
           );
         }
+        const taskEpoch = this.turnEpoch;
+        const parentEnded = () => signal?.aborted || this.disposed || this.runCancelled ||
+          this.turnHadError || taskEpoch !== this.turnEpoch;
         let provider: RuntimeProviderConfig | undefined;
         if (modelOverride) {
           if (this.isDefinitionPinOverride(definition, modelOverride)) {
@@ -5103,11 +5025,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ? this.subagentProviders[modelOverride]
               : this.subagentOverrideProviders[modelOverride];
             if (!provider) {
-              try {
-                provider = await this.resolveSubagentModel(modelOverride);
-              } catch {
-                // Resolution failed; fall through to the error below.
-              }
+              provider = await this.resolveSubagentModel(modelOverride, signal);
+            }
+            if (signal?.aborted || this.runCancelled) {
+              return this.subagentToolError(toolCallId, "The parent turn ended before delegation could start.");
             }
           }
           if (!provider) {
@@ -5157,12 +5078,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // never swap models by accident. When the recorded binding is gone the
         // run continues on the definition's current one and says so in its
         // lifecycle details, because refusing would strand the chain forever.
-        const resumeEpoch = this.turnEpoch;
         const resumedProvider = resumedChain
-          ? await this.resumedChainProvider(resumedChain, definition)
+          ? await this.resumedChainProvider(resumedChain, definition, signal)
           : undefined;
-        if (this.disposed || this.runCancelled || this.turnHadError || resumeEpoch !== this.turnEpoch) {
-          return this.subagentToolError(toolCallId, "The parent turn ended before delegation could resume.");
+        if (parentEnded()) {
+          return this.subagentToolError(toolCallId, `The parent turn ended before delegation could ${resume ? "resume" : "start"}.`);
         }
         // Authorization may yield while a parallel Task starts this chain.
         if (resume) {
@@ -5213,7 +5133,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               }. No work was started.`,
             );
           }
-          if (this.disposed || this.runCancelled || this.turnHadError || resumeEpoch !== this.turnEpoch) {
+          if (parentEnded()) {
             void this.settleDelegateWorktree(worktreeKey, false, delegationId);
             return this.subagentToolError(toolCallId, "The parent turn ended before delegation could start.");
           }
@@ -6623,12 +6543,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const builtin = builtinToolNames ? builtinToolNames.has(name) : selected && this.builtinTools.has(selected);
     const batch: unknown = context.assistantMessage;
     if (!builtin || !isRecord(context.args) || !isRecord(batch)) return;
+    const args = this.preparedPathToolArgs.get(context.args);
+    if (!args) throw new Error(`Missing prepared arguments for ${name}`);
     await this.batchPlanner.register(
       batch,
       context.args,
       { toolName: name, toolCallId: context.toolCall.id,
         ordinal: context.assistantMessage.content.findIndex((block) => block.type === "toolCall" && block.id === context.toolCall.id),
-        args: normalizeToolParams(name, context.args), delegationId },
+        args, delegationId },
     );
   }
 
@@ -6640,17 +6562,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const name = context.toolCall.name;
     const selected = context.context?.tools?.find((tool) => tool.name === name);
     const builtin = builtinToolNames ? builtinToolNames.has(name) : selected && this.builtinTools.has(selected);
-    if (!builtin) return;
-    if (!builtinToolNames && READ_ONLY_CORE_TOOLS.has(name)) {
+    if (!builtin || !isRecord(context.args)) return;
+    const readOnly = READ_ONLY_CORE_TOOLS.has(name);
+    const scoped = PATH_SCOPED_INSTRUCTION_TOOLS.has(name);
+    if (!readOnly && !scoped) return;
+    const params = normalizeAliasedToolParams(name, context.args);
+    if (!builtinToolNames && readOnly) {
       await this.waitForBatchWritableDelegations(context.toolCall.id);
     }
-    if (!PATH_SCOPED_INSTRUCTION_TOOLS.has(name)) return;
-    const params = normalizeToolParams(name, context.args);
-    requireAliasedParams(name, params);
-    await this.loadPathInstructions(name, params, apply);
-    if (typeof context.args === "object" && context.args !== null) {
-      this.preparedPathToolArgs.set(context.args, params);
-    }
+    if (scoped) await this.loadPathInstructions(name, params, apply);
+    this.preparedPathToolArgs.set(context.args, params);
   }
 
   private async loadPathInstructions(

@@ -260,17 +260,22 @@ tools still follow the per-prompt activation and successful-context restoration
 rules above; directory discovery can call `Glob` directly without a
 `ToolSearch` round trip.
 
-The runtime accepts one alias per canonical argument name and folds it away
+The runtime accepts these aliases and folds them into the canonical argument
 before the host sees the call (D273):
 
 | Tool | Canonical | Accepted alias |
 |---|---|---|
-| `Read` / `Write` / `Edit` / `BrowserPreview` | `path` | `file_path` |
+| `Read` / `Write` / `Edit` / `BrowserPreview` | `path` | `file_path`, `filepath`, `filePath`, `filename`, `fileName`, `file` |
 | `Glob` / `Grep` | `pattern` | `query` |
 
-Both spellings are optional in the schema and the runtime requires exactly one;
-a call naming neither fails with `INVALID_ARGUMENT`. When a call carries both,
-the canonical name wins. `Bash.timeout` accepts up to 100000000 in the schema so a
+After schema validation the runtime requires one value for the canonical
+argument. A single spelling or multiple spellings with identical values count
+as one; an absent argument or different values fail with `INVALID_ARGUMENT`
+before path instruction loading, file batch registration, or execution. A
+conflict error names the spellings and tells the model to send only the
+canonical name.
+
+`Bash.timeout` accepts up to 100000000 in the schema so a
 millisecond value validates: a value above the honoured 21,600-second ceiling
 is read as milliseconds and converted to seconds, then clamped to 21,600
 seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
