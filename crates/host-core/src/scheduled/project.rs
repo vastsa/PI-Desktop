@@ -1,7 +1,7 @@
-use crate::db::{canonical_project_path, now_ms, Database};
+use crate::db::{canonical_project_path, Database};
 use anyhow::Result;
 
-fn bound_tasks(db: &Database, path: &str) -> Result<Vec<super::ScheduledTask>> {
+pub(crate) fn bound_tasks(db: &Database, path: &str) -> Result<Vec<super::ScheduledTask>> {
     let path = canonical_project_path(path);
     Ok(super::list_tasks(db)?
         .into_iter()
@@ -24,18 +24,4 @@ pub fn has_running_tasks(db: &Database, path: &str) -> Result<bool> {
         }
     }
     Ok(false)
-}
-
-/// Keep definitions and history, but require explicit user action to run again.
-pub fn pause(db: &Database, path: &str) -> Result<()> {
-    let tasks = bound_tasks(db, path)?;
-    let transaction = db.conn().unchecked_transaction()?;
-    for task in tasks {
-        transaction.execute(
-            "UPDATE scheduled_tasks SET enabled = 0, updated_at = ?1 WHERE id = ?2",
-            rusqlite::params![now_ms(), task.id],
-        )?;
-    }
-    transaction.commit()?;
-    Ok(())
 }
