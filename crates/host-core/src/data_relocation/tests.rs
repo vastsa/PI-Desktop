@@ -385,7 +385,12 @@ fn handles_legacy_schema_without_upgrading_or_creating_missing_tables() {
     let path: String = database
         .query_row("SELECT path FROM projects", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(path, destination.join("project").to_string_lossy());
+    // Project paths are stored in their canonical spelling, like every path
+    // relocate_database rewrites.
+    assert_eq!(
+        path,
+        crate::db::canonical_project_path(&destination.join("project").to_string_lossy()).unwrap()
+    );
     let tables: i64 = database
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE type='table'",
