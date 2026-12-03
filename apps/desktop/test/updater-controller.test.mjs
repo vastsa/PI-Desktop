@@ -65,7 +65,7 @@ function createController({ updater, settings = {}, persist = async () => {} }) 
   return { controller, sent };
 }
 
-test("dismissing an in-app update cancels its download and disables install on quit", async () => {
+test("dismissing a downloading update only hides the banner and keeps the download", async () => {
   const updater = new FakeUpdater();
   const persisted = [];
   const { controller } = createController({
@@ -79,12 +79,54 @@ test("dismissing an in-app update cancels its download and disables install on q
 
   await controller.dismiss();
 
-  assert.deepEqual(updater.cancellations, ["0.16.1"]);
-  assert.equal(updater.autoDownload, false);
-  assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.deepEqual(updater.cancellations, []);
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.equal(controller.getState().status, "downloading");
+  assert.equal(controller.getState().dismissed, true);
+  assert.deepEqual(persisted, []);
+  controller.dispose();
+});
+
+test("a manual check clears a restored dismissal so the release can be downloaded again", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    settings: { updatePreference: "automatic", updateDismissedVersion: "0.16.1" },
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
   assert.equal(controller.getState().status, "available");
   assert.equal(controller.getState().dismissed, true);
-  assert.deepEqual(persisted, ["0.16.1"]);
+  assert.deepEqual(updater.downloadStarts, []);
+
+  await controller.check({ manual: true });
+  assert.equal(controller.getState().dismissed, false);
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(persisted, [null]);
+  controller.dispose();
+});
+
+test("an explicit download clears a restored dismissal", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    settings: { updatePreference: "automatic", updateDismissedVersion: "0.16.1" },
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  assert.equal(controller.getState().dismissed, true);
+  assert.equal(updater.autoDownload, false);
+
+  await controller.download();
+  assert.equal(controller.getState().dismissed, false);
+  assert.deepEqual(persisted, [null]);
   controller.dispose();
 });
 

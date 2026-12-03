@@ -402,16 +402,23 @@ export class AppUpdaterController {
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
     if (!version) return;
+    // Closing a banner for an in-flight (or finished) download must not abort
+    // the update or persist a dismissal (#2725): that permanently locked the
+    // client out of installing that release. Hide the banner for this session
+    // only; a restart or manual check re-surfaces it.
+    if (
+      this.state.status === "downloading" ||
+      this.state.status === "downloaded"
+    ) {
+      this.setState({ dismissed: true });
+      return;
+    }
     this.dismissedVersion = version;
     if (this.state.mode === "in-app") {
       this.autoUpdater.autoDownload = false;
       this.autoUpdater.autoInstallOnAppQuit = false;
     }
     this.setState({
-      status:
-        this.state.status === "downloading" || this.state.status === "downloaded"
-          ? "available"
-          : this.state.status,
       progressPercent: undefined,
       dismissed: true,
     });
@@ -607,6 +614,15 @@ export class AppUpdaterController {
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);
+    // A manual check is an explicit request to reconsider a dismissed release,
+    // so clear the banner dismissal (#2725) instead of staying locked out.
+    if (options.manual && this.dismissedVersion) {
+      this.dismissedVersion = undefined;
+      void this.persistDismissedVersionInOrder(null);
+      this.autoUpdater.autoDownload = this.state.mode === "in-app";
+      this.autoUpdater.autoInstallOnAppQuit = this.state.mode === "in-app";
+      this.setState({ dismissed: false });
+    }
     const timeoutMs = this.manualRequested
       ? MANUAL_CHECK_TIMEOUT_MS
       : AUTO_CHECK_TIMEOUT_MS;
@@ -652,6 +668,12 @@ export class AppUpdaterController {
     }
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
+    }
+    // An explicit download overrides any banner dismissal (#2725).
+    if (this.dismissedVersion) {
+      this.dismissedVersion = undefined;
+      void this.persistDismissedVersionInOrder(null);
+      this.setState({ dismissed: false });
     }
     await this.autoUpdater.downloadUpdate();
     return this.state;

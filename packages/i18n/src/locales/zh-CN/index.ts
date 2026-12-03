@@ -220,6 +220,7 @@ export const zhCN = {
     versionLabel: "版本 {{version}}",
     currentBadge: "当前版本",
     availableBadge: "可用更新",
+    download: "下载更新",
     manualHint: "请前往发布页下载新版本。",
     error: "检查更新失败：{{message}}",
     dismiss: "忽略",
