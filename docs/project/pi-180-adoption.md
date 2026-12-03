@@ -126,40 +126,40 @@ extension shim remains a compatibility subset).
 
 ## Validation
 
-Task candidate: `chore/pi-1-8-0-upgrade` on `7aa64d6bc` (`origin/main`,
-2026-12-03), run from the dedicated request worktree with its own install
-(dependency versions changed), the primary checkout's Electron 43.6.0 binary
-by link, and a host-core debug binary built from the candidate tree on a
-cloned copy of the primary checkout's Cargo target. No real provider or live
-service was used.
+Task candidate: `chore/pi-1-8-0-upgrade` rebased onto `94c3838b8`
+(`origin/main` after #2616, 2026-12-03), run from the dedicated request
+worktree with its own install (dependency versions changed), the primary
+checkout's Electron 43.6.0 binary by link, and a host-core debug binary built
+from the candidate tree on a cloned copy of the primary checkout's Cargo
+target. The first candidate on `7aa64d6bc` produced the same results except
+where noted. No real provider or live service was used.
 
 - `pnpm typecheck` (build plus typecheck of every package), `pnpm lint`,
   `pnpm check:agent-policy`, `pnpm check:pi-patches`,
   `pnpm check:pi-dependencies`, `scripts/pi-patch-hash.test.mjs` (7),
   `scripts/check-architecture.mjs`, and `pnpm check:pr-base` passed.
-- Agent Runtime: 148 test files, 2,218 tests passed with an isolated `HOME`.
+- Agent Runtime: 150 test files, 2,231 tests passed with an isolated `HOME`.
   With the developer's real `HOME`, the two subagent-wait cache-warming tests
   in `runtime.test.ts` fail because `loadInstructionChain` reads the real
   `~/.pi/agent/AGENTS.md`, which the fixture does not expect; this does not
   involve Pi. Restoring the previous image binding on 1.8.0 fails three
   `pi-images.test.ts` cases, including the new route test.
-- docs 14, i18n 31, plugin-sdk 402, shared 1,506, voice-runtime 52,
-  plugin-devkit 54, agent-host 70, computer-use 32, host-runtime 195, racp 28,
+- docs 14, i18n 31, plugin-sdk 402, shared 1,510, voice-runtime 52,
+  plugin-devkit 54, agent-host 70, computer-use 32, host-runtime 200, racp 28,
   and pi-host 68 (1 skipped) tests passed.
-- Desktop: 5,564 tests in the full parallel run; 5,539 passed, 4 skipped, 19
-  failed, and 2 were cancelled on timeouts. The two Pi-related failures (the
-  1.8.0 User-Agent and Copilot's retired `claude-opus-5` fixture) are fixed and
-  their files pass (21 and 39 tests). `market-browse-user-path`,
-  `npm-executable`, `remote-host-ssh-password`, and
-  `remote-host-ssh-transport` time out only under the full run and pass alone.
+- Desktop: 5,574 tests in the full run; 5,555 passed, 4 skipped, 15 failed.
   `image-model-disclosure-user-path` (1), `mode-bundle-ipc` (8),
   `mode-runs-main` (4), and `sidebar-height` (1) fail identically on the
-  unmodified base checkout; the mode-bundle failures come from macOS's
-  temporary directory living under the `/var` symlink.
-- `test:e2e:images` passed (host/stdio/HTTP, UI in `en` and `zh-CN`, and the
-  full isolated image chat). `test:e2e:trusted-extensions` passed with
-  `E2E_ROOT` in a non-symlinked scratch directory; its default `tmpdir()` root
-  hits the same `/var` mode-bundle rejection. `test:e2e:hosted-search` passed
-  9 of 10 scenarios; `search-task-delegation` fails identically with the
-  base's 1.5.2 sidecar bundle (`--bundle`), because the scenario predates the
-  current-user delegation check.
+  unmodified base checkout (`7aa64d6bc`, Pi 1.5.2); the mode-bundle failures
+  come from macOS's temporary directory living under the `/var` symlink.
+  `market-browse-user-path` times out only under the full run and passes
+  alone. On the first candidate, the 1.8.0 User-Agent and Copilot's retired
+  `claude-opus-5` fixture failed and are fixed; `npm-executable` and the two
+  remote SSH files also timed out there and passed alone.
+- `test:e2e:hosted-search` passed all 10 scenarios. On `7aa64d6bc`,
+  `search-task-delegation` failed identically with the base's 1.5.2 sidecar
+  bundle (`--bundle`); #2616 updated that fixture. `test:e2e:images` passed
+  (host/stdio/HTTP, UI in `en` and `zh-CN`, and the full isolated image chat).
+  `test:e2e:trusted-extensions` passed with `E2E_ROOT` in a non-symlinked
+  scratch directory; its default `tmpdir()` root hits the same `/var`
+  mode-bundle rejection.
