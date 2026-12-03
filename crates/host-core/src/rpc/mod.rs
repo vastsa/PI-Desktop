@@ -2352,33 +2352,73 @@ async fn handle_request(
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+            // `deleteGroup: true` deletes every root of the multi-folder group
+            // the path belongs to as one unit. Callers that omit it keep the
+            // single-path detach semantics below (#2719).
+            let delete_group = params
+                .get("deleteGroup")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let st = state.lock().await;
             let path = st
                 .db
                 .stored_project_path(path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
-            }
-            let session_ids = st
+            let group = st
                 .db
-                .project_session_ids(&path)
+                .stored_project_group_for_path(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let group_deletes_group = delete_group
+                && group
+                    .as_ref()
+                    .is_some_and(|g| g.roots.len() > 1 && g.remote.is_none());
+            let targets: Vec<String> = if group_deletes_group {
+                group
+                    .as_ref()
+                    .map(|g| g.roots.iter().map(|root| root.path.clone()).collect())
+                    .unwrap_or_else(|| vec![path.clone()])
+            } else {
+                vec![path.clone()]
+            };
+            // Refuse before mutating anything so a busy root never leaves the
+            // group half-deleted.
+            for target in &targets {
+                if crate::scheduled::project::has_running_tasks(&st.db, target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "project has running scheduled tasks",
+                        "CONFLICT",
+                    ));
+                }
+            }
             // A running turn still owns its session's tools and working
             // directory and is still writing to that session's transcript, so
             // the bulk delete waits until every attached session is idle.
-            for id in &session_ids {
-                if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+            // Soft-deleted sessions are hidden from the UI and cannot be
+            // aborted by the user, so a stale `running` turn on one must not
+            // permanently block deletion (#2719); they are still cleaned up
+            // with their transcripts below.
+            for target in &targets {
+                let session_ids = st
+                    .db
+                    .project_session_ids(target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                for id in session_ids {
+                    if st
+                        .db
+                        .session_is_soft_deleted(&id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    {
+                        continue;
+                    }
+                    if sessions::session_has_running_turn(&st.db, &id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    {
+                        return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+                    }
                 }
             }
             // Check for a running session before changing group membership.
@@ -2389,40 +2429,50 @@ async fn handle_request(
             // If the primary is removed, the first remaining root becomes primary. A
             // single-folder group is just a wrapper around one project, so
             // deleting that project also removes the now-empty group record.
-            if let Some(group) = st
-                .db
-                .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
+            if let Some(group) = group {
+                if group_deletes_group || group.roots.len() <= 1 {
                     st.db
                         .delete_project_group_record(&group.id)
                         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                } else {
+                    st.db
+                        .remove_project_from_group(&group.id, &path)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
                 }
             }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let mut sessions_removed = 0;
-            for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
+            let mut removed = false;
+            for target in &targets {
+                crate::scheduled::project::pause(&st.db, target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                let session_ids = st
+                    .db
+                    .project_session_ids(target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                for id in &session_ids {
+                    if sessions::delete_session(&st.db, id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    {
+                        drop_session_side_data(&st, id);
+                        sessions_removed += 1;
+                    }
+                }
+                if st
+                    .db
+                    .delete_project(target)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 {
-                    drop_session_side_data(&st, id);
-                    sessions_removed += 1;
+                    removed = true;
                 }
+                st.db
+                    .delete_project_memory(target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             }
-            let removed = st
-                .db
-                .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            st.db
-                .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
+            Ok(json!({
+                "removed": removed,
+                "sessionsRemoved": sessions_removed,
+                "paths": targets,
+            }))
         }
         "project.memory.get" => {
             let path = params

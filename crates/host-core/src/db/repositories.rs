@@ -489,6 +489,20 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Whether a session row is soft-deleted (`deleted_at` set). Soft-deleted
+    /// sessions are hidden from the UI and cannot be aborted by the user, so
+    /// callers must not let a stale running turn on one block deletion.
+    pub fn session_is_soft_deleted(&self, id: &str) -> Result<bool> {
+        let deleted: bool = self.conn().query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sessions WHERE id = ?1 AND deleted_at IS NOT NULL
+             )",
+            params![id],
+            |row| row.get(0),
+        )?;
+        Ok(deleted)
+    }
+
     /// Delete a project row by canonical path. Returns whether a row existed so
     /// callers can report an idempotent removal.
     pub fn delete_project(&self, path: &str) -> Result<bool> {

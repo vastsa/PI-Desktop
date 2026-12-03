@@ -679,6 +679,14 @@ export function ProjectsPage() {
           onDeleted={() => {
             setDeleteFor(null);
             setRecents(loadRecentProjects());
+            // Prune the durable index directly too: session-derived changes
+            // alone can leave a deleted group row visible (#2719).
+            void api
+              .listProjectGroups()
+              .then(({ groups }) => setDurableProjects(groups))
+              .catch(() => {
+                // Session-derived entries keep the index useful if host listing fails.
+              });
             showToast(t("project.deleted", { name: deleteFor.name }), { variant: "success" });
           }}
           onError={(error) =>

@@ -327,9 +327,13 @@ export type AppState = {
    * renderer-local record of it. A path the host has no durable row for is
    * still removed locally instead of being reported as missing. Host errors
    * (such as a path that belongs to a multi-folder project group) propagate to
-   * the caller.
+   * the caller. `deleteGroup: true` deletes every root of the multi-folder
+   * group the path belongs to as one unit (#2719).
    */
-  deleteProject: (path: string) => Promise<void>;
+  deleteProject: (
+    path: string,
+    options?: { deleteGroup?: boolean },
+  ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
   archiveSession: (id: string) => void;
