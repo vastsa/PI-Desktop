@@ -285,6 +285,75 @@ describe("pi-ai hosted web search: responses message replay", () => {
     );
   });
 
+  it("drops echoed non-input fields when replaying a web_search_call on the next turn", async () => {
+    const { convertResponsesMessages } = await import(
+      "@earendil-works/pi-ai/api/openai-responses-shared"
+    );
+    const model = {
+      id: "gpt-test",
+      api: "openai-responses",
+      provider: "openai",
+      input: ["text"],
+    } as unknown as Parameters<typeof convertResponsesMessages>[1];
+    const context = {
+      messages: [
+        {
+          role: "user",
+          content: "search for the release notes",
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "hostedSearch",
+              phase: "web_search_call",
+              blockId: "ws_echo",
+              status: "completed",
+              // Turn 1 wire as echoed by the provider: documented input
+              // fields plus extra fields (results, provider_metadata) the
+              // provider attaches to output items but rejects as input.
+              wire: {
+                type: "web_search_call",
+                id: "ws_echo",
+                status: "completed",
+                action: { type: "search", query: "pi-desktop release notes" },
+                results: [{ title: "Release notes", url: "https://example.test" }],
+                provider_metadata: { cached: true },
+              },
+            },
+            { type: "text", text: "Found it." },
+          ],
+          api: "openai-responses",
+          provider: "openai",
+          model: "gpt-test",
+        },
+      ],
+    } as unknown as Parameters<typeof convertResponsesMessages>[2];
+
+    const replay = convertResponsesMessages(
+      model as never,
+      context as never,
+      new Set<string>(),
+      {},
+    ) as unknown as AnyRecord[];
+
+    const searchItem = replay.find(
+      (item) => item.type === "web_search_call",
+    ) as unknown as AnyRecord | undefined;
+    expect(searchItem).toBeDefined();
+    // Only the documented input fields survive the two-turn boundary.
+    expect(Object.keys(searchItem ?? {}).sort()).toEqual([
+      "action",
+      "id",
+      "status",
+      "type",
+    ]);
+    expect(searchItem?.id).toBe("ws_echo");
+    expect(searchItem?.status).toBe("completed");
+    expect(searchItem?.results).toBeUndefined();
+    expect(searchItem?.provider_metadata).toBeUndefined();
+  });
+
   it("replays an Anthropic search error with its error block type", async () => {
     const { streamSimple } = await import("@earendil-works/pi-ai/api/anthropic-messages");
     let request: AnyRecord | undefined;
