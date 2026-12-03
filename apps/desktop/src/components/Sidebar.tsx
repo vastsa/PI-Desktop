@@ -2090,7 +2090,7 @@ export function Sidebar({
     /** The `Remote` section heading already says these rows live on a host. */
     insideRemoteSection?: boolean;
   };
-  const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure }: CollaborationRowParts = {}) => {
+  const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure, hasRunningWorker }: CollaborationRowParts = {}) => {
     const meta = sessionMeta[session.id] ?? {};
     const normalizedProjectPath = normalizeProjectPath(session.projectPath);
     const temporary = options?.temporary ?? !normalizedProjectPath;
@@ -2105,7 +2105,7 @@ export function Sidebar({
     const running = Boolean(runningSessions[session.id]);
     const hasPendingPermission = (pendingPermissions[session.id]?.length ?? 0) > 0;
     const status = sidebarSessionStatus({
-      running,
+      running: running || Boolean(hasRunningWorker),
       selected: active,
       outcome: attention === "failed" ? "failed" : sessionOutcomes[session.id],
       hasPendingPermission: hasPendingPermission || attention === "permission",

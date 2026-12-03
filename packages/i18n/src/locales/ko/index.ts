@@ -392,6 +392,8 @@ export const ko = {
       error: "이미지를 불러올 수 없습니다",
       retry: "다시 시도",
       position: "{{current}} / {{total}}",
+      open: "이미지 보기",
+      openInBrowser: "브라우저에서 열기",
     },
     emptyTitle: "무엇을 만들어 볼까요?",
     emptyTitleInProject: "{{project}}에서 무엇을 만들어 볼까요?",
@@ -1604,6 +1606,7 @@ sklm: {
     mcpAdded: "{{name}} 추가됨",
     mcpSaved: "{{name}} 저장됨",
     mcpDuplicate: "이 수준에 같은 ID 또는 이름의 MCP 서버가 이미 있습니다.",
+    mcpSkippedOverCap: "동시 서버 상한을 초과하여 이 프로젝트의 세션에 포함되지 않았습니다.",
     mcpProjectSubtitle: "{{project}}에서만 활성 상태입니다.",
     mcpEmpty: "이 폴더에 MCP 서버 없음",
     mcpMarket: {

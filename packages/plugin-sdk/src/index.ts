@@ -1413,6 +1413,8 @@ export type PluginHostApi = {
     openPanel: (opts?: { title?: string }) => Promise<void>;
     closePanel: () => Promise<void>;
     showToast: (message: string, level?: "info" | "warn" | "error") => Promise<void>;
+    /** Invalidate one declared card for the selected local session; this does not open UI. */
+    refreshContextCard: (id: string, sessionId: string) => Promise<void>;
     notify: (input: { title: string; body?: string }) => Promise<void>;
     getNotificationPermission: () => Promise<PluginNotificationPermission>;
     requestNotificationPermission: () => Promise<PluginNotificationPermission>;
