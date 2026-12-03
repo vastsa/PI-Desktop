@@ -61,6 +61,11 @@ impl Drop for TestRgGuard {
 }
 
 pub fn try_system_rg(req: SystemGrep<'_>) -> Option<Value> {
+    // An explicit rg input can override every glob, so keep the denylist in
+    // the host's path check as well as the recursive walk.
+    if super::ignore_rules::is_sensitive_path(req.search_dir) {
+        return None;
+    }
     let rg = resolve_rg()?;
     grep_with_rg(&rg, req)
 }
@@ -102,11 +107,11 @@ fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<Value> {
     if req.scoped {
         args.push("--no-ignore-parent".into());
     }
-    args.extend(super::ignore_rules::rg_args(req.ignore_root, req.scoped));
-    if let Some(include) = req.include {
-        args.push("--glob".into());
-        args.push(include.to_string());
-    }
+    args.extend(super::ignore_rules::rg_args(
+        req.ignore_root,
+        req.scoped,
+        req.include,
+    ));
     args.push("-e".into());
     args.push(req.pattern.to_string());
     args.push("--".into());

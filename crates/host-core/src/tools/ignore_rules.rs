@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 pub const WORKSPACE_IGNORE_FILE: &str = ".pi-desktopignore";
 
 /// Exact file names on the security denylist (spec 15 §3).
-const SENSITIVE_FILE_NAMES: &[&str] = &["id_rsa", "id_ed25519", "credentials.json", ".env"];
+const SENSITIVE_FILE_NAMES: &[&str] =
+    &["id_rsa", "id_ed25519", "credentials.json", ".env", ".npmrc"];
 
 /// File-name suffixes on the security denylist (spec 15 §3).
 const SENSITIVE_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx"];
@@ -169,43 +170,39 @@ pub fn configure_walker(walker: &mut WalkBuilder, ignore_root: &Path, scoped: bo
 /// Extra `rg` arguments implementing the same layers. `.env.*` is left to the
 /// post-filter (`is_sensitive_path`) because an rg include glob would switch
 /// the whole run into whitelist mode.
-pub fn rg_args(ignore_root: &Path, scoped: bool) -> Vec<String> {
+pub fn rg_args(ignore_root: &Path, scoped: bool, include: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
+    if !scoped {
+        for dir in DEFAULT_IGNORE_DIRS {
+            args.extend(["--glob".into(), format!("!{dir}")]);
+        }
+        for file in DEFAULT_IGNORE_FILES {
+            args.extend(["--glob".into(), format!("!{file}")]);
+        }
+        for suffix in DEFAULT_IGNORE_FILE_SUFFIXES {
+            args.extend(["--glob".into(), format!("!*{suffix}")]);
+        }
+        for file in [
+            workspace_ignore_file(ignore_root),
+            user_global_ignore_file(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            args.extend(["--ignore-file".into(), file.to_string_lossy().into_owned()]);
+        }
+    }
+    if let Some(include) = include {
+        args.extend(["--glob".into(), include.into()]);
+    }
+    // The last matching rg glob wins; a search include cannot override these.
     for name in SENSITIVE_FILE_NAMES {
-        args.push("--glob".into());
-        args.push(format!("!{name}"));
+        args.extend(["--iglob".into(), format!("!{name}")]);
     }
     for suffix in SENSITIVE_SUFFIXES {
-        args.push("--glob".into());
-        args.push(format!("!*{suffix}"));
+        args.extend(["--iglob".into(), format!("!*{suffix}")]);
     }
-    args.push("--glob".into());
-    args.push("!.git/objects".into());
-    if scoped {
-        return args;
-    }
-    for dir in DEFAULT_IGNORE_DIRS {
-        args.push("--glob".into());
-        args.push(format!("!{dir}"));
-    }
-    for file in DEFAULT_IGNORE_FILES {
-        args.push("--glob".into());
-        args.push(format!("!{file}"));
-    }
-    for suffix in DEFAULT_IGNORE_FILE_SUFFIXES {
-        args.push("--glob".into());
-        args.push(format!("!*{suffix}"));
-    }
-    for file in [
-        workspace_ignore_file(ignore_root),
-        user_global_ignore_file(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        args.push("--ignore-file".into());
-        args.push(file.to_string_lossy().into_owned());
-    }
+    args.extend(["--glob".into(), "!.git/objects".into()]);
     args
 }
 
@@ -226,6 +223,8 @@ mod tests {
             "bundle.p12",
             "cert.pfx",
             "credentials.json",
+            ".npmrc",
+            ".NPMRC",
         ] {
             assert!(is_sensitive_file_name(name), "{name} must be denied");
         }
@@ -237,6 +236,7 @@ mod tests {
             "keys.rs",
             "id_rsa.pub.md",
             "package.json",
+            ".npmrc.example",
             ".pem",
         ] {
             assert!(!is_sensitive_file_name(name), "{name} must stay readable");
@@ -252,11 +252,36 @@ mod tests {
 
     #[test]
     fn rg_args_keep_only_denylist_when_scoped() {
-        let scoped = rg_args(Path::new("/nonexistent"), true);
+        let scoped = rg_args(Path::new("/nonexistent"), true, None);
         assert!(scoped.contains(&"!*.pem".to_string()));
         assert!(!scoped.contains(&"!node_modules".to_string()));
-        let unscoped = rg_args(Path::new("/nonexistent"), false);
+        let unscoped = rg_args(Path::new("/nonexistent"), false, None);
         assert!(unscoped.contains(&"!node_modules".to_string()));
         assert!(unscoped.contains(&"!*.log".to_string()));
+    }
+
+    #[test]
+    fn rg_does_not_select_npm_credentials_for_search() {
+        let Some(rg) = crate::tools::shell::find_user_program("rg") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        for name in [".npmrc", "nested/.NPMRC", "source.rs"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        for (scoped, include) in [(false, None), (true, Some("*"))] {
+            let output = std::process::Command::new(&rg)
+                .args(["--files", "--no-config", "--hidden"])
+                .args(rg_args(dir.path(), scoped, include))
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                "source.rs"
+            );
+        }
     }
 }

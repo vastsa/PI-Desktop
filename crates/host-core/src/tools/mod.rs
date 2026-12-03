@@ -2055,10 +2055,10 @@ fn candidate_files(
     include: Option<&globset::GlobSet>,
     max_files: usize,
 ) -> (Vec<PathBuf>, bool) {
+    if ignore_rules::is_sensitive_path(search_root) {
+        return (Vec::new(), false);
+    }
     if search_root.is_file() {
-        if ignore_rules::is_sensitive_path(search_root) {
-            return (Vec::new(), false);
-        }
         let relative = search_root
             .file_name()
             .map(Path::new)
@@ -4174,19 +4174,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "SECRET_TOKEN=needle\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "SECRET_TOKEN=needle\n").unwrap();
+        let npmrc = "//registry.example.invalid/:_authToken=fixture-needle\n";
+        std::fs::write(dir.path().join(".npmrc"), npmrc).unwrap();
         std::fs::write(dir.path().join("server.pem"), "needle\n").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "needle\n").unwrap();
 
-        let read = execute_tool(
+        for (tool, args) in [
+            ("Read", json!({ "path": ".env" })),
+            ("Read", json!({ "path": ".npmrc" })),
+            ("Write", json!({ "path": ".npmrc", "content": "changed\n" })),
+            (
+                "Edit",
+                json!({
+                    "path": ".npmrc", "old_string": "fixture-needle", "new_string": "changed"
+                }),
+            ),
+        ] {
+            let result = execute_tool(Some(dir.path()), None, tool, &args, 5_000).await;
+            assert!(!result.ok, "{tool} should refuse {}", args["path"]);
+            assert_eq!(result.error_code.as_deref(), Some("WORKSPACE_PATH_DENIED"));
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".npmrc")).unwrap(),
+            npmrc
+        );
+
+        let write_source = execute_tool(
             Some(dir.path()),
             None,
-            "Read",
-            &serde_json::json!({ "path": ".env" }),
+            "Write",
+            &json!({ "path": "source.rs", "content": "fn needle() {}\n" }),
             5_000,
         )
         .await;
-        assert!(!read.ok);
-        assert_eq!(read.error_code.as_deref(), Some("WORKSPACE_PATH_DENIED"));
+        assert!(write_source.ok);
+        let read_source = execute_tool(
+            Some(dir.path()),
+            None,
+            "Read",
+            &json!({ "path": "source.rs" }),
+            5_000,
+        )
+        .await;
+        assert!(read_source.ok);
+        assert!(read_source.content.to_string().contains("fn needle() {}"));
 
         // An explicit outside-path grant does not lift the denylist either.
         let external = execute_tool_with_path_access(
@@ -4239,9 +4270,22 @@ mod tests {
         .await;
         let shown = grep.content.to_string();
         assert!(shown.contains("notes.txt"), "{shown}");
+        assert!(shown.contains("source.rs"), "{shown}");
         assert!(shown.contains(".env.example"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
+
+        let grep_file = execute_tool(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({ "path": ".npmrc", "pattern": "needle" }),
+            5_000,
+        )
+        .await;
+        assert!(grep_file.ok);
+        assert_eq!(grep_file.content["count"], 0);
 
         let glob = execute_tool(
             Some(dir.path()),
@@ -4255,6 +4299,7 @@ mod tests {
         assert!(shown.contains("notes.txt"), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
     }
 
     #[tokio::test]
