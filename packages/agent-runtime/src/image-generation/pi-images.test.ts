@@ -30,6 +30,27 @@ it("dispatches native OpenRouter through Pi once, preserving every image, text a
   expect(operations[0]).toMatchObject({ text: ["Two views"], responseId: "response-1", usage: { inputTokens: 10, outputTokens: 20 } });
 });
 
+it("dispatches each catalogued OpenRouter image model to the route Pi publishes for it", async () => {
+  const catalog = openrouterProvider().getAllModels!().filter((model): model is ImageModel<string> => model.type === "image");
+  const imagesRoute = catalog.find(model => model.api === "openrouter-images");
+  const chatRoute = catalog.find(model => model.api === "openrouter-chat-images");
+  expect(imagesRoute && chatRoute).toBeDefined();
+
+  const imagesTransport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ b64_json: png, media_type: "image/png" }] }));
+  const imagesBinding = createImageBinding({ ...endpoint, vendorKey: "openrouter", modelId: imagesRoute!.id, nativeModel: imagesRoute });
+  const imagesResults = await generateImageBatch({ binding: imagesBinding, input, signal: signal(), save, fetchImpl: imagesTransport });
+  expect(imagesResults.map(item => item.status)).toEqual(["succeeded"]);
+  expect(imagesTransport).toHaveBeenCalledTimes(1);
+  expect(String(imagesTransport.mock.calls[0][0])).toBe(`${endpoint.baseUrl}/images`);
+  expect(JSON.parse(String(imagesTransport.mock.calls[0][1]?.body))).toMatchObject({ model: imagesRoute!.id, prompt: "draw" });
+
+  const chatTransport = vi.fn<typeof fetch>().mockResolvedValue(nativeResponse());
+  const chatBinding = createImageBinding({ ...endpoint, vendorKey: "openrouter", modelId: chatRoute!.id, nativeModel: chatRoute });
+  const chatResults = await generateImageBatch({ binding: chatBinding, input, signal: signal(), save, fetchImpl: chatTransport });
+  expect(chatResults.map(item => item.status)).toEqual(["succeeded", "succeeded"]);
+  expect(String(chatTransport.mock.calls[0][0])).toBe(`${endpoint.baseUrl}/chat/completions`);
+});
+
 it("never retries native billable failures or falls back to the OpenAI adapter", async () => {
   for (const status of [401, 429, 500]) {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response("secret", { status }));

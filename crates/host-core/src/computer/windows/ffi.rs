@@ -198,24 +198,29 @@ pub(super) fn describe(error: &WinError) -> String {
 }
 
 /// `UIA_E_ELEMENTNOTAVAILABLE` — the element went away between calls.
-const UIA_E_ELEMENTNOTAVAILABLE: i32 = 0x8013_1500_u32 as i32;
-/// `RO_E_CLOSED`, `RPC_E_DISCONNECTED`, `RPC_E_SERVER_DIED`, `RPC_E_CONNECTION_TERMINATED`,
-/// `CO_E_OBJNOTCONNECTED`, `CO_E_RELEASED`: a COM object or its server is gone.
-const DISCONNECTED: [i32; 7] = [
-    0x8000_000B_u32 as i32,
-    0x8001_0101_u32 as i32,
-    0x8001_0136_u32 as i32,
-    0x8001_013C_u32 as i32,
-    0x8004_0116_u32 as i32,
-    0x8004_0117_u32 as i32,
-    0x8004_0118_u32 as i32,
-];
-/// The provider refused this call for now: another client holds it.
-const BUSY: [i32; 4] = [
+///
+/// The value comes from `UIAutomationCoreApi.h`'s error table. It is not in the
+/// .NET `COR_E_*` range: `0x80131500` is `COR_E_EXCEPTION`, which a provider
+/// does not return for a destroyed element.
+const UIA_E_ELEMENTNOTAVAILABLE: i32 = 0x8004_0201_u32 as i32;
+/// `RO_E_CLOSED`, `RPC_E_CONNECTION_TERMINATED`, `RPC_E_SERVER_DIED`,
+/// `RPC_E_DISCONNECTED`, `CO_E_OBJNOTCONNECTED`, `CO_E_RELEASED`: a COM object
+/// or its server is gone, so retrying cannot help.
+const DISCONNECTED: [i32; 6] = [
+    0x8000_0013_u32 as i32,
+    0x8001_0006_u32 as i32,
     0x8001_0007_u32 as i32,
-    0x8001_0010_u32 as i32,
-    0x8001_000B_u32 as i32,
-    0x8001_000C_u32 as i32,
+    0x8001_0108_u32 as i32,
+    0x8004_01FD_u32 as i32,
+    0x8004_01FF_u32 as i32,
+];
+/// The provider refused this call for now: another client holds it, or the
+/// message filter asked the caller to try again.
+const BUSY: [i32; 4] = [
+    0x8001_0001_u32 as i32,
+    0x8001_0109_u32 as i32,
+    0x8001_010A_u32 as i32,
+    0x8001_010B_u32 as i32,
 ];
 
 /// How a failed call should be treated.
@@ -238,7 +243,14 @@ pub(super) enum Failure {
 /// hung". Collapsing them makes a momentarily busy window indistinguishable from
 /// a deleted button.
 pub(super) fn classify(error: &WinError) -> Failure {
-    let code = error.code().0;
+    classify_code(error.code().0)
+}
+
+/// Classify one raw `HRESULT`.
+///
+/// Split out from [`classify`] so the tables can be tested without a COM call
+/// that produces the failure.
+pub(super) fn classify_code(code: i32) -> Failure {
     if matches!(code, UIA_E_TIMEOUT | HRESULT_ERROR_TIMEOUT) {
         return Failure::Timeout;
     }
@@ -282,6 +294,12 @@ pub(super) struct Win32Window {
     pub pid: u32,
     pub title: String,
     pub class_name: String,
+    /// The process image name, e.g. `Notepad.exe`.
+    ///
+    /// This is the application identity policy matches: the built-in denylist
+    /// names executables (`consent.exe`) and products their executables carry
+    /// (`1password`), neither of which a window class can satisfy.
+    pub exe_name: Option<String>,
     pub bounds: RECT,
     pub elevated: bool,
 }
@@ -322,6 +340,13 @@ pub(super) fn enumerate_windows() -> Vec<Win32Window> {
     // only pushes to it on this thread.
     unsafe {
         let _ = EnumWindows(Some(collect_window), LPARAM(out));
+    }
+    // One process snapshot for the whole enumeration: the executable name is
+    // the application identity policy matches, and a window class such as
+    // `Chrome_WidgetWin_1` names a toolkit, not an application.
+    let names = process_image_names();
+    for window in &mut found {
+        window.exe_name = names.get(&window.pid).cloned();
     }
     found
 }
@@ -371,6 +396,8 @@ unsafe extern "system" fn collect_window(hwnd: HWND, out: LPARAM) -> BOOL {
             // read whole here and bounded by policy before reaching a model.
             title: window_text(hwnd),
             class_name: class_name(hwnd),
+            // Filled once for the whole enumeration, after the callback returns.
+            exe_name: None,
             bounds: rect,
             elevated: process_is_elevated(pid),
         });
@@ -500,6 +527,52 @@ pub(super) fn parent_process_id() -> Option<u32> {
 pub(super) fn read_window_title(hwnd: HWND) -> String {
     // SAFETY: the caller passes a validated handle and the buffer is sized.
     unsafe { window_text(hwnd) }
+}
+
+/// The executable file names of the running processes, by process id.
+///
+/// The application denylist names executables (`consent.exe`) and product names
+/// their executables carry (`1password`); a window class such as
+/// `Chrome_WidgetWin_1` can satisfy neither. One snapshot answers every window
+/// in an enumeration.
+pub(super) fn process_image_names() -> std::collections::HashMap<u32, String> {
+    let mut names = std::collections::HashMap::new();
+    // SAFETY: the snapshot handle is closed below; the enumeration only writes
+    // into the entry buffer owned here.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return names;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                // `szExeFile` is NUL-terminated inside its fixed buffer.
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|unit| *unit == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                if end > 0 {
+                    names
+                        .entry(entry.th32ProcessID)
+                        .or_insert_with(|| String::from_utf16_lossy(&entry.szExeFile[..end]));
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    names
+}
+
+/// The executable file name of one process, for the `measure` path.
+pub(super) fn process_image_name(pid: u32) -> Option<String> {
+    process_image_names().remove(&pid)
 }
 
 /// A window's visible frame, in physical desktop pixels.

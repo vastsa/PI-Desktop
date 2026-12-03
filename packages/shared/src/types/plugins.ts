@@ -153,7 +153,10 @@ export type ContextCardGroup = {
   id: string;
   title: string;
   previewCount: number;
-  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string }[];
+  layout?: "inlineList";
+  maxVisibleRows?: number;
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue";
+  items: { id: string; title: string; detail?: string; status?: string; onSelect?: string; additions?: number; deletions?: number; value?: string }[];
   onAction?: string;
   generation: string;
 };

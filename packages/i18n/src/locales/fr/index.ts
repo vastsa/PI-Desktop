@@ -387,6 +387,8 @@ export const fr = {
       error: "Impossible de charger cette image",
       retry: "Réessayer",
       position: "{{current}} sur {{total}}",
+      open: "Afficher l’image",
+      openInBrowser: "Ouvrir dans le navigateur",
     },
     "emptyTitle": "Que puis-je vous aider à créer ?",
     "emptyTitleInProject": "Que pouvons-nous construire dans {{project}} ?",
@@ -1601,6 +1603,7 @@ sklm: {
     "mcpAdded": "Ajouté {{name}}",
     "mcpSaved": "Enregistré {{name}}",
     "mcpDuplicate": "Un serveur MCP avec cet ID ou ce nom existe déjà à ce niveau.",
+    "mcpSkippedOverCap": "Au-dessus de la limite de serveurs actifs ; exclu de la session de ce projet.",
     "mcpMarket": {
       browse: "Marché",
       back: "Mes serveurs",

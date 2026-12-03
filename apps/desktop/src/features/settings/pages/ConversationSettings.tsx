@@ -40,10 +40,6 @@ export function ConversationSettings({
         <TranscriptDisplayModeRow settings={settings} saveSettings={saveSettings} />
         <AutoCollapseSettledGroupsRow settings={settings} saveSettings={saveSettings} />
         <ContextUsageDisplayRow settings={settings} saveSettings={saveSettings} />
-        <SettingsRow title={t("settings.sessionContextDefaultOpen")} description={t("settings.sessionContextDefaultOpenDesc")}>
-          <SettingsToggle checked={settings.sessionContextDefaultOpen !== false} label={t("settings.sessionContextDefaultOpen")}
-            onChange={() => void saveSettings({ sessionContextDefaultOpen: settings.sessionContextDefaultOpen === false })} />
-        </SettingsRow>
         <SettingsRow
           title={t("settings.smoothStreaming")}
           description={t("settings.smoothStreamingDesc")}

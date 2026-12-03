@@ -255,6 +255,7 @@ test("only the main shell can settle suggestion probes, without forwarding malfo
   const answers = [];
   const handlers = new Map();
   loadPluginUiIpc()({
+    plugins: { setServices() {} },
     registrar: {
       handle() {},
       handleWithEvent: (channel, handler) => handlers.set(channel, handler),
@@ -282,6 +283,7 @@ test("only the main shell's top frame can redeem a File Manager drag", async () 
   const sender = { id: 1, mainFrame };
   const redeemed = [];
   loadPluginUiIpc()({
+    plugins: { setServices() {} },
     registrar: {
       handle() {},
       handleWithEvent: (channel, handler) => handlers.set(channel, handler),

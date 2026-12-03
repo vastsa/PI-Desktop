@@ -38,7 +38,9 @@ mod binary_migration;
 pub(crate) mod binary_storage;
 #[cfg(test)]
 mod binary_storage_tests;
+pub(crate) mod context_restore;
 pub mod layout;
+pub(crate) mod restore;
 #[cfg(test)]
 mod review_state_tests;
 mod suffix;
@@ -1054,10 +1056,35 @@ pub fn read_transcript_window_with_layout(
     message_start: usize,
     message_limit: Option<usize>,
 ) -> Result<TranscriptRead> {
+    read_transcript_snapshot_window(
+        data_dir,
+        session_id,
+        layout,
+        message_start,
+        message_limit,
+        None,
+    )
+}
+
+pub(crate) fn read_transcript_snapshot_window(
+    data_dir: &Path,
+    session_id: &str,
+    layout: &TranscriptLayout,
+    message_start: usize,
+    message_limit: Option<usize>,
+    snapshot_end: Option<u64>,
+) -> Result<TranscriptRead> {
     let path = transcript_path(data_dir, session_id)?;
     binary_migration::validate_header(&path)?;
     let mut out = TranscriptRead::default();
-    let total = layout.message_count();
+    let total = snapshot_end.map_or_else(
+        || layout.message_count(),
+        |end| {
+            layout
+                .message_offsets
+                .partition_point(|&offset| offset < end)
+        },
+    );
     let start = message_start.min(total);
     let end = message_limit
         .map(|limit| start.saturating_add(limit).min(total))
@@ -1084,7 +1111,7 @@ pub fn read_transcript_window_with_layout(
                 picked.push(active);
             }
             let window_end = if end == total && end > start {
-                layout.file_len
+                snapshot_end.map_or(layout.file_len, |end| end.saturating_sub(1))
             } else {
                 layout
                     .message_offsets
@@ -1125,6 +1152,7 @@ pub fn read_transcript_window_with_layout(
         layout
             .tool_review_state_offsets
             .iter()
+            .take_while(|&&offset| snapshot_end.is_none_or(|end| offset < end))
             .map(|offset| (*offset, "tool_review_state")),
     );
     if wanted.is_empty() {
@@ -1134,9 +1162,14 @@ pub fn read_transcript_window_with_layout(
 
     let file = match File::open(&path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && snapshot_end.is_none() => {
+            return Ok(out)
+        }
         Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
     };
+    if snapshot_end.is_some() {
+        restore::check_generation(&file, &path, layout)?;
+    }
     let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
     let mut line = String::new();
@@ -1185,6 +1218,9 @@ pub fn read_transcript_window_with_layout(
         if line.capacity() > 1024 * 1024 {
             line = String::new();
         }
+    }
+    if snapshot_end.is_some() {
+        restore::check_generation(reader.get_ref(), &path, layout)?;
     }
     apply_tool_review_states(&mut out.messages, &review_states);
     Ok(out)
@@ -2868,11 +2904,10 @@ mod tests {
             }
             at += line.len();
         }
-        TranscriptLayout {
-            message_offsets,
-            file_len: raw.len() as u64,
-            ..TranscriptLayout::default()
-        }
+        let mut layout = TranscriptLayout::default();
+        layout.message_offsets = message_offsets;
+        layout.file_len = raw.len() as u64;
+        layout
     }
 
     /// Presence is answered from the id field, and the byte pre-filter must not
