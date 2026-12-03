@@ -192,6 +192,9 @@ jobs:
       - name: Run provider optional client certificate E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:provider-client-certificate
 
+      - name: Run packaged updater cancellation and installer handoff E2E
+        run: xvfb-run --auto-servernum pnpm test:e2e:updater
+
       - name: Run LAN WebUI browser E2E
         env:
           PI_SCRATCH_DIR: ${{ runner.temp }}
