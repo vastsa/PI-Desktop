@@ -10,12 +10,12 @@ import { requestReviewFocus } from "../../../lib/review-focus-request";
 import { toolWorkPanelTab } from "../../../lib/work-panel-tabs";
 import { runContextCardAction, type ContextCardGroup } from "../../../plugins/context-cards/api";
 import { useAppStore } from "../../../stores/app-store";
-import { CollaborationGroup, isCollaborationGroup } from "./CollaborationGroup";
 import { ContextCardSurface } from "./ContextCardSurface";
 import { ContextReadError } from "./ContextDialog";
 import { ContextGroup, type Group } from "./ContextGroup";
 import { ContextGroupDialog } from "./ContextGroupDialog";
 import { DelegateGroup } from "./DelegateGroup";
+import { InlineContextGroup, isOfficialCollaborationGroup } from "./InlineContextGroup";
 import { useContextPane } from "./context-pane";
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
@@ -114,17 +114,16 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
       meta: <span className="diff-counts" aria-label={t("chat.reviewChangeCounts", file)}><span className="diff-count-add">+{file.additions}</span> <span className="diff-count-del">−{file.deletions}</span></span>,
       onSelect: () => openReview(file.snapshotIds) })),
   } : undefined;
-  const contributedGroups: Group[] = [];
-  const collaborations: ContextCardGroup[] = [];
-  for (const group of contributed ?? []) {
-    if (!group.items.length || actions.current.get(group) === "failed") continue;
-    if (isCollaborationGroup(group)) {
-      collaborations.push(group);
-      continue;
-    }
+  const previews = new Map<string, Group>();
+  const contributedGroups = (contributed ?? []).flatMap(group => {
+    if (!group.items.length || actions.current.get(group) === "failed") return [];
     const key = JSON.stringify([group.pluginId, group.id]);
-    contributedGroups.push({ id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
-      previewCount: group.previewCount, busy: !grantsCurrent || actions.current.get(group) === "pending",
+    const busy = !grantsCurrent || actions.current.get(group) === "pending";
+    if (group.layout === "inlineList" || isOfficialCollaborationGroup(group)) {
+      return [<InlineContextGroup key={key} group={group} busy={busy} onAction={item => void run(group, item)} />];
+    }
+    const preview: Group = { id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
+      previewCount: group.previewCount, busy,
       // A declared group action is the plugin's own complete destination, so
       // All goes there; groups without one keep the host's data-only list.
       ...(group.onAction
@@ -133,23 +132,23 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
       rows: group.items.map(item => ({ id: item.id, title: item.title, detail: item.detail,
         meta: item.status && (item.status === "idle" ? t("sessionCollaboration.statusIdle") : t(`chat.subagentStatus.${item.status}`)),
         onSelect: item.onSelect ? () => void run(group, item.id) : undefined })),
-    });
-  }
+    };
+    previews.set(key, preview);
+    return [<ContextGroup key={key} group={preview} />];
+  });
 
   const branch = git?.branch || (git?.head ? t("chat.contextCard.detached") : undefined);
-  const empty = !changes && !delegates.length && !contributedGroups.length && !collaborations.length;
+  const empty = !changes && !delegates.length && !contributedGroups.length;
   return <><ContextCardSurface id={id} trigger={trigger} branch={branch} onClose={onClose}
     hidden={!visible} focusOnOpen={focusOnOpen}>
     {changes && <ContextGroup group={changes} />}
     {delegates.length > 0 && <DelegateGroup delegates={delegates} visible={visible}
       onOpen={item => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined))} />}
-    {collaborations.map(group => <CollaborationGroup key={group.id} group={group}
-      busy={!grantsCurrent || actions.current.get(group) === "pending"} onSelect={item => void run(group, item)} />)}
-    {contributedGroups.map(group => <ContextGroup key={group.id} group={group} />)}
+    {contributedGroups}
     {failed && <ContextReadError onRetry={retry} />}
     {empty && !branch && !failed && <p role="status" className="session-context-note">{t("chat.contextCard.empty")}</p>}
   </ContextCardSurface>
-    {list !== null && <ContextGroupDialog group={contributedGroups.find(group => group.id === list)}
+    {list !== null && <ContextGroupDialog group={previews.get(list)}
       sessionTitle={session.title} onClose={() => setList(null)} />}
   </>;
 }

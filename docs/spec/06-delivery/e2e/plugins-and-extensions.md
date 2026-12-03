@@ -17,6 +17,9 @@ frames, forged or stale actions, revoked scopes, native and remote identities.
 Hold hooks across selection, startup, reload and unload, including an action
 that opens a new session. A malformed or stalled provider must not erase a
 healthy sibling. Production process round-trip: `apps/desktop/test/plugin-context-cards.test.mjs`.
+Register an inline card from an unrelated plugin with a declared preset and a
+6.5-row limit. Verify all admitted records are reachable in place, the last row
+dispatches its current grant, and arbitrary row IDs never read native status.
 
 ## E2E-BROWSER-CAPTURE-window-manager-readiness
 

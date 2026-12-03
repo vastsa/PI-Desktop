@@ -51,6 +51,29 @@ const notes: ContextCardGroup = { pluginId: "demo.notes", id: "notes", generatio
 const collaborators: ContextCardGroup = { pluginId: "pi.session-orchestrator", id: "collaborators", generation: "", title: "Collaboration sessions", previewCount: 3,
   items: Array.from({ length: 23 }, (_, index) => ({ id: `collaborator-${index}`, title: `Collaboration worker ${index + 1}`, detail: "Worker session",
     status: index === 20 ? "running" : "completed", onSelect: "openSession" })) };
+const inlineBase = { pluginId: "demo.presets", generation: "", layout: "inlineList", previewCount: 1 } as const;
+const inlineCompact: ContextCardGroup = { ...inlineBase, id: "compact", title: "Compact records",
+  items: Array.from({ length: 8 }, (_, i) => ({ id: `record-${i}`, title: `Record ${i}` })) };
+const externalRoster: ContextCardGroup = { ...inlineBase, id: collaborators.id, title: "External roster", rowStyle: "collaboration",
+  maxVisibleRows: 3, onAction: "openRoster", items: [
+    { id: "collaborator-2", title: "External idle", status: "idle" },
+    { id: "collaborator-20", title: "External running first", status: "running" },
+    { id: "collaborator-7", title: "External completed", status: "completed" },
+    { id: "external-running", title: "External running second", status: "running" },
+    { id: "passive", title: "<em>Literal text</em>" },
+    { id: "external:record-6", title: "External last row", onSelect: "openRecord" },
+  ] };
+const inlineFiles: ContextCardGroup = { ...inlineBase, id: "files", title: "Contributed files", rowStyle: "fileChange", items: [
+  { id: "file", title: "src/reader.ts", additions: 0, deletions: 2 },
+  { id: "partial", title: "src/writer.ts", additions: 5 },
+] };
+const inlineActivity: ContextCardGroup = { ...inlineBase, id: "activity", title: "Contributed activity", rowStyle: "activity",
+  items: [{ id: "queued", title: "Queued a review", detail: "Search project", status: "running" }] };
+const inlineChecklist: ContextCardGroup = { ...inlineBase, id: "checklist", title: "Contributed checklist", rowStyle: "checklist", items: [
+  { id: "checked", title: "Check links", status: "completed" }, { id: "unchecked", title: "Check types", status: "idle" },
+] };
+const inlineValues: ContextCardGroup = { ...inlineBase, id: "values", title: "Contributed values", rowStyle: "keyValue",
+  items: [{ id: "mode", title: "Index mode", value: "read-only" }] };
 let showCollaborators = false;
 const longList = Array.from({ length: 55 }, (_, n) => ({ id: `passive-${n}`, title: `Check ${n + 1}` }));
 let fullList = false, manyFiles = false, failGit = false, failPlugin = false, failReview = false;
@@ -83,8 +106,9 @@ Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke
       generation = crypto.randomUUID();
       return failPlugin ? failure() : ok(id === demo ? [
         { ...checks, generation, items: fullList ? [...checks.items, ...longList] : checks.items },
+        ...(showCollaborators ? [inlineCompact, collaborators, externalRoster, inlineFiles, inlineActivity, inlineChecklist, inlineValues]
+          .map(group => ({ ...group, generation })) : []),
         { ...notes, generation },
-        ...(showCollaborators ? [{ ...collaborators, generation }] : []),
       ] : []);
     case IPC.invoke.pluginContextCardAction: return ok(undefined);
     case IPC.invoke.sessionContextFiles: {
@@ -271,9 +295,68 @@ async function collaboration() {
   await until(() => !item.disabled, "Collaboration session action settled");
   check(JSON.stringify(actions.at(-1)) === JSON.stringify({ sessionId: demo, pluginId: collaborators.pluginId, id: collaborators.id, generation, itemId: "collaborator-22" }),
     "The last row opens through the current session's plugin action");
+  await inlinePresets();
   showCollaborators = false;
   refreshPlugins();
-  await until(() => !group(collaborators.title), "Default contributions restored");
+  await until(() => !group(collaborators.title) && !group(externalRoster.title) && notesGroup(), "Default contributions restored");
+}
+async function inlinePresets() {
+  const rendered = [checks, inlineCompact, collaborators, externalRoster, inlineFiles, inlineActivity, inlineChecklist, inlineValues, notes];
+  const titles = new Set(rendered.map(card => card.title));
+  check(all(".session-context-group h3").map(el => el.textContent ?? "").filter(title => titles.has(title)).join("|") === [...titles].join("|"),
+    "Inline and preview groups stay in the supplied plugin order");
+  const list = (card: ContextCardGroup) => group(card.title)!.querySelector("ul")!;
+  const rows = (card: ContextCardGroup) => [...list(card).querySelectorAll("li")];
+  const compact = list(inlineCompact);
+  check(compact.dataset.rowStyle === "compact" && rows(inlineCompact).length === 8 && group(inlineCompact.title)!.querySelectorAll("button").length === 1,
+    "Compact is the inline default and actionless groups have no open affordance");
+  check(Math.abs(compact.clientHeight - 5.5 * rows(inlineCompact)[0].getBoundingClientRect().height) < 1 && compact.scrollHeight > compact.clientHeight,
+    "Default inline cap is five and a half rows, not the preview count");
+  const roster = list(externalRoster);
+  const rosterRows = () => rows(externalRoster);
+  const expectedTitles = ["External running first", "External running second", "External idle", "External completed", "<em>Literal text</em>", "External last row"];
+  const rosterTitles = () => rosterRows().map(row => row.querySelector(".session-context-inline-text > span")?.textContent).join("|");
+  check(rosterTitles() === expectedTitles.join("|") && rosterRows()[0].querySelector(".session-context-collaboration-icon") && !roster.querySelector("em"),
+    "The external collaboration preset keeps all rows, stable running-first order, and literal plugin text");
+  check(Math.abs(roster.clientHeight - 3 * rosterRows()[0].getBoundingClientRect().height) < 1 && roster.scrollHeight > roster.clientHeight,
+    "A custom inline cap bounds the scroll viewport without truncating data");
+  flushSync(() => useAppStore.setState({ runningSessions: { "collaborator-2": true, "collaborator-20": false },
+    pendingPermissions: { "collaborator-7": [{ sessionId: "collaborator-7", requestId: "fixture-request", toolCallId: "fixture-call",
+      toolName: "Edit", argsPreview: {}, risk: "low", reason: "Fixture permission" }] } }));
+  await until(() => rows(collaborators).some(row => row.dataset.status === "waiting_permission"), "Official collaborators still overlay pending permissions");
+  check(rosterTitles() === expectedTitles.join("|") && rosterRows().map(row => row.dataset.status ?? "").join("|") === "running|running|idle|completed||",
+    "Matching third-party row IDs cannot read live host running or pending-permission state");
+  flushSync(() => useAppStore.setState({ runningSessions: {}, pendingPermissions: {} }));
+  const [file, partial] = rows(inlineFiles);
+  check(file.querySelector(".session-context-inline-file") && file.querySelector(".diff-count-add")?.textContent === "+0"
+    && file.querySelector(".diff-count-del")?.textContent === "−2" && partial.querySelector(".diff-count-add")?.textContent === "+5"
+    && !partial.querySelector(".diff-count-del"), "File changes show the supplied counts, including zero, without inventing missing counts");
+  const activity = rows(inlineActivity)[0];
+  check(activity.querySelector(".session-context-inline-activity") && activity.textContent?.includes("Search project"), "Activity has a timeline marker and detail");
+  const [checked, unchecked] = rows(inlineChecklist);
+  check(checked.querySelector(".session-context-inline-check svg") && unchecked.querySelector(".session-context-inline-check")
+    && !unchecked.querySelector(".session-context-inline-check svg") && !list(inlineChecklist).querySelector("input, button"),
+    "Checklist state is data-only, not an editable control");
+  check(list(inlineValues).querySelector(".session-context-inline-value")?.textContent === "read-only", "Key/value rows use the supplied value");
+
+  roster.scrollTop = roster.scrollHeight;
+  check(roster.scrollTop > 0, "The last external row is reachable by scrolling");
+  const section = group(externalRoster.title)!, disclosure = button(section, externalRoster.title)!;
+  const action = button(section, copy.openGroup.replace("{{group}}", externalRoster.title))!;
+  const last = button(rosterRows().at(-1), "External last row")!;
+  const count = actions.length, request = { sessionId: demo, pluginId: externalRoster.pluginId, id: externalRoster.id, generation };
+  const itemReply = holdNext(IPC.invoke.pluginContextCardAction);
+  press(last);
+  check(last.disabled && action.disabled, "The external row and group action share the current grant's pending state");
+  itemReply(ok(undefined)); await until(() => !last.disabled, "External row action settled");
+  press(disclosure);
+  check(roster.hidden && !roster.children.length && !action.disabled, "Inline collapse hides only the rows, not the separate group action");
+  check(!button(section, copy.allAction) && !action.closest("h3"), "The inline destination is an Open action, separate from disclosure and not All");
+  press(action); await until(() => !action.disabled, "External group action settled");
+  check(surface() && !dialog() && JSON.stringify(actions.slice(count)) === JSON.stringify([{ ...request, itemId: "external:record-6" }, request]),
+    "Both external actions send only host grant identifiers, and keep the card open");
+  press(disclosure); check(!roster.hidden && rosterRows().length === 6 && plugin()?.querySelectorAll("li").length === 1,
+    "Reopening restores all inline rows without changing a legacy preview");
 }
 async function contributions() {
   await open(); const count = actions.length, itemGeneration = generation, finish = holdNext(IPC.invoke.pluginContextCardAction);

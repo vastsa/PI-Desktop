@@ -117,6 +117,7 @@ export function createPluginContextCards({ plugins, selection, currentWorkspaceP
       const group: ContextCardGroup = {
         pluginId, id: card.id, generation: randomUUID(), title: resolvePluginLocalizedString(card.title, state.locale, card.id),
         previewCount: card.previewCount ?? 3, items: answer.value, ...(card.onAction && { onAction: card.onAction }),
+        ...(card.layout && { layout: card.layout, maxVisibleRows: card.maxVisibleRows, rowStyle: card.rowStyle }),
       };
       const size = Buffer.byteLength(JSON.stringify(group)) + (groups.length ? 1 : 0);
       if (bytes + size > MAX_BYTES) return;
