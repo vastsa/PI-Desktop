@@ -84,7 +84,15 @@ export const MANUAL_CHECK_TIMEOUT_MS = 15_000;
 export type UpdaterSettings = {
   updatePreference?: unknown;
   lastNotifiedUpdateVersion?: unknown;
+  /** Legacy persisted delivery opt-out (suppresses download & install-on-quit). */
   updateDismissedVersion?: unknown;
+  /** Non-destructive persisted banner dismissal (hides ambient notice only). */
+  updateBannerDismissedVersion?: unknown;
+};
+
+export type UpdaterDismissalPatch = {
+  updateDismissedVersion?: null;
+  updateBannerDismissedVersion?: string | null;
 };
 
 export type UpdaterOptions = {
@@ -93,8 +101,8 @@ export type UpdaterOptions = {
   currentVersion: string;
   readUpdateSettings?: () => Promise<UpdaterSettings>;
   persistLastNotifiedVersion?: (version: string) => Promise<void>;
-  /** Persists the version whose update notice the user dismissed (#1317). */
-  persistDismissedVersion?: (version: string | null) => Promise<void>;
+  /** Persists banner-only dismissal or clears legacy delivery opt-outs (#1317). */
+  persistDismissal?: (patch: UpdaterDismissalPatch) => Promise<void>;
   /** Overrides the Electron singleton in controller tests. */
   autoUpdater?: AppUpdater;
   /**
@@ -125,10 +133,10 @@ export class AppUpdaterController {
   private readonly automaticSupported: boolean;
   private readonly readUpdateSettings?: () => Promise<UpdaterSettings>;
   private readonly persistLastNotifiedVersion?: (version: string) => Promise<void>;
-  private readonly persistDismissedVersion?: (
-    version: string | null,
+  private readonly persistDismissal?: (
+    patch: UpdaterDismissalPatch,
   ) => Promise<void>;
-  private dismissedVersionPersistence: Promise<void> = Promise.resolve();
+  private dismissalPersistence: Promise<void> = Promise.resolve();
   private readonly manualReminderTracker = new ManualUpdateReminderTracker();
   private preference: UpdatePreference;
   private preferenceRevision = 0;
@@ -136,8 +144,10 @@ export class AppUpdaterController {
   private autoCheckStarted = false;
   private disposed = false;
   private state: UpdateState;
-  /** Version whose notice the user dismissed; cleared when a new one appears. */
-  private dismissedVersion?: string;
+  /** Version whose ambient banner was hidden; never blocks delivery or install. */
+  private bannerDismissedVersion?: string;
+  /** Legacy delivery opt-out persisted by older builds; blocks delivery/install until superseded or manually recovered. */
+  private legacyOptOutVersion?: string;
   private manualRequested = false;
   private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
@@ -209,7 +219,7 @@ export class AppUpdaterController {
     );
     this.readUpdateSettings = options.readUpdateSettings;
     this.persistLastNotifiedVersion = options.persistLastNotifiedVersion;
-    this.persistDismissedVersion = options.persistDismissedVersion;
+    this.persistDismissal = options.persistDismissal;
     const mode = resolveUpdateModePolicy(
       platform,
       isPackaged,
@@ -287,16 +297,24 @@ export class AppUpdaterController {
         ) {
           this.manualReminderTracker.hydrate(lastNotifiedVersion);
         }
-        const dismissedVersion = settings.updateDismissedVersion;
+        const legacyOptOutVersion = settings.updateDismissedVersion;
         if (
-          typeof dismissedVersion === "string" &&
-          dismissedVersion.length > 0 &&
-          dismissedVersion.length <= 128
+          typeof legacyOptOutVersion === "string" &&
+          legacyOptOutVersion.trim().length > 0 &&
+          legacyOptOutVersion.length <= 128
         ) {
-          this.dismissedVersion = dismissedVersion;
-          if (this.state.availableVersion === dismissedVersion) {
-            this.setState({ dismissed: true });
-          }
+          this.legacyOptOutVersion = legacyOptOutVersion;
+        }
+        const bannerDismissedVersion = settings.updateBannerDismissedVersion;
+        if (
+          typeof bannerDismissedVersion === "string" &&
+          bannerDismissedVersion.trim().length > 0 &&
+          bannerDismissedVersion.length <= 128
+        ) {
+          this.bannerDismissedVersion = bannerDismissedVersion;
+        }
+        if (this.isBannerDismissed(this.state.availableVersion)) {
+          this.setState({ dismissed: true });
         }
         const preference = resolveStoredUpdatePreference(
           settings.updatePreference,
@@ -348,8 +366,9 @@ export class AppUpdaterController {
     const preferenceChanged =
       effectivePreference !== this.preference || mode !== previousMode;
     this.preference = effectivePreference;
-    this.autoUpdater.autoDownload = mode === "in-app";
-    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app";
+    const legacySuppressed = this.isLegacyOptOut(this.state.availableVersion);
+    this.autoUpdater.autoDownload = mode === "in-app" && !legacySuppressed;
+    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !legacySuppressed;
     if (!preferenceChanged) return;
 
     const patch: Partial<UpdateState> = {
@@ -387,14 +406,27 @@ export class AppUpdaterController {
     this.applyPreference(preference, true);
   }
 
+  private isLegacyOptOut(version: string | undefined): boolean {
+    return version !== undefined && this.legacyOptOutVersion === version;
+  }
+
+  private isBannerDismissed(version: string | undefined): boolean {
+    return (
+      version !== undefined &&
+      (this.bannerDismissedVersion === version ||
+        this.legacyOptOutVersion === version)
+    );
+  }
+
   /**
    * Hides the ambient update banner without interrupting automatic delivery.
    *
    * - While downloading, only collapses the progress notice so the transfer
    *   continues silently in the background and can notify once downloaded.
-   * - For downloaded or manual-available notices, persists banner dismissal for
-   *   `availableVersion` until a newer version appears or the user explicitly
-   *   checks/downloads, while keeping Settings and install-on-quit actionable.
+   * - For downloaded or manual-available notices, persists banner-only
+   *   dismissal (`updateBannerDismissedVersion`) until a newer version appears
+   *   or the user explicitly checks/downloads, while keeping Settings and
+   *   install-on-quit actionable.
    */
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
@@ -403,33 +435,42 @@ export class AppUpdaterController {
       this.setState({ dismissed: true });
       return;
     }
-    this.dismissedVersion = version;
+    this.bannerDismissedVersion = version;
     this.setState({ dismissed: true });
-    await this.persistDismissedVersionInOrder(version);
+    await this.persistDismissalInOrder({
+      updateBannerDismissedVersion: version,
+    });
   }
 
   private clearDismissal(): void {
-    const hadPersisted = this.dismissedVersion !== undefined;
-    this.dismissedVersion = undefined;
-    if (hadPersisted) {
-      void this.persistDismissedVersionInOrder(null);
+    const patch: UpdaterDismissalPatch = {};
+    if (this.bannerDismissedVersion !== undefined) {
+      this.bannerDismissedVersion = undefined;
+      patch.updateBannerDismissedVersion = null;
+    }
+    if (this.legacyOptOutVersion !== undefined) {
+      this.legacyOptOutVersion = undefined;
+      patch.updateDismissedVersion = null;
+    }
+    if (Object.keys(patch).length > 0) {
+      void this.persistDismissalInOrder(patch);
     }
     if (this.state.dismissed) {
       this.setState({ dismissed: false });
     }
   }
 
-  private persistDismissedVersionInOrder(version: string | null): Promise<void> {
-    if (!this.persistDismissedVersion) return Promise.resolve();
-    const write = this.dismissedVersionPersistence.then(() =>
-      this.persistDismissedVersion?.(version),
+  private persistDismissalInOrder(patch: UpdaterDismissalPatch): Promise<void> {
+    if (!this.persistDismissal) return Promise.resolve();
+    const write = this.dismissalPersistence.then(() =>
+      this.persistDismissal?.(patch),
     );
-    this.dismissedVersionPersistence = write.catch((error: unknown) => {
+    this.dismissalPersistence = write.catch((error: unknown) => {
       this.logger.app("updater", "warn", "update dismissal persistence failed", {
-        data: { detail: String(error), version },
+        data: { detail: String(error), patch },
       });
     });
-    return this.dismissedVersionPersistence;
+    return this.dismissalPersistence;
   }
 
   private trackAutomaticDownload(
@@ -440,6 +481,12 @@ export class AppUpdaterController {
     // electron-updater emits `error` or `update-cancelled` before rejecting
     // this promise. The event handlers own diagnostics and state transitions.
     void downloadPromise.catch(() => undefined);
+    if (
+      result.cancellationToken &&
+      this.isLegacyOptOut(result.updateInfo.version)
+    ) {
+      result.cancellationToken.cancel();
+    }
   }
 
   private attachListeners() {
@@ -480,13 +527,22 @@ export class AppUpdaterController {
       this.setState({ status: "checking", error: undefined });
     });
     this.autoUpdater.on("update-available", (info: UpdateInfo) => {
-      // A newly discovered version supersedes any earlier dismissal.
-      if (this.dismissedVersion && this.dismissedVersion !== info.version) {
-        this.dismissedVersion = undefined;
-        void this.persistDismissedVersionInOrder(null);
+      // A newly discovered version supersedes any earlier dismissal or legacy opt-out.
+      const patch: UpdaterDismissalPatch = {};
+      if (this.bannerDismissedVersion && this.bannerDismissedVersion !== info.version) {
+        this.bannerDismissedVersion = undefined;
+        patch.updateBannerDismissedVersion = null;
       }
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app";
+      if (this.legacyOptOutVersion && this.legacyOptOutVersion !== info.version) {
+        this.legacyOptOutVersion = undefined;
+        patch.updateDismissedVersion = null;
+      }
+      if (Object.keys(patch).length > 0) {
+        void this.persistDismissalInOrder(patch);
+      }
+      const legacySuppressed = this.isLegacyOptOut(info.version);
+      const dismissed = this.isBannerDismissed(info.version);
+      const automatic = this.state.mode === "in-app" && !legacySuppressed;
       this.autoUpdater.autoDownload = automatic;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
@@ -495,9 +551,10 @@ export class AppUpdaterController {
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 0 : undefined,
         dismissed,
-        manualReminder: automatic
-          ? false
-          : this.manualReminderFor(info.version),
+        manualReminder:
+          this.state.mode === "in-app"
+            ? false
+            : this.manualReminderFor(info.version),
       });
     });
     this.autoUpdater.on("update-not-available", () => {
@@ -517,6 +574,7 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
+      if (this.isLegacyOptOut(this.state.availableVersion)) return;
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.
@@ -526,8 +584,9 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app";
+      const legacySuppressed = this.isLegacyOptOut(info.version);
+      const dismissed = this.isBannerDismissed(info.version);
+      const automatic = this.state.mode === "in-app" && !legacySuppressed;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({
         status: automatic ? "downloaded" : "available",
@@ -535,9 +594,10 @@ export class AppUpdaterController {
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 100 : undefined,
         dismissed,
-        manualReminder: automatic
-          ? false
-          : this.manualReminderFor(info.version),
+        manualReminder:
+          this.state.mode === "in-app"
+            ? false
+            : this.manualReminderFor(info.version),
       });
     });
     this.autoUpdater.on("update-cancelled", (info: UpdateInfo) => {

@@ -1201,22 +1201,21 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             ));
         }
     }
-    if let Some(version) = object.get("updateDismissedVersion") {
-        match version {
-            serde_json::Value::Null => {}
-            serde_json::Value::String(version) => {
-                if version.trim().is_empty() || version.len() > 128 {
-                    return Err(rpc_err(
-                        1002,
-                        "updateDismissedVersion must contain 1 to 128 characters",
-                        "INVALID_PARAMS",
-                    ));
-                }
-            }
-            _ => {
+    for field in ["updateDismissedVersion", "updateBannerDismissedVersion"] {
+        match object.get(field) {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(v)) if !v.trim().is_empty() && v.len() <= 128 => {}
+            Some(serde_json::Value::String(_)) => {
                 return Err(rpc_err(
                     1002,
-                    "updateDismissedVersion must be a string or null",
+                    format!("{field} must contain 1 to 128 characters"),
+                    "INVALID_PARAMS",
+                ));
+            }
+            Some(_) => {
+                return Err(rpc_err(
+                    1002,
+                    format!("{field} must be a string or null"),
                     "INVALID_PARAMS",
                 ));
             }
@@ -11647,26 +11646,27 @@ mod update_settings_tests {
 
     #[test]
     fn validates_update_preference_and_reminder_version() {
-        for value in [
+        let mut ok = vec![
             json!({}),
             json!({"updatePreference": "automatic"}),
             json!({"updatePreference": "manual"}),
             json!({"lastNotifiedUpdateVersion": "0.15.9"}),
-            json!({"updateDismissedVersion": "0.15.9"}),
-            json!({"updateDismissedVersion": null}),
-        ] {
-            assert!(validate_settings_value(&value).is_ok(), "{value}");
-        }
-        for value in [
+        ];
+        let mut bad = vec![
             json!({"updatePreference": "sometimes"}),
             json!({"updatePreference": null}),
             json!({"lastNotifiedUpdateVersion": "  "}),
             json!({"lastNotifiedUpdateVersion": 12}),
             json!({"lastNotifiedUpdateVersion": "x".repeat(129)}),
-            json!({"updateDismissedVersion": "  "}),
-            json!({"updateDismissedVersion": 12}),
-            json!({"updateDismissedVersion": "x".repeat(129)}),
-        ] {
+        ];
+        for field in ["updateDismissedVersion", "updateBannerDismissedVersion"] {
+            ok.extend([json!({field: "0.15.9"}), json!({field: null})]);
+            bad.extend([json!({field: "  "}), json!({field: 12}), json!({field: "x".repeat(129)})]);
+        }
+        for value in ok {
+            assert!(validate_settings_value(&value).is_ok(), "{value}");
+        }
+        for value in bad {
             assert!(validate_settings_value(&value).is_err(), "{value}");
         }
     }

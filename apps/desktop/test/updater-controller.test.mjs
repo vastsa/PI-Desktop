@@ -61,7 +61,7 @@ function createController({ updater, settings = {}, persist = async () => {} }) 
     isPackaged: true,
     autoUpdater: updater,
     readUpdateSettings: async () => settings,
-    persistDismissedVersion: persist,
+    persistDismissal: persist,
   });
   return { controller, sent };
 }
@@ -71,7 +71,7 @@ test("dismissing a downloading banner hides the notice without cancelling downlo
   const persisted = [];
   const { controller } = createController({
     updater,
-    persist: async (version) => persisted.push(version),
+    persist: async (patch) => persisted.push(patch),
   });
 
   await controller.check();
@@ -107,7 +107,7 @@ test("dismissing a downloaded banner persists banner quietness without blocking 
   const persisted = [];
   const { controller } = createController({
     updater,
-    persist: async (version) => persisted.push(version),
+    persist: async (patch) => persisted.push(patch),
   });
 
   await controller.check();
@@ -120,11 +120,11 @@ test("dismissing a downloaded banner persists banner quietness without blocking 
   assert.equal(controller.getState().dismissed, true);
   assert.equal(updater.autoDownload, true);
   assert.equal(updater.autoInstallOnAppQuit, true);
-  assert.deepEqual(persisted, ["0.16.1"]);
+  assert.deepEqual(persisted, [{ updateBannerDismissedVersion: "0.16.1" }]);
   controller.dispose();
 
-  // A restored dismissal keeps the banner hidden for that version, but never
-  // blocks automatic background download or install-on-quit.
+  // A restored banner-only dismissal keeps the banner hidden for that version,
+  // without blocking automatic background download or install-on-quit.
   const restartedUpdater = new FakeUpdater();
   const restartedPersisted = [];
   let clearDismissal;
@@ -133,10 +133,13 @@ test("dismissing a downloaded banner persists banner quietness without blocking 
   });
   const { controller: restarted } = createController({
     updater: restartedUpdater,
-    settings: { updatePreference: "automatic", updateDismissedVersion: "0.16.1" },
-    persist: async (version) => {
-      restartedPersisted.push(version);
-      if (version === null) clearDismissal();
+    settings: {
+      updatePreference: "automatic",
+      updateBannerDismissedVersion: "0.16.1",
+    },
+    persist: async (patch) => {
+      restartedPersisted.push(patch);
+      if (patch.updateBannerDismissedVersion === null) clearDismissal();
     },
   });
 
@@ -152,14 +155,14 @@ test("dismissing a downloaded banner persists banner quietness without blocking 
   assert.equal(restarted.getState().dismissed, true);
   assert.equal(restartedUpdater.autoInstallOnAppQuit, true);
 
-  // A newer release clears the stored dismissal and surfaces the banner again.
+  // A newer release clears the stored banner dismissal and surfaces the banner again.
   restartedUpdater.emit("update-not-available");
   restartedUpdater.nextVersion = "0.16.2";
   await restarted.check();
   await cleared;
   assert.deepEqual(restartedUpdater.downloadStarts, ["0.16.1", "0.16.2"]);
   assert.equal(restarted.getState().dismissed, false);
-  assert.deepEqual(restartedPersisted, [null]);
+  assert.deepEqual(restartedPersisted, [{ updateBannerDismissedVersion: null }]);
   restarted.dispose();
 });
 
@@ -168,7 +171,7 @@ test("manual check and explicit download clear banner dismissal and resume in-ap
   const persisted = [];
   const { controller } = createController({
     updater,
-    persist: async (version) => persisted.push(version),
+    persist: async (patch) => persisted.push(patch),
   });
 
   // Dismiss while downloading, then explicitly check again to re-surface banner.
@@ -184,12 +187,15 @@ test("manual check and explicit download clear banner dismissal and resume in-ap
   updater.emit("update-downloaded", { version: "0.16.1" });
   await controller.dismiss();
   assert.equal(controller.getState().dismissed, true);
-  assert.deepEqual(persisted, ["0.16.1"]);
+  assert.deepEqual(persisted, [{ updateBannerDismissedVersion: "0.16.1" }]);
 
   await controller.check({ manual: true });
   assert.equal(controller.getState().status, "downloaded");
   assert.equal(controller.getState().dismissed, false);
-  assert.deepEqual(persisted, ["0.16.1", null]);
+  assert.deepEqual(persisted, [
+    { updateBannerDismissedVersion: "0.16.1" },
+    { updateBannerDismissedVersion: null },
+  ]);
 
   // If a transfer was externally cancelled into "available", explicit download()
   // starts downloading and finishes cleanly into "downloaded".
@@ -206,4 +212,125 @@ test("manual check and explicit download clear banner dismissal and resume in-ap
   assert.equal(controller.getState().status, "downloaded");
   assert.equal(updater.autoInstallOnAppQuit, true);
   controller.dispose();
+});
+
+test("legacy updateDismissedVersion opt-out stays suppressed across restart until a newer release ships", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  let clearLegacy;
+  const cleared = new Promise((resolve) => {
+    clearLegacy = resolve;
+  });
+  const { controller } = createController({
+    updater,
+    settings: {
+      updatePreference: "automatic",
+      updateDismissedVersion: "0.16.1",
+    },
+    persist: async (patch) => {
+      persisted.push(patch);
+      if (patch.updateDismissedVersion === null) clearLegacy();
+    },
+  });
+
+  // No-action restart: automatic check sees the legacy opt-out release and must
+  // neither download nor enable install-on-quit.
+  await controller.check();
+  assert.deepEqual(updater.downloadStarts, []);
+  assert.equal(updater.autoDownload, false);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.equal(controller.getState().status, "available");
+  assert.equal(controller.getState().dismissed, true);
+  assert.deepEqual(persisted, []);
+
+  // Stray download progress or downloaded events for the opted-out release must
+  // not re-enable install-on-quit or promote the state to downloaded.
+  updater.emit("download-progress", { percent: 50 });
+  assert.equal(controller.getState().status, "available");
+  updater.emit("update-downloaded", { version: "0.16.1" });
+  assert.equal(controller.getState().status, "available");
+  assert.equal(controller.getState().dismissed, true);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+
+  // Re-applying preference for the same version preserves the legacy opt-out.
+  controller.setPreference("manual");
+  controller.setPreference("automatic");
+  assert.equal(updater.autoDownload, false);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+
+  // A newer release supersedes the legacy opt-out and resumes normal delivery.
+  updater.nextVersion = "0.16.2";
+  await controller.check();
+  await cleared;
+  assert.deepEqual(updater.downloadStarts, ["0.16.2"]);
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.equal(controller.getState().status, "downloading");
+  assert.equal(controller.getState().dismissed, false);
+  assert.deepEqual(persisted, [{ updateDismissedVersion: null }]);
+  controller.dispose();
+});
+
+test("legacy updateDismissedVersion opt-out recovers on explicit manual check or download", async () => {
+  // Recovery path 1: explicit manual check clears legacy opt-out and downloads.
+  const checkUpdater = new FakeUpdater();
+  const checkPersisted = [];
+  const { controller: checkController } = createController({
+    updater: checkUpdater,
+    settings: {
+      updatePreference: "automatic",
+      updateDismissedVersion: "0.16.1",
+    },
+    persist: async (patch) => checkPersisted.push(patch),
+  });
+
+  await checkController.check();
+  assert.deepEqual(checkUpdater.downloadStarts, []);
+  assert.equal(checkController.getState().status, "available");
+  assert.equal(checkController.getState().dismissed, true);
+
+  await checkController.check({ manual: true });
+  assert.deepEqual(checkUpdater.downloadStarts, ["0.16.1"]);
+  assert.equal(checkUpdater.autoDownload, true);
+  assert.equal(checkUpdater.autoInstallOnAppQuit, true);
+  assert.equal(checkController.getState().status, "downloading");
+  assert.equal(checkController.getState().dismissed, false);
+  assert.deepEqual(checkPersisted, [{ updateDismissedVersion: null }]);
+
+  checkUpdater.emit("update-downloaded", { version: "0.16.1" });
+  assert.equal(checkController.getState().status, "downloaded");
+  assert.equal(checkController.getState().dismissed, false);
+  assert.equal(checkUpdater.autoInstallOnAppQuit, true);
+  checkController.dispose();
+
+  // Recovery path 2: explicit download() from Settings clears legacy opt-out.
+  const downloadUpdater = new FakeUpdater();
+  const downloadPersisted = [];
+  const { controller: downloadController } = createController({
+    updater: downloadUpdater,
+    settings: {
+      updatePreference: "automatic",
+      updateDismissedVersion: "0.16.1",
+    },
+    persist: async (patch) => downloadPersisted.push(patch),
+  });
+
+  await downloadController.check();
+  assert.deepEqual(downloadUpdater.downloadStarts, []);
+  assert.equal(downloadController.getState().status, "available");
+  assert.equal(downloadController.getState().dismissed, true);
+
+  await downloadController.download();
+  assert.deepEqual(downloadUpdater.downloadStarts, ["0.16.1"]);
+  assert.equal(downloadUpdater.autoDownload, true);
+  assert.equal(downloadUpdater.autoInstallOnAppQuit, true);
+  assert.equal(downloadController.getState().status, "downloading");
+  assert.equal(downloadController.getState().dismissed, false);
+  assert.deepEqual(downloadPersisted, [{ updateDismissedVersion: null }]);
+
+  downloadUpdater.emit("update-downloaded", { version: "0.16.1" });
+  assert.equal(downloadController.getState().status, "downloaded");
+  assert.equal(downloadController.getState().dismissed, false);
+  assert.equal(downloadUpdater.autoInstallOnAppQuit, true);
+  downloadController.dispose();
 });

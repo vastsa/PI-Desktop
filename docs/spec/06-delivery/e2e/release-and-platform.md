@@ -1099,10 +1099,14 @@
   discovery only and stores the last reminded version so repeated checks and
   app restarts do not repeat the notice; the Info row remains actionable.
   Closing a downloading banner only hides the notice without cancelling the
-  transfer or persisting a block; closing a downloaded banner hides the ambient
+  transfer or persisting a block; closing a downloaded banner persists a
+  banner-only dismissal (`updateBannerDismissedVersion`) that hides the ambient
   notice across restarts without downgrading status or disabling
   install-on-quit, and explicit manual check/download or a newer release clears
-  the banner dismissal. Settings → Info offers Download update whenever an
+  the banner dismissal. Legacy `updateDismissedVersion` records from earlier
+  releases remain delivery opt-outs (suppressing automatic download and
+  install-on-quit) until a newer release is offered or the user explicitly
+  checks/downloads. Settings → Info offers Download update whenever an
   in-app update is in `available` state. ZIP and legacy portable builds default
   to Manual, and Automatic is an explicit, warned opt-in that can replace the
   extracted copy with NSIS.

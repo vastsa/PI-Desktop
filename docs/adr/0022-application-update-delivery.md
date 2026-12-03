@@ -48,10 +48,13 @@ removes the legacy directory only when empty. D628 adds a persisted per-install
 `updatePreference` (`automatic` or `manual`) in Host-owned app settings, excluded
 from portable configuration sync, plus ambient banner dismissal: closing a
 downloading banner only collapses the notice while the transfer continues in the
-background, and closing a downloaded or manual-available notice hides the banner
-without cancelling download, blocking install-on-quit, or preventing manual
-check/download recovery in Settings. D364 keeps the ambient banner
-consistent with that stored state.
+background, and closing a downloaded or manual-available notice persists a
+banner-only dismissal (`updateBannerDismissedVersion`) without cancelling
+download, blocking install-on-quit, or preventing manual check/download recovery
+in Settings. Legacy `updateDismissedVersion` records persisted by older builds
+remain effective delivery opt-outs (suppressing download and install-on-quit)
+until a newer release is offered or the user explicitly checks/downloads. D364
+keeps the ambient banner consistent with that stored state.
 
 ## Consequences
 
