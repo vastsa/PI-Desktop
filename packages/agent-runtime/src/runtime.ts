@@ -2299,8 +2299,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ...options,
               maxRetries: PROVIDER_REQUEST_MAX_RETRIES,
               sessionId: this.sessionId,
-              // pi-ai only exposes onResponse after a request succeeds. Capture the
-              // failed response separately so a 429 can honor Retry-After headers,
+              // Not every pi-ai adapter reports failed responses to onResponse. Capture
+              // them at fetch so a 429 can honor Retry-After headers on every API,
               // and capture the transport cause of a rejection while the original
               // Error still exists (issue #234).
               fetch: providerRequestFetch(

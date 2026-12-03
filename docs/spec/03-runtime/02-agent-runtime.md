@@ -1662,12 +1662,13 @@ runtime projection separately carries Pi's exact published transcript capability
 flags and original binding. An enriched metadata source does not grant native
 support by itself, and account overrides never replace that original binding.
 
-The pinned Pi patch declares mid-conversation system support for
+The pinned Pi catalog declares mid-conversation system support for
 `deepseek-flash` on its published `openai-completions` binding at
-`https://api.deepseek.com`. Skill changes on this binding append system updates
+`https://api.deepseek.com` (upstream since Pi 1.8; earlier releases carried it
+in Desktop's Pi patch). Skill changes on this binding append system updates
 without rewriting the previous request prefix. This does not enable native tool
 additions or changes, and does not apply to unverified gateways, aliases or APIs.
-The declaration comes from the patched Pi catalog, not provider settings or a
+The declaration comes from the pinned Pi catalog, not provider settings or a
 second Desktop model catalog.
 
 When restoring assistant history, map the current local account ID to the Pi

@@ -188,6 +188,11 @@ workers preserve output order, propagate cancellation/timeouts, and bound downlo
 sizes and URL safety. Returned text, response ID and operation usage survive the
 artifact projection. Multiple images from one response count as one operation.
 
+Native OpenRouter models use the route Pi's catalog publishes for each model:
+chat completions (`openrouter-chat-images`) or `POST /images`
+(`openrouter-images`, Pi 1.8+). An OpenRouter model id missing from the catalog
+keeps chat completions.
+
 A signed-in ChatGPT (Codex) account is the one OAuth candidate: its
 `gpt-image-2.5` and `gpt-image-2` models are offered next to the models a
 provider configures, even though the account's chat model list never carries
