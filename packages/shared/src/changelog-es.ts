@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "Computer use ya funciona en Windows mediante UI Automation y recurre a la entrada real de ratón y teclado cuando un control no ofrece una acción de accesibilidad.",
+      "Haz clic en una imagen de la conversación para verla en un visor superpuesto al chat: recorre las imágenes de ese mensaje, amplía con el gesto de pellizco o los controles de zoom y desplázate arrastrando o con la rueda.",
+      "Los agentes pueden mostrar capturas de pantalla e imágenes guardadas dentro de la conversación en lugar de solo enlazar el archivo.",
+      "La tarjeta de contexto de la sesión solo se abre sola cuando llega contexto nuevo, una vez por visita, y los plugins pueden mostrar listas compactas en ella.",
+      "Las listas de colaboración mantienen accesibles todas las sesiones de trabajo en un área desplazable, y la sesión principal indica cuándo hay trabajo secundario en curso.",
+      "Los modos personalizados con permiso de Agent ya pueden enviar y recibir mensajes de colaboración.",
+      "Los navegadores de la WebUI en red local siguen ahora los permisos de herramientas de la sesión de escritorio, y los dispositivos recién vinculados pueden decidir cada solicitud de herramienta de forma predeterminada.",
+      "Los ajustes de MCP marcan los servidores omitidos porque el espacio de trabajo ya tiene 16 servidores activos, y detener un servidor heredado mientras se conecta ya no deja una conexión abierta.",
+      "Las conversaciones muy largas se abren más rápido al cargar primero el contexto reciente y el historial anterior bajo demanda, y se recuperan correctamente tras un guardado interrumpido.",
+      "El navegador del panel de trabajo muestra el estado de la página actual en cuanto aparece su barra de herramientas.",
+      "El Dock y la barra de tareas ya no muestran un contador de no leídos; los resultados de las tareas aparecen en la barra lateral de sesiones y en las notificaciones del sistema.",
+      "El runtime de Pi se actualiza a la 1.8.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [
