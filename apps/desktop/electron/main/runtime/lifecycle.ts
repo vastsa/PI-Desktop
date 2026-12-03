@@ -16,6 +16,10 @@ import {
   schemaTooNewOf,
 } from "../host-boot-diagnostics";
 import type { Logger } from "../logger";
+import {
+  WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+  isWindowsExecutableBlockedError,
+} from "../windows-app-control";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { RuntimeState } from "./context";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
@@ -100,6 +104,18 @@ export function createRuntimeLifecycle({
         message: GLIBC_UNSUPPORTED_STATUS,
       };
     }
+    if (isWindowsExecutableBlockedError(error)) {
+      logger.app("runtime", "error", "windows blocked the host-core executable", {
+        code: ErrorCodes.HOST_UNAVAILABLE,
+        data: String(error),
+      });
+      return {
+        ok: false,
+        component: kind,
+        fatal: true,
+        message: WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+      };
+    }
     return null;
   };
 
@@ -120,7 +136,10 @@ export function createRuntimeLifecycle({
       sidecar: startSidecar,
     },
     afterRestart: () => drainApprovedPlanExecutions(),
-    isUnrecoverable: (error) => Boolean(schemaTooNewOf(error)) || isGlibcUnsupportedError(error),
+    isUnrecoverable: (error) =>
+      Boolean(schemaTooNewOf(error)) ||
+      isGlibcUnsupportedError(error) ||
+      isWindowsExecutableBlockedError(error),
     isShuttingDown: isQuitting,
     onEvent: (event) => {
       const { kind } = event;
@@ -187,6 +206,8 @@ export function createRuntimeLifecycle({
         status.schema = schema;
       } else if (isGlibcUnsupportedError(bootError)) {
         status.message = GLIBC_UNSUPPORTED_STATUS;
+      } else if (isWindowsExecutableBlockedError(bootError)) {
+        status.message = WINDOWS_EXECUTABLE_BLOCKED_STATUS;
       } else {
         status.message = String(bootError);
       }

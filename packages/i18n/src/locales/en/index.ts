@@ -3200,6 +3200,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     fatal: "Can't reach the local service",
     unsupportedGlibc:
       "This Linux build needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36+).",
+    windowsExecutableBlocked:
+      "Windows blocked PI-Desktop's local service from launching (Smart App Control or antivirus). Add an exclusion for the PI-Desktop install folder in Windows Security (or your antivirus), then restart the app. Once Smart App Control blocks a file it stays blocked until the publisher ships a signed build.",
     dbSchemaTooNew:
       "This PI-Desktop is older than your local data (data schema {{found}}, this build supports {{supported}}). Install the newer PI-Desktop that last opened this data, or a later version.",
     archMismatch:

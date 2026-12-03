@@ -18,6 +18,12 @@ import {
   parseSchemaTooNew,
   schemaTooNewOf,
 } from "../electron/main/host-boot-diagnostics.ts";
+import {
+  isWindowsExecutableBlockedError,
+  isWindowsSpawnBlocked,
+  WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+  WindowsExecutableBlockedError,
+} from "../electron/main/windows-app-control.ts";
 
 const desktopRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(desktopRoot, "../..");
@@ -107,6 +113,39 @@ test("an Intel build under Rosetta is a mismatch; native builds are not", () => 
   assert.equal(ARCH_MISMATCH_STATUS, "ARCH_MISMATCH");
 });
 
+test("a Windows spawn UNKNOWN block is recognised and named", () => {
+  assert.equal(isWindowsSpawnBlocked("win32", "host-core process error: spawn UNKNOWN"), true);
+  assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN"), true);
+  assert.equal(isWindowsSpawnBlocked("linux", "spawn UNKNOWN"), false);
+  assert.equal(isWindowsSpawnBlocked("win32", "spawn ENOENT"), false);
+  assert.equal(isWindowsSpawnBlocked("win32", ""), false);
+
+  const error = new WindowsExecutableBlockedError();
+  assert.equal(error.code, WINDOWS_EXECUTABLE_BLOCKED_STATUS);
+  assert.match(error.message, /Smart App Control|antivirus/);
+  assert.equal(isWindowsExecutableBlockedError(error), true);
+  assert.equal(
+    isWindowsExecutableBlockedError({ code: WINDOWS_EXECUTABLE_BLOCKED_STATUS }),
+    true,
+  );
+  assert.equal(isWindowsExecutableBlockedError(new Error("spawn UNKNOWN")), false);
+  assert.equal(isWindowsExecutableBlockedError(null), false);
+});
+
+test("main stops restarting on a Windows block and pushes a named status", () => {
+  assert.match(hostSrc, /isWindowsSpawnBlocked\(process\.platform, message\)/);
+  assert.match(hostSrc, /new WindowsExecutableBlockedError\(\)/);
+  const fatal = lifecycleSrc.slice(
+    lifecycleSrc.indexOf("const fatalStatusFor ="),
+    lifecycleSrc.indexOf("const supervisor = new RuntimeSupervisor("),
+  );
+  assert.match(fatal, /isWindowsExecutableBlockedError\(error\)/);
+  assert.match(fatal, /message: WINDOWS_EXECUTABLE_BLOCKED_STATUS,/);
+  assert.match(lifecycleSrc, /isWindowsExecutableBlockedError\(error\)/);
+  const boot = lifecycleSrc.slice(lifecycleSrc.indexOf("const bootHostStatus ="));
+  assert.match(boot, /status\.message = WINDOWS_EXECUTABLE_BLOCKED_STATUS;/);
+});
+
 test("host-process turns the refusal into a typed error before glibc matching", () => {
   // The transport lives in @pi-desktop/host-runtime; the desktop only names
   // the refusals it can phrase, through the injected failure diagnosis.
@@ -132,7 +171,7 @@ test("main stops restarting on a schema refusal and pushes a named status", () =
   assert.match(fatal.slice(schemaAt, glibcAt), /message: DB_SCHEMA_TOO_NEW_STATUS,\s*schema,\s*\};/);
   assert.match(
     lifecycleSrc,
-    /isUnrecoverable: \(error\) => Boolean\(schemaTooNewOf\(error\)\) \|\| isGlibcUnsupportedError\(error\)/,
+    /isUnrecoverable: \(error\) =>\s*Boolean\(schemaTooNewOf\(error\)\)\s*\|\|\s*isGlibcUnsupportedError\(error\)/,
   );
   const boot = lifecycleSrc.slice(lifecycleSrc.indexOf("const bootHostStatus ="));
   assert.match(boot, /status\.message = DB_SCHEMA_TOO_NEW_STATUS;\s*status\.schema = schema;/);
