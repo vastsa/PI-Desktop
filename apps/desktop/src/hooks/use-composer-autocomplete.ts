@@ -22,6 +22,8 @@ import {
   readComposerCommandsCache,
 } from "../lib/composer-command-source";
 import { useAppStore } from "../stores/app-store";
+import { modeCommandAllowed } from "../features/modes/mode-picker-model";
+import { useModesStore } from "../features/modes/modes-store";
 
 /**
  * Composer autocomplete state machine (D123–D125): trigger detection over
@@ -239,6 +241,7 @@ export function useComposerAutocomplete({
 }) {
   const sessionId = useAppStore((s) => s.activeSessionId);
   const remoteSession = useAppStore(activeSessionHasRemoteWorkspace);
+  const catalog = useModesStore((state) => state.catalog);
   const workspaceKey = useAppStore((s) => s.workspace?.path ?? "");
   const hasWorkspace = workspaceKey !== "";
   const ready = useAppStore((s) => s.ready);
@@ -402,7 +405,7 @@ export function useComposerAutocomplete({
     if (trigger.mode === "slash") {
       return commands
         ? filterCommands(
-            commandsForSession(commands, { remote: remoteSession }),
+            commandsForSession(commands, { remote: remoteSession }).filter((cmd) => modeCommandAllowed(catalog, cmd.id)),
             trigger.query,
             trigger.tokenStart > 0,
           )
@@ -418,7 +421,7 @@ export function useComposerAutocomplete({
         trigger.query,
       ),
     ];
-  }, [trigger, dismissed, commands, remoteSession, files, foundHere, agentsEnabled, agents]);
+  }, [trigger, dismissed, commands, remoteSession, catalog, files, foundHere, agentsEnabled, agents]);
 
   // New query or mode restarts keyboard navigation at the top hit.
   const itemsKey = trigger ? `${trigger.mode}:${trigger.query}` : "";

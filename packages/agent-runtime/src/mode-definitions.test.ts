@@ -96,6 +96,7 @@ describe("loadModeDefinitions", () => {
       description: "Review without changing anything",
       source: "user",
       staged: false,
+      stageCount: 0,
       available: true,
       filePath: "/home/user/.pi/modes/reviewer/mode.md",
     });

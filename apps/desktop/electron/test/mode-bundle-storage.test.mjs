@@ -42,6 +42,9 @@ async function linkOrSkip(t, target, path, type) {
 const sharedShim = `data:text/javascript,${encodeURIComponent([
   `export * from ${JSON.stringify(url(join(packages, "shared", "src", "mode-definition.ts")))};`,
   `export * from ${JSON.stringify(url(join(packages, "shared", "src", "mode-definition-parse.ts")))};`,
+  `export * from ${JSON.stringify(url(join(packages, "shared", "src", "mode-composition-parse.ts")))};`,
+  `export * from ${JSON.stringify(url(join(packages, "shared", "src", "mode-recipe-source.ts")))};`,
+  `export * from ${JSON.stringify(url(join(packages, "shared", "src", "mode-authoring-warnings.ts")))};`,
   `export * from ${JSON.stringify(url(join(packages, "shared", "src", "subagent-definition.ts")))};`,
   // `types.ts` is itself a barrel, and the hook resolves its `.js` specifiers.
   `export * from ${JSON.stringify(url(join(packages, "shared", "src", "types.ts")))};`,
@@ -51,6 +54,7 @@ const sharedShim = `data:text/javascript,${encodeURIComponent([
 const runtimeShim = `data:text/javascript,${encodeURIComponent([
   `export * from ${JSON.stringify(url(join(packages, "agent-runtime", "src", "mode-definitions.ts")))};`,
   `export * from ${JSON.stringify(url(join(packages, "agent-runtime", "src", "mode-definitions-bundle.ts")))};`,
+  `export * from ${JSON.stringify(url(join(packages, "agent-runtime", "src", "mode-yaml.ts")))};`,
 ].join("\n"))}`;
 
 const hook = `

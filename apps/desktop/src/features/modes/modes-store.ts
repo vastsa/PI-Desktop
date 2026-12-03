@@ -11,14 +11,15 @@ import { isModeRunOpen, type ModeCatalog, type ModeRun } from "@pi-desktop/share
  */
 type ModesState = {
   catalog: ModeCatalog | null;
-  /** Open or last-known run per session; `null` means the Host has none. */
-  runs: Record<string, ModeRun | null>;
+  runs: Record<string, ModeRun[]>;
 };
 
 export const useModesStore = create<ModesState>(() => ({ catalog: null, runs: {} }));
 
 let catalogEvents = 0;
-const runEvents = new Map<string, number>();
+const latestRead = new Map<string, object>();
+// Keep revisions even after a close so late action replies cannot resurrect a panel.
+const revisions = new Map<string, Map<string, number>>();
 
 /** True when `next` may replace `current` for the same session. */
 export function runSupersedes(current: ModeRun | null | undefined, next: ModeRun | null): boolean {
@@ -39,37 +40,37 @@ export async function loadModeCatalog(read: () => Promise<ModeCatalog | null>): 
   if (catalog && seen === catalogEvents) useModesStore.setState({ catalog });
 }
 
-function writeRun(sessionId: string, run: ModeRun | null): { closed: boolean } {
-  const current = useModesStore.getState().runs[sessionId];
-  if (!runSupersedes(current, run)) return { closed: false };
-  const wasOpen = !!current && isModeRunOpen(current.state);
-  const isOpen = !!run && isModeRunOpen(run.state);
-  useModesStore.setState((state) => ({ runs: { ...state.runs, [sessionId]: run } }));
-  return { closed: wasOpen && !isOpen };
-}
-
-/** A pushed run (or a control/resolve answer) for one session. */
 export function applyModeRun(sessionId: string, run: ModeRun | null): { closed: boolean } {
-  runEvents.set(sessionId, (runEvents.get(sessionId) ?? 0) + 1);
-  return writeRun(sessionId, run);
+  if (!run || run.sessionId !== sessionId) return { closed: false };
+  const known = revisions.get(sessionId) ?? new Map<string, number>();
+  if (run.revision < (known.get(run.id) ?? 0)) return { closed: false };
+  known.set(run.id, run.revision);
+  revisions.set(sessionId, known);
+  const current = useModesStore.getState().runs[sessionId] ?? [];
+  const open = isModeRunOpen(run.state);
+  const index = current.findIndex((row) => row.id === run.id);
+  const next = current.filter((row) => row.id !== run.id && (!open || row.modeId !== run.modeId));
+  if (open) next.splice(index < 0 ? next.length : index, 0, run);
+  useModesStore.setState((state) => ({ runs: { ...state.runs, [sessionId]: next } }));
+  return { closed: index >= 0 && !open };
 }
 
-/**
- * Load a session's run. A push that arrives while the request is in flight is
- * newer than the answer, so the answer is dropped.
- */
-export async function loadModeRun(
-  sessionId: string,
-  read: (sessionId: string) => Promise<ModeRun | null>,
-): Promise<void> {
-  const seen = runEvents.get(sessionId) ?? 0;
-  const run = await read(sessionId);
-  if ((runEvents.get(sessionId) ?? 0) !== seen) return;
-  writeRun(sessionId, run);
-}
-
-export function openModeRun(sessionId: string | null | undefined): ModeRun | null {
-  if (!sessionId) return null;
-  const run = useModesStore.getState().runs[sessionId];
-  return run && isModeRunOpen(run.state) ? run : null;
+/** Reconcile the list per id: a push for Plan must not hide a sibling Goal
+ * from an in-flight load. Closed pushes win over older listed revisions. */
+export async function loadModeRun(sessionId: string, read: (id: string) => Promise<ModeRun[]>): Promise<void> {
+  const token = {};
+  latestRead.set(sessionId, token);
+  const seen = new Map(revisions.get(sessionId));
+  const listed = await read(sessionId);
+  if (latestRead.get(sessionId) !== token) return;
+  const known = revisions.get(sessionId) ?? new Map<string, number>();
+  const current = useModesStore.getState().runs[sessionId] ?? [];
+  const next = new Map(current.filter((row) => seen.get(row.id) !== known.get(row.id)).map((row) => [row.id, row]));
+  for (const run of listed) {
+    if (run.sessionId !== sessionId || !isModeRunOpen(run.state) || run.revision < (known.get(run.id) ?? 0)) continue;
+    known.set(run.id, run.revision);
+    next.set(run.id, run);
+  }
+  revisions.set(sessionId, known);
+  useModesStore.setState((state) => ({ runs: { ...state.runs, [sessionId]: [...next.values()] } }));
 }

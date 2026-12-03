@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use super::artifacts;
 use super::completion_report::{CompletionReport, CompletionStatus};
-use super::engine::{apply_finish, pass_transition, Transition};
+use super::engine::{apply_finish, pass_transition, run_mode_selected, Transition};
 use super::model::{
     tail, CompleteStageParams, GateResultParams, ModeRun, RunState, StageOutcome, StageStatus,
     WaitReason, MAX_TEXT_BYTES,
@@ -195,6 +195,9 @@ fn evaluate_from(
                     records,
                 });
             }
+            ModeGate::Approve { .. } | ModeGate::Check { .. } => {
+                return Err(snapshot::invalid("composed gates require a v2 stage"));
+            }
         }
     }
     let status = match pass_transition(run, definition) {
@@ -252,6 +255,13 @@ fn claimed_run(
             "run stage is missing or mismatched",
         ));
     }
+    if definition.composition.is_some()
+        && (run.advanced_in_turn
+            || run.workflow_decision.is_some()
+            || !run_mode_selected(db.conn(), &run, true)?)
+    {
+        return Err(mode_error("MODE_CLAIM_MISMATCH"));
+    }
     Ok((run, definition))
 }
 
@@ -260,7 +270,7 @@ fn claimed_run(
 pub fn complete_stage(
     db: &Database,
     workspace: &Path,
-    params: CompleteStageParams,
+    mut params: CompleteStageParams,
 ) -> Result<StageOutcome> {
     if params.summary.len() > MAX_TEXT_BYTES {
         return Err(mode_error_detail(
@@ -268,19 +278,26 @@ pub fn complete_stage(
             "summary is too long",
         ));
     }
-    let report = params.report.map(CompletionReport::parse).transpose()?;
+    let report = params
+        .report
+        .take()
+        .map(CompletionReport::parse)
+        .transpose()?;
     let (mut run, definition) =
         claimed_run(db, &params.session_id, &params.run_id, &params.turn_id)?;
     // The user edited the objective while this turn ran: its evidence is for
     // the old objective. The next claim carries the new one. Reports must
     // include that frozen input; legacy calls without reports remain valid.
-    if (report.is_some() && params.input.is_none())
+    if ((report.is_some() || definition.composition.is_some()) && params.input.is_none())
         || params
             .input
             .as_ref()
             .is_some_and(|input| *input != run.input)
     {
         return Err(mode_error("MODE_INPUT_CHANGED"));
+    }
+    if definition.composition.is_some() {
+        return super::workflow::complete(db, workspace, run, &definition, params, report);
     }
     if let Some(artifacts) = &params.artifacts {
         artifacts::write_declared(workspace, &run.artifact_paths, artifacts)?;

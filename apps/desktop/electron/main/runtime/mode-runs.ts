@@ -13,8 +13,12 @@ import type {
   MessageUsage,
   ModeClaimResult,
   ModeControlRequest,
+  ModeControlResult,
+  ModeOpenRunsResult,
   ModeDefinition,
   ModeResolveRequest,
+  ModeReviewArtifactRequest,
+  ModeReviewArtifactResult,
   ModeRunResult,
   ModeSettleResult,
   ModeTurnContext,
@@ -53,7 +57,7 @@ export function modeContinuationOrigin(request: object): Exclude<ModeTurnOrigin,
 
 export type PreparedModeTurn = { modeTurn?: ModeTurnContext; definition: ModeDefinition };
 
-export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string };
+export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string; workflowHandoff?: string };
 
 function totalTokens(usage: MessageUsage | undefined): number {
   if (!usage) return 0;
@@ -74,7 +78,8 @@ export function createModeRunCoordinator(deps: {
   /** Starts a Host-origin turn through the Agent Host admission. */
   startContinuation: (sessionId: string, origin: Exclude<ModeTurnOrigin, "user">, content: string) => Promise<unknown>;
   /** Interrupts the session's active turn (run Stop). */
-  abortTurn: (sessionId: string) => Promise<void>;
+  abortTurn: (sessionId: string, turnId: string) => Promise<void>;
+  waitForTurnSettlement: (sessionId: string, turnId: string) => Promise<void>;
   /**
    * Tells the runtime running `turnId` that its run changed under it: `closeout`
    * after Pause (wrap up within a few model requests), `release` after Remove
@@ -112,6 +117,7 @@ export function createModeRunCoordinator(deps: {
   }
 
   return {
+    assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
       const definition = await deps.catalog.definition(modeId);
       // Agent and Plan use the runtime's builtin instructions unless the user
@@ -140,10 +146,16 @@ export function createModeRunCoordinator(deps: {
       content: string;
       origin: ModeTurnOrigin;
       startGoal?: boolean;
+      remoteWorkspace?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
+      // Host-origin continuations own an existing snapshot. Only new user input is gated.
+      if (input.origin === "user") await deps.catalog.assertEnabled(sessionMode);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      const plain = isPlainMode(sessionMode);
+      const shipped = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
+      const composedBuiltin = shipped?.source === "builtin" && shipped.composition !== undefined;
+      if (plain && input.origin === "user" && !newGoal && !composedBuiltin) return undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
       let selected: ModeDefinition | undefined;
@@ -156,9 +168,10 @@ export function createModeRunCoordinator(deps: {
         claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
-      } else if (!run) {
-        if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = await this.definitionForPrompt(sessionMode);
+      } else if (!run || (composedBuiltin && sessionMode === "plan" && input.origin === "user" &&
+        run.modeId === "goal" && run.state === "paused" && !run.activeTurnId)) {
+        selected = composedBuiltin ? shipped : await this.definitionForPrompt(sessionMode);
+        if (plain && !composedBuiltin) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -168,9 +181,12 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId,
           input: input.content,
           turnId: input.turnId,
+          ...(composedBuiltin ? { modeSnapshot: selected } : {}),
         });
       } else if (run.modeId !== sessionMode && !(run.modeId === "goal" && sessionMode === "agent" && input.origin !== "user")) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+        if (input.origin !== "user" || (composedBuiltin && sessionMode === "plan")) {
+          throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+        }
         return undefined;
       } else {
         claim = await hostCaller.call<ModeClaimResult>("modes.claimTurn", {
@@ -182,7 +198,9 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        if (input.origin !== "user" || composedBuiltin || selected?.composition || run?.composition || claim.run?.composition) {
+          throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        }
         return undefined;
       }
       turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
@@ -202,6 +220,13 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.workflowInputs ? {
+            workflowInputs: claim.workflowInputs,
+            workflowBudget: {
+              roundsCompleted: claim.run.roundsCompleted, tokensUsed: claim.run.tokensUsed,
+              maxTurns: claim.run.maxTurns, maxTokens: claim.run.maxTokens,
+            },
+          } : {}),
         },
       };
     },
@@ -247,6 +272,7 @@ export function createModeRunCoordinator(deps: {
         tokens: totalTokens(end.usage),
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
+        ...(end.reason === "completed" && end.workflowHandoff ? { handoff: end.workflowHandoff } : {}),
       });
       if (result.continue) scheduleContinuation(sessionId, "host");
     },
@@ -255,16 +281,27 @@ export function createModeRunCoordinator(deps: {
       return host().call<ModeRunResult>("modes.get", { sessionId });
     },
 
+    async listOpen(sessionId: string): Promise<ModeOpenRunsResult> {
+      return host().call<ModeOpenRunsResult>("modes.listOpen", { sessionId });
+    },
+
     async control(request: ModeControlRequest): Promise<ModeSettleResult> {
       const active = [...turnRuns.entries()].find(([, entry]) => entry.sessionId === request.sessionId && entry.runId === request.runId);
-      const result = await host().call<ModeSettleResult>("modes.control", request);
+      const result = await host().call<ModeControlResult>("modes.control", request);
+      if (request.action === "pauseAfterTurn" || request.action === "interrupt" || result.interruptTurnId) {
+        const turnId = result.interruptTurnId ?? result.run?.activeTurnId;
+        if (turnId) {
+          if (result.interruptTurnId) await deps.abortTurn(request.sessionId, turnId);
+          await deps.waitForTurnSettlement(request.sessionId, turnId);
+        }
+      }
       const warn = (message: string) => (error: unknown) => {
         deps.logger.app("session", "warn", message, { sessionId: request.sessionId, data: String(error) });
       };
       if (active) {
         const [turnId] = active;
         if (request.action === "stop") {
-          await deps.abortTurn(request.sessionId).catch(warn("mode run stop could not abort the turn"));
+          await deps.abortTurn(request.sessionId, turnId).catch(warn("mode run stop could not abort the turn"));
         } else if (request.action === "pause" && result.run?.state === "paused" && result.run.revision !== request.expectedRevision) {
           // Pause takes effect now: the turn wraps up instead of working on.
           await deps.notifyTurn(request.sessionId, turnId, { runId: request.runId, action: "closeout" })
@@ -294,6 +331,10 @@ export function createModeRunCoordinator(deps: {
     /** Edit the objective or budget of an open run; applies from the next claim. */
     async update(request: ModeUpdateRequest): Promise<ModeSettleResult> {
       return host().call<ModeSettleResult>("modes.update", request);
+    },
+
+    async reviewArtifact(request: ModeReviewArtifactRequest): Promise<ModeReviewArtifactResult> {
+      return host().call<ModeReviewArtifactResult>("modes.reviewArtifact", request);
     },
 
     async resolve(request: ModeResolveRequest): Promise<ModeSettleResult> {

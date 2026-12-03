@@ -3137,6 +3137,15 @@ pub fn truncate_from(
     from_message_id: Option<&str>,
     truncate_before: Option<i64>,
 ) -> Result<TruncateFromResult> {
+    // Mode transitions and this cut take the same Host RPC lock. Recheck the
+    // persisted decision here, before aborting the turn or archiving a branch.
+    if crate::mode_runs::open_run(db, session_id)?
+        .is_some_and(|run| run.workflow_decision.is_some())
+    {
+        return Err(anyhow!(
+            "MODE_CLAIM_REJECTED: resolve the pending workflow decision before editing or regenerating a message"
+        ));
+    }
     let Some(detail) = get_session(db, session_id)? else {
         return Err(anyhow!("NOT_FOUND: session not found"));
     };

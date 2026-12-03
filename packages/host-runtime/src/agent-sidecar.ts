@@ -126,6 +126,8 @@ export type AgentSidecarOptions = {
   launch: SidecarLaunch;
   /** Receives raw stderr text as it arrives; the embedding host owns redaction and logging. */
   onStderr: StderrHandler;
+  /** Optional embedding-host policy for in-turn EnterPlanMode transitions. */
+  assertModeEnabled?: (id: string) => Promise<void>;
 };
 
 /**
@@ -152,6 +154,7 @@ export class AgentSidecar {
   private exitNotified = false;
   private stderrTail: string[] = [];
   private host: SidecarHostLink | null = null;
+  private readonly assertModeEnabled?: AgentSidecarOptions["assertModeEnabled"];
   private unsubscribeHost: (() => void) | null = null;
   private unsubscribeHostExit: (() => void) | null = null;
   private stdoutReader?: ReturnType<typeof readNdjsonLines>;
@@ -178,6 +181,7 @@ export class AgentSidecar {
   private vendorAuthBindings = new Map<string, Set<string>>();
 
   constructor(options: AgentSidecarOptions) {
+    this.assertModeEnabled = options.assertModeEnabled;
     const { launch, onStderr } = options;
     this.child = spawn(launch.command, launch.args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -608,6 +612,7 @@ export class AgentSidecar {
           return;
         }
         if (!this.host) throw new Error("host unavailable");
+        if (method === "plans.enter") await this.assertModeEnabled?.(String(params.kind ?? "plan"));
         const result = await this.host.call(method, params);
         this.writeToChild(
           JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",

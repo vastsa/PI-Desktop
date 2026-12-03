@@ -3,6 +3,33 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plan mode, goals, user-defined modes, and scheduled tasks.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-MODE-composed-handoff
+
+1. Open an existing schema-37 preview database with a paused Goal. Upgrade with a backup and verify that its ID, objective, completed rounds and token count survive reopening.
+2. Start a Plan in the same session as the paused Goal. Normal switching lets the current Goal round finish, but never starts a new Goal round first; immediate insertion interrupts the active round. Show both progress panels only if their respective recipes enable them.
+3. Resume the original Goal while the Plan is executing. An interrupted Plan cannot advance the Goal or add to its budget. The session may hold two runs but never two execution claims.
+4. For a custom Plan recipe with `approval: manual`, approve the last budgeted draft. Increasing the run budget must not start work or change the approved revision; a separate Start is still required. Abandoning implementation must preserve the transcript.
+
+## E2E-MODE-default-recipes-and-prompt-declarations
+
+- With the shipped Plan or a fresh Plan starter, reject revision 1 and approve
+  revision 2. A stale approval fails, and approval of revision 2 schedules work
+  against those exact bytes without a Start card. The custom Delivery fixture
+  still requires an explicit, revision-bound Start.
+- Complete the default Goal with `Objective` and `Evidence` headings. Incomplete
+  evidence still follows the retry branch. Verify English descriptions for
+  shipped recipes and a fresh Plan starter in Settings.
+- In a new Plan's **Mode prompts** tab, add a named field without choosing a
+  stage. Save and reopen it. The declaration survives while both stage prompt
+  lists remain unchanged. Use `mode-definitions-user-path` for the real editor
+  and `e2e-mode-composition-sidecar.mjs` for Host and Runtime settlement.
+- Change a saved mode without saving it and return to the catalog. The themed
+  confirmation appears above Settings with **Cancel** focused. Cancel or press
+  Escape, then continue typing in the same draft. Confirm on the next attempt:
+  the catalog opens without saving the changes. For a dirty copy, only confirm
+  dispatches a copy of the saved bundle. Close Settings and type in the chat
+  composer. No native confirmation or inactive modal remains.
+
 ## E2E-MODE-bundle-team-and-skills
 
 1. In an isolated modes directory, create two YAML modes with the same role
@@ -26,6 +53,7 @@
    Remove an active run whose return mode is a YAML mode. The running turn
    releases its run context and applies the return mode's execution definition;
    the Host retains the full return-mode snapshot, including bundle metadata.
+   In the Modes list, switch off Plan and one custom mode. Both disappear from chat choices; Agent remains selectable. Reopen Settings and re-enable only Plan; the custom switch remains off. A stale send targeting the disabled mode must be rejected before replacing history or starting a run.
 7. In Settings → Modes, open an item from the built-in or custom group. The
    detail replaces the catalog. Definition, Prompt, Subagents and Skills
    switch the working pane without clearing the draft. Open a role; its
@@ -678,6 +706,13 @@ with `PI_SCRATCH_DIR` set to an isolated test directory. No model API is called.
 6. Execute the exact command through `tools.execute`; consume the Host-recorded
    result and observe finished, no open run, and session mode Agent.
 
+In Settings → Modes, check that builtin and custom enable switches sit to the
+right of their row content. Toggle a custom mode without opening its editor.
+Verify that the Staged badge appears for builtin Plan and a two-stage custom
+mode, not for builtin Agent or Goal, a single-stage mode, or a definition with
+an empty or absent `stages` field. The `mode-definitions-user-path` Electron
+test covers the catalog and switch interaction.
+
 Companion tests: `mode_runs::*` and `rpc::modes_rpc::tests::*` cover migration,
 recovery, CAS, budget and permission caps; desktop `mode-definitions-user-path`,
 `mode-definitions-renderer` and `mode-runs-main` cover source editing, selection,
@@ -705,7 +740,9 @@ compaction injection.
   with exactly one ASCII space after each number, including `0 s`, in both
   languages. Resume/Pause/Edit/Remove are icon-only with localized accessible
   names; native clicks still resume/pause, open/cancel editing and arm/cancel
-  removal. Stop retains its text and confirmation. Timer lifecycle is unchanged.
+  removal. An ordinary composed run without Goal progress has no control bar.
+  With Todo and background enabled, both artifact review and manual start appear
+  above the task dock only while pending; resolving the decision preserves the task list.
   It never attaches to the user's app.
 - Rust elapsed tests cover all frozen states, deterministic clock rollback,
   pause/resume, duplicate settlement, offline recovery and populated v29 upgrade.
@@ -817,3 +854,64 @@ not a claim of installed-client or live-provider acceptance.
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.
+
+### E2E-MODE-COMPOSITION
+
+- **Command**: Build the JavaScript dependencies and current Host. Set
+  `PI_SCRATCH_DIR`, `PI_DESKTOP_HOST_BIN` and a test-only `PI_DESKTOP_AGENTS_DIR`,
+  then run `node scripts/e2e-mode-composition.mjs`. No model is used.
+- **Steps**: Save, copy, reopen and start Agent, Plan, Goal, read-only review,
+  and approved delivery recipes through the real catalog and Host. Reject plan r1 with feedback;
+  verify the revision claim receives r1 and the feedback, then preview, approve,
+  and start r2. Fail one evidence gate, continue, and complete
+  it. Run the read-only review to its limit. In the delivery recipe, reject r1,
+  approve r2, confirm start on r2, and submit insufficient proof. Retry and
+  finish the same run without replaying approval.
+- **Expected**: Agent finishes in one turn; inspect denies writes; approval
+  and explicit start are separate and bind the same immutable revision. A
+  missing or wrong revision cannot start approved work. Retries use new turn
+  IDs in the same run; both delivery claims see the exact bytes of r2. Usage,
+  budgets and declared handoffs survive stage transitions.
+- **Companion contract tests**: A normal round without a submission can repeat or take its configured onUnmet branch without approving an artifact. A failed submission takes onUnmet, not repeat. Both token and turn exhaustion prevent another automatic claim. Verify that Plan can reply before submitting revision one and that Goal's handoff reminder appears only on a turn with granted history.
+  New definitions that specify both on the same stage fail validation. Ending a run or waiting
+  for manual start on the unmet branch does not publish a success reply.
+- **Settings and skill scope:** Type new keys into the prompt and guidance arrays, fill their fields,
+  save and reopen. Verify an invalid reference has a red diagnostic under the YAML and is not persisted.
+  In two isolated projects, exercise the model-facing Skill loader with global-only, project-only and
+  mode-only skills. The mode folder does not filter the global catalog or authorize other projects.
+- **Offline Sidecar E2E**: Run `pnpm --filter @pi-desktop/agent-runtime bundle`,
+  then `node scripts/e2e-mode-composition-sidecar.mjs` with `PI_SCRATCH_DIR` and
+  `PI_DESKTOP_HOST_BIN`. Optionally set `PI_DESKTOP_SIDECAR_ENTRY` to the
+  candidate bundle. The script creates isolated Host data and an empty agents
+  directory. All five recipes run through real Host claims, Sidecar, Main
+  event persistence, and settlement. The loopback model receives only the
+  declared workflow data and sees exactly one request per turn. With the
+  --builtin flag, verify the English Agent prompt, only the active Plan phase,
+  and only eligible Goal reminders. Seed old overrides and confirm the model
+  does not receive them. A rejected revision must not be described as approved. Inspect
+  cannot use `Write`. The Plan and delivery flows review r1, return feedback,
+  approve r2, and authorize r2 to start separately. Evidence retries keep the
+  run and approved version while claiming a fresh turn. Review stops at its
+  round limit. Explicit summaries supply declared handoffs; a normal reply
+  supplies one when no summary was submitted. A summary-only completion
+  persists exactly one assistant reply without creating another handoff.
+- **Settings interaction**: `apps/desktop/test/mode-definitions-user-path.test.mjs`
+  runs the real settings renderer, preload, Main IPC and mode storage against
+  a simulated run-state service. It selects and saves a template, opens the
+  exact review, rejects with feedback, approves a revision and starts it
+  independently. It also covers legacy copy, skills and private resources.
+  Compatibility previews identify legacy fields without rewriting files;
+  changing the format of an existing bundle does not enable Save.
+- **Dock interaction**: After building Desktop, run
+  `node scripts/e2e-goal-layout.mjs` with `PI_SCRATCH_DIR` and an isolated
+  Electron executable (`PI_DESKTOP_ELECTRON_BIN` if not locally installed).
+  It mounts the production Composer dock, Goal bar and shared TaskDock with
+  built CSS and a fixture transcript. At four widths in English and Chinese,
+  both bars contribute to the measured transcript reserve without overlap.
+  Expand progress, switch Todo and task tabs, open task logs, switch sessions
+  and toggle overlays; no collapse, hide or switch sends cancellation IPC.
+- **Named prompt fields**: Add, edit, delete, save and reopen custom fields in Settings; keep identically named fields independent across modes. Builtin rows have only a switch, and direct writes, deletes, and changes to private resources are refused.
+- **Leaving an editor**: Blur an invalid unsaved source. Expect a field-specific toast and inline diagnostics, no write, and no stale popup after switching modes. A valid but inactive history or last-turn condition is advisory, not a save refusal. Switch to Mode prompts without saving: verify a Chinese unused field, edit its text, rename a referenced field, and confirm the YAML references and reopened content. The global instructions writer must not be called.
+- **Write boundaries**: Check the final expanded bundle at 262,144 and 262,145 UTF-8 bytes; a refused update preserves the saved source. At both pending review and pending Start, try editing or regenerating an earlier turn: active messages, branch revisions and the pending decision must be unchanged; a direct Host truncate cannot bypass the guard.
+- **Companion model tests**: The three overlay flags are independent, and only
+  an active running turn advances the displayed round.

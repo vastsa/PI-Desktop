@@ -26,6 +26,12 @@ const HOST_RIGHT = ["context", "chat.model: Model. chat.reasoningLevel: Off", "c
 
 async function composer(t, toolbarProps = {}) {
   const ssr = await slotSsr(t);
+  // SSR reads the initial snapshot. This fixture represents a loaded, enabled Agent,
+  // not the deliberately unavailable chip shown before the catalog arrives.
+  const { useModesStore } = await ssr.load("/src/features/modes/modes-store.ts");
+  useModesStore.getInitialState().catalog = {
+    modes: [{ id: "agent", source: "builtin", enabled: true, available: true }], diagnostics: [],
+  };
   return { ...ssr, toolbar: await composerToolbar(t, ssr, toolbarProps) };
 }
 

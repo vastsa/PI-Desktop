@@ -15,6 +15,8 @@ pub enum ToolPolicy {
     Agent,
     /// Plan's allowlist and hard deny.
     Contract,
+    /// Composed inspect stage; only native read operations are admitted.
+    Inspect,
 }
 
 impl ToolPolicy {
@@ -30,7 +32,7 @@ impl ToolPolicy {
     pub fn permission_mode(self) -> &'static str {
         match self {
             Self::Agent => "agent",
-            Self::Contract => "plan",
+            Self::Contract | Self::Inspect => "plan",
         }
     }
 }
@@ -56,7 +58,7 @@ impl Authorization {
         match self.policy {
             ToolPolicy::Agent => "agent",
             ToolPolicy::Contract if matches!(self.mode.as_str(), "plan" | "goal") => &self.mode,
-            ToolPolicy::Contract => "plan",
+            ToolPolicy::Contract | ToolPolicy::Inspect => "plan",
         }
     }
 
@@ -87,9 +89,26 @@ fn resolve(
     mode: &str,
     hash: Option<&str>,
 ) -> Result<ToolPolicy> {
+    // Policy-only consumers (including Todo) do not receive a workflow
+    // claim. Never fall back to Agent while an interrupted turn drains.
+    let revoked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mode_runs WHERE session_id=?1 AND active_turn_id IS NOT NULL
+            AND (state='stopped' OR (state='paused' AND pause_after_turn=1)))",
+        [session_id],
+        |row| row.get(0),
+    )?;
+    if revoked {
+        return Ok(ToolPolicy::Inspect);
+    }
     if let Some(run) = repository::open_run(conn, session_id)? {
         if run.mode_id == mode {
             let snapshot = snapshot::require(conn, &run.snapshot_hash)?;
+            if snapshot.definition.composition.is_some() {
+                return Ok(match snapshot.definition.stage(&run.stage_id) {
+                    Some(stage) if stage.permission == ModePermission::Agent => ToolPolicy::Agent,
+                    _ => ToolPolicy::Inspect,
+                });
+            }
             return Ok(snapshot
                 .definition
                 .stage(&run.stage_id)
@@ -100,6 +119,9 @@ fn resolve(
     if let Some(hash) = hash {
         if let Some(snapshot) = snapshot::load(conn, hash)? {
             if snapshot.definition.id == mode {
+                if snapshot.definition.composition.is_some() {
+                    return Ok(ToolPolicy::Inspect);
+                }
                 return Ok(ToolPolicy::from_permission(snapshot.definition.permission));
             }
         }
@@ -160,4 +182,33 @@ pub fn authorization(db: &Database, session_id: &str) -> Result<Option<Authoriza
         policy,
         host_turn,
     }))
+}
+
+/// Do not let a stale, undecided or superseded composed turn fall back to
+/// the currently selected session mode's (potentially broader) tool policy.
+pub fn authorize_workflow_tool(
+    db: &Database,
+    authorization: &Authorization,
+    session_id: &str,
+    turn_id: Option<&str>,
+    tool: &str,
+) -> Result<()> {
+    let conn = db.conn();
+    let (stale, active, workflow_mode): (bool, bool, bool) = conn.query_row(
+        "SELECT
+          EXISTS(SELECT 1 FROM mode_workflow_turns t JOIN mode_runs r ON r.id=t.run_id
+            WHERE r.session_id=?1 AND t.turn_id=?2),
+          EXISTS(SELECT 1 FROM mode_runs r JOIN mode_workflows w ON w.run_id=r.id
+            WHERE r.session_id=?1 AND r.active_turn_id=?2 AND r.mode_id=?3 AND r.state='running' AND r.advanced_in_turn=0),
+          EXISTS(SELECT 1 FROM mode_runs r JOIN mode_workflows w ON w.run_id=r.id
+            WHERE r.session_id=?1 AND r.mode_id=?3 AND r.state IN ('running','waiting','paused','budget_exhausted'))",
+        params![session_id, turn_id, authorization.mode], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if (stale || workflow_mode || authorization.policy == ToolPolicy::Inspect) && !active {
+        return Err(super::mode_error("MODE_CLAIM_MISMATCH"));
+    }
+    if authorization.policy == ToolPolicy::Inspect && !matches!(tool, "Read" | "Glob" | "Grep") {
+        return Err(super::mode_error("MODE_INSPECT_READ_ONLY"));
+    }
+    Ok(())
 }
