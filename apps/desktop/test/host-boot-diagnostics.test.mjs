@@ -19,6 +19,7 @@ import {
   schemaTooNewOf,
 } from "../electron/main/host-boot-diagnostics.ts";
 import {
+  findCodeIntegrityBlockEvidence,
   isWindowsExecutableBlockedError,
   isWindowsSpawnBlocked,
   WINDOWS_EXECUTABLE_BLOCKED_STATUS,
@@ -114,15 +115,21 @@ test("an Intel build under Rosetta is a mismatch; native builds are not", () => 
 });
 
 test("a Windows spawn UNKNOWN block is recognised and named", () => {
-  assert.equal(isWindowsSpawnBlocked("win32", "host-core process error: spawn UNKNOWN"), true);
+  // Candidate signal only: Node's own spawn failure message. Child stderr or
+  // generic unknown-error text must not count (#2744 review).
   assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN"), true);
-  assert.equal(isWindowsSpawnBlocked("linux", "spawn UNKNOWN"), false);
+  assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN ENOENT"), false);
   assert.equal(isWindowsSpawnBlocked("win32", "spawn ENOENT"), false);
+  assert.equal(isWindowsSpawnBlocked("linux", "spawn UNKNOWN"), false);
+  assert.equal(isWindowsSpawnBlocked("win32", "host-core process error: spawn UNKNOWN"), false);
   assert.equal(isWindowsSpawnBlocked("win32", ""), false);
+  assert.equal(isWindowsSpawnBlocked("win32", undefined), false);
 
   const error = new WindowsExecutableBlockedError();
   assert.equal(error.code, WINDOWS_EXECUTABLE_BLOCKED_STATUS);
   assert.match(error.message, /Smart App Control|antivirus/);
+  assert.doesNotMatch(error.message, /exclusion|install folder/, "no install-folder exclusion advice (#2744 review)");
+  assert.match(error.message, /signed|administrator/, "points at signature/administrator checks instead");
   assert.equal(isWindowsExecutableBlockedError(error), true);
   assert.equal(
     isWindowsExecutableBlockedError({ code: WINDOWS_EXECUTABLE_BLOCKED_STATUS }),
@@ -132,9 +139,49 @@ test("a Windows spawn UNKNOWN block is recognised and named", () => {
   assert.equal(isWindowsExecutableBlockedError(null), false);
 });
 
+test("Code Integrity evidence gates the fatal branch", async () => {
+  const calls = [];
+  const run = (cmd, args, opts, cb) => {
+    calls.push([cmd, args.join(" ")]);
+    if (calls.length === 1) cb(null, "Event ID: 3033\npi-desktop-host-core.exe was blocked");
+    else if (calls.length === 2) cb(new Error("no events"), "");
+    else cb(null, "Event ID: 3033\nsome-other.exe was blocked");
+  };
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    true,
+    "a Code Integrity block event naming host-core is evidence",
+  );
+  assert.match(calls[0][1], /CodeIntegrity/);
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    false,
+    "a failed log query is no evidence — the retry path stays",
+  );
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({ platform: "win32", run }),
+    false,
+    "block events for other executables are no evidence",
+  );
+  assert.equal(
+    await findCodeIntegrityBlockEvidence({ platform: "linux", run }),
+    false,
+  );
+});
+
 test("main stops restarting on a Windows block and pushes a named status", () => {
-  assert.match(hostSrc, /isWindowsSpawnBlocked\(process\.platform, message\)/);
-  assert.match(hostSrc, /new WindowsExecutableBlockedError\(\)/);
+  // Only evidence-backed blocks reach the fatal naming: the lifecycle confirms
+  // a Code Integrity event first and otherwise rethrows the neutral error, so
+  // the supervisor's normal retry path stays (#2744 review).
+  assert.match(lifecycleSrc, /if \(!isWindowsSpawnBlocked\(process\.platform, message\)\) throw error;/);
+  assert.match(lifecycleSrc, /const evidence = await findCodeIntegrityBlockEvidence\(\);/);
+  assert.match(lifecycleSrc, /if \(!evidence\)[\s\S]*?throw error;/);
+  assert.match(lifecycleSrc, /throw new WindowsExecutableBlockedError\(\);/);
+  assert.doesNotMatch(
+    hostSrc,
+    /isWindowsSpawnBlocked\(/,
+    "diagnosis must not turn stderr or message text into a fatal block (#2744 review)",
+  );
   const fatal = lifecycleSrc.slice(
     lifecycleSrc.indexOf("const fatalStatusFor ="),
     lifecycleSrc.indexOf("const supervisor = new RuntimeSupervisor("),
@@ -144,6 +191,8 @@ test("main stops restarting on a Windows block and pushes a named status", () =>
   assert.match(lifecycleSrc, /isWindowsExecutableBlockedError\(error\)/);
   const boot = lifecycleSrc.slice(lifecycleSrc.indexOf("const bootHostStatus ="));
   assert.match(boot, /status\.message = WINDOWS_EXECUTABLE_BLOCKED_STATUS;/);
+  // Every host start goes through the evidence gate.
+  assert.equal((lifecycleSrc.match(/await startHostNamed\(\);/g) || []).length, 3);
 });
 
 test("host-process turns the refusal into a typed error before glibc matching", () => {
