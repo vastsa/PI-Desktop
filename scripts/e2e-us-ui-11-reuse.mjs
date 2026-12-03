@@ -366,31 +366,34 @@ try {
   evidence.reuseHeld = afterReuse.length === 2;
   evidence.reusedAndSelected = afterReuse.find((row) => row.id === sessionB.id)?.active === true;
 
-  // 6) Send B's first message, then New Task must create a fresh session.
-  if (evidence.reusedAndSelected) {
-    assert.equal(await typePrompt(PROMPT_B), "sent", "composer must accept B's first message");
-    await waitFor(() => Promise.resolve(acks.bSeen), 25_000, "B turn request reached the provider");
-    await waitFor(() => Promise.resolve(acks.bDone), 45_000, "B turn served");
-    await delay(3000);
-    let released = false;
-    for (let attempt = 0; attempt < 4 && !released; attempt += 1) {
-      assert.equal(await clickNewTask(), true, "New Task must be clickable");
-      for (let wait = 0; wait < 20 && !released; wait += 1) {
-        await delay(500);
-        released = (await rows()).length === 3;
-      }
+  // 6) Release: B keeps the selection after reuse, then its first message must
+  // make New Task create a fresh session. Both legs run unconditionally so a
+  // lost selection fails here instead of skipping the release check.
+  assert.ok(evidence.reusedAndSelected, "the reused B must stay selected before B's first message");
+  assert.equal(await typePrompt(PROMPT_B), "sent", "composer must accept B's first message");
+  await waitFor(() => Promise.resolve(acks.bSeen), 25_000, "B turn request reached the provider");
+  await waitFor(() => Promise.resolve(acks.bDone), 45_000, "B turn served");
+  await delay(3000);
+  let released = false;
+  for (let attempt = 0; attempt < 4 && !released; attempt += 1) {
+    assert.equal(await clickNewTask(), true, "New Task must be clickable");
+    for (let wait = 0; wait < 20 && !released; wait += 1) {
+      await delay(500);
+      released = (await rows()).length === 3;
     }
-    assert.ok(released, "a fresh session must be created after B's first message");
-    record("released-b", { rows: await rows() });
-    evidence.releaseWorked = true;
   }
+  assert.ok(released, "a fresh session must be created after B's first message");
+  record("released-b", { rows: await rows() });
+  evidence.releaseWorked = true;
 
-  evidence.ok = Boolean(evidence.orderingLeads && evidence.reuseHeld && evidence.releasedAndSelected?.releaseWorked !== false);
+  evidence.ok = Boolean(
+    evidence.orderingLeads && evidence.reuseHeld && evidence.reusedAndSelected && evidence.releaseWorked,
+  );
   evidence.requests = requests;
   console.log(`US_UI_11_EVIDENCE ${JSON.stringify(evidence)}`);
-  if (!evidence.orderingLeads || !evidence.reuseHeld) {
+  if (!evidence.ok) {
     throw new Error(
-      `US-UI-11 acceptance not met: orderingLeads=${evidence.orderingLeads} reuseHeld=${evidence.reuseHeld} probe=${JSON.stringify(runtimeProbe)}`,
+      `US-UI-11 acceptance not met: orderingLeads=${evidence.orderingLeads} reuseHeld=${evidence.reuseHeld} reusedAndSelected=${evidence.reusedAndSelected} releaseWorked=${evidence.releaseWorked} probe=${JSON.stringify(runtimeProbe)}`,
     );
   }
 } finally {
