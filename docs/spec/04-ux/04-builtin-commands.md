@@ -118,9 +118,13 @@ Prompt-template arguments preserve explicitly quoted empty strings (`""` or
 default without shifting later `$2` / slice substitutions. Ordinary quoting,
 literal argument content, and the stored original slash command are unchanged.
 
-For an idle active session, `/compact` clears its submitted draft when
-dispatching the checkpoint. Completion leaves the next draft available. If the
-session is busy or changes during command lookup, the draft stays available.
+For an idle active session, bare `/compact` clears its submitted draft when
+dispatching the checkpoint. `/compact <prompt>` waits for a successful
+checkpoint, then sends only the prompt in the same session through the normal
+prompt path. This form keeps the draft if compaction fails, the original
+session is no longer active when compaction finishes, or the prompt is rejected.
+Both forms leave the draft available if the session is busy or changes during
+command lookup.
 
 Other commands clear the submitted draft on successful completion. Clearing
 affects only the submitted revision, so newer edits survive even if the user

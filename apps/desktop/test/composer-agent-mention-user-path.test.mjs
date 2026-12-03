@@ -35,7 +35,7 @@ import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 api.composerCommands = async () => ({ commands: [
   { name: "skill:plugin/review", title: "Review", skillId: "plugin/review", kind: "skill" },
-  { name: "compact", title: "Compact", kind: "builtin" },
+  { name: "compact", title: "Compact", kind: "builtin", id: "builtin.agent.compact" },
 ] });
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
@@ -75,7 +75,7 @@ function Fixture({ agentsEnabled }) {
     draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: "s1",
     modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
     t: key => key, invalidateComposerTransforms: noop, queuedPrompts: [], showToast: noop,
-    sendPrompt: async (content, snapshot) => { sent = { content, snapshot }; return true; },
+    sendPrompt: async (content, snapshot, sessionId) => { sent = { content, snapshot, sessionId }; return true; },
     recordHistory: (snapshot, id) => rememberComposerInput(id, snapshot),
   });
   return <>
@@ -189,12 +189,31 @@ window.agentMentionProbe = async () => {
   await settle();
   check(skill()?.title === "/skill:plugin/review" && prompt() === sent.content, "history lost the Skill node");
 
+  const followUp = "Continue the remaining validation checks";
+  const combined = "/compact " + followUp;
+  let compactRequest;
+  const checkpoint = Promise.withResolvers();
+  api.compact = (request) => {
+    compactRequest = request;
+    return checkpoint.promise;
+  };
+  sent = undefined;
+  await type(combined);
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  await until(() => compactRequest || sent, "compact submission did not start");
+  check(compactRequest?.sessionId === "s1" && !sent, "the task was sent before compaction");
+  check(draft.value === combined, "the draft was cleared before compaction finished");
+  checkpoint.resolve({ accepted: true });
+  await until(() => sent && !draft.value, "the compact follow-up was not submitted");
+  check(sent.content === followUp && sent.snapshot.text === followUp && sent.sessionId === "s1",
+    "the follow-up did not send only the task to the compacted session");
+
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
 `;
 
-test("the composer accepts agent and Skill mentions as atomic chips and sends the canonical prompt", {
+test("the composer sends canonical mentions and waits for compaction before a follow-up", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));
