@@ -463,7 +463,11 @@ test("every transcript surface that names a file opens that item", () => {
   assert.match(markdown, /const copyItems: ContextMenuItem\[\] = dataUrl/);
   assert.match(markdown, /id: "copy-image"/);
   assert.match(markdown, /id: "download-image"/);
-  assert.match(markdown, /copyImageDataUrlToClipboard\(dataUrl\)/);
+  assert.match(markdown, /copyMarkdownImage\(dataUrl, t\)/);
+  assert.match(
+    read("../src/components/markdown-image-actions.ts"),
+    /copyImageDataUrlToClipboard\(dataUrl\)/,
+  );
   assert.match(markdown, /\.\.\.leadingItems,/);
 });
 
