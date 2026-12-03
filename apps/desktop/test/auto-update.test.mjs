@@ -151,8 +151,18 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   );
   assert.match(
     updaterSource,
-    /const automatic = this\.state\.mode === "in-app";\s*\n\s*this\.autoUpdater\.autoInstallOnAppQuit = automatic;/,
-    "dismissal must not disable install-on-quit for a downloaded update (#2725)",
+    /const bannerOnly = this\.bannerDismissedVersion === info\.version;\s*\n\s*const optOut = this\.dismissedVersion === info\.version;\s*\n\s*const automatic =\s*\n\s*this\.state\.mode === "in-app" && \(bannerOnly \|\| !optOut\);/,
+    "a completion event promotes a session banner dismissal, but a persisted delivery opt-out keeps status available and install-on-quit unchanged (#2740 review)",
+  );
+  assert.match(
+    updaterSource,
+    /private bannerDismissedVersion\?: string;/,
+    "session-only banner dismissals are tracked separately from the persisted opt-out (#2740 review)",
+  );
+  assert.match(
+    updaterSource,
+    /this\.bannerDismissedVersion = version;/,
+    "dismiss() marks the dismissal as a session banner-only dismissal (#2740 review)",
   );
   assert.match(
     updaterSource,

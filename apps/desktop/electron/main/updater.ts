@@ -138,6 +138,13 @@ export class AppUpdaterController {
   private state: UpdateState;
   /** Version whose notice the user dismissed; cleared when a new one appears. */
   private dismissedVersion?: string;
+  /**
+   * Version whose banner the user dismissed *in this session* (#2740 review).
+   * A persisted delivery opt-out (`updateDismissedVersion` hydrated at boot)
+   * never sets this, so a completion event for an already-dismissed version
+   * cannot promote install-on-quit without explicit user action.
+   */
+  private bannerDismissedVersion?: string;
   private activeDownloadCancellation?: {
     version: string;
     cancel: () => void;
@@ -407,6 +414,9 @@ export class AppUpdaterController {
     const version = this.state.availableVersion;
     if (!version) return;
     this.dismissedVersion = version;
+    // A session banner dismissal keeps the #2725 completion promotion: closing
+    // the banner must not block updating to that version.
+    this.bannerDismissedVersion = version;
     this.setState({ dismissed: true });
     await this.persistDismissedVersionInOrder(version);
   }
@@ -415,6 +425,7 @@ export class AppUpdaterController {
   private clearDismissal(): void {
     if (!this.dismissedVersion) return;
     this.dismissedVersion = undefined;
+    this.bannerDismissedVersion = undefined;
     void this.persistDismissedVersionInOrder(null);
     if (this.state.dismissed) this.setState({ dismissed: false });
   }
@@ -490,6 +501,7 @@ export class AppUpdaterController {
       // A newly discovered version supersedes any earlier dismissal.
       if (this.dismissedVersion && this.dismissedVersion !== info.version) {
         this.dismissedVersion = undefined;
+        this.bannerDismissedVersion = undefined;
         void this.persistDismissedVersionInOrder(null);
       }
       const dismissed = this.dismissedVersion === info.version;
@@ -537,10 +549,17 @@ export class AppUpdaterController {
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
       // A dismissed banner only hides the top notice (#2725); the downloaded
       // state and install-on-quit must survive so Settings → Info keeps
-      // offering "Restart to update".
+      // offering "Restart to update". A *persisted* delivery opt-out for the
+      // same version keeps the old guard instead: without an explicit user
+      // action (manual check, explicit download) or a newer release, a
+      // completion event must not flip to `downloaded` nor enable
+      // install-on-quit (#2740 review).
       this.activeDownloadCancellation = undefined;
-      const automatic = this.state.mode === "in-app";
-      this.autoUpdater.autoInstallOnAppQuit = automatic;
+      const bannerOnly = this.bannerDismissedVersion === info.version;
+      const optOut = this.dismissedVersion === info.version;
+      const automatic =
+        this.state.mode === "in-app" && (bannerOnly || !optOut);
+      if (automatic) this.autoUpdater.autoInstallOnAppQuit = true;
       this.setState({
         status: automatic ? "downloaded" : "available",
         availableVersion: info.version,
