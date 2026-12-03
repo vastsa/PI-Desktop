@@ -36,6 +36,11 @@ function startupFixture(startFailure, isQuitting = () => false) {
       const error = startFailure(++attempts);
       if (error) throw error;
     },
+    // Production wires bootBackends to the evidence-gated wrapper in
+    // lifecycle.ts; the fixture mirrors that indirection around startHost.
+    async startHostNamed() {
+      await deps.startHost();
+    },
     isQuitting,
     async syncPluginDisplayLocale() {},
     getDisplayLocale: () => "en",

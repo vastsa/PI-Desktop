@@ -62,6 +62,13 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
       schemaTooNewOf: () => null,
     },
     "../plugin-display-locale": { syncPluginDisplayLocale: async () => {} },
+    "../windows-app-control": {
+      WINDOWS_EXECUTABLE_BLOCKED_STATUS: "windows executable blocked",
+      WindowsExecutableBlockedError: class extends Error {},
+      findCodeIntegrityBlockEvidence: async () => null,
+      isWindowsSpawnBlocked: () => false,
+      isWindowsExecutableBlockedError: () => false,
+    },
     "@pi-desktop/host-runtime": {
       RuntimeSupervisor: class {
         superviseRestart() {
