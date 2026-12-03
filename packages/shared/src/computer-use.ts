@@ -298,8 +298,15 @@ export type ComputerActResult = {
   grantId: string;
   revision: number;
   remainingBudget: number;
-  /** What the backend actually dispatched, for the audit trail and the log. */
-  dispatched: "accessibility-action" | "window-event";
+  /**
+   * What the backend actually dispatched, for the audit trail and the log.
+   *
+   * `physical-input` means the platform synthesised a real pointer or keyboard
+   * event, because the accessibility interface has no equivalent for the action
+   * (a secondary click, a double click, a key chord). It is a distinct value so
+   * a review of what happened can always tell the two apart.
+   */
+  dispatched: "accessibility-action" | "window-event" | "physical-input";
 };
 
 /** One step the loop completed, as reported back to the user-facing summary. */
