@@ -1590,6 +1590,7 @@ sklm: {
     mcpAdded: "已新增 {{name}}",
     mcpSaved: "已儲存 {{name}}",
     mcpDuplicate: "此級別已存在相同 ID 或名稱的 MCP 伺服器。",
+    mcpSkippedOverCap: "超出同時連線上限，未納入本專案的會話。",
     mcpProjectSubtitle: "僅在 {{project}} 中生效。",
     mcpEmpty: "此目錄中沒有 MCP 伺服器",
     mcpMarket: {

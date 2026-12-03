@@ -1601,6 +1601,7 @@ sklm: {
     mcpAdded: "{{name}} eklendi",
     mcpSaved: "{{name}} kaydedildi",
     mcpDuplicate: "Bu düzeyde bu kimlik veya adla bir MCP sunucusu zaten var.",
+    mcpSkippedOverCap: "Etkin sunucu sınırının üzerinde; bu projenin oturumuna alınmadı.",
     mcpProjectSubtitle: "Yalnızca {{project}} içinde etkin.",
     mcpEmpty: "Bu klasörde MCP sunucusu yok",
     mcpMarket: {
