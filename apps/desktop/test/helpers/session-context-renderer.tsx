@@ -78,6 +78,9 @@ let showCollaborators = false;
 const longList = Array.from({ length: 55 }, (_, n) => ({ id: `passive-${n}`, title: `Check ${n + 1}` }));
 let fullList = false, manyFiles = false, failGit = false, failPlugin = false, failReview = false;
 let generation = "";
+let contextListener: ((payload: unknown) => void) | undefined;
+let freshFile = false;
+let newNote = false;
 const ok = (data: unknown) => ({ ok: true, data });
 const failure = () => ({ ok: false, error: { code: "FIXTURE_ERROR", message: "Demo source unavailable" } });
 type Payload = { sessionId?: string; turnId?: string; snapshotId?: string; before?: number; offset?: number };
@@ -93,7 +96,11 @@ function holdNext(channel: string) {
   holds.set(channel, new Promise(resolve => { release = resolve; }));
   return release;
 }
-Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke: async (channel: string, arg?: Payload | string) => {
+Object.defineProperty(window, "piDesktop", { value: { on: (channel: string, callback: (payload: unknown) => void) => {
+  if (channel !== IPC.event.pluginContextCardsChanged) return () => {};
+  contextListener = callback;
+  return () => { if (contextListener === callback) contextListener = undefined; };
+}, invoke: async (channel: string, arg?: Payload | string) => {
   const input = typeof arg === "string" ? { sessionId: arg } : arg ?? {};
   const { sessionId: id } = input;
   calls.push({ channel, input });
@@ -108,11 +115,12 @@ Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke
         { ...checks, generation, items: fullList ? [...checks.items, ...longList] : checks.items },
         ...(showCollaborators ? [inlineCompact, collaborators, externalRoster, inlineFiles, inlineActivity, inlineChecklist, inlineValues]
           .map(group => ({ ...group, generation })) : []),
-        { ...notes, generation },
+        { ...notes, generation, items: newNote ? [...notes.items, { id: "next-note", title: "New note" }] : notes.items },
       ] : []);
     case IPC.invoke.pluginContextCardAction: return ok(undefined);
     case IPC.invoke.sessionContextFiles: {
       if (failReview) return failure();
+      if (id === empty && freshFile) return ok({ total: 1, files: [{ id: "fresh.ts", path: "fresh.ts", snapshotIds: ["fresh"], additions: 1, deletions: 0 }] });
       if (id !== demo) return ok({ total: 0, files: [] });
       const anchors = [["src/index.ts", "snap-1", "snap-2"], ["test/index.test.ts", "snap-3"], ["docs/search.md", "snap-4"]];
       if (manyFiles) for (let n = anchors.length; n < 64; n++) anchors.push([`src/file-${n}.ts`, `snap-file-${n}`]);
@@ -181,6 +189,7 @@ function escape() { document.activeElement?.dispatchEvent(new KeyboardEvent("key
 function refreshPlugins() { flushSync(() => useAppStore.setState(s => ({ plugins: [...s.plugins] }))); }
 async function open() {
   check(!dialog(), "No modal blocks the card");
+  await until(trigger, "An entry exists once content is available");
   if (trigger()?.getAttribute("aria-expanded") !== "true") press(trigger());
   await until(() => surface() && changes() && delegates() && plugin() && notesGroup(), "Demo session sources settled");
 }
@@ -209,18 +218,15 @@ async function begin() {
   select(empty);
   const releaseEmpty = holdNext(IPC.invoke.sessionGitContext);
   flushSync(() => createRoot(document.getElementById("root")!).render(<Harness />));
-  await until(() => cardOpen() && !holds.has(IPC.invoke.sessionGitContext), "Missing preference defaults to open");
+  await until(() => !holds.has(IPC.invoke.sessionGitContext), "Initial selected-session read started");
   const outside = first('.ct-actions button[aria-label="Search"]')!;
-  outside.focus(); await tick();
-  check(!surface(), "Do not paint a partial snapshot while the first Git read is pending");
-  releaseEmpty(ok(null)); await until(() => surface()?.textContent?.includes(copy.empty), "Default-open empty session settled");
-  check(document.activeElement === outside && !surface()!.querySelector(".session-context-group"), "Automatic opening does not steal focus or invent groups");
-  const initialSurface = surface();
-  flushSync(() => useAppStore.setState(s => ({ settings: { ...s.settings, sessionContextDefaultOpen: false } })));
-  check(surface() === initialSurface && cardOpen(), "Changing the entry preference does not dismiss the current card");
-  press(trigger()); check(!cardOpen() && !surface() && retainedSurface() === initialSurface && retainedSurface()?.hidden, "Explicit collapse retains the complete snapshot");
-  select(demo); await tick();
-  check(trigger()?.getAttribute("aria-expanded") === "false" && !surface() && !reads().some(c => c.input.sessionId === demo), "A new owner with the saved closed preference stays closed without context reads");
+  outside.focus();
+  check(!surface() && !trigger(), "No partial or empty context");
+  releaseEmpty(ok(git)); await tick(); await tick();
+  check(document.activeElement === outside && !surface() && !trigger(), "Branch metadata alone has no entry or popup");
+  select(demo);
+  await until(trigger, "Historical items make the manual entry available");
+  check(!cardOpen() && !surface(), "Historical items do not pop open");
   closedGeometry = geometry(); trigger()!.focus();
 }
 async function checkOpened(wide: boolean) {
@@ -453,8 +459,8 @@ async function ownership() {
   check(surface() && !surface()!.hidden && branch() && changes() && !surface()?.querySelector('[role="status"]'), "A pending refresh leaves the complete native snapshot visible");
   await until(() => !holds.has(IPC.invoke.sessionGitContext), "Session read is pending");
   select(empty); check(!surface() && !dialog(), "Switching closes context");
-  press(trigger()); await until(() => surface()?.textContent?.includes(copy.empty), "New session resolves independently");
-  late(ok(git)); await tick(); check(!branch() && surface()?.textContent?.includes(copy.empty), "Late session result is ignored");
+  await until(() => reads().some(call => call.input.sessionId === empty), "The new session reads independently");
+  late(ok(git)); await tick(); await tick(); check(!branch() && !trigger() && !surface(), "The old reply cannot restore a card in the empty session");
   select(demo); await open(); press(button(notesGroup(), "All 2"));
   flushSync(() => useAppStore.setState({ selectingSessionId: empty })); const switching = reads().length;
   refreshPlugins(); await tick(); check(!dialog() && !trigger() && reads().length === switching, "Cold switch dismisses dialog and suspends reads");
@@ -465,4 +471,34 @@ async function ownership() {
   flushSync(() => useAppStore.setState({ page: "plugins" }));
   check(!trigger() && !dialog(), "Leaving chat unmounts even the modal portal");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership } });
+async function autoReveal() {
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "Historical entry and snapshot are ready");
+  const outside = first('.ct-actions button[aria-label="Search"]')!;
+  outside.focus();
+  const hint = () => contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  const original = generation;
+  hint(); await until(() => generation !== original, "A duplicate hint reads the snapshot");
+  await tick(); await tick(); check(!surface(), "A refresh without new items does not open");
+  newNote = true; hint(); await until(surface, "A genuinely new plugin item opens the card");
+  check(document.activeElement === outside, "Automatic reveal preserves focus");
+  press(trigger()); newNote = false; hint(); await tick(); await tick();
+  newNote = true; hint(); await until(() => trigger()?.dataset.newContent === "true", "Manual collapse stays closed with new content");
+  check(!surface(), "Manual collapse does not replay the popup");
+  newNote = false; select(empty); await tick(); select(demo);
+  await until(() => trigger() && retainedSurface(), "Reentered historical session snapshot is ready");
+  const editor = document.createElement("textarea"); document.body.append(editor); editor.focus();
+  newNote = true; hint();
+  await until(() => trigger()?.dataset.newContent === "true", "Typing receives only the new-content indicator");
+  check(!surface(), "Typing does not open the card");
+  editor.remove(); outside.focus(); await tick(); check(!surface(), "Do not replay a suppressed automatic reveal");
+  select(empty); await tick(); await tick();
+  check(!trigger(), "An empty conversation has no context entry");
+  freshFile = true;
+  const edited = recorded("fresh", "fresh.ts").message as UiMessage;
+  flushSync(() => useAppStore.setState({ messages: [...talk, edited] }));
+  await until(() => surface() && changes()?.textContent?.includes("fresh.ts"), "A new file change opens the empty conversation's card");
+  freshFile = false; flushSync(() => useAppStore.setState({ messages: talk }));
+  await until(() => !trigger() && !surface(), "Removing all content clears the card and entry");
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal } });

@@ -5,11 +5,12 @@
 
 ## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
 
-- Enter an isolated local conversation. Hold one source: no partial card, then
-  one complete default-open card without stealing focus. Close and reopen by
-  keyboard: no new source reads, loading frame or entry animation. Save the
-  default closed, restart, and verify no automatic reads. Measure the nav gap
-  and unchanged transcript/composer geometry at both widths.
+- Enter an empty local conversation: no entry or popup, even with Git metadata.
+  Enter one with historical groups: entry only. Add a new file snapshot or an
+  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
+  while editing or after manual collapse: indicate new content without showing
+  the overlay or replaying it later. Measure the nav gap and unchanged
+  transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
   disabled. With a compatible File Manager in a supported local repository,

@@ -391,7 +391,7 @@ export type PluginHostServices = {
    * remove). Host should notify the renderer and refresh panel appearance.
    */
   onPluginThemesChanged?: (pluginId: string) => void;
-  onPluginSettingsChanged?: (pluginId: string) => void;
+  onPluginSettingsChanged?: (pluginId: string) => void; refreshContextCard?: (loaded: LoadedPlugin, id: unknown, sessionId: unknown) => void;
   showToast: (message: string, level?: "info" | "warn" | "error") => void;
   notify: (input: { title: string; body?: string }) => void;
   getNotificationPermission: () => PluginNotificationPermission | Promise<PluginNotificationPermission>;
@@ -2842,9 +2842,8 @@ export class PluginRuntime {
     }
     if (message.t === "call") {
       void this.toolInvocations.run(loaded, message.invocationId, async () => {
-        if (this.loaded.get(loaded.manifest.id) !== loaded) {
-          throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active");
-        }
+        if (this.loaded.get(loaded.manifest.id) !== loaded) { throw apiError("PLUGIN_UNLOADED", "Plugin host process is no longer active"); }
+        if (message.api === "ui.refreshContextCard") return this.services.refreshContextCard?.(loaded, message.args?.[0], message.args?.[1]);
         return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
       })
         .then((value) =>
