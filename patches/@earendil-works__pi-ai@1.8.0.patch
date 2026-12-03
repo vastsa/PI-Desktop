@@ -1304,7 +1304,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..b98cb8d128310273014e4490e9c26144f45b56af
 --- /dev/null
 +++ b/dist/utils/hosted-search.js
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,110 @@
 +import { LocalRequestError, prepareLocalRequest } from "./local-request-error.js";
 +const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 +const nonempty = (value) => typeof value === "string" && value.length > 0;
