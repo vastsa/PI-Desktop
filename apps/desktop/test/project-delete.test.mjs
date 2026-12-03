@@ -101,7 +101,10 @@ function requestBlock(source) {
 test("the delete dialog is a real confirmation backed by the store action", () => {
   assert.match(dialogSource, /export function ProjectDeleteDialog/);
   assert.match(dialogSource, /const deleteProject = useAppStore\(\(s\) => s\.deleteProject\)/);
-  assert.match(dialogSource, /await deleteProject\(project\.path\)/);
+  assert.match(
+    dialogSource,
+    /await deleteProject\(project\.path, \{ deleteGroup: true \}\)/,
+  );
   assert.match(dialogSource, /onDeleted/);
   assert.match(dialogSource, /onError\(error\)/);
 });
@@ -163,9 +166,16 @@ test("both project menus expose a destructive delete action", () => {
   );
   assert.match(projectsSource, /sessionCount: totalSessions/);
   assert.match(projectsSource, /setDeleteFor\(\{/);
+  const onDeletedBlock =
+    projectsSource.match(/onDeleted=\{\(\) => \{[\s\S]*?\n          \}\}/)?.[0] ?? "";
+  assert.ok(onDeletedBlock, "the onDeleted handler exists");
+  assert.match(onDeletedBlock, /setRecents\(loadRecentProjects\(\)\)/);
+  // The durable group index is pruned too, so a deleted multi-root group does
+  // not stay visible through session-derived entries (#2719).
+  assert.match(onDeletedBlock, /api\s*\.\s*listProjectGroups\(\)/);
   assert.match(
-    projectsSource,
-    /setRecents\(loadRecentProjects\(\)\);\s+showToast\(t\("project\.deleted", \{ name: deleteFor\.name \}\), \{ variant: "success" \}\)/,
+    onDeletedBlock,
+    /showToast\(t\("project\.deleted", \{ name: deleteFor\.name \}\), \{ variant: "success" \}\)/,
   );
 
   assert.doesNotMatch(projectsSource, /t\("project\.close"\)/);
@@ -213,8 +223,9 @@ test("the dialog X and cancel action dismiss without deleting", () => {
 
   const confirmBlock =
     dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
-  assert.match(confirmBlock, /await deleteProject\(project\.path\)/);
-  assert.equal((confirmBlock.match(/await deleteProject\(project\.path\)/g) ?? []).length, 1);
+  const groupDeleteCall = /await deleteProject\(project\.path, \{ deleteGroup: true \}\)/;
+  assert.match(confirmBlock, groupDeleteCall);
+  assert.equal((confirmBlock.match(new RegExp(groupDeleteCall.source, "g")) ?? []).length, 1);
 });
 
 test("the delete dialog names the running sessions and asks for an explicit confirmation", () => {
@@ -239,7 +250,9 @@ test("the delete dialog stops the running sessions before it deletes the project
   assert.ok(confirmBlock, "confirm handler exists");
   const loop = confirmBlock.indexOf("for (const sessionId of runningSessionIds)");
   const abortCall = confirmBlock.indexOf("await abortSession(sessionId)");
-  const deleteCall = confirmBlock.indexOf("await deleteProject(project.path)");
+  const deleteCall = confirmBlock.indexOf(
+    "await deleteProject(project.path, { deleteGroup: true })",
+  );
   assert.ok(loop >= 0, "the confirm handler stops the running sessions");
   assert.ok(abortCall > loop, "each running session is aborted");
   assert.ok(deleteCall > abortCall, "the delete is awaited only after every stop");
@@ -343,9 +356,9 @@ test("a project the host does not know is still removed from the desktop", async
   // A missing host row must not read as a failure, so the host result never
   // gates the renderer-local removal.
   assert.doesNotMatch(storeBlock, /removed === true/);
-  assert.match(storeBlock, /await api\.removeProject\(path\)/);
-  assert.match(storeBlock, /delete projectMeta\[key\]/);
-  assert.match(storeBlock, /removeRecentProject\(path\)/);
+  assert.match(storeBlock, /await api\.removeProject\(path, options\?\.deleteGroup === true\)/);
+  assert.match(storeBlock, /delete projectMeta\[removedKey\]/);
+  assert.match(storeBlock, /removeRecentProject\(removedPath\)/);
   assert.match(storeBlock, /clearLocalSessionState\(/);
   assert.doesNotMatch(dialogSource, /project\.notFound/);
 });
