@@ -1304,7 +1304,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..b98cb8d128310273014e4490e9c26144f45b56af
 --- /dev/null
 +++ b/dist/utils/hosted-search.js
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,102 @@
 +import { LocalRequestError, prepareLocalRequest } from "./local-request-error.js";
 +const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 +const nonempty = (value) => typeof value === "string" && value.length > 0;
@@ -1369,7 +1369,12 @@ index 0000000000000000000000000000000000000000..b98cb8d128310273014e4490e9c26144
 +    if (block.phase === "web_search_call") {
 +        if ((api !== "openai-responses" && api !== "azure-openai-responses" && api !== "openai-codex-responses") || options?.isSameModel === false)
 +            return undefined;
-+        return { ...(block.wire ?? { type: "web_search_call", id: block.blockId, status: "completed" }) };
++        // Responses-compatible endpoints may echo extra fields (e.g. `results`)
++        // on web_search_call items that they reject when replayed as input.
++        // Send only the documented input fields; keep local history intact.
++        const wire = block.wire ?? { type: "web_search_call", id: block.blockId, status: "completed" };
++        const { results: _results, ...replayWire } = wire;
++        return replayWire;
 +    }
 +    if (api !== "anthropic-messages")
 +        return undefined;
