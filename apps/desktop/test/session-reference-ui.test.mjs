@@ -106,6 +106,7 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "../../../lib/transcript-search-context": { TranscriptSearchContext: React.createContext(null) },
   "../../../lib/assistant-turns": { messageThinking: () => "" },
   "../../../lib/use-referenced-image-data-url": { useReferencedImageDataUrl: () => undefined },
+  "./transcript-image-gallery": { useTranscriptImageEntry: () => null },
   "../../../lib/chat-links": { isHtmlFilePath: () => false },
   "../../../lib/context-usage": {
     calculateTokenRate: () => 0,
@@ -148,6 +149,9 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
   "./extra-attachments": { getExtraMessageAttachments },
    "./CollapsibleUserText": { CollapsibleUserText: ({ children }) =>
      React.createElement("div", { className: "message-user-text selectable" }, children) },
+  "./transcript-image-gallery": {
+    TranscriptImageGallery: ({ children }) => React.createElement(React.Fragment, null, children),
+  },
   "./TranscriptMenu": {
     useTranscriptMenu: () => () => {},
     useChatTextActions: () => ({ copyText: () => {}, selectText: () => {} }),

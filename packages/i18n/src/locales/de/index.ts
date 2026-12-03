@@ -388,6 +388,8 @@ export const de = {
       error: "Dieses Bild konnte nicht geladen werden",
       retry: "Erneut versuchen",
       position: "{{current}} von {{total}}",
+      open: "Bild ansehen",
+      openInBrowser: "Im Browser öffnen",
     },
     "emptyTitle": "Was kann ich Ihnen beim Aufbau helfen?",
     "emptyTitleInProject": "Was können wir in {{project}} bauen?",

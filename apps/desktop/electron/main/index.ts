@@ -487,7 +487,6 @@ function setCurrentWorkspacePath(path: string | null): void {
 /** Pull the user's MCP server records from host-core into the local runtime. */
 function sendToRenderer(channel: string, payload: unknown) {
   applicationLifecycle?.traySessions.observeEvent(channel, payload);
-  applicationLifecycle?.taskbarUnreadBadge.observeEvent(channel, payload);
   if (channel === IPC.event.pluginChanged) {
     applicationLifecycle?.applyNativeThemeSource({
       theme: applicationAppearanceState.appThemePreference,
@@ -991,7 +990,6 @@ function registerIpc() {
       app.quit();
     },
     traySessions: applicationLifecycle!.traySessions,
-    taskbarUnreadBadge: applicationLifecycle!.taskbarUnreadBadge,
     ipcMain,
     getMainWindow,
     getHost,

@@ -745,7 +745,6 @@ visually distinct from list content.
   non-Settings route
 - Click the local profile trigger: open or close the identity menu containing
   Settings, Logs, and Theme
-- Click the footer bell: open or close the durable notification inbox
 
 ### 3.6 Accessibility
 
@@ -868,7 +867,6 @@ account, subscription, or collaboration backend.
 | User glyph | `30px` circular local-user glyph; decorative when the text label names the control |
 | Identity copy | Primary `Custom`; secondary `Local profile` or localized `本地配置`; two lines truncate independently |
 | Chevron | Trailing disclosure indicator; reflects the menu's open state without motion when reduced motion is requested |
-| Notification shortcut | Separate `32px` square Bell target with unread badge; opens the durable inbox above and to the right of the footer |
 | Profile menu | `280px` wide, bottom anchored `8px` above the footer; opaque elevated surface |
 | Identity header | Repeats the glyph and two-line local identity; non-interactive |
 | Menu actions | Divider, then Settings, Logs, and Theme in that order; Theme retains its current-value metadata |
@@ -2091,8 +2089,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
    an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
    primary folder in the side browser. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
-   which is also how scratch and attachment files are addressed. A resolved
-   image chip resolves and opens the same way. A chip whose reference
+   which is also how scratch and attachment files are addressed. An image
+   attachment chip whose preview did not load resolves and opens the same
+   way; a loaded one opens the transcript image viewer, whose Preview in the
+   side panel action opens it as above. A chip whose reference
    matches nothing opens nothing and reports itself. The OS default application
    is no longer what this click does.
   HTTP(S) URLs remain inline text links. Bare URLs preserve balanced parentheses
@@ -2129,6 +2129,33 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
   referenced file's name) before the file actions.
+- Transcript image viewer: clicking a loaded local Markdown image, a remote
+  `http(s)` Markdown image, or a loaded image attachment of a user message
+  opens the same modal zoom viewer the image-generation card uses
+  (`ImageViewer`, see `docs/spec/03-runtime/21-image-generation.md`). The
+  viewer is a lightbox: the image floats, fitted without upscaling, over the
+  dimmed and blurred conversation; its actions and close button float at the
+  top right, previous/next at the side edges, and the caption (name and
+  position) with the zoom controls at the bottom. A click anywhere outside
+  the image and the controls closes the viewer; a click on the image does
+  not. The image is a `role="button"` with its alt text (else its file name)
+  as the accessible name; Enter or Space opens the viewer, Escape closes it,
+  and focus returns to the image or attachment chip that opened it.
+  Previous/next and the arrow keys cover the images of the same message in
+  document order. A click on an image wrapped in a Markdown link opens the
+  viewer without following that link. The gallery includes the inline images
+  of one assistant message or the image attachments of one user message.
+  A local image keeps every
+  viewer action — Preview in the side panel (the previous click target),
+  Show in folder, Copy image, Download, and Cmd/Ctrl+C. A remote image is
+  displayed only: its toolbar offers Open in browser, which follows the
+  configured link target exactly as the old click did, and no copy,
+  download, or reveal, because the renderer CSP cannot fetch remote bytes
+  and the main process does not fetch them either. A remote image is
+  clickable only while the session may use local tools, as before. An
+  image that did not load keeps its file chip, which still opens the file.
+  Markdown outside a transcript message (file previews, plan history,
+  delegate answers) keeps the direct open behavior.
   Unprefixed relative paths
   resolve from the workspace root; `./` and `../` resolve from the workspace
   root in chat, and from the viewed file's directory when previewing a
@@ -4569,6 +4596,10 @@ default nor provider configuration. OAuth accounts remain in their separate sect
 
 ## 20. NotificationInbox (D117)
 
+Issue #2431 retired the sidebar bell. The popover design below describes the
+former UI. Durable task outcomes feed session indicators and native task
+notifications. The Dock and taskbar show the standard application icon.
+
 ### 20.1 Purpose
 
 Expose the bounded, host-owned history of task completion and failure events
@@ -4632,9 +4663,8 @@ Sidebar footer                                        Popover (360px max)
   other sessions.
 - Mark all read is idempotent and preserves rows; it dismisses every outstanding
   task-native banner. Clear deletes every inbox row, dismisses all task-native
-  banners, and leaves sessions, transcripts, and turns intact. These actions
-  remain available for successful completions hidden from the failure-only
-  bell list, so the taskbar unread badge can be cleared from the popover.
+  banners, and leaves sessions, transcripts, and turns intact. Both actions
+  include successful completions hidden from the former failure-only bell list.
 - `notification.changed` updates the visible list and badge only for a new
   durable id. A duplicate id, or a delayed event for an acknowledged/cleared
   row, is ignored. Opening the
@@ -4862,9 +4892,8 @@ Conversation overflow                    Composer draft (unsent)
 15. Imported project paths materialize exactly once in the durable Projects index; path-less imports remain Temporary sessions and no filesystem directory is created
 15a. Model-configuration import scans the same local stores independently, never sends secrets to the renderer, skips only equivalent providers (normalized endpoint, API style, and credential), preserves different credentials at one endpoint, and does not copy OAuth/subscription logins per §18.5
 16. ProviderStudio shows compact defaults, vendor-account rows with edit/test/delete actions, add/edit dialogs, and AI service cards; secrets never render raw; every action remains keyboard reachable
-17. NotificationInbox exposes All/Unread views, exact unread badge semantics,
-    row activation, mark-all-read and clear actions; it is keyboard-operable
-    and never treats a visible-current or aborted turn as a notification
+17. Unread task outcomes appear on their session rows. A visible-current or
+    aborted turn creates no durable notification.
 18. The work panel opens and collapses as an in-flow right column without
     changing native window bounds; its inner divider resizes the panel target
     between 244px and the live budget, and cancelled divider gestures restore the prior

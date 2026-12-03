@@ -78,6 +78,9 @@ const { MessageRow } = loadComponent("MessageRow", {
   "./extra-attachments": { getExtraMessageAttachments },
    "./CollapsibleUserText": { CollapsibleUserText: ({ children }) =>
      React.createElement("div", { className: "message-user-text selectable" }, children) },
+  "./transcript-image-gallery": {
+    TranscriptImageGallery: ({ children }) => React.createElement(React.Fragment, null, children),
+  },
 });
 const userMessage = {
   id: "incoming-row",
