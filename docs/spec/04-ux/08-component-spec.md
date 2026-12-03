@@ -928,6 +928,12 @@ and average output tokens per elapsed second when recorded. Resumed work
 contributes to the same row; missing measurements are not estimated. Each row
 opens that delegate's transcript in the Work panel.
 
+Session Orchestrator's collaboration group shows all returned sessions in place,
+running first and in provider order within each status tier. It shows a count
+instead of All. The list grows to five and a half rows before scrolling, with
+session-branch icons, titles, relationship labels and status badges in place of
+delegate avatars and runtime metrics. Selecting a row opens the linked session.
+
 Nonempty groups are independently collapsible. Other groups preview three rows
 by default (or the plugin's declared count). More / All is independent of
 disclosure and stays available when collapsed. For plugin groups, **All** runs

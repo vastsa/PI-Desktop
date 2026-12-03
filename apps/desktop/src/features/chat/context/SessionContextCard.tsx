@@ -10,6 +10,7 @@ import { requestReviewFocus } from "../../../lib/review-focus-request";
 import { toolWorkPanelTab } from "../../../lib/work-panel-tabs";
 import { runContextCardAction, type ContextCardGroup } from "../../../plugins/context-cards/api";
 import { useAppStore } from "../../../stores/app-store";
+import { CollaborationGroup, isCollaborationGroup } from "./CollaborationGroup";
 import { ContextCardSurface } from "./ContextCardSurface";
 import { ContextReadError } from "./ContextDialog";
 import { ContextGroup, type Group } from "./ContextGroup";
@@ -114,8 +115,13 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
       onSelect: () => openReview(file.snapshotIds) })),
   } : undefined;
   const contributedGroups: Group[] = [];
+  const collaborations: ContextCardGroup[] = [];
   for (const group of contributed ?? []) {
     if (!group.items.length || actions.current.get(group) === "failed") continue;
+    if (isCollaborationGroup(group)) {
+      collaborations.push(group);
+      continue;
+    }
     const key = JSON.stringify([group.pluginId, group.id]);
     contributedGroups.push({ id: key, title: group.title, icon: <IconPlug size={14} />, source: group.pluginId,
       previewCount: group.previewCount, busy: !grantsCurrent || actions.current.get(group) === "pending",
@@ -131,12 +137,14 @@ function SessionContextCard({ session, id, trigger, visible, focusOnOpen, onClos
   }
 
   const branch = git?.branch || (git?.head ? t("chat.contextCard.detached") : undefined);
-  const empty = !changes && !delegates.length && !contributedGroups.length;
+  const empty = !changes && !delegates.length && !contributedGroups.length && !collaborations.length;
   return <><ContextCardSurface id={id} trigger={trigger} branch={branch} onClose={onClose}
     hidden={!visible} focusOnOpen={focusOnOpen}>
     {changes && <ContextGroup group={changes} />}
     {delegates.length > 0 && <DelegateGroup delegates={delegates} visible={visible}
       onOpen={item => showPanel(() => useAppStore.getState().openSubagentTab(item.id, item.agent || undefined))} />}
+    {collaborations.map(group => <CollaborationGroup key={group.id} group={group}
+      busy={!grantsCurrent || actions.current.get(group) === "pending"} onSelect={item => void run(group, item)} />)}
     {contributedGroups.map(group => <ContextGroup key={group.id} group={group} />)}
     {failed && <ContextReadError onRetry={retry} />}
     {empty && !branch && !failed && <p role="status" className="session-context-note">{t("chat.contextCard.empty")}</p>}

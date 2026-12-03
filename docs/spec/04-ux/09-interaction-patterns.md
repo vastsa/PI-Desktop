@@ -322,8 +322,9 @@ no eligible rows the sidebar does not request the collaboration list.
   same project (or both temporary), and the bounded host list confirms creation
   in both directions. An unrelated session is never a child just because it
   exchanged messages. The tree is one level deep. Missing or filtered parents,
-  unavailable references, rows outside the host's 100 sessions or eight child
-  references, remote and native sessions, and archived rows remain flat.
+  unavailable references, rows outside the host's 100-session discovery window
+  or 100 creation links per parent, remote and native sessions, and archived rows
+  remain flat. There is no separate eight-worker presentation limit.
 - Recent and Project histories group independently. A worker can be nested in a
   project yet remain an ordinary Recent row until its parent enters the Recent
   page via **Load more**. Pinned sessions remain direct shortcuts; a pin never
@@ -333,13 +334,20 @@ no eligible rows the sidebar does not request the collaboration list.
   navigating. The chevron's accessible name identifies the creator and worker
   count. There is no separate group heading or count row. Groups start folded
   except when the creator or a worker is selected.
+- The creator row also shows the running indicator when any of its grouped
+  workers is running, even with the group folded. Waiting for worker permission
+  is not running. This is presentation only: it does not change the creator's
+  execution state, actions, or its own permission indicator's priority.
 - Failed and permission-waiting workers have separate icon-and-count buttons
   in the creator row, named by status and omitted when zero. One match opens
   its conversation directly; multiple matches open a keyboard-accessible list
   of just those workers. Escape dismisses the list and returns to its count.
 - Expanded workers have one indent marked by a decorative elbow, not repeated
   creator text. They keep ordinary selection, status, hover cards and actions.
-  Folded workers are not tab stops, pointer targets or part of Shift ranges.
+  The list grows to six and a half worker rows, then scrolls in place. When a
+  worker becomes the selected session, reveal it within the list without
+  stealing focus or scrolling the outer sidebar. Folded workers are not tab
+  stops, pointer targets or part of Shift ranges.
 - Disabling the last applicable plugin, losing its scope, or an unavailable list
   restores ordinary flat rows without a chevron or elbow and preserves selection.
 

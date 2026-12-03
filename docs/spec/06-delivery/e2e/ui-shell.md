@@ -23,6 +23,9 @@
   Each row shows its model and recorded elapsed time, total tokens and output
   speed where available. Only five and a half rows fit before inline scrolling;
   the group has no All button. A row opens that delegate's recorded transcript.
+- Seed 23 collaboration sessions with a running session outside the preview.
+  Verify all 23 are in one group, the running session moves to the top, no All
+  button is present, and scrolling the 5.5-row list reaches a clickable last row.
 - A plugin group with `onAction` runs it directly via **All**; otherwise overflow
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
@@ -31,7 +34,11 @@
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
-  its workers. Check folded, expanded, load more, pin, orphan and disabled plugin.
+  its workers, including families larger than eight when in the discovery window.
+  Verify the expanded worker list scrolls after 6.5 rows and reveals a selected
+  worker below the fold. Start and settle multiple workers: the creator shows
+  running while any remain active, in both folded and expanded states. Check
+  load more, pin, orphan and disabled plugin.
 - Before opening any work panel, check eligible bundled Files and Browser chrome
   prewarm without attachment, a session, location or access to workspace data.
   Open two files and revisit one; preserve editor drafts and view identity.
