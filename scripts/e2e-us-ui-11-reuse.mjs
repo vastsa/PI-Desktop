@@ -303,6 +303,31 @@ try {
 
   // 4) A's background turn lands; only now is A newer than B.
   await waitFor(() => Promise.resolve(acks.aDone), 45_000, "A background turn served");
+  // Ground truth from the app's own session-list IPC: A must actually be newer
+  // than B before the ordering assertion can mean anything.
+  const sessionList = () => evaluate(`window.piDesktop.invoke('pi-desktop/session/list')`);
+  let lastList = null;
+  try {
+    await waitFor(async () => {
+      const list = await sessionList();
+      lastList = list;
+      const sessions = list?.data?.sessions ?? list?.sessions ?? [];
+      const a = sessions.find((session) => session.id === sessionA.id);
+      const b = sessions.find((session) => session.id === sessionB.id);
+      return Boolean(a && b && Date.parse(a.updatedAt) > Date.parse(b.updatedAt));
+    }, 45_000, 'A background append advanced A past B');
+  } catch (error) {
+    record('ground-truth-timeout', { lastList, error: String(error) });
+    throw error;
+  }
+  const truth = await sessionList();
+  const truthSessions = truth?.data?.sessions ?? truth?.sessions ?? [];
+  const truthA = truthSessions.find((session) => session.id === sessionA.id);
+  const truthB = truthSessions.find((session) => session.id === sessionB.id);
+  record('session-list-ground-truth', {
+    a: { updatedAt: truthA?.updatedAt, messageCount: truthA?.messageCount },
+    b: { updatedAt: truthB?.updatedAt, messageCount: truthB?.messageCount },
+  });
   // Eventual assertion: a background append triggers refreshes, so the sidebar
   // may render one stale frame before the promoted order lands.
   await waitFor(async () => {
