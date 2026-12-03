@@ -541,7 +541,7 @@ no eligible rows the sidebar does not request the collaboration list.
    background session or unfocused/hidden window creates the durable record.
    An `aborted` turn never creates one.
 3. Electron emits `notification.changed` to every live renderer for the newly
-   inserted durable row so the bell badge and currently open inbox refresh.
+   inserted durable row so the sidebar can show the session's unread outcome.
    Renderer delivery is keyed by the durable `id`: duplicate ids and delayed
    events for rows already acknowledged or cleared are ignored.
 4. For a task result, a focused main window produces no native banner. If
@@ -557,10 +557,9 @@ no eligible rows the sidebar does not request the collaboration list.
 5. Clicking the native notification shows/restores and focuses the main
    window, then emits `notification.activated { sessionId }`.
 6. Renderer activation selects the bound project when present, loads the
-   session, and focuses the transcript/composer using the same path as an inbox
-   row click. Native and in-app activation must not diverge.
+   session, and focuses the transcript/composer.
 
-#### Popover behavior
+#### Former popover behavior (retired in issue #2431)
 
 - The list shows `task.failed` rows only and the bell badge counts only
   unread failures. `task.completed` rows are still persisted and still drive
