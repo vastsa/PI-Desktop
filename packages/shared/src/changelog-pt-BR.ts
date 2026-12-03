@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "O Computer use agora funciona no Windows por meio do UI Automation e recorre a entradas reais de mouse e teclado quando um controle não oferece uma ação de acessibilidade.",
+      "Clique em uma imagem da conversa para vê-la em um visualizador sobre o chat: percorra as imagens daquela mensagem, amplie com pinça ou com os controles de zoom e mova arrastando ou rolando.",
+      "Os agentes podem mostrar capturas de tela e imagens salvas diretamente na conversa, em vez de apenas apontar para o arquivo.",
+      "O cartão de contexto da sessão só abre sozinho quando chega um contexto novo, uma vez por visita, e os plugins podem mostrar listas compactas nele.",
+      "As listas de colaboração mantêm todas as sessões de trabalho acessíveis em uma área rolável, e a sessão principal indica quando há trabalho filho em andamento.",
+      "Modos personalizados com permissão de Agent agora podem enviar e receber mensagens de colaboração.",
+      "Os navegadores da WebUI na rede local agora seguem as permissões de ferramentas da sessão do desktop, e dispositivos recém-vinculados podem decidir cada solicitação de ferramenta por padrão.",
+      "As configurações de MCP marcam os servidores ignorados porque o espaço de trabalho já tem 16 servidores ativos, e parar um servidor legado durante a conexão não deixa mais uma conexão aberta.",
+      "Conversas muito longas abrem mais rápido ao carregar primeiro o contexto recente e o histórico mais antigo sob demanda, e se recuperam corretamente após um salvamento interrompido.",
+      "O navegador do painel de trabalho mostra o estado da página atual assim que a barra de ferramentas aparece.",
+      "O Dock e a barra de tarefas não mostram mais um contador de não lidos; os resultados das tarefas aparecem na barra lateral de sessões e nas notificações do sistema.",
+      "O runtime do Pi foi atualizado para a 1.8.0: mais erros temporários do provedor são repetidos automaticamente, e os modelos de imagem do OpenRouter usam o endpoint em que cada um é servido.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [
