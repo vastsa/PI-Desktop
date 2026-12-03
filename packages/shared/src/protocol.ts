@@ -518,6 +518,7 @@ export const IPC = {
     /** LAN WebUI listener, pairing or device list changed; refetch the admin view. */
     lanWebUiChanged: "pi-desktop/lan-webui/changed",
     pluginChanged: "pi-desktop/event/pluginChanged",
+    pluginContextCardsChanged: "pi-desktop/plugin/contextCards/event/changed",
     /** Progress of an install or update, while it is still running. */
     pluginInstallProgress: "pi-desktop/plugin/event/installProgress",
     /** Host-originated app settings mutation (e.g. plugin `app.setTheme`). */

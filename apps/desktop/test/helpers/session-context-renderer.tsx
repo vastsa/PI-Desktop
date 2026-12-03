@@ -48,9 +48,39 @@ const notes: ContextCardGroup = { pluginId: "demo.notes", id: "notes", generatio
   { id: "plan", title: "Search plan", detail: "Keep original paths." },
   { id: "risk", title: "Moved files", detail: "Readers follow renames." },
 ] };
+const collaborators: ContextCardGroup = { pluginId: "pi.session-orchestrator", id: "collaborators", generation: "", title: "Collaboration sessions", previewCount: 3,
+  items: Array.from({ length: 23 }, (_, index) => ({ id: `collaborator-${index}`, title: `Collaboration worker ${index + 1}`, detail: "Worker session",
+    status: index === 20 ? "running" : "completed", onSelect: "openSession" })) };
+const inlineBase = { pluginId: "demo.presets", generation: "", layout: "inlineList", previewCount: 1 } as const;
+const inlineCompact: ContextCardGroup = { ...inlineBase, id: "compact", title: "Compact records",
+  items: Array.from({ length: 8 }, (_, i) => ({ id: `record-${i}`, title: `Record ${i}` })) };
+const externalRoster: ContextCardGroup = { ...inlineBase, id: collaborators.id, title: "External roster", rowStyle: "collaboration",
+  maxVisibleRows: 3, onAction: "openRoster", items: [
+    { id: "collaborator-2", title: "External idle", status: "idle" },
+    { id: "collaborator-20", title: "External running first", status: "running" },
+    { id: "collaborator-7", title: "External completed", status: "completed" },
+    { id: "external-running", title: "External running second", status: "running" },
+    { id: "passive", title: "<em>Literal text</em>" },
+    { id: "external:record-6", title: "External last row", onSelect: "openRecord" },
+  ] };
+const inlineFiles: ContextCardGroup = { ...inlineBase, id: "files", title: "Contributed files", rowStyle: "fileChange", items: [
+  { id: "file", title: "src/reader.ts", additions: 0, deletions: 2 },
+  { id: "partial", title: "src/writer.ts", additions: 5 },
+] };
+const inlineActivity: ContextCardGroup = { ...inlineBase, id: "activity", title: "Contributed activity", rowStyle: "activity",
+  items: [{ id: "queued", title: "Queued a review", detail: "Search project", status: "running" }] };
+const inlineChecklist: ContextCardGroup = { ...inlineBase, id: "checklist", title: "Contributed checklist", rowStyle: "checklist", items: [
+  { id: "checked", title: "Check links", status: "completed" }, { id: "unchecked", title: "Check types", status: "idle" },
+] };
+const inlineValues: ContextCardGroup = { ...inlineBase, id: "values", title: "Contributed values", rowStyle: "keyValue",
+  items: [{ id: "mode", title: "Index mode", value: "read-only" }] };
+let showCollaborators = false;
 const longList = Array.from({ length: 55 }, (_, n) => ({ id: `passive-${n}`, title: `Check ${n + 1}` }));
 let fullList = false, manyFiles = false, failGit = false, failPlugin = false, failReview = false;
 let generation = "";
+let contextListener: ((payload: unknown) => void) | undefined;
+let freshFile = false;
+let newNote = false;
 const ok = (data: unknown) => ({ ok: true, data });
 const failure = () => ({ ok: false, error: { code: "FIXTURE_ERROR", message: "Demo source unavailable" } });
 type Payload = { sessionId?: string; turnId?: string; snapshotId?: string; before?: number; offset?: number };
@@ -66,7 +96,11 @@ function holdNext(channel: string) {
   holds.set(channel, new Promise(resolve => { release = resolve; }));
   return release;
 }
-Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke: async (channel: string, arg?: Payload | string) => {
+Object.defineProperty(window, "piDesktop", { value: { on: (channel: string, callback: (payload: unknown) => void) => {
+  if (channel !== IPC.event.pluginContextCardsChanged) return () => {};
+  contextListener = callback;
+  return () => { if (contextListener === callback) contextListener = undefined; };
+}, invoke: async (channel: string, arg?: Payload | string) => {
   const input = typeof arg === "string" ? { sessionId: arg } : arg ?? {};
   const { sessionId: id } = input;
   calls.push({ channel, input });
@@ -79,11 +113,14 @@ Object.defineProperty(window, "piDesktop", { value: { on: () => () => {}, invoke
       generation = crypto.randomUUID();
       return failPlugin ? failure() : ok(id === demo ? [
         { ...checks, generation, items: fullList ? [...checks.items, ...longList] : checks.items },
-        { ...notes, generation },
+        ...(showCollaborators ? [inlineCompact, collaborators, externalRoster, inlineFiles, inlineActivity, inlineChecklist, inlineValues]
+          .map(group => ({ ...group, generation })) : []),
+        { ...notes, generation, items: newNote ? [...notes.items, { id: "next-note", title: "New note" }] : notes.items },
       ] : []);
     case IPC.invoke.pluginContextCardAction: return ok(undefined);
     case IPC.invoke.sessionContextFiles: {
       if (failReview) return failure();
+      if (id === empty && freshFile) return ok({ total: 1, files: [{ id: "fresh.ts", path: "fresh.ts", snapshotIds: ["fresh"], additions: 1, deletions: 0 }] });
       if (id !== demo) return ok({ total: 0, files: [] });
       const anchors = [["src/index.ts", "snap-1", "snap-2"], ["test/index.test.ts", "snap-3"], ["docs/search.md", "snap-4"]];
       if (manyFiles) for (let n = anchors.length; n < 64; n++) anchors.push([`src/file-${n}.ts`, `snap-file-${n}`]);
@@ -152,6 +189,7 @@ function escape() { document.activeElement?.dispatchEvent(new KeyboardEvent("key
 function refreshPlugins() { flushSync(() => useAppStore.setState(s => ({ plugins: [...s.plugins] }))); }
 async function open() {
   check(!dialog(), "No modal blocks the card");
+  await until(trigger, "An entry exists once content is available");
   if (trigger()?.getAttribute("aria-expanded") !== "true") press(trigger());
   await until(() => surface() && changes() && delegates() && plugin() && notesGroup(), "Demo session sources settled");
 }
@@ -180,18 +218,15 @@ async function begin() {
   select(empty);
   const releaseEmpty = holdNext(IPC.invoke.sessionGitContext);
   flushSync(() => createRoot(document.getElementById("root")!).render(<Harness />));
-  await until(() => cardOpen() && !holds.has(IPC.invoke.sessionGitContext), "Missing preference defaults to open");
+  await until(() => !holds.has(IPC.invoke.sessionGitContext), "Initial selected-session read started");
   const outside = first('.ct-actions button[aria-label="Search"]')!;
-  outside.focus(); await tick();
-  check(!surface(), "Do not paint a partial snapshot while the first Git read is pending");
-  releaseEmpty(ok(null)); await until(() => surface()?.textContent?.includes(copy.empty), "Default-open empty session settled");
-  check(document.activeElement === outside && !surface()!.querySelector(".session-context-group"), "Automatic opening does not steal focus or invent groups");
-  const initialSurface = surface();
-  flushSync(() => useAppStore.setState(s => ({ settings: { ...s.settings, sessionContextDefaultOpen: false } })));
-  check(surface() === initialSurface && cardOpen(), "Changing the entry preference does not dismiss the current card");
-  press(trigger()); check(!cardOpen() && !surface() && retainedSurface() === initialSurface && retainedSurface()?.hidden, "Explicit collapse retains the complete snapshot");
-  select(demo); await tick();
-  check(trigger()?.getAttribute("aria-expanded") === "false" && !surface() && !reads().some(c => c.input.sessionId === demo), "A new owner with the saved closed preference stays closed without context reads");
+  outside.focus();
+  check(!surface() && !trigger(), "No partial or empty context");
+  releaseEmpty(ok(git)); await tick(); await tick();
+  check(document.activeElement === outside && !surface() && !trigger(), "Branch metadata alone has no entry or popup");
+  select(demo);
+  await until(trigger, "Historical items make the manual entry available");
+  check(!cardOpen() && !surface(), "Historical items do not pop open");
   closedGeometry = geometry(); trigger()!.focus();
 }
 async function checkOpened(wide: boolean) {
@@ -243,6 +278,91 @@ async function delegatePhase() {
   press(disclosure);
   flushSync(() => useAppStore.setState({ messages: demoMessages, runningSessions: {} }));
   await until(() => delegateRows().length === 2, "Settled fixture restored");
+}
+async function collaboration() {
+  showCollaborators = true;
+  refreshPlugins();
+  await until(() => group(collaborators.title), "Collaboration group loaded");
+  const section = group(collaborators.title)!, list = section.querySelector("ul")!;
+  const rows = () => [...list.querySelectorAll("li")];
+  check(rows().length === 23 && !section.querySelector(".session-context-more"), "All 23 collaboration sessions are inline without an All action");
+  check(rows()[0].textContent?.includes("Collaboration worker 21") && rows()[1].textContent?.includes("Worker session"), "Running is first, with the relationship shown");
+  const rowHeight = rows()[0].getBoundingClientRect().height;
+  check(rows()[0].querySelector(".session-context-collaboration-icon") && !rows()[0].querySelector(".subagent-avatar"), "A session is visually distinct from a subagent");
+  flushSync(() => useAppStore.setState({ runningSessions: { "collaborator-20": false, "collaborator-2": true } }));
+  await until(() => rows()[0].textContent?.includes("Collaboration worker 3") && rows()[0].dataset.status === "running", "Live execution supersedes the plugin snapshot");
+  flushSync(() => useAppStore.setState({ runningSessions: {} }));
+  await until(() => rows()[0].textContent?.includes("Collaboration worker 21"), "Snapshot order restored");
+  check(Math.abs(list.clientHeight - 5.5 * rowHeight) < 1 && list.scrollHeight > list.clientHeight, "The collaboration list shows exactly five and a half rows before scrolling");
+  list.scrollTop = list.scrollHeight;
+  check(list.scrollTop > 0, "The list can scroll to the final collaboration session");
+  const item = button(rows().at(-1), "Collaboration worker 23")!;
+  press(item);
+  await until(() => !item.disabled, "Collaboration session action settled");
+  check(JSON.stringify(actions.at(-1)) === JSON.stringify({ sessionId: demo, pluginId: collaborators.pluginId, id: collaborators.id, generation, itemId: "collaborator-22" }),
+    "The last row opens through the current session's plugin action");
+  await inlinePresets();
+  showCollaborators = false;
+  refreshPlugins();
+  await until(() => !group(collaborators.title) && !group(externalRoster.title) && notesGroup(), "Default contributions restored");
+}
+async function inlinePresets() {
+  const rendered = [checks, inlineCompact, collaborators, externalRoster, inlineFiles, inlineActivity, inlineChecklist, inlineValues, notes];
+  const titles = new Set(rendered.map(card => card.title));
+  check(all(".session-context-group h3").map(el => el.textContent ?? "").filter(title => titles.has(title)).join("|") === [...titles].join("|"),
+    "Inline and preview groups stay in the supplied plugin order");
+  const list = (card: ContextCardGroup) => group(card.title)!.querySelector("ul")!;
+  const rows = (card: ContextCardGroup) => [...list(card).querySelectorAll("li")];
+  const compact = list(inlineCompact);
+  check(compact.dataset.rowStyle === "compact" && rows(inlineCompact).length === 8 && group(inlineCompact.title)!.querySelectorAll("button").length === 1,
+    "Compact is the inline default and actionless groups have no open affordance");
+  check(Math.abs(compact.clientHeight - 5.5 * rows(inlineCompact)[0].getBoundingClientRect().height) < 1 && compact.scrollHeight > compact.clientHeight,
+    "Default inline cap is five and a half rows, not the preview count");
+  const roster = list(externalRoster);
+  const rosterRows = () => rows(externalRoster);
+  const expectedTitles = ["External running first", "External running second", "External idle", "External completed", "<em>Literal text</em>", "External last row"];
+  const rosterTitles = () => rosterRows().map(row => row.querySelector(".session-context-inline-text > span")?.textContent).join("|");
+  check(rosterTitles() === expectedTitles.join("|") && rosterRows()[0].querySelector(".session-context-collaboration-icon") && !roster.querySelector("em"),
+    "The external collaboration preset keeps all rows, stable running-first order, and literal plugin text");
+  check(Math.abs(roster.clientHeight - 3 * rosterRows()[0].getBoundingClientRect().height) < 1 && roster.scrollHeight > roster.clientHeight,
+    "A custom inline cap bounds the scroll viewport without truncating data");
+  flushSync(() => useAppStore.setState({ runningSessions: { "collaborator-2": true, "collaborator-20": false },
+    pendingPermissions: { "collaborator-7": [{ sessionId: "collaborator-7", requestId: "fixture-request", toolCallId: "fixture-call",
+      toolName: "Edit", argsPreview: {}, risk: "low", reason: "Fixture permission" }] } }));
+  await until(() => rows(collaborators).some(row => row.dataset.status === "waiting_permission"), "Official collaborators still overlay pending permissions");
+  check(rosterTitles() === expectedTitles.join("|") && rosterRows().map(row => row.dataset.status ?? "").join("|") === "running|running|idle|completed||",
+    "Matching third-party row IDs cannot read live host running or pending-permission state");
+  flushSync(() => useAppStore.setState({ runningSessions: {}, pendingPermissions: {} }));
+  const [file, partial] = rows(inlineFiles);
+  check(file.querySelector(".session-context-inline-file") && file.querySelector(".diff-count-add")?.textContent === "+0"
+    && file.querySelector(".diff-count-del")?.textContent === "−2" && partial.querySelector(".diff-count-add")?.textContent === "+5"
+    && !partial.querySelector(".diff-count-del"), "File changes show the supplied counts, including zero, without inventing missing counts");
+  const activity = rows(inlineActivity)[0];
+  check(activity.querySelector(".session-context-inline-activity") && activity.textContent?.includes("Search project"), "Activity has a timeline marker and detail");
+  const [checked, unchecked] = rows(inlineChecklist);
+  check(checked.querySelector(".session-context-inline-check svg") && unchecked.querySelector(".session-context-inline-check")
+    && !unchecked.querySelector(".session-context-inline-check svg") && !list(inlineChecklist).querySelector("input, button"),
+    "Checklist state is data-only, not an editable control");
+  check(list(inlineValues).querySelector(".session-context-inline-value")?.textContent === "read-only", "Key/value rows use the supplied value");
+
+  roster.scrollTop = roster.scrollHeight;
+  check(roster.scrollTop > 0, "The last external row is reachable by scrolling");
+  const section = group(externalRoster.title)!, disclosure = button(section, externalRoster.title)!;
+  const action = button(section, copy.openGroup.replace("{{group}}", externalRoster.title))!;
+  const last = button(rosterRows().at(-1), "External last row")!;
+  const count = actions.length, request = { sessionId: demo, pluginId: externalRoster.pluginId, id: externalRoster.id, generation };
+  const itemReply = holdNext(IPC.invoke.pluginContextCardAction);
+  press(last);
+  check(last.disabled && action.disabled, "The external row and group action share the current grant's pending state");
+  itemReply(ok(undefined)); await until(() => !last.disabled, "External row action settled");
+  press(disclosure);
+  check(roster.hidden && !roster.children.length && !action.disabled, "Inline collapse hides only the rows, not the separate group action");
+  check(!button(section, copy.allAction) && !action.closest("h3"), "The inline destination is an Open action, separate from disclosure and not All");
+  press(action); await until(() => !action.disabled, "External group action settled");
+  check(surface() && !dialog() && JSON.stringify(actions.slice(count)) === JSON.stringify([{ ...request, itemId: "external:record-6" }, request]),
+    "Both external actions send only host grant identifiers, and keep the card open");
+  press(disclosure); check(!roster.hidden && rosterRows().length === 6 && plugin()?.querySelectorAll("li").length === 1,
+    "Reopening restores all inline rows without changing a legacy preview");
 }
 async function contributions() {
   await open(); const count = actions.length, itemGeneration = generation, finish = holdNext(IPC.invoke.pluginContextCardAction);
@@ -339,8 +459,8 @@ async function ownership() {
   check(surface() && !surface()!.hidden && branch() && changes() && !surface()?.querySelector('[role="status"]'), "A pending refresh leaves the complete native snapshot visible");
   await until(() => !holds.has(IPC.invoke.sessionGitContext), "Session read is pending");
   select(empty); check(!surface() && !dialog(), "Switching closes context");
-  press(trigger()); await until(() => surface()?.textContent?.includes(copy.empty), "New session resolves independently");
-  late(ok(git)); await tick(); check(!branch() && surface()?.textContent?.includes(copy.empty), "Late session result is ignored");
+  await until(() => reads().some(call => call.input.sessionId === empty), "The new session reads independently");
+  late(ok(git)); await tick(); await tick(); check(!branch() && !trigger() && !surface(), "The old reply cannot restore a card in the empty session");
   select(demo); await open(); press(button(notesGroup(), "All 2"));
   flushSync(() => useAppStore.setState({ selectingSessionId: empty })); const switching = reads().length;
   refreshPlugins(); await tick(); check(!dialog() && !trigger() && reads().length === switching, "Cold switch dismisses dialog and suspends reads");
@@ -351,4 +471,34 @@ async function ownership() {
   flushSync(() => useAppStore.setState({ page: "plugins" }));
   check(!trigger() && !dialog(), "Leaving chat unmounts even the modal portal");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership } });
+async function autoReveal() {
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "Historical entry and snapshot are ready");
+  const outside = first('.ct-actions button[aria-label="Search"]')!;
+  outside.focus();
+  const hint = () => contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  const original = generation;
+  hint(); await until(() => generation !== original, "A duplicate hint reads the snapshot");
+  await tick(); await tick(); check(!surface(), "A refresh without new items does not open");
+  newNote = true; hint(); await until(surface, "A genuinely new plugin item opens the card");
+  check(document.activeElement === outside, "Automatic reveal preserves focus");
+  press(trigger()); newNote = false; hint(); await tick(); await tick();
+  newNote = true; hint(); await until(() => trigger()?.dataset.newContent === "true", "Manual collapse stays closed with new content");
+  check(!surface(), "Manual collapse does not replay the popup");
+  newNote = false; select(empty); await tick(); select(demo);
+  await until(() => trigger() && retainedSurface(), "Reentered historical session snapshot is ready");
+  const editor = document.createElement("textarea"); document.body.append(editor); editor.focus();
+  newNote = true; hint();
+  await until(() => trigger()?.dataset.newContent === "true", "Typing receives only the new-content indicator");
+  check(!surface(), "Typing does not open the card");
+  editor.remove(); outside.focus(); await tick(); check(!surface(), "Do not replay a suppressed automatic reveal");
+  select(empty); await tick(); await tick();
+  check(!trigger(), "An empty conversation has no context entry");
+  freshFile = true;
+  const edited = recorded("fresh", "fresh.ts").message as UiMessage;
+  flushSync(() => useAppStore.setState({ messages: [...talk, edited] }));
+  await until(() => surface() && changes()?.textContent?.includes("fresh.ts"), "A new file change opens the empty conversation's card");
+  freshFile = false; flushSync(() => useAppStore.setState({ messages: talk }));
+  await until(() => !trigger() && !surface(), "Removing all content clears the card and entry");
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal } });
