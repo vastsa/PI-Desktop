@@ -1825,10 +1825,9 @@ also tells the agent that the conversation renders Markdown images inline:
 the same absolute-path link prefixed with `!` and without a line suffix
 displays a local image, while a plain link stays a file chip. It states the
 renderer's real limits so the agent saves or copies an image there before
-embedding it: PNG, JPEG, GIF, WebP, or SVG of at most 5 MB
-(`MAX_IMAGE_BYTES`) inside the workspace or session scratch (attachments are
-also readable but are not where the agent writes). `https:` image URLs display
-too. The agent shows an image when the user asks about or to see one, and
+embedding it. PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and AVIF images display
+from the workspace or session scratch up to 5 MB (`MAX_IMAGE_BYTES`).
+Readable attachments and `https:` image URLs can also display. The agent shows an image when the user asks about or to see one, and
 otherwise only when seeing it helps, next to the text it illustrates. Images
 returned by `GenerateImages` are excluded: the renderer already previews them,
 so its tool description tells the agent not to embed them again.

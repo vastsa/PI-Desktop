@@ -1904,7 +1904,7 @@ describe("custom system prompt files (issue #542)", () => {
       "to display an image in the chat instead, put ! before the link and leave out the line, e.g. ![login page](/workspace/shots/login.png).",
     );
     expect(prompt).toContain(
-      "Images display only as PNG, JPEG, GIF, WebP, or SVG files of at most 5 MB in the workspace or the session scratch directory",
+      "Images display only as PNG, JPEG, GIF, WebP, SVG, BMP, ICO, or AVIF files of at most 5 MB in the workspace or the session scratch directory",
     );
     expect(prompt).not.toContain("MARKER-XYZ-123");
 
