@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "Computer use artık Windows'ta UI Automation ile çalışıyor; erişilebilirlik eylemi sunmayan denetimlerde gerçek fare ve klavye girdisine geçiyor.",
+      "Sohbetteki bir görsele tıklayınca sohbetin üzerinde bir ışık kutusunda açılır: o mesajın görselleri arasında gezinin, iki parmakla ya da yakınlaştırma düğmeleriyle yakınlaştırın, sürükleyerek veya tekerlekle kaydırın.",
+      "Ajanlar ekran görüntülerini ve kaydedilen görselleri yalnızca dosyaya bağlantı vermek yerine sohbetin içinde gösterebilir.",
+      "Oturum bağlam kartı yalnızca yeni bağlam geldiğinde, her ziyarette bir kez kendiliğinden açılır; eklentiler kartta kısa listeler gösterebilir.",
+      "İş birliği listeleri tüm çalışan oturumlarını kaydırılabilir bir alanda erişilebilir tutar; üst oturum, alt işler sürerken bunu gösterir.",
+      "Agent izinli özel modlar artık iş birliği mesajları gönderip alabilir.",
+      "LAN WebUI tarayıcıları artık masaüstü oturumunun araç izinlerini izler; yeni eşleştirilen cihazlar araç isteklerine varsayılan olarak tek tek karar verebilir.",
+      "MCP ayarları, çalışma alanında zaten 16 etkin sunucu olduğu için atlanan sunucuları işaretler; bağlanırken durdurulan eski bir sunucu artık açık bağlantı bırakmaz.",
+      "Çok uzun sohbetler önce son bağlamı, eski geçmişi ise gerektiğinde yükleyerek daha hızlı açılır ve yarıda kalan bir kaydetmeden sonra sorunsuz toparlanır.",
+      "Çalışma paneli tarayıcısı, araç çubuğu göründüğü anda geçerli sayfanın durumunu gösterir.",
+      "Dock ve görev çubuğu artık okunmamış sayısı göstermez; görev sonuçları oturum kenar çubuğunda ve sistem bildirimlerinde görünür.",
+      "Pi çalışma zamanı 1.8.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [

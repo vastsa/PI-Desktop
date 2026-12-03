@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "Computer use fonctionne désormais sous Windows via UI Automation et bascule sur de vraies saisies souris et clavier lorsqu’un contrôle ne propose aucune action d’accessibilité.",
+      "Cliquez sur une image de la conversation pour l’afficher dans une visionneuse superposée au chat : parcourez les images de ce message, zoomez par pincement ou avec les commandes de zoom, et déplacez-vous en faisant glisser ou défiler.",
+      "Les agents peuvent afficher les captures d’écran et les images enregistrées directement dans la conversation au lieu de seulement renvoyer vers le fichier.",
+      "La carte de contexte de session ne s’ouvre d’elle-même que lorsqu’un nouveau contexte arrive, une fois par visite, et les plugins peuvent y afficher des listes compactes.",
+      "Les listes de collaboration gardent toutes les sessions de travail accessibles dans une zone défilante, et la session parente indique lorsqu’un travail enfant est en cours.",
+      "Les modes personnalisés avec la permission Agent peuvent désormais envoyer et recevoir des messages de collaboration.",
+      "Les navigateurs de la WebUI sur le réseau local suivent désormais les permissions d’outils de la session du bureau, et les appareils nouvellement associés peuvent décider de chaque demande d’outil par défaut.",
+      "Les réglages MCP signalent les serveurs ignorés parce que l’espace de travail compte déjà 16 serveurs actifs, et l’arrêt d’un ancien serveur pendant sa connexion ne laisse plus de connexion ouverte.",
+      "Les très longues conversations s’ouvrent plus vite en chargeant d’abord le contexte récent puis l’historique plus ancien à la demande, et se rétablissent proprement après un enregistrement interrompu.",
+      "Le navigateur du panneau de travail affiche l’état de la page actuelle dès que sa barre d’outils apparaît.",
+      "Le Dock et la barre des tâches n’affichent plus de compteur de non-lus ; les résultats des tâches apparaissent dans la barre latérale des sessions et dans les notifications système.",
+      "Le runtime Pi passe à la version 1.8.0 : davantage d’erreurs temporaires des fournisseurs sont réessayées automatiquement, et les modèles d’image OpenRouter utilisent le point de terminaison sur lequel chacun est servi.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [
