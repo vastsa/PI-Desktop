@@ -969,7 +969,6 @@
   max-height: 11rem;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .sidebar-session-hover-card-session-link {

@@ -289,7 +289,6 @@
   /* Show half of the seventh row, including the six gaps and top inset. */
   max-height: calc(var(--sidebar-worker-row-height) * 6.5 + var(--sidebar-worker-row-gap) * 6 + 1px);
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .sidebar-collaboration-workers:has(> .thread-item:nth-child(7)) { overscroll-behavior-y: contain; }
