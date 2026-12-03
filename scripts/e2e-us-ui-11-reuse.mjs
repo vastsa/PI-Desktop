@@ -273,15 +273,38 @@ try {
       return 'sent';
     })()`);
 
+  // Ground truth from the app's own session-list IPC.
+  const sessionList = () => evaluate(`window.piDesktop.invoke('pi-desktop/session/list')`);
+  const listedSessions = async () => {
+    const list = await sessionList();
+    return list?.data?.sessions ?? list?.sessions ?? [];
+  };
+  // The row highlight leads the selection: `activeSessionId`, the id a send
+  // targets, commits once the session's transcript is on screen. A prompt sent
+  // before that leaves from the previous context (from the empty home it starts
+  // a new session), so every send waits the cold switch out and is then
+  // checked against the session list.
+  const selectionSettled = () =>
+    evaluate(`!document.querySelector('.chat-surface.session-switching')`);
+
   // 1) A is listed; select it.
   await waitFor(async () => (await rows()).some((row) => row.id === sessionA.id), 20_000, "session A listed");
   assert.equal(await clickRow(sessionA.id), true, "session A row must be clickable");
   await waitFor(async () => (await rows()).find((row) => row.id === sessionA.id)?.active, 15_000, "A selected");
+  await waitFor(
+    () => evaluate(`!document.querySelector('.chat-surface.session-switching') && document.body.innerText.includes('Earlier answer in A.')`),
+    45_000,
+    "A transcript on screen",
+  );
   record("selected-a", { rows: await rows() });
 
   // 2) Start A's turn; the provider keeps this request streaming for 7s.
   assert.equal(await typePrompt(PROMPT_A), "sent", "composer must accept input");
   await waitFor(() => Promise.resolve(acks.aSeen), 25_000, "A turn request reached the provider");
+  await waitFor(async () => {
+    const a = (await listedSessions()).find((session) => session.id === sessionA.id);
+    return (a?.messageCount ?? 0) > 2;
+  }, 30_000, "A turn landed in A");
   record("a-turn-started", { requests: requests.length });
 
   // 3) Create the composing empty B while A is still streaming. The click can
@@ -294,7 +317,7 @@ try {
       created = (await rows()).length === 2;
     }
   }
-  assert.ok(created, "empty B must be created by New Task");
+  assert.ok(created, `empty B must be created by New Task: ${JSON.stringify(await rows())}`);
   const afterCreate = await rows();
   const sessionB = afterCreate.find((row) => row.id !== sessionA.id);
   assert.ok(sessionB, "B must exist");
@@ -303,9 +326,8 @@ try {
 
   // 4) A's background turn lands; only now is A newer than B.
   await waitFor(() => Promise.resolve(acks.aDone), 45_000, "A background turn served");
-  // Ground truth from the app's own session-list IPC: A must actually be newer
-  // than B before the ordering assertion can mean anything.
-  const sessionList = () => evaluate(`window.piDesktop.invoke('pi-desktop/session/list')`);
+  // Session-list ground truth: A must actually be newer than B before the
+  // ordering assertion can mean anything.
   let lastList = null;
   try {
     await waitFor(async () => {
@@ -370,8 +392,13 @@ try {
   // make New Task create a fresh session. Both legs run unconditionally so a
   // lost selection fails here instead of skipping the release check.
   assert.ok(evidence.reusedAndSelected, "the reused B must stay selected before B's first message");
+  await waitFor(selectionSettled, 30_000, "B selection settled");
   assert.equal(await typePrompt(PROMPT_B), "sent", "composer must accept B's first message");
   await waitFor(() => Promise.resolve(acks.bSeen), 25_000, "B turn request reached the provider");
+  await waitFor(async () => {
+    const b = (await listedSessions()).find((session) => session.id === sessionB.id);
+    return (b?.messageCount ?? 0) > 0;
+  }, 30_000, "B's first message landed in B");
   await waitFor(() => Promise.resolve(acks.bDone), 45_000, "B turn served");
   await delay(3000);
   let released = false;
