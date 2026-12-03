@@ -1369,7 +1369,20 @@ index 0000000000000000000000000000000000000000..b98cb8d128310273014e4490e9c26144
 +    if (block.phase === "web_search_call") {
 +        if ((api !== "openai-responses" && api !== "azure-openai-responses" && api !== "openai-codex-responses") || options?.isSameModel === false)
 +            return undefined;
-+        return { ...(block.wire ?? { type: "web_search_call", id: block.blockId, status: "completed" }) };
++        // Replay only the fields allowed in a Responses `web_search_call` input item
++        // (type/id/status/action). Some compatible endpoints return extra fields
++        // (e.g. `results[0].domain`) in the streamed item; echoing them back fails
++        // server-side validation on the next turn. The full wire is still kept
++        // locally for display; it is just never sent back as input.
++        const fallback = { type: "web_search_call", id: block.blockId, status: "completed" };
++        const wire2 = block.wire ?? fallback;
++        const { type: wireType, id: wireId, status: wireStatus, action: wireAction } = wire2;
++        return {
++            ...(wireType !== undefined ? { type: wireType } : { type: fallback.type }),
++            ...(wireId !== undefined ? { id: wireId } : { id: fallback.id }),
++            ...(wireStatus !== undefined ? { status: wireStatus } : { status: fallback.status }),
++            ...(wireAction !== undefined ? { action: wireAction } : {}),
++        };
 +    }
 +    if (api !== "anthropic-messages")
 +        return undefined;
