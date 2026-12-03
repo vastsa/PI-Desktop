@@ -78,7 +78,7 @@ const request = (group, sessionId = "local-1") => ({ pluginId: group.pluginId, i
 
 test("a shell read and row/group clicks round-trip through the real plugin process without a UI, paths or arbitrary actions", async t => {
   const { load, choose, dispatch, notices, state, shell } = setup(t);
-  await load("test.cards", working, [tasks, { id: "other", title: "Other group", order: -1 }]);
+  await load("test.cards", working, [tasks, { id: "other", title: "Other group", order: -1, layout: "inlineList", rowStyle: "checklist", maxVisibleRows: 6.5 }]);
   await load("test.revoked", working, [tasks], []);
   await load("test.excluded", working);
   state.scoped = (id, path) => id !== "test.excluded" && path === state.workspace;
@@ -88,6 +88,7 @@ test("a shell read and row/group clicks round-trip through the real plugin proce
   assert.deepEqual(groups.map(g => [g.pluginId, g.id, g.title, g.previewCount]), [
     ["test.cards", "other", "Other group", 3], ["test.cards", "tasks", "任务", 1],
   ]);
+  assert.deepEqual([groups[0].layout, groups[0].rowStyle, groups[0].maxVisibleRows], ["inlineList", "checklist", 6.5]);
   const group = groups[1];
   assert.equal(group.items.length, 3, "the preview count is not a server-side slice");
   assert.deepEqual(JSON.parse(group.items[0].detail), { id: "tasks", sessionId: "local-1", locale: "zh-CN" });
