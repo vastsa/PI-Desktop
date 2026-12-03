@@ -14,7 +14,10 @@
 //!    default), honored by unscoped walks.
 
 use ignore::WalkBuilder;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use crate::workspace::normalize_lexical;
 
 /// Workspace-root ignore file name (spec 15 §5).
 pub const WORKSPACE_IGNORE_FILE: &str = ".pi-desktopignore";
@@ -84,6 +87,10 @@ pub fn is_sensitive_path(path: &Path) -> bool {
     {
         return true;
     }
+    is_git_object_path(path)
+}
+
+fn is_git_object_path(path: &Path) -> bool {
     let mut previous_was_git = false;
     for component in path.components() {
         let name = component.as_os_str().to_string_lossy();
@@ -93,6 +100,18 @@ pub fn is_sensitive_path(path: &Path) -> bool {
         previous_was_git = name == ".git";
     }
     false
+}
+
+/// Check both the requested spelling and the resolved target. Directory
+/// searches only deny protected trees, not directories with file-like names.
+pub(crate) fn is_sensitive_request(input: &str, target: &Path, directory: bool) -> bool {
+    let requested = normalize_lexical(Path::new(input));
+    let denied: fn(&Path) -> bool = if directory {
+        is_git_object_path
+    } else {
+        is_sensitive_path
+    };
+    denied(&requested) || denied(target)
 }
 
 /// Denial error for an explicit Read/Write/Edit on a denylisted path.
@@ -167,9 +186,7 @@ pub fn configure_walker(walker: &mut WalkBuilder, ignore_root: &Path, scoped: bo
     });
 }
 
-/// Extra `rg` arguments implementing the same layers. `.env.*` is left to the
-/// post-filter (`is_sensitive_path`) because an rg include glob would switch
-/// the whole run into whitelist mode.
+/// Extra `rg` arguments implementing the same layers.
 pub fn rg_args(ignore_root: &Path, scoped: bool, include: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
     if !scoped {
@@ -202,8 +219,32 @@ pub fn rg_args(ignore_root: &Path, scoped: bool, include: Option<&str>) -> Vec<S
     for suffix in SENSITIVE_SUFFIXES {
         args.extend(["--iglob".into(), format!("!*{suffix}")]);
     }
-    args.extend(["--glob".into(), "!.git/objects".into()]);
+    push_rg_env_exclusions(&mut args, "", ENV_TEMPLATE_SUFFIXES);
+    args.extend(["--glob".into(), "!**/.git/objects".into()]);
     args
+}
+
+// Positive globs would override ordinary ignores. Walk allowed suffixes from
+// right to left, emitting only exclusions for names that stop or diverge.
+fn push_rg_env_exclusions(args: &mut Vec<String>, matched: &str, endings: &[&str]) {
+    let mut next = BTreeMap::<char, Vec<&str>>::new();
+    for ending in endings {
+        let Some(ch) = ending.chars().next_back() else {
+            return; // A full template suffix makes every prefix safe.
+        };
+        next.entry(ch)
+            .or_default()
+            .push(&ending[..ending.len() - ch.len_utf8()]);
+    }
+    // When only the dot remains, the `.env.` prefix already supplies it.
+    if !endings.contains(&".") {
+        args.extend(["--iglob".into(), format!("!.env.{matched}")]);
+    }
+    let chars: String = next.keys().copied().collect();
+    args.extend(["--iglob".into(), format!("!.env.*[!{chars}]{matched}")]);
+    for (ch, remaining) in next {
+        push_rg_env_exclusions(args, &format!("{ch}{matched}"), &remaining);
+    }
 }
 
 #[cfg(test)]
@@ -261,13 +302,26 @@ mod tests {
     }
 
     #[test]
-    fn rg_does_not_select_npm_credentials_for_search() {
+    fn rg_excludes_credentials_before_search() {
         let Some(rg) = crate::tools::shell::find_user_program("rg") else {
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("nested")).unwrap();
-        for name in [".npmrc", "nested/.NPMRC", "source.rs"] {
+        std::fs::create_dir_all(dir.path().join("nested/.git/objects")).unwrap();
+        for name in [
+            ".npmrc",
+            "nested/.NPMRC",
+            "nested/.git/objects/fixture-object",
+            ".env",
+            ".env.local",
+            ".ENV.PRODUCTION",
+            ".env.example.json",
+            ".env.notexample",
+            ".env.example",
+            ".env.sample",
+            "nested/.env.dev.TEMPLATE",
+            "source.rs",
+        ] {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
         for (scoped, include) in [(false, None), (true, Some("*"))] {
@@ -278,9 +332,17 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(output.status.success());
+            let output = String::from_utf8(output.stdout).unwrap().replace('\\', "/");
+            let mut files: Vec<_> = output.lines().collect();
+            files.sort_unstable();
             assert_eq!(
-                String::from_utf8(output.stdout).unwrap().trim(),
-                "source.rs"
+                files,
+                [
+                    ".env.example",
+                    ".env.sample",
+                    "nested/.env.dev.TEMPLATE",
+                    "source.rs"
+                ]
             );
         }
     }

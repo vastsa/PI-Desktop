@@ -146,7 +146,12 @@ fn bounded_payload(value: Value) -> String {
 }
 
 fn redact_string(value: &str) -> String {
-    let mut safe = value.to_owned();
+    let mut safe = regex(
+        r"(?i)(\b(?:set-cookie|cookie)[ \t]*:[ \t]*)[^\r\n]+|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z))",
+        "credential_blocks",
+    )
+    .replace_all(value, "${1}***REDACTED***")
+    .into_owned();
     safe = regex(r"(?i)(https?://)[^/\s:@]+:[^@\s]+@", "url_credentials")
         .replace_all(&safe, "$1***:***@")
         .into_owned();
@@ -219,6 +224,7 @@ fn redact_path(value: &str) -> String {
 }
 
 fn regex(pattern: &str, name: &str) -> &'static Regex {
+    static CREDENTIAL_BLOCKS: OnceLock<Regex> = OnceLock::new();
     static URL_CREDENTIALS: OnceLock<Regex> = OnceLock::new();
     static SECRET_ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
     static AUTHORIZATION_SCHEME: OnceLock<Regex> = OnceLock::new();
@@ -226,6 +232,7 @@ fn regex(pattern: &str, name: &str) -> &'static Regex {
     static ABSOLUTE_PATH: OnceLock<Regex> = OnceLock::new();
 
     let slot = match name {
+        "credential_blocks" => &CREDENTIAL_BLOCKS,
         "url_credentials" => &URL_CREDENTIALS,
         "secret_assignment" => &SECRET_ASSIGNMENT,
         "authorization_scheme" => &AUTHORIZATION_SCHEME,
@@ -267,6 +274,7 @@ mod tests {
                     "private-key": "fixture-only",
                     "private key": "fixture-only"
                 }],
+                "detail": "request failed\r\nCookie: first=fixture; second=fixture\r\nSet-Cookie: sid=fixture; Path=/\r\n-----BEGIN PRIVATE KEY-----\nfixture-only\n-----END PRIVATE KEY-----\nretryable",
                 "sessionId": "session-123",
                 "durationMs": 42,
                 "status": "complete"
@@ -292,6 +300,7 @@ mod tests {
                     "private-key": "***REDACTED***",
                     "private key": "***REDACTED***"
                 }],
+                "detail": "request failed\r\nCookie: ***REDACTED***\r\nSet-Cookie: ***REDACTED***\r\n***REDACTED***\nretryable",
                 "sessionId": "session-123",
                 "durationMs": 42,
                 "status": "complete"

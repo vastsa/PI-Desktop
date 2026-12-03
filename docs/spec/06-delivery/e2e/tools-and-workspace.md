@@ -2162,9 +2162,10 @@ are withdrawn with ADR 0165.
 - **Milestone**: M3+
 - **Status**: unit-covered by `crates/host-core/src/tools/mod.rs`
   (`security_denylist_blocks_read_write_edit_and_hides_search_results`,
+  `workspace_search_keeps_plain_source_in_a_directory_with_a_credential_suffix`,
+  `recursive_workspace_search_does_not_follow_file_links`,
   `default_ignores_and_workspace_ignore_file_hide_unscoped_walks_only`) and
-  `tools/ignore_rules.rs`; the Electron journey is documented and deferred by
-  the no-local-E2E policy
+  `tools/ignore_rules.rs`. The rendered Electron journey is not automated.
 
 ## E2E-235: Dangling symlinks cannot write outside the workspace
 

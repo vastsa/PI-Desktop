@@ -1574,7 +1574,7 @@ fn tool_read(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| (e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         return Err(ignore_rules::denied_error(path));
     }
     let offset = args
@@ -1725,7 +1725,7 @@ fn tool_write(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| (e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         return Err(ignore_rules::denied_error(path));
     }
     ensure_visualization_fragment(roots, root_kind, &resolved)?;
@@ -1817,7 +1817,7 @@ fn tool_edit(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         let (code, message) = ignore_rules::denied_error(path);
         return Err(hashline::ToolError::new(code, message));
     }
@@ -1914,7 +1914,7 @@ fn tool_edit(
         let (dest_resolved, dest_root) =
             resolve_tool_path_with_external(root, roots, dest, allow_external_paths)
                 .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
-        if ignore_rules::is_sensitive_path(&dest_resolved) {
+        if ignore_rules::is_sensitive_request(dest, &dest_resolved, false) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
         }
@@ -2000,26 +2000,23 @@ fn glob_matches(set: &globset::GlobSet, relative: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolve the optional `path` argument to a search root.
-///
-/// Returns the root plus whether it was explicitly scoped, which decides how
-/// ignore files apply: an explicit path is an explicit request, so only ignore
-/// files at or below it count. Otherwise a `path` pointing into an ignored tree
-/// (`node_modules`, `dist`) would be filtered to zero matches by the
-/// workspace's own `.gitignore` — again pushing the model back to the shell.
 #[derive(Debug, Clone, Copy)]
 enum SearchPathKind {
     DirectoryOnly,
     FileOrDirectory,
 }
 
+type SearchScope = (PathBuf, ToolRoot, bool);
+
+/// Resolve a search scope before either backend can open it. A protected
+/// scope is an empty search; other explicit scopes opt out of default ignores.
 fn search_root(
     root: &Path,
     roots: &ContainedRoots,
     args: &Value,
     allow_external_paths: bool,
     expected: SearchPathKind,
-) -> Result<(PathBuf, ToolRoot, bool), (String, String)> {
+) -> Result<Option<SearchScope>, (String, String)> {
     match args
         .get("path")
         .and_then(|v| v.as_str())
@@ -2030,8 +2027,9 @@ fn search_root(
             let (resolved, kind) =
                 resolve_tool_path_with_external(root, roots, path, allow_external_paths)
                     .map_err(|e| (e.clone(), e))?;
-            let accepted = resolved.is_dir()
-                || matches!(expected, SearchPathKind::FileOrDirectory) && resolved.is_file();
+            let is_dir = resolved.is_dir();
+            let accepted =
+                is_dir || matches!(expected, SearchPathKind::FileOrDirectory) && resolved.is_file();
             if !accepted {
                 let expected_label = match expected {
                     SearchPathKind::DirectoryOnly => "a directory",
@@ -2042,9 +2040,13 @@ fn search_root(
                     format!("path is not {expected_label}: {path}"),
                 ));
             }
-            Ok((resolved, kind, true))
+            Ok(
+                (!ignore_rules::is_sensitive_request(path, &resolved, is_dir))
+                    .then_some((resolved, kind, true)),
+            )
         }
-        None => Ok((root.to_path_buf(), ToolRoot::Workspace, false)),
+        None => Ok((!ignore_rules::is_sensitive_request("", root, true))
+            .then(|| (root.to_path_buf(), ToolRoot::Workspace, false))),
     }
 }
 
@@ -2055,9 +2057,6 @@ fn candidate_files(
     include: Option<&globset::GlobSet>,
     max_files: usize,
 ) -> (Vec<PathBuf>, bool) {
-    if ignore_rules::is_sensitive_path(search_root) {
-        return (Vec::new(), false);
-    }
     if search_root.is_file() {
         let relative = search_root
             .file_name()
@@ -2079,7 +2078,8 @@ fn candidate_files(
     let mut capped = false;
     for entry in walker.build().flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        // Use the walk entry's type so a recursive search never follows a link.
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
         let relative = path.strip_prefix(search_root).unwrap_or(path);
@@ -2121,13 +2121,16 @@ fn tool_glob(
         .and_then(|v| v.as_str())
         .unwrap_or("**/*");
     let set = build_glob_set(pattern)?;
-    let (search_dir, root_kind, scoped) = search_root(
+    let Some((search_dir, root_kind, scoped)) = search_root(
         root,
         roots,
         args,
         allow_external_paths,
         SearchPathKind::DirectoryOnly,
-    )?;
+    )?
+    else {
+        return Ok(json!({"matches": [], "count": 0, "truncated": false}));
+    };
     let limit = args
         .get("limit")
         .and_then(|v| v.as_u64())
@@ -2196,7 +2199,7 @@ fn tool_grep(
         )
         .build()
         .map_err(|e| ("INVALID_ARGUMENT".into(), e.to_string()))?;
-    let (search_dir, root_kind, scoped) = search_root(
+    let search = search_root(
         root,
         roots,
         args,
@@ -2221,6 +2224,9 @@ fn tool_grep(
             format!("unknown outputMode: {mode} (content | filesWithMatches | count)"),
         ));
     }
+    let Some((search_dir, root_kind, scoped)) = search else {
+        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false));
+    };
     let head_limit = args
         .get("headLimit")
         .and_then(|v| v.as_u64())
@@ -4300,6 +4306,76 @@ mod tests {
         assert!(!shown.contains("server.pem"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
         assert!(!shown.contains(".npmrc"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn workspace_search_keeps_plain_source_in_a_directory_with_a_credential_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let scoped = dir.path().join("metadata.key");
+        std::fs::create_dir(&scoped).unwrap();
+        std::fs::write(scoped.join(".npmrc"), "needle\n").unwrap();
+        std::fs::write(scoped.join("source.rs"), "needle\n").unwrap();
+
+        let workspace = Some(dir.path());
+        let grep = |args| async move { execute_tool(workspace, None, "Grep", &args, 5_000).await };
+        let check = || async {
+            let found = grep(json!({
+                "path": "metadata.key", "include": "*", "pattern": "needle",
+                "outputMode": "filesWithMatches"
+            }))
+            .await;
+            assert!(found.ok);
+            assert_eq!(found.content["files"], json!(["metadata.key/source.rs"]));
+            let protected = grep(json!({"path": "metadata.key/.npmrc", "pattern": "needle"})).await;
+            assert!(protected.ok);
+            assert_eq!(protected.content["count"], 0);
+        };
+        check().await;
+        if let Some(rg) = super::shell::find_user_program("rg") {
+            let _guard = grep_rg::install_test_rg(rg);
+            check().await;
+        }
+
+        let glob = execute_tool(
+            Some(dir.path()),
+            None,
+            "Glob",
+            &json!({"path": "metadata.key", "pattern": "**/*"}),
+            5_000,
+        )
+        .await;
+        assert!(glob.ok);
+        assert_eq!(glob.content["matches"], json!(["metadata.key/source.rs"]));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recursive_workspace_search_does_not_follow_file_links() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("source.rs"), "needle\n").unwrap();
+        std::os::unix::fs::symlink("source.rs", dir.path().join("linked.rs")).unwrap();
+
+        for (tool, args, field) in [
+            ("Glob", json!({"pattern": "**/*"}), "matches"),
+            (
+                "Grep",
+                json!({"pattern": "needle", "outputMode": "filesWithMatches"}),
+                "files",
+            ),
+        ] {
+            let result = execute_tool(Some(dir.path()), None, tool, &args, 5_000).await;
+            assert!(result.ok);
+            assert_eq!(result.content[field], json!(["source.rs"]));
+        }
+        let read = execute_tool(
+            Some(dir.path()),
+            None,
+            "Read",
+            &json!({"path": "linked.rs"}),
+            5_000,
+        )
+        .await;
+        assert!(read.ok, "an explicit ordinary file link stays readable");
     }
 
     #[tokio::test]

@@ -61,11 +61,6 @@ impl Drop for TestRgGuard {
 }
 
 pub fn try_system_rg(req: SystemGrep<'_>) -> Option<Value> {
-    // An explicit rg input can override every glob, so keep the denylist in
-    // the host's path check as well as the recursive walk.
-    if super::ignore_rules::is_sensitive_path(req.search_dir) {
-        return None;
-    }
     let rg = resolve_rg()?;
     grep_with_rg(&rg, req)
 }
@@ -193,8 +188,7 @@ fn consume_rg_line(line: &str, search_dir: &Path, parsed: &mut BTreeMap<PathBuf,
     if path.is_relative() {
         path = search_dir.join(path);
     }
-    // Belt and braces for the security denylist: `.env.*` cannot be expressed
-    // as an rg exclude glob without flipping the run into whitelist mode.
+    // Do not return any path the host denies, even after rg glob filtering.
     if super::ignore_rules::is_sensitive_path(&path) {
         return;
     }

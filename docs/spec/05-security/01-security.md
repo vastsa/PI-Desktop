@@ -97,8 +97,7 @@ storage, Target and network-interception methods remain denied.
 - UI shows configured/not-configured only; never echoes key material
 - Logs must never contain secrets: Logger redaction (key-name patterns +
   `sk-`-style token pattern) in Electron main, `redact_value` in host-core
-  audit writes; verified by the no-secret-leak smoke check
-  (see [09-logging-and-observability §6](../03-runtime/09-logging-and-observability.md#6-redaction-rules))
+  audit writes (see [logging redaction rules](../03-runtime/09-logging-and-observability.md#6-redaction-rules)).
 - Error messages must not echo full keys
 
 ## 4. Workspace sandbox

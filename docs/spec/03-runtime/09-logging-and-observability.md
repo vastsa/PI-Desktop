@@ -181,7 +181,8 @@ per-request latency records.
    rows, matching fields are masked before serialization, including in
    nested objects and arrays. Existing audit rows are not rewritten.
 2. Bearer/Basic credentials, URL user-info, and common provider token formats
-   are redacted even when they occur inside a string.
+   are redacted even when they occur inside a string. Host audit text also
+   masks complete Cookie and Set-Cookie values and PEM private-key blocks.
 3. Home, application-data, and log-directory prefixes are normalized to
    placeholders; raw local paths are not retained in diagnostic records.
 4. Arbitrary strings are bounded. Structured data is bounded by depth and

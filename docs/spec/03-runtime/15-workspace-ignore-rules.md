@@ -27,6 +27,8 @@ Outside-workspace read/write/search is denied by default. An explicit
 `Read`/`Glob`/`Grep`/`Write`/`Edit` path may proceed only after the host applies
 the permission mode: `auto` allows it, while `ask` and `accept-edits` ask the
 user. An implicit recursive walk never gains outside-workspace access.
+Recursive walks do not follow symbolic links. Explicit tool paths are checked
+both by their requested name and by their resolved target.
 
 Also deny inside workspace (and inside the scratch or an approved external
 root) for:
