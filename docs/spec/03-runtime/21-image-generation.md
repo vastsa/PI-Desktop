@@ -119,9 +119,11 @@ Successful results appear in one rounded image card. A batch with multiple
 successful images has a thumbnail strip beside the selected image; selecting a
 thumbnail updates the card and its download target without hiding failed-result
 messages. The strip remains reachable in narrow windows. Opening the card shows a
-full-window viewer with batch thumbnails, keyboard previous/next navigation,
-zoom and fit controls, and a way back to the existing file panel. Switching
-images never displays the previous image under the newly selected thumbnail.
+lightbox over the dimmed conversation. A thumbnail strip allows direct batch
+selection alongside previous/next and keyboard navigation. The viewer offers
+zoom, fit, and a way to open the existing file panel. A click outside the image
+and controls closes it. Selecting another thumbnail commits the selection with
+the new image.
 Switching between loaded images keeps the card and viewer image visible without a
 blank placeholder frame. The viewer keeps fitted dimensions stable while the
 next image decodes, and the latest navigation wins during rapid input. The selected
@@ -138,6 +140,11 @@ outcome inline in its header and portals its menu into the dialog. The viewer's 
 path. A missing or unreadable preview has no download or copy action; revealing a
 missing file reports an error. These actions do not move or overwrite the
 original scratch file.
+
+The same viewer implementation also serves transcript images (local and
+remote Markdown images and user image attachments, see
+`docs/spec/04-ux/08-component-spec.md`); this gallery keeps its own labels
+("Generated image N"), download names, and behavior.
 
 The renderer owns successful-result previews in the conversation. The bundled
 imagegen skill confirms generation in text and reports failures, but does not

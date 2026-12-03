@@ -392,6 +392,8 @@ export const ko = {
       error: "이미지를 불러올 수 없습니다",
       retry: "다시 시도",
       position: "{{current}} / {{total}}",
+      open: "이미지 보기",
+      openInBrowser: "브라우저에서 열기",
     },
     emptyTitle: "무엇을 만들어 볼까요?",
     emptyTitleInProject: "{{project}}에서 무엇을 만들어 볼까요?",

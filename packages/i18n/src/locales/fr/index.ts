@@ -387,6 +387,8 @@ export const fr = {
       error: "Impossible de charger cette image",
       retry: "Réessayer",
       position: "{{current}} sur {{total}}",
+      open: "Afficher l’image",
+      openInBrowser: "Ouvrir dans le navigateur",
     },
     "emptyTitle": "Que puis-je vous aider à créer ?",
     "emptyTitleInProject": "Que pouvons-nous construire dans {{project}} ?",
