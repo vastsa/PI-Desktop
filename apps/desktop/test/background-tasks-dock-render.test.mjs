@@ -58,9 +58,10 @@ async function withDockRender(run) {
     const { TaskDock } = await server.ssrLoadModule("/src/components/TaskDock.tsx");
     const { ComposerDock } = await server.ssrLoadModule("/src/components/ComposerDock.tsx");
     const { useAppStore } = await server.ssrLoadModule("/src/stores/app-store.ts");
-    const { useModesStore } = await server.ssrLoadModule("/src/features/modes/modes-store.ts");
+    const { applyModeRun, useModesStore } = await server.ssrLoadModule("/src/features/modes/modes-store.ts");
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
+    let runRevision = 0;
     const render = (fixture, stackProps) => {
       const sessionId = "session-dock-render";
       // The checklist side is the only other content the container can show.
@@ -71,9 +72,9 @@ async function withDockRender(run) {
         sessionTodos: snapshot ? { [sessionId]: snapshot } : {},
         runningSessions: fixture.sessionRunning ? { [sessionId]: true } : {},
       });
-      Object.assign(useModesStore.getInitialState(), {
-        runs: fixture.run ? { [sessionId]: { sessionId, ...fixture.run } } : {},
-      });
+      if (fixture.run) applyModeRun(sessionId, { sessionId, revision: ++runRevision, ...fixture.run });
+      else useModesStore.setState({ runs: {} });
+      Object.assign(useModesStore.getInitialState(), { runs: useModesStore.getState().runs });
       globalThis.__piDockFixture = fixture;
       return renderToStaticMarkup(
         createElement(
