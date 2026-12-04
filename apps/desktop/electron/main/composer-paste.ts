@@ -4,7 +4,8 @@ import {
   mkdir,
   realpath,
   stat,
-  writeFile,
+  open,
+  rm,
 } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { basename, extname, isAbsolute, join } from "node:path";
@@ -96,7 +97,11 @@ function scratchPasteRoot(dataDir: string, sessionId: string): string {
 }
 
 function pastedOutputPath(root: string, name: string): string {
-  return join(root, `pasted-${randomUUID()}-${name}`);
+  const prefix = `pasted-${randomUUID()}`;
+  const leaf = `${prefix}-${name}`;
+  if (Buffer.byteLength(leaf) <= 255) return join(root, leaf);
+  const extension = extname(name);
+  return join(root, Buffer.byteLength(prefix + extension) <= 255 ? prefix + extension : prefix);
 }
 
 /**
@@ -149,7 +154,13 @@ export async function saveComposerPasteFiles(
   return Promise.all(
     prepared.map(async ({ bytes, mimeType, name }) => {
       const path = pastedOutputPath(root, name);
-      await writeFile(path, bytes, { flag: "wx" });
+      const output = await open(path, "wx", 0o600);
+      try {
+        try { await output.writeFile(bytes); } finally { await output.close(); }
+      } catch (error) {
+        await rm(path, { force: true });
+        throw error;
+      }
       return {
         path,
         name,
@@ -159,6 +170,27 @@ export async function saveComposerPasteFiles(
       };
     }),
   );
+}
+
+/**
+ * Decide, in order, which native disk files can be copied as image
+ * attachments within the same per-file and batch bounds that
+ * importComposerFiles enforces. Files that do not fit are left for the
+ * caller's metadata-only reference flow instead of failing the whole paste.
+ */
+export function selectImportableComposerImages(
+  files: ReadonlyArray<{ path: string; size: number }>,
+): boolean[] {
+  let totalBytes = 0;
+  return files.map(({ path, size }) => {
+    const name = basename(path);
+    if (!isImageFile(name, mimeTypeForPath(path))) return false;
+    if (size > MAX_FILE_BYTES || totalBytes + size > MAX_TOTAL_BYTES) {
+      return false;
+    }
+    totalBytes += size;
+    return true;
+  });
 }
 
 /**

@@ -4,8 +4,10 @@ const PICKER_TOKEN_TTL_MS = 60_000;
 const MAX_PENDING_PICKER_SELECTIONS = 32;
 const PICKER_TOKEN_RE = /^[0-9a-f-]{36}$/i;
 
+export type SelectedClipboardFile = { path: string; dev: number; ino: number };
+
 type PendingPickerSelection = {
-  paths: string[];
+  paths: (string | SelectedClipboardFile)[];
   senderId: number;
   expiresAt: number;
 };
@@ -23,7 +25,7 @@ function pruneExpired(now: number) {
  * short-lived, sender-bound capability for the next import call.
  */
 export function rememberComposerPickerSelection(
-  paths: string[],
+  paths: (string | SelectedClipboardFile)[],
   senderId: number,
   now = Date.now(),
 ): string {
@@ -54,7 +56,7 @@ export function consumeComposerPickerSelection(
   token: unknown,
   senderId: number,
   now = Date.now(),
-): string[] {
+): (string | SelectedClipboardFile)[] {
   pruneExpired(now);
   if (typeof token !== "string" || !PICKER_TOKEN_RE.test(token)) {
     throw new Error("picker selection token is invalid");

@@ -3,6 +3,8 @@ import { basename, join, posix, win32 } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+import type { SelectedClipboardFile } from "./composer-picker.ts";
+
 type NativeClipboard = {
   readBuffer(format: string): Buffer;
 };
@@ -103,7 +105,7 @@ export async function nativeClipboardPaths(
 /** Capture native paths without reading file contents. */
 export async function readComposerClipboardDirectories(
   clipboard: NativeClipboard,
-  rememberFiles: (paths: string[]) => string,
+  rememberFiles: (paths: SelectedClipboardFile[]) => string,
   capturePaths: () => Promise<string[]> = async () => nativeClipboardPaths(clipboard),
 ): Promise<{
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
@@ -115,10 +117,10 @@ export async function readComposerClipboardDirectories(
     const canonical = await realpath(path);
     const metadata = await stat(canonical);
     if (!metadata.isDirectory() && !metadata.isFile()) throw new Error("clipboard item is not a file or directory");
-    return { path: canonical, name: basename(path) || path, directory: metadata.isDirectory() };
+    return { path: canonical, name: basename(path) || path, directory: metadata.isDirectory(), dev: metadata.dev, ino: metadata.ino };
   }));
   if (!entries.length) return null;
-  const files = entries.filter(entry => !entry.directory).map(entry => entry.path);
+  const files = entries.filter(entry => !entry.directory).map(({ path, dev, ino }) => ({ path, dev, ino }));
   return {
     items: entries.map(entry => entry.directory
       ? { kind: "directory", path: entry.path, name: entry.name }
