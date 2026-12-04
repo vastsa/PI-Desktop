@@ -4602,12 +4602,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private async resolveSubagentModel(
     key: string,
-    signal?: AbortSignal,
+    parentEnded: () => boolean,
   ): Promise<RuntimeProviderConfig | undefined> {
     const grants = this.subagentOverrideProviders;
-    const cancelled = () => signal?.aborted || this.disposed || this.runCancelled ||
-      this.turnHadError || grants !== this.subagentOverrideProviders;
-    if (cancelled()) return undefined;
+    if (parentEnded()) return undefined;
     const cached = grants[key];
     if (cached) return cached;
     try {
@@ -4615,7 +4613,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         "provider.resolveSubagentModel",
         { key },
       );
-      if (cancelled()) return undefined;
+      if (parentEnded()) return undefined;
       if (result && typeof result === "object" && "modelId" in result) {
         const provider = result;
         const pinned = this.subagentProviders[key];
@@ -4833,7 +4831,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resumedChainProvider(
     chain: DelegationChain,
     definition: SubagentDefinition,
-    signal?: AbortSignal,
+    parentEnded: () => boolean,
   ): Promise<RuntimeProviderConfig | undefined> {
     const modelId = chain.latestModelId?.trim().toLowerCase();
     if (!modelId) return undefined;
@@ -4847,7 +4845,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       candidate?.modelId.trim().toLowerCase() === modelId;
     if (chain.latestModelKey) {
       const keyed = binding(chain.latestModelKey) ??
-        await this.resolveSubagentModel(chain.latestModelKey, signal);
+        await this.resolveSubagentModel(chain.latestModelKey, parentEnded);
       // A known binding must not silently become a different account with the
       // same model id after its grant disappears.
       return matches(keyed) ? keyed : undefined;
@@ -5008,6 +5006,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const taskEpoch = this.turnEpoch;
         const parentEnded = () => signal?.aborted || this.disposed || this.runCancelled ||
           this.turnHadError || taskEpoch !== this.turnEpoch;
+        const parentEndedMessage = `The parent turn ended before delegation could ${resume ? "resume" : "start"}.`;
         let provider: RuntimeProviderConfig | undefined;
         if (modelOverride) {
           if (this.isDefinitionPinOverride(definition, modelOverride)) {
@@ -5025,10 +5024,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ? this.subagentProviders[modelOverride]
               : this.subagentOverrideProviders[modelOverride];
             if (!provider) {
-              provider = await this.resolveSubagentModel(modelOverride, signal);
+              provider = await this.resolveSubagentModel(modelOverride, parentEnded);
             }
-            if (signal?.aborted || this.runCancelled) {
-              return this.subagentToolError(toolCallId, "The parent turn ended before delegation could start.");
+            if (parentEnded()) {
+              return this.subagentToolError(toolCallId, parentEndedMessage);
             }
           }
           if (!provider) {
@@ -5079,10 +5078,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // run continues on the definition's current one and says so in its
         // lifecycle details, because refusing would strand the chain forever.
         const resumedProvider = resumedChain
-          ? await this.resumedChainProvider(resumedChain, definition, signal)
+          ? await this.resumedChainProvider(resumedChain, definition, parentEnded)
           : undefined;
         if (parentEnded()) {
-          return this.subagentToolError(toolCallId, `The parent turn ended before delegation could ${resume ? "resume" : "start"}.`);
+          return this.subagentToolError(toolCallId, parentEndedMessage);
         }
         // Authorization may yield while a parallel Task starts this chain.
         if (resume) {
@@ -5135,7 +5134,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           }
           if (parentEnded()) {
             void this.settleDelegateWorktree(worktreeKey, false, delegationId);
-            return this.subagentToolError(toolCallId, "The parent turn ended before delegation could start.");
+            return this.subagentToolError(toolCallId, parentEndedMessage);
           }
         }
         const controller = new AbortController();

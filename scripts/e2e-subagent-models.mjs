@@ -13,6 +13,7 @@ const events = [];
 const pending = new Map();
 const histories = new Map();
 let dynamicEnabled = true;
+let heldModelResolution;
 let sequence = 0;
 const server = createServer(async (req, res) => {
   try {
@@ -31,9 +32,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     const first = scenario && isParent && !scenario.called;
-    if (first) scenario.called = true;
+    if (first) {
+      scenario.called = true;
+      scenario.toolCallId = `call_${++sequence}`;
+    }
     const delta = first
-      ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++sequence}`, type: "function", function: { name: "Task", arguments: JSON.stringify(scenario.args) } }] }
+      ? { role: "assistant", tool_calls: [{ index: 0, id: scenario.toolCallId, type: "function", function: { name: "Task", arguments: JSON.stringify(scenario.args) } }] }
       : { role: "assistant", content: "Fixture finished." };
     const base = { id: `chatcmpl-${++sequence}`, object: "chat.completion.chunk", created: 1, model: payload.model };
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -113,9 +117,13 @@ const lines = readNdjsonLines(child.stdout, (line) => {
     const { method, params } = message.params;
     if (method === "provider.resolveSubagentModel") {
       resolutions.push(params.key);
-      send(params.key === "fixture/dynamic" && dynamicEnabled
+      const reply = params.key === "fixture/dynamic" && dynamicEnabled
         ? { id: message.id, result: model("dynamic") }
-        : { id: message.id, error: { code: -32000, message: "model is not enabled for delegation" } });
+        : { id: message.id, error: { code: -32000, message: "model is not enabled for delegation" } };
+      if (heldModelResolution && params.key === "fixture/dynamic") {
+        assert.equal(heldModelResolution.reply, undefined, "only one authorization reply may be held");
+        heldModelResolution.reply = reply;
+      } else send(reply);
     } else {
       send({ id: message.id, result: method === "session.get" ? { session: { messages: histories.get(params.id) ?? [] } } : {} });
     }
@@ -138,11 +146,35 @@ function rpc(method, params) {
 }
 async function until(predicate) {
   const deadline = Date.now() + 15_000;
-  while (!predicate()) {
+  while (!(await predicate())) {
     assert.ok(Date.now() < deadline, `sidecar scenario timed out\n${stderr}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+async function abortBeforeModelReply(sessionId, turnId, held) {
+  await until(() => held.reply !== undefined);
+  const target = { sessionId, expectedTurnId: turnId };
+  await rpc("agent.steeringContext", target);
+  const releaseAfterAbort = async () => {
+    // Abort waits for turn settlement, so use the steering gate to observe
+    // cancellation before releasing the model reply that lets it settle.
+    await until(async () => {
+      try {
+        await rpc("agent.steeringContext", target);
+        return false;
+      } catch (error) {
+        if (!String(error).includes("TURN_NOT_FOUND")) throw error;
+        return true;
+      }
+    });
+    heldModelResolution = undefined;
+    send(held.reply);
+  };
+  const [result] = await Promise.all([rpc("agent.abort", { sessionId, turnId }), releaseAfterAbort()]);
+  assert.equal(result.ok, true, "the sidecar must abort the matching turn");
+}
+
 async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionId = id, options = {}) {
   const inheritCatalog = options.inheritCatalog === true;
   const fallbackModels = options.fallbackModels;
@@ -157,7 +189,10 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   const marker = `scenario-${id}`;
   if (options.history) histories.set(sessionId, options.history);
   const before = requests.length;
-  scenarios.set(id, { marker, args: { ...args, task: `Complete fixture ${id}.` } });
+  const scenario = { marker, args: { ...args, task: `Complete fixture ${id}.` } };
+  scenarios.set(id, scenario);
+  const held = options.cancelDuringResolution ? {} : undefined;
+  heldModelResolution = held;
   await rpc("agent.prompt", {
     sessionId, turnId: id, content: marker, mode: "agent", provider: model("parent"), thinkingLevel: "off",
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -166,6 +201,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     pluginSkills: inheritCatalog ? fixtureSkills : undefined,
     subagentProviders: { ...bindings, ...options.bindings }, subagentModelKeys: keys,
   });
+  if (held) await abortBeforeModelReply(sessionId, id, held);
   await until(() => events.some((e) => e.sessionId === sessionId && e.turnId === id && e.event.type === "agent_end" && !e.parentToolCallId));
   const captured = requests.slice(before);
   const parent = captured.find((p) => p.tools?.some((t) => t.function?.name === "Task"));
@@ -175,7 +211,13 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
   assert.ok(parent.tools.find((t) => t.function?.name === "Task").function.description.includes(`Default model: fixture/${primaryModel}`));
   const delegates = captured.filter((p) => !p.tools?.some((t) => t.function?.name === "Task"));
   assert.ok(delegates.every((p) => p.fixtureAccount !== "private-account"), "resume must not send a request using another definition's private binding");
-  if (expectedModel) assert.deepEqual(delegates.map((p) => p.model), options.expectedAttempts ?? [expectedModel]);
+  const taskEnd = events.find((e) => e.sessionId === sessionId && e.turnId === id &&
+    e.event.type === "tool_end" && e.event.toolCallId === scenario.toolCallId)?.event;
+  if (held) {
+    assert.equal(delegates.length, 0, "a stopped Task must not issue a child provider request");
+    assert.equal(taskEnd?.isError, true, "a stopped Task must not report success");
+    assert.equal(taskEnd?.result?.details?.delegationId, undefined, "a stopped Task must not start a delegate");
+  } else if (expectedModel) assert.deepEqual(delegates.map((p) => p.model), options.expectedAttempts ?? [expectedModel]);
   else {
     assert.equal(delegates.length, 0, "forbidden override must not issue a provider request");
     assert.ok(captured.some((p) => p.messages.some((m) => m.role === "tool" && JSON.stringify(m.content).includes("not available for delegation"))));
@@ -265,7 +307,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     }
   }
   if (!fallbackModels) console.log(`PASS E2E-166 ${id}`);
-  return rpc("agent.testRuntimeIdentity", { sessionId });
+  return { ...(await rpc("agent.testRuntimeIdentity", { sessionId })), delegationId: taskEnd?.result?.details?.delegationId };
 }
 try {
   await run("private-cross-definition", { agent: "explorer", model: "fixture/private" });
@@ -282,6 +324,17 @@ try {
   const revoked = await run("on-demand-revoked", { agent: "explorer", model: "fixture/dynamic" }, undefined, ["fixture/allowed"], "demand");
   assert.equal(revoked.runtimeId, demand.runtimeId, "revocation must work even when the launch catalog is unchanged");
   dynamicEnabled = true;
+  let task = { agent: "explorer", model: "fixture/dynamic" };
+  for (const kind of ["override", "resume"]) {
+    const before = resolutions.length;
+    const stopped = await run(`stop-during-${kind}`, task, undefined, undefined, "stopped-admission", { cancelDuringResolution: true });
+    assert.deepEqual(resolutions.slice(before), ["fixture/dynamic"]);
+    const retried = await run(`retry-after-stopped-${kind}`, task, "dynamic", undefined, "stopped-admission");
+    assert.equal(retried.runtimeId, stopped.runtimeId, "the next Task must reauthorize in the same runtime");
+    assert.deepEqual(resolutions.slice(before), ["fixture/dynamic", "fixture/dynamic"]);
+    assert.ok(retried.delegationId, "the newly authorized Task must start");
+    task = { agent: "explorer", resume: retried.delegationId };
+  }
   const restartedHistory = [
     { id: "old-task", role: "tool", content: "", createdAt: "2026-09-21T00:00:00.000Z", toolName: "Task", toolCallId: "old-task",
       toolArgs: { agent: "explorer", task: "Inspect the fixture." }, toolStatus: "success",

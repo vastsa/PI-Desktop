@@ -270,10 +270,10 @@ before the host sees the call (D273):
 
 After schema validation the runtime requires one value for the canonical
 argument. A single spelling or multiple spellings with identical values count
-as one; an absent argument or different values fail with `INVALID_ARGUMENT`
-before path instruction loading, file batch registration, or execution. A
-conflict error names the spellings and tells the model to send only the
-canonical name.
+as one. Missing arguments and conflicting values are rejected before path
+instruction loading, file batch registration, or execution. An Agent turn
+returns the validation message as text, not a structured error code. A conflict
+message names the spellings and tells the model to send only the canonical name.
 
 `Bash.timeout` accepts up to 100000000 in the schema so a
 millisecond value validates: a value above the honoured 21,600-second ceiling
