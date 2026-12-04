@@ -559,6 +559,12 @@ export function createTranscriptSlice({
         }
         throw abortResult.reason;
       }
+      if (abortResult.value?.settledByCrash) {
+        // The terminal event already settled the named turn. A follow-up
+        // can start while Stop is awaiting its response.
+        submittedDraft?.resolveAbort?.(false);
+        return;
+      }
       set((current) => ({
         pendingPermissions: clearSessionPermissions(
           current.pendingPermissions,

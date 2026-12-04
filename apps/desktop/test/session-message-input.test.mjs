@@ -196,3 +196,37 @@ test("abort waits for prompt admission before dispatching to the sidecar", async
   assert.deepEqual(finishedTurns, [["target", "aborted", "TURN_ABORTED", { turnId: "turn-1" }]]);
   assert.deepEqual(calls.slice(0, 2), ["settings.get", "session.get"]);
 });
+
+test("a Stop acknowledged by crash recovery does not fail when its transport disappears", async () => {
+  const handlers = new Map();
+  const activeTurns = new Map([["target", "turn-1"]]);
+  const stopped = [];
+  let sidecar = {
+    async call(method, params) {
+      assert.equal(method, "agent.abort");
+      assert.equal(params.turnId, "turn-1");
+      assert.deepEqual(stopped, [["target", "turn-1"]]);
+      sidecar = null;
+      throw new Error("agent sidecar exited");
+    },
+  };
+  registerAgentIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => null,
+    getSidecar: () => sidecar,
+    getAgentHostBridge: () => null,
+    activeTurns,
+    logger: { app() {} },
+    acquireSessionOperation: async () => () => {},
+    lockAbortReason: (...args) => stopped.push(args),
+    approvedExecutionIdsBySession: new Map(),
+    claimedExecutionSessions: new Map(),
+    agentExtensions: { cancelPrompts() {} },
+    cancelSessionTools() {},
+    async finishTurn() {},
+  });
+  const abort = handlers.get(IPC.invoke.agentAbort);
+  assert.deepEqual(await abort({ sessionId: "target" }), {
+    ok: true, aborted: true, settledByCrash: true,
+  });
+});

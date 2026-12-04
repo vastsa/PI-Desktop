@@ -810,6 +810,14 @@ operation settles on its matching `compaction_end`, and threshold/overflow
 compaction stays inside the active agent run. There is no pre-computed phase to
 distinguish (D203).
 
+If a Desktop-managed turn loses the sidecar, Main uses the existing
+`message_end` and `error` events with the affected turn id. It sends any
+recovered reply before the terminal event. An in-flight `agent/abort` that
+loses its transport after recording Stop acknowledges the abort with
+`{ ok: true, aborted: true, settledByCrash: true }`; the terminal `TURN_ABORTED`
+event has already handled renderer settlement, so the response must not
+settle a potentially newer turn again.
+
 `compaction_end.mark` is present whenever a checkpoint was installed. It is the
 renderer's whole view of that compaction: `id`, the `throughMessageId` anchor the
 transcript row sits after, `generation` (how many checkpoints this session has

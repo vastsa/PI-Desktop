@@ -1,5 +1,6 @@
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
-import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@pi-desktop/host-runtime";
+import { randomUUID } from "node:crypto";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
+import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown, type InflightCheckpointer } from "@pi-desktop/host-runtime";
 import type { RuntimeState } from "./context";
 import type {
   SessionCoordination,
@@ -16,7 +17,7 @@ import type {
 export type FinishTurnOptions = {
   turnId: string;
   createNotification?: boolean;
-  recoverInflight?: boolean;
+  sidecarCrashCode?: string;
 };
 
 /**
@@ -62,6 +63,8 @@ export type PlanRuntimeDependencies = {
    */
   announceTurnEnded: (payload: TurnEndedPayload) => void;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
+  inflightCheckpointer: Pick<InflightCheckpointer, "flush" | "settle">;
+  persistInterruptionMessage: (sessionId: string, turnId: string, message: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   isQuitting: () => boolean;
@@ -92,6 +95,8 @@ export function createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent,
+  inflightCheckpointer,
+  persistInterruptionMessage,
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting,
@@ -135,7 +140,11 @@ function hostTurnStatus(
 function hostTurnError(
   reason: TurnEndReason,
   errorCode: string | undefined,
+  crashError?: AppError,
 ): { code: string; message: string; retriable: boolean; traceId: string } | undefined {
+  if (crashError) {
+    return { ...crashError, retriable: false, traceId: "" };
+  }
   if (reason !== "error") return undefined;
   const code = errorCode ?? "TURN_ERROR";
   return { code, message: code, retriable: false, traceId: "" };
@@ -153,7 +162,7 @@ function hostTurnError(
 function finishTurn(
   sessionId: string,
   status: TurnEndReason,
-  errorCode: string | undefined,
+  reportedErrorCode: string | undefined,
   options: FinishTurnOptions,
 ): Promise<void> {
   const id = sessionId.trim();
@@ -189,7 +198,16 @@ function finishTurn(
   // Nothing below may read or delete state by session id again: a newer turn can
   // start while this one unwinds, and everything keyed by the session alone is
   // then its data.
-  const reason = peekAbortReason(id, turnId) ?? status;
+  const abortReason = peekAbortReason(id, turnId);
+  const reason = abortReason ?? status;
+  const { sidecarCrashCode } = options;
+  const crashError: AppError | undefined = sidecarCrashCode && !abortReason
+    ? { code: sidecarCrashCode, message: "Agent sidecar exited unexpectedly" }
+    : undefined;
+  const interruption = sidecarCrashCode
+    ? crashError ?? { code: ErrorCodes.TURN_ABORTED, message: "Turn aborted" }
+    : undefined;
+  const errorCode = interruption?.code ?? reportedErrorCode;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
   const runId = scheduledRunsBySession.get(id);
@@ -198,10 +216,23 @@ function finishTurn(
   const createNotification =
     options.createNotification ??
     (!wasPlanSubmission && shouldCreateTaskNotification(id));
-  const recoverInflight = options.recoverInflight === true;
+  const ownsLiveTurn = () => !isQuitting() && isActiveTurn(id, turnId);
 
   const runFinalization = async (): Promise<void> => {
     try {
+      if (interruption) {
+        // Claim before the Stop RPC's rejection can also start finalization.
+        if (!isActiveTurn(id, turnId)) return;
+        await runtimeState.host?.call("plans.abort", { sessionId: id }).catch((error: unknown) => {
+          logger.app("runtime", "warn", "crash recovery could not abort pending plan", {
+            sessionId: id, data: String(error),
+          });
+        });
+        if (!isActiveTurn(id, turnId)) return;
+        await inflightCheckpointer.flush(id);
+        if (!isActiveTurn(id, turnId)) return;
+        inflightCheckpointer.settle(id);
+      }
       if (runtimeState.host) {
         try {
           const result = await runtimeState.host.call<{
@@ -216,7 +247,7 @@ function finishTurn(
             ...(turnUsage ? { usage: turnUsage } : {}),
             // The reply can no longer finish on its own: promote its last
             // checkpoint instead of waiting for a final row that never comes.
-            ...(recoverInflight ? { recoverInflight: true } : {}),
+            ...(interruption ? { recoverInflight: true } : {}),
           });
           settledTurnId = turnId;
           if (result.notification) {
@@ -224,7 +255,7 @@ function finishTurn(
               notification: result.notification,
             });
           }
-          if (result.recovered) {
+          if (result.recovered && (!interruption || ownsLiveTurn())) {
             // Settle the renderer's streaming row the same way a final
             // message_end would have, so it does not stay "streaming" forever.
             emitAgentEvent({
@@ -240,6 +271,36 @@ function finishTurn(
             data: String(e),
           });
         }
+      }
+
+      if (interruption && ownsLiveTurn()) {
+        const ts = Date.now();
+        const identity = { sessionId: id, turnId, ts };
+        if (crashError) {
+          const message: UiMessage = {
+            id: randomUUID(),
+            role: "assistant",
+            turnId,
+            content: "",
+            createdAt: new Date(ts).toISOString(),
+            status: "error",
+            isError: true,
+            error: crashError,
+          };
+          await persistInterruptionMessage(id, turnId, message).catch((error: unknown) => {
+            logger.app("persistence", "warn", "interruption message enqueue failed", {
+              sessionId: id, data: String(error),
+            });
+          });
+          if (!ownsLiveTurn()) return;
+          emitAgentEvent({ ...identity, event: { type: "message_end", message } });
+        }
+        // A renderer error settles the transcript; Agent Host records an
+        // interruption (not a failure) when this finalization releases.
+        sendToRenderer(IPC.event.agentMessage, {
+          ...identity,
+          event: { type: "error", error: interruption },
+        } satisfies AgentEventEnvelope);
       }
 
       if (runId && runtimeState.host) {
@@ -312,12 +373,12 @@ function finishTurn(
     // settlement closes the turn in the module, which also releases the queue it
     // was holding. `kick` stays as the belt-and-braces retry for a turn the module
     // never saw.
-    if (!isQuitting()) {
+    if (!isQuitting() && (!interruption || !activeTurns.has(id))) {
       runtimeState.agentHostBridge?.endTurn(
         id,
         turnId,
         hostTurnStatus(reason),
-        hostTurnError(reason, errorCode),
+        hostTurnError(reason, errorCode, crashError),
       );
       runtimeState.agentHostBridge?.agentHost.kick(id);
     }

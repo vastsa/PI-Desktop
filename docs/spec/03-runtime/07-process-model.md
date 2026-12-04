@@ -261,6 +261,18 @@ checkpoint of every running session is flushed and `session.endTurn` is asked
 to `recoverInflight`, so the streamed text becomes the turn's `aborted` row
 instead of vanishing with the process.
 
+The checkpoint includes text already present in the first assistant snapshot,
+even when the provider emits no subsequent delta before the interruption.
+For a Desktop-managed turn, Electron Main cancels live extension prompts and
+plugin tools on sidecar exit. It restores the checkpoint before delivering a
+terminal renderer event, so the foreground and background sessions both stop
+showing a running turn or tool. If Stop was already recorded for that turn,
+it ends as `TURN_ABORTED` without a crash card. Otherwise the classified crash
+error is appended to the transcript (or spooled in the persistence outbox if
+the Host cannot accept it) and Agent Host records an interruption. The
+finalizer checks turn ownership after recovery and persistence awaits. Queued
+prompts wait for settlement and a configured replacement sidecar.
+
 Minimizing the main window is a resident-shell action, not an application
 shutdown. On Windows/Linux, explicit application minimize actions use the
 native taskbar transition and keep the process alive; clicking the Windows

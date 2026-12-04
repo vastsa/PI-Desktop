@@ -768,7 +768,8 @@ export function registerAgentIpc({
   });
 
   handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string }) => {
-    if (!sidecar) throw new Error("sidecar unavailable");
+    const abortSidecar = sidecar;
+    if (!abortSidecar) throw new Error("sidecar unavailable");
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -794,10 +795,14 @@ export function registerAgentIpc({
       // An open extension prompt resolves with its abort value (spec 16 §9).
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
-      result = await sidecar.call("agent.abort", {
+      result = await abortSidecar.call("agent.abort", {
         ...req,
         ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
       });
+    } catch (error) {
+      if (!abortedTurnId || getSidecar() === abortSidecar) throw error;
+      // The exit handler owns recovery and sees the Stop lock above.
+      result = { ok: true, aborted: true, settledByCrash: true };
     } finally {
       // A turn that already stopped owning the session is refused inside the
       // finalizer, so the identity captured above is the only one used here.

@@ -738,6 +738,9 @@ const planRuntime = createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  inflightCheckpointer,
+  persistInterruptionMessage: (sessionId, turnId, message) =>
+    eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
@@ -800,7 +803,6 @@ const sidecarRuntime = createSidecarRuntime({
   activeTurns,
   approvedExecutionIdsBySession,
   claimedExecutionSessions,
-  inflightCheckpointer,
   finishTurn,
   isStaleTerminalEvent,
   finishApprovedExecution,
@@ -1115,7 +1117,8 @@ registerApplicationStartup({
   updater,
   modelsDevCatalog,
   plugins,
-  isSessionBusy,
+  isSessionBusy: (sessionId) =>
+    isSessionBusy(sessionId) || sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
   getHost,
   getMainWindow,
   sendToRenderer,

@@ -2,7 +2,7 @@
 // Exercise the built desktop and its real Host and sidecar with a local
 // provider. Chromium and proxy-aware child traffic cannot reach the internet.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -50,6 +50,17 @@ if (process.argv.includes("--require-isolated-network")) {
   assert.ok(Object.values(networkInterfaces()).flat().every((address) => address.internal),
     "Use a network namespace with only loopback enabled");
 }
+
+const testSidecarCrash = process.argv.includes("--agent-crash");
+if (testSidecarCrash) {
+  assert.ok(["darwin", "linux"].includes(process.platform), "The sidecar crash probe needs POSIX signals");
+}
+const crashProbes = [
+  { prompt: "Test a crash during this reply.", partial: "Saved before the crash", stopped: false },
+  { prompt: "Test stopping just before a crash.", partial: "Saved before Stop", stopped: true },
+];
+const followUpPrompt = "Continue after the interruption.";
+const followUpReply = "Follow-up completed on the replacement runtime";
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -132,6 +143,8 @@ const provider = createServer(async (req, res) => {
   modelRequests.push(request);
   const latestPrompt = request.messages.findLast((message) => message.role === "user");
   const isMcpTurn = JSON.stringify(latestPrompt?.content ?? "").includes(mcpPrompt);
+  const crashProbe = testSidecarCrash && crashProbes.find(({ prompt }) => latestPrompt?.content === prompt);
+  const isFollowUp = testSidecarCrash && latestPrompt?.content === followUpPrompt;
   if (isMcpTurn) mcpModelRequests.push(request);
   const sawTool = request.messages.at(-1)?.role === "tool";
   const toolName = isMcpTurn ? mcpTool : "read";
@@ -150,6 +163,14 @@ const provider = createServer(async (req, res) => {
     choices: [{ index: 0, delta: change, finish_reason: reason }],
   }) + "\n\n";
   res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (crashProbe && sawTool) {
+    res.write(frame({ role: "assistant", content: crashProbe.partial }, null));
+    return;
+  }
+  if (isFollowUp) {
+    res.end(frame({ role: "assistant", content: followUpReply }, null) + frame({}, "stop") + "data: [DONE]\n\n");
+    return;
+  }
   res.end(frame(delta, null) + frame({}, sawTool ? "stop" : "tool_calls") + "data: [DONE]\n\n");
 });
 const proxy = createServer((req, res) => {
@@ -171,7 +192,7 @@ const workspace = join(scratch, "offline-test-project");
 let app;
 let socket;
 let output = "";
-try {
+desktopChecks: try {
   await mkdir(workspace);
   await writeFile(join(workspace, "note.txt"), marker + "\n");
   const [providerUrl, proxyUrl] = await Promise.all([listen(provider), listen(proxy)]);
@@ -201,6 +222,7 @@ try {
   // Chromium. An inherited process proxy alone would miss browser traffic.
   let legacyProviderId;
   let savedTaskId;
+  const recoverySessions = [];
   const setupHost = new Host(hostBinary, env.PI_DESKTOP_DATA_DIR, {
     env: { ...env, PI_DESKTOP_DISABLE_PLUGIN_MARKET: "1", PI_DESKTOP_DISABLE_SCHEDULED_TASKS: "0" }, quiet: true,
   });
@@ -229,6 +251,20 @@ try {
       title: "Existing schedule", prompt: "Keep this record", cadence: "manual",
     });
     savedTaskId = task.id;
+    if (testSidecarCrash) {
+      const { provider: recoveryProvider } = await setupHost.call("providers.create", {
+        name: "Crash recovery fixture", vendorKey: "custom", baseUrl: providerUrl + "/v1",
+        authKind: "none", apiStyle: "chat_completions", defaultModelId: manualModel,
+        models: [bindingForCustomModel(manualModel)],
+      });
+      for (const probe of crashProbes) {
+        const { session: recovery } = await setupHost.call("session.create", {
+          title: probe.prompt, projectPath: workspace, mode: "agent",
+          providerId: recoveryProvider.id, modelId: manualModel, permissionMode: "auto",
+        });
+        recoverySessions.push({ ...probe, sessionId: recovery.id });
+      }
+    }
   } finally {
     await setupHost.stop();
   }
@@ -307,6 +343,18 @@ try {
     ".find(el => !el.disabled && el.textContent.trim() === " + JSON.stringify(label) + ");" +
     "if (!button) return false; button.click(); return true; })()",
   ), label);
+  const click = (selector) => until(() => evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el || el.disabled) return false;
+    el.click();
+    return true;
+  })()`), selector);
+  const typeComposer = (text) => cdp("Input.insertText", { text });
+  const stopDesktop = async () => {
+    socket.close();
+    app.kill("SIGTERM");
+    await Promise.race([exited, delay(5000, undefined, { ref: false })]);
+  };
   await until(async () => (await wire(IPC.invoke.appGetVersion)).data?.hostVersion, "healthy host");
   const status = await invoke(IPC.invoke.providersModelCatalogStatus);
   assert.equal(status.status.source, "bundled");
@@ -349,6 +397,11 @@ try {
   assert.deepEqual(mcpRequests, [], "Coding without MCP contacted the MCP fixture");
 
   await evaluate("document.querySelector('[data-surface=startup-guide] button[aria-label=Skip]')?.click()");
+  if (testSidecarCrash) {
+    await verifySidecarCrash();
+    await stopDesktop();
+    break desktopChecks;
+  }
   await until(() => evaluate("Boolean(document.querySelector('.composer-model-thinking-chip'))"), "model picker");
   await evaluate("document.querySelector('.composer-model-thinking-chip').click()");
   await until(() => evaluate("Boolean(document.querySelector('.composer-model-rail'))"), "open model menu");
@@ -405,12 +458,6 @@ try {
   await clickText(".provider-setup-dialog button", "Cancel");
 
   // Configure the HTTP MCP server through the same editor used for Milku.
-  const click = (selector) => until(() => evaluate(`(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
-    if (!el || el.disabled) return false;
-    el.click();
-    return true;
-  })()`), selector);
   const fill = (selector, value) => until(() => evaluate(`(() => {
     const input = document.querySelector(${JSON.stringify(selector)});
     if (!input) return false;
@@ -445,7 +492,6 @@ try {
   await clickText('.composer-permission-menu button[role="menuitemradio"]', "Ask every time");
   await until(() => evaluate("document.querySelector('.composer-permission .mode-chip')?.innerText.trim() === 'Ask every time'"),
     "session permission mode is Ask");
-  const typeComposer = (text) => cdp("Input.insertText", { text });
   const command = `/mcp:intranet:${mcpName}`;
   const menuOpen = () => evaluate('Boolean(document.querySelector(".composer-autocomplete.is-open"))');
   await evaluate('document.querySelector(".composer-input").focus()');
@@ -507,6 +553,92 @@ try {
   assert.ok(mcpModelRequests.some((request) => request.messages?.some((message) =>
     message.role === "tool" && JSON.stringify(message.content).includes(mcpMarker))));
 
+  async function verifySidecarCrash() {
+    const readLog = async (category) =>
+      (await readFile(join(env.PI_DESKTOP_DATA_DIR, "logs", "app", `${category}.log`), "utf8"))
+        .trim().split("\n").map((line) => JSON.parse(line));
+    const restartCount = async () => (await readLog("runtime"))
+      .filter(({ message }) => message === "sidecar restarted after crash").length;
+    const sidecarPid = () => {
+      const children = execFileSync("pgrep", ["-P", String(app.pid)], { encoding: "utf8" }).trim().split(/\s+/);
+      const commands = execFileSync("ps", ["-ww", "-p", children.join(","), "-o", "pid=,command="], { encoding: "utf8" });
+      const sidecars = [...commands.matchAll(/^\s*(\d+)\s+.*\/agent-runtime\/(?:dist\/)?sidecar\.js(?:[ \t]|$)/gm)];
+      assert.equal(sidecars.length, 1, "Only the test Electron's agent sidecar may be interrupted");
+      return Number(sidecars[0][1]);
+    };
+    const sendPrompt = async (content) => {
+      await evaluate('document.querySelector(".composer-input").focus()');
+      await typeComposer(content);
+      await click(".send-btn");
+    };
+    const visiblePane = 'document.querySelector(".session-pane[data-visible=true]")';
+    const visible = (text) => evaluate(`${visiblePane}?.innerText.includes(${JSON.stringify(text)})`);
+    const errorCount = () => evaluate(`${visiblePane}?.querySelectorAll("section.message-error").length`);
+    for (const probe of recoverySessions) {
+      const row = `[data-sidebar-session-row="${probe.sessionId}"]`;
+      await click(row);
+      await sendPrompt(probe.prompt);
+      await until(() => visible(probe.partial), "partial reply streamed");
+      assert.ok(await evaluate('Boolean(document.querySelector(".stop-btn"))'));
+      const checkpointPath = join(env.PI_DESKTOP_DATA_DIR, "sessions", `${probe.sessionId}.inflight.json`);
+      const checkpoint = await until(async () => {
+        const saved = await readFile(checkpointPath, "utf8").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return "";
+        });
+        return saved.includes(probe.partial) && JSON.parse(saved);
+      }, "partial reply checkpoint reached the Host");
+      if (!probe.stopped) {
+        await invoke(IPC.invoke.agentQueuePush, { sessionId: probe.sessionId, content: followUpPrompt });
+      }
+      const restarts = await restartCount();
+      const pid = sidecarPid();
+      try {
+        if (probe.stopped) {
+          process.kill(pid, "SIGSTOP");
+          await click(".stop-btn");
+          await until(async () => (await readLog("session")).some((entry) =>
+            entry.sessionId === probe.sessionId && entry.message === "prompt aborted"), "Host accepted Stop");
+        }
+      } finally {
+        process.kill(pid, "SIGKILL");
+      }
+      await until(async () => !(await evaluate('Boolean(document.querySelector(".stop-btn"))')), "interrupted turn became idle");
+      await until(async () => await restartCount() > restarts, "replacement sidecar ready");
+      assert.equal(await errorCount(), probe.stopped ? 0 : 1);
+      assert.equal(await evaluate('document.querySelectorAll(".toast.error").length'), 0);
+      if (probe.stopped) await until(() => visible("Stopped"), "Stop outcome visible");
+      const history = async () => (await invoke(IPC.invoke.sessionGet, probe.sessionId)).session.messages;
+      const rows = await history();
+      const recovered = rows.filter((entry) => entry.id === checkpoint.message.id);
+      assert.equal(recovered.length, 1, `one recovered reply in the durable transcript: ${JSON.stringify(rows)}`);
+      assert.equal(recovered[0].content, probe.partial);
+      assert.equal(recovered[0].status, "aborted");
+      await assert.rejects(readFile(checkpointPath), { code: "ENOENT" });
+      assert.ok(rows.some((entry) => entry.role === "tool" && entry.content.includes(marker)));
+      assert.equal(rows.filter((entry) => entry.error?.code === "AGENT_SIDECAR_CRASHED").length, probe.stopped ? 0 : 1);
+      await click(`[data-sidebar-session-row="${session.id}"]`);
+      await until(() => visible(finished), "opened a different session");
+      await click(row);
+      await until(async () => {
+        if (await visible(probe.partial)) return true;
+        await evaluate(`${visiblePane}?.querySelector(
+          '.turn-process > button[aria-expanded=false], .process-activity-group > button[aria-expanded=false]'
+        )?.click()`);
+        return false;
+      }, "reopened session shows the recovered reply");
+      if (probe.stopped) await sendPrompt(followUpPrompt);
+      await until(() => visible(followUpReply), "follow-up reached the replacement sidecar");
+      const settled = await until(async () => {
+        const messages = await history();
+        return messages.some((entry) => entry.content === followUpReply) && messages;
+      }, "follow-up persisted");
+      assert.equal(settled.filter((entry) => entry.content === followUpPrompt).length, 1);
+      assert.equal(settled.filter((entry) => entry.content === followUpReply).length, 1);
+      console.log(`PASS real sidecar exit: ${probe.stopped ? "Stop wins" : "crash settles and queued work resumes"}`);
+    }
+  }
+
   // An explicit browser request to a reserved test domain proves the
   // rejecting proxy is really in Chromium's path. Test it after measuring
   // the default startup and coding requests.
@@ -515,9 +647,8 @@ try {
   await wire(IPC.invoke.browserNavigate, { url: "https://" + probeHost + "/", sessionId: session.id });
   await until(() => blocked.some((request) => request === probeHost + ":443"), "offline proxy positive control");
   assert.ok(blocked.every((request) => request === probeHost + ":443"), JSON.stringify(blocked));
-  socket.close();
-  app.kill("SIGTERM");
-  await Promise.race([exited, delay(5000, undefined, { ref: false })]);
+  await stopDesktop();
+  console.log("PASS offline boot, local release notes in two languages, saved model editing, coding and MCP, and disabled scheduling");
 } catch (error) {
   console.error(output.slice(-6000));
   throw error;
@@ -534,4 +665,3 @@ try {
   }
   await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
 }
-console.log("PASS offline boot, local release notes in two languages, saved model editing, coding and MCP, and disabled scheduling");
