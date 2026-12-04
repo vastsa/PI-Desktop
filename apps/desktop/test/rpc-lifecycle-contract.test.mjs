@@ -316,10 +316,9 @@ test("sidecar crash reports carry the last stderr lines", () => {
   assert.match(runtimeSidecarSource, /classifySidecarCrash\(stderrTail\)/);
   assert.match(runtimeSidecarSource, /sidecarCrashErrorCode\(crash\.kind\)/);
   assert.match(runtimeSidecarSource, /crashKind: crash\.kind/);
-  assert.ok(
-    runtimeSidecarSource.includes(
-      "settleCrashedSession(sessionId, crashedTurnId, crashErrorCode)",
-    ),
+  assert.match(
+    runtimeSidecarSource,
+    /settleCrashedSession\(\s*sessionId,\s*crashedTurnId,\s*crashErrorCode\s*[,)]/,
     "the owning turn settles with the classified code",
   );
   assert.doesNotMatch(runtimeSidecarSource, /finishTurn\([^)]*"PLAN_APPROVAL_INTERRUPTED"/);

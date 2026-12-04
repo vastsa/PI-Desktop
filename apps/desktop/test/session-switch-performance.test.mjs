@@ -59,11 +59,12 @@ test("session reads use a bounded tail and load older pages on demand", () => {
   assert.match(pane, /onLoadOlder=\{\(\) => loadTranscriptPage\(sessionId, "before"\)\}/);
 });
 
-test("session reads are coalesced, bounded, and never globally serialized", () => {
+test("Desktop session reads are coalesced, bounded, and never globally serialized", () => {
   assert.match(store, /const SESSION_TRANSCRIPT_CACHE_LIMIT = 20/);
   assert.match(store, /const sessionDetailLoads = new Map/);
   assert.match(store, /const active = sessionDetailLoads\.get\(id\)/);
-  assert.match(sessionSlice, /const detailPromise = runtime\.loadSessionDetail\(id, \{/);
+  assert.match(sessionSlice, /const detailOptions = \{\s*messageLimit: 100,\s*contentLimit: 64 \* 1024,/);
+  assert.match(sessionSlice, /native \? api\.getSession\(id, detailOptions\) : runtime\.loadSessionDetail\(id, detailOptions\)/);
   assert.doesNotMatch(store, /sessionSelectionQueue/);
 });
 
@@ -81,9 +82,11 @@ test("only the latest navigation may commit a loaded transcript", () => {
     selection,
     /transcriptMovedWhileReading \? undefined : historyWindow/,
   );
+  const detailStart = selection.indexOf("const detailPromise = native ? undefined : readDetail();");
+  const alignmentStart = selection.indexOf("await runtime.queueWorkspaceAlignment");
   assert.ok(
-    selection.indexOf("const detailPromise = runtime.loadSessionDetail(id)") <
-      selection.indexOf("await runtime.queueWorkspaceAlignment"),
+    detailStart >= 0 && detailStart < alignmentStart,
+    "Desktop detail loading must start before workspace alignment is awaited",
   );
   // A warm switch must be revealed before any await, otherwise a session that is
   // already fully painted still waits for workspace alignment to show up.
@@ -92,8 +95,7 @@ test("only the latest navigation may commit a loaded transcript", () => {
     /commitSelection\(retainedMessages, true\)/,
   );
   assert.ok(
-    selection.indexOf("const retainedMessages") <
-      selection.indexOf("await runtime.queueWorkspaceAlignment"),
+    selection.indexOf("const retainedMessages") < alignmentStart,
     "the retained pane must be revealed before workspace alignment is awaited",
   );
   // Reusing an empty New Task slot is also a first-frame reveal: there is no
@@ -101,8 +103,7 @@ test("only the latest navigation may commit a loaded transcript", () => {
   assert.match(selection, /sessionIsReusableEmpty/);
   assert.match(selection, /commitSelection\(\[\], true, EMPTY_SESSION_WINDOW\)/);
   assert.ok(
-    selection.indexOf("commitSelection([], true, EMPTY_SESSION_WINDOW)") <
-      selection.indexOf("await runtime.queueWorkspaceAlignment"),
+    selection.indexOf("commitSelection([], true, EMPTY_SESSION_WINDOW)") < alignmentStart,
     "an empty destination must be revealed before workspace alignment is awaited",
   );
 });
@@ -185,17 +186,16 @@ test("reopening a running session never lets durable detail erase its live tail"
   assert.match(transcript, /firstCommit \|\| paneRevealed \? projection : deferredProjection/);
 });
 
-test("reopening an idle session keeps a completed live tail until the durable page has it (D324)", () => {
+test("reopening an idle Desktop session keeps a completed live tail until the durable page has it (D324)", () => {
   const selectBlock =
     sessionSlice.match(/selectSession: async[\s\S]*?\n    newSession: async/)?.[0] ?? "";
   assert.match(
     selectBlock,
-    /runningAtSelection \|\|\s*currentState\.runningSessions\[id\] === true \|\|\s*runtime\.liveSessionTranscripts\.has\(id\)/,
+    /runningAtSelection \|\|\s*currentState\.runningSessions\[id\] === true \|\|\s*\(!native && runtime\.liveSessionTranscripts\.has\(id\)\)/,
   );
-  assert.match(selectBlock, /durableCoversLiveSessionMessages\(/);
-  assert.doesNotMatch(
+  assert.match(
     selectBlock,
-    /if \(currentState\.runningSessions\[id\] !== true\) \{\s*liveSessionTranscripts\.delete\(id\);/,
+    /currentState\.runningSessions\[id\] !== true &&\s*durableCoversLiveSessionMessages\(detail\.session\?\.messages \?\? \[\], liveMessages\)\s*\) \{\s*runtime\.liveSessionTranscripts\.delete\(id\);/,
   );
   assert.match(store, /import \{\s*[\s\S]*durableCoversLiveSessionMessages,/);
   assert.match(

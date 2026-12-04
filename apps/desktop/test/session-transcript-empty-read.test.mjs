@@ -53,13 +53,13 @@ test("the empty read is retried once and then recovered instead of committed", (
   assert.match(composerStyle, /export function sessionReadLooksEmpty\(/);
   assert.match(
     sessionSlice,
-    /sessionReadLooksEmpty\(detail\.session\)[\s\S]{0,600}?await runtime\.loadSessionDetail\(id, \{/,
+    /sessionReadLooksEmpty\(detail\.session\)[\s\S]{0,600}?const reread = await readDetail\(\);/,
     "an empty durable window must be read once more",
   );
   assert.match(
     sessionSlice,
-    /sessionReadLooksEmpty\(reread\.session\)[\s\S]{0,500}?retained && retained\.length > 0[\s\S]{0,200}?commitSelection\(retained, true\)/,
-    "a still-empty read keeps what the user already has",
+    /sessionReadLooksEmpty\(reread\.session\)[\s\S]{0,500}?canShowCachedTranscript\(\) && retained && retained\.length > 0[\s\S]{0,200}?commitSelection\(retained, true\)/,
+    "a still-empty read may reuse only a transcript eligible for display",
   );
   assert.match(
     sessionSlice,
