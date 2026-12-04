@@ -319,6 +319,7 @@ export function registerPluginUiIpc({
         browserHost.setChromeSession(sessionId, typeof payload.tabId === "string" ? payload.tabId : undefined, location);
       }
       pluginViews.open({
+        sessionId,
         pluginId,
         viewId,
         locale: getUpdaterLocale(),
@@ -343,7 +344,7 @@ export function registerPluginUiIpc({
         else browserHost.closeSession(payload.sessionId);
         return { ok: true };
       }
-      pluginViews.close(String(payload?.pluginId ?? ""), String(payload?.viewId ?? ""));
+      pluginViews.close(String(payload?.pluginId ?? ""), String(payload?.viewId ?? ""), payload?.sessionId);
       return { ok: true };
     },
   );
@@ -375,7 +376,7 @@ export function registerPluginUiIpc({
       ) {
         browserHost.setChromeSession(sessionId);
       }
-      pluginViews.setVisible(pluginId, viewId, payload?.visible === true);
+      pluginViews.setVisible(pluginId, viewId, payload?.visible === true, sessionId);
       return { ok: true };
     },
   );

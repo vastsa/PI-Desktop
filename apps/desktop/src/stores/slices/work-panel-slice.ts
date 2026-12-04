@@ -1,3 +1,5 @@
+import type { SessionSummary } from "@pi-desktop/shared";
+import { receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
 import { api } from "../../lib/api";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
@@ -70,8 +72,10 @@ export function currentWorkPanelContext(state: AppState): WorkPanelContext {
 export function switchWorkPanelSession(
   state: AppState,
   nextSessionId?: string,
+  createdSession?: SessionSummary,
 ): Pick<
   AppState,
+  | "fileManagerTabReceipts"
   | "workPanelContexts"
   | "workPanelOpen"
   | "workPanelTabs"
@@ -84,12 +88,16 @@ export function switchWorkPanelSession(
     currentWorkPanelContext(state),
     nextSessionId,
   );
+  const session = createdSession ?? state.sessions.find((item) => item.id === nextSessionId);
+  const received = receiveFileManagerEntry(state, session, switched.visible);
+  const visible = received?.context ?? switched.visible;
   return {
-    workPanelContexts: switched.contexts,
-    workPanelOpen: switched.visible.open,
-    workPanelTabs: switched.visible.tabs,
-    activeWorkPanelTabId: switched.visible.activeTabId,
-    workPanelFileRequest: switched.visible.fileRequest,
+    fileManagerTabReceipts: received?.receipts ?? state.fileManagerTabReceipts,
+    workPanelContexts: received && nextSessionId ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
+    workPanelOpen: visible.open,
+    workPanelTabs: visible.tabs,
+    activeWorkPanelTabId: visible.activeTabId,
+    workPanelFileRequest: visible.fileRequest,
   };
 }
 
@@ -129,8 +137,10 @@ export function createWorkPanelSlice({
     if (!tab || tab.kind !== "file" || !tab.resource) return null;
     return createWorkPanelFileRequest(tab, ++workPanelFileRequestSeq);
   };
-  const closeBrowserWorkPanelTab = (sessionId: string, tabId: string) => {
-    void api.pluginViewClose("pi.browser", "browser", { sessionId, tabId })
+  const closeNativeTab = (sessionId: string, tab: WorkPanelTab) => {
+    if (tab.resource !== "pi.browser/browser" && tab.resource !== "pi.file-manager/manager") return;
+    const [pluginId, viewId] = tab.resource.split("/");
+    void api.pluginViewClose(pluginId, viewId, { sessionId, tabId: tab.id })
       .catch((error) => get().showToast(String(error), { variant: "error" }));
   };
 
@@ -189,6 +199,7 @@ export function createWorkPanelSlice({
         fileRequest,
       };
       return {
+        ...recordFileManagerOpen(state, sessionId, tab),
         workPanelContexts: {
           ...state.workPanelContexts,
           [sessionId]: nextContext,
@@ -236,6 +247,7 @@ export function createWorkPanelSlice({
         fileRequest,
       };
       return {
+        ...recordFileManagerOpen(state, sessionId, tab),
         workPanelOpen: true,
         workPanelTabs: next.tabs,
         activeWorkPanelTabId: next.activeTabId,
@@ -308,12 +320,8 @@ export function createWorkPanelSlice({
   },
   closeWorkPanelTab: (tabId) => {
     const current = get();
-    const browserTab = current.workPanelTabs.find(
-      (tab) => tab.id === tabId && tab.resource === "pi.browser/browser",
-    );
-    if (current.activeSessionId && browserTab) {
-      closeBrowserWorkPanelTab(current.activeSessionId, browserTab.id);
-    }
+    const closed = current.workPanelTabs.find((tab) => tab.id === tabId);
+    if (current.activeSessionId && closed) closeNativeTab(current.activeSessionId, closed);
     set((state) => {
       const sessionId = state.activeSessionId;
       if (!sessionId) return {};
@@ -357,9 +365,7 @@ export function createWorkPanelSlice({
     const next = closeOtherWorkPanelTabsState(state, tabId);
     if (next === state) return;
     for (const tab of state.tabs) {
-      if (tab.id !== tabId && tab.resource === "pi.browser/browser") {
-        closeBrowserWorkPanelTab(sessionId, tab.id);
-      }
+      if (tab.id !== tabId) closeNativeTab(sessionId, tab);
     }
     const activeTab = next.tabs.find((tab) => tab.id === next.activeTabId);
     const fileRequest = nextFileRequest(activeTab) ?? current.workPanelFileRequest;
@@ -390,9 +396,7 @@ export function createWorkPanelSlice({
     const next = closeAllWorkPanelTabsState(state);
     if (next === state) return;
     for (const tab of state.tabs) {
-      if (tab.resource === "pi.browser/browser") {
-        closeBrowserWorkPanelTab(sessionId, tab.id);
-      }
+      closeNativeTab(sessionId, tab);
     }
     const nextContext: WorkPanelContext = {
       open: current.workPanelOpen,

@@ -96,7 +96,7 @@ export function PluginViewTab({
     if (!surface || failed) return;
     void api.pluginViewSetVisible(pluginId, viewId, !blocked, sessionId);
     return () => {
-      void api.pluginViewSetVisible(pluginId, viewId, false);
+      void api.pluginViewSetVisible(pluginId, viewId, false, sessionId);
     };
   }, [pluginId, viewId, blocked, failed, sessionId]);
 

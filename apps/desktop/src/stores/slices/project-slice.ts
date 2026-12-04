@@ -174,7 +174,6 @@ function clearLocalSessionState(
     const sessionOutcomes = { ...state.sessionOutcomes };
     delete sessionOutcomes[id];
     const queuedPrompts = withoutRecordKey(state.queuedPrompts, id);
-    const workPanelContexts = withoutRecordKey(state.workPanelContexts, id);
     const pendingPermissions = clearSessionPermissions(
       state.pendingPermissions,
       id,
@@ -202,7 +201,8 @@ function clearLocalSessionState(
       agentStatuses,
       sessionOutcomes,
       queuedPrompts,
-      workPanelContexts,
+      workPanelContexts: withoutRecordKey(state.workPanelContexts, id),
+      fileManagerTabReceipts: withoutRecordKey(state.fileManagerTabReceipts, id),
       activeSessionId:
         state.activeSessionId === id ? undefined : state.activeSessionId,
       selectingSessionId:
@@ -525,12 +525,16 @@ export function createProjectSlice({
       });
       try {
         for (const id of removedSessionIds) {
+          void api.pluginViewClose("pi.file-manager", "manager", { sessionId: id })
+            .catch((error) => get().showToast(String(error), { variant: "error" }));
           clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
         }
         set((state) => {
           const projectMeta = { ...state.projectMeta };
           delete projectMeta[key];
-          return { projectMeta };
+          const fileManagerProjects = new Set(state.fileManagerProjects);
+          fileManagerProjects.delete(key);
+          return { projectMeta, fileManagerProjects };
         });
         try {
           removeRecentProject(path);
@@ -682,6 +686,8 @@ export function createProjectSlice({
           }
           await api.deleteSession(id);
           void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
+            .catch((error) => get().showToast(String(error), { variant: "error" }));
+          void api.pluginViewClose("pi.file-manager", "manager", { sessionId: id })
             .catch((error) => get().showToast(String(error), { variant: "error" }));
           clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
           deletedActive ||= id === activeSessionId;
