@@ -559,13 +559,58 @@ function toolResults(request: AgentMessage[]) {
 }
 
 describe("batch turn release", () => {
+  it("rejects conflicting builtin aliases before preparing or executing them on the Host", async () => {
+    const host = {
+      call: vi.fn(async (method: string, params?: { toolCallId?: string; args?: unknown; path?: string }) => {
+        if (method === "tools.fileBatchCapabilities") return { version: 1, supported: true };
+        if (method === "tools.fileBatchRegister") return { ticket: params?.toolCallId };
+        if (method === "tools.execute") return { ok: true, content: "done" };
+        return undefined;
+      }),
+    };
+    const requests: AgentMessage[][] = [];
+    const runtime = createRuntime({ host, projectPath: "/root" });
+    const streamSimple = scriptedStream([[
+      toolCall("read-conflict", "Read", { path: "a.txt", file_path: "b.txt" }),
+      toolCall("write-conflict", "Write", { file_path: "c.txt", filePath: "d.txt", content: "fixture" }),
+      toolCall("grep-conflict", "Grep", { pattern: "one", query: "two" }),
+      toolCall("read-single", "Read", { file_path: "valid/e.txt" }),
+      toolCall("grep-same", "Grep", { pattern: "same", query: "same" }),
+    ]], requests);
+    (runtime as unknown as { models: { streamSimple: typeof streamSimple } }).models = { streamSimple };
+    try {
+      await runtime.prompt("Run the fixture tools.");
+      const results = toolResults(requests[1]);
+      expect(results.map(({ id, isError }) => [id, isError])).toEqual([
+        ["read-conflict", true], ["write-conflict", true], ["grep-conflict", true],
+        ["read-single", false], ["grep-same", false],
+      ]);
+      expect(results[0].text).toMatch(/Invalid arguments for Read: .*`path`.*`file_path`.*different values/);
+      expect(results[1].text).toMatch(/Invalid arguments for Write: .*`file_path`.*`filePath`.*different values/);
+      expect(results[2].text).toMatch(/Invalid arguments for Grep: .*`pattern`.*`query`.*different values/);
+      expect(host.call.mock.calls
+        .filter(([name]) => name === "project.instructions.resolve")
+        .map(([, params]) => params?.path)).toEqual(["valid/e.txt"]);
+      for (const method of ["tools.fileBatchRegister", "tools.execute"]) {
+        expect(host.call.mock.calls
+          .filter(([name]) => name === method)
+          .map(([, params]) => [params?.toolCallId, params?.args])).toEqual([
+          ["read-single", { path: "valid/e.txt" }],
+          ["grep-same", { pattern: "same" }],
+        ]);
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("releases a parent call that fails argument checks before reaching the Host", async () => {
     const { host, entered, finish, drain } = gatedHost();
     const requests: AgentMessage[][] = [];
     const runtime = createRuntime({ host, projectPath: "/root" });
     (runtime as any).models = { streamSimple: scriptedStream([[
       // Grep without `pattern` passes the schema (the alias makes it optional)
-      // and then throws in execute; the Write is ordered behind its tree claim.
+      // but fails argument preparation without holding up the Write.
       toolCall("grep", "Grep", { path: "src" }),
       toolCall("write", "Write", { path: "x.txt", content: "x" }),
     ]], requests) };
@@ -2943,12 +2988,16 @@ describe("DesktopAgentRuntime configuration matching", () => {
       args: { pattern: "foo", path: "src" },
     });
 
-    // The canonical name wins when a call somehow carries both.
+    // Equal values under both spellings are still one argument.
     await tool("Read").execute("read-both", {
       path: "src/canonical.ts",
-      file_path: "src/alias.ts",
+      file_path: "src/canonical.ts",
     });
     expect(lastExecute()).toMatchObject({ args: { path: "src/canonical.ts" } });
+
+    await expect(
+      tool("Read").execute("read-conflict", { path: "a.txt", file_path: "b.txt" }),
+    ).rejects.toMatchObject({ errorCode: "INVALID_ARGUMENT" });
 
     // Extra path spellings weaker models reach for (issue #454): every one of
     // these folds onto `path` so the model does not silently fall back to Bash
@@ -10044,7 +10093,7 @@ describe("DesktopAgentRuntime subagents", () => {
       await runtime.prompt("A new turn.");
       resolveGrant({ ...provider, modelId: "new-model", modelConfig: undefined });
       const expired = await pending;
-      expect(expired.details.error).toContain("not available for delegation");
+      expect(expired.details.error).toContain("The parent turn ended before delegation could start");
       host.call.mockRejectedValue(new Error("model is not enabled for delegation"));
       const denied = await taskTool(runtime).execute("revoked", { agent: "explorer", task: "Search.", model: "new/new-model" });
       expect(denied.details.error).toContain("not available for delegation");
@@ -11973,6 +12022,62 @@ describe("DesktopAgentRuntime subagents", () => {
         expect(host.call).toHaveBeenCalledWith("provider.resolveSubagentModel", { key: "dynamic/dynamic-model" });
         expect(subagentRuns.calls[0].provider).toBe(allowed ? selected : provider);
       } finally { await runtime.dispose(); }
+    });
+
+    it.each(["override", "resume"])("does not reuse a late model grant from a cancelled Task %s", async (kind) => {
+      const key = "dynamic/dynamic-model";
+      const selected = { ...provider, id: "dynamic", modelId: "dynamic-model", modelConfig: undefined };
+      let release = (_value: RuntimeProviderConfig) => {};
+      const pendingGrant = new Promise<RuntimeProviderConfig>((resolve) => { release = resolve; });
+      const authorize = vi.fn<() => Promise<RuntimeProviderConfig>>()
+        .mockReturnValueOnce(pendingGrant)
+        .mockResolvedValue(selected);
+      const host = {
+        call: vi.fn(async (method: string, params?: { key?: string }) =>
+          method === "provider.resolveSubagentModel" && params?.key === key ? authorize() : undefined),
+      };
+      const runtime = createRuntime({
+        subagents: [explorer],
+        host,
+        history: kind === "resume" ? [
+          restartedTaskRow("task-1", "del-1", { status: "completed", modelId: selected.modelId }),
+          delegateRow("child-1", "task-1"),
+        ] : undefined,
+      });
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      subagentRuns.result = undefined;
+      try {
+        if (kind === "resume") {
+          // A live chain already knows its binding key; transcript rows only store the model id.
+          const { delegationChains } = runtime as unknown as {
+            delegationChains: { lookup(id: string): { latestModelKey?: string } | undefined };
+          };
+          const chain = delegationChains.lookup("del-1");
+          if (!chain) throw new Error("fixture chain missing");
+          chain.latestModelKey = key;
+        }
+        const controller = new AbortController();
+        const task = runtimeTool(runtime, "Task");
+        const pending = task.execute("cancelled-task", {
+          agent: "explorer", task: "Review.",
+          ...(kind === "resume" ? { resume: "del-1" } : { model: key }),
+        }, controller.signal);
+        expect(authorize).toHaveBeenCalledTimes(1);
+        controller.abort();
+        release(selected);
+        const cancelled = await pending;
+
+        // In the same parent turn, an eligible Task still needs a fresh authorization.
+        const allowed = await task.execute("next-task", { agent: "explorer", task: "Review again.", model: key });
+        expect(authorize).toHaveBeenCalledTimes(2);
+        expect(cancelled.details).toMatchObject({ error: expect.stringContaining("parent turn ended") });
+        expect(allowed.details).toMatchObject({ modelId: selected.modelId });
+        expect(subagentRuns.calls).toHaveLength(1);
+      } finally {
+        release(selected);
+        await runtime.dispose();
+      }
     });
 
     it("does not start a resumed delegate after Stop during authorization (#841)", async () => {

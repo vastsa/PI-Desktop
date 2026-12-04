@@ -2076,6 +2076,11 @@ window; opening a normal panel afterward must still work.
   binding rather than another definition's private account. Runtime tests also
   cover own pins/fallbacks, opted-in bindings, visible fallback metadata, live-key
   reauthorization, and late RPC responses crossing parent turns.
+- **Stop during model authorization (#44)**: `pnpm test:e2e:subagent-models`
+  holds the resolver reply for a new or resumed Task, aborts the parent turn
+  through the sidecar, then releases the reply. No delegate starts; retrying in
+  the same session must reauthorize and start when allowed. Runtime unit tests
+  separately cover cancellation of one call within the same parent turn.
 
 ## E2E-181: An imported skill is listed in the next session catalog
 
