@@ -36,6 +36,7 @@ const [
   delegationHistory,
   compactionTail,
   checkpointRetainedTail,
+  modelRequestContext,
 ] = await Promise.all([
   read("../../../packages/shared/src/protocol.ts"),
   readSharedTypesSource(),
@@ -60,6 +61,7 @@ const [
   read("../../../packages/agent-runtime/src/delegation-history.ts"),
   read("../../../packages/agent-runtime/src/compaction-tail.ts"),
   read("../../../packages/agent-runtime/src/checkpoint-retained-tail.ts"),
+  read("../../../packages/agent-runtime/src/model-request-context.ts"),
 ]);
 
 test("context compaction is wired through protocol v11 and the manual IPC path", () => {
@@ -95,8 +97,16 @@ test("turn_end remains a per-tool-turn boundary rather than a terminal run state
 
 test("the hard boundary is enforced by the host, with a model-side escape hatch", () => {
   assert.match(runtime, /prepareNextTurnWithContext/);
-  assert.match(runtime, /budget\.tokens >= budget\.hardLimit/);
-  assert.match(runtime, /CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
+  // The request-boundary guard lives in its responsibility helper; equal is
+  // already too large, and final validation budgets the augmented context.
+  const guard = modelRequestContext.slice(modelRequestContext.indexOf("export function checkModelRequestBudget("),
+    modelRequestContext.indexOf("/** Await before Pi"));
+  assert.match(guard, /if \(budget\.tokens < budget\.hardLimit\) return;/);
+  assert.match(guard, /if \(!enabled\) \{\s*throw new Error\("CONTEXT_TOO_LARGE:/);
+  assert.match(guard, /throw new Error\(`CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
+  assert.match(modelRequestContext, /checkModelRequestBudget\(input\.budget\(context\), input\.enabled, input\.outcome\)/);
+  assert.match(runtime, /prepareRequest: \(\{ context \}, signal\) => this\.prepareModelRequest\(context, signal\)/);
+  assert.match(runtime, /budget: value => this\.contextBudget\(value\.messages, binding\.model, value\.tools\)/);
   assert.match(runtime, /CHECKPOINT_TRUNCATION_MARKER/);
   assert.match(
     compactionTail,
@@ -112,7 +122,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
     runtime,
     /CONTEXT_COMPACTION_FAILED[\s\S]*?finalizeCurrentAssistant\("error", error\)/,
   );
-  assert.match(runtime, /runCompaction\(\s*"overflow",\s*true,\s*"active_turn",?\s*\)/);
+  assert.match(runtime, /runCompaction\(\s*"overflow",\s*true,\s*"active_turn",\s*this\.modelSwitch\.preview\(\(\) => this\.currentModelBinding\(\)\),?\s*\)/);
   assert.match(runtime, /fallback: "retained_tail"/);
   // Codex's tool, verbatim and parameterless, plus its two-tier reminder.
   assert.match(runtime, /CONTEXT_COMPACTION_TOOL_NAME = "new_context"/);
@@ -239,22 +249,31 @@ test("the no-summary rollover family stays an internal switch", () => {
   assert.doesNotMatch(enLocale, /compactionStrategy/);
 });
 
-test("compaction runs inline at the hard boundary, never ahead of it", () => {
+test("compaction stays inline before the captured-model request, never in the background", () => {
   // Codex has no off-critical-path compaction: the summary is paid for at the
   // turn boundary the user is already waiting on.
   assert.doesNotMatch(runtime, /maybeStartBackgroundCompaction/);
   assert.doesNotMatch(runtime, /pendingBackgroundCheckpoint/);
   assert.doesNotMatch(runtime, /BACKGROUND_COMPACTION_LIMIT_RATIO/);
   assert.doesNotMatch(runtime, /phase: "background"/);
-  assert.match(
-    runtime,
-    /const budget = this\.contextBudget\(context\.messages\);\s*const hardLimitReached = budget\.tokens >= budget\.hardLimit;/,
-  );
+  assert.match(runtime, /prepareNextTurnWithContext: async \(turn, signal\) => \{\s*await this\.prepareUpcomingModelRequest\([\s\S]*?return \{ context: this\.rebuiltAgentContext\(\) \}/);
+  const preparation = runtime.slice(runtime.indexOf("  private async prepareUpcomingModelRequest("),
+    runtime.indexOf("  private checkFirstRequestBudget("));
+  assert.match(preparation, /const binding = this\.modelSwitch\.preview\(/);
+  assert.match(preparation, /this\.modelPreparation = await prepareModelRequestContext\(/);
+  assert.match(preparation, /this\.contextBudget\(context\.messages, binding\.model, context\.tools\)/);
+  assert.match(preparation, /const compacted = await this\.runCompaction\("threshold", false, retention, binding\)/);
+  assert.match(modelRequestContext, /if \(!input\.requested && budget\.tokens < automaticCompactionThresholdFor\(budget\)\) return;/);
+  assert.match(modelRequestContext, /outcome = await input\.compact\(\)/);
+  const finalRequest = runtime.slice(runtime.indexOf("  private prepareModelRequest("),
+    runtime.indexOf("  private prepareToolDeclarations("));
+  assert.doesNotMatch(finalRequest, /\bawait\b|runCompaction|prepareModelRequestContext\(/);
+  assert.match(finalRequest, /const prepared = validateModelRequestContext\(/);
   // Generation stays separate from installation so a failed build can still
   // fall through to the retained-tail recovery path.
   assert.match(
     runtime,
-    /private async buildCheckpoint\(\s*signal: AbortSignal,\s*retentionMode: CompactionRetentionMode,?\s*\)/,
+    /private async buildCheckpoint\(\s*signal: AbortSignal,\s*retentionMode: CompactionRetentionMode,\s*binding: RequestModelBinding = this\.currentModelBinding\(\),?\s*\)/,
   );
   assert.match(runtime, /private async installCheckpoint\(/);
 });
