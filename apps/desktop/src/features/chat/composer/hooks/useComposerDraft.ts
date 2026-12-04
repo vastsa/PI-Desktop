@@ -18,6 +18,7 @@ import { api } from "../../../../lib/api";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
   HOME_DRAFT_KEY,
+  bindRevisionDraft,
   captureComposerDraft,
   deleteComposerDraft,
   draftFileReference,
@@ -124,6 +125,7 @@ type UseComposerDraftOptions = {
   t: TFunction;
   invalidateComposerTransforms: () => void;
   inputBlocked: boolean;
+  revisionProposalId?: string;
 };
 
 /**
@@ -142,6 +144,7 @@ export function useComposerDraft({
   t,
   invalidateComposerTransforms,
   inputBlocked,
+  revisionProposalId,
 }: UseComposerDraftOptions): ComposerDraftController {
   const draftKey = draftKeyForSession(activeSessionId);
   const referenceSessionId = activeSessionId ?? "";
@@ -154,7 +157,7 @@ export function useComposerDraft({
     );
     return restoreDraftAttachments(initialDraft?.text ?? "", references);
   });
-  const [value, setValue] = useState(initialDraftState.text);
+  const [value, renderValue] = useState(initialDraftState.text);
   const [fileReferences, setFileReferences] = useState<ComposerFileReference[]>(
     initialDraftState.references,
   );
@@ -169,6 +172,14 @@ export function useComposerDraft({
   const ref = useRef<HTMLDivElement>(null);
   const placeholderContextRef = useRef(`${variant}:${activeSessionId ?? HOME_DRAFT_KEY}`);
   const draftKeyRef = useRef(draftKey);
+  const displayedProposal = useRef({ draftKey, revisionProposalId });
+  displayedProposal.current = { draftKey, revisionProposalId };
+  const setValue = (text: string) => {
+    const key = draftKeyRef.current;
+    const displayed = displayedProposal.current;
+    bindRevisionDraft(key, text, displayed.draftKey === key ? displayed.revisionProposalId : undefined);
+    renderValue(text);
+  };
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const previousWorkspacePathRef = useRef(initialDraft?.workspacePath ?? workspacePath);
@@ -454,7 +465,7 @@ export function useComposerDraft({
         createFileReferenceFromSnapshot(fileReference, referenceSessionId),
       );
       const nextDraftState = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
-      setValue(nextDraftState.text);
+      renderValue(nextDraftState.text);
       setFileReferences(nextDraftState.references);
       setCursor(nextDraftState.text.length);
       return;

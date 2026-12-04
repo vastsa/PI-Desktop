@@ -252,7 +252,10 @@ export type AppState = {
     draft?: ComposerDraftSnapshot,
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
+    revisionOfProposalId?: string,
   ) => Promise<boolean>;
+  revisingSessions: ReadonlySet<string>;
+  sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   enqueuePrompt: (
     content: string,

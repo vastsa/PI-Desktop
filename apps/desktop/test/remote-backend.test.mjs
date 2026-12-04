@@ -175,14 +175,16 @@ test("agentPrompt starts a turn with reject_if_busy and returns the local respon
   });
 });
 
-test("agentPrompt with attachments raises CAPABILITY_UNAVAILABLE without any RACP call", async () => {
+test("agentPrompt refuses attachments and Plan revisions without any RACP call", async () => {
   const { backend, client } = makeBackend();
-  await assert.rejects(
-    backend.invoke(IPC.invoke.agentPrompt, [
-      { sessionId: REMOTE_SESSION_ID, content: "hi", attachments: [{ id: "a" }] },
-    ]),
-    (error) => error.errorCode === "CAPABILITY_UNAVAILABLE",
-  );
+  for (const unsupported of [{ attachments: [{ id: "a" }] }, { revisionOfProposalId: "p1" }]) {
+    await assert.rejects(
+      backend.invoke(IPC.invoke.agentPrompt, [
+        { sessionId: REMOTE_SESSION_ID, content: "hi", ...unsupported },
+      ]),
+      (error) => error.errorCode === "CAPABILITY_UNAVAILABLE",
+    );
+  }
   assert.equal(client.calls.length, 0);
 });
 

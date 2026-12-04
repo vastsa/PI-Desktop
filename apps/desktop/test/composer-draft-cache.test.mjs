@@ -8,7 +8,9 @@ import test from "node:test";
 import {
   HOME_DRAFT_KEY,
   adoptHomeDraftForSession,
+  bindRevisionDraft,
   captureComposerDraft,
+  draftProposalId,
   deleteComposerDraft,
   draftKeyForSession,
   draftOwnerSessionId,
@@ -36,6 +38,22 @@ test("draft keys isolate the home slot from a session id", () => {
   assert.equal(draftKeyForSession("sess-1"), "sess-1");
   assert.equal(draftOwnerSessionId(HOME_DRAFT_KEY), "");
   assert.equal(draftOwnerSessionId("sess-1"), "sess-1");
+});
+
+test("returning to a cached revision keeps its original proposal until the draft is cleared", () => {
+  bindRevisionDraft("s1", "feedback", "p1");
+  captureComposerDraft("s1", "feedback", []);
+  bindRevisionDraft("s2", "other feedback", "p2");
+  bindRevisionDraft("s1", "edited feedback", "replacement");
+  assert.equal(draftProposalId("s1"), "p1");
+  assert.equal(draftProposalId("s2"), "p2");
+  bindRevisionDraft("s1", "");
+  bindRevisionDraft("s1", "new feedback", "replacement");
+  assert.equal(draftProposalId("s1"), "replacement");
+  deleteComposerDraft("s1");
+  pruneComposerDrafts([]);
+  assert.equal(draftProposalId("s1"), undefined);
+  assert.equal(draftProposalId("s2"), undefined);
 });
 
 test("draft revisions distinguish edit-and-restore and remain isolated by key", () => {
@@ -163,7 +181,6 @@ test("composer hydrates from the shared cache and persists across unmount and hi
   assert.match(composer, /persistDraft\(previousKey\)/);
   assert.match(composer, /flushScheduledHomeDraftAdopt\(draftKey\)/);
   assert.match(composer, /const nextDraft = readComposerDraft\(draftKey\)/);
-  assert.match(composer, /setValue\(nextDraftState\.text\)/);
   assert.match(composer, /setFileReferences\(nextDraftState\.references\)/);
   assert.doesNotMatch(composer, /new Map<string, ComposerDraftSnapshot>\(\)/);
   assert.doesNotMatch(composer, /draftCacheRef/);

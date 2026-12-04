@@ -381,7 +381,7 @@ export function createQueueSlice({
       }
     },
 
-    sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
+    sendPrompt: async (content, draft, requestedSessionId, onAccepted, revisionOfProposalId) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       if (sessionId && get().deletingSessionIds.has(sessionId)) return false;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
@@ -409,6 +409,7 @@ export function createQueueSlice({
         if (get().deletingSessionIds.has(sessionId)) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         if (get().runningSessions[sessionId]) {
+          if (revisionOfProposalId) return false;
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
           // queue item the backend refuses.
@@ -500,6 +501,7 @@ export function createQueueSlice({
             sessionId,
             content,
             startGoal,
+            ...(revisionOfProposalId ? { revisionOfProposalId } : {}),
             messageId: optimisticMessage.id,
             viewingSessionId: isRemoteSession(current) ? null : viewingSessionIdForPrompt(get(), sessionId),
             attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],

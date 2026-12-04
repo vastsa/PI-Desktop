@@ -3574,6 +3574,21 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
+            if let Some(value) = params.get("revisionOfProposalId") {
+                let id = value
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| rpc_err(1002, "proposal id required", "INVALID_PARAMS"))?;
+                if !plans::can_begin_revision(&st.db, session_id, id)
+                    .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "session or Plan proposal changed before revision",
+                        "CONFLICT",
+                    ));
+                }
+            }
             if let Some(expected) = params.get("expectedProjectPath").and_then(Value::as_str) {
                 let session = sessions::session_summary(&st.db, session_id)
                     .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
@@ -4066,21 +4081,23 @@ async fn handle_request(
             } else {
                 "planning"
             };
-            emit_notification(
-                &tx,
-                "plans.changed",
-                json!({
-                    "sessionId": resolution.proposal.session_id,
-                    "state": state_name,
-                    "kind": resolution.proposal.kind,
-                    "proposalId": resolution.proposal.id,
-                    "proposal": resolution.proposal,
-                    "action": resolution.action,
-                    "targetPermissionMode": resolution.target_permission_mode,
-                    "execution": resolution.execution
-                }),
-            )
-            .await;
+            if resolution.changed {
+                emit_notification(
+                    &tx,
+                    "plans.changed",
+                    json!({
+                        "sessionId": resolution.proposal.session_id,
+                        "state": state_name,
+                        "kind": resolution.proposal.kind,
+                        "proposalId": resolution.proposal.id,
+                        "proposal": resolution.proposal,
+                        "action": resolution.action,
+                        "targetPermissionMode": resolution.target_permission_mode,
+                        "execution": resolution.execution
+                    }),
+                )
+                .await;
+            }
             Ok(json!({
                 "ok": true,
                 "proposal": resolution.proposal,

@@ -18,7 +18,7 @@ function promptFixture({ mode = "agent", projectPath = null, skills = [], templa
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: "s", projectPath, messages: [] } };
+    if (method === "session.get") return { session: { id: "s", mode, projectPath, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
@@ -58,13 +58,28 @@ function promptFixture({ mode = "agent", projectPath = null, skills = [], templa
     loadComposerTemplatesCached: async () => templates,
   });
   return {
-    async prompt(content) {
-      await handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content });
+    async prompt(content, extra = {}) {
+      await handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content, ...extra });
       return calls.find((call) => call.method === "session.appendMessage").params.message;
     },
     sidecarCalls,
   };
 }
+
+test("Plan revision instructions reach the model literally even when they name commands or skills", async () => {
+  for (const content of ["/mcp:not-installed remove this server", "/fix skip deployment", "Remove /skill:review and @explorer"]) {
+    const fixture = promptFixture({
+      mode: "plan",
+      skills: [{ name: "fix", kind: "template" }, { name: "skill:review", kind: "skill", skillId: "review" }],
+      templates: [{ name: "fix", body: "Expanded: $ARGUMENTS", description: "" }],
+    });
+    const row = await fixture.prompt(content, { revisionOfProposalId: "p1" });
+    assert.equal(row.content, content);
+    assert.equal(row.command, undefined);
+    assert.equal(fixture.sidecarCalls[0].params.content, content);
+    assert.equal(fixture.sidecarCalls[0].params.mcpServerIds, undefined);
+  }
+});
 
 test("an accepted agent chip mid-sentence becomes an explicit Task instruction", async () => {
   // The composer serializes the chip; the leading space is what lets the

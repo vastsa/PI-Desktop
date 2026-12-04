@@ -225,6 +225,9 @@ export function createInteractionSlice({
       const request = (async () => {
         try {
           const result = await api.resolvePlan(resolution);
+          // A later proposal may have arrived while this IPC reply was in flight.
+          const checkpoint = get().planCheckpoints[resolution.sessionId];
+          if (checkpoint && checkpoint.id !== resolution.proposalId) return result;
           get().handlePlansChanged({
             sessionId: resolution.sessionId,
             state: result.state,

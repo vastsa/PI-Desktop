@@ -7,7 +7,7 @@ const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { modeAfterPlanningUpdate } = await import("../src/stores/helpers/planning-projection.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
-async function promptFixture({ unavailable = false, prepared } = {}) {
+async function promptFixture({ unavailable = false, prepared, mode = "review", onBeginTurn } = {}) {
   const handlers = new Map();
   const prompts = [];
   const finished = [];
@@ -18,11 +18,11 @@ async function promptFixture({ unavailable = false, prepared } = {}) {
     budget: { maxTurns: 20, maxTokens: null },
   };
   const hostCalls = [];
-  const host = { async call(method) {
+  const host = { async call(method, params) {
     hostCalls.push(method);
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: "s", mode: "review", messages: [] } };
-    if (method === "session.beginTurn") return { turnId: "turn" };
+    if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
+    if (method === "session.beginTurn") return onBeginTurn ? onBeginTurn(params) : { turnId: "turn" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected Host method ${method}`);
   } };
@@ -51,16 +51,42 @@ async function promptFixture({ unavailable = false, prepared } = {}) {
     recordTurnStart() {}, acquireSessionOperation: async () => () => {},
     resolveAgentRuntimeLaunch: async () => ({
       providerId: "fixture", modelId: "fixture",
-      sidecarParams: { sessionId: "s", mode: "review", provider: { modelConfig: { input: ["text"] } } },
+      sidecarParams: { sessionId: "s", mode, provider: { modelConfig: { input: ["text"] } } },
     }),
     finishTurn: async (...args) => finished.push(args),
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
   });
   return {
     prompts, hostCalls, definition, finished,
-    prompt: () => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content: "Inspect the changes." }),
+    prompt: (params = {}) => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content: "Inspect the changes.", ...params }),
   };
 }
+
+test("revision admission refuses a stale mode before persisting or dispatching instructions", async () => {
+  for (const mode of ["agent", "plan"]) {
+    const { prompt, prompts, hostCalls } = await promptFixture({
+      mode,
+      onBeginTurn: params => {
+        assert.equal(params.revisionOfProposalId, "p1");
+        throw Object.assign(new Error("Session changed to Agent before admission"), { errorCode: "CONFLICT" });
+      },
+    });
+    await assert.rejects(prompt({ revisionOfProposalId: "p1" }), { errorCode: "CONFLICT" });
+    assert.equal(hostCalls.includes("session.beginTurn"), mode === "plan");
+    assert.ok(!hostCalls.includes("session.appendMessage"));
+    assert.equal(prompts.length, 0);
+  }
+});
+
+test("Plan revisions cannot request a Goal, rewrite history, or enter a native session", async () => {
+  const { prompt, hostCalls, prompts } = await promptFixture();
+  for (const input of [{ startGoal: true }, { truncateBefore: 0 }, { sessionMessageId: "message" }]) {
+    await assert.rejects(prompt({ ...input, revisionOfProposalId: "p1" }), { errorCode: "INVALID_ARGUMENT" });
+  }
+  await assert.rejects(prompt({ sessionId: "native-pi:s", revisionOfProposalId: "p1" }), { errorCode: "NATIVE_PI_UNSUPPORTED" });
+  assert.deepEqual(hostCalls, []);
+  assert.deepEqual(prompts, []);
+});
 
 test("a simple custom mode reaches the sidecar with its instructions and policy", async () => {
   const { prompt, prompts, definition } = await promptFixture();

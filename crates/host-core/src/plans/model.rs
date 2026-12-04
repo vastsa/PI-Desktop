@@ -95,6 +95,8 @@ pub struct PlanExecution {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanResolution {
+    #[serde(skip)]
+    pub changed: bool,
     pub status: String,
     pub proposal: PlanProposal,
     pub action: Option<String>,

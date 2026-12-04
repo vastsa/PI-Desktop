@@ -301,7 +301,7 @@ test("accepted history uses sendPrompt's materialized session, not later global 
 test("sendPrompt returns the accepted session for Home history recording", async () => {
   const source = await readStoreModule("slices/queue-slice.ts");
   const sendPrompt = source.slice(
-    source.indexOf("sendPrompt: async (content, draft, requestedSessionId, onAccepted)"),
+    source.indexOf("    sendPrompt: async ("),
   );
   assert.ok(sendPrompt.length > 0, "sendPrompt implementation not found");
   assert.match(
@@ -321,7 +321,7 @@ test("sendPrompt returns the accepted session for Home history recording", async
 test("history is recorded across the accepted composer paths", async () => {
   const source = await readComposerModule("hooks/useComposerSubmit.ts");
   const recordCalls = source.match(/remember\(\);/g) ?? [];
-  assert.equal(recordCalls.length, 4, "mode, extension, palette, and prompt paths record");
+  assert.equal(recordCalls.length, 5, "mode, extension, palette, revision, and prompt paths record");
 });
 
 test("the composer wires recall, its exits, and the record point (AC3)", async () => {
@@ -339,7 +339,7 @@ test("the composer wires recall, its exits, and the record point (AC3)", async (
   // leave browsing before the draft is cleared.
   assert.match(
     composer,
-    /const submitFromComposer = \(steering\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*return submit\(steering\);\s*\};/,
+    /const submitFromComposer = \(steering\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*return submit\(revisionPlan \? false : steering\);\s*\};/,
   );
   assert.match(composer, /onSubmit=\{\(steering\) => void submitFromComposer\(steering\)\}/);
   assert.match(composer, /submit=\{submitFromComposer\}/);

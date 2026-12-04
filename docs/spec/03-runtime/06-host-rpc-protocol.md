@@ -507,9 +507,12 @@ to later refresh and inference; the vendor picker does not collect them.
   last archive is lost. When the family is present in the durable transcript,
   the prefix in front of the restored branch is taken from there rather than
   from the caller. Surviving messages keep their owning `turn_id`
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, expectedProjectPath? })` —
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, expectedProjectPath?, revisionOfProposalId? })` —
   starts one durable turn. An optional `expectedProjectPath` rejects a launch
   prepared for an earlier project path with `CONFLICT` before opening the turn.
+  A local Plan revision supplies `revisionOfProposalId`: under the turn creation lock, the host checks
+  that the session is in Plan mode and that its most recent turn owns the
+  rejected proposal. A stale or already consumed revision opens no turn.
   When `sessionMessageId` is present, host-core
   atomically verifies that the queued collaboration delivery targets this
   session, rechecks its permission ceiling, claims the delivery, and binds the

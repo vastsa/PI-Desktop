@@ -62,6 +62,26 @@ pub(crate) fn get_proposal(db: &Database, id: &str) -> Result<Option<PlanProposa
         .optional()?)
 }
 
+/// Check while holding the host lock through `begin_turn`. The first revision
+/// inserts a newer turn, so another window cannot consume the same rejection.
+pub(crate) fn can_begin_revision(db: &Database, session_id: &str, id: &str) -> Result<bool> {
+    Ok(db.conn().query_row(
+        "SELECT EXISTS (
+           SELECT 1 FROM plan_approvals p
+           JOIN sessions s ON s.id = p.session_id
+           JOIN turns t ON t.id = p.turn_id AND t.session_id = s.id
+           WHERE p.request_id = ?1 AND s.id = ?2 AND s.mode = 'plan'
+             AND p.kind = 'plan' AND p.status = 'rejected'
+             AND NOT EXISTS (SELECT 1 FROM plan_approvals newer
+                             WHERE newer.session_id = s.id AND newer.rowid > p.rowid)
+             AND NOT EXISTS (SELECT 1 FROM turns newer
+                             WHERE newer.session_id = s.id AND newer.rowid > t.rowid)
+         )",
+        params![id, session_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The approval kind this session may submit, or `None` while it is executing
 /// freely in Agent mode.
 /// A session whose mode is defined by a snapshot (the staged builtin Goal or a

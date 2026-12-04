@@ -344,7 +344,7 @@ impl PlanManager {
         if proposal.status == STATUS_PENDING {
             return Ok(None);
         }
-        Ok(Some(resolution_from_proposal(proposal)?))
+        Ok(Some(resolution_from_proposal(proposal, false)?))
     }
 
     pub fn resolve(&self, db: &Database, params: PlanResolveParams<'_>) -> Result<PlanResolution> {
@@ -392,7 +392,7 @@ impl PlanManager {
             let same_resolution = current.action.as_deref() == Some(action)
                 && (action != "approve" || current.target_permission_mode.as_deref() == selected);
             if same_resolution {
-                return resolution_from_proposal(current);
+                return resolution_from_proposal(current, false);
             }
             return Err(plan_error("PLAN_APPROVAL_CONFLICT"));
         }
@@ -488,7 +488,7 @@ impl PlanManager {
         tx.commit()?;
         let proposal =
             get_proposal(db, proposal_id)?.ok_or_else(|| plan_error("PLAN_NOT_FOUND"))?;
-        resolution_from_proposal(proposal)
+        resolution_from_proposal(proposal, true)
     }
 
     pub fn abort_session(&self, db: &Database, session_id: &str) -> Result<bool> {
