@@ -394,10 +394,10 @@ so no row repeats it.
   prompt-enhancement preferences is specified in
   `04-ux/12-prompt-enhancement.md`.
 - **Show thinking** is a toggle that persists as the optional `showThinking`
-  boolean in host-owned settings. Off hides completed reasoning rows and, while
-  reasoning is actively streaming, leaves only the whole-run TextShimmer
-  `Thinking` indicator; a collapsed row shows that indicator without an excerpt.
-  Stored reasoning is retained and reappears when the toggle is turned back on.
+  boolean in host-owned settings. Off leaves the current `Thinking` row as a
+  non-interactive status with its live excerpt. Completed reasoning is hidden
+  in place, and tool rows remain available. Turning the toggle back on restores
+  completed rows and full reasoning disclosures.
   With it on, a Thinking row starts folded once it is no longer streaming; the row
   the live turn is still generating stays open, and the **Auto-fold finished
   thinking** sub-row below can keep every row open instead. It affects

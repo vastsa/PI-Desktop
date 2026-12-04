@@ -73,9 +73,6 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
   "@pi-desktop/shared": await import("@pi-desktop/shared"),
   "./disclosure": {},
-  "./TextShimmer": {
-    TextShimmer: ({ text }) => React.createElement("span", null, text),
-  },
   // The usage capsule has its own render contract; this fixture only proves
   // the session-chip graph still loads and renders.
   "./TurnUsageCapsule": { TurnUsageCapsule: () => null },
@@ -92,7 +89,6 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
   "../../../components/ContextMenu": { ContextMenu: () => null },
   "../../../components/ImageHoverCard": { ImageHoverCard: () => null },
   "../../../components/Markdown": {
-    Markdown: ({ source }) => source,
     useCopy: () => ({ copied: false, copy: () => {} }),
   },
   "../../../components/icons": new Proxy({}, { get: () => Icon }),
@@ -101,10 +97,7 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
       React.createElement("button", { ...props, "aria-label": ariaLabel ?? tooltip }),
   },
   "../../../lib/disclosure-anchor-context": { useDisclosureAnchorNotifier: () => {} },
-  "../../../lib/turn-process": { isThinkingActive: () => false },
-  "../../../lib/thinking-visibility": { resolveShowThinking: () => true },
   "../../../lib/transcript-search-context": { TranscriptSearchContext: React.createContext(null) },
-  "../../../lib/assistant-turns": { messageThinking: () => "" },
   "../../../lib/use-referenced-image-data-url": { useReferencedImageDataUrl: () => undefined },
   "./transcript-image-gallery": { useTranscriptImageEntry: () => null },
   "../../../lib/chat-links": { isHtmlFilePath: () => false },
