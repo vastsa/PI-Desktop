@@ -4079,7 +4079,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   1. Reopen the session. Confirm the pasted image renders as a chip like any
      other attachment, continuing the body text instead of heading it, and that
      hovering or focusing it reveals its preview card.
-  2. Click the chip. Confirm the host files viewer opens on that
+  2. Click the chip. Confirm the image viewer opens on that attachment, with
+     previous/next over the message's other image attachments. Choose Preview in
+     the side panel and confirm the host files viewer opens on that
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
@@ -4088,19 +4090,33 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      `mimeType: "image/png"` returns `missing`, not a data URL.
   5. Right-click the inline workspace image; choose Copy image, then
      Download image.
+  6. Click the inline workspace image, click the image in the viewer, then
+     click the dimmed area beside it. Press Enter on the image and Escape.
+     In the same reply add `![cat](https://example.com/cat.png)`; click it
+     and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
-  - Clicking a resolved image chip opens the host `file:` tab, not the OS
-    handler.
+  - Clicking a loaded image chip or inline image opens the zoom viewer over
+    that message's images instead of the side panel; Preview in the side
+    panel opens the host `file:` tab, not the OS handler. A chip whose image
+    did not load still opens the file directly.
   - Copy image places a PNG on the system clipboard; Download image saves
     `pixel.png`. The file actions follow in the same menu.
+  - The viewer floats over the dimmed conversation. Clicking the image keeps
+    it open; clicking beside it or pressing Escape closes it, and focus
+    returns to the image. The remote
+    image shows in the viewer with Open in browser only (no copy, download,
+    or reveal), and Open in browser follows the Link open destination. A click
+    on a linked image opens the viewer without following the wrapping link.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `04-ux/08-component-spec.md` §8.3, ADR 0172, `08-meta/decisions-log.md` (D334)
 - **Acceptance**: C (conversation & stream), D (workspace), Security, Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`fs-panel-guard.test.mjs`,
-  `message-image-display.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
+  `message-image-display.test.mjs`); the viewer steps (2, 6) run against the
+  real transcript rows in Electron with an IPC-boundary fixture
+  (`transcript-image-viewer-user-path.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
 
 ## E2E-218: An installed Composer transform preserves inline attachment chips
 
@@ -5170,3 +5186,31 @@ Build two actual runtimes with identical configuration and different scratch dir
 - **Specs linked**: `04-ux/08-component-spec.md`
 - **Status**: Renderer interactions and resize covered by
   `apps/desktop/test/subagent-conversation-user-path.test.mjs`.
+
+## E2E-CHAT-large-session-isolation
+
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page. Stop the Host and leave an interrupted
+  checkpoint append in the compacted session and an interrupted message
+  append in the uncheckpointed session. Restart the Host, append a prompt to
+  each session, and continue with a fresh sidecar. The provider receives the
+  preceding valid checkpoint summary, recent Unicode content, and a single
+  copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.

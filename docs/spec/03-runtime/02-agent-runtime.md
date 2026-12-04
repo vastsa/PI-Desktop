@@ -1662,12 +1662,13 @@ runtime projection separately carries Pi's exact published transcript capability
 flags and original binding. An enriched metadata source does not grant native
 support by itself, and account overrides never replace that original binding.
 
-The pinned Pi patch declares mid-conversation system support for
+The pinned Pi catalog declares mid-conversation system support for
 `deepseek-flash` on its published `openai-completions` binding at
-`https://api.deepseek.com`. Skill changes on this binding append system updates
+`https://api.deepseek.com` (upstream since Pi 1.8; earlier releases carried it
+in Desktop's Pi patch). Skill changes on this binding append system updates
 without rewriting the previous request prefix. This does not enable native tool
 additions or changes, and does not apply to unverified gateways, aliases or APIs.
-The declaration comes from the patched Pi catalog, not provider settings or a
+The declaration comes from the pinned Pi catalog, not provider settings or a
 second Desktop model catalog.
 
 When restoring assistant history, map the current local account ID to the Pi
@@ -1819,6 +1820,19 @@ meaningful visual edit, using a workspace-relative path. The agent reuses the
 live-reloading preview while iterating instead of issuing repeated preview
 calls. Generated, test-only, and non-visual HTML files are excluded. When the
 tool is deferred, `ToolSearch` must activate it before the preview call.
+
+The default prompt's file-reference rule, which survives a custom `SYSTEM.md`,
+also tells the agent that the conversation renders Markdown images inline:
+the same absolute-path link prefixed with `!` and without a line suffix
+displays a local image, while a plain link stays a file chip. It states the
+renderer's real limits so the agent saves or copies an image there before
+embedding it. PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and AVIF images display
+from the workspace or session scratch up to 5 MB (`MAX_IMAGE_BYTES`).
+Readable attachments and `https:` image URLs can also display. The agent shows an image when the user asks about or to see one, and
+otherwise only when seeing it helps, next to the text it illustrates. Images
+returned by `GenerateImages` are excluded: the renderer already previews them,
+so its tool description tells the agent not to embed them again.
+
 ### 7.2 Plan prompt requirements
 
 The Plan prompt tells the same Agent to understand the request, inspect the

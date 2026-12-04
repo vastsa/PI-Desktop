@@ -66,7 +66,7 @@ export function DelegateGroup({ delegates, visible, onOpen }: {
   return <ContextGroupFrame title={t("settings.subagents")} icon={<IconBot size={14} />} className="session-context-delegates"
     aside={<span className="session-context-count"><span aria-hidden>{delegates.length}</span>
       <span className="sr-only">{t("chat.subagentCount", { count: delegates.length })}</span></span>}>
-    {(id, expanded) => <ul id={id} className="session-context-delegate-list" hidden={!expanded}>
+    {(id, expanded) => <ul id={id} className="session-context-roster session-context-delegate-list" hidden={!expanded}>
       {expanded && delegates.map(delegate => <DelegateRow key={delegate.id} delegate={delegate} now={now} onOpen={onOpen} />)}
     </ul>}
   </ContextGroupFrame>;

@@ -1,5 +1,5 @@
 diff --git a/dist/agent-loop.js b/dist/agent-loop.js
-index 48f56a252dacdc19f55df9d97bc034932dce21a4..c833c36ffa4f43a48c41ee13277680af44bcd9b6 100644
+index cf5c4200c557dc8aac150c0903e21f64e24ccea1..64272a953e8d1c2148f4ee80ace81db9cf64c529 100644
 --- a/dist/agent-loop.js
 +++ b/dist/agent-loop.js
 @@ -300,6 +300,12 @@ async function streamAssistantResponse(context, config, signal, emit, streamFunc
