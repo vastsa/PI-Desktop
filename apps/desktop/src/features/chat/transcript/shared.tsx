@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useContext,
   useId,
@@ -21,12 +20,8 @@ import { useChatFileMenu } from "../../../hooks/use-chat-file-menu";
 import { ContextMenu } from "../../../components/ContextMenu";
 import { ImageHoverCard, type ImageHoverAnchor } from "../../../components/ImageHoverCard";
 import { useDisclosureAnchorNotifier } from "../../../lib/disclosure-anchor-context";
-import { isThinkingActive } from "../../../lib/turn-process";
-import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import { TranscriptSearchContext } from "../../../lib/transcript-search-context";
-import { disclosureKey, useAutomaticDisclosure } from "./disclosure";
 export { useAutomaticDisclosure } from "./disclosure";
-import { messageThinking as thinkingText } from "../../../lib/assistant-turns";
 import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
 import { useTranscriptImageEntry } from "./transcript-image-gallery";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
@@ -38,7 +33,7 @@ import {
   turnUsageBreakdown,
 } from "../../../lib/context-usage";
 import { useAppStore } from "../../../stores/app-store";
-import { Markdown, useCopy } from "../../../components/Markdown";
+import { useCopy } from "../../../components/Markdown";
 import {
   IconArchive,
   IconAudio,
@@ -58,14 +53,12 @@ import {
   IconPencil,
   IconSearch,
   IconSheet,
-  IconSparkles,
   IconTerminal,
   IconVideo,
   IconWrench,
   IconX,
 } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
-import { TextShimmer } from "./TextShimmer";
 import { TurnUsageCapsule } from "./TurnUsageCapsule";
 
 /**
@@ -704,88 +697,3 @@ export function DisclosureCollapseRail({
     />
   );
 }
-
-export const ThinkingRow = memo(function ThinkingRow({
-  message,
-  streaming,
-  autoOpen = false,
-  onUserInteraction,
-}: {
-  message: UiMessage;
-  streaming: boolean;
-  autoOpen?: boolean;
-  onUserInteraction?: () => void;
-}) {
-  const { t } = useTranslation();
-  const detailsId = useId();
-  const revealRequest = useMessageRevealRequest(message.id);
-  const disclosure = useAutomaticDisclosure(autoOpen, revealRequest, disclosureKey("thinking", message.id));
-  const { open, toggle: toggleDisclosure, collapse: collapseDisclosure } = disclosure;
-  const titleRef = disclosure.titleRef;
-  const toggleRow = useCallback(() => {
-    onUserInteraction?.();
-    toggleDisclosure();
-  }, [onUserInteraction, toggleDisclosure]);
-  const collapseRow = useCallback(() => {
-    onUserInteraction?.();
-    collapseDisclosure();
-  }, [collapseDisclosure, onUserInteraction]);
-  // `Show thinking` off keeps the live indicator but suppresses completed
-  // reasoning rows and excerpts. The stored text is never removed, so turning
-  // the preference back on restores the row.
-  const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
-  if (!showThinking) {
-    return isThinkingActive(message, streaming) ? (
-      <div className="tool-row thinking thinking-compact" role="status">
-        <span className="tool-row-icon" aria-hidden>
-          <IconSparkles size={15} />
-        </span>
-        <span className="tool-row-name">
-          <TextShimmer text={t("chat.thinking", { defaultValue: "Thinking" })} />
-        </span>
-      </div>
-    ) : null;
-  }
-  const text = thinkingText(message);
-  return (
-    <div className={`tool-row thinking ${open ? "open" : ""}`}>
-      <button
-        ref={titleRef}
-        className="tool-row-header"
-        aria-expanded={open}
-        aria-controls={detailsId}
-        aria-label={t(open ? "chat.thinkingHide" : "chat.thinkingShow")}
-        onClick={toggleRow}
-      >
-        <span className="tool-row-icon">
-          <IconSparkles size={15} aria-hidden />
-        </span>
-        <span className="tool-row-name">
-          <TextShimmer
-            text={t("chat.thinking", { defaultValue: "Thinking" })}
-            active={streaming && !open}
-          />
-        </span>
-        <span className="tool-row-caret" aria-hidden>
-          <IconChevronRight size={12} />
-        </span>
-      </button>
-      {open ? (
-        <div className="tool-row-body" id={detailsId} ref={disclosure.bodyRef} {...disclosure.bodyEvents}>
-          <DisclosureCollapseRail
-            label={t("chat.thinkingHide")}
-            onCollapse={collapseRow}
-          />
-          <div className="prose-chat thinking-prose">
-            <Markdown source={text} renderDiagrams={false} />
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}, (previous, next) =>
-  previous.message === next.message &&
-  previous.streaming === next.streaming &&
-  previous.autoOpen === next.autoOpen &&
-  previous.onUserInteraction === next.onUserInteraction,
-);
