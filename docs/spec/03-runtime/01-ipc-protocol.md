@@ -810,6 +810,19 @@ operation settles on its matching `compaction_end`, and threshold/overflow
 compaction stays inside the active agent run. There is no pre-computed phase to
 distinguish (D203).
 
+If a Desktop-managed turn loses the sidecar, Main uses the existing
+`message_end` and `error` events with the affected turn id. It sends any
+recovered reply before the terminal event. If the process exits while a prompt
+is still being prepared, Main dispatches it once to the configured replacement,
+not the retired process. A prompt already dispatched with a durable user
+message acknowledges that same turn even if the transport dies before its
+response; the recovery event supplies the single terminal result. Stop binds to
+the pending prompt even if its durable turn ID is not known yet. An in-flight
+`agent/abort` that loses its transport after recording Stop returns
+`{ ok: true, aborted: true, settledByCrash: true }`; the terminal `TURN_ABORTED`
+event has already handled renderer settlement, so the response must not
+settle a potentially newer turn again.
+
 `compaction_end.mark` is present whenever a checkpoint was installed. It is the
 renderer's whole view of that compaction: `id`, the `throughMessageId` anchor the
 transcript row sits after, `generation` (how many checkpoints this session has
@@ -2648,6 +2661,13 @@ may carry `source: "desktop" | "pi-native"`, capability flags, and a stable
 compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
+
+The sidecar publishes one `agent_start` for the native turn ID as it accepts the
+prompt, before SDK preparation can block. Sidecar loss settles that turn in the
+renderer without writing to the Desktop ledger or the native JSONL. A new prompt
+waits for an in-progress sidecar restart. An idle native session reopens from
+entries already committed by the Pi runtime, not the provisional stream or
+crash notice retained by the renderer.
 
 Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.

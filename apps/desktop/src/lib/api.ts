@@ -1239,7 +1239,7 @@ export const api = {
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
   abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+    invoke<{ settledByCrash?: boolean }>(IPC.invoke.agentAbort, { sessionId }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>

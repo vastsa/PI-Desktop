@@ -520,10 +520,12 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       turnId: string,
       status: "completed" | "failed" | "interrupted" | "canceled",
       error?: { code: string; message: string; retriable: boolean; traceId: string },
+      includeUnstarted?: boolean,
+      superseded?: boolean,
     ): void {
-      abortingSessions.delete(sessionId);
+      if (!superseded) abortingSessions.delete(sessionId);
       try {
-        agentHost.endTurn(sessionId, turnId, status, error ? { error } : {});
+        agentHost.endTurn(sessionId, turnId, status, { error, includeUnstarted, superseded });
       } catch (error_) {
         options.log("warn", "agent host end turn failed", {
           sessionId,

@@ -296,6 +296,7 @@ export class MainProcessState {
     };
 
     this.runtimeState = {
+      hostRestartFatal: false,
       get host() {
         return self.host;
       },

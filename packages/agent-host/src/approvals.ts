@@ -231,11 +231,11 @@ export class ApprovalBroker {
     return result;
   }
 
-  /** Close every open approval of a session, e.g. when its turn ended. */
-  cancelForSession(sessionId: string, revision: number): RacpApprovalResult[] {
+  /** Close open approvals of a session, or only those of an older turn. */
+  cancelForSession(sessionId: string, revision: number, turnId?: string): RacpApprovalResult[] {
     const closed: RacpApprovalResult[] = [];
     for (const entry of [...this.pending.values()]) {
-      if (entry.request.sessionId !== sessionId) continue;
+      if (entry.request.sessionId !== sessionId || (turnId !== undefined && entry.request.turnId !== turnId)) continue;
       closed.push(this.settle(entry.request.id, { status: "canceled", revision }));
     }
     return closed;

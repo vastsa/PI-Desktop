@@ -119,13 +119,23 @@ export function createRuntimeLifecycle({
       },
       sidecar: startSidecar,
     },
-    afterRestart: () => drainApprovedPlanExecutions(),
+    afterRestart: (kind) => {
+      if (kind === "host") return drainApprovedPlanExecutions();
+      // A prompt holding a session operation may be waiting for this restart;
+      // approved-plan dispatch needs that same operation, not vice versa.
+      void drainApprovedPlanExecutions().catch((error: unknown) => {
+        logger.app("runtime", "warn", "approved plan drain after sidecar restart failed", {
+          data: String(error),
+        });
+      });
+    },
     isUnrecoverable: (error) => Boolean(schemaTooNewOf(error)) || isGlibcUnsupportedError(error),
     isShuttingDown: isQuitting,
     onEvent: (event) => {
       const { kind } = event;
       switch (event.phase) {
         case "fatal": {
+          if (kind === "host") runtimeState.hostRestartFatal = true;
           if (event.reason === "unrecoverable") {
             const status = fatalStatusFor(kind, event.error);
             if (status) sendToRenderer(IPC.event.hostStatus, status);
@@ -145,6 +155,7 @@ export function createRuntimeLifecycle({
           return;
         }
         case "restarted": {
+          if (kind === "host") runtimeState.hostRestartFatal = false;
           logger.app("runtime", "warn", kind + " restarted after crash");
           sendToRenderer(IPC.event.hostStatus, {
             ok: true,

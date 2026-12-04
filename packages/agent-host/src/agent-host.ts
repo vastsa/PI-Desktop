@@ -581,8 +581,10 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      if (!isTerminal(turn.status)) {
+        state.activeTurnId = turn.id;
+        state.status = "running";
+      }
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
@@ -909,11 +911,13 @@ export class AgentHost {
     sessionId: string,
     turnId: string,
     status: TurnRecord["status"],
-    options: { error?: NonNullable<TurnRecord["error"]> } = {},
+    options: { error?: NonNullable<TurnRecord["error"]>; includeUnstarted?: boolean; superseded?: boolean } = {},
   ): void {
     const state = this.state(sessionId);
-    const turn = state.turns.get(this.resolveTurnId(state, turnId));
-    if (turn && isActive(turn.status)) {
+    // A successor awaiting its prompt acknowledgement must not inherit an old turn's identity.
+    const id = options.superseded ? this.runtimeAliases.get(turnId) ?? turnId : this.resolveTurnId(state, turnId);
+    const turn = state.turns.get(id) ?? (options.includeUnstarted ? this.ensureTurn(state, id) : undefined);
+    if (turn && (isActive(turn.status) || (options.includeUnstarted && !isTerminal(turn.status)))) {
       this.closeTurn(state, turn, {
         status,
         endedAt: new Date(this.clock.now()).toISOString(),
@@ -921,6 +925,7 @@ export class AgentHost {
         kind: turnEventKindForStatus(status),
         payload: {},
         meta: { turnId: turn.id },
+        superseded: options.superseded,
       });
       return;
     }
@@ -951,6 +956,7 @@ export class AgentHost {
       kind: Parameters<EventHub["publish"]>[0]["kind"];
       payload: Record<string, unknown>;
       meta: { turnId?: string; parentToolCallId?: string; nestedParentToolCallId?: string; agentName?: string };
+      superseded?: boolean;
     },
   ): void {
     if (turn) {
@@ -958,15 +964,27 @@ export class AgentHost {
       turn.endedAt = outcome.endedAt;
       if (outcome.error) turn.error = outcome.error;
     }
-    if (turn === undefined || state.activeTurnId === turn.id) {
+    const scopedTurnId = turn && (outcome.superseded || (state.activeTurnId && state.activeTurnId !== turn.id))
+      ? turn.id
+      : undefined;
+    if (scopedTurnId === undefined) {
       state.activeTurnId = undefined;
+      state.activeItems.clear();
+      state.status = "idle";
+    } else {
+      if (state.activeTurnId === scopedTurnId) {
+        state.activeTurnId = undefined;
+        state.status = "idle";
+      }
+      for (const [id, item] of state.activeItems) {
+        if (item.turnId === scopedTurnId) state.activeItems.delete(id);
+      }
     }
-    state.activeItems.clear();
-    state.status = "idle";
-    for (const closed of this.approvals.cancelForSession(state.id, state.revision + 1)) {
+    for (const closed of this.approvals.cancelForSession(state.id, state.revision + 1, scopedTurnId)) {
       this.emit(state, "approval.resolved", closed, outcome.meta);
     }
-    for (const [inputId] of state.pendingInputs) {
+    for (const [inputId, input] of state.pendingInputs) {
+      if (scopedTurnId !== undefined && input.request.turnId !== scopedTurnId) continue;
       state.pendingInputs.delete(inputId);
       this.emit(state, "input.resolved", { inputId, status: "canceled" }, outcome.meta);
     }
@@ -1014,8 +1032,13 @@ export class AgentHost {
           });
           turn.runtimeTurnId = started.turnId;
           this.runtimeAliases.set(started.turnId, turn.id);
-          if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
+          if (isTerminal(turn.status)) {
+            this.renumberQueue(state);
+            this.notifyQueue(sessionId);
+            continue;
+          }
+          if (!isActive(turn.status)) turn.status = "running";
           turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();
           state.activeTurnId = turn.id;
           state.status = "running";

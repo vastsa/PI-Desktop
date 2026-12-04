@@ -64,6 +64,7 @@ export function createEventPersistence({
 }: EventPersistenceDependencies): {
   subagentTagged: (message: UiMessage, envelope: AgentEventEnvelope) => UiMessage;
   persistAgentEvent: (envelope: AgentEventEnvelope) => UiMessage | undefined;
+  settleInterruptedTranscript: (sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage) => Promise<void>;
   beginTranscriptRewrite: (sessionId: string) => {
     commit: () => void;
     rollback: () => void;
@@ -83,6 +84,25 @@ export function createEventPersistence({
     while (pendingWrites.size > 0) {
       await Promise.allSettled([...pendingWrites]);
     }
+  }
+
+  async function settleInterruptedTranscript(
+    sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage,
+  ): Promise<void> {
+    inflightSnapshots.delete(sessionId);
+    completionNoticeTurns.delete(turnId);
+    if (message) {
+      await persistenceOutbox.enqueue({
+        key: `message:${sessionId}:${message.id}`, sessionId, turnId, message,
+      }, () => runtimeState.host);
+    }
+    // Preserve the order of earlier assistant/tool messages, and wait for
+    // the healthy Host to acknowledge them before admitting a follow-up.
+    await persistenceOutbox.waitForSession(
+      sessionId,
+      () => runtimeState.host,
+      () => stillOwnsTurn() && (!runtimeState.hostRestartFatal || Boolean(runtimeState.host)),
+    );
   }
 
   function beginTranscriptRewrite(sessionId: string) {
@@ -158,22 +178,15 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
       planSubmissionTurnKey(envelope.sessionId, envelope.turnId || turnId!),
     );
   }
-  if (
-    event.type === "message_start" &&
-    event.message.role === "assistant" &&
-    !envelope.parentToolCallId
-  ) {
-    inflightSnapshots.set(envelope.sessionId, event.message);
-  }
-  if (event.type === "message_update" && event.message.role === "assistant") {
+  if ((event.type === "message_start" || event.type === "message_update") && event.message.role === "assistant") {
     // Checkpoint only the session's own reply (D299). Delegate rows stream in
     // parallel with the parent's and would thrash a per-session checkpoint;
     // their loss on a crash is bounded to the Task call's activity.
     if (!envelope.parentToolCallId) {
-      const message = applyMessageUpdate(
-        inflightSnapshots.get(envelope.sessionId),
-        event,
-      );
+      // The provider can include text in the start event without a later delta.
+      const message = event.type === "message_start"
+        ? event.message
+        : applyMessageUpdate(inflightSnapshots.get(envelope.sessionId), event);
       inflightSnapshots.set(envelope.sessionId, message);
       inflightCheckpointer.observe({
         sessionId: envelope.sessionId,
@@ -449,5 +462,5 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     return message;
   }
 }
-  return { subagentTagged, persistAgentEvent, beginTranscriptRewrite, flush };
+  return { subagentTagged, persistAgentEvent, settleInterruptedTranscript, beginTranscriptRewrite, flush };
 }
