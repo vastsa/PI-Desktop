@@ -1242,7 +1242,11 @@ at a guessed position. The kept prefix never crosses the JSON-RPC pipe
 is only correct when the caller holds the entire history: a renderer showing a
 bounded window addresses different messages than the transcript does.
 `agent/prompt` itself loads only a bounded `session.get` for launch
-configuration.
+configuration. A local Plan revision supplies `expectedMode: "plan"`.
+Both this launch snapshot and the stored session at `session.beginTurn` must
+still be in Plan mode. A mismatch returns `CONFLICT` without dispatching the
+revision. Revision text is not expanded as MCP commands, templates, or mentions.
+Native and remote sessions do not accept this option.
 
 
 `session/fork` is a protocol-v5 channel that creates an independent

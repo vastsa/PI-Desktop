@@ -11,6 +11,8 @@ import type { RacpPermissionMode } from "../racp.js";
 export type AgentPromptRequest = {
   sessionId: string;
   content: string;
+  /** A local revision may start only while the owning session is still in Plan. */
+  expectedMode?: "plan";
   /** Explicit user request to start a fresh builtin Goal, never inferred from text. */
   startGoal?: boolean;
   /** Host-owned collaboration delivery; its durable record supplies the input. */

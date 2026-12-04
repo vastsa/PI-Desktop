@@ -5,6 +5,46 @@ fn definition(mode: &str) -> Value {
 }
 
 #[tokio::test]
+async fn plan_revision_opens_no_turn_after_another_window_selects_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::open(dir.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let session = handle_request(
+        state.clone(),
+        "session.create",
+        json!({"mode":"plan"}),
+        tx.clone(),
+    )
+    .await
+    .unwrap();
+    let id = &session["session"]["id"];
+    for mode in ["agent", "plan"] {
+        handle_request(
+            state.clone(),
+            "session.configure",
+            json!({"id":id,"mode":mode}),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let turn = handle_request(
+            state.clone(),
+            "session.beginTurn",
+            json!({"sessionId":id,"expectedMode":"plan"}),
+            tx.clone(),
+        )
+        .await;
+        if mode == "agent" {
+            assert_eq!(turn.unwrap_err().data.unwrap()["errorCode"], "CONFLICT");
+        } else {
+            assert!(turn.unwrap()["turnId"].is_string());
+        }
+    }
+}
+
+#[tokio::test]
 async fn session_create_persists_mode_snapshot_and_policy() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = AppState::open(dir.path()).unwrap();

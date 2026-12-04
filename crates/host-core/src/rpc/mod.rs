@@ -3574,10 +3574,24 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            if let Some(expected) = params.get("expectedProjectPath").and_then(Value::as_str) {
+            let expected_path = params.get("expectedProjectPath").and_then(Value::as_str);
+            let expected_mode = params.get("expectedMode");
+            if expected_mode.is_some_and(|mode| mode.as_str() != Some("plan")) {
+                return Err(rpc_err(1002, "invalid expected mode", "INVALID_PARAMS"));
+            }
+            if expected_path.is_some() || expected_mode.is_some() {
                 let session = sessions::session_summary(&st.db, session_id)
                     .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-                if session.is_some_and(|session| session.project_path.as_deref() != Some(expected))
+                if expected_mode.is_some() && session.as_ref().is_some_and(|row| row.mode != "plan")
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "session is no longer in Plan mode",
+                        "CONFLICT",
+                    ));
+                }
+                if expected_path.is_some()
+                    && session.is_some_and(|row| row.project_path.as_deref() != expected_path)
                 {
                     return Err(rpc_err(
                         1008,

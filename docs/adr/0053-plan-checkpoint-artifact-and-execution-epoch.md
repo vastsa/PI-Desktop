@@ -67,6 +67,12 @@ A session has one active turn, so a second prompt, second submission, second Pla
 run, or a mode, provider, model, permission, or shell change is rejected while
 that turn or run is active, and configuration is accepted only while idle.
 
+A revision leaves a short idle interval between rejecting the checkpoint and
+opening the next turn. Another window can change the mode during that interval.
+The revision therefore carries an optional Plan precondition through the normal
+prompt path: Main checks its launch snapshot, and host-core checks the persisted
+mode when it opens the turn. Ordinary prompts retain their original semantics.
+
 ### 6. Scheduled Plan policy
 
 Unattended Plan execution is rejected before any provider work, artifact,

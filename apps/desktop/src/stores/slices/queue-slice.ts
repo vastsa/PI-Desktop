@@ -8,6 +8,7 @@ import type {
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { pendingRevisionPlan } from "../../lib/plan-mode-state";
 import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
   enqueueQueuedPrompt,
@@ -75,6 +76,7 @@ export function createQueueSlice({
   | "refreshQueuedPrompts"
   | "applyQueueChanged"
   | "sendPrompt"
+  | "sendPlanRevision"
   | "steerPrompt"
 > {
   const queuedDrafts = new Map<string, ComposerDraftSnapshot>();
@@ -381,7 +383,31 @@ export function createQueueSlice({
       }
     },
 
-    sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
+    sendPlanRevision: async (proposal, content, draft) => {
+      const { id, sessionId, turnId, toolCallId, version } = proposal;
+      const session = get().sessions.find((row) => row.id === sessionId);
+      const key = `revision:${id}`;
+      const current = pendingRevisionPlan(session, get().planCheckpoints[sessionId], get().pendingPlans[sessionId]);
+      if (current?.id !== id || !content.trim()) return false;
+      if (draft?.fileReferences.length && !sessionAllows(session, "canAttach")) return false;
+      if (get().runningSessions[sessionId] || pendingSubmissions.has(key)) return false;
+      pendingSubmissions.add(key);
+      try {
+        const result = await get().resolvePlan({ proposalId: id, sessionId, turnId, toolCallId, version, action: "reject" });
+        // A concurrent approval can win the shared resolution request.
+        if (result.proposal.status !== "rejected" || result.state !== "planning") return false;
+        if (get().runningSessions[sessionId] || get().planCheckpoints[sessionId]?.id !== id ||
+            get().sessions.find((row) => row.id === sessionId)?.mode !== "plan") return false;
+        return await get().sendPrompt(content, draft, sessionId, undefined, "plan");
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+        return false;
+      } finally {
+        pendingSubmissions.delete(key);
+      }
+    },
+
+    sendPrompt: async (content, draft, requestedSessionId, onAccepted, expectedMode) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       if (sessionId && get().deletingSessionIds.has(sessionId)) return false;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
@@ -409,6 +435,7 @@ export function createQueueSlice({
         if (get().deletingSessionIds.has(sessionId)) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         if (get().runningSessions[sessionId]) {
+          if (expectedMode) return false;
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
           // queue item the backend refuses.
@@ -500,6 +527,7 @@ export function createQueueSlice({
             sessionId,
             content,
             startGoal,
+            ...(expectedMode ? { expectedMode } : {}),
             messageId: optimisticMessage.id,
             viewingSessionId: isRemoteSession(current) ? null : viewingSessionIdForPrompt(get(), sessionId),
             attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],

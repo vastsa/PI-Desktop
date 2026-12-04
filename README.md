@@ -257,7 +257,7 @@ Best for day-to-day development.
 
 **Review the approach before execution.**
 
-The agent studies the project first and produces an implementation plan.
+The agent studies the project first and produces an implementation plan. To change a pending local plan, type your feedback and select **Send revision request**. The original plan is rejected; the revised plan needs your approval.
 
 Best for refactors and high-risk changes.
 

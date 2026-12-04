@@ -30,6 +30,7 @@ type UseComposerSubmitOptions = {
   activeFileReferences: ComposerFileReference[];
   t: TFunction;
   sendPrompt: AppState["sendPrompt"];
+  sendRevision?: (content: string, draft: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: AppState["steerPrompt"];
   sendQueuedNow: AppState["sendQueuedNow"];
   /** This session's follow-ups; the steer shortcut promotes the first one. */
@@ -68,6 +69,7 @@ export function useComposerSubmit({
   activeFileReferences,
   t,
   sendPrompt,
+  sendRevision,
   steerPrompt,
   sendQueuedNow,
   queuedPrompts,
@@ -191,6 +193,14 @@ export function useComposerSubmit({
     }
     if (!steering && !modelReady) {
       showToast(t("errors.MODEL_NOT_CONFIGURED"), { variant: "error" });
+      return;
+    }
+    // Revision first resolves a checkpoint. Keep the original draft throughout both requests.
+    if (sendRevision) {
+      if (await sendRevision(inlineContent, submittedDraft)) {
+        draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+        remember();
+      }
       return;
     }
     draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);

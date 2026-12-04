@@ -222,8 +222,12 @@ export function registerAgentIpc({
     const modeOrigin = modeContinuationOrigin(req);
     const startGoal = goalStartRequested(req);
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
+    if (req.expectedMode !== undefined && (req.expectedMode !== "plan" || startGoal ||
+        req.sessionMessageId || req.truncateFromMessageId || req.truncateBefore !== undefined)) {
+      throw Object.assign(new Error("Invalid Plan revision prompt"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    }
     if (req.sessionId.startsWith("native-pi:")) {
-      if (startGoal) rejectNativeAgentOperation(req.sessionId);
+      if (startGoal || req.expectedMode) rejectNativeAgentOperation(req.sessionId);
       // Desktop-managed MCP servers are not installed in native Pi sessions.
       if (/^\/mcp:\S/.test(req.content)) expandMcpInvocation(req.content, []);
       if (voiceOrigin) {
@@ -305,9 +309,13 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (req.expectedMode && session.mode !== req.expectedMode) {
+      throw Object.assign(new Error("Session is no longer in Plan mode"), { errorCode: ErrorCodes.CONFLICT });
+    }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const mcpExpansion = !sessionMessage && /^\/mcp:\S/.test(req.content)
+    const expandCommands = !sessionMessage && !req.expectedMode;
+    const mcpExpansion = expandCommands && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
@@ -411,6 +419,7 @@ export function registerAgentIpc({
     requirePromptSidecar();
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
+      ...(req.expectedMode ? { expectedMode: req.expectedMode } : {}),
       providerId: launch.providerId,
       modelId: launch.modelId,
       ...(launch.projectPath ? { expectedProjectPath: launch.projectPath } : {}),
@@ -461,7 +470,7 @@ export function registerAgentIpc({
     let skillMentions: UiMessage["skillMentions"];
     let agentMentions: UiMessage["agentMentions"];
     const hasSlashToken = /(^|\s)\/\S/.test(req.content);
-    if (!sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
+    if (expandCommands && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
