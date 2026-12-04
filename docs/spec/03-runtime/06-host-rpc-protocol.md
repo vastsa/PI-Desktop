@@ -279,14 +279,35 @@ type ToolBudgetHealth = {
   without changing the active workspace. A non-legacy root cannot belong to a
   second group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
-- `project.group.update({ groupId, name, folders, primary? })` — edits the group
+- `project.group.update({ groupId, name, folders, primary?, protectedPaths? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups.
+  are removed, a `primary` outside `folders` is rejected, and roots owned by
+  another non-legacy group are rejected. Removed roots without chats are
+  suppressed; removed roots with chats remain standalone projects.
+  An edit replacing the only local root with one other root relocates its
+  project only if the old path is missing. Successful updates return
+  `{ group, relocatedFrom?, sidebarRelocations? }`; `relocatedFrom` is the old
+  path and both optional fields are absent on ordinary edits. The host retains
+  the original project row, moves the
+  active workspace if it was that root, and rejects independent sessions,
+  tasks, memory, custom project settings, and another group's root or alias
+  on the destination with `CONFLICT`. Matching a canonical `protectedPaths`
+  entry likewise means the destination has preferences. A running source turn
+  or admitted scheduled run returns `AGENT_BUSY`. Isolated Git sessions or
+  source MCP/Skill overrides return `WORKTREE_MOVE_UNSUPPORTED` or
+  `PROJECT_RELOCATION_CAPABILITIES`, respectively. Inability to inspect the
+  original path is an error, not an ordinary replacement.
+  Rejection or a failed database write leaves the original group and its
+  data unchanged. Multi-root edits and remote bindings are unchanged.
+- `project.sidebarRelocations.list` — returns
+  `{ relocations: [{ sequence, sourcePath, projectPath, name }] }`, in commit
+  order. A successful relocation returns the same pending list so a later
+  editor response cannot skip an earlier move.
+- `project.sidebarRelocations.ack({ sequence })` — Main acknowledges all pending
+  moves up to that sequence only after it has durably saved the matching sidebar
+  layout. Repeating an acknowledgement is harmless.
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores
@@ -486,8 +507,10 @@ to later refresh and inference; the vendor picker does not collect them.
   last archive is lost. When the family is present in the durable transcript,
   the prefix in front of the restored branch is taken from there rather than
   from the caller. Surviving messages keep their owning `turn_id`
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId? })` —
-  starts one durable turn. When `sessionMessageId` is present, host-core
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, expectedProjectPath? })` —
+  starts one durable turn. An optional `expectedProjectPath` rejects a launch
+  prepared for an earlier project path with `CONFLICT` before opening the turn.
+  When `sessionMessageId` is present, host-core
   atomically verifies that the queued collaboration delivery targets this
   session, rechecks its permission ceiling, claims the delivery, and binds the
   new turn to its message id. A collaboration turn cannot be started from

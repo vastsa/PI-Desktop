@@ -15,6 +15,7 @@ import {
   type FsChatRefProjectRoot,
   type FsChatRefResolveResult,
   type ProjectGroupRecord,
+  type ProjectGroupUpdateResult,
   type RemoteWorkspace,
   type WorkspaceFilesRequest,
 } from "@pi-desktop/shared";
@@ -137,7 +138,11 @@ export function registerWorkspaceIpc({
     });
   };
   const assertMainWindowSender = registrar.assertMainWindowSender;
-  registerSidebarPreferencesIpc({ registrar, dataDir });
+  const projectUpdates = new Set<Promise<ProjectGroupUpdateResult>>();
+  registerSidebarPreferencesIpc({
+    registrar, dataDir, getHost,
+    waitForProjectUpdates: () => Promise.allSettled(projectUpdates),
+  });
   let composerPickerActive = false;
   let projectPickerActive = false;
 
@@ -303,6 +308,7 @@ export function registerWorkspaceIpc({
       name?: unknown;
       folders?: unknown;
       primary?: unknown;
+      protectedPaths?: unknown;
     } = {}) => {
       if (!host) throw new Error("host unavailable");
       const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
@@ -345,13 +351,27 @@ export function registerWorkspaceIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
-      const updated = await host.call("project.group.update", {
+      const protectedPaths = Array.isArray(input.protectedPaths)
+        ? input.protectedPaths.filter((path): path is string => typeof path === "string" && isAbsolute(path))
+        : [];
+      const updatingHost = host;
+      const update = updatingHost.call<ProjectGroupUpdateResult>("project.group.update", {
         groupId,
         name,
         folders: safeFolders,
         ...(safePrimary ? { primary: safePrimary } : {}),
+        ...(protectedPaths.length ? { protectedPaths } : {}),
       });
-      void refreshProjectGroups(host);
+      projectUpdates.add(update);
+      const updated = await update.finally(() => { projectUpdates.delete(update); });
+      const refresh = refreshProjectGroups(updatingHost);
+      if (updated.relocatedFrom) {
+        await refresh;
+        const current = currentWorkspacePath();
+        if (getHost() === updatingHost && current && resolve(current) === resolve(updated.relocatedFrom)) {
+          setCurrentWorkspacePath(updated.group.primaryPath);
+        }
+      }
       return updated;
     },
   );

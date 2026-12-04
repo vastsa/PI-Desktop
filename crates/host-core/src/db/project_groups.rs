@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
+use super::project_path_migration::SidebarProjectRelocation;
 use super::repositories::{
     canonical_project_path, normalize_project_memory_entries, project_display_name,
     render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
@@ -76,6 +77,16 @@ pub struct ProjectGroupContextRecord {
     pub memory: ProjectMemoryRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteWorkspace>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectGroupUpdate {
+    pub group: ProjectGroupRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relocated_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_relocations: Option<Vec<SidebarProjectRelocation>>,
 }
 
 fn group_from_value(raw: &str) -> Result<ProjectGroupRecord> {
@@ -336,17 +347,20 @@ impl Database {
     /// stored primary is kept when it is `None`, and dropping it from `paths`
     /// without naming a replacement is refused. The primary root always stays
     /// first, so naming another root reorders the group around it.
-    pub fn update_project_group(
+    pub(crate) fn update_project_group(
         &self,
         id: &str,
         name: &str,
         paths: &[String],
         primary: Option<&str>,
-    ) -> Result<ProjectGroupRecord> {
+        protected_paths: &[&str],
+        check_relocation: impl FnOnce(&str, &str) -> Result<()>,
+    ) -> Result<ProjectGroupUpdate> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_GROUP_NAME_CHARS {
             return Err(anyhow!("project group name is invalid"));
         }
+        let tx = self.conn.unchecked_transaction()?;
         let Some(current) = self.group_by_id(id.trim())? else {
             return Err(anyhow!("project group not found"));
         };
@@ -355,7 +369,13 @@ impl Database {
             if paths != [current.primary_path.clone()] || !keeps_current_primary {
                 return Err(anyhow!("remote project folder binding cannot be changed"));
             }
-            return self.rename_project_group(&current.id, name);
+            let group = self.rename_project_group(&current.id, name)?;
+            tx.commit()?;
+            return Ok(ProjectGroupUpdate {
+                group,
+                relocated_from: None,
+                sidebar_relocations: None,
+            });
         }
         let current_primary = canonical_project_path(&current.primary_path)
             .ok_or_else(|| anyhow!("project group primary path is invalid"))?;
@@ -380,11 +400,6 @@ impl Database {
             if selected.iter().any(|candidate| candidate == &path) {
                 continue;
             }
-            if let Some(other) = self.project_group_for_path(&path)? {
-                if other.id != current.id && !other.legacy {
-                    return Err(anyhow!("folder already belongs to a project group: {path}"));
-                }
-            }
             selected.push(path);
         }
         let primary = match requested_primary {
@@ -394,17 +409,66 @@ impl Database {
                     "the primary folder must be one of the group folders: {requested}"
                 ))
             }
-            None if selected.iter().any(|path| path == &current_primary) => current_primary,
+            None if selected.iter().any(|path| path == &current_primary) => current_primary.clone(),
             None => return Err(anyhow!("the primary folder cannot be removed")),
         };
         let mut ordered = vec![primary.clone()];
         ordered.extend(selected.into_iter().filter(|path| path != &primary));
 
+        // A swap from an existing directory, or an edit with multiple roots,
+        // keeps the existing detachment semantics.
+        let relocated_from = if current.roots.len() == 1
+            && ordered.len() == 1
+            && primary != current_primary
+        {
+            match std::fs::metadata(&current_primary) {
+                Ok(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(current_primary),
+                Err(error) => return Err(error).context("inspect original project folder"),
+            }
+        } else {
+            None
+        };
+
+        if relocated_from.is_some()
+            && protected_paths
+                .iter()
+                .any(|path| canonical_project_path(path).as_deref() == Some(primary.as_str()))
+        {
+            return Err(super::ProjectRelocationConflict(primary).into());
+        }
+
+        for other in self.stored_project_groups()? {
+            if other.id == current.id {
+                continue;
+            }
+            for path in &ordered {
+                let owns_path = other
+                    .roots
+                    .iter()
+                    .any(|root| canonical_project_path(&root.path).as_ref() == Some(path));
+                if relocated_from.is_some()
+                    && (owns_path
+                        || other.detached_paths.iter().any(|detached| {
+                            canonical_project_path(detached).as_ref() == Some(path)
+                        }))
+                {
+                    return Err(super::ProjectRelocationConflict(path.clone()).into());
+                }
+                if owns_path {
+                    return Err(anyhow!("folder already belongs to a project group: {path}"));
+                }
+            }
+        }
+
         let removed = current
             .roots
             .iter()
             .map(|root| root.path.as_str())
-            .filter(|path| !ordered.iter().any(|candidate| candidate == path))
+            .filter(|path| {
+                relocated_from.as_deref() != Some(*path)
+                    && !ordered.iter().any(|candidate| candidate == path)
+            })
             .collect::<Vec<_>>();
         let mut removed_without_sessions = Vec::new();
         for path in &removed {
@@ -421,9 +485,16 @@ impl Database {
                 removed_without_sessions.push(*path);
             }
         }
-        for path in &ordered {
-            self.ensure_project(path, false)?;
-        }
+        let sidebar_relocations = if let Some(source) = relocated_from.as_deref() {
+            check_relocation(source, &primary)?;
+            super::project_path_migration::relocate_project_path(self, &tx, source, &primary)?;
+            Some(self.record_sidebar_relocation(source, &primary, name)?)
+        } else {
+            for path in &ordered {
+                self.ensure_project(path, false)?;
+            }
+            None
+        };
 
         if current.legacy && ordered.len() == 1 {
             self.conn
@@ -431,7 +502,18 @@ impl Database {
                 .execute(params![name, primary])?;
             let mut legacy = current;
             legacy.name = name.to_string();
-            return Ok(legacy);
+            if relocated_from.is_some() {
+                legacy.id = format!("legacy:{primary}");
+                legacy.primary_path = primary.clone();
+                legacy.roots[0].path = primary;
+                legacy.roots[0].name = name.to_string();
+            }
+            tx.commit()?;
+            return Ok(ProjectGroupUpdate {
+                group: legacy,
+                relocated_from,
+                sidebar_relocations,
+            });
         }
 
         let now = now_ms();
@@ -507,7 +589,12 @@ impl Database {
             }
         }
         self.kv_set(GROUP_NAMESPACE, &group.id, &serde_json::to_value(&group)?)?;
-        Ok(group)
+        tx.commit()?;
+        Ok(ProjectGroupUpdate {
+            group,
+            relocated_from,
+            sidebar_relocations,
+        })
     }
 
     /// Removes one root from a stored group as part of that project's delete

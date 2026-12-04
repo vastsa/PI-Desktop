@@ -12,11 +12,22 @@ declare global {
 
 const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en: { translation: en } }, initImmediate: false });
+const relocation = new URLSearchParams(location.search).get("relocation") === "true";
+const oldProject = { path: "/fixture/website", name: "Website" };
+const original = { path: "/fixture/original", name: "Original" };
+const destination = "/fixture/replacement";
 useAppStore.setState({
-  sessions: [],
-  workspace: null,
-  openProjectPaths: ["/fixture/website"],
-  projectMeta: {},
+  sessions: relocation ? [{
+    id: "existing-chat", title: "Existing chat", projectPath: original.path,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", mode: "agent",
+    messageCount: 1, thinkingLevel: "off", permissionMode: "inherit",
+  }] : [],
+  workspace: relocation ? original : null,
+  activeProjectPath: relocation ? original.path : undefined,
+  activeSessionId: relocation ? "existing-chat" : undefined,
+  openProjectPaths: [relocation ? original.path : oldProject.path],
+  openProjects: relocation ? [original] : [],
+  projectMeta: relocation ? { [original.path]: { pinned: true }, [destination]: { archived: true } } : {},
   runningSessions: { background: true },
 });
 
@@ -66,7 +77,8 @@ function inputName(value: string) {
 }
 
 async function openEditor() {
-  (await until(() => document.querySelector<HTMLButtonElement>(".projects-row"), "project row")).click();
+  (await until(() => [...document.querySelectorAll<HTMLButtonElement>(".projects-row")]
+    .find((row) => row.textContent?.includes("Website")) ?? null, "project row")).click();
   await click("Open actions for Website");
   (await until(() => document.querySelector<HTMLButtonElement>('[data-action="edit-project"]'), "edit action")).click();
   await until(() => {
@@ -77,6 +89,40 @@ async function openEditor() {
 
 globalThis.projectEditProbe = async () => {
   await openEditor();
+  if (relocation) {
+    await click("Add folder");
+    await click("Set as Primary folder: replacement");
+    await click("Remove folder: website");
+    await click("Save changes");
+    await until(() => useAppStore.getState().toasts.some((toast) =>
+      toast.message === "The replacement folder already has project data. No changes were saved.",
+    ), "localized conflict");
+    if (useAppStore.getState().workspace?.path !== original.path) return { ok: false, conflictMovedWorkspace: true };
+    await until(() => button("Save changes")?.disabled === false, "retry enabled after conflict");
+    // Removing the separate project's presentation data makes the retry safe.
+    useAppStore.setState({ projectMeta: { [original.path]: { pinned: true } } });
+    const before = useAppStore.getState().sessions;
+    const staleList = Promise.withResolvers<Awaited<ReturnType<typeof api.listSessions>>>();
+    let listCalls = 0;
+    api.listSessions = () => listCalls++ === 0 ? staleList.promise : Promise.resolve({
+      sessions: before.map((session) => ({ ...session, projectPath: destination })),
+      runningSessionIds: [],
+    });
+    const refreshing = useAppStore.getState().refreshSessions();
+    await click("Save changes");
+    await until(() => !document.querySelector("#project-edit-name"), "saved relocation closed");
+    staleList.resolve({ sessions: before, runningSessionIds: [] });
+    await refreshing;
+    const state = useAppStore.getState();
+    const relocated = state.workspace?.path === destination &&
+      state.activeProjectPath === destination &&
+      state.openProjectPaths.length === 1 && state.openProjectPaths[0] === destination &&
+      state.activeSessionId === "existing-chat" &&
+      state.sessions[0]?.projectPath === destination &&
+      state.projectMeta[destination]?.pinned === true &&
+      JSON.parse(localStorage.getItem("pi.desktop.sidebarPreferences") ?? "{}").projectRelocationSequence === 2;
+    return { ok: relocated, relocated, projectPath: state.workspace?.path, sessionPath: state.sessions[0]?.projectPath };
+  }
   inputName("Website redesign");
   // Promoting a member folder makes it the primary row and the saved root order.
   await click("Set as Primary folder: assets");

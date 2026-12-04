@@ -2162,12 +2162,80 @@ async fn handle_request(
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             let primary = params.get("primary").and_then(Value::as_str);
-            let st = state.lock().await;
-            let group = st
+            let protected_paths = params
+                .get("protectedPaths")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let mut st = state.lock().await;
+            let updated = st
                 .db
-                .update_project_group(group_id, name, &folders, primary)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
+                .update_project_group(
+                    group_id,
+                    name,
+                    &folders,
+                    primary,
+                    &protected_paths,
+                    |from, to| {
+                        let has_override = |path| {
+                            st.mcp_servers.has_project_override(path)
+                                || st.user_skills.has_project_override(path)
+                        };
+                        if has_override(to) {
+                            return Err(crate::db::ProjectRelocationConflict(to.to_owned()).into());
+                        }
+                        if has_override(from) {
+                            return Err(crate::db::ProjectRelocationCapabilities.into());
+                        }
+                        Ok(())
+                    },
+                )
+                .map_err(|error| {
+                    if error.is::<crate::db::ProjectRelocationConflict>() {
+                        rpc_err(1008, error.to_string(), "CONFLICT")
+                    } else if error.is::<crate::db::ProjectRelocationBusy>() {
+                        rpc_err(1008, error.to_string(), "AGENT_BUSY")
+                    } else if error.is::<crate::db::ProjectRelocationWorktrees>() {
+                        rpc_err(1008, error.to_string(), "WORKTREE_MOVE_UNSUPPORTED")
+                    } else if error.is::<crate::db::ProjectRelocationCapabilities>() {
+                        rpc_err(1008, error.to_string(), "PROJECT_RELOCATION_CAPABILITIES")
+                    } else {
+                        rpc_err(1002, error.to_string(), "INVALID_PARAMS")
+                    }
+                })?;
+            if let Some(from) = updated.relocated_from.as_deref() {
+                let active = st
+                    .workspace
+                    .path
+                    .as_deref()
+                    .and_then(crate::db::canonical_project_path);
+                if active.as_deref() == Some(from) {
+                    st.hashline.drop_all();
+                    st.workspace.set(&updated.group.primary_path);
+                }
+            }
+            Ok(json!(updated))
+        }
+        "project.sidebarRelocations.list" => {
+            let st = state.lock().await;
+            let relocations = st
+                .db
+                .pending_sidebar_relocations()
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            Ok(json!({ "relocations": relocations }))
+        }
+        "project.sidebarRelocations.ack" => {
+            let sequence = params
+                .get("sequence")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| rpc_err(1002, "sequence required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            st.db
+                .acknowledge_sidebar_relocation(sequence)
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            Ok(json!({ "ok": true }))
         }
         "project.group.rename" => {
             let id = params
@@ -3506,6 +3574,18 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
+            if let Some(expected) = params.get("expectedProjectPath").and_then(Value::as_str) {
+                let session = sessions::session_summary(&st.db, session_id)
+                    .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                if session.is_some_and(|session| session.project_path.as_deref() != Some(expected))
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "session project changed before launch",
+                        "CONFLICT",
+                    ));
+                }
+            }
             let provider = params.get("providerId").and_then(Value::as_str);
             let model = params.get("modelId").and_then(Value::as_str);
             let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
@@ -6471,6 +6551,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated["group"]["name"], "Adjusted");
         assert_eq!(updated["group"]["roots"].as_array().unwrap().len(), 2);
+        assert!(updated.get("relocatedFrom").is_none());
     }
 
     #[tokio::test]

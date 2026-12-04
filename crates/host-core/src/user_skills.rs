@@ -766,6 +766,10 @@ impl UserSkillRegistry {
         }
     }
 
+    pub(crate) fn has_project_override(&self, path: &str) -> bool {
+        self.state.has_project_override(path)
+    }
+
     /// Built-in skill ids switched off by the user. They are global and default
     /// to enabled; ids remain stored if a later release temporarily omits one.
     pub fn disabled_builtins(&self) -> Vec<String> {
@@ -793,20 +797,35 @@ impl UserSkillRegistry {
         effective_project: Option<&str>,
     ) -> Result<Vec<UserSkillRecord>> {
         let directory = capability_dir(level, project_path, "skills")?;
-        let mut paths = sorted_files(&directory, "md");
+        let (mut paths, mut complete) = sorted_files(&directory, "md");
         // Support the conventional `<skill>/SKILL.md` shape without making a
         // directory import necessary. Direct markdown files remain the shape
         // produced by the single-file importer.
-        if let Ok(entries) = fs::read_dir(&directory) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let skill_file = path.join("SKILL.md");
-                    if skill_file.is_file() {
-                        paths.push(skill_file);
+        match fs::read_dir(&directory) {
+            Ok(entries) => {
+                for entry in entries {
+                    let Ok(entry) = entry else {
+                        complete = false;
+                        continue;
+                    };
+                    let path = entry.path();
+                    match fs::metadata(&path) {
+                        Ok(metadata) if metadata.is_dir() => {
+                            let skill_file = path.join("SKILL.md");
+                            match fs::metadata(&skill_file) {
+                                Ok(metadata) if metadata.is_file() => paths.push(skill_file),
+                                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                                    complete = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(_) => complete = false,
+                        _ => {}
                     }
                 }
             }
+            Err(_) => complete = false,
         }
         paths.sort();
 
@@ -820,10 +839,14 @@ impl UserSkillRegistry {
         for path in paths {
             let raw = match fs::read_to_string(&path) {
                 Ok(raw) if raw.len() <= MAX_SKILL_BYTES => raw,
-                _ => continue,
+                _ => {
+                    complete = false;
+                    continue;
+                }
             };
             let (front, body) = parse_front_matter(&raw);
             if body.trim().is_empty() {
+                complete = false;
                 continue;
             }
             let fallback = path_stem_for_id(&path);
@@ -832,10 +855,15 @@ impl UserSkillRegistry {
                 MAX_NAME_CHARS,
             );
             if name.is_empty() {
+                complete = false;
                 continue;
             }
             let id = capability_id(&name, &path, 64);
-            if !valid_id(&id) || !seen.insert(id.clone()) {
+            if !valid_id(&id) {
+                complete = false;
+                continue;
+            }
+            if !seen.insert(id.clone()) {
                 continue;
             }
             let scope = scope_for(level, owner_project_path.as_deref());
@@ -862,8 +890,10 @@ impl UserSkillRegistry {
                 updated_at,
             });
         }
-        let ids = records.iter().map(|record| record.id.clone()).collect();
-        self.state.prune(SKILL_KIND, level, project_path, &ids)?;
+        if level == CapabilityLevel::Global || (complete && directory.is_dir()) {
+            let ids = records.iter().map(|record| record.id.clone()).collect();
+            self.state.prune(SKILL_KIND, level, project_path, &ids)?;
+        }
         records.sort_by(|a, b| {
             a.name
                 .to_lowercase()

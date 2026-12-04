@@ -214,6 +214,10 @@ impl McpServerRegistry {
         }
     }
 
+    pub(crate) fn has_project_override(&self, path: &str) -> bool {
+        self.state.has_project_override(path)
+    }
+
     fn scan_level(
         &mut self,
         level: CapabilityLevel,
@@ -228,16 +232,23 @@ impl McpServerRegistry {
         };
         let mut records = Vec::new();
         let mut seen = HashSet::new();
-        for path in sorted_files(&directory, "json") {
+        let (files, mut complete) = sorted_files(&directory, "json");
+        for path in files {
             let raw = match fs::read_to_string(&path) {
                 Ok(raw) => raw,
-                Err(_) => continue,
+                Err(_) => {
+                    complete = false;
+                    continue;
+                }
             };
             let config = match serde_json::from_str::<McpConfig>(&raw) {
-                Ok(config) => config,
-                Err(_) => continue,
+                Ok(config) if valid_id(&config.id) => config,
+                _ => {
+                    complete = false;
+                    continue;
+                }
             };
-            if !valid_id(&config.id) || !seen.insert(config.id.clone()) {
+            if !seen.insert(config.id.clone()) {
                 continue;
             }
             let updated_at = file_timestamp(&path);
@@ -264,8 +275,11 @@ impl McpServerRegistry {
                 updated_at,
             });
         }
-        let ids = records.iter().map(|record| record.id.clone()).collect();
-        self.state.prune(MCP_KIND, level, project_path, &ids)?;
+        // A missing or inaccessible project is not evidence of a deleted definition.
+        if level == CapabilityLevel::Global || (complete && directory.is_dir()) {
+            let ids = records.iter().map(|record| record.id.clone()).collect();
+            self.state.prune(MCP_KIND, level, project_path, &ids)?;
+        }
         records.sort_by(|a, b| {
             a.label
                 .to_lowercase()

@@ -177,7 +177,12 @@ export function createSessionSlice({
   const refreshSessionList = createRefreshCoordinator(async () => {
     const inventory = runtime.trackSessionInventory();
     try {
-      const result = await api.listSessions();
+      let revision: number;
+      let result: Awaited<ReturnType<typeof api.listSessions>>;
+      do {
+        revision = get().projectRelocationRevision;
+        result = await api.listSessions();
+      } while (revision !== get().projectRelocationRevision);
       const sessions = result.sessions.filter(({ id }) => !inventory.removed.has(id));
       set((state) => {
         const next = sessions.map(safeSessionSummary);

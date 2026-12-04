@@ -91,6 +91,24 @@ with sessions is omitted from `detachedPaths` and remains readable as a standalo
 legacy group; removing a root from group membership never deletes sessions or files.
 Existing path projects are projected as legacy single-root groups at read time;
 their path-scoped memory and filesystem instructions remain readable.
+
+Replacing a missing sole local root with one new folder keeps the original
+project row and its session and task ownership. The host updates the canonical
+path, moves path-scoped project memory and bound scheduled-task workspace paths
+(including recognizable legacy aliases), and records the sidebar move in the
+same transaction as the group update. Shared group memory and instructions stay
+with the stored group ID. A legacy group's projected ID
+follows its new path. An uncustomized row at the exact destination can be
+replaced only if it has no independent data. Another project or its path
+alias, destination project memory, project-specific settings, and bound
+tasks are not merged. Running source turns or admitted scheduled runs block the
+edit, including an unbound task already running in the project. The edit is
+also refused when it would strand isolated Git sessions or discard
+project-specific MCP or Skill state. Only a complete scan may prune disabled
+project capability state; unavailable or unreadable definitions are not
+confirmed deletions.
+This is an explicit edit, not a startup migration; the schema is unchanged.
+
 5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
    hash, and size; the existing approval row also carries execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.
@@ -561,6 +579,7 @@ type SidebarPreferences = {
     order?: number; // renderer-local manual order
   }>;
   projectMeta: Record<string, {
+    name?: string;
     pinned?: boolean;
     archived?: boolean;
     collapsed?: boolean;
@@ -572,6 +591,7 @@ type SidebarPreferences = {
     archived: boolean;
   };
   openProjectPaths: string[];
+  projectRelocationSequence?: number;
 };
 ```
 
@@ -587,6 +607,10 @@ type SidebarPreferences = {
   Without a backup, migrate a valid legacy cache, including an explicitly empty
   tab list. Only if neither copy is valid, recover registered Projects from
   `projects.list`. Existing valid layouts never reopen intentionally closed tabs.
+- A pending move follows the project path in retained tabs and project metadata.
+  Its sequence is stored with the layout; Main only acknowledges it after the
+  backup is durable. Restart or a later move replays still-pending entries in
+  order, skipping those the backup already includes.
 - An unreadable backup must not be replaced with empty startup state; a failed
   catalog read must not persist an empty recovery result. Writes are limited to
   2 MiB, flushed and atomically renamed through dedicated trusted-Main-frame IPC.

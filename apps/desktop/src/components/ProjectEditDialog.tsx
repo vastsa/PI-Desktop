@@ -2,9 +2,16 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import type { ProjectGroupRecord, ProjectGroupRoot } from "@pi-desktop/shared";
+import {
+  ErrorCodes,
+  WorktreeErrorCodes,
+  type ProjectGroupRecord,
+  type ProjectGroupRoot,
+  type ProjectGroupUpdateResult,
+} from "@pi-desktop/shared";
 import { api } from "../lib/api";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
+import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
 import {
   IconClose,
@@ -49,7 +56,7 @@ export function ProjectEditDialog({
 }: {
   project: ProjectEditTarget;
   onClose: () => void;
-  onSaved: (group: ProjectGroupRecord) => void;
+  onSaved: (group: ProjectGroupRecord, relocatedFrom?: string) => void;
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
@@ -180,13 +187,28 @@ export function ProjectEditDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      const result = group.remote
+      const protectedPaths = group.roots.length === 1 && !group.remote
+        ? Object.entries(useAppStore.getState().projectMeta)
+            .filter(([, meta]) => Object.keys(meta).length > 0)
+            .map(([path]) => path)
+        : undefined;
+      const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
-        : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath);
-      onSaved(result.group);
+        : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath, protectedPaths);
+      if (result.relocatedFrom) {
+        useAppStore.getState().applyProjectRelocation(
+          result.relocatedFrom, result.group.primaryPath, result.group.name, result.sidebarRelocations,
+        );
+      }
+      onSaved(result.group, result.relocatedFrom);
       onClose();
     } catch (error) {
-      onError(error);
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code === ErrorCodes.CONFLICT) onError(new Error(t("project.editRelocationConflict")));
+      else if (code === ErrorCodes.AGENT_BUSY) onError(new Error(t("project.editRelocationBusy")));
+      else if (code === WorktreeErrorCodes.MOVE_UNSUPPORTED) onError(new Error(t("project.editRelocationWorktrees")));
+      else if (code === ErrorCodes.PROJECT_RELOCATION_CAPABILITIES) onError(new Error(t("project.editRelocationCapabilities")));
+      else onError(error);
     } finally {
       busyRef.current = false;
       setBusy(false);

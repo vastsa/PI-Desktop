@@ -277,7 +277,7 @@ impl UserSubagentRegistry {
         let directory = capability_dir(CapabilityLevel::Global, None, "subagents")?;
         let mut records = Vec::new();
         let mut seen = HashSet::new();
-        for path in sorted_files(&directory, "md") {
+        for path in sorted_files(&directory, "md").0 {
             let Some(record) = parse_record(&path, &self.state) else {
                 continue;
             };

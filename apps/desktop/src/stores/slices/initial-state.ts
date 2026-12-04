@@ -41,6 +41,7 @@ export function createInitialState(): AppStateData {
     createProjectDialogRemoteHostKey: undefined,
     activeProjectPath: undefined,
     projectMeta: initialSidebarPreferences.projectMeta,
+    projectRelocationRevision: 0,
     projectCollapsed: Object.fromEntries(
       Object.entries(initialSidebarPreferences.projectMeta)
         .filter(([, meta]) => meta.collapsed === true)
