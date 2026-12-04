@@ -28,6 +28,7 @@ import type {
   SessionSummary,
   SessionThinkingLevel,
   SessionTodoSnapshot,
+  SidebarProjectRelocation,
   UiMessage,
 } from "@pi-desktop/shared";
 import type { SettingsTabId } from "../lib/settings-search";
@@ -131,6 +132,7 @@ export type AppState = {
   /** Open project tabs and the host's currently active workspace. */
   openProjects: ProjectWorkspace[];
   openProjectPaths: string[];
+  projectRelocationRevision: number;
   createProjectDialogOpen: boolean;
   createProjectDialogRemoteHostKey?: string;
   activeProjectPath?: string;
@@ -337,6 +339,9 @@ export type AppState = {
   setSessionView: (view: Partial<SessionView> | boolean) => void;
   setShowArchived: (show: boolean) => void;
   renameProject: (path: string, name: string) => void;
+  applyProjectRelocation: (
+    from: string, to: string, name: string, pending?: readonly SidebarProjectRelocation[],
+  ) => void;
   toggleProjectPinned: (path: string, pinned?: boolean) => void;
   toggleProjectArchived: (path: string) => void;
   restoreProject: (path: string) => void;

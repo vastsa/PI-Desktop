@@ -108,8 +108,8 @@ export const SESSION_TRANSCRIPT_CONTENT_LIMIT = 64 * 1024;
 export { RETAINED_SESSION_PANE_LIMIT };
 export { WORK_PANEL_DEFAULT_WIDTH, WORK_PANEL_MIN_WIDTH };
 
-function persistCurrentSidebar(getState: () => AppState): void {
-  saveSidebarPreferences(preferencesFromState(getState()));
+function persistCurrentSidebar(getState: () => AppState, sequence?: number): void {
+  saveSidebarPreferences(preferencesFromState(getState()), sequence);
 }
 
 let storeAccess: StoreAccess | null = null;

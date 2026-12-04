@@ -89,6 +89,7 @@ import type {
   PluginReviewTicker,
   ProjectRecord,
   ProjectGroupRecord,
+  ProjectGroupUpdateResult,
   ProjectMemory,
   ProjectMemoryEntry,
   ProjectWorkspace,
@@ -1074,7 +1075,7 @@ export const api = {
     invoke<{ ok: boolean }>(IPC.invoke.providersOauthDelete, providerId),
   getProject: () =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectGet),
-  getSidebarPreferences: () => invoke<unknown>(IPC.invoke.sidebarPreferencesGet),
+  getSidebarPreferences: () => invoke<unknown>(IPC.invoke.sidebarPreferencesGet, true),
   setSidebarPreferences: (value: unknown) => invoke<void>(IPC.invoke.sidebarPreferencesSet, value),
   listProjects: () =>
     invoke<{ projects: ProjectRecord[] }>(IPC.invoke.projectList),
@@ -1093,12 +1094,14 @@ export const api = {
     name: string,
     folders: string[],
     primary?: string,
+    protectedPaths?: string[],
   ) =>
-    invoke<{ group: ProjectGroupRecord }>(IPC.invoke.projectGroupUpdate, {
+    invoke<ProjectGroupUpdateResult>(IPC.invoke.projectGroupUpdate, {
       groupId,
       name,
       folders,
       ...(primary ? { primary } : {}),
+      ...(protectedPaths?.length ? { protectedPaths } : {}),
     }),
   getProjectGroupMemory: (groupId: string) =>
     invoke<{ memory: ProjectMemory }>(IPC.invoke.projectGroupMemoryGet, { groupId }),

@@ -4,6 +4,7 @@ import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import {
   rememberProject,
+  relocateRecentProject,
   removeRecentProject,
   renameRecentProject,
   setProjectPinned,
@@ -23,11 +24,13 @@ import {
   projectIsArchived,
   projectIsCollapsed,
   projectIsPinned,
+  relocateProjectSidebar,
   sessionIsArchived,
   sessionIsPinned,
   sortProjects,
   sortSessions,
   normalizeProjectName,
+  unappliedSidebarRelocations,
   type ProjectMeta,
 } from "../../lib/sidebar-preferences";
 import {
@@ -51,7 +54,7 @@ export type ProjectSliceDependencies = StoreAccess & {
     projects: ProjectWorkspace[],
     workspace: ProjectWorkspace,
   ) => ProjectWorkspace[];
-  persistCurrentSidebar: (getState: () => AppState) => void;
+  persistCurrentSidebar: (getState: () => AppState, sequence?: number) => void;
 };
 
 /**
@@ -257,6 +260,7 @@ export function createProjectSlice({
   | "archiveProject"
   | "toggleProjectPinned"
   | "renameProject"
+  | "applyProjectRelocation"
   | "toggleProjectArchived"
   | "restoreProject"
   | "restoreProjects"
@@ -701,6 +705,51 @@ export function createProjectSlice({
         // Recent projects are a best-effort renderer cache.
       }
       persistCurrentSidebar(get);
+    },
+
+    applyProjectRelocation: (from, to, name, pending) => {
+      const moves = pending
+        ? unappliedSidebarRelocations(pending)
+        : [{ sourcePath: from, projectPath: to, name, sequence: 0 }];
+      for (const { sourcePath: from, projectPath: to, name } of moves) {
+        const oldKey = normalizeProjectPath(from);
+        const newKey = normalizeProjectPath(to);
+        if (!oldKey || !newKey || oldKey === newKey) continue;
+        const isOld = (path?: string) => normalizeProjectPath(path) === oldKey;
+        const isNew = (path?: string) => normalizeProjectPath(path) === newKey;
+        set((state) => {
+          const hasOldWorkspace = state.openProjects.some((workspace) => isOld(workspace.path));
+          const sidebar = relocateProjectSidebar(state, from, to, name);
+          const displayName = sidebar.projectMeta[newKey]?.name ?? name;
+          const updateWorkspace = (workspace: ProjectWorkspace) =>
+            isOld(workspace.path) || isNew(workspace.path) ? { ...workspace, path: to, name: displayName } : workspace;
+          const projectCollapsed = { ...state.projectCollapsed };
+          delete projectCollapsed[oldKey];
+          const collapsed = sidebar.projectMeta[newKey]?.collapsed;
+          if (collapsed !== undefined) projectCollapsed[newKey] = collapsed;
+          return {
+            projectRelocationRevision: state.projectRelocationRevision + 1,
+            ...sidebar,
+            projectCollapsed,
+            activeProjectPath: isOld(state.activeProjectPath) ? to : state.activeProjectPath,
+            workspace: state.workspace && updateWorkspace(state.workspace),
+            openProjects: state.openProjects
+              .filter((workspace) => !hasOldWorkspace || !isNew(workspace.path))
+              .map(updateWorkspace),
+            sessions: state.sessions.map((session) =>
+              (session.source == null || session.source === "desktop") && isOld(session.projectPath)
+                ? { ...session, projectPath: to }
+                : session,
+            ),
+          };
+        });
+        try {
+          relocateRecentProject(from, to, get().projectMeta[newKey]?.name ?? name);
+        } catch {
+          // Recent projects are a best-effort renderer cache.
+        }
+      }
+      if (moves.length) persistCurrentSidebar(get, moves.at(-1)?.sequence);
     },
 
     toggleProjectArchived: (path) => {

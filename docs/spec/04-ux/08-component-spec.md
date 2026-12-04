@@ -655,12 +655,22 @@ visually distinct from list content.
   repeat its label as placeholder text and uses the shared field well plus the
   accent-tinted focus ring, not an outline stroke. Edit project reuses the same
   surface, loads the host-owned group, allows the name and folders to be
-  adjusted, keeps the Primary folder first and non-removable, and rejects
-  removal of a folder that still owns chats. Every other folder row carries a
-  Set as Primary action that promotes it: the row moves to the top, the Primary
+  adjusted, and keeps the current Primary folder first and non-removable.
+  Removing another folder that owns chats leaves a standalone project. Each
+  non-primary folder row carries a Set as Primary action: the row moves to the top, the Primary
   tag moves with it, and the host stores the promoted folder as the group's
-  primary root on save. A remote project keeps its host-owned binding and shows
-  no promotion action. Background session or run-status updates
+  primary root on save. When the only local folder was moved outside the app,
+  add the replacement, make it Primary, remove the stale row, and save once.
+  The same project, chats, and sidebar settings follow the new path, even if
+  the app closes before the sidebar is saved. A replacement that already holds
+  project data or separate settings leaves the editor open with a conflict
+  and saves nothing. Wait for running chats and tasks in the source project to
+  finish before retrying. For isolated Git chats or project-specific MCP or
+  Skill settings, the editor explains why it cannot safely save the move.
+  If the old folder still
+  exists or either list has multiple roots, normal folder editing still
+  applies. A remote project keeps its host-owned
+  binding and shows no promotion action. Background session or run-status updates
   must preserve unsaved name, folder, and primary edits in the open editor.
   Git repository as equal filled tiles without strokes (D297); the active source
   uses a deeper tile, not a selected border. A repository URL reuses the clone

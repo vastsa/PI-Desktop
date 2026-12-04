@@ -1687,8 +1687,11 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
                 second.to_string_lossy().into(),
             ],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert_eq!(updated.name, "Adjusted");
     assert_eq!(updated.roots.len(), 2);
     assert_eq!(updated.roots[0].path, group.primary_path);
@@ -1714,6 +1717,8 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             "Adjusted again",
             &[second.to_string_lossy().into()],
             None,
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1730,8 +1735,11 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             "Adjusted again",
             &[primary.to_string_lossy().into()],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("a root with chats can be detached from the group");
+        .expect("a root with chats can be detached from the group")
+        .group;
     assert_eq!(detached.roots.len(), 1);
     assert_eq!(detached.roots[0].path, group.primary_path);
     assert_eq!(detached.detached_paths.len(), 1);
@@ -1787,8 +1795,11 @@ fn project_group_update_switches_the_primary_root() {
             "Switchable",
             &all_folders(),
             Some(&canonical_member),
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert_eq!(switched.primary_path, canonical_member);
     assert_eq!(
         switched
@@ -1832,6 +1843,8 @@ fn project_group_update_switches_the_primary_root() {
             "Switchable",
             std::slice::from_ref(&canonical_primary),
             Some(&canonical_member),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1842,7 +1855,9 @@ fn project_group_update_switches_the_primary_root() {
             &group.id,
             "Switchable",
             std::slice::from_ref(&canonical_primary),
-            None
+            None,
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1890,8 +1905,11 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
                 canonical_stale.clone(),
             ],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("a root the group already owns may be missing on disk");
+        .expect("a root the group already owns may be missing on disk")
+        .group;
     assert_eq!(updated.primary_path, canonical_replacement);
     assert_eq!(updated.roots.len(), 2);
     assert_eq!(updated.roots[0].path, canonical_replacement);
@@ -1904,8 +1922,11 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
             "Renamed away",
             &[replacement.to_string_lossy().into()],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("the stale root can be dropped from the group");
+        .expect("the stale root can be dropped from the group")
+        .group;
     assert_eq!(healed.roots.len(), 1);
     assert_eq!(healed.roots[0].path, canonical_replacement);
     assert!(healed.detached_paths.contains(&canonical_stale));
@@ -1921,10 +1942,115 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
                 missing.to_string_lossy().into(),
             ],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
         .contains("not a directory"));
+}
+
+#[test]
+fn project_group_relocation_rolls_back_a_failed_group_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    let new = dir.path().join("new");
+    std::fs::create_dir(&old).unwrap();
+    let db_path = dir.path().join("pi.sqlite");
+    let db = Database::open(&db_path).unwrap();
+    let group = db
+        .create_project_group("Original", &[old.to_string_lossy().into_owned()])
+        .unwrap();
+    let source = db.ensure_project(&group.primary_path, false).unwrap();
+    db.set_project_memory(&group.primary_path, "Path memory")
+        .unwrap();
+    db.set_project_group_instructions(&group.id, "Group instructions")
+        .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let replacement = canonical_project_path(&new.to_string_lossy()).unwrap();
+    let shadow = db.ensure_project(&replacement, false).unwrap();
+    db.kv_set(
+        "app",
+        "currentProjectId",
+        &serde_json::json!(shadow.to_string()),
+    )
+    .unwrap();
+
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER reject_group_save BEFORE UPDATE ON kv
+             WHEN OLD.ns='projectGroups' BEGIN SELECT RAISE(ABORT,'test group write failure'); END;",
+        )
+        .unwrap();
+    let save = || {
+        db.update_project_group(
+            &group.id,
+            "Renamed",
+            std::slice::from_ref(&replacement),
+            Some(&replacement),
+            &[],
+            |_, _| Ok(()),
+        )
+    };
+    assert!(save()
+        .unwrap_err()
+        .to_string()
+        .contains("test group write failure"));
+    assert!(db.pending_sidebar_relocations().unwrap().is_empty());
+    assert_eq!(
+        db.project_path(source).unwrap().as_deref(),
+        Some(group.primary_path.as_str())
+    );
+    assert_eq!(
+        db.project_path(shadow).unwrap().as_deref(),
+        Some(replacement.as_str())
+    );
+    assert_eq!(
+        db.kv_get("app", "currentProjectId").unwrap(),
+        Some(serde_json::json!(shadow.to_string()))
+    );
+    assert_eq!(
+        db.get_project_memory(&group.primary_path).unwrap().content,
+        "Path memory"
+    );
+    assert!(db
+        .get_project_memory(&replacement)
+        .unwrap()
+        .content
+        .is_empty());
+    assert_eq!(
+        db.project_group_for_path(&group.primary_path)
+            .unwrap()
+            .unwrap()
+            .name,
+        "Original"
+    );
+
+    db.conn()
+        .execute_batch("DROP TRIGGER reject_group_save")
+        .unwrap();
+    let updated = save().unwrap();
+    assert_eq!(updated.group.id, group.id);
+    assert_eq!(updated.relocated_from, Some(group.primary_path));
+    drop(db);
+    let reopened = Database::open(&db_path).unwrap();
+    assert_eq!(
+        reopened.project_path(source).unwrap().as_deref(),
+        Some(replacement.as_str())
+    );
+    assert!(reopened.get_project(shadow).unwrap().is_none());
+    assert_eq!(
+        reopened.kv_get("app", "currentProjectId").unwrap(),
+        Some(serde_json::json!(source))
+    );
+    assert_eq!(
+        reopened.get_project_memory(&replacement).unwrap().content,
+        "Path memory"
+    );
+    assert_eq!(
+        reopened.get_project_group_instructions(&group.id).unwrap(),
+        "Group instructions"
+    );
 }
 
 #[test]
@@ -2027,8 +2153,11 @@ fn editing_a_legacy_project_with_an_extra_folder_upgrades_it_to_a_group() {
                 extra.to_string_lossy().into(),
             ],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert!(!upgraded.legacy);
     let memory = db.get_project_group_memory(&upgraded.id).unwrap();
     assert!(memory.content.contains("Remember this."));

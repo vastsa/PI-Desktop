@@ -49,6 +49,7 @@ export function ProjectsPage() {
   const workspace = useAppStore((s) => s.workspace);
   const openProjectPaths = useAppStore((s) => s.openProjectPaths);
   const projectMeta = useAppStore((s) => s.projectMeta);
+  const projectRelocationRevision = useAppStore((s) => s.projectRelocationRevision);
   const openProject = useAppStore((s) => s.openProject);
   const activateProject = useAppStore((s) => s.activateProject);
   const clearProject = useAppStore((s) => s.clearProject);
@@ -122,7 +123,7 @@ export function ProjectsPage() {
     return () => {
       canceled = true;
     };
-  }, [sessions]);
+  }, [sessions, projectRelocationRevision]);
 
   const items = useMemo(
     () =>
@@ -642,7 +643,21 @@ export function ProjectsPage() {
         <ProjectEditDialog
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
-          onSaved={(group) => {
+          onSaved={(group, relocatedFrom) => {
+            if (relocatedFrom) {
+              const previous = normalizeProjectPath(relocatedFrom);
+              const next = normalizeProjectPath(group.primaryPath);
+              setOpenPath((path) => normalizeProjectPath(path) === previous ? group.primaryPath : path);
+              setRecents(loadRecentProjects());
+              setDurableProjects((current) => [
+                ...current.filter((item) => {
+                  const path = normalizeProjectPath(item.primaryPath);
+                  return path !== previous && path !== next;
+                }),
+                group,
+              ]);
+              return;
+            }
             renameProject(group.primaryPath, group.name);
             // Promoting another folder to primary moves the group's identity,
             // while the row that is still open keeps the same display name.

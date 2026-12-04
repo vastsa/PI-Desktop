@@ -30,8 +30,12 @@ policy.
    group membership never grants arbitrary filesystem access.
 6. **Edit project** changes the group name and root list through the additive
    `project.group.update` capability, which can promote a registered root to
-   primary; the primary root stays first and cannot be removed, and detaching a
-   root that has chats leaves those chats as a standalone project.
+   primary; the primary root stays first and can only be dropped by naming a
+   replacement. Detaching a root with chats leaves a standalone project.
+   If the only local root is missing, explicitly replacing it with a single
+   empty destination instead updates the existing project path and keeps
+   its sessions. The update response marks that relocation so the desktop
+   can follow it without treating ordinary root edits as moves.
 7. Group creation, editing, shared instruction editing, and shared memory
    editing are additive IPC capabilities, and path-scoped legacy APIs remain.
 

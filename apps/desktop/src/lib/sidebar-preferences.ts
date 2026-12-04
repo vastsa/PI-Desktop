@@ -1,4 +1,5 @@
-import type { ProjectWorkspace, SessionSort } from "@pi-desktop/shared";
+import type { ProjectWorkspace, SessionSort, SidebarProjectRelocation } from "@pi-desktop/shared";
+import { relocateRecentProject } from "./recent-projects.ts";
 export type { SessionSort } from "@pi-desktop/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@pi-desktop/shared";
 
@@ -39,6 +40,7 @@ export type SidebarPreferences = {
   projectSort: ProjectSort;
   sessionView: { sort: SessionSort; archived: boolean };
   openProjectPaths: string[];
+  projectRelocationSequence?: number;
 };
 
 export const SIDEBAR_PREFERENCES_KEY = "pi.desktop.sidebarPreferences";
@@ -97,6 +99,10 @@ function manualOrder(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : undefined;
+}
+function relocationSequence(value: unknown): number {
+  const sequence = manualOrder(value);
+  return sequence ?? 0;
 }
 export function normalizeProjectName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -170,6 +176,7 @@ function projectSort(value: unknown): ProjectSort {
 export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_KEY)): SidebarPreferences {
   const root = object(raw) ? raw : {};
   const view = object(root.sessionView) ? root.sessionView : {};
+  const sequence = relocationSequence(root.projectRelocationSequence);
   const result: SidebarPreferences = {
     sessionMeta: cleanSessionMeta(root.sessionMeta),
     projectMeta: cleanProjectMeta(root.projectMeta),
@@ -184,6 +191,7 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
             : false,
     },
     openProjectPaths: cleanPaths(root.openProjectPaths),
+    ...(sequence ? { projectRelocationSequence: sequence } : {}),
   };
   // Migrate the old pin-only preferences once. Do not re-apply them after
   // the new record has been written, otherwise an explicit unpin is lost.
@@ -208,7 +216,13 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
   return result;
 }
 
-export function saveSidebarPreferences(value: SidebarPreferences): void {
+export function saveSidebarPreferences(value: SidebarPreferences, appliedSequence?: number): void {
+  const previousSequence = latestSidebar?.projectRelocationSequence ?? 0;
+  const sequence = Math.max(
+    previousSequence,
+    relocationSequence(value.projectRelocationSequence),
+    relocationSequence(appliedSequence),
+  );
   const normalized: SidebarPreferences = {
     sessionMeta: cleanSessionMeta(value.sessionMeta),
     projectMeta: cleanProjectMeta(value.projectMeta),
@@ -218,6 +232,7 @@ export function saveSidebarPreferences(value: SidebarPreferences): void {
       archived: value.sessionView.archived === true,
     },
     openProjectPaths: cleanPaths(value.openProjectPaths),
+    ...(sequence ? { projectRelocationSequence: sequence } : {}),
   };
   cacheSidebarPreferences(normalized);
   void mirrorSidebar?.(normalized).catch(() => { /* Keep the renderer cache if the backup disk is unavailable. */ });
@@ -234,6 +249,55 @@ function validPreferences(value: unknown): value is SidebarPreferences {
     && Array.isArray(value.openProjectPaths) && object(value.sessionView);
 }
 
+type ProjectSidebar = Pick<SidebarPreferences, "projectMeta" | "openProjectPaths">;
+
+export function relocateProjectSidebar(
+  sidebar: ProjectSidebar, from: string, to: string, name: string,
+): ProjectSidebar {
+  const previous = normalizeProjectPath(from);
+  const next = normalizeProjectPath(to);
+  if (!previous || !next || previous === next) return sidebar;
+  const projectMeta = {
+    ...sidebar.projectMeta,
+    // The destination was unowned at commit; any settings there now are newer.
+    [next]: { ...sidebar.projectMeta[previous], name, ...sidebar.projectMeta[next] },
+  };
+  delete projectMeta[previous];
+  const openProjectPaths = cleanPaths(sidebar.openProjectPaths.map((path) => {
+    const key = normalizeProjectPath(path);
+    return key === previous || key === next ? to : path;
+  }));
+  return { projectMeta, openProjectPaths };
+}
+
+function recoverProjectRelocations(
+  preferences: SidebarPreferences, relocations: SidebarProjectRelocation[],
+): SidebarPreferences {
+  let restored = preferences;
+  for (const { sequence, sourcePath: from, projectPath: to, name } of unappliedSidebarRelocations(
+    relocations, preferences.projectRelocationSequence ?? 0,
+  )) {
+    restored = {
+      ...restored, ...relocateProjectSidebar(restored, from, to, name),
+      projectRelocationSequence: sequence,
+    };
+    try {
+      const savedName = restored.projectMeta[normalizeProjectPath(to) ?? ""]?.name;
+      relocateRecentProject(from, to, savedName ?? name);
+    } catch {
+      // Recent projects have no authoritative backup.
+    }
+  }
+  return restored;
+}
+
+export function unappliedSidebarRelocations(
+  relocations: readonly SidebarProjectRelocation[],
+  sequence = latestSidebar?.projectRelocationSequence ?? 0,
+): SidebarProjectRelocation[] {
+  return relocations.filter((move) => move.sequence > sequence);
+}
+
 /** Restore before startup writes the host-selected project into a fresh cache. */
 export async function restoreSidebarPreferences(port: {
   read: () => Promise<unknown>;
@@ -243,7 +307,14 @@ export async function restoreSidebarPreferences(port: {
   mirrorSidebar = undefined;
   const revision = sidebarRevision;
   let backup: unknown;
-  try { backup = await port.read(); }
+  let relocations: SidebarProjectRelocation[] = [];
+  try {
+    const read = await port.read();
+    if (object(read) && "preferences" in read && Array.isArray(read.relocations)) {
+      backup = read.preferences;
+      relocations = read.relocations;
+    } else backup = read;
+  }
   catch { return null; } // Do not overwrite a backup we could not read.
   const local = read(SIDEBAR_PREFERENCES_KEY);
   let restored = loadSidebarPreferences();
@@ -256,11 +327,12 @@ export async function restoreSidebarPreferences(port: {
     if (revision !== sidebarRevision) restored = latestSidebar ?? loadSidebarPreferences();
     else restored.openProjectPaths = cleanPaths(projects.map(project => project.path));
   }
-  // Queue the recovered snapshot before enabling mutation writes.
+  restored = recoverProjectRelocations(restored, relocations);
+  // Persist the recovered snapshot before acknowledging the move to the host.
   try { await port.write(restored); } catch { /* Recovery still restores the visible list. */ }
   mirrorSidebar = port.write;
   if (revision !== sidebarRevision) {
-    restored = latestSidebar ?? loadSidebarPreferences();
+    restored = recoverProjectRelocations(latestSidebar ?? loadSidebarPreferences(), relocations);
     saveSidebarPreferences(restored);
   } else cacheSidebarPreferences(restored);
   return restored;

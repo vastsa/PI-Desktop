@@ -60,6 +60,21 @@ export type ProjectGroupRecord = {
   detachedPaths?: string[];
 };
 
+export type ProjectGroupUpdateResult = {
+  group: ProjectGroupRecord;
+  /** Set only when the host moved the original project's identity. */
+  relocatedFrom?: string;
+  /** Ordered committed moves not yet acknowledged by the sidebar backup. */
+  sidebarRelocations?: SidebarProjectRelocation[];
+};
+
+export type SidebarProjectRelocation = {
+  sequence: number;
+  sourcePath: string;
+  projectPath: string;
+  name: string;
+};
+
 export type ProjectGroupContext = {
   remote?: RemoteWorkspace;
   groupId: string;

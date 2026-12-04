@@ -175,7 +175,12 @@ export function createSessionSlice({
   const pendingInteractiveRestoreGenerations = new Map<string, number>();
 
   const refreshSessionList = createRefreshCoordinator(async () => {
-    const result = await api.listSessions();
+    let revision: number;
+    let result: Awaited<ReturnType<typeof api.listSessions>>;
+    do {
+      revision = get().projectRelocationRevision;
+      result = await api.listSessions();
+    } while (revision !== get().projectRelocationRevision);
     set((state) => {
       const next = result.sessions.map(safeSessionSummary);
       const active = state.sessions.find((session) => session.id === state.activeSessionId);

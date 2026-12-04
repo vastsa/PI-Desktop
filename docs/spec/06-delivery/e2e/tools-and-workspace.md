@@ -565,6 +565,42 @@ journeys cover successful reads, saves and directory browsing.
   `sidebar-preferences.test.mjs`); rendered scenario Draft, with primary
   promotion covered by `node scripts/e2e-project-edit.mjs`
 
+## E2E-PROJECT-relocate-single-root-with-existing-sessions
+
+- **Preconditions**: A local single-root project has a saved chat, a memory
+  entry, and a disabled task bound to the folder. For upgrade validation,
+  seed a throwaway profile with the released 0.23.1 host, then copy it.
+- **Steps**: Move the folder outside the app. Through Edit project, add the
+  replacement, make it Primary, remove the stale row, and save. Reopen the
+  original chat after restart and read a file relative to the new workspace.
+  Repeat with a target that already has a chat, memory, a bound task, a custom
+  name or separate sidebar preferences. On a case-insensitive volume, repeat
+  with a target that differs from a registered spelling only by case. Retry
+  during a chat or an admitted task, then finish it and save again. Repeat
+  with an isolated Git chat and with disabled project capabilities after a
+  startup scan of the missing original. Interrupt sidebar delivery after a
+  commit, then restart or move the same project again.
+- **Expected**: The same project, session, transcript, memory, and scheduled
+  task survive, and the workspace uses the new path before and after restart.
+  An occupied target is rejected, the editor stays open, and both projects
+  keep their own data. An active chat or task cannot change paths mid-run.
+  Retained tabs and their settings follow committed moves in order; a stale
+  session list or sidebar write cannot undo them. Imported workspace aliases
+  follow the original even if its parent moved. Unsupported moves do not
+  change the project or re-enable its capabilities.
+  Detaching a root from a multi-root project is unchanged.
+- **Specs linked**: `03-runtime/04-data-storage.md`,
+  `03-runtime/06-host-rpc-protocol.md`, `04-ux/08-component-spec.md`.
+- **Acceptance**: C (existing chat), D (workspace identity), F (persistence).
+- **Milestone**: M6+
+- **Status**: Real host process and copied profile covered by
+  `node --test scripts/e2e-project-relocation.mjs` (set
+  `PI_DESKTOP_LEGACY_HOST_BIN` to the 0.23.1 executable for upgrade coverage).
+  Rendered edit, conflict, and chained workspace/session updates are covered
+  by `node scripts/e2e-project-edit.mjs --relocation` with controlled Host IPC.
+  The desktop `sidebar-backup.test.mjs` and `sidebar-recovery.test.mjs` cover
+  the disk write and replay, including a lost acknowledgement.
+
 ## E2E-048c: Detach a project folder with chats and delete it
 
 - **Preconditions**: One retained logical project has a primary folder and an

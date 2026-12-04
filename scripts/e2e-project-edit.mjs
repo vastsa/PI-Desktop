@@ -13,6 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/agent-runtime/package.json"));
 const { build } = require("esbuild");
 const interactive = process.argv.includes("--interactive");
+const relocation = process.argv.includes("--relocation");
 const temp = await mkdtemp(join(tmpdir(), "pi-project-edit-"));
 await build({
   entryPoints: [join(root, "scripts/e2e/project-edit.tsx")],
@@ -45,21 +46,33 @@ const {app,BrowserWindow,ipcMain}=require('electron');
 const path=require('node:path');
 app.setPath('userData',path.join(__dirname,'profile'));
 let group={id:'website',name:'Website',primaryPath:'/fixture/website',lastOpenedAt:1,pinned:false,
- roots:[{path:'/fixture/website',name:'website',position:0},{path:'/fixture/assets',name:'assets',position:1},{path:'/fixture/docs',name:'docs',position:2}]};
+ roots:[{path:'/fixture/website',name:'website',position:0}${relocation ? "" : ",{path:'/fixture/assets',name:'assets',position:1},{path:'/fixture/docs',name:'docs',position:2}"}]};
 ipcMain.handle('pi-desktop/project-group/list',()=>({ok:true,data:{groups:[group]}}));
+ipcMain.handle('pi-desktop/project/pickFolders',()=>({ok:true,data:{folders:['/fixture/alias/replacement'],canceled:false}}));
+ipcMain.handle('pi-desktop/sidebar/preferences/set',()=>({ok:true}));
 ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
+ if(input.protectedPaths?.includes('/fixture/replacement')){
+   return {ok:false,error:{code:'CONFLICT',message:'Host conflict'}};
+ }
  // Mirrors the host: an explicit primary is promoted and stays the first root.
- const primary=input.primary??input.folders[0];
- const ordered=[primary,...input.folders.filter(p=>p!==primary)];
+ const previous=group.primaryPath;
+ const requested=input.primary??input.folders[0];
+ const primary=requested==='/fixture/alias/replacement'?'/fixture/replacement':requested;
+ const ordered=[primary,...input.folders.filter(p=>p!==requested)];
  group={...group,name:input.name,primaryPath:primary,
   roots:ordered.map((p,i)=>({path:p,name:path.basename(p),position:i}))};
- return {ok:true,data:{group}};
+ return {ok:true,data:{group,...(${relocation}?{
+  relocatedFrom:previous,sidebarRelocations:[
+   {sequence:1,sourcePath:'/fixture/original',projectPath:previous,name:'Website'},
+   {sequence:2,sourcePath:previous,projectPath:primary,name:group.name},
+  ]
+ }:{})}};
 });
 app.whenReady().then(async()=>{
  const win=new BrowserWindow({title:'Project editor regression',width:1280,height:900,show:${interactive},
  webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}});
  win.webContents.on('console-message',event=>console.error(event.message));
- await win.loadFile(path.join(__dirname,'index.html'));
+ await win.loadFile(path.join(__dirname,'index.html'),{query:{relocation:'${relocation}'}});
  ${interactive ? "console.log('PROJECT_EDIT_INTERACTIVE '+__dirname);" : `try {
    const result=await win.webContents.executeJavaScript('projectEditProbe()');
    console.log('PROJECT_EDIT_PROBE '+JSON.stringify(result));

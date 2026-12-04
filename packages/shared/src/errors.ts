@@ -39,6 +39,7 @@ export const ErrorCodes = {
   /** The operation has no implementation on this surface (spec 16 §9). */
   UNSUPPORTED: "UNSUPPORTED",
   CONFLICT: "CONFLICT",
+  PROJECT_RELOCATION_CAPABILITIES: "PROJECT_RELOCATION_CAPABILITIES",
   TIMEOUT: "TIMEOUT",
   NETWORK_ERROR: "NETWORK_ERROR",
   /**

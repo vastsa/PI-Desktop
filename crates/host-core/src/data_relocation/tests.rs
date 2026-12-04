@@ -34,6 +34,24 @@ fn sidebar_backup_relocates_internal_project_paths_without_rewriting_labels_or_e
         .join("external")
         .to_string_lossy()
         .into_owned();
+    fs::create_dir_all(&internal).unwrap();
+    let database = Database::open_in_dir(&source).unwrap();
+    let group = database
+        .create_project_group("Original", std::slice::from_ref(&internal))
+        .unwrap();
+    let replacement = source.join("projects").join("replacement");
+    fs::rename(&internal, &replacement).unwrap();
+    database
+        .update_project_group(
+            &group.id,
+            "Moved",
+            &[replacement.to_string_lossy().into_owned()],
+            replacement.to_str(),
+            &[],
+            |_, _| Ok(()),
+        )
+        .unwrap();
+    drop(database);
     let original = json!({
         "openProjectPaths": [internal, external],
         "projectMeta": {internal.clone(): {"name": internal, "collapsed": true}, external.clone(): {"pinned": true}},
@@ -54,6 +72,17 @@ fn sidebar_backup_relocates_internal_project_paths_without_rewriting_labels_or_e
     assert_eq!(restored["openProjectPaths"], json!([moved, external]));
     assert_eq!(restored["projectMeta"][&moved]["name"], internal);
     assert_eq!(restored["projectMeta"][&external]["pinned"], true);
+    let database = Database::open_in_dir(&destination).unwrap();
+    let pending = serde_json::to_value(database.pending_sidebar_relocations().unwrap()).unwrap();
+    assert_eq!(
+        pending,
+        json!([{
+            "sequence": 1,
+            "sourcePath": moved,
+            "projectPath": destination.join("projects").join("replacement"),
+            "name": "Moved",
+        }]),
+    );
     assert_eq!(
         read_json(&source.join("sidebar-preferences.json")),
         original
