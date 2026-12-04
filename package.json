@@ -39,6 +39,7 @@
     "test:e2e:plan-ui": "node scripts/e2e-plan-ui.mjs",
     "test:e2e:theme-surfaces": "node scripts/e2e-theme-surfaces.mjs",
     "test:e2e:composer-occlusion": "node scripts/e2e-theme-surfaces.mjs --dock-mask-only",
+    "test:e2e:composer-tail-line": "node scripts/e2e-composer-tail-line.mjs",
     "test:e2e:composer-autocomplete": "node scripts/e2e-composer-autocomplete.mjs",
     "test:e2e:composer-ime-slash": "node scripts/e2e-composer-ime-stack.mjs",
     "test:e2e:model-discovery-state": "node scripts/e2e-model-discovery-state.mjs",

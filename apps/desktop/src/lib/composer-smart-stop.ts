@@ -27,7 +27,7 @@ export type ComposerDraftFileReference = {
   localReference?: string;
   path: string;
   name: string;
-  kind?: "image" | "file" | "session" | "directory" | "agent";
+  kind?: "image" | "file" | "session" | "directory" | "agent" | "skill";
   mimeType?: string;
   /** Visible inline token for a generated large-text paste reference. */
   token?: string;

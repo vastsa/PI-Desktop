@@ -44,8 +44,10 @@ import {
   readEditorValue,
   setEditorCaret,
   syncTailPlaceholder,
+  tailBreakFragment,
   type ComposerFileReference,
 } from "../editor";
+import { deleteComposerSelection } from "../native-deletion";
 import type { ComposerPrefill } from "../model";
 import { useComposerImagePreview, type ComposerImagePreviewController } from "./useComposerImagePreview";
 
@@ -88,7 +90,7 @@ export type ComposerDraftController = {
   persistDraft: (key?: string) => void;
   paintCurrentDraft: (element: HTMLElement, nextValue: string) => void;
   commitEditorDom: () => void;
-  insertNewlineInEditor: () => void;
+  insertNewlineInEditor: (atEnd: boolean) => void;
   removeDirectoryReference: (id: string) => void;
   /** Set the draft; `focus` false leaves focus where it is (plugin writes). */
   applyEditorDraft: (
@@ -306,7 +308,7 @@ export function useComposerDraft({
       nextValue,
       referenceByTokenRef.current,
       (reference) =>
-        t(isPluginMark(reference) ? "chat.removePluginMark" : "chat.removeFileReference", {
+        t(isPluginMark(reference) || reference.kind === "skill" ? "chat.removePluginMark" : "chat.removeFileReference", {
           name: reference.name,
         }),
       (token) => removeChipByTokenRef.current(token),
@@ -317,8 +319,9 @@ export function useComposerDraft({
     editorValueRef.current = nextValue;
   };
 
-  // An empty last line has no box of its own, so Chromium types the next
-  // keystroke one line up; give it a placeholder break after every commit.
+  // An empty last line needs a break of its own: Chromium drops the draft's last
+  // break, so the line would collapse onto the line above. The placeholder holds
+  // no text, and every read and caret path counts it as zero characters.
   useLayoutEffect(() => {
     const element = ref.current;
     if (element) syncTailPlaceholder(element);
@@ -356,6 +359,19 @@ export function useComposerDraft({
   const removeChipByToken = (token: string) => {
     const element = ref.current;
     if (!element) return;
+    if (referenceByTokenRef.current.get(token)?.kind === "skill") {
+      const chip = element.querySelector<HTMLElement>(`.composer-chip[data-token="${CSS.escape(token)}"]`);
+      const selection = element.ownerDocument.getSelection();
+      if (!chip || !selection) return;
+      // Use the same native transaction as deleting a selected Skill by key.
+      element.focus();
+      const range = element.ownerDocument.createRange();
+      range.selectNode(chip);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      deleteComposerSelection(element);
+      return;
+    }
     const source = readEditorValue(element);
     const index = source.indexOf(token);
     if (index === -1) return;
@@ -417,20 +433,23 @@ export function useComposerDraft({
     updateCursor(start);
   };
 
-  /** Enter inserts a bare newline text node so the draft round-trips. */
-  const insertNewlineInEditor = () => {
+  /** Use one native edit so a failed break cannot damage the draft or its history. */
+  const insertNewlineInEditor = (atEnd: boolean) => {
     const element = ref.current;
     if (!element) return;
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
-    const { start } = editorSelectionRange(element);
-    range.deleteContents();
-    const node = document.createTextNode("\n");
-    range.insertNode(node);
-    setEditorCaret(element, start + 1);
-    commitEditorDom();
+    const doc = element.ownerDocument;
+    const inserted = atEnd
+      ? doc.execCommand("insertHTML", false, tailBreakFragment())
+      : doc.execCommand("insertLineBreak");
+    if (!inserted) {
+      useAppStore.getState().showToast(t("chat.lineBreakFailed"), { variant: "error" });
+      return;
+    }
+    if (atEnd) {
+      commitEditorDom();
+      // The native edit leaves the caret beyond the layout-only final break.
+      setEditorCaret(element, readEditorValue(element).length);
+    }
   };
 
   useEffect(() => {
@@ -515,13 +534,12 @@ export function useComposerDraft({
     compositionRef.current = null;
     previousWorkspacePathRef.current = workspacePath;
     const current = fileReferencesRef.current;
-    // Plugin marks carry their text, not a workspace path, a session
-    // reference names a conversation and an agent chip names a subagent
-    // rather than a file in this project.
+    // Only workspace-relative file references belong to the previous project.
     const survives = (fileReference: ComposerFileReference) =>
       Boolean(fileReference.plugin) ||
       fileReference.kind === "session" ||
       fileReference.kind === "agent" ||
+      fileReference.kind === "skill" ||
       isPersistedScratchReference(fileReference.path);
     const kept = current.filter(survives);
     if (kept.length === current.length) return;

@@ -391,6 +391,7 @@ export const ptBR = {
     removeFileReference: "Remover referência de arquivo {{name}}",
     directoryReference: "Pasta",
     directoryPasteUnavailable: "O caminho completo da pasta copiada não está disponível. Arraste a pasta para o campo de entrada.",
+    lineBreakFailed: "Não foi possível inserir a quebra de linha. Tente novamente.",
     removePluginMark: "Remover {{name}}",
     pluginTriggerMenu: "Sugestões de plugins",
     messageAttachments: "Anexos desta mensagem",

@@ -401,6 +401,7 @@ export const ko = {
     removeFileReference: "파일 참조 {{name}} 제거",
     directoryReference: "폴더",
     directoryPasteUnavailable: "복사한 폴더의 전체 경로를 가져올 수 없습니다. 폴더를 입력란으로 드래그하세요.",
+    lineBreakFailed: "줄바꿈을 입력하지 못했습니다. 다시 시도하세요.",
     removePluginMark: "{{name}} 제거",
     pluginTriggerMenu: "플러그인 제안",
     messageAttachments: "이 메시지의 첨부 파일",
