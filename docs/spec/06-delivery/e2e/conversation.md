@@ -377,8 +377,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
 - **Milestone**: M2
-- **Status**: Source-level regression (`composer-ime.test.mjs`); full UI
-  keyboard journey remains Draft. Protocol smoke does not dispatch key events.
+- **Status**: `pnpm test:e2e:composer-tail-line` checks native multiline edits,
+  deletion, undo/redo, caret position and simulated IME in Electron. On Galaxy
+  Kylin V10 SP1 ARM64, repeat with a real Chinese IME: confirm candidates,
+  leave the final line empty, delete it, undo, redo and resume typing. Check
+  the exact sent text and that candidate confirmation never submits early.
 
 ## E2E-008e: Host speech transcribe and speak
 
@@ -1409,7 +1412,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
   command/file hint includes `/` and `@`. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
-  Skills group at the bottom. Selecting a Skill inserts `/skill:<id>`; sending
+  Skills group at the bottom. With public network access disconnected, select
+  an installed Skill, type arguments, delete and undo its chip, then switch
+  sessions and restore the draft. No turn starts until explicit submission.
+  The restored chip sends `/skill:<id>` without becoming a file attachment; sending
   it keeps the typed command chip visible and the model calls `Skill` with the
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed

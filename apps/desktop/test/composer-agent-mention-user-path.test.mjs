@@ -24,12 +24,19 @@ import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { findAgentMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
+import { useComposerSubmit } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerSubmit";
+import { loadComposerInputHistory, rememberComposerInput } from "../../apps/desktop/src/lib/composer-input-history";
+import { promptAttachmentsFromDraft } from "../../apps/desktop/src/stores/helpers/store-helpers";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
 import { ComposerAutocomplete } from "../../apps/desktop/src/components/ComposerAutocomplete";
 import { setEditorCaret } from "../../apps/desktop/src/features/chat/composer/editor";
 import { api } from "../../apps/desktop/src/lib/api";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
+api.composerCommands = async () => ({ commands: [
+  { name: "skill:plugin/review", title: "Review", skillId: "plugin/review", kind: "skill" },
+  { name: "compact", title: "Compact", kind: "builtin" },
+] });
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
 api.subagentCatalog = async () => {
@@ -50,24 +57,32 @@ useAppStore.setState({ activeSessionId: "s1", workspace: { path: "/repo", name: 
 
 const noop = () => {};
 let draft;
-function Fixture({ agentsEnabled }) {
+let sent;
+function Fixture({ agentsEnabled, sessionId = "s1" }) {
   draft = useComposerDraft({
-    variant: "docked", activeSessionId: "s1", workspacePath: "/repo",
-    sessions: [{ id: "s1" }], composerPrefill: null, clearComposerPrefill: noop,
+    variant: "docked", activeSessionId: sessionId, workspacePath: "/repo",
+    sessions: [{ id: "s1" }, { id: "s2" }], composerPrefill: null, clearComposerPrefill: noop,
     t: (key) => key, invalidateComposerTransforms: noop, inputBlocked: false,
   });
   const completions = useComposerCompletions({
     value: draft.value, cursor: draft.cursor, composing: draft.composing, enabled: true,
     agentsEnabled,
-    referenceSessionId: "s1", fileReferencesRef: draft.fileReferencesRef,
+    referenceSessionId: sessionId, fileReferencesRef: draft.fileReferencesRef,
     applyEditorDraft: draft.applyEditorDraft, handleInput: draft.handleInput,
     invalidateComposerTransforms: noop,
+  });
+  const submission = useComposerSubmit({
+    draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: sessionId,
+    modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
+    t: key => key, invalidateComposerTransforms: noop, queuedPrompts: [], showToast: noop,
+    sendPrompt: async (content, snapshot) => { sent = { content, snapshot }; return true; },
+    recordHistory: (snapshot, id) => rememberComposerInput(id, snapshot),
   });
   return <>
     <ComposerInput inputRef={draft.ref} value={draft.value} placeholderText="" placeholderKey="fixture"
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
       composerAc={completions.ac} onPaste={noop} onAcceptCompletion={completions.acceptCompletion}
-      onSubmit={noop} onInsertNewline={noop} onHistoryNavigate={() => false}
+      onSubmit={submission.submit} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
       onCompositionEnd={() => draft.setComposing(false)}
@@ -138,12 +153,65 @@ window.agentMentionProbe = async () => {
   const serialized = serializeComposerFileReferences(text, references);
   check(findAgentMentions(serialized, new Set(["explorer"])).length === 1, "the serialized prompt lost the mention");
 
+  // Only a selected Skill gets a node. Ordinary slash commands stay editable.
+  const acceptSlash = async (query, name) => {
+    await type(query);
+    await until(() => document.querySelector('.composer-ac-name')?.textContent === name, "missing " + name);
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+  };
+  await acceptSlash("/compact", "/compact");
+  check(draft.value === "/compact " && !editor().querySelector(".composer-chip"), "ordinary command became a chip");
+  await acceptSlash("please /review", "/skill:plugin/review");
+  const skill = () => editor().querySelector('[data-skill="plugin/review"]');
+  check(skill()?.contentEditable === "false", "selected Skill is not an atomic node");
+  check(skill().textContent.includes("Review"), "missing Skill label");
+  document.execCommand("insertText", false, "changes");
+  await settle();
+  const prompt = () => serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current);
+  check(prompt() === "please /skill:plugin/review changes", "arguments or canonical Skill token lost");
+  const range = document.createRange();
+  range.selectNode(skill());
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  document.execCommand("delete");
+  await settle();
+  check(!skill() && !prompt().includes("/skill:"), "native delete left part of the Skill");
+  document.execCommand("undo");
+  await settle();
+  check(skill() && prompt() === "please /skill:plugin/review changes", "undo lost the Skill identity");
+  setEditorCaret(editor(), draft.value.length);
+  document.execCommand("insertText", false, " @READ");
+  await until(() => options()[0] === "README.md", "missing existing file");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+  const expected = "please /skill:plugin/review changes @README.md";
+  check(prompt() === expected, "file and Skill did not coexist");
+  const switchSession = async sessionId => {
+    useAppStore.setState({ activeSessionId: sessionId });
+    flushSync(() => rootNode.render(<Fixture agentsEnabled sessionId={sessionId} />));
+    await settle();
+  };
+  await switchSession("s2");
+  check(!draft.value && !editor().querySelector(".composer-chip"), "another session inherited the draft");
+  await type("独立草稿");
+  await switchSession("s1");
+  check(skill() && prompt() === expected && !sent, "switching sessions lost or submitted the draft");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  await until(() => sent && !draft.value, "submission did not leave the editor");
+  check(sent.content === expected, "incorrect send payload");
+  check(!promptAttachmentsFromDraft(sent.snapshot.fileReferences).length, "Skill traveled as an attachment");
+  const [entry] = loadComposerInputHistory("s1");
+  draft.restoreDraftForKey("s1", entry);
+  await settle();
+  check(skill()?.title === "/skill:plugin/review" && prompt() === sent.content, "history lost the Skill node");
+
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
 `;
 
-test("the @ menu offers subagents in Agent mode and accepts one as an atomic chip", {
+test("the composer accepts agent and Skill mentions as atomic chips and sends the canonical prompt", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));
