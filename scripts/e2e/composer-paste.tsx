@@ -250,6 +250,53 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
       permissionMode: "inherit", thinkingLevel: "off", messageCount: 0,
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     }] });
+    if (!referenceHistoryOnly) {
+      const workspace = referenceProject || "/fixture/project";
+      const reference = { workspace, path: `${workspace}/notes.txt`, start: 2, end: 3, size: 24, mtimeMs: 10000, selectionSha256: "a".repeat(64) };
+      const savedListener = api.onComposerFileLines;
+      const savedSend = historySendPrompt;
+      const savedSessions = useAppStore.getState().sessions;
+      let emit: Parameters<typeof api.onComposerFileLines>[0] | undefined;
+      let attached: ReturnType<typeof promptAttachmentsFromDraft> = [];
+      try {
+        api.onComposerFileLines = listener => { emit = listener; return () => { emit = undefined; }; };
+        const editor = await reset("Review notes", 0, 6);
+        useAppStore.setState({ activeProjectPath: workspace, sessions: savedSessions.map(session => ({ ...session, projectPath: workspace })) });
+        const offer = (sessionId = "paste-a", selected = reference) => flushSync(() => emit!({ sessionId, reference: selected }));
+        historySendPrompt = async (content, draft) => {
+          assert(content.includes("Review notes") && content.includes("notes.txt (2:3)"), "submitted text lost the draft or line range");
+          attached = promptAttachmentsFromDraft(draft!.fileReferences);
+          return false; // Keep the fixture's input history untouched.
+        };
+        offer("paste-b");
+        offer("paste-a", { ...reference, workspace: workspace + "-other" });
+        assert(!editor.querySelector(".composer-chip"), "a different session or project received the file selection");
+        offer();
+        assert(editor.querySelector(".composer-chip-name")?.textContent === "notes.txt (2:3)", "saved range did not appear in draft");
+        assert(attached.length === 0, "adding the range submitted the draft");
+        flushSync(() => editor.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
+        assert(readEditorValue(editor) === "Review notes" && controller.fileReferences.length === 0, "removing range changed the draft");
+        offer();
+        render("paste-b");
+        assert(!controller.ref.current!.querySelector(".composer-chip"), "switching session exposed the previous selection");
+        render("paste-a");
+        await new Promise(requestAnimationFrame);
+        await rejectSubmission();
+        assert(attached.length === 1 && attached[0].lineRange?.mtimeMs === reference.mtimeMs && attached[0].lineRange?.end === 3 &&
+          attached[0].lineRange?.selectionSha256 === reference.selectionSha256,
+          "manual submit lost the selected file revision or range");
+        const label = `${reference.path} (2:3)`;
+        flushSync(() => controller.applyEditorDraft(`Review ${label}`, [createFileReference(reference.path, "notes.txt", "paste-a", {
+          kind: "file", token: label, lineRange: { start: 2, end: 3, size: 24, mtimeMs: 10000, selectionSha256: "a".repeat(64) },
+        })], 0));
+        flushSync(() => controller.ref.current!.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
+        assert(readEditorValue(controller.ref.current!) === "Review ", "restored queue reference was not independently removable");
+      } finally {
+        api.onComposerFileLines = savedListener;
+        historySendPrompt = savedSend;
+        useAppStore.setState({ activeProjectPath: undefined, sessions: savedSessions });
+      }
+    }
     if (fileReferencesOnly || referenceHistoryOnly) {
       const prefix = referenceHistoryOnly ? "" : "Inspect ";
       await reset(prefix, prefix.length, prefix.length);

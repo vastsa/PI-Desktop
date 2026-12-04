@@ -1,0 +1,523 @@
+diff --git a/tests/electron/main.cjs b/tests/electron/main.cjs
+index 237da19..baba8a6 100644
+--- a/tests/electron/main.cjs
++++ b/tests/electron/main.cjs
+@@ -9,6 +9,7 @@ global.pi = {
+ const plugin = require(path.join(process.env.PDF_PLUGIN_DIR, 'main.js'));
+ global.testAppearance = { base: 'dark', locale: 'en' };
+ global.blockedPdfRequests = [];
++global.fileLineEvents = [];
+ app.whenReady().then(async () => {
+   await plugin.onLoad();
+   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+@@ -17,12 +18,21 @@ app.whenReady().then(async () => {
+     callback({ cancel: remote });
+   });
+   ipcMain.handle('bridge', async (_event, channel, payload) => {
++    if (process.env.FILE_LINES_TEST === '1') {
++      if (channel === 'test:fileLineEvents') return global.fileLineEvents;
++      if (channel === 'composer.addFileLines') {
++        global.fileLineEvents.push({ channel, payload });
++        if (global.fileLineFailure) throw new Error(global.fileLineFailure);
++        return { ok: true };
++      }
++    }
+     if (channel === 'app.getAppearance') return global.testAppearance;
+     if (channel === 'workspace.get') return global.pi.workspace.get();
+     return plugin.onPanelInvoke(channel, payload);
+   });
+   const window = new BrowserWindow({ width: 1250, height: 880, show: true, webPreferences: {
+     preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false,
++    additionalArguments: process.env.FILE_LINES_TEST === '1' ? ['--file-lines-test'] : [],
+   } });
+   await window.loadFile(path.join(process.env.PDF_PLUGIN_DIR, 'views/index.html'));
+ });
+diff --git a/tests/electron/preload.cjs b/tests/electron/preload.cjs
+index bf603e3..b6c6f5f 100644
+--- a/tests/electron/preload.cjs
++++ b/tests/electron/preload.cjs
+@@ -1,5 +1,6 @@
+ const { contextBridge, ipcRenderer } = require('electron');
+ contextBridge.exposeInMainWorld('pluginBridge', {
++  capabilities: { composerFileLines: process.argv.includes('--file-lines-test') },
+   invoke: (channel, payload) => ipcRenderer.invoke('bridge', channel, payload),
+   on: (event, handler) => {
+     const listener = (_event, payload) => handler(payload);
+diff --git a/tests/electron/verify-file-lines.cjs b/tests/electron/verify-file-lines.cjs
+new file mode 100644
+index 0000000..4e9f748
+--- /dev/null
++++ b/tests/electron/verify-file-lines.cjs
+@@ -0,0 +1,96 @@
++const { createHash } = require('node:crypto');
++const assert = require('node:assert/strict');
++const { createRequire } = require('node:module');
++const path = require('node:path');
++const fs = require('node:fs/promises');
++const os = require('node:os');
++const from = (directory) => directory ? createRequire(path.join(directory, 'package.json')) : require;
++const { _electron } = from(process.env.PDF_PLAYWRIGHT_DIR)('playwright');
++const electronBinary = from(process.env.PDF_ELECTRON_DIR)('electron');
++
++(async () => {
++  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'pifm-file-lines-'));
++  const project = path.join(temporary, 'project');
++  await fs.mkdir(project);
++  await fs.writeFile(path.join(project, 'sample.txt'), 'first line\nsecond line\n');
++  const application = await _electron.launch({
++    executablePath: electronBinary,
++    args: [path.join(__dirname, 'main.cjs')],
++    env: {
++      ...process.env, FILE_LINES_TEST: '1', PDF_FIXTURE_DIR: project,
++      PDF_PROFILE_DIR: path.join(temporary, 'profile'),
++      PDF_PLUGIN_DIR: process.env.PDF_PLUGIN_DIR || path.resolve(__dirname, '../..'),
++    },
++  });
++  try {
++    const page = await application.firstWindow();
++    const errors = [];
++    page.on('pageerror', (error) => errors.push(String(error)));
++    await page.getByRole('treeitem').filter({ hasText: 'sample.txt' }).click();
++    const editor = page.locator('.cm-content');
++    await editor.getByText('first line', { exact: true }).waitFor();
++    await editor.click();
++    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
++    await page.keyboard.press(modifier + '+a');
++    // Exercise the editor's actual copy event without changing the system clipboard.
++    const copied = await editor.evaluate(element => {
++      const clipboardData = new DataTransfer();
++      element.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
++      return { types: [...clipboardData.types], text: clipboardData.getData('text/plain') };
++    });
++    assert.deepEqual(copied, { types: ['text/plain'], text: 'first line\nsecond line\n' });
++    // Cancel while the selection digest is in flight: it may never reopen or dispatch.
++    await page.evaluate(() => {
++      const original = crypto.subtle.digest.bind(crypto.subtle);
++      crypto.subtle.digest = async (...args) => {
++        await new Promise(resolve => { window.releaseSelectionDigest = resolve; });
++        crypto.subtle.digest = original;
++        return original(...args);
++      };
++    });
++    await editor.click({ button: 'right' });
++    const add = page.getByRole('menuitem', { name: 'Add to chat', exact: true });
++    await add.waitFor();
++    assert.equal(await add.isDisabled(), true);
++    await page.keyboard.press('Escape');
++    await page.evaluate(() => window.releaseSelectionDigest());
++    await add.waitFor({ state: 'detached' });
++    assert.deepEqual(await application.evaluate(() => global.fileLineEvents), []);
++    await editor.click({ button: 'right' });
++    await page.getByRole('menuitem', { name: 'Add to chat', exact: true }).click();
++    await page.waitForFunction(async () => (await window.pluginBridge.invoke('test:fileLineEvents')).some((event) => event.channel === 'composer.addFileLines'));
++    const events = await application.evaluate(() => global.fileLineEvents);
++    const { size, mtimeMs } = await fs.stat(path.join(project, 'sample.txt'));
++    assert.deepEqual(events[0].payload, { workspace: project, path: path.join(project, 'sample.txt'), start: 1, end: 2, size, mtimeMs, selectionSha256: createHash('sha256').update('first line\nsecond line').digest('hex') });
++
++    await application.evaluate(() => { global.fileLineFailure = 'HOST_UNAVAILABLE: Host is restarting'; });
++    await editor.click();
++    await page.keyboard.press(modifier + '+a');
++    await editor.click({ button: 'right' });
++    await page.getByRole('menuitem', { name: 'Add to chat', exact: true }).click();
++    await page.getByRole('alert').filter({ hasText: 'HOST_UNAVAILABLE' }).waitFor();
++
++    await editor.click();
++    await page.keyboard.press(modifier + '+a');
++    await page.keyboard.type('unsaved replacement');
++    await page.getByRole('status').filter({ hasText: 'Save or reload the file to reference its lines.' }).waitFor();
++    await page.keyboard.press(modifier + '+a');
++    await editor.click({ button: 'right' });
++    assert.equal(await page.getByRole('menuitem', { name: 'Add to chat', exact: true }).count(), 0);
++    await page.keyboard.press('Escape');
++    await page.getByRole('button', { name: 'Save', exact: true }).click();
++    await page.getByRole('status').filter({ hasText: 'Save or reload the file to reference its lines.' }).waitFor({ state: 'detached' });
++    await editor.click();
++    await page.keyboard.press(modifier + '+a');
++    await editor.click({ button: 'right' });
++    await page.getByRole('menuitem', { name: 'Add to chat', exact: true }).waitFor();
++    await page.keyboard.press('Escape');
++    assert.equal(await editor.evaluate((element) => element.contains(document.activeElement)), true);
++    assert.deepEqual(errors, []);
++    assert.deepEqual(await application.evaluate(() => global.blockedPdfRequests), []);
++    console.log('FILE LINES DESKTOP PASSED: saved selection, Host error, unsaved hint, save recovery, Escape focus');
++  } finally {
++    await application.close();
++    await fs.rm(temporary, { recursive: true, force: true });
++  }
++})().catch((error) => { console.error(error); process.exitCode = 1; });
+diff --git a/views-src/package.json b/views-src/package.json
+index 8823964..1cbe8b8 100644
+--- a/views-src/package.json
++++ b/views-src/package.json
+@@ -20,8 +20,9 @@
+     "verify:menu": "node verify-context-menu.mjs",
+     "verify:remote": "node verify-remote.mjs",
+     "verify:tree": "node verify-tree.mjs",
++    "verify:file-lines": "node verify-file-lines.mjs",
+     "verify:host-open": "node verify-host-open.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-host-open.mjs"
++    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-host-open.mjs && node verify-file-lines.mjs"
+   },
+   "dependencies": {
+     "@codemirror/autocomplete": "^6.18.4",
+diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
+index 46b008b..948ff3b 100644
+--- a/views-src/src/App.tsx
++++ b/views-src/src/App.tsx
+@@ -822,7 +822,8 @@ export default function App() {
+             // 只更新元数据（下一次乐观锁的期望值）与文本，loadToken 不动：
+             // 编辑器里的文档就是刚存下去的那份，不该被重装。
+             setOpenFile((prev) => (prev ? withSavedContent(prev, response, text) : prev));
+-            setDirty(false);
++            setDirty((handleRef.current?.text() ?? text) !== text);
++            setExternalChange(false);
+             // 项目外的文件没有对应的树目录要刷新。
+             if (!external) void loadDirectory(parentOf(target.path), true);
+             // 差异视图正开着这个文件时跟着重取：刚存下的内容就是最新的变更。
+@@ -1448,6 +1449,8 @@ export default function App() {
+           dirty={dirty}
+           saving={saving}
+           error={error}
++          workspacePath={remoteReadOnly ? undefined : root?.path}
++          onError={setError}
+           activeRoot={root?.remote && activeRoot ? { ...activeRoot, path: root.remote.path } : activeRoot}
+           git={openFileGit}
+           viewer={viewer}
+diff --git a/views-src/src/components/ContextMenu.tsx b/views-src/src/components/ContextMenu.tsx
+index 915b6e3..7889b9e 100644
+--- a/views-src/src/components/ContextMenu.tsx
++++ b/views-src/src/components/ContextMenu.tsx
+@@ -30,7 +30,7 @@ type Props = {
+   x: number;
+   y: number;
+   entries: MenuEntry[];
+-  onClose: () => void;
++  onClose: (reason?: "escape") => void;
+ };
+ 
+ const MARGIN = 8;
+@@ -151,7 +151,7 @@ export function ContextMenu({ x, y, entries, onClose }: Props) {
+ 
+       if (event.key === "Escape") {
+         event.preventDefault();
+-        dismiss();
++        latest.current.onClose("escape");
+         return;
+       }
+       if (event.key === "ArrowRight") {
+@@ -387,4 +387,4 @@ function MenuSurface(props: SurfaceProps) {
+       })}
+     </div>
+   );
+-}
+\ No newline at end of file
++}
+diff --git a/views-src/src/components/EditorPane.tsx b/views-src/src/components/EditorPane.tsx
+index 710e451..2e1a2ef 100644
+--- a/views-src/src/components/EditorPane.tsx
++++ b/views-src/src/components/EditorPane.tsx
+@@ -9,7 +9,7 @@ import { MODE_LABEL, csvDelimiterOf, type ViewerMode, type ViewerView } from "..
+ import { activeTabKey, contentKind, tabs as paneTabs } from "../lib/pane";
+ import { isDocumentLoaded, type OpenFile } from "../lib/openFile";
+  import { invoke } from "../lib/bridge";
+- import { absolutePathOf } from "../lib/roots";
++ import { absoluteFullPath, absolutePathOf } from "../lib/roots";
+  import type { WorkspaceRoot } from "../lib/roots";
+ import { copyText } from "../lib/clipboard";
+ import { CsvTable } from "./CsvTable";
+@@ -21,6 +21,9 @@ import { SqliteView } from "./SqliteView";
+ import { gitColor, gitGlyph, gitTitle } from "../lib/git";
+ import type { GitEntryStatus, GitStatusKind } from "../lib/rpc";
+ import { GitDiffView, type DiffViewState } from "./GitDiffView";
++import { ContextMenu } from "./ContextMenu";
++import { isExternalPath } from "../lib/hostOpen";
++import { readFileLineSelection, type FileLineReference } from "../lib/file-line-selection";
+ 
+ type Props = {
+   file: OpenFile | null;
+@@ -39,6 +42,8 @@ type Props = {
+    */
+   externalChange: boolean;
+    activeRoot: WorkspaceRoot | null;
++  workspacePath?: string;
++  onError: (message: string) => void;
+   /**
+    * 当前文件的 git 状态（0.7.0）。为 null 时工具栏就没有「变更」入口。
+    * App 负责算（读文件时带回来的那份，或树里的徽标），这里只管摆出来。
+@@ -69,6 +74,8 @@ export function EditorPane({
+   file,
+    base,
+    activeRoot,
++  workspacePath,
++  onError,
+   locale,
+   dirty,
+   saving,
+@@ -93,6 +100,26 @@ export function EditorPane({
+   const hostRef = useRef<HTMLDivElement | null>(null);
+   // 编辑器里装的是哪一次「从磁盘读进来」的内容；null = 还没装。
+   const [loadedToken, setLoadedToken] = useState<number | null>(null);
++  const [selectionMenu, setSelectionMenu] = useState<{
++    x: number;
++    y: number;
++    loadToken: number;
++    workspace: string;
++    mtimeMs: number;
++    size: number;
++    selectionUnchanged: () => boolean;
++    reference: FileLineReference | null;
++  } | null>(null);
++
++  useEffect(() => {
++    const dismiss = () => setSelectionMenu(null);
++    window.addEventListener("blur", dismiss);
++    document.addEventListener("visibilitychange", dismiss);
++    return () => {
++      window.removeEventListener("blur", dismiss);
++      document.removeEventListener("visibilitychange", dismiss);
++    };
++  }, []);
+ 
+   // 地址栏的路径要按当前基点展开成绝对路径：基点是主文件夹时它本来就是
+   // 工作区相对路径，基点是组里的兄弟文件夹时拼出来才有意义。
+@@ -181,6 +208,18 @@ export function EditorPane({
+   // 内容区显示哪一种，由 lib/pane.ts 一处说了算（单值，所以不可能同时挂两种）。
+   const content = contentKind({ fileKind: file?.kind ?? null, viewerMode: mode, diffOpen });
+   const editorHidden = content !== "editor";
++  const matchesSavedFile = !dirty && !saving && !externalChange;
++  const sourceSelection = (target: EventTarget | null) => {
++    const view = handleRef.current?.view;
++    if (!view || !(target instanceof Node) || !view.contentDOM.contains(target) ||
++        editorHidden || !workspacePath || !activeRoot || file?.kind !== "text" ||
++        !isDocumentLoaded(file, loadedToken) || isExternalPath(file.path)) {
++      return null;
++    }
++    return readFileLineSelection(
++      view.state, workspacePath, absoluteFullPath(file.path, activeRoot), matchesSavedFile ? file : null,
++    );
++  };
+   /**
+    * 页签只有一组：**编辑 / 预览（表格、树）/ 变更**。
+    *
+@@ -387,8 +426,79 @@ export function EditorPane({
+         </div>
+       ) : null}
+ 
++      {workspacePath && !matchesSavedFile && !editorHidden && file?.kind === "text" &&
++        window.pluginBridge?.capabilities?.composerFileLines === true ? (
++        <p role="status" className="px-3 py-1 text-xs" style={{ color: "var(--muted)" }}>
++          {t("saveForLineReference")}
++        </p>
++      ) : null}
+       <div className="relative min-h-0 flex-1 overflow-hidden">
+-        <div ref={hostRef} className="h-full" />
++        <div
++          ref={hostRef}
++          className="h-full"
++          onContextMenu={(event) => {
++            if (!file || !event.nativeEvent.isTrusted ||
++                window.pluginBridge?.capabilities?.composerFileLines !== true) return;
++            const pending = sourceSelection(event.target);
++            const view = handleRef.current?.view;
++            if (!pending || !view || !workspacePath) return;
++            const { doc, selection } = view.state;
++            event.preventDefault();
++            const menu = {
++              x: event.clientX,
++              y: event.clientY,
++              loadToken: file.loadToken,
++              workspace: workspacePath,
++              size: file.size,
++              mtimeMs: file.mtimeMs,
++              selectionUnchanged: () => handleRef.current?.view === view &&
++                view.state.doc === doc && view.state.selection.eq(selection),
++              reference: null,
++            };
++            setSelectionMenu(menu);
++            // Finishing the digest may enable this menu; it never dispatches a reference.
++            void pending.then(reference => setSelectionMenu(current =>
++              current !== menu ? current : menu.selectionUnchanged() ? { ...menu, reference } : null),
++            (cause: unknown) => {
++              setSelectionMenu(current => current === menu ? null : current);
++              onError(`${t("addSelectionFailed")} ${cause instanceof Error ? cause.message : String(cause)}`);
++            });
++          }}
++        />
++        {selectionMenu && matchesSavedFile && !editorHidden && selectionMenu.loadToken === file?.loadToken &&
++          selectionMenu.workspace === workspacePath &&
++          selectionMenu.mtimeMs === file.mtimeMs && selectionMenu.size === file.size ? (
++          <ContextMenu
++            x={selectionMenu.x}
++            y={selectionMenu.y}
++            onClose={(reason) => {
++              setSelectionMenu(null);
++              if (reason === "escape") handleRef.current?.view.focus();
++            }}
++            entries={[
++              {
++                kind: "item",
++                label: t("addSelectionToChat"),
++                disabled: !selectionMenu.reference,
++                onPick: () => {
++                  if (!selectionMenu.reference || !selectionMenu.selectionUnchanged()) return;
++                  void invoke("composer.addFileLines", selectionMenu.reference).catch((cause: unknown) =>
++                    onError(`${t("addSelectionFailed")} ${cause instanceof Error ? cause.message : String(cause)}`));
++                },
++              },
++              {
++                kind: "item",
++                label: t("copySelection"),
++                onPick: () => {
++                  handleRef.current?.view.focus();
++                  if (!document.execCommand("copy")) {
++                    onError(t("copySelectionFailed"));
++                  }
++                },
++              },
++            ]}
++          />
++        ) : null}
+ 
+         {/* 整块视图只有一个在场上：content 是单值（见 lib/pane.ts），所以这里不可能
+             出现「预览与差异叠在一起」。编辑器由 editorHidden 藏起来。 */}
+diff --git a/views-src/src/i18n.ts b/views-src/src/i18n.ts
+index d157a69..516e990 100644
+--- a/views-src/src/i18n.ts
++++ b/views-src/src/i18n.ts
+@@ -145,6 +145,11 @@ export const COPY_TABLES = {
+     deleteBodyFile: "Delete the file {name}? This cannot be undone.",
+     deleteBodyDir: "Delete the folder {name} and everything inside it? This cannot be undone.",
+     copyPath: "Copy path",
++    copySelection: "Copy",
++    copySelectionFailed: "Could not copy the selection.",
++    addSelectionToChat: "Add to chat",
++    addSelectionFailed: "Could not add the selection to chat.",
++    saveForLineReference: "Save or reload the file to reference its lines.",
+     pathCopied: "Copied: {path}",
+     copyFailed: "Could not copy the path.",
+     copyRelativePath: "Copy relative path",
+@@ -393,6 +398,11 @@ export const COPY_TABLES = {
+     deleteBodyFile: "删除文件 {name}？此操作不可撤销。",
+     deleteBodyDir: "删除文件夹 {name} 及其中的所有内容？此操作不可撤销。",
+     copyPath: "复制路径",
++    copySelection: "复制",
++    copySelectionFailed: "无法复制选区。",
++    addSelectionToChat: "加入对话",
++    addSelectionFailed: "无法将选区加入对话。",
++    saveForLineReference: "保存或重新加载文件后可引用行范围。",
+     pathCopied: "已复制：{path}",
+     copyFailed: "无法复制路径。",
+     copyRelativePath: "复制相对路径",
+diff --git a/views-src/src/lib/bridge.ts b/views-src/src/lib/bridge.ts
+index 2a8ec9c..4b17adb 100644
+--- a/views-src/src/lib/bridge.ts
++++ b/views-src/src/lib/bridge.ts
+@@ -9,6 +9,7 @@
+ type Bridge = {
+   invoke(channel: string, payload?: unknown): Promise<unknown>;
+   on(event: string, handler: (payload: unknown) => void): () => void;
++  capabilities?: { composerFileLines?: boolean };
+ };
+ 
+ declare global {
+diff --git a/views-src/src/lib/file-line-selection.ts b/views-src/src/lib/file-line-selection.ts
+new file mode 100644
+index 0000000..6c68ea7
+--- /dev/null
++++ b/views-src/src/lib/file-line-selection.ts
+@@ -0,0 +1,36 @@
++import type { EditorState } from "@codemirror/state";
++
++type SavedFile = { text: string; size: number; mtimeMs: number };
++
++export type FileLineReference = {
++  workspace: string;
++  path: string;
++  selectionSha256: string;
++  start: number;
++  end: number;
++  size: number;
++  mtimeMs: number;
++};
++
++export function readFileLineSelection(
++  state: EditorState,
++  workspace: string,
++  path: string,
++  saved: SavedFile | null,
++): Promise<FileLineReference> | null {
++  if (saved === null || state.selection.ranges.length !== 1 || state.selection.main.empty ||
++      state.doc.toString() !== saved.text.replace(/\r\n?/g, "\n")) return null;
++  const { from, to } = state.selection.main;
++  const first = state.doc.lineAt(from);
++  const last = state.doc.lineAt(to - 1);
++  const bytes = new TextEncoder().encode(state.doc.sliceString(first.from, last.to, "\n"));
++  return crypto.subtle.digest("SHA-256", bytes).then(hash => ({
++    size: saved.size,
++    mtimeMs: saved.mtimeMs,
++    workspace,
++    path,
++    start: first.number,
++    end: last.number,
++    selectionSha256: Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join(""),
++  }));
++}
+diff --git a/views-src/verify-file-lines.mjs b/views-src/verify-file-lines.mjs
+new file mode 100644
+index 0000000..4735ebb
+--- /dev/null
++++ b/views-src/verify-file-lines.mjs
+@@ -0,0 +1,53 @@
++import { createHash } from "node:crypto";
++import assert from "node:assert/strict";
++import { EditorSelection, EditorState } from "@codemirror/state";
++import { build } from "esbuild";
++import { fileURLToPath } from "node:url";
++
++const { outputFiles } = await build({
++  entryPoints: [fileURLToPath(new URL("./src/lib/file-line-selection.ts", import.meta.url))],
++  format: "esm",
++  write: false,
++});
++const { readFileLineSelection } = await import(
++  "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
++);
++
++const doc = Array.from({ length: 87 }, (_, index) => `line ${index + 1}`).join("\n");
++const workspace = "/project";
++const path = "/project/src/gpt.py";
++const initial = EditorState.create({
++  doc,
++  extensions: [EditorState.allowMultipleSelections.of(true)],
++});
++const first = initial.doc.line(85);
++const second = initial.doc.line(86);
++const third = initial.doc.line(87);
++const stamp = { size: 1234, mtimeMs: 1780087234 };
++const digest = text => createHash("sha256").update(text, "utf8").digest("hex");
++const selected = (selection) =>
++  readFileLineSelection(initial.update({ selection }).state, workspace, path, { ...stamp, text: doc });
++
++assert.deepEqual(await selected({ anchor: third.from, head: first.from }), {
++  workspace, path, ...stamp, start: 85, end: 86, selectionSha256: digest("line 85\nline 86"),
++});
++assert.deepEqual(await selected({ anchor: first.from + 5, head: first.to }), {
++  workspace, path, ...stamp, start: 85, end: 85, selectionSha256: digest("line 85"),
++});
++assert.equal(selected({ anchor: first.from }), null);
++assert.equal(selected(EditorSelection.create([
++  EditorSelection.range(first.from, first.to),
++  EditorSelection.range(second.from, second.to),
++])), null);
++
++const unsaved = initial.update({ changes: { from: 0, insert: "unsaved line\n" } }).state;
++const shifted = unsaved.doc.line(86);
++const shiftedSelection = unsaved.update({ selection: { anchor: shifted.from, head: shifted.to } }).state;
++assert.equal(shifted.text, first.text);
++assert.equal(readFileLineSelection(shiftedSelection, workspace, path, null), null);
++assert.equal(readFileLineSelection(shiftedSelection, workspace, path, { ...stamp, text: doc }), null);
++assert.deepEqual(await readFileLineSelection(shiftedSelection, workspace, path, { ...stamp, text: unsaved.doc.toString() }), {
++  workspace, path, ...stamp, start: 86, end: 86, selectionSha256: digest("line 85"),
++});
++
++console.log("FILE LINES VERIFY PASSED: inclusive source lines, empty and multiple selections");

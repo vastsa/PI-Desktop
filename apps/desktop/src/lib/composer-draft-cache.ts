@@ -23,6 +23,7 @@ export const HOME_DRAFT_KEY = "__home__";
 export type ComposerDraftFileInput = {
   size?: number;
   localReference?: string;
+  lineRange?: import("@pi-desktop/shared").FileLineRange;
   sessionId?: string;
   path: string;
   name: string;
@@ -42,6 +43,7 @@ export function draftFileReference({
   mimeType,
   token,
   plugin,
+  lineRange,
 }: ComposerDraftFileInput): ComposerDraftFileReference {
   return {
     ...(size !== undefined ? { size } : {}),
@@ -52,6 +54,7 @@ export function draftFileReference({
     ...(mimeType ? { mimeType } : {}),
     ...(token ? { token } : {}),
     ...(plugin ? { plugin } : {}),
+    ...(lineRange ? { lineRange } : {}),
   };
 }
 
@@ -68,6 +71,11 @@ function samePluginPart(a?: ComposerPluginPart, b?: ComposerPluginPart): boolean
   }
 }
 
+export function sameFileLineRange(a: ComposerDraftFileInput["lineRange"], b: ComposerDraftFileInput["lineRange"]): boolean {
+  return a === b || Boolean(a && b && a.start === b.start && a.end === b.end &&
+    a.mtimeMs === b.mtimeMs && a.size === b.size && a.selectionSha256 === b.selectionSha256);
+}
+
 /** Whether two references are the same draft content, whatever their session or id. */
 export function sameDraftFileReference(
   a: ComposerDraftFileInput,
@@ -81,6 +89,7 @@ export function sameDraftFileReference(
     a.size === b.size &&
     a.localReference === b.localReference &&
     a.token === b.token &&
+    sameFileLineRange(a.lineRange, b.lineRange) &&
     samePluginPart(a.plugin, b.plugin)
   );
 }

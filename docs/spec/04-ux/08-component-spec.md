@@ -3693,6 +3693,14 @@ permission, and call-scoped work contracts.
 
 ### 11.8 Slash commands, @ file references, and clipboard files (D123–D125, D197, D209, D262, D362, D397, ADR 0024, ADR 0059, ADR 0070, ADR 0131, ADR 0221, ADR 0222, ADR 0346)
 
+The bundled File Manager can add a saved local text selection to the current
+session draft. Its chip shows the file and inclusive line range; removing it
+preserves the rest of the draft. Adding a reference never sends a message.
+Only an explicit submission may resolve the referenced lines, using the host's
+session-scoped read permissions. A changed or inaccessible file must not
+silently turn into a whole-file attachment. Unsaved and remote selections do
+not offer this action.
+
 The composer owns an inline autocomplete menu — one component serving two
 modes. Focus never leaves the textarea (D125).
 

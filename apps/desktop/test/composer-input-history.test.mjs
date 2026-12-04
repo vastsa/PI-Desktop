@@ -94,6 +94,26 @@ test("local file history restores path, size and reference metadata without a so
   assert.deepEqual(harness.state.applied[0].references, [{ ...reference, attached: true }]);
 });
 
+test("input recall preserves line selections alongside local disk references", () => {
+  installStorage();
+  const references = [
+    { path: "/project/gpt.py", name: "gpt.py", kind: "file", token: "\ue001", lineRange: { start: 85, end: 86, size: 930, mtimeMs: 98765, selectionSha256: "b".repeat(64) } },
+    { path: "/outside/large.bin", name: "large.bin", kind: "file", token: "\ue002", size: 67108865, localReference: "11111111-2222-4333-8444-555555555555" },
+  ];
+  rememberComposerInput("source", snap("Compare \ue001 and \ue002", references));
+  assert.deepEqual(loadComposerInputHistory("source")[0].fileReferences, references);
+  const harness = createHarness("store", { sessionId: "source" });
+  harness.run("older", { draftEmpty: true });
+  assert.deepEqual(harness.state.applied[0].references, references.map(row => ({ ...row, attached: true })));
+});
+
+test("invalid stored line metadata cannot be recalled as an ordinary file", () => {
+  const storage = installStorage();
+  const bad = { path: "/project/notes.txt", name: "notes.txt", kind: "file", token: "\ue001", lineRange: { start: 2, end: 3, size: 24, mtimeMs: 10000 } };
+  storage.set(KEY, JSON.stringify({ sessions: [{ sessionId: "source", entries: [snap("Inspect \ue001", [bad])] }] }));
+  assert.deepEqual(loadComposerInputHistory("source"), []);
+});
+
 test("a conversation never recalls another conversation's prompts (AC1)", () => {
   installStorage();
   rememberComposerInput("s1", snap("from A"));

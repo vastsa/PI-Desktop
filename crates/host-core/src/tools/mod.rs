@@ -668,6 +668,9 @@ pub struct ToolsExecuteParams {
     pub tool_call_id: String,
     pub tool_name: String,
     pub args: Value,
+    /// Restrict an automatic composer Read to the local project.
+    #[serde(default)]
+    pub workspace_only: bool,
     /// Host-issued source-order binding, not a permission or resource claim.
     #[serde(default)]
     pub file_batch_ticket: Option<String>,
@@ -1559,6 +1562,59 @@ fn read_image_block(
     }))
 }
 
+/// Verify the editor's saved version on the opened file, including after the read.
+/// Keep this inside Read so permissions and workspace containment precede access.
+fn read_saved_selection(path: &Path, version: &Value) -> Result<Vec<u8>, (String, String)> {
+    const MAX_BYTES: u64 = 2 * 1024 * 1024; // File Manager text editor limit.
+    let stale = || {
+        (
+            "INVALID_ARGUMENT".into(),
+            "File changed; select the lines again.".into(),
+        )
+    };
+    let failed = |err: io::Error| {
+        let code = match err.kind() {
+            ErrorKind::PermissionDenied => "PERMISSION_DENIED",
+            ErrorKind::NotFound => "FILE_NOT_FOUND",
+            _ => "TOOL_FAILED",
+        };
+        (
+            code.to_owned(),
+            format!("Cannot read saved selection: {err}"),
+        )
+    };
+    let size = version["size"]
+        .as_u64()
+        .filter(|v| *v <= MAX_BYTES)
+        .ok_or_else(stale)?;
+    let expected_ms = version["mtimeMs"].as_f64().ok_or_else(stale)?;
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let matches = |file: &std::fs::File| {
+        let meta = file.metadata().map_err(failed)?;
+        let modified = meta.modified().map_err(failed)?;
+        let seconds = match modified.duration_since(std::time::UNIX_EPOCH) {
+            Ok(delta) => delta.as_secs_f64(),
+            Err(delta) => -delta.duration().as_secs_f64(),
+        };
+        // Node's epoch-millisecond doubles have sub-microsecond rounding error.
+        if !meta.is_file() || meta.len() != size || (seconds * 1000.0 - expected_ms).abs() > 0.001 {
+            return Err(stale());
+        }
+        Ok(())
+    };
+    matches(&file)?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    (&mut file)
+        .take(size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    matches(&file)?;
+    if bytes.len() as u64 != size {
+        return Err(stale());
+    }
+    Ok(bytes)
+}
+
 fn tool_read(
     workspace: Option<&Path>,
     roots: &ContainedRoots,
@@ -1615,8 +1671,15 @@ fn tool_read(
     let extension = resolved
         .extension()
         .map(|ext| ext.to_string_lossy().to_lowercase());
+    let saved_version = args.get("savedVersion");
     if let Some(ext) = &extension {
         if let Some(mime) = inline_image_mime(ext) {
+            if saved_version.is_some() {
+                return Err((
+                    "TOOL_BINARY_CONTENT".into(),
+                    "A line reference requires text".into(),
+                ));
+            }
             return read_image_block(&resolved, &display, meta.len(), mime);
         }
         if BINARY_EXTENSIONS.contains(&ext.as_str()) {
@@ -1627,13 +1690,17 @@ fn tool_read(
         }
     }
 
-    let bytes = std::fs::read(&resolved).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
-        } else {
-            ("TOOL_FAILED".into(), format!("read failed: {e}"))
-        }
-    })?;
+    let bytes = if let Some(version) = saved_version {
+        read_saved_selection(&resolved, version)?
+    } else {
+        std::fs::read(&resolved).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
+            } else {
+                ("TOOL_FAILED".into(), format!("read failed: {e}"))
+            }
+        })?
+    };
     if hashline::looks_binary_bytes(&bytes) {
         return Err((
             "TOOL_BINARY_CONTENT".into(),
@@ -1643,7 +1710,31 @@ fn tool_read(
 
     let file = hashline::normalize_file(&bytes);
     let tag = hashline::tag_of_lf_text(&file.text);
-    let total_line_count = hashline::split_lines(&file.text).len();
+    let total_line_count = file.text.lines().count();
+    if let Some(version) = saved_version {
+        use sha2::{Digest, Sha256};
+        if offset.saturating_add(limit) > total_line_count {
+            return Err((
+                "INVALID_ARGUMENT".into(),
+                "Selected lines no longer exist.".into(),
+            ));
+        }
+        // A sync utility can preserve both size and mtime while replacing the contents.
+        // Hash complete, LF-normalized lines before adding Read's display markup.
+        let mut digest = Sha256::new();
+        for (index, line) in file.text.lines().skip(offset).take(limit).enumerate() {
+            if index > 0 {
+                digest.update(b"\n");
+            }
+            digest.update(line.as_bytes());
+        }
+        if version["selectionSha256"].as_str() != Some(&hex::encode(digest.finalize())) {
+            return Err((
+                "INVALID_ARGUMENT".into(),
+                "Selected lines changed; select them again.".into(),
+            ));
+        }
+    }
     let window = hashline::format_read_window(
         &display,
         &file,

@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import {
+  fileLineLabel,
   rewriteIdeographicCommaTrigger,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../../../../stores/app-store";
@@ -36,6 +37,7 @@ import {
 import {
   editorSelectionRange,
   createFileReference,
+  isChipTokenChar,
   isEditableTextReference,
   isPersistedScratchReference,
   isPluginMark,
@@ -55,7 +57,14 @@ import { attachImageTokens } from "../image-attachments";
 import { detachDirectoryTokens } from "../directory-attachments";
 
 function restoreDraftAttachments(text: string, references: ComposerFileReference[]) {
-  const draft = detachDirectoryTokens(text, references);
+  // A queue restored from the Host has serialized labels, not editor tokens.
+  const restored = references.map(reference => {
+    if (!reference.lineRange || !reference.token || isChipTokenChar(reference.token)) return reference;
+    const token = nextChipToken();
+    text = text.replace(reference.token, token);
+    return { ...reference, token };
+  });
+  const draft = detachDirectoryTokens(text, restored);
   return attachImageTokens(draft.text, draft.references, nextChipToken);
 }
 
@@ -309,7 +318,7 @@ export function useComposerDraft({
       referenceByTokenRef.current,
       (reference) =>
         t(isPluginMark(reference) || reference.kind === "skill" ? "chat.removePluginMark" : "chat.removeFileReference", {
-          name: reference.name,
+          name: reference.lineRange ? fileLineLabel(reference.name, reference.lineRange) : reference.name,
         }),
       (token) => removeChipByTokenRef.current(token),
       (token) => expandTextReferenceRef.current(token),
@@ -452,7 +461,8 @@ export function useComposerDraft({
     }
   };
 
-  useEffect(() => {
+  // Replace the previous session’s draft before the new conversation is painted.
+  useLayoutEffect(() => {
     const previousKey = draftKeyRef.current;
     if (previousKey !== draftKey) {
       compositionRef.current = null;
@@ -540,7 +550,7 @@ export function useComposerDraft({
       fileReference.kind === "session" ||
       fileReference.kind === "agent" ||
       fileReference.kind === "skill" ||
-      isPersistedScratchReference(fileReference.path);
+      (!fileReference.lineRange && isPersistedScratchReference(fileReference.path));
     const kept = current.filter(survives);
     if (kept.length === current.length) return;
     markComposerDraftEdited(draftKeyRef.current);

@@ -5015,3 +5015,15 @@ Build two actual runtimes with identical configuration and different scratch dir
   wrapped descriptions; preserve detail navigation, Stop and responsive layout.
 - Qualification: isolated Chromium geometry checks cover this layout regression;
   installed-client and live-provider checks remain separate.
+
+### PIE-56: Add saved file lines to a session draft
+
+Open a saved text file in a local project's File Manager, select a range spanning
+multiple lines and add it to a draft that already contains text. Check the file
+name and inclusive line numbers, remove the chip, and verify the text remains.
+Add it again: no prompt is sent until the user submits, and the provider receives
+only the selected lines. Switch sessions before submitting and verify that the
+other draft does not inherit the reference. Repeat with an edited or deleted
+file and with read access denied: no file contents may reach the provider.
+Unsaved edits and remote files cannot create a range; ordinary copy and offline
+PDF preview remain available.

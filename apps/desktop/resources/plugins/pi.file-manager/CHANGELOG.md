@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1-pi.3 (Pie Code)
+
+- Select saved lines in a local project text editor, then choose **Add to chat**
+  from the context menu to attach their location to the current draft. Normal
+  copying is unchanged; remote and unsaved text cannot be attached.
+
 ## Unreleased
 
 - Fix SSH workspaces remaining on Loading: remote directories and text/image

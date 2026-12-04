@@ -367,3 +367,14 @@ includes the absolute `SKILL.md` location and a sentence naming its parent
 directory, so relative references such as `references/foo.md` and `SECRET.md`
 resolve against the document that was actually loaded. The catalog remains
 unchanged and carries no path metadata.
+
+### File Manager: add a saved line range
+
+The installed `pi.file-manager/manager` view can discover
+`pluginBridge.capabilities.composerFileLines` and invoke `composer.addFileLines`
+with `{ workspace, path, start, end, size, mtimeMs, selectionSha256 }`. Both paths are local and
+absolute; lines are one-based and inclusive. The bridge verifies the visible
+sender, plugin grants and activation, workspace containment, and active session
+before publishing range metadata to that session's composer. It never publishes
+selected text or sends a message. This capability is private to the File Manager
+view; other plugins and detached panels do not receive it.
