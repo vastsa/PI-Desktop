@@ -2141,15 +2141,17 @@ are withdrawn with ADR 0165.
 - **Preconditions**: A synthetic project containing `.env`, `.env.example`, `.npmrc`,
   `server.pem`, `keys/id_rsa`, `.env.local/settings.rs`, `notes.txt`,
   `node_modules/pkg/index.js`, `generated/out.txt`, `debug.log`, and a root
-  `.pi-desktopignore` with `generated/`. Every fixture file except the ignore
-  file contains the word `needle`; use no real credentials. The session is Agent
-  in `auto` mode.
+  `.pi-desktopignore` with `generated/`. Of these files, all except the ignore
+  file contain the word `needle`; use no real credentials. Add a JS bundle
+  containing `longHit` only after character 16,384 on a single line shorter
+  than 128 KiB. The session is Agent in `auto` mode.
 - **Steps**: 1) Ask for `Read` of `.env`, `.npmrc`, and `.env.example`.
   2) Ask for `Write` and `Edit` of `.npmrc` and `Write` to `keys/id_rsa`.
   3) Run an unscoped `Grep` for `needle` and a `Glob` for `**/*`.
   4) Run `Grep` scoped to `.npmrc`, `node_modules/pkg`, and `generated`.
-  5) Repeat the `Grep` checks with a system `rg` installed and with
-  `PI_DESKTOP_DISABLE_RG=1`. 6) Read and write ordinary source.
+  5) Search for `longHit` with a JS include glob. Repeat the `Grep` checks with
+  a system `rg` installed and with `PI_DESKTOP_DISABLE_RG=1`. 6) Read and write
+  ordinary source.
 - **Expected**: Protected reads and changes fail with `WORKSPACE_PATH_DENIED`;
   `.npmrc` and `keys/id_rsa` remain unchanged. The template read and ordinary
   source operations succeed. Unscoped searches include `notes.txt`,
@@ -2157,7 +2159,9 @@ are withdrawn with ADR 0165.
   `server.pem`, `keys/id_rsa`, `node_modules`, `generated`, or `debug.log`.
   The search scoped to `.npmrc` returns no matches; each of the two other
   scoped searches returns one hit.
-  The in-process walker and the `rg` fast path produce the same file set.
+  The in-process walker and the `rg` fast path produce the same file set for
+  these fixtures. The bundle is found with the include glob, and its returned
+  line is clipped with a notice.
 - **Specs linked**: `03-runtime/15-workspace-ignore-rules.md`,
   `03-runtime/08-error-codes.md` §3.3, D032
 - **Acceptance**: B (workspace tools), Security
@@ -2165,9 +2169,12 @@ are withdrawn with ADR 0165.
 - **Status**: unit-covered by `crates/host-core/src/tools/mod.rs`
   (`security_denylist_blocks_read_write_edit_and_hides_search_results`,
   `workspace_search_keeps_plain_source_in_directories_with_credential_names`,
+  `grep_walker_include_searches_before_clipping`,
   `recursive_workspace_search_does_not_follow_file_links`,
   `default_ignores_and_workspace_ignore_file_hide_unscoped_walks_only`) and
-  `tools/ignore_rules.rs`. The rendered Electron journey is not automated.
+  `tools/ignore_rules.rs`. Run `cargo test -p host-core --locked real_rg_ -- --ignored`
+  to verify the real backend explicitly; it requires ripgrep on PATH. The
+  rendered Electron journey is not automated.
 
 ## E2E-235: Dangling symlinks cannot write outside the workspace
 

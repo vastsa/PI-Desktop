@@ -6,17 +6,22 @@
 //! Spawn failures and `rg` exit 2 fall back to the in-process searcher so a
 //! missing or broken install never changes the tool's public shape.
 
-use super::{clip_chars, display_tool_path, grep_output, BUDGET_SEARCH, MAX_LINE_CHARS};
+use super::{
+    clip_chars, display_tool_path, glob_matches, grep_output,
+    ignore_rules::{rg_args, ToolIgnoreFiles},
+    GrepHit, GrepOutput, BUDGET_SEARCH, MAX_LINE_CHARS,
+};
 use crate::workspace::ToolRoot;
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use globset::GlobSet;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Cap on `rg --json` stdout so a pathological tree cannot fill host memory
-/// before we apply the Grep result budget.
+/// Cap on a single `rg --json` record and on the records retained for results.
 const RG_STDOUT_CAP: usize = 8 * 1024 * 1024;
 
 pub struct SystemGrep<'a> {
@@ -28,6 +33,7 @@ pub struct SystemGrep<'a> {
     pub ignore_root: &'a Path,
     pub root_kind: ToolRoot,
     pub scoped: bool,
+    pub include: Option<&'a GlobSet>,
     pub mode: &'a str,
     pub case_insensitive: bool,
     pub head_limit: usize,
@@ -59,7 +65,7 @@ impl Drop for TestRgGuard {
     }
 }
 
-pub fn try_system_rg(req: SystemGrep<'_>) -> Option<Value> {
+pub(super) fn try_system_rg(req: SystemGrep<'_>) -> Option<GrepOutput> {
     let rg = resolve_rg()?;
     grep_with_rg(&rg, req)
 }
@@ -82,8 +88,13 @@ fn resolve_rg() -> Option<PathBuf> {
     }
 }
 
-fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<Value> {
-    let mut args: Vec<String> = vec!["--json".into(), "--no-config".into(), "--hidden".into()];
+fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<GrepOutput> {
+    let mut args: Vec<String> = vec![
+        "--json".into(),
+        "--no-config".into(),
+        "--hidden".into(),
+        "--crlf".into(),
+    ];
     // Per-file cap: content never needs more than headLimit hits from one file.
     // count mode needs the real per-file total, so it is left unbounded.
     if req.mode == "filesWithMatches" {
@@ -101,14 +112,16 @@ fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<Value> {
     if req.scoped {
         args.push("--no-ignore-parent".into());
     }
-    args.extend(super::ignore_rules::rg_args(req.ignore_root, req.scoped));
-    args.push("-e".into());
-    args.push(req.pattern.to_string());
-    args.push("--".into());
-    args.push(req.search_dir.to_string_lossy().into_owned());
-
-    let mut child = Command::new(rg)
-        .args(&args)
+    args.extend(rg_args(req.scoped));
+    let ignore_files = ToolIgnoreFiles::load(req.ignore_root, req.scoped);
+    let mut command = Command::new(rg);
+    command.args(&args);
+    for file in ignore_files.paths() {
+        command.arg("--ignore-file").arg(file);
+    }
+    let mut child = command
+        .args(["-e", req.pattern, "--"])
+        .arg(req.search_dir)
         // `--ignore-file` patterns are matched relative to the working
         // directory, so anchor it at the ignore root.
         .current_dir(req.ignore_root)
@@ -119,65 +132,94 @@ fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<Value> {
         .ok()?;
     let stdout = child.stdout.take()?;
     let mut reader = BufReader::with_capacity(64 * 1024, stdout);
-    let mut raw = String::new();
+    let mut raw = Vec::new();
     let mut total = 0_usize;
     let mut capped = false;
     let mut parsed: BTreeMap<PathBuf, FileHits> = BTreeMap::new();
     loop {
         raw.clear();
-        match reader.read_line(&mut raw) {
+        let n = match reader
+            .by_ref()
+            .take((RG_STDOUT_CAP + 1) as u64)
+            .read_until(b'\n', &mut raw)
+        {
             Ok(0) => break,
-            Ok(n) => {
-                total = total.saturating_add(n);
-                if total > RG_STDOUT_CAP {
-                    capped = true;
-                    let _ = child.kill();
-                    break;
-                }
-                consume_rg_line(&raw, req.search_dir, &mut parsed);
-            }
+            Ok(n) => n,
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return None;
             }
+        };
+        if n > RG_STDOUT_CAP {
+            capped = true;
+            break;
         }
+        let event = serde_json::from_slice::<Value>(&raw).ok();
+        let data = event
+            .as_ref()
+            .filter(|event| event.get("type").and_then(Value::as_str) == Some("match"))
+            .and_then(|event| event.get("data"));
+        // Reuse the walker's native-path handling rather than dropping a hit
+        // when rg reports a path that is not representable as text.
+        if data.is_some_and(|data| data.pointer("/path/bytes").is_some()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        // An include glob passed to rg would override its credential type
+        // filter. Keep filtering by the host's include instead.
+        let matched = data.and_then(|data| parse_rg_match(data, req.search_dir, req.include));
+        if req.include.is_none() || matched.is_some() {
+            total += n;
+            if total > RG_STDOUT_CAP {
+                capped = true;
+                break;
+            }
+        }
+        if let Some((path, hit)) = matched {
+            let entry = parsed.entry(path).or_insert_with_key(|path| FileHits {
+                mtime: std::fs::metadata(path)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .unwrap_or(UNIX_EPOCH),
+                lines: Vec::new(),
+            });
+            entry.lines.push(hit);
+        }
+    }
+    if capped {
+        let _ = child.kill();
     }
     let status = child.wait().ok()?;
     // 0 = matches, 1 = no matches. Anything else is an rg failure: fall back.
-    if !status.success() && status.code() != Some(1) {
+    if !capped && !status.success() && status.code() != Some(1) {
         return None;
     }
 
     Some(build_result(req, parsed, capped))
 }
 
-struct FileHits {
-    mtime: SystemTime,
-    lines: Vec<(usize, String, bool)>,
+struct MatchLine {
+    number: usize,
+    text: String,
+    clipped: bool,
+    lossy: bool,
 }
 
-fn consume_rg_line(line: &str, search_dir: &Path, parsed: &mut BTreeMap<PathBuf, FileHits>) {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-        return;
-    };
-    if value.get("type").and_then(Value::as_str) != Some("match") {
-        return;
-    }
-    let data = match value.get("data") {
-        Some(data) => data,
-        None => return,
-    };
-    let path_text = data
-        .get("path")
-        .and_then(|p| p.get("text"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
+struct FileHits {
+    mtime: SystemTime,
+    lines: Vec<MatchLine>,
+}
+
+fn parse_rg_match(
+    data: &Value,
+    search_dir: &Path,
+    include: Option<&GlobSet>,
+) -> Option<(PathBuf, MatchLine)> {
+    let path_text = data.get("path")?.get("text")?.as_str()?;
     if path_text.is_empty() {
-        return;
+        return None;
     }
     let mut path = PathBuf::from(path_text);
     if path.is_relative() {
@@ -185,38 +227,48 @@ fn consume_rg_line(line: &str, search_dir: &Path, parsed: &mut BTreeMap<PathBuf,
     }
     // Do not return any path the host denies, even after rg glob filtering.
     if super::ignore_rules::is_sensitive_path(&path) {
-        return;
+        return None;
     }
-    let line_no = data.get("line_number").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let text = data
-        .get("lines")
-        .and_then(|l| l.get("text"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim_end_matches('\n')
-        .trim_end_matches('\r')
-        .to_string();
+    if include.is_some_and(|set| {
+        let relative = path
+            .strip_prefix(search_dir)
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(&path);
+        !glob_matches(set, relative)
+    }) {
+        return None;
+    }
+    let number = usize::try_from(data.get("line_number")?.as_u64()?).ok()?;
+    let lines = data.get("lines")?;
+    let (mut text, lossy) = if let Some(text) = lines.get("text").and_then(Value::as_str) {
+        (text.to_string(), false)
+    } else {
+        let bytes = B64.decode(lines.get("bytes")?.as_str()?).ok()?;
+        (String::from_utf8_lossy(&bytes).into_owned(), true)
+    };
+    text.truncate(text.trim_end_matches(['\n', '\r']).len());
     let (text, clipped) = clip_chars(text, MAX_LINE_CHARS);
-    let mtime = std::fs::metadata(&path)
-        .ok()
-        .and_then(|meta| meta.modified().ok())
-        .unwrap_or(UNIX_EPOCH);
-    let entry = parsed.entry(path).or_insert_with(|| FileHits {
-        mtime,
-        lines: Vec::new(),
-    });
-    entry.lines.push((line_no, text, clipped));
+    Some((
+        path,
+        MatchLine {
+            number,
+            text,
+            clipped,
+            lossy,
+        },
+    ))
 }
 
 fn build_result(
     req: SystemGrep<'_>,
     parsed: BTreeMap<PathBuf, FileHits>,
     stdout_capped: bool,
-) -> Value {
+) -> GrepOutput {
     let mut files: Vec<(PathBuf, FileHits)> = parsed.into_iter().collect();
     files.sort_by(|a, b| b.1.mtime.cmp(&a.1.mtime).then_with(|| a.0.cmp(&b.0)));
 
-    let mut hits: Vec<Value> = Vec::new();
+    let mut hits = Vec::new();
     let mut counts: Vec<Value> = Vec::new();
     let mut matched_files: Vec<String> = Vec::new();
     let mut total_matches = 0_usize;
@@ -232,7 +284,13 @@ fn build_result(
         }
         match req.mode {
             "content" => {
-                for (line_no, text, clipped) in file.lines {
+                for MatchLine {
+                    number,
+                    text,
+                    clipped,
+                    lossy,
+                } in file.lines
+                {
                     if clipped {
                         clipped_lines += 1;
                     }
@@ -241,11 +299,12 @@ fn build_result(
                         truncated = true;
                         break 'files;
                     }
-                    hits.push(json!({
-                        "path": shown,
-                        "line": line_no,
-                        "text": text,
-                    }));
+                    hits.push(GrepHit {
+                        path: shown.clone(),
+                        line: number,
+                        text,
+                        fully_shown: !clipped && !lossy,
+                    });
                     total_matches += 1;
                 }
                 matched_files.push(shown);
@@ -270,7 +329,7 @@ fn build_result(
         }
     }
 
-    grep_output(
+    let mut out = grep_output(
         req.mode,
         hits,
         counts,
@@ -278,7 +337,11 @@ fn build_result(
         total_matches,
         clipped_lines,
         truncated,
-    )
+    );
+    if stdout_capped {
+        out.add_notice("rg output reached its 8 MiB budget; some matches were not returned".into());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -300,13 +363,11 @@ mod tests {
                 "lines": { "text": long },
             }
         });
-        let mut parsed = BTreeMap::new();
-        consume_rg_line(&event.to_string(), dir.path(), &mut parsed);
-        let hits = parsed.get(&file).expect("file recorded");
-        assert_eq!(hits.lines.len(), 1);
-        assert_eq!(hits.lines[0].0, 3);
-        assert_eq!(hits.lines[0].1.chars().count(), MAX_LINE_CHARS);
-        assert!(hits.lines[0].2);
-        assert!(!hits.lines[0].1.contains('\r'));
+        let (path, line) = parse_rg_match(&event["data"], dir.path(), None).expect("file recorded");
+        assert_eq!(path, file);
+        assert_eq!(line.number, 3);
+        assert_eq!(line.text.chars().count(), MAX_LINE_CHARS);
+        assert!(line.clipped);
+        assert!(!line.text.contains('\r'));
     }
 }

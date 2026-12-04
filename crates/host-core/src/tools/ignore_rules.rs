@@ -14,9 +14,11 @@
 //!    default), honored by unscoped walks.
 
 use ignore::WalkBuilder;
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::workspace::normalize_lexical;
+use crate::workspace::{normalize_lexical, simple_canonicalize};
 
 /// Workspace-root ignore file name (spec 15 §5).
 pub const WORKSPACE_IGNORE_FILE: &str = ".pi-desktopignore";
@@ -132,29 +134,119 @@ fn is_default_ignored_file_name(name: &str) -> bool {
             .any(|suffix| name.len() > suffix.len() && name.ends_with(suffix))
 }
 
-/// The workspace-root ignore file, when present.
-pub fn workspace_ignore_file(ignore_root: &Path) -> Option<PathBuf> {
-    let candidate = ignore_root.join(WORKSPACE_IGNORE_FILE);
-    candidate.is_file().then_some(candidate)
+fn open_ignore_file(root: &Path, name: &str) -> Option<File> {
+    let root = simple_canonicalize(root).ok()?;
+    let candidate = root.join(name);
+    if is_sensitive_path(&candidate) {
+        return None;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(candidate).ok()?;
+    let metadata = file.metadata().ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
+    metadata.is_file().then_some(file)
 }
 
-/// The user's global ignore file (`<data_dir>/ignore`), when present.
-pub fn user_global_ignore_file() -> Option<PathBuf> {
-    let data_dir = std::env::var_os("PI_DESKTOP_DATA_DIR")
+fn user_global_ignore_root() -> Option<PathBuf> {
+    std::env::var_os("PI_DESKTOP_DATA_DIR")
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".pi-desktop")))?;
-    let candidate = data_dir.join("ignore");
-    candidate.is_file().then_some(candidate)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".pi-desktop")))
+}
+
+/// Both loaders require paths. Give them private copies, not the original
+/// paths that they would otherwise reopen after validation.
+#[derive(Default)]
+pub(super) struct ToolIgnoreFiles {
+    dir: Option<PathBuf>,
+    paths: Vec<PathBuf>,
+}
+
+impl ToolIgnoreFiles {
+    pub(super) fn load(ignore_root: &Path, scoped: bool) -> Self {
+        let mut files = Self::default();
+        if scoped {
+            return files;
+        }
+        let global = user_global_ignore_root();
+        for (root, name) in [
+            (Some(ignore_root), WORKSPACE_IGNORE_FILE),
+            (global.as_deref(), "ignore"),
+        ] {
+            if let Some(source) = root.and_then(|root| open_ignore_file(root, name)) {
+                if let Err(error) = files.snapshot(name, source) {
+                    tracing::warn!(rule = name, kind = ?error.kind(), "could not load tool ignore rules");
+                }
+            }
+        }
+        files
+    }
+
+    fn snapshot(&mut self, name: &str, mut source: File) -> io::Result<()> {
+        let dir = match &mut self.dir {
+            Some(dir) => dir,
+            slot @ None => {
+                let dir =
+                    std::env::temp_dir().join(format!("pi-search-ignore-{}", uuid::Uuid::new_v4()));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+                }
+                #[cfg(not(unix))]
+                fs::create_dir(&dir)?;
+                slot.insert(dir)
+            }
+        };
+        let path = dir.join(name);
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        io::copy(&mut source, &mut output)?;
+        self.paths.push(path);
+        Ok(())
+    }
+
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.paths.iter().map(PathBuf::as_path)
+    }
+}
+
+impl Drop for ToolIgnoreFiles {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.dir {
+            if let Err(error) = fs::remove_dir_all(dir) {
+                tracing::warn!(kind = ?error.kind(), "could not clean up tool ignore rule copies");
+            }
+        }
+    }
 }
 
 /// Apply the ignore layers to an in-process walk. `scoped` walks (explicit
 /// `path` argument) keep only the security denylist.
 pub fn configure_walker(walker: &mut WalkBuilder, ignore_root: &Path, scoped: bool) {
     if !scoped {
-        if let Some(file) = workspace_ignore_file(ignore_root) {
-            let _ = walker.add_ignore(file);
-        }
-        if let Some(file) = user_global_ignore_file() {
+        walker.current_dir(ignore_root);
+        let files = ToolIgnoreFiles::load(ignore_root, scoped);
+        for file in files.paths() {
             let _ = walker.add_ignore(file);
         }
     }
@@ -186,7 +278,7 @@ pub fn configure_walker(walker: &mut WalkBuilder, ignore_root: &Path, scoped: bo
 }
 
 /// Extra `rg` arguments implementing the same layers.
-pub fn rg_args(ignore_root: &Path, scoped: bool) -> Vec<String> {
+pub fn rg_args(scoped: bool) -> Vec<String> {
     let mut args = Vec::new();
     if !scoped {
         for dir in DEFAULT_IGNORE_DIRS {
@@ -197,15 +289,6 @@ pub fn rg_args(ignore_root: &Path, scoped: bool) -> Vec<String> {
         }
         for suffix in DEFAULT_IGNORE_FILE_SUFFIXES {
             args.extend(["--glob".into(), format!("!*{suffix}")]);
-        }
-        for file in [
-            workspace_ignore_file(ignore_root),
-            user_global_ignore_file(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            args.extend(["--ignore-file".into(), file.to_string_lossy().into_owned()]);
         }
     }
     args.extend(["--glob".into(), "!**/.git/objects".into()]);
@@ -288,19 +371,60 @@ mod tests {
 
     #[test]
     fn rg_args_keep_only_denylist_when_scoped() {
-        let scoped = rg_args(Path::new("/nonexistent"), true);
+        let scoped = rg_args(true);
         assert!(scoped.contains(&"--type-not".to_string()));
         assert!(!scoped.contains(&"!node_modules".to_string()));
-        let unscoped = rg_args(Path::new("/nonexistent"), false);
+        let unscoped = rg_args(false);
         assert!(unscoped.contains(&"!node_modules".to_string()));
         assert!(unscoped.contains(&"!*.log".to_string()));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn rg_excludes_credentials_before_search() {
-        let Some(rg) = crate::tools::shell::find_user_program("rg") else {
-            return;
-        };
+    fn workspace_ignore_config_must_be_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(WORKSPACE_IGNORE_FILE);
+        let ordinary_rules = dir.path().join("rules.txt");
+        std::fs::write(&ordinary_rules, "generated/\n").unwrap();
+        std::os::unix::fs::symlink(&ordinary_rules, &config).unwrap();
+        assert!(open_ignore_file(dir.path(), WORKSPACE_IGNORE_FILE).is_none());
+
+        std::fs::remove_file(&config).unwrap();
+        std::fs::write(config, "generated/\n").unwrap();
+        assert!(open_ignore_file(dir.path(), WORKSPACE_IGNORE_FILE).is_some());
+    }
+
+    #[test]
+    fn ignore_snapshot_preserves_rules_and_cleans_up() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(WORKSPACE_IGNORE_FILE), "/generated/\n").unwrap();
+        let mut files = ToolIgnoreFiles::default();
+        let source = open_ignore_file(root.path(), WORKSPACE_IGNORE_FILE).unwrap();
+        files.snapshot(WORKSPACE_IGNORE_FILE, source).unwrap();
+        let copy = files.paths().next().unwrap().to_path_buf();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "/generated/\n");
+        drop(files);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn ignore_snapshot_preserves_large_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let rules = format!("#{}\n/draft.js\n", "x".repeat(1024 * 1024));
+        fs::write(root.path().join(WORKSPACE_IGNORE_FILE), &rules).unwrap();
+        let mut files = ToolIgnoreFiles::default();
+        let source = open_ignore_file(root.path(), WORKSPACE_IGNORE_FILE).unwrap();
+        files.snapshot(WORKSPACE_IGNORE_FILE, source).unwrap();
+        assert_eq!(
+            fs::read_to_string(files.paths().next().unwrap()).unwrap(),
+            rules
+        );
+    }
+
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_excludes_credentials_before_search() {
+        let rg = crate::tools::shell::find_user_program("rg").expect("ripgrep must be on PATH");
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("nested/.git/objects")).unwrap();
         std::fs::create_dir(dir.path().join("nested/.env.local")).unwrap();
@@ -328,7 +452,7 @@ mod tests {
         for scoped in [false, true] {
             let output = std::process::Command::new(&rg)
                 .args(["--files", "--no-config", "--hidden"])
-                .args(rg_args(dir.path(), scoped))
+                .args(rg_args(scoped))
                 .current_dir(dir.path())
                 .output()
                 .unwrap();

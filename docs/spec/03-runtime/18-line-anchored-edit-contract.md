@@ -130,7 +130,8 @@ A line joins `seen_lines` only when the producer emitted it **in full**:
 - `Read` records every line it returned, **excluding** lines clipped at
   `MAX_LINE_CHARS` (16,384). A clipped line was not displayed; its tail is exactly
   where a blind edit does damage.
-- `Grep` in `content` mode records only its matched lines. `filesWithMatches`
+- `Grep` in `content` mode records only matched lines returned in full and
+  without decoding loss. `filesWithMatches`
   and `count` modes record nothing and mint a tag with `seen_lines` empty, which
   is not the same as `None`: the tag is usable for version checking, and every
   anchor will be rejected until something displays the lines.

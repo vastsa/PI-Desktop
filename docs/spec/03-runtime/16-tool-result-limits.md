@@ -44,6 +44,12 @@ minified or generated line must be narrowed into view before it can be edited.
 Clipping therefore bounds context *and* blocks blind edits on the part that was
 cut, instead of only the first.
 
+`Grep` matches before clipping the returned line. The in-process backend
+retains at most 128 KiB of each line for matching; if a line exceeds that scan
+budget, it reports `truncated: true` and explains the unsearched portion in
+`notice`, even when it found no match. System `rg` stops with a partial-result
+notice if its JSON output exceeds 8 MiB in one record or across retained records.
+
 Limits are host-enforced. Tool descriptions in `builtin_tool_defs()` carry the
 numbers and the scoping parameters verbatim: a tool that looks incapable of the
 scoped thing gets routed around through Bash, and hand-rolled shell pipelines

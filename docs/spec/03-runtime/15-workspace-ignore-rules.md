@@ -79,7 +79,9 @@ Support:
 .pi-desktopignore
 ```
 
-Syntax: gitignore-compatible subset.
+Syntax: gitignore-compatible subset. The workspace and app-data ignore
+files must be regular files in their respective roots. The host opens them
+without following a final link and supplies only a private copy to each loader.
 
 ## 6. Tool behavior
 
@@ -91,8 +93,9 @@ Syntax: gitignore-compatible subset.
 | Write/Edit | `WORKSPACE_PATH_DENIED` on a denylisted file or move destination; otherwise permission-gated when the explicit path is outside; `TOOL_DENIED` after denial |
 | Bash | path sandbox still enforced by host; ignore file does not expand bash powers |
 
-`Grep` with `include` uses the in-process walker so the include cannot
-override the denylist.
+`Grep` with `include` still uses system `rg` when available. The host applies
+`include` to its results, not as an `rg` override. Credentials are still
+filtered before searching, and ignored files are not re-included.
 
 ## 7. Diagnostics
 
