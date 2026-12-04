@@ -123,13 +123,18 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
     const ctx = await open(payload);
     const start = await branchHead(ctx);
     const data = await read(ctx, start);
+    // The result must describe ONE validated state end to end: re-verify the
+    // shallow snapshot after the last Git read, so metadata that changed
+    // mid-request fails closed with GIT_STALE instead of returning a detail
+    // assembled from mixed metadata states.
+    await rereadShallow(ctx);
     const end = await branchHead(ctx);
     if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
     return { ok: true, ...data };
   }
-  async function commits(ctx, head, limit) {
+  async function commits(ctx, head, limit, cmd = command) {
     if (!head) return [];
-    const fields = (await command(ctx, [...LOG, `-${limit}`, head, "--"])).stdout.toString("utf8").split("\0");
+    const fields = (await cmd(ctx, [...LOG, `-${limit}`, head, "--"])).stdout.toString("utf8").split("\0");
     if (fields.pop() !== "" || fields.length % 5 || fields.length > limit * 5) throw invalid();
     const rows = [];
     for (let i = 0; i < fields.length; i += 5) {
@@ -200,8 +205,10 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
     "fm.git.commitDetail": payload => checked(payload, async (ctx, { head }) => {
       const { oid } = payload;
       if (typeof oid !== "string" || !OID.test(oid) || !head || oid.length !== head.length ||
-          (await command(ctx, ["merge-base", "--is-ancestor", oid, head], [0, 1, 128])).code) throw invalid();
-      const [row] = await commits(ctx, oid, 1);
+          (await bound(ctx, ["merge-base", "--is-ancestor", oid, head], [0, 1, 128])).code) throw invalid();
+      // The parent row decides the boundary/diff path: collect it against the
+      // re-verified snapshot, not the open-time read.
+      const [row] = await commits(ctx, oid, 1, bound);
       if (!row || row.commit.oid !== oid) throw invalid();
       if (!row.parent) {
         // Fail closed when the validated shallow state no longer describes the

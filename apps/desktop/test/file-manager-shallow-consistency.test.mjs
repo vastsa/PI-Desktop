@@ -67,7 +67,7 @@ const stubFs = ({ versions }) => {
 };
 
 /** Command boundary stub for the git invocations commitDetail performs. */
-const stubCommands = ({ headOid }) => {
+const stubCommands = ({ headOid, parentOid = "" }) => {
   const calls = [];
   const command = async (ctx, args, codes) => {
     calls.push(args);
@@ -78,9 +78,16 @@ const stubCommands = ({ headOid }) => {
       return { stdout: Buffer.from(`${headOid}\n`) };
     }
     if (sub === "merge-base") return { code: 0 };
+    if (sub === "diff-tree") return { stdout: Buffer.from(`:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} M${NUL}file.txt${NUL}`) };
+    if (sub === "diff") return { stdout: Buffer.from(`diff --git a/file.txt b/file.txt\n@@ -1,2 +1,2 @@\n`) };
+    if (sub === "cat-file") {
+      if (args[1] === "-t") return { stdout: Buffer.from("blob\n") };
+      if (args[1] === "-s") return { stdout: Buffer.from("12\n") };
+      return { stdout: Buffer.from("hello\nworld\n") };
+    }
     if (sub === "log") {
-      // A shallow boundary: no parents, minimal fields, -z separated.
-      const row = [headOid, "", "Author", "2026-01-01T00:00:00Z", "subject"].join(NUL);
+      // Minimal fields, -z separated; `parentOid` empties to a boundary commit.
+      const row = [headOid, parentOid, "Author", "2026-01-01T00:00:00Z", "subject"].join(NUL);
       return { stdout: Buffer.from(row + NUL) };
     }
     throw new Error(`unexpected git command: ${args.join(" ")}`);
@@ -88,9 +95,9 @@ const stubCommands = ({ headOid }) => {
   return { command, calls };
 };
 
-const makeHandler = ({ versions }) => {
+const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "" }) => {
   const fs = stubFs({ versions });
-  const { command, calls } = stubCommands({ headOid: BOUNDARY });
+  const { command, calls } = stubCommands({ headOid, parentOid });
   const history = createGitHistory({
     gitContext: async () => ({ root: ROOT, key: "k", nested: false }),
     panelCommand: command,
@@ -165,4 +172,44 @@ test("a marker that disappears mid-request (unshallow) also fails closed", async
     error => error,
   );
   assert.equal(err?.code, "GIT_STALE");
+});
+
+
+const HEAD = "c".repeat(40);
+const v1 = { content: `${"9".repeat(40)}\n`, ino: 10 };
+const v2 = { content: `${"9".repeat(40)}\n${"8".repeat(40)}\n`, ino: 10 };
+
+test("an ordinary commit inside the boundary still returns its detail", async () => {
+  // The marker is stable across every read of the request: the parent row,
+  // raw diff and patch are all collected against one validated state and the
+  // detail is returned as before.
+  const { history } = makeHandler({
+    versions: [v1, v1, v1, v1, v1, v1, v1, v1, v1, v1],
+    headOid: HEAD,
+    parentOid: "9".repeat(40),
+  });
+  const result = await history["fm.git.commitDetail"]({ oid: HEAD, path: "file.txt" });
+  assert.equal(result.ok, true);
+  assert.equal(result.parent, "9".repeat(40));
+  assert.equal(result.patch.kind, "text");
+});
+
+test("metadata that changes after the last Git read fails closed with no details", async () => {
+  // Every Git read (parent row, diff-tree, cat-file) runs against the same
+  // validated snapshot; the marker changes only AFTER the last command, at
+  // the final state check. The result must not be returned: the detail was
+  // authorized on metadata the repository no longer matches.
+  const { history, calls } = makeHandler({
+    versions: [v1, v1, v1, v1, v1, v1, v1, v1, v1, v2],
+    headOid: HEAD,
+    parentOid: "9".repeat(40),
+  });
+  const err = await history["fm.git.commitDetail"]({ oid: HEAD, path: "file.txt" }).then(
+    () => null,
+    error => error,
+  );
+  assert.equal(err?.code, "GIT_STALE");
+  // The commands did run (bound() verified the state before each one), but no
+  // detail assembled across the change escapes the handler.
+  assert.equal(calls.some(args => args[0] === "diff-tree"), true);
 });
