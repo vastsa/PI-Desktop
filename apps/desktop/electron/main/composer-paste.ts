@@ -4,7 +4,8 @@ import {
   mkdir,
   realpath,
   stat,
-  writeFile,
+  open,
+  rm,
 } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { basename, extname, isAbsolute, join } from "node:path";
@@ -149,7 +150,13 @@ export async function saveComposerPasteFiles(
   return Promise.all(
     prepared.map(async ({ bytes, mimeType, name }) => {
       const path = pastedOutputPath(root, name);
-      await writeFile(path, bytes, { flag: "wx" });
+      const output = await open(path, "wx", 0o600);
+      try {
+        try { await output.writeFile(bytes); } finally { await output.close(); }
+      } catch (error) {
+        await rm(path, { force: true });
+        throw error;
+      }
       return {
         path,
         name,
@@ -170,15 +177,13 @@ export async function saveComposerPasteFiles(
 export function selectImportableComposerImages(
   files: ReadonlyArray<{ path: string; size: number }>,
 ): boolean[] {
-  let count = 0;
   let totalBytes = 0;
   return files.map(({ path, size }) => {
     const name = basename(path);
     if (!isImageFile(name, mimeTypeForPath(path))) return false;
-    if (count >= MAX_FILES || size > MAX_FILE_BYTES || totalBytes + size > MAX_TOTAL_BYTES) {
+    if (size > MAX_FILE_BYTES || totalBytes + size > MAX_TOTAL_BYTES) {
       return false;
     }
-    count += 1;
     totalBytes += size;
     return true;
   });

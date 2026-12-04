@@ -173,7 +173,7 @@ test("composer ignores repeated picker clicks while selection is in flight", () 
 test("pasted bytes stay in the session scratch directory", () => {
   assert.match(saver, /join\(dataDir, "scratch", sessionId, "pasted"\)/);
   assert.match(saver, /basename\(normalized\)/);
-  assert.match(saver, /writeFile\(path, bytes, \{ flag: "wx" \}\)/);
+  assert.match(saver, /open\(path, "wx", 0o600\)/);
   assert.match(saver, /MAX_TOTAL_BYTES/);
   assert.match(saver, /kind: isImageFile\(name, mimeType\) \? "image" : "file"/);
   assert.match(saver, /size: bytes\.byteLength/);

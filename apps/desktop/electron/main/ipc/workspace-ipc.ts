@@ -637,7 +637,7 @@ export function registerWorkspaceIpc({
         });
       }
       const paths = consumeComposerPickerSelection(input.token, event.sender.id);
-      if (input.reference === true) {
+      if (input.reference === true || !paths.every((path): path is string => typeof path === "string")) {
         const localProject = session.session.remoteWorkspace ? undefined : session.session.projectPath;
         return { files: await pasteComposerClipboardFiles(dataDir, sessionId, localProject, paths) };
       }

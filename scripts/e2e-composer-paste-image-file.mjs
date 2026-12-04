@@ -37,7 +37,7 @@ const project = join(scratch, "project");
 const screenshotTemp = join(scratch, "PixPin", "Temp");
 const screenshot = join(screenshotTemp, "PixPin_2026-11-23_14-37-54.png");
 const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGP4z8DwHwyBNBMDAwMDAwBn9Qf+5cS6cAAAAABJRU5ErkJggg==",
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEElEQVR4nGNgaPj/H4xhDABS0gn5PEa22gAAAABJRU5ErkJggg==",
   "base64",
 );
 const requests = [];
@@ -124,9 +124,8 @@ try {
   child = spawn(electronBinary, ["--remote-debugging-port=0", `--user-data-dir=${profile}`, entry], {
     cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"], detached: true,
   });
-  let output = "";
-  child.stdout.on("data", (data) => { output += data; });
-  child.stderr.on("data", (data) => { output += data; });
+  child.stdout.resume();
+  child.stderr.resume();
 
   let target;
   await waitFor(async () => {
@@ -146,12 +145,19 @@ try {
     const entry = pending.get(message.id);
     if (!entry) return;
     pending.delete(message.id);
+    clearTimeout(entry.timer);
     if (message.error) entry.reject(new Error(JSON.stringify(message.error)));
     else entry.resolve(message.result);
   };
+  ws.addEventListener("close", () => {
+    for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(new Error("Desktop disconnected")); }
+    pending.clear();
+  });
   const send = (method, params = {}) => new Promise((done, fail) => {
     const id = ++sequence;
-    pending.set(id, { resolve: done, reject: fail });
+    if (ws.readyState !== WebSocket.OPEN) return fail(new Error("Desktop disconnected"));
+    const timer = setTimeout(() => { pending.delete(id); fail(new Error(`Timed out: ${method}`)); }, 10_000);
+    pending.set(id, { resolve: done, reject: fail, timer });
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async (expression) => {
@@ -203,6 +209,12 @@ try {
 
   await evaluate(`document.querySelector('.composer-chip[data-image]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`);
   await waitFor(() => evaluate(`document.querySelector('.image-hover-card img')?.naturalWidth === 2`), 5_000, "decoded screenshot preview");
+  const pixel = await evaluate(`(async () => {
+    const image = document.querySelector('.image-hover-card img'); await image.decode();
+    const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0); return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  })()`);
+  assert.deepEqual(pixel, [0, 128, 255, 255]);
   await evaluate(`document.querySelector('.composer-chip[data-image] .composer-chip-remove').click()`);
   await waitFor(() => evaluate(`!document.querySelector('.composer-chip')`), 5_000, "screenshot removed");
   checks.push("screenshot preview decodes and the attachment can be removed");

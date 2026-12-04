@@ -9,6 +9,7 @@ import test from "node:test";
 import { pasteComposerClipboardFiles, resolveComposerFileReference } from "../electron/main/composer-file-references.ts";
 import { preparePromptAttachments, appendPromptFallbackPaths } from "../electron/main/prompt-attachments.ts";
 import { appendLocalFileReferenceContext } from "@pi-desktop/shared";
+import { readComposerClipboardDirectories } from "../electron/main/composer-clipboard-directories.ts";
 import { consumeComposerPickerSelection, rememberComposerPickerSelection } from "../electron/main/composer-picker.ts";
 
 async function fixture(t) {
@@ -95,6 +96,27 @@ test("native clipboard images are copied like picker imports while other files s
   assert.match(prepared[1].message.ref, /^attachments\/[0-9a-f]{64}$/);
   assert.equal(prepared[0].inlineData, undefined);
   assert.equal(prepared[2].inlineData, undefined);
+});
+
+test("a screenshot replaced after native selection must be selected again", async t => {
+  const { root, data, project } = await fixture(t);
+  const image = join(root, "screen.png");
+  await writeFile(image, PNG);
+  const { token } = await readComposerClipboardDirectories({}, files => rememberComposerPickerSelection(files, 1), () => [image]);
+  await rename(image, join(root, "old.png"));
+  await writeFile(image, PNG);
+  await assert.rejects(pasteComposerClipboardFiles(data, "source", project, consumeComposerPickerSelection(token, 1)), /redirected/);
+  assert.deepEqual(await readdir(data), []);
+});
+
+test("failed mixed pastes discard their own new records", async t => {
+  const { root, data, project, path } = await fixture(t);
+  const [previous] = await pasteComposerClipboardFiles(data, "source", project, [path]);
+  const image = join(root, "screen.png");
+  await writeFile(image, PNG);
+  await writeFile(join(data, "scratch"), "not a directory");
+  await assert.rejects(pasteComposerClipboardFiles(data, "source", project, [path, image]));
+  assert.deepEqual(await readdir(join(data, "composer-file-references")), [`${previous.localReference}.json`]);
 });
 
 test("native clipboard images beyond the import bounds, SVGs, and non-images keep the reference flow", async t => {

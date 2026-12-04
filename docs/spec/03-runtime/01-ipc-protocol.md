@@ -2408,7 +2408,9 @@ For native clipboard files, `reference: true` consumes the same one-shot token.
 Raster image files (not SVG) that fit the import bounds above (64 MiB per file,
 128 MiB and 20 files per batch, counted in paste order) are copied into session
 scratch exactly like picker imports and returned as `kind: "image"` without
-`localReference`; they do not require a local project. Every other file,
+`localReference`; they do not require a local project. Main checks the opened file
+against the native selection before reading its bounded bytes. A failed mixed paste
+discards the new copies and reference records from that batch. Every other file,
 including images beyond those bounds, registers metadata instead of copying
 bytes: main requires a local project, stores a durable UUID selection record,
 and returns the canonical original path, name, MIME, exact byte size and

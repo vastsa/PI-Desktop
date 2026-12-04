@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { ErrorCodes, type ComposerPastedFile } from "@pi-desktop/shared";
-import { importComposerFiles, mimeTypeForPath, selectImportableComposerImages } from "./composer-paste.ts";
+import type { SelectedClipboardFile } from "./composer-picker.ts";
+import { constants } from "node:fs";
+import { saveComposerPasteFiles, mimeTypeForPath, selectImportableComposerImages } from "./composer-paste.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type FileReference = { version: 1; path: string; projectPath: string; sessionId: string };
@@ -13,22 +15,6 @@ async function referenceRoot(dataDir: string): Promise<string> {
   await mkdir(root, { recursive: true });
   if (await realpath(root) !== root) throw new Error("file reference directory was redirected");
   return root;
-}
-
-async function registerReferences(
-  dataDir: string,
-  sessionId: string,
-  projectPath: string,
-  prepared: Array<{ path: string; size: number }>,
-): Promise<ComposerPastedFile[]> {
-  const project = await realpath(projectPath);
-  const root = await referenceRoot(dataDir);
-  return Promise.all(prepared.map(async ({ path, size }) => {
-    const localReference = randomUUID();
-    const record: FileReference = { version: 1, path, projectPath: project, sessionId };
-    await writeFile(join(root, `${localReference}.json`), JSON.stringify(record), { flag: "wx", mode: 0o600 });
-    return { path, name: basename(path), kind: "file" as const, mimeType: mimeTypeForPath(path), size, localReference };
-  }));
 }
 
 /**
@@ -43,32 +29,65 @@ export async function pasteComposerClipboardFiles(
   dataDir: string,
   sessionId: string,
   projectPath: string | undefined,
-  paths: string[],
+  paths: (string | SelectedClipboardFile)[],
 ): Promise<ComposerPastedFile[]> {
   if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error("invalid session id");
   if (paths.length > 20) throw new Error("too many referenced files (maximum 20)");
-  const sources = await Promise.all(paths.map(async path => {
+  const sources = await Promise.all(paths.map(async selection => {
+    const path = typeof selection === "string" ? selection : selection.path;
     if (!isAbsolute(path)) throw new Error("file reference path must be absolute");
     const canonical = await realpath(path);
+    if (canonical !== path) throw new Error("referenced file was redirected");
     const info = await stat(canonical);
+    if (typeof selection !== "string" && (selection.ino !== info.ino || selection.dev !== info.dev)) throw new Error("referenced file was redirected");
     if (!info.isFile()) throw new Error("selected path is not a file");
-    return { path: canonical, size: info.size };
+    return { path, size: info.size, dev: info.dev, ino: info.ino };
   }));
   const importable = selectImportableComposerImages(sources);
-  const references = sources.filter((_, index) => !importable[index]);
-  const imagePaths = sources.filter((_, index) => importable[index]).map(source => source.path);
-  if (references.length > 0 && !projectPath) throw new Error("local file references require a local project");
-  const referenced = references.length > 0 && projectPath
-    ? await registerReferences(dataDir, sessionId, projectPath, references)
-    : [];
-  const imported = await importComposerFiles(dataDir, sessionId, imagePaths);
-  let nextImage = 0;
-  let nextReference = 0;
-  return importable.map(isImage => {
-    const file = isImage ? imported[nextImage++] : referenced[nextReference++];
-    if (!file) throw new Error("pasted file result is missing");
-    return file;
-  });
+  const needsReferences = importable.includes(false);
+  if (needsReferences && !projectPath) throw new Error("local file references require a local project");
+  const project = needsReferences && projectPath ? await realpath(projectPath) : undefined;
+  const root = project ? await referenceRoot(dataDir) : undefined;
+  const created: string[] = [];
+  const files: ComposerPastedFile[] = [];
+  try {
+    for (const [index, { path, size, dev, ino }] of sources.entries()) {
+      const name = basename(path), mimeType = mimeTypeForPath(path);
+      if (importable[index]) {
+        // Check the opened file, then read only the admitted byte count from that handle.
+        const input = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+        try {
+          const current = await input.stat();
+          if (!current.isFile() || current.ino !== ino || current.dev !== dev || current.size !== size || await realpath(path) !== path) {
+            throw new Error("referenced file was redirected or changed");
+          }
+          const bytes = new Uint8Array(size);
+          for (let offset = 0; offset < size;) {
+            const { bytesRead } = await input.read(bytes, offset, size - offset, offset);
+            if (!bytesRead) throw new Error("import file could not be read");
+            offset += bytesRead;
+          }
+          const [image] = await saveComposerPasteFiles(dataDir, sessionId, [{ name, mimeType, data: bytes.buffer }]);
+          if (!image) throw new Error("pasted image result is missing");
+          created.push(image.path);
+          files.push(image);
+        } finally { await input.close(); }
+      } else {
+        if (!root || !project) throw new Error("local file references require a local project");
+        const localReference = randomUUID();
+        const record: FileReference = { version: 1, path, projectPath: project, sessionId };
+        const destination = join(root, `${localReference}.json`);
+        const output = await open(destination, "wx", 0o600);
+        created.push(destination);
+        try { await output.writeFile(JSON.stringify(record)); } finally { await output.close(); }
+        files.push({ path, name, kind: "file", mimeType, size, localReference });
+      }
+    }
+    return files;
+  } catch (error) {
+    await Promise.all(created.map(path => rm(path, { force: true })));
+    throw error;
+  }
 }
 
 /** Refresh metadata only; reading contents still belongs to normal tool admission. */
