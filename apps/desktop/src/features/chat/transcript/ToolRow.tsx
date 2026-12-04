@@ -60,13 +60,13 @@ import {
 } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import { DisclosureAnchorContext } from "../../../lib/disclosure-anchor-context";
+import { isThinkingActive } from "../../../lib/turn-process";
 import {
   AssistantErrorMessage,
   DisclosureCollapseRail,
   LIFECYCLE_LABEL_KEYS,
   LIFECYCLE_RUNNING_KEYS,
   PREVIEWABLE_ACTIONS,
-  ThinkingRow,
   ToolActionIcon,
   ToolCommandCopy,
   TOOL_ACTION_KEYS,
@@ -80,6 +80,7 @@ import {
   delegateThinkingLevel,
 } from "./model";
 import { PluginToolCard } from "./PluginToolCard";
+import { ThinkingRow } from "./ThinkingRow";
 import { useSlotEntryForKey } from "../../../plugins/renderer-slots/use-slots";
 
 type ToolRowProps = {
@@ -661,7 +662,7 @@ function SubagentRunFollow({
                 <ThinkingRow
                   key={`thinking-${item.message.id}`}
                   message={item.message}
-                  streaming={item.message.status === "streaming"}
+                  active={isThinkingActive(item.message, item === items.at(-1))}
                   autoOpen
                 />
               ) : (

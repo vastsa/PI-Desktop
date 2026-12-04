@@ -1839,7 +1839,7 @@ sklm: {
     thinkingDisplayDetailed: "Detailed",
     thinkingDisplayCompact: "Compact",
     showThinking: "Show thinking",
-    showThinkingDesc: "Show the model's reasoning. Turning this off keeps the live thinking indicator visible and hides completed reasoning rows and summaries.",
+    showThinkingDesc: "Show full reasoning and finished excerpts. The live excerpt stays visible when this is off.",
     autoCollapseThinking: "Fold finished thinking",
     autoCollapseThinkingDesc: "Only reasoning that is still being generated stays open. Turn this off to keep every reasoning row open.",
     autoCollapseSettledGroups: "Fold finished groups",
