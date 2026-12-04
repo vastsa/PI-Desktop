@@ -2173,6 +2173,7 @@ sklm: {
     editTitle: "編輯專案",
     editDescription: "移除含有對話的資料夾後，它會成為獨立專案，對話仍會保留。",
     editRelocationConflict: "目標資料夾已有專案資料，本次變更未儲存。",
+    editRelocationBusy: "請等候此專案的對話和任務完成後再試。",
     editAction: "儲存變更",
     editSaving: "儲存中…",
     editCancel: "取消",

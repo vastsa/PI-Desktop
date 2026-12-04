@@ -350,6 +350,7 @@ impl Database {
         name: &str,
         paths: &[String],
         primary: Option<&str>,
+        protected_paths: &[&str],
     ) -> Result<ProjectGroupUpdate> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_GROUP_NAME_CHARS {
@@ -394,11 +395,6 @@ impl Database {
             if selected.iter().any(|candidate| candidate == &path) {
                 continue;
             }
-            if let Some(other) = self.project_group_for_path(&path)? {
-                if other.id != current.id && !other.legacy {
-                    return Err(anyhow!("folder already belongs to a project group: {path}"));
-                }
-            }
             selected.push(path);
         }
         let primary = match requested_primary {
@@ -416,12 +412,49 @@ impl Database {
 
         // A swap from an existing directory, or an edit with multiple roots,
         // keeps the existing detachment semantics.
-        let relocated_from = (current.roots.len() == 1
+        let relocated_from = if current.roots.len() == 1
             && ordered.len() == 1
             && primary != current_primary
-            && std::fs::metadata(&current_primary)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
-        .then_some(current_primary);
+        {
+            match std::fs::metadata(&current_primary) {
+                Ok(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(current_primary),
+                Err(error) => return Err(error).context("inspect original project folder"),
+            }
+        } else {
+            None
+        };
+
+        if relocated_from.is_some()
+            && protected_paths
+                .iter()
+                .any(|path| canonical_project_path(path).as_deref() == Some(primary.as_str()))
+        {
+            return Err(super::ProjectRelocationConflict(primary).into());
+        }
+
+        for other in self.stored_project_groups()? {
+            if other.id == current.id {
+                continue;
+            }
+            for path in &ordered {
+                let owns_path = other
+                    .roots
+                    .iter()
+                    .any(|root| canonical_project_path(&root.path).as_ref() == Some(path));
+                if relocated_from.is_some()
+                    && (owns_path
+                        || other.detached_paths.iter().any(|detached| {
+                            canonical_project_path(detached).as_ref() == Some(path)
+                        }))
+                {
+                    return Err(super::ProjectRelocationConflict(path.clone()).into());
+                }
+                if owns_path {
+                    return Err(anyhow!("folder already belongs to a project group: {path}"));
+                }
+            }
+        }
 
         let removed = current
             .roots
@@ -448,16 +481,7 @@ impl Database {
             }
         }
         if let Some(source) = relocated_from.as_deref() {
-            if self.stored_project_groups()?.iter().any(|other| {
-                other.id != current.id
-                    && other
-                        .detached_paths
-                        .iter()
-                        .any(|path| canonical_project_path(path).as_deref() == Some(&primary))
-            }) {
-                return Err(super::ProjectRelocationConflict(primary).into());
-            }
-            super::project_path_migration::relocate_project_path(&tx, source, &primary)?;
+            super::project_path_migration::relocate_project_path(self, &tx, source, &primary)?;
         } else {
             for path in &ordered {
                 self.ensure_project(path, false)?;

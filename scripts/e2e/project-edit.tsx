@@ -14,6 +14,7 @@ const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en: { translation: en } }, initImmediate: false });
 const relocation = new URLSearchParams(location.search).get("relocation") === "true";
 const oldProject = { path: "/fixture/website", name: "Website" };
+const destination = "/fixture/replacement";
 useAppStore.setState({
   sessions: relocation ? [{
     id: "existing-chat", title: "Existing chat", projectPath: oldProject.path,
@@ -25,7 +26,7 @@ useAppStore.setState({
   activeSessionId: relocation ? "existing-chat" : undefined,
   openProjectPaths: [oldProject.path],
   openProjects: relocation ? [oldProject] : [],
-  projectMeta: relocation ? { [oldProject.path]: { pinned: true } } : {},
+  projectMeta: relocation ? { [oldProject.path]: { pinned: true }, [destination]: { archived: true } } : {},
   runningSessions: { background: true },
 });
 
@@ -96,17 +97,28 @@ globalThis.projectEditProbe = async () => {
     ), "localized conflict");
     if (useAppStore.getState().workspace?.path !== oldProject.path) return { ok: false, conflictMovedWorkspace: true };
     await until(() => button("Save changes")?.disabled === false, "retry enabled after conflict");
+    // Removing the separate project's presentation data makes the retry safe.
+    useAppStore.setState({ projectMeta: { [oldProject.path]: { pinned: true } } });
+    const before = useAppStore.getState().sessions;
+    const staleList = Promise.withResolvers<Awaited<ReturnType<typeof api.listSessions>>>();
+    let listCalls = 0;
+    api.listSessions = () => listCalls++ === 0 ? staleList.promise : Promise.resolve({
+      sessions: before.map((session) => ({ ...session, projectPath: destination })),
+      runningSessionIds: [],
+    });
+    const refreshing = useAppStore.getState().refreshSessions();
     await click("Save changes");
     await until(() => !document.querySelector("#project-edit-name"), "saved relocation closed");
+    staleList.resolve({ sessions: before, runningSessionIds: [] });
+    await refreshing;
     const state = useAppStore.getState();
-    const destination = "/fixture/replacement";
     const relocated = state.workspace?.path === destination &&
       state.activeProjectPath === destination &&
       state.openProjectPaths.length === 1 && state.openProjectPaths[0] === destination &&
       state.activeSessionId === "existing-chat" &&
       state.sessions[0]?.projectPath === destination &&
       state.projectMeta[destination]?.pinned === true;
-    return { ok: relocated, relocated, projectPath: state.workspace?.path };
+    return { ok: relocated, relocated, projectPath: state.workspace?.path, sessionPath: state.sessions[0]?.projectPath };
   }
   inputName("Website redesign");
   // Promoting a member folder makes it the primary row and the saved root order.

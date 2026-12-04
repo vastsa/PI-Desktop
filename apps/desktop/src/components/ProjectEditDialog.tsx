@@ -10,6 +10,7 @@ import {
 } from "@pi-desktop/shared";
 import { api } from "../lib/api";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
+import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
 import {
   IconClose,
@@ -54,7 +55,7 @@ export function ProjectEditDialog({
 }: {
   project: ProjectEditTarget;
   onClose: () => void;
-  onSaved: (group: ProjectGroupRecord, relocatedFrom?: string) => void;
+  onSaved: (update: ProjectGroupUpdateResult) => void;
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
@@ -185,15 +186,22 @@ export function ProjectEditDialog({
     busyRef.current = true;
     setBusy(true);
     try {
+      const protectedPaths = group.roots.length === 1 && folders.length === 1 &&
+        !samePath(group.primaryPath, primaryPath)
+        ? Object.entries(useAppStore.getState().projectMeta)
+            .filter(([, meta]) => meta.name || meta.pinned || meta.archived || meta.collapsed || meta.order !== undefined)
+            .map(([path]) => path)
+        : undefined;
       const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
-        : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath);
-      onSaved(result.group, result.relocatedFrom);
+        : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath, protectedPaths);
+      onSaved(result);
       onClose();
     } catch (error) {
-      onError(error instanceof Error && "code" in error && error.code === ErrorCodes.CONFLICT
-        ? new Error(t("project.editRelocationConflict"))
-        : error);
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code === ErrorCodes.CONFLICT) onError(new Error(t("project.editRelocationConflict")));
+      else if (code === ErrorCodes.AGENT_BUSY) onError(new Error(t("project.editRelocationBusy")));
+      else onError(error);
     } finally {
       busyRef.current = false;
       setBusy(false);

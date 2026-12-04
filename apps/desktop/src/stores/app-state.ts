@@ -131,6 +131,7 @@ export type AppState = {
   /** Open project tabs and the host's currently active workspace. */
   openProjects: ProjectWorkspace[];
   openProjectPaths: string[];
+  projectRelocationRevision: number;
   createProjectDialogOpen: boolean;
   createProjectDialogRemoteHostKey?: string;
   activeProjectPath?: string;

@@ -2188,6 +2188,7 @@ sklm: {
     editTitle: "Projeyi düzenle",
     editDescription: "Sohbetleri olan bir klasör kaldırıldığında ayrı bir proje olur; sohbetleri korunur.",
     editRelocationConflict: "Hedef klasörde zaten proje verileri var. Hiçbir değişiklik kaydedilmedi.",
+    editRelocationBusy: "Bu projenin sohbetleri ve görevleri tamamlandıktan sonra yeniden deneyin.",
     editAction: "Değişiklikleri kaydet",
     editSaving: "Kaydediliyor…",
     editCancel: "İptal",

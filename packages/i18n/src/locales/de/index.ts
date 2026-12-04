@@ -2178,6 +2178,7 @@ sklm: {
     "editTitle": "Projekt bearbeiten",
     "editDescription": "Ein entfernter Ordner mit Chats wird zu einem eigenen Projekt; die Chats bleiben erhalten.",
     "editRelocationConflict": "Der Zielordner enthält bereits Projektdaten. Es wurden keine Änderungen gespeichert.",
+    editRelocationBusy: "Warten Sie, bis die Chats und Aufgaben dieses Projekts beendet sind, und versuchen Sie es erneut.",
     "editAction": "Änderungen speichern",
     "editSaving": "Speichern…",
     "editCancel": "Abbrechen",

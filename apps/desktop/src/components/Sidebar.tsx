@@ -2829,7 +2829,7 @@ export function Sidebar({
         <ProjectEditDialog
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
-          onSaved={(group, relocatedFrom) => {
+          onSaved={({ group, relocatedFrom }) => {
             if (relocatedFrom) {
               useAppStore.getState().applyProjectRelocation(relocatedFrom, group.primaryPath, group.name);
               return;

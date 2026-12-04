@@ -662,9 +662,11 @@ visually distinct from list content.
   primary root on save. When the only local folder was moved outside the app,
   add the replacement, make it Primary, remove the stale row, and save once.
   The same project and its chats follow the new path. A replacement that
-  already holds project data leaves the editor open with a conflict and saves
-  nothing. If the old folder still exists, or either list has multiple roots,
-  normal folder editing still applies. A remote project keeps its host-owned
+  already holds project data or separate sidebar settings leaves the editor
+  open with a conflict and saves nothing. Wait for running chats and tasks in
+  the source project to finish before retrying. If the old folder still
+  exists or either list has multiple roots, normal folder editing still
+  applies. A remote project keeps its host-owned
   binding and shows no promotion action. Background session or run-status updates
   must preserve unsaved name, folder, and primary edits in the open editor.
   Git repository as equal filled tiles without strokes (D297); the active source

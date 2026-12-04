@@ -97,8 +97,11 @@ project row and its session and task ownership. The host updates the canonical
 path, moves path-scoped project memory and bound scheduled-task workspace
 paths, and updates the group in the same transaction. Shared group memory and
 instructions stay with the stored group ID. A legacy group's projected ID
-follows its new path. An existing project with no independent data at the new
-path can be replaced; a target with project data rejects the entire edit.
+follows its new path. An uncustomized row at the exact destination can be
+replaced only if it has no independent data. Another project or its path
+alias, destination project memory, project-specific settings, and bound
+tasks are not merged. Running source turns or scheduled runs block the edit
+without changing the project.
 This is an explicit edit, not a startup migration; the schema is unchanged.
 
 5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,

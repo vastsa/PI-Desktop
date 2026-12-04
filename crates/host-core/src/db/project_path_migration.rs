@@ -125,7 +125,25 @@ pub(super) fn reconcile_project_paths(conn: &Connection, target: Option<&str>) -
 #[error("replacement folder already has project data: {0}")]
 pub(crate) struct ProjectRelocationConflict(pub String);
 
+#[derive(Debug, thiserror::Error)]
+#[error("finish running conversations and scheduled tasks before relocating the project")]
+pub(crate) struct ProjectRelocationBusy;
+
+fn former_workspace_path(path: &str) -> Option<String> {
+    let path = normalize_project_path(path)?;
+    let original = Path::new(&path);
+    // Imported tasks can retain a symlink that now dangles at the old root.
+    // Resolve its still-existing parent without guessing from case alone.
+    let target = match std::fs::read_link(original) {
+        Ok(target) => original.parent()?.join(target),
+        Err(_) => original.to_path_buf(),
+    };
+    let parent = target.parent()?.canonicalize().ok()?;
+    normalize_project_path(parent.join(target.file_name()?).to_str()?)
+}
+
 pub(super) fn relocate_project_path(
+    db: &Database,
     tx: &rusqlite::Transaction<'_>,
     old: &str,
     new: &str,
@@ -138,29 +156,68 @@ pub(super) fn relocate_project_path(
     };
     let source = project_id(old)?.ok_or_else(|| anyhow!("project to relocate not found: {old}"))?;
     let target = project_id(new)?;
+    // Do not create a second spelling for an existing target. The normal
+    // project listing reconciles filesystem aliases by merging their rows.
+    let mut possible_aliases = tx.prepare(
+        "SELECT path FROM projects WHERE id!=?1 AND path!=?2
+         UNION SELECT key FROM kv WHERE ns='projectMemory' AND key!=?2",
+    )?;
+    for path in possible_aliases.query_map(params![source, new], |row| row.get::<_, String>(0))? {
+        if canonical_project_path(&path?).as_deref() == Some(new) {
+            return Err(ProjectRelocationConflict(new.to_string()).into());
+        }
+    }
     let bound_tasks = tx
         .prepare(
-            "SELECT id,json_extract(config_json,'$.workspacePath') FROM scheduled_tasks
+            "SELECT id,json_extract(config_json,'$.workspacePath'),project_id FROM scheduled_tasks
              WHERE json_type(config_json,'$.workspacePath')='text'",
         )?
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let owns_data: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions WHERE project_id=?1)
              OR EXISTS(SELECT 1 FROM scheduled_tasks WHERE project_id=?1)
              OR EXISTS(SELECT 1 FROM kv WHERE ns='projectMemory' AND key=?2)
-             OR EXISTS(SELECT 1 FROM projects WHERE id=?1 AND worktree_setup_command IS NOT NULL)",
-        params![target, new],
+             OR EXISTS(SELECT 1 FROM projects WHERE id=?1
+                 AND (worktree_setup_command IS NOT NULL OR pinned!=0 OR name!=?3))",
+        params![target, new, project_display_name(new)],
         |row| row.get(0),
     )?;
-    if owns_data
-        || bound_tasks
-            .iter()
-            .any(|(_, path)| canonical_project_path(path).as_deref() == Some(new))
-    {
+    if owns_data {
         return Err(ProjectRelocationConflict(new.to_string()).into());
+    }
+    let mut moving_tasks = Vec::new();
+    for (id, path, owner) in bound_tasks {
+        let bound_path = canonical_project_path(&path);
+        if bound_path.as_deref() == Some(new) {
+            return Err(ProjectRelocationConflict(new.to_string()).into());
+        }
+        if owner == Some(source)
+            || bound_path.as_deref() == Some(old)
+            || former_workspace_path(&path).as_deref() == Some(old)
+        {
+            moving_tasks.push(id);
+        }
+    }
+    let running_turn: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns t JOIN sessions s ON s.id=t.session_id
+         WHERE s.project_id=?1 AND t.status='running')",
+        [source],
+        |row| row.get(0),
+    )?;
+    if running_turn {
+        return Err(ProjectRelocationBusy.into());
+    }
+    for id in &moving_tasks {
+        if crate::scheduled::automation::running(db, id)? {
+            return Err(ProjectRelocationBusy.into());
+        }
     }
 
     if let Some(target) = target {
@@ -173,14 +230,12 @@ pub(super) fn relocate_project_path(
         )?;
         tx.execute("DELETE FROM projects WHERE id=?1", [target])?;
     }
-    for (id, path) in bound_tasks {
-        if canonical_project_path(&path).as_deref() == Some(old) {
-            tx.execute(
-                "UPDATE scheduled_tasks SET config_json=json_set(config_json,'$.workspacePath',?1)
+    for id in moving_tasks {
+        tx.execute(
+            "UPDATE scheduled_tasks SET config_json=json_set(config_json,'$.workspacePath',?1)
                  WHERE id=?2",
-                params![new, id],
-            )?;
-        }
+            params![new, id],
+        )?;
     }
     tx.execute(
         "UPDATE kv SET key=?1 WHERE ns='projectMemory' AND key=?2",

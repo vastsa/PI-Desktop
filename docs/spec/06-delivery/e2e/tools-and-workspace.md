@@ -573,11 +573,16 @@ journeys cover successful reads, saves and directory browsing.
 - **Steps**: Move the folder outside the app. Through Edit project, add the
   replacement, make it Primary, remove the stale row, and save. Reopen the
   original chat after restart and read a file relative to the new workspace.
-  Repeat with a target that already has a chat, memory, or a bound task.
+  Repeat with a target that already has a chat, memory, a bound task, a custom
+  name or separate sidebar preferences. On a case-insensitive volume, repeat
+  with a target that differs from a registered spelling only by case. Retry
+  while a source chat is running, then let it finish and save again.
 - **Expected**: The same project, session, transcript, memory, and scheduled
   task survive, and the workspace uses the new path before and after restart.
   An occupied target is rejected, the editor stays open, and both projects
-  keep their own data. Detaching a root from a multi-root project is unchanged.
+  keep their own data. A running source chat cannot change paths mid-turn,
+  and a pre-move session list cannot undo a committed move in the renderer.
+  Detaching a root from a multi-root project is unchanged.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `04-ux/08-component-spec.md`.
 - **Acceptance**: C (existing chat), D (workspace identity), F (persistence).

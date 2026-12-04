@@ -47,19 +47,18 @@ const path=require('node:path');
 app.setPath('userData',path.join(__dirname,'profile'));
 let group={id:'website',name:'Website',primaryPath:'/fixture/website',lastOpenedAt:1,pinned:false,
  roots:[{path:'/fixture/website',name:'website',position:0}${relocation ? "" : ",{path:'/fixture/assets',name:'assets',position:1},{path:'/fixture/docs',name:'docs',position:2}"}]};
-let rejectRelocation=${relocation};
 ipcMain.handle('pi-desktop/project-group/list',()=>({ok:true,data:{groups:[group]}}));
-ipcMain.handle('pi-desktop/project/pickFolders',()=>({ok:true,data:{folders:['/fixture/replacement'],canceled:false}}));
+ipcMain.handle('pi-desktop/project/pickFolders',()=>({ok:true,data:{folders:['/fixture/alias/replacement'],canceled:false}}));
 ipcMain.handle('pi-desktop/sidebar/preferences/set',()=>({ok:true}));
 ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
- if(rejectRelocation){
-   rejectRelocation=false;
+ if(input.protectedPaths?.includes('/fixture/replacement')){
    return {ok:false,error:{code:'CONFLICT',message:'Host conflict'}};
  }
  // Mirrors the host: an explicit primary is promoted and stays the first root.
  const previous=group.primaryPath;
- const primary=input.primary??input.folders[0];
- const ordered=[primary,...input.folders.filter(p=>p!==primary)];
+ const requested=input.primary??input.folders[0];
+ const primary=requested==='/fixture/alias/replacement'?'/fixture/replacement':requested;
+ const ordered=[primary,...input.folders.filter(p=>p!==requested)];
  group={...group,name:input.name,primaryPath:primary,
   roots:ordered.map((p,i)=>({path:p,name:path.basename(p),position:i}))};
  return {ok:true,data:{group,...(${relocation}?{relocatedFrom:previous}:{})}};

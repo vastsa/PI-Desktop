@@ -2160,13 +2160,22 @@ async fn handle_request(
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             let primary = params.get("primary").and_then(Value::as_str);
+            let protected_paths = params
+                .get("protectedPaths")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
             let mut st = state.lock().await;
             let updated = st
                 .db
-                .update_project_group(group_id, name, &folders, primary)
+                .update_project_group(group_id, name, &folders, primary, &protected_paths)
                 .map_err(|error| {
                     if error.is::<crate::db::ProjectRelocationConflict>() {
                         rpc_err(1008, error.to_string(), "CONFLICT")
+                    } else if error.is::<crate::db::ProjectRelocationBusy>() {
+                        rpc_err(1008, error.to_string(), "AGENT_BUSY")
                     } else {
                         rpc_err(1002, error.to_string(), "INVALID_PARAMS")
                     }
@@ -3521,6 +3530,18 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
+            if let Some(expected) = params.get("expectedProjectPath").and_then(Value::as_str) {
+                let session = sessions::session_summary(&st.db, session_id)
+                    .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                if session.is_some_and(|session| session.project_path.as_deref() != Some(expected))
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "session project changed before launch",
+                        "CONFLICT",
+                    ));
+                }
+            }
             let provider = params.get("providerId").and_then(Value::as_str);
             let model = params.get("modelId").and_then(Value::as_str);
             let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
@@ -6486,6 +6507,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated["group"]["name"], "Adjusted");
         assert_eq!(updated["group"]["roots"].as_array().unwrap().len(), 2);
+        assert!(updated.get("relocatedFrom").is_none());
     }
 
     #[tokio::test]

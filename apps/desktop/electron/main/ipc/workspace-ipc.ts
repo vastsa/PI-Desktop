@@ -304,6 +304,7 @@ export function registerWorkspaceIpc({
       name?: unknown;
       folders?: unknown;
       primary?: unknown;
+      protectedPaths?: unknown;
     } = {}) => {
       if (!host) throw new Error("host unavailable");
       const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
@@ -346,12 +347,16 @@ export function registerWorkspaceIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
+      const protectedPaths = Array.isArray(input.protectedPaths)
+        ? input.protectedPaths.filter((path): path is string => typeof path === "string" && isAbsolute(path))
+        : [];
       const updatingHost = host;
       const updated = await updatingHost.call("project.group.update", {
         groupId,
         name,
         folders: safeFolders,
         ...(safePrimary ? { primary: safePrimary } : {}),
+        ...(protectedPaths.length ? { protectedPaths } : {}),
       }) as ProjectGroupUpdateResult;
       const refresh = refreshProjectGroups(updatingHost);
       if (updated.relocatedFrom) {

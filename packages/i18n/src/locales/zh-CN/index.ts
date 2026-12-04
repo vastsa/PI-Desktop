@@ -2173,6 +2173,7 @@ sklm: {
     editTitle: "编辑项目",
     editDescription: "移除含有对话的文件夹后，它会成为独立项目，对话仍会保留。",
     editRelocationConflict: "目标文件夹已有项目数据，本次修改未保存。",
+    editRelocationBusy: "请等待该项目的对话和任务结束后再试。",
     editAction: "保存更改",
     editSaving: "保存中…",
     editCancel: "取消",

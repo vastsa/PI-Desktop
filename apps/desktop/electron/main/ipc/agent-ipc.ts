@@ -413,6 +413,7 @@ export function registerAgentIpc({
       sessionId: req.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
+      ...(launch.projectPath ? { expectedProjectPath: launch.projectPath } : {}),
       ...(sessionMessage ? { sessionMessageId: sessionMessage.origin.messageId } : {}),
     });
     const durableTurnId = String(turn?.turnId ?? "").trim();

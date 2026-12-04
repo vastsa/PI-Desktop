@@ -721,6 +721,7 @@ export function createProjectSlice({
         } };
         delete projectMeta[oldKey];
         return {
+          projectRelocationRevision: state.projectRelocationRevision + 1,
           projectMeta,
           activeProjectPath: isOld(state.activeProjectPath) ? to : state.activeProjectPath,
           workspace: state.workspace && updateWorkspace(state.workspace),
