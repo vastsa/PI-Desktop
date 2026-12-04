@@ -7,7 +7,8 @@ import test from "node:test";
  * host-core, and the renderer surfaces the running tasks above the composer.
  * These are contract tests over the sources: each layer must name the same
  * wire fields, and the bar must only reflect registry state (never own the
- * process lifecycle).
+ * process lifecycle). Cancellation before launch and after detachment is
+ * covered by the Host RPC test, not by the registry's source layout here.
  */
 
 const runtime = await readFile(
@@ -60,7 +61,7 @@ test("the runtime forwards runInBackground on a Bash tools.execute call", () => 
   );
 });
 
-test("host-core parses runInBackground on ToolsExecuteParams and skips the cancellation registry for it", () => {
+test("host-core parses runInBackground and launches a detached task", () => {
   assert.match(
     toolSources,
     /pub run_in_background: bool,\s*\n\s*pub timeout_ms/,
@@ -73,14 +74,6 @@ test("host-core parses runInBackground on ToolsExecuteParams and skips the cance
 
 test("a background Bash call returns a backgroundTaskId and never a blocking stdout payload", () => {
   assert.match(toolSources, /"backgroundTaskId": started/);
-});
-
-test("turn cancellation and timeout cannot reach a background task: it never registers a bash cancellation", () => {
-  assert.match(
-    rpcSources.replace(/\r/g, ""),
-    /let cancellation_receiver = if matches!\(p\.tool_name\.as_str\(\), "Bash" \| "GenerateImages"\)[\s\S]*?if remote_workspace\.is_none\(\) && p\.tool_name == "Bash" && p\.run_in_background \{\s*None/,
-  );
-  assert.match(rpcSources.replace(/\r/g, ""), /"Bash" \| "GenerateImages"/);
 });
 
 test("the registry keeps output bounded and stops everything on shutdown", () => {

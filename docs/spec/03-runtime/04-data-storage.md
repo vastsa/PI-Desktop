@@ -1983,12 +1983,37 @@ and host error, so one unclassifiable head cannot starve every session's writes
 (D656). A restarted host is a new generation and retries the head at once.
 Quarantined appends are never replayed automatically, and `session.delete`
 drops that session's quarantined appends too.
+Before archiving, the outbox saves the rejected snapshot, reason, timestamp,
+and a unique transfer ID in a recovery-only row in the queue file. It removes
+that row only after the archive commits. A later flush can finish an interrupted
+transfer after restart, even without a live host. The ID distinguishes an
+already archived transfer from an independent append with the same message key.
+Both files remain JSON arrays and legacy appends and archives still load. Pending
+transfers are wrapped so older builds reject the queue without replaying or
+overwriting it. Use the newer build to finish outstanding transfers before
+downgrading; a queue without pending transfers keeps the original format.
+
+If a same-key update arrives during the final host attempt, the committed
+queue retains the older snapshot and its last known refusal for recovery,
+but only the newer snapshot is eligible for host replay after an interruption.
+Without a newer snapshot, an interrupted attempt whose outcome was not
+committed can still be retried normally. A failed strict drain ends the final
+attempt and leaves the latest same-key snapshot eligible for host replay without
+archiving the superseded snapshot. If the archive cannot be read or written due
+to a filesystem error, the outbox logs it and retains pending transfers without
+blocking later valid appends or treating them as undelivered history. Pending
+transfers share the 1024-entry enqueue capacity with active appends; one extra
+slot is reserved for a superseded in-flight snapshot. A full queue never evicts
+uncommitted recovery records to admit a new append.
+
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed
-replacement rejects the persistence operation instead of reporting success.
+active-queue replacement rejects the persistence operation.
 This prevents process termination during clearing from truncating recovery
 files. Existing corrupt files still fail closed without rewriting their bytes.
+Failed session cleanup keeps the affected records available for retry without
+replaying them while the same process can still finish the cleanup.
 When the 1024-entry cap remains
 full after a flush attempt, enqueue logs the rejected key/session and rejects;
 it does not report that entry as queued. Generic foreign-key errors are not

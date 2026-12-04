@@ -73,9 +73,7 @@ test("opening a conversation acknowledges its outcome badge before loading detai
   const acknowledgementStart = selectBlock.indexOf(
     "const outcomeAcknowledgement = get().acknowledgeSessionOutcome(id);",
   );
-  const detailLoadStart = selectBlock.indexOf(
-    "const detailPromise = runtime.loadSessionDetail(id",
-  );
+  const detailLoadStart = selectBlock.indexOf("readDetail()");
   assert.ok(acknowledgementStart >= 0);
   assert.ok(detailLoadStart >= 0);
   assert.ok(

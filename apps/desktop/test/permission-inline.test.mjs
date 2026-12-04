@@ -345,7 +345,7 @@ test("session and page navigation share the latest-intent guard", () => {
   assert.match(sessionRuntimeSource, /let sessionWorkspaceQueue: Promise<unknown>/);
   assert.match(
     storeSource,
-    /const detailPromise = runtime\.loadSessionDetail\(id,\s*\{/,
+    /detail \?\?= await \(detailPromise \?\? readDetail\(\)\);\s*if \(!runtime\.navigationIntentIsCurrent\(intent\)\) return;/,
   );
   assert.match(storeSource, /opts\?\.navigationIntent \?\? runtime\.beginNavigationIntent\(\)/);
   assert.match(sessionRuntimeSource, /sessionWorkspaceQueue\.then/);
