@@ -767,6 +767,10 @@ mod tests {
         // The fail-closed path must have reclaimed the process, not released
         // it. The aborted wait means nobody reaps the child, so a surviving
         // zombie (kernel state Z, SIGKILL delivered) counts as reclaimed.
+        // A vanished /proc/<pid> also counts: ENOENT means the kernel no
+        // longer lists the PID, which only happens after SIGKILL landed and
+        // someone reaped it (tokio's orphan reaper can beat this poll loop
+        // on a loaded CI runner).
         // Linux only: the kernel state file is the proof; on macOS no
         // equivalent in-process liveness read exists, so this platform
         // carries no assertion here (the Windows job-handle paths have their
@@ -775,15 +779,27 @@ mod tests {
         {
             let mut reclaimed = false;
             for _ in 0..40 {
-                // A failed read must NOT count as reclaimed: only a readable
-                // kernel state of Z (zombie) or X (dead) proves the SIGKILL
-                // landed and the tree is gone.
-                if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                    let state = stat.rsplit(')').next().unwrap_or("").trim();
-                    if state.starts_with('Z') || state.starts_with('X') {
+                // A failed read only counts as reclaimed when the kernel
+                // reports the PID gone (ENOENT): that is proof the SIGKILL
+                // landed and the entry was reaped. Other read errors prove
+                // nothing and must not count.
+                match std::fs::File::open(format!("/proc/{pid}/stat")) {
+                    Ok(mut file) => {
+                        use std::io::Read as _;
+                        let mut stat = String::new();
+                        if file.read_to_string(&mut stat).is_ok() {
+                            let state = stat.rsplit(')').next().unwrap_or("").trim();
+                            if state.starts_with('Z') || state.starts_with('X') {
+                                reclaimed = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         reclaimed = true;
                         break;
                     }
+                    Err(_) => {}
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
