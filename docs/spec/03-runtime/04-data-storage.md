@@ -1992,13 +1992,15 @@ files remain JSON arrays and legacy entries without a transfer ID still load.
 An older build does not recognize a pending transfer and may replay it; finish
 the transfer before downgrading.
 
-The final host attempt keeps its older snapshot if a same-key update arrives
-before the outcome is known. If interrupted before the decision is committed,
-that snapshot is still available for normal retry. One such older snapshot or
-pending transfer can be retained in addition to the enqueue capacity. If
-writing the archive fails, the outbox logs the failure and keeps the transfer
-pending while later valid appends can still reach the host. A second refusing
-append stays in retry until the pending transfer can be finished.
+If a same-key update arrives during the final host attempt, the committed
+queue retains the older snapshot and its last known refusal for recovery,
+but only the newer snapshot is eligible for host replay after an interruption.
+Without a newer snapshot, an interrupted attempt whose outcome was not
+committed can still be retried normally. One such older snapshot or pending
+transfer can be retained in addition to the enqueue capacity. If writing the
+archive fails, the outbox logs the failure and keeps the transfer pending
+while later valid appends can still reach the host. A second refusing append
+stays in retry until the pending transfer can be finished.
 
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.

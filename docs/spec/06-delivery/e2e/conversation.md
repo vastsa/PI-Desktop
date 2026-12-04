@@ -670,8 +670,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   full`, and the queued outbox file empties. The dead letter survives a
   restart without being replayed. The archive write error is diagnosable and
   unrelated appends still reach the host. At each interruption point the
-  rejected snapshot is archived exactly once if the host continues refusing
-  it, and the new snapshot still reaches the host.
+  rejected or superseded snapshot is archived exactly once. Only the new
+  same-key snapshot is replayed to the host, even if the host could now
+  accept the old snapshot.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, ADR 0041, D318, D444, D597, D656
 - **Acceptance**: F (persistence)

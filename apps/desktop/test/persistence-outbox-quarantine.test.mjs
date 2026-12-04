@@ -71,25 +71,22 @@ for (const boundary of ["before archive rename", "after archive rename", "before
     assert.equal(child.status, 77, child.stderr || "the child must reach the interrupted handoff");
 
     if (boundary === "after archive rename") await mkdir(join(dir, `${archiveFile}.tmp`));
-    const delivered = [];
+    const history = new Map();
     const host = {
       isAvailable: () => true,
       call: async (_method, { message }) => {
-        if (boundary === "before source handoff" && message.text === "original") throw new Error("host busy");
-        delivered.push(message);
+        // An ordinary message already indexed by the host is an idempotent acknowledgement.
+        if (!history.has(message.id)) history.set(message.id, message);
       },
     };
+    const recovered = new PersistenceOutbox(dir, silent);
+    await recovered.enqueue(updated, () => null);
+    await recovered.flush(() => null);
+    await new PersistenceOutbox(dir, silent).flush(() => host);
     if (boundary === "before source handoff") {
-      // Before the handoff commits, the old snapshot must still survive as a regular retry.
-      const recovered = await retryFourTimes(dir, host);
-      await recovered.flush(() => host);
-      assert.deepEqual(delivered, [updated.message, healthy.message]);
+      assert.deepEqual([...history.values()], [updated.message, healthy.message]);
     } else {
-      const recovered = new PersistenceOutbox(dir, silent);
-      await recovered.enqueue(updated, () => null);
-      await recovered.flush(() => null);
-      await new PersistenceOutbox(dir, silent).flush(() => host);
-      assert.deepEqual(delivered, [healthy.message, updated.message]);
+      assert.deepEqual([...history.values()], [healthy.message, updated.message]);
     }
     const archive = await readEntries(dir, archiveFile);
     assert.equal(archive.length, 2, "only the interrupted transfer is added to the legacy archive");
@@ -222,6 +219,50 @@ test("invalid pending transfer metadata prevents recovery from overwriting the q
   assert.deepEqual(await readEntries(dir, queueFile), [{ ...rejected, pendingQuarantineId: "incomplete-transfer" }]);
 });
 
+test("deleting a blocked transfer cannot archive another append already superseded in flight", { timeout: 5_000 }, async (t) => {
+  const active = { ...healthy, message: { id: "two", text: "original" } };
+  const next = { ...active, message: { id: "two", text: "updated" } };
+  const dir = await seedQueue(t, [active, {
+    ...rejected,
+    pendingQuarantineId: "blocked-transfer",
+    quarantinedAt: "2026-01-01T00:00:00Z",
+    reason: "fixture refusal",
+  }]);
+  await writeFile(join(dir, archiveFile), "[]");
+  const blockedArchive = join(dir, `${archiveFile}.tmp`);
+  await mkdir(blockedArchive);
+  const started = Promise.withResolvers();
+  const blockedCall = Promise.withResolvers();
+  const delivered = [];
+  let attempts = 0;
+  const host = {
+    isAvailable: () => true,
+    call: async (_method, { message }) => {
+      if (message.text !== "original") return delivered.push(message);
+      if (++attempts === 5) {
+        started.resolve();
+        await blockedCall.promise;
+      }
+      throw new Error("host busy");
+    },
+  };
+  const outbox = await retryFourTimes(dir, host);
+  const flush = outbox.flush(() => host);
+  await started.promise;
+  try {
+    await outbox.enqueue(next, () => host);
+    await outbox.dropSession(rejected.sessionId);
+    await rmdir(blockedArchive);
+  } finally {
+    blockedCall.resolve();
+  }
+  await flush;
+
+  assert.deepEqual(delivered, [next.message]);
+  assert.deepEqual(await readEntries(dir, archiveFile), []);
+  assert.deepEqual(await readEntries(dir, queueFile), []);
+});
+
 test("a full queue retains only one extra snapshot during an interrupted handoff", { timeout: 5_000 }, async (t) => {
   const backlog = Array.from({ length: 1023 }, (_, id) => ({
     ...healthy, key: `message:t:${id}`, message: { id: String(id) },
@@ -248,7 +289,9 @@ test("a full queue retains only one extra snapshot during an interrupted handoff
   try {
     await outbox.enqueue(updated, () => host);
     await outbox.enqueue(latest, () => host);
-    assert.deepEqual(await readEntries(dir, queueFile), [rejected, latest, ...backlog]);
+    const retained = await readEntries(dir, queueFile);
+    assert.deepEqual(retained.slice(0, -1), [latest, ...backlog]);
+    assert.deepEqual(retained.at(-1).message, rejected.message);
   } finally {
     blocked.resolve();
   }
