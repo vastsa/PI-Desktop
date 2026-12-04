@@ -444,6 +444,37 @@ test("an SSE reply is dispatched before the server closes the stream", async (t)
     ["streamed"],
   );
 });
+test("a user-supplied protocol-version header replaces the built-in one", async (t) => {
+  // Servers that only speak a newer protocol revision reject the hard-coded
+  // 2025-06-18 header (issue #2768); the user's own header must be the only
+  // protocol-version header on the wire, whatever its casing.
+  const seen = [];
+  const fetchImpl = async (_url, options) => {
+    const message = JSON.parse(options.body);
+    seen.push(new Headers(options.headers).get("mcp-protocol-version"));
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result = message.method === "initialize"
+      ? { protocolVersion: message.params.protocolVersion, capabilities: {} }
+      : { tools: [{ name: "tripo" }] };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const client = new McpServerClient({
+    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-version-")),
+    server: { id: "tripo", transport: "http", url: "https://mcp.example.com/mcp" },
+    values: { "MCP-Protocol-Version": "2025-11-25" },
+    fetchImpl,
+  });
+  t.after(() => client.close());
+  assert.deepEqual(
+    (await client.connect()).map((tool) => tool.name),
+    ["tripo"],
+  );
+  assert.ok(seen.length > 0);
+  assert.deepEqual([...new Set(seen)], ["2025-11-25"]);
+});
 test("aborting one HTTP MCP call cancels its request", async (t) => {
   let callStarted;
   let cancellationReceived;
