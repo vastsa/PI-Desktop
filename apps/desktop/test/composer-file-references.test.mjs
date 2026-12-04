@@ -98,6 +98,36 @@ test("native clipboard images are copied like picker imports while other files s
   assert.equal(prepared[2].inlineData, undefined);
 });
 
+test("a long native screenshot name survives paste, source removal and send", async t => {
+  const { root, data, project } = await fixture(t);
+  const name = "x".repeat(240) + " screen.png";
+  const path = join(root, name);
+  await writeFile(path, PNG);
+  const { token } = await readComposerClipboardDirectories({}, files => rememberComposerPickerSelection(files, 1), () => [path]);
+  const [image] = await pasteComposerClipboardFiles(data, "source", project, consumeComposerPickerSelection(token, 1));
+  await rm(path);
+  const [prepared] = await preparePromptAttachments(data, "source", project, [image], true, "Inspect");
+  assert.equal(prepared.message.name, name);
+  assert.equal(prepared.inlineData, PNG.toString("base64"));
+});
+
+test("an atomic save keeps ordinary clipboard references live in a mixed paste", async t => {
+  const { root, data, project } = await fixture(t);
+  const notes = join(root, "notes.txt"), image = join(root, "screen.png");
+  await writeFile(notes, "old");
+  await writeFile(image, PNG);
+  const { token } = await readComposerClipboardDirectories({}, files => rememberComposerPickerSelection(files, 1), () => [notes, image]);
+  const replacement = join(root, "replacement");
+  await writeFile(replacement, "updated");
+  await rename(replacement, notes);
+  const files = await pasteComposerClipboardFiles(data, "source", project, consumeComposerPickerSelection(token, 1));
+  const [reference, screenshot] = await preparePromptAttachments(data, "source", project, files, true, "Inspect");
+  assert.ok(reference.message.localReference);
+  assert.equal(reference.message.size, 7);
+  assert.equal(reference.inlineData, undefined);
+  assert.equal(screenshot.inlineData, PNG.toString("base64"));
+});
+
 test("a screenshot replaced after native selection must be selected again", async t => {
   const { root, data, project } = await fixture(t);
   const image = join(root, "screen.png");

@@ -39,9 +39,9 @@ export async function pasteComposerClipboardFiles(
     const canonical = await realpath(path);
     if (canonical !== path) throw new Error("referenced file was redirected");
     const info = await stat(canonical);
-    if (typeof selection !== "string" && (selection.ino !== info.ino || selection.dev !== info.dev)) throw new Error("referenced file was redirected");
     if (!info.isFile()) throw new Error("selected path is not a file");
-    return { path, size: info.size, dev: info.dev, ino: info.ino };
+    const identity = typeof selection === "string" ? info : selection;
+    return { path, size: info.size, dev: identity.dev, ino: identity.ino };
   }));
   const importable = selectImportableComposerImages(sources);
   const needsReferences = importable.includes(false);
@@ -70,7 +70,7 @@ export async function pasteComposerClipboardFiles(
           const [image] = await saveComposerPasteFiles(dataDir, sessionId, [{ name, mimeType, data: bytes.buffer }]);
           if (!image) throw new Error("pasted image result is missing");
           created.push(image.path);
-          files.push(image);
+          files.push({ ...image, name });
         } finally { await input.close(); }
       } else {
         if (!root || !project) throw new Error("local file references require a local project");

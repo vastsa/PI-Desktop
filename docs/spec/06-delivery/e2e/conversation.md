@@ -3314,7 +3314,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   PNG as an `image_url` part with no local file reference context, and that the
   transcript stores `attachments/<sha256>`. Only the model endpoint is a local
   fixture. Run in a disposable graphical session: the test replaces its clipboard.
-  Use `--isolated-clipboard` to exercise the same pipeline with a controlled file
+  On macOS or Linux, use `--isolated-clipboard` to exercise the same pipeline with a controlled file
   list and DOM paste event without touching the system clipboard.
   On Kylin, also repeat with a file copied from the native file manager; record the
   desktop session type and result. A macOS pass does not verify Kylin.

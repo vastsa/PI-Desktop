@@ -24,7 +24,10 @@ import { waitFor } from "./e2e/wait.mjs";
 
 const isolated = process.argv.includes("--isolated-clipboard");
 const macOS = process.platform === "darwin";
-if (!isolated && !macOS && !(process.platform === "linux" && process.env.DISPLAY)) {
+if (!macOS && process.platform !== "linux") {
+  throw new Error("Clipboard E2E supports only macOS and Linux, including isolated mode");
+}
+if (!isolated && !macOS && !process.env.DISPLAY) {
   throw new Error("Native clipboard E2E requires macOS or a Linux X11 desktop with xclip");
 }
 

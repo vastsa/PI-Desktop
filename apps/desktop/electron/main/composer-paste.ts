@@ -97,7 +97,11 @@ function scratchPasteRoot(dataDir: string, sessionId: string): string {
 }
 
 function pastedOutputPath(root: string, name: string): string {
-  return join(root, `pasted-${randomUUID()}-${name}`);
+  const prefix = `pasted-${randomUUID()}`;
+  const leaf = `${prefix}-${name}`;
+  if (Buffer.byteLength(leaf) <= 255) return join(root, leaf);
+  const extension = extname(name);
+  return join(root, Buffer.byteLength(prefix + extension) <= 255 ? prefix + extension : prefix);
 }
 
 /**
