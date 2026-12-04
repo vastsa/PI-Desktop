@@ -131,6 +131,8 @@ and transient 5xx envelopes retain their existing classifications.
 | code | retriable | meaning |
 |---|---|---|
 | `WORKSPACE_REQUIRED` | no | no workspace bound |
+| `WORKTREE_MOVE_UNSUPPORTED` | no | an isolated Git conversation cannot move to another project and prevents relocating its current project root |
+| `PROJECT_RELOCATION_CAPABILITIES` | no | the project cannot be relocated while it has project-specific MCP or Skill overrides that cannot be moved safely |
 | `PATH_OUTSIDE_WORKSPACE` | no | path escapes sandbox before an explicit outside-path permission decision, or a prompt attachment is outside its session scratch/project/attachment roots |
 | `VISUALIZATION_HTML_ONLY` | no | a Write/Edit into the session visualization directory is not a direct-child `.html` fragment |
 | `WORKSPACE_PATH_DENIED` | no | an explicit `Read`/`Write`/`Edit` path hit the always-on security denylist (private keys, `.env` files, credential bundles, `.git/objects`); an outside-path grant does not lift it (spec 15 §3) |

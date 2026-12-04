@@ -253,8 +253,15 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
             .parse::<u32>()
             .unwrap();
         let path = format!("/proc/{pid}/stat");
-        assert!(std::path::Path::new(&path).is_file(), "render already exited before Stop");
-        assert!(profile.file_name().unwrap().to_string_lossy().starts_with("python."));
+        assert!(
+            std::path::Path::new(&path).is_file(),
+            "render already exited before Stop"
+        );
+        assert!(profile
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("python."));
         path
     };
     let aborted = handle_request(
@@ -272,7 +279,9 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
         loop {
             match fs::read_to_string(&calc_stat) {
                 Ok(stat)
-                    if stat.rsplit_once(") ").is_some_and(|(_, state)| state.starts_with("Z ")) =>
+                    if stat
+                        .rsplit_once(") ")
+                        .is_some_and(|(_, state)| state.starts_with("Z ")) =>
                 {
                     break;
                 }
