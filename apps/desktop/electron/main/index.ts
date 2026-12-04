@@ -1021,6 +1021,7 @@ function registerIpc() {
     dataDir,
     activeTurns,
     completionNoticeTurns,
+    getTurnFinalization: (id: string, turn: string) => sessionCoordination.turnFinalizations.get(sessionCoordination.planSubmissionTurnKey(id, turn)),
     isTurnDispatchable,
     sessionProjects,
     persistenceOutbox,

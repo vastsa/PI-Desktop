@@ -34,6 +34,7 @@ function fixture(options: {
   history?: UiMessage[];
   restored?: Awaited<ReturnType<typeof restoreSessionHistory>>;
   readArchive?: (params: unknown) => unknown;
+  settleWorktree?: () => Promise<void>;
   initial?: RuntimeProviderConfig;
   subagents?: ConstructorParameters<typeof DesktopAgentRuntime>[0]["subagents"];
   pluginTools?: ConstructorParameters<typeof DesktopAgentRuntime>[0]["pluginTools"];
@@ -60,6 +61,7 @@ function fixture(options: {
   const runtime = new DesktopAgentRuntime({
     sessionId: "switch-session", mode: "agent", provider: options.initial ?? provider("A"), history: options.history, subagents: options.subagents, pluginTools: options.pluginTools, thinkingLevel: "off",
     ...options.restored,
+    ...(options.settleWorktree ? { workspaceRoot: tmpdir() } : {}),
     trustedExtensions: options.trustedExtensions, readPluginModelContext: options.readPluginModelContext,
     compactionSettings: { enabled: options.compaction ?? false, reserveTokens: 0, keepRecentTokens: 0 },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
@@ -70,6 +72,11 @@ function fixture(options: {
       if (method === "session.appendMessage") return undefined as T;
       if (method === "backgroundJobs.capabilities") return { version: 1, supported: false } as T;
       if (method === "session.get" && options.readArchive) return options.readArchive(params) as T;
+      if (method === "worktree.delegate.create") return {} as T;
+      if (method === "worktree.delegate.settle" && options.settleWorktree) {
+        await options.settleWorktree();
+        return { settlement: { result: "retained" } } as T;
+      }
       if (method === "session.appendCompaction") {
         const { compaction } = params as { compaction: ContextCompactionRecord };
         checkpoints.push(compaction);
@@ -599,4 +606,41 @@ it.each([false, true])("projects restored checkpoint reasoning for final B (repl
     expect(f.tools()).toBe(1);
     expect(f.checkpoints).toHaveLength(0);
   } finally { f.release.resolve(); await f.runtime.dispose(); }
+});
+
+it("releases the child model only after worktree teardown outlives the failed parent", async () => {
+  const childStarted = barrier(), childWait = barrier(), teardown = barrier(), finishTeardown = barrier();
+  let mainRequests = 0;
+  const f = fixture({
+    subagents: [{ name: "writer", description: "Write a test file", tools: ["Write"], prompt: "Write a file", source: "builtin" }],
+    settleWorktree: async () => { teardown.resolve(); await finishTeardown.promise; },
+    onRequest: async (body, signal) => {
+      if (JSON.stringify(body.messages).includes("Unique writer fixture") && !JSON.stringify(body.tools).includes('"name":"Task"')) {
+        childStarted.resolve();
+        await childWait.promise;
+        signal?.throwIfAborted();
+        return sse("A", false);
+      }
+      mainRequests++;
+      if (mainRequests === 1) return sse("A", { name: "Task", args: { agent: "writer", task: "Unique writer fixture" } });
+      if (mainRequests === 2) return sse("A", true);
+      return new Response('{"error":{"message":"invalid API key"}}', { status: 401 });
+    },
+  });
+  try {
+    const running = f.prompt();
+    await Promise.race([Promise.all([childStarted.promise, f.entered.promise]), running.then(() => { throw new Error("Missing delegation or Read barrier"); })]);
+    f.select("B"); f.release.resolve(); await running;
+    childWait.resolve(); await teardown.promise;
+    expect(f.events.some(({ event }) => event.type === "error")).toBe(true);
+    expect(f.bindings.at(-1)).toEqual(expect.arrayContaining(["provider-A", "provider-B"]));
+    const parentRelease = f.bindingTargets.at(-1);
+    const disposed = f.runtime.stopSubagents();
+    finishTeardown.resolve(); await disposed;
+    expect(parentRelease).toEqual({ turnId: "durable-turn", settled: true, childrenPending: true });
+    expect(f.bindingTargets.at(-1)).toEqual({ turnId: "durable-turn", settled: true });
+    expect(f.bindings.at(-1)).toEqual(["provider-B"]);
+  } finally {
+    finishTeardown.resolve(); childWait.resolve(); f.release.resolve(); await f.runtime.dispose();
+  }
 });

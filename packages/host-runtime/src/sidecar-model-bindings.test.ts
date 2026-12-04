@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { DesktopAgentRuntime } from "../../agent-runtime/src/runtime.js";
 import { AgentSidecar } from "./agent-sidecar.js";
 
 const sidecars: AgentSidecar[] = [];
@@ -89,4 +90,87 @@ it("releases the unused OAuth selection at settlement and retains the child gran
   expect(await f.allowed("ungranted")).toBe(false);
   await f.retain([], "turn", 1);
   expect(await f.allowed("child")).toBe(true);
+});
+
+it("accepts a revoke-only child release after parent settlement and fences the next launch", async () => {
+  const f = fixture();
+  f.sidecar.setVendorAuthBindings("session", [{ providerId: "A" }]);
+  f.sidecar.addVendorAuthBinding("session", "B", { turnId: "turn", version: 2 });
+  const settled = (providerIds: string[], childrenPending = false) => f.sidecar.call("bindings", {
+    sessionId: "session", providerIds, turnId: "turn", settled: true, childrenPending,
+  });
+  await settled(["A", "B"], true);
+  expect(await f.allowed("A")).toBe(true);
+  await f.retain(["A"]);
+  expect(await f.allowed("B")).toBe(true);
+  await settled(["B", "ungranted"]);
+  expect(await f.allowed("A")).toBe(false);
+  expect(await f.allowed("B")).toBe(true);
+  expect(await f.allowed("ungranted")).toBe(false);
+  f.sidecar.setVendorAuthBindings("session", [{ providerId: "A" }, { providerId: "next" }]);
+  await settled(["B"]);
+  expect(await f.allowed("A")).toBe(true);
+  expect(await f.allowed("next")).toBe(true);
+  expect(await f.allowed("B")).toBe(false);
+});
+
+it("revokes real reverse OAuth after the failed parent's last writer teardown", async () => {
+  const gate = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  const child = gate(), read = gate(), releaseRead = gate(), teardown = gate(), releaseTeardown = gate();
+  const f = fixture();
+  f.sidecar.setVendorAuthBindings("session", [{ providerId: "A" }]);
+  const sse = (tool?: { name: string; args: object }) => new Response(`data: ${JSON.stringify({
+    choices: [{ index: 0, delta: tool ? { tool_calls: [{ index: 0, id: tool.name, type: "function",
+      function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] } : { content: "done" },
+    finish_reason: tool ? "tool_calls" : "stop" }],
+  })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  let requests = 0;
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (JSON.stringify(body.messages).includes("Unique isolated writer") && !JSON.stringify(body.tools).includes('"name":"Task"')) {
+      child.resolve();
+      await new Promise<void>(resolve => init?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+      init?.signal?.throwIfAborted();
+    }
+    if (++requests === 1) return sse({ name: "Task", args: { agent: "writer", task: "Unique isolated writer" } });
+    if (requests === 2) return sse({ name: "Read", args: { path: "notes.txt" } });
+    return new Response('{"error":{"message":"invalid API key"}}', { status: 401 });
+  });
+  let publications = Promise.resolve<unknown>(undefined);
+  const provider = (id: string) => ({ id, modelId: id, name: id, baseUrl: "https://fixture.invalid/v1", apiKey: "fixture",
+    supportsReasoning: false, supportedThinkingLevels: ["off" as const] });
+  const runtime = new DesktopAgentRuntime({
+    sessionId: "session", mode: "agent", thinkingLevel: "off", provider: provider("A"), workspaceRoot: process.env.TEMP,
+    subagents: [{ name: "writer", description: "Writer fixture", tools: ["Write"], prompt: "Write a file", source: "builtin" }],
+    commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+    host: { async call<T>(method: string): Promise<T> {
+      if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false } as T;
+      if (method === "session.appendMessage" || method === "worktree.delegate.create") return undefined as T;
+      if (method === "tools.execute") { read.resolve(); await releaseRead.promise; return { ok: true, content: "read fixture" } as T; }
+      if (method === "worktree.delegate.settle") { teardown.resolve(); await releaseTeardown.promise; return { settlement: { result: "retained" } } as T; }
+      throw new Error(`Unexpected fixture Host call ${method}`);
+    } }, onEvent: () => {}, onModelBindings: (providerIds, target) => {
+      if (target) publications = publications.then(() => f.sidecar.call("bindings", { sessionId: "session", providerIds, ...target }));
+    },
+  });
+  try {
+    const running = runtime.prompt("Delegate and read", "user", "turn");
+    await Promise.race([Promise.all([child.promise, read.promise]), running.then(() => { throw new Error("Child did not start"); })]);
+    f.sidecar.addVendorAuthBinding("session", "B", { turnId: "turn", version: 1 });
+    runtime.queueModelSelection({ turnId: "turn", version: 1, provider: provider("B"), thinkingLevel: "off", fastMode: false });
+    releaseRead.resolve(); await running; await teardown.promise; await publications;
+    expect(await f.allowed("A")).toBe(true);
+    expect(await f.allowed("B")).toBe(true);
+    const closing = runtime.stopSubagents();
+    releaseTeardown.resolve(); await closing; await publications;
+    expect(await f.allowed("A")).toBe(false);
+    expect(await f.allowed("B")).toBe(true);
+    f.sidecar.setVendorAuthBindings("session", [{ providerId: "new-turn" }]);
+    await f.sidecar.call("bindings", { sessionId: "session", turnId: "turn", settled: true, providerIds: [] });
+    expect(await f.allowed("new-turn")).toBe(true);
+  } finally { releaseRead.resolve(); releaseTeardown.resolve(); await runtime.dispose(); fetch.mockRestore(); }
 });

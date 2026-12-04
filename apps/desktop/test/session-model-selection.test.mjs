@@ -375,7 +375,7 @@ test("terminal policy flush preserves the real model-only IPC commit when a post
   registerSessionModelIpc({
     registrar: { handle(channel, handler) { assert.equal(channel, IPC.invoke.sessionConfigureModel); handleModelSave = handler; } },
     getHost: () => host, getSidecar: () => undefined,
-    activeTurns, acquireSessionOperation: async () => () => {},
+    activeTurns, getTurnFinalization: () => undefined, acquireSessionOperation: async () => () => {},
     isTurnDispatchable: (id, turnId) => activeTurns.get(id) === turnId,
     approvedExecutionIdsBySession: new Map(), plugins: { broadcastEvent() {} },
     resolveSessionModel: async (_id, _session, _settings, requested) => ({

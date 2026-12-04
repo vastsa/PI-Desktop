@@ -30,6 +30,7 @@ export class ModelSwitchLifecycle {
   private latest?: ModelSwitchStatus;
   private retry?: RequestModelBinding;
   private request?: RequestModelBinding;
+  private release?: { turnId: string; settled: true };
 
   get status(): ModelSwitchStatus | undefined { return this.latest; }
   get active(): RequestModelBinding | undefined { return this.request; }
@@ -63,6 +64,18 @@ export class ModelSwitchLifecycle {
   }
 
   recover(): void { this.retry = this.request; }
+
+  openTurn(): void { this.release = undefined; }
+
+  settle(turnId: string): void {
+    this.clear(turnId);
+    this.release = { turnId, settled: true };
+  }
+
+  /** Late child cleanup can only reduce grants under the settled turn's identity. */
+  bindingTarget(childrenPending: boolean): ModelSwitchStatus | { turnId: string; settled: true; childrenPending?: true } | undefined {
+    return this.release ? { ...this.release, ...(childrenPending ? { childrenPending: true } : {}) } : this.latest;
+  }
 
   dispatched(binding: RequestModelBinding): ModelSwitchStatus | undefined {
     const selection = binding.selection;

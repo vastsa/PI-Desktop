@@ -1127,7 +1127,7 @@ export type AgentRuntimeOptions = {
   /** Durable host turn ID for the current prompt, used by plan identity. */
   turnId?: string;
   readPluginModelContext?: ReadPluginModelContext;
-  onModelBindings?: (providerIds: string[], target?: { turnId: string; version: number } | { turnId: string; settled: true }) => void;
+  onModelBindings?: (providerIds: string[], target?: { turnId: string; version: number } | { turnId: string; settled: true; childrenPending?: true }) => void;
   provider: RuntimeProviderConfig;
   thinkingLevel: SessionThinkingLevel;
   /** Persisted opt-in for retrying transient provider failures until success. */
@@ -2668,15 +2668,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return selection;
   }
 
-  private publishModelBindings(settled?: { turnId: string; settled: true }): void {
+  private publishModelBindings(): void {
+    const children = this.runningDelegations();
     this.onModelBindings?.([...new Set([this.provider.id, ...this.modelSwitch.providerIds, ...(this.summaryBinding ? [this.summaryBinding.provider.id] : []),
-      ...this.runningDelegations().flatMap(record => record.modelSelection ? [record.modelSelection.providerId] : []),
-      ...Object.values(this.subagentProviders).map(provider => provider.id)])], settled ?? this.modelSwitch.status);
+      ...children.flatMap(record => record.modelSelection ? [record.modelSelection.providerId] : []),
+      ...Object.values(this.subagentProviders).map(provider => provider.id)])], this.modelSwitch.bindingTarget(children.length > 0));
   }
 
   private currentModelBinding(): RequestModelBinding {
-    return { provider: this.provider, model: this.model, models: this.models,
-      thinkingLevel: this.thinkingLevel, fastMode: this.fastMode };
+    return { provider: this.provider, model: this.model, models: this.models, thinkingLevel: this.thinkingLevel, fastMode: this.fastMode };
   }
 
   private prospectiveModelContext(binding: RequestModelBinding, additional: AgentMessage[] = []): AgentContext {
@@ -10230,6 +10230,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const settlement = new Promise<void>((resolve) => {
       settle = resolve;
     });
+    this.modelSwitch.openTurn();
     this.activeTurnSettlements.set(turnId, settlement);
     let result: Promise<T>;
     try {
@@ -10245,10 +10246,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (this.activeTurnSettlements.get(turnId) === settlement) {
         this.activeTurnSettlements.delete(turnId);
         if (this.turnId === turnId) {
-          this.modelSwitch.clear(turnId);
+          this.modelSwitch.settle(turnId);
           this.extensionProviderHeaders = undefined;
           this.modelPreparation = undefined;
-          this.publishModelBindings({ turnId, settled: true });
+          this.publishModelBindings();
         }
       }
       settle();

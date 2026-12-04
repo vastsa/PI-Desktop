@@ -6,6 +6,7 @@ import { IPC } from "@pi-desktop/shared";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerSessionModelIpc } = await import("../electron/main/ipc/session-model-ipc.ts");
+const { DesktopAgentRuntime } = await import("@pi-desktop/agent-runtime");
 const { createSessionCoordination } = await import("../electron/main/runtime/session-coordination.ts");
 const { createSessionModelResolver } = await import("../electron/main/runtime/session-model-resolution.ts");
 const { createProviderCatalogRuntime } = await import("../electron/main/runtime/provider-catalog.ts");
@@ -50,7 +51,7 @@ function harness(options = {}) {
     }
     if (method === "session.configureModel") {
       if (options.saveError) throw options.saveError;
-      options.checkSave?.(input);
+      await options.checkSave?.(input);
       saved = { ...saved, providerId: input.providerId, modelId: input.modelId, thinkingLevel: input.thinkingLevel };
       await options.afterSave?.();
       return { session: { ...saved } };
@@ -66,7 +67,7 @@ function harness(options = {}) {
       assert.equal(input.fastMode, false, "target binding controls fast-mode eligibility");
       return options.deliver ? options.deliver(input) : { ...switchStatus(), version: input.version, modelId: input.provider.modelId };
     }
-    if (method === "agent.invalidateCacheWarming") return {};
+    if (method === "agent.invalidateCacheWarming") { options.invalidate?.(); return {}; }
     if (method === "agent.getStatus") {
       if (options.statusError) throw options.statusError;
       await options.beforeStatus?.();
@@ -93,6 +94,7 @@ function harness(options = {}) {
   registerSessionModelIpc({ registrar: { handle: (key, handler) => handlers.set(key, handler) },
     getHost: () => host, getSidecar: () => connectedSidecar, activeTurns,
     acquireSessionOperation: coordination.acquireSessionOperation, isTurnDispatchable: coordination.isTurnDispatchable,
+    getTurnFinalization: (id, turn) => coordination.turnFinalizations.get(coordination.planSubmissionTurnKey(id, turn)),
     approvedExecutionIdsBySession: new Map([["session", "approved-execution"]]),
     resolveSessionModel, sessionCapabilityContext: catalog.sessionCapabilityContext, enrichSession: catalog.enrichSession,
     plugins: { broadcastEvent: (...args) => events.push(args) },
@@ -142,7 +144,7 @@ test("known rejection keeps saved B and reports failed delivery while releasing 
   assert.equal(result.modelSwitch.state, "failed");
   assert.match(result.modelSwitch.error, /no longer active/);
   assert.deepEqual([...f.grants], ["original"]);
-  assert.equal(f.deliveries.length, 1);
+  assert.deepEqual(f.deliveries.map(call => call.method), ["agent.configureModel", "agent.invalidateCacheWarming"]);
 });
 
 test("unresolved timeout remains unknown and retains the possible target grant", async () => {
@@ -278,5 +280,126 @@ test("active extension agent cannot save a regular model but idle replacement re
       assert.equal(f.calls.some(call => call.method === "session.configureModel"), false);
       assert.deepEqual(f.deliveries, []);
     }
+  }
+});
+
+// Host commits endTurn first. Main owns the same turn until the ACK is released.
+function settlingTurn(f, ack, afterAck) {
+  const key = f.coordination.planSubmissionTurnKey("session", "turn");
+  const finalization = ack.promise.then(() => {
+    f.activeTurns.delete("session");
+    f.coordination.turnFinalizations.delete(key);
+    f.coordination.releaseTurnClaims("session", "turn");
+    afterAck?.();
+  });
+  f.coordination.turnFinalizations.set(key, finalization);
+  return finalization;
+}
+
+test("settling turn saves the preference after the matching endTurn ACK", async () => {
+  for (const outcome of ["idle", "replacement", "approval", "disk failure"]) {
+    const resolving = barrier(), resolved = barrier(), ack = barrier();
+    let committed = false;
+    const stale = Object.assign(new Error("MODEL_SELECTION_TURN_STALE"), { code: 1002, errorCode: "INVALID_PARAMS" });
+    const failure = new Error("disk failure");
+    const f = harness({ beforeSecret: async () => { resolving.resolve(); await resolved.promise; }, checkSave: input => {
+      if (committed && input.turnId) throw stale;
+      if (outcome === "approval") throw new Error("PLAN_CONFIGURATION_BLOCKED");
+      if (outcome === "disk failure") throw failure;
+    } });
+    const picked = f.pick();
+    const outcomePromise = outcome === "idle" ? picked : assert.rejects(picked, outcome === "replacement"
+      ? /turn changed/ : outcome === "approval" ? /PLAN_CONFIGURATION_BLOCKED/ : error => error === failure);
+    await resolving.promise;
+    committed = true;
+    const done = settlingTurn(f, ack, () => { if (outcome === "replacement") f.activeTurns.set("session", "replacement"); });
+    resolved.resolve();
+    // The old write is ruled out while Main still owns the settling turn.
+    await new Promise(resolve => setImmediate(resolve));
+    const writesBeforeAck = f.calls.filter(call => call.method === "session.configureModel");
+    ack.resolve(); await done;
+    try { await outcomePromise; } finally { assert.deepEqual(writesBeforeAck, []); }
+    const writes = f.calls.filter(call => call.method === "session.configureModel");
+    assert.equal(writes.length, outcome === "replacement" ? 0 : 1);
+    assert.equal(writes[0]?.input.turnId, undefined);
+    assert.equal(f.saved().modelId, outcome === "idle" ? "B" : "A");
+    assert.deepEqual(f.deliveries.map(call => call.method), outcome === "idle" ? ["agent.invalidateCacheWarming"] : []);
+  }
+});
+
+test("a committed save invalidates warming while Main still owns a settling turn", async () => {
+  const ack = barrier();
+  let f, finalization;
+  f = harness({ afterSave: () => { finalization = settlingTurn(f, ack); } });
+  try {
+    const result = await f.pick();
+    assert.equal(f.activeTurns.get("session"), "turn");
+    assert.equal(result.session.modelId, "B");
+    assert.equal(result.modelSwitch, undefined);
+    assert.deepEqual(f.deliveries.map(call => call.method), ["agent.invalidateCacheWarming"]);
+  } finally { ack.resolve(); await finalization; }
+});
+
+test("settling model-save ACK suppresses the actual armed A warming timer while a refusal retains it", async t => {
+  const deadlineTimer = globalThis.setTimeout, cancelDeadline = globalThis.clearTimeout;
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-03T00:00:00Z") });
+  for (const saved of [false, true]) {
+    const bodies = [], events = [], delays = [], timerRuns = [];
+    const replayUsage = barrier();
+    const schedule = globalThis.setTimeout;
+    const timerSpy = t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+      delays.push(delay);
+      return schedule(() => { timerRuns.push([delay, Date.now()]); callback(...args); }, delay);
+    });
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(`data: ${JSON.stringify({ model: "A", choices: [{ index: 0, delta: { content: "Complete" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 2048, completion_tokens: 4, total_tokens: 2052, prompt_tokens_details: { cached_tokens: 2048 } },
+      })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+    });
+    const runtime = new DesktopAgentRuntime({ sessionId: "session", mode: "agent", thinkingLevel: "off",
+      provider: { id: "original", name: "A", modelId: "A", apiKey: "fixture", baseUrl: "https://fixture.invalid/v1",
+        supportsReasoning: false, supportedThinkingLevels: ["off"] },
+      commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+      host: { async call(method) {
+        if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false };
+        if (method === "session.appendMessage") return;
+        throw new Error(`Unexpected runtime Host call ${method}`);
+      } }, onEvent: value => {
+        events.push(value);
+        if (events.filter(({ event }) => event.type === "usage").length === 2) replayUsage.resolve();
+      },
+    });
+    const ack = barrier();
+    let f, finalization;
+    f = harness({ saveError: saved ? undefined : new Error("disk failure"), invalidate: () => runtime.invalidateCacheWarming(),
+      afterSave: () => { finalization = settlingTurn(f, ack); },
+    });
+    try {
+      runtime.setCacheWarmingEnabled(true);
+      runtime.setCacheWarmingForeground(true);
+      await runtime.prompt("Cacheable fixture request", "user", "turn");
+      assert.equal(bodies.length, 1);
+      assert.equal(events.find(({ event }) => event.type === "usage")?.event.usage.cacheReadTokens, 2048);
+      assert.ok(delays.includes(270_000), `Warming timer missing: ${JSON.stringify(delays)}`);
+      assert.equal(runtime.getStatus().isRunning, false);
+      if (saved) await f.pick();
+      else await assert.rejects(f.pick(), /disk failure/);
+      assert.equal(f.activeTurns.get("session"), "turn", "endTurn ACK remains paused");
+      assert.equal(f.saved().modelId, saved ? "B" : "A");
+      t.mock.timers.tick(270_000);
+      if (!saved) {
+        let timeout;
+        try {
+          await Promise.race([replayUsage.promise, new Promise((_, reject) => {
+            timeout = deadlineTimer(() => reject(new Error(`Replay incomplete: fetches=${bodies.length}, usages=${events.filter(({ event }) => event.type === "usage").length}`)), 2000);
+          })]);
+        } finally { cancelDeadline(timeout); }
+      }
+      assert.equal(timerRuns.some(([delay]) => delay === 270_000), !saved);
+      assert.deepEqual(bodies.map(body => body.model), saved ? ["A"] : ["A", "A"]);
+      assert.equal(events.filter(({ event }) => event.type === "usage").length, saved ? 1 : 2);
+      assert.equal(events.some(({ event }) => event.type === "status" && event.status.modelSwitch?.state === "applied"), false);
+    } finally { ack.resolve(); await finalization; await runtime.dispose(); timerSpy.mock.restore(); }
   }
 });

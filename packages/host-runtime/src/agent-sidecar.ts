@@ -177,7 +177,7 @@ export class AgentSidecar {
   // ask for auth it is already using, and a session that never bound an OAuth
   // row can ask for nothing at all.
   private vendorAuthBindings = new Map<string, Set<string>>();
-  private modelBindingTargets = new Map<string, { turnId: string; version: number }>();
+  private modelBindingTargets = new Map<string, { turnId: string; version: number; settled?: true }>();
 
   constructor(options: AgentSidecarOptions) {
     const { launch, onStderr } = options;
@@ -514,8 +514,11 @@ export class AgentSidecar {
         Array.isArray(msg.params?.providerIds) && msg.params.providerIds.every((id: unknown) => typeof id === "string")) {
       const target = this.modelBindingTargets.get(msg.params.sessionId);
       const settled = msg.params.settled === true;
-      if (!target || target.turnId !== msg.params.turnId || (!settled && target.version !== msg.params.version)) return;
-      if (settled) this.modelBindingTargets.delete(msg.params.sessionId);
+      if (!target || target.turnId !== msg.params.turnId || (target.settled && !settled) || (!settled && target.version !== msg.params.version)) return;
+      if (settled) {
+        if (msg.params.childrenPending === true) target.settled = true;
+        else this.modelBindingTargets.delete(msg.params.sessionId);
+      }
       const retained = new Set<string>(msg.params.providerIds);
       const bound = this.vendorAuthBindings.get(msg.params.sessionId);
       if (bound) for (const id of bound) if (!retained.has(id)) bound.delete(id);

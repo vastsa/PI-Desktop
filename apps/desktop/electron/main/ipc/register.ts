@@ -300,7 +300,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerSidebarCollaborationIpc(registrar, getHost);
   registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
-    resolveSessionModel: dependencies.resolveSessionModel });
+    getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,

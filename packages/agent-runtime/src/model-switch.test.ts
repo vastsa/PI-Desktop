@@ -55,3 +55,16 @@ describe("request model lifecycle", () => {
     expect(snapshot.provider.headers).toEqual({ "x-model": "A" });
   });
 });
+
+it("retains a settled revoke-only identity through child cleanup until the next turn", () => {
+  const lifecycle = new ModelSwitchLifecycle();
+  lifecycle.stage("turn", 1, binding("B"));
+  lifecycle.settle("turn");
+  expect(lifecycle.status).toBeUndefined();
+  expect(lifecycle.bindingTarget(true)).toEqual({ turnId: "turn", settled: true, childrenPending: true });
+  expect(lifecycle.bindingTarget(false)).toEqual({ turnId: "turn", settled: true });
+  lifecycle.openTurn();
+  expect(lifecycle.bindingTarget(false)).toBeUndefined();
+  lifecycle.stage("next", 2, binding("C"));
+  expect(lifecycle.bindingTarget(false)).toMatchObject({ turnId: "next", modelId: "C", state: "queued" });
+});

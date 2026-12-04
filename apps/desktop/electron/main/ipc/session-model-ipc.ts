@@ -7,6 +7,7 @@ export type SessionModelIpcDependencies = Pick<SessionIpcDependencies,
   "enrichSession" | "plugins"> & {
     resolveSessionModel: SessionModelResolver;
     isTurnDispatchable: (session: string, turn: string) => boolean;
+    getTurnFinalization: (session: string, turn: string) => Promise<void> | undefined;
     approvedExecutionIdsBySession: ReadonlyMap<string, string>;
   };
 
@@ -51,6 +52,8 @@ export function registerSessionModelIpc(deps: SessionModelIpcDependencies): void
         providerId: config.providerId, modelId: config.modelId,
         thinkingLevel: "thinkingLevel" in config && isSessionThinkingLevel(config.thinkingLevel) ? config.thinkingLevel : undefined,
       });
+      const finalization = initialTurnId && deps.getTurnFinalization(id, initialTurnId);
+      if (finalization) await finalization;
       const turnId = deps.activeTurns.get(id);
       if (turnId && turnId !== initialTurnId) throw new Error("Active turn changed before saving model selection");
       if (target.binding.extensionAgentKey || (turnId && session.providerId &&
@@ -100,7 +103,7 @@ export function registerSessionModelIpc(deps: SessionModelIpcDependencies): void
           if (deps.getSidecar() !== sidecar || deps.getHost() !== host || !deps.isTurnDispatchable(id, turnId)) modelSwitch = undefined;
         }
       }
-      if (!deps.activeTurns.has(id)) {
+      if (modelSwitch?.state !== "queued" && modelSwitch?.state !== "applied") {
         await deps.getSidecar()?.call("agent.invalidateCacheWarming", { sessionId: id }).catch(() => undefined);
       }
       return { session: deps.enrichSession(saved.session, target.providers.providers, settings),
