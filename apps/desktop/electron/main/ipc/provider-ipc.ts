@@ -353,10 +353,11 @@ export function registerProviderIpc({
             source?: "cache" | "refresh";
           },
     ) => {
-      if (!host) throw new Error("host unavailable");
+      const requestHost = host;
+      if (!requestHost) throw new Error("host unavailable");
       const req = typeof input === "string" ? { providerId: input } : input ?? {};
       const providers = req.source === "cache"
-        ? (await host.call<{ providers: RuntimeProvider[] }>("providers.list", {
+        ? (await requestHost.call<{ providers: RuntimeProvider[] }>("providers.list", {
             includeDisabled: true,
           })).providers
         : await listRuntimeProviders();
@@ -422,7 +423,7 @@ export function registerProviderIpc({
         && baseUrl.replace(/\/+$/, "") === (provider.baseUrl ?? "").trim().replace(/\/+$/, "")
         && apiStyle === (provider.apiStyle ?? "chat_completions");
       const cachedModels = provider && (req.source === "cache" || usesSavedDiscoveryEndpoint)
-        ? (await host.call<{ models: CachedModel[] }>("providers.listModels", {
+        ? (await requestHost.call<{ models: CachedModel[] }>("providers.listModels", {
             providerId: provider.id,
           })).models ?? []
         : [];
@@ -546,32 +547,29 @@ export function registerProviderIpc({
         return { models: configuredFallback(), source: "fallback" as const, error: "PROVIDER_ENDPOINT_CHANGED" };
       }
 
-      const cacheForCurrentProvider = async (models: unknown[], complete: boolean) => {
-        if (!provider || req.source === "cache") return;
-        const savedBaseUrl = (provider.baseUrl ?? "").trim().replace(/\/+$/, "");
-        const requestBaseUrl = baseUrl.replace(/\/+$/, "");
-        const usesSavedEndpoint =
-          requestBaseUrl === savedBaseUrl &&
-          apiStyle === (provider.apiStyle ?? "chat_completions");
-        if (!usesSavedEndpoint) return;
+      const cacheForCurrentProvider = async (
+        models: (Pick<ModelInfo, "modelId" | "displayName" | "capabilities" | "contextWindow"> & {
+          reportedContextWindow?: number;
+        })[],
+        complete: boolean,
+        discoveryFailed = false,
+      ) => {
+        if (!provider || !usesSavedDiscoveryEndpoint || req.source === "cache" || req.apiKey) return;
+        if (req.headers && (
+          Object.keys(req.headers).length !== Object.keys(provider.headers ?? {}).length ||
+          Object.entries(req.headers).some(([name, value]) => provider.headers?.[name] !== value)
+        )) return;
         try {
-          const latestProvider = (await listRuntimeProviders()).find(
-            (candidate) => candidate.id === provider.id,
-          );
-          const endpointStillCurrent =
-            (latestProvider?.baseUrl ?? "").trim().replace(/\/+$/, "") ===
-              requestBaseUrl &&
-            (latestProvider?.apiStyle ?? "chat_completions") === apiStyle;
-          if (endpointStillCurrent) {
-            const cached = await host!.call<{ models: CachedModel[] }>("providers.cacheModels", {
-              providerId: provider.id,
-              models,
-              complete,
-            });
-            discoveryStates = new Map((cached.models ?? []).map((model) => [
-              model.modelId.trim().toLowerCase(), model.discoveryState,
-            ]));
-          }
+          const cached = await requestHost.call<{ models: CachedModel[] }>("providers.cacheModels", {
+            providerId: provider.id,
+            endpoint: { baseUrl: provider.baseUrl ?? "", apiStyle: provider.apiStyle ?? "" },
+            models,
+            complete,
+            ...(discoveryFailed ? { discoveryFailed } : {}),
+          });
+          discoveryStates = new Map((cached.models ?? []).map((model) => [
+            model.modelId.trim().toLowerCase(), model.discoveryState,
+          ]));
         } catch (e) {
           logger.app("provider", "warn", "model cache update failed", {
             data: {
@@ -649,7 +647,7 @@ export function registerProviderIpc({
       // never travels back to the renderer either way.
       let apiKey = req.apiKey ?? "";
       if (!apiKey && provider) {
-        const secret = await host.call<{ value?: string }>("providers.getSecret", {
+        const secret = await requestHost.call<{ value?: string }>("providers.getSecret", {
           id: provider.id,
         });
         apiKey = secret.value ?? "";
@@ -696,9 +694,18 @@ export function registerProviderIpc({
             const models = outcome.models.map((model) => decorate({
               ...model, discoveryState: "published",
             }));
-            // Only what the endpoint actually served is cached; a configured id
-            // it never offered must not be recorded as discovered.
-            await cacheForCurrentProvider(models, outcome.complete);
+            const matchesSavedRoute =
+              canonicalEndpointUrl(outcome.effectiveBaseUrl) === canonicalEndpointUrl(baseUrl) &&
+              (outcome.apiStyleHint === undefined || outcome.apiStyleHint === normalizeApiStyle(apiStyle));
+            if (matchesSavedRoute) {
+              // Record the probe's limit separately from the decorated display value.
+              await cacheForCurrentProvider(models.map((model, index) => ({
+                ...model,
+                reportedContextWindow: outcome.models[index].contextWindow,
+              })), outcome.complete);
+            } else {
+              await cacheForCurrentProvider([], false, true);
+            }
             return {
               models: withConfiguredBindings(models),
               source: "remote" as const,
@@ -717,6 +724,8 @@ export function registerProviderIpc({
             data: { providerId: provider?.id, error: discoveryError },
           });
         }
+        // Keep offline picker rows, but a failed probe is not a current limit.
+        await cacheForCurrentProvider([], false, true);
       }
 
       // A public catalog can describe a custom endpoint's IDs, but cannot

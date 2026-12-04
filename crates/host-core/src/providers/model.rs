@@ -204,4 +204,7 @@ pub struct DiscoveredModelInput {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub context_window: Option<u32>,
+    /// Capacity from the endpoint, before catalog or default enrichment.
+    #[serde(default)]
+    pub reported_context_window: Option<u32>,
 }

@@ -430,6 +430,16 @@ configured that value; the Advanced inputs retain the conservative runtime
 limits until the user edits them. Both markers are optional, so old configs
 remain readable and downgrade clients ignore them.
 
+A main session with a catalog-owned binding on a saved, non-OAuth endpoint
+prefers a positive context window explicitly reported by that endpoint for the
+complete wire model ID. The report sets the runtime and compaction budget, not
+the saved binding or output cap. Reports expire after 24 hours. An unsuccessful
+refresh, a matching row with no valid report, a model no longer listed, or an
+endpoint change returns launch to the existing catalog/binding rules. The
+offline picker can still show its display cache. Launch does not probe models;
+profiles upgraded from v33 need a successful discovery refresh before an
+endpoint report can take precedence.
+
 The configured user value remains persisted and visible in Advanced settings, but
 provider safety does not trust an enlarged override beyond a known published
 window. Outbound output caps, automatic compaction, and overflow classification

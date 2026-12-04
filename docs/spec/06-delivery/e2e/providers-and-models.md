@@ -111,6 +111,24 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Component coverage:** `provider-model-list-refresh.test.mjs` also renders
   the actual settings panes and verifies saved bindings remain editable.
 
+## E2E-PROVIDER-saved-endpoint-context-window
+
+- **Entry:** `pnpm test:e2e:model-discovery-state`. To cover a real schema
+  upgrade and rollback, set `PI_DESKTOP_PREVIOUS_HOST_BIN` to a v33 Host
+  binary. Both versions use disposable profiles.
+- **Sequence:** Save a no-key Chat Completions provider with a catalog-owned
+  200,000-token binding and conversation history. Discover a 32,000-token
+  window, restart the Host, and resume the conversation. Repeat with omitted,
+  invalid, unlisted, and offline metadata, then restore the endpoint. Try
+  both a smaller and a larger manual limit and switch the saved endpoint.
+- **Expected:** The restarted session uses 32,000 and checkpoints before its
+  next Chat Completions request. Missing or unreachable metadata uses the
+  fallback; recovery restores 32,000 without re-saving. Manual and unmarked
+  limits retain precedence. Launch sends no model-list requests. A v33
+  display-only cache does not become trusted runtime metadata, and restoring
+  the pre-upgrade files with the database backup opens the original conversation
+  and binding in the old Host.
+
 ## E2E-PI-130-kernel-upgrade
 
 - **Preconditions:** Exact Pi 1.3.0 pins and migrated patches in a dedicated

@@ -871,7 +871,13 @@ against a live host, and replaying one after the final row would be wrong.
   `complete` (default false). Model rows expose optional `discoveryState`
   (`published` / `unlisted`); omission is unknown. Only complete, nonempty
   snapshots reconcile missing discovered rows, without changing configuration.
+  Endpoint-attributed writes include `{ baseUrl, apiStyle }`, checked against
+  the saved provider under the Host lock. `discoveryFailed` clears only reported
+  context windows, not the display cache.
   See provider-config schema for the conservative refresh and consumer rules.
+- `providers.reportedContextWindow({ providerId, modelId, endpoint })` — a local
+  lookup for the exact saved endpoint and wire model ID. Returns
+  `{ contextWindow: number | null }`; no network request is made.
 - `providers.testConnection`
 
 ### Agent capabilities (skills, subagents, MCP servers)

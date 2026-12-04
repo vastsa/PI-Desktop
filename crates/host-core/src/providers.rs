@@ -18,7 +18,9 @@ mod order;
 mod repository;
 mod validation;
 
-pub use catalog::{cache_discovered_models, list_models};
+pub use catalog::{
+    cache_discovered_models, clear_reported_context_windows, list_models, reported_context_window,
+};
 pub use credentials::get_secret_for_provider;
 pub use model::{
     DiscoveredModelInput, ModelBinding, ModelCatalogItem, ProviderCreateInput, ProviderPublic,

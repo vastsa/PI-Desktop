@@ -241,11 +241,10 @@ reported. To prevent a partial settings view from erasing stored data,
 `MODEL_BINDINGS_DEGRADED` while the stored value is degraded. Updates to
 unrelated provider fields remain allowed.
 
-For context resolution, that 128,000 value is a backward-compatible generic
-seed, not a reason to hide a published long-context limit. If models.dev now
-publishes a positive `limit.context`, the effective runtime and inspector window
-follow it; a non-default value entered in the model's Advanced controls remains
-an explicit per-model override. Unknown IDs continue to use 128,000.
+For context resolution, the 128,000 default is a backward-compatible seed.
+Catalog-owned bindings can follow a valid endpoint report or models.dev;
+hand-entered and unmarked legacy limits retain their existing precedence.
+See [13-model-catalog-and-selection](13-model-catalog-and-selection.md) §9.1.
 
 `availableForSubagents` is an optional, persisted opt-in on each model binding.
 Host read/write and normalization preserve `true`; records created before this
@@ -673,14 +672,18 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
   never overwrites an edit or delete made while it was in flight.
 
 ### `providers.cacheModels` (internal host RPC)
-- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean }`
+- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean, endpoint?: { baseUrl, apiStyle }, discoveryFailed?: boolean }`
 - behavior: atomically upsert discovered rows with `discoveryState: "published"`.
   Only an explicitly complete, nonempty, valid answer marks previously published
   missing rows `"unlisted"`; missing configured rows are retained with that state,
   while unconfigured discovered rows may be pruned. An omitted `complete` means
   additive-only for backward compatibility. User-owned rows, bindings, defaults,
   and conversation history are never rewritten by discovery.
-- failure/partial behavior: failed or empty responses cannot narrow the cache;
+  Only an explicit positive endpoint report is stored as `reportedContextWindow`,
+  separately from the display value. Reports and failure invalidation require an
+  endpoint matching the saved provider; stale requests do not change its cache.
+- failure/partial behavior: failed or empty responses cannot narrow the picker;
+  a failed refresh of the saved endpoint clears its reported windows only.
   paginated, truncated, malformed-row, and larger-reported-total responses are
   additive-only. The client does not claim to detect undisclosed truncation.
 - consumers: settings keep saved bindings editable; Composer excludes explicitly

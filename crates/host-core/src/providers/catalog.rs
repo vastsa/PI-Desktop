@@ -327,6 +327,39 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+pub fn reported_context_window(
+    db: &Database,
+    provider_id: &str,
+    model_id: &str,
+) -> Result<Option<u32>> {
+    const MAX_REPORT_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
+    let now = now_ms();
+    let window = db
+        .conn()
+        .prepare_cached(
+            "SELECT reported_context_window FROM models
+             WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
+               AND source = 'discovered' AND discovery_state = 'published'
+               AND reported_context_window > 0 AND updated_at BETWEEN ?3 AND ?4
+             ORDER BY updated_at DESC LIMIT 1",
+        )?
+        .query_row(
+            params![provider_id, model_id.trim(), now - MAX_REPORT_AGE_MS, now],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    Ok(window.and_then(|value| u32::try_from(value).ok()))
+}
+
+pub fn clear_reported_context_windows(db: &Database, provider_id: &str) -> Result<()> {
+    db.conn().execute(
+        "UPDATE models SET reported_context_window = NULL
+         WHERE provider_id = ?1 AND reported_context_window IS NOT NULL",
+        params![provider_id],
+    )?;
+    Ok(())
+}
+
 /// Merge discovery atomically. Only a complete, nonempty answer marks missing
 /// previously discovered bindings as unlisted. Partial answers only enrich rows;
 /// user-owned rows, saved configuration, defaults and history are never changed.
@@ -355,14 +388,15 @@ pub fn cache_discovered_models(
         let mut stmt = tx.prepare_cached(
             "INSERT INTO models (
             provider_id, model_id, display_name, source,
-            capabilities_json, context_window, updated_at, discovery_state
-         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published')
+            capabilities_json, context_window, updated_at, discovery_state, reported_context_window
+         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published', ?7)
          ON CONFLICT(provider_id, model_id) DO UPDATE SET
             display_name = excluded.display_name,
             capabilities_json = excluded.capabilities_json,
             context_window = excluded.context_window,
             updated_at = excluded.updated_at,
-            discovery_state = 'published'
+            discovery_state = 'published',
+            reported_context_window = excluded.reported_context_window
          WHERE models.source != 'user'",
         )?;
         for model in models {
@@ -378,11 +412,13 @@ pub fn cache_discovered_models(
             };
             // Bindings compare complete wire ids case-insensitively. A casing
             // change must not leave an older spelling marked as unlisted.
+            let reported = model.reported_context_window.filter(|window| *window > 0);
             tx.execute(
-                "UPDATE models SET discovery_state = 'published'
-                WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
+                "UPDATE models SET discovery_state = 'published',
+                    reported_context_window = ?3, updated_at = ?4
+                WHERE provider_id = ?1 AND lower(model_id) = lower(?2) AND model_id != ?2
                 AND source = 'discovered'",
-                params![provider_id, model_id],
+                params![provider_id, model_id, reported, now],
             )?;
             changed += stmt.execute(params![
                 provider_id,
@@ -391,6 +427,7 @@ pub fn cache_discovered_models(
                 serde_json::to_string(&model.capabilities)?,
                 model.context_window,
                 now,
+                reported,
             ])?;
         }
     }

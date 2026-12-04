@@ -112,12 +112,14 @@ function firstPositiveInteger(row: Record<string, unknown> | null | undefined, k
 
 /** Context capacity the service itself stated on the row, or nothing. */
 function reportedContextWindow(row: Record<string, unknown> | null): number | undefined {
-  return firstPositiveInteger(row, [
+  const window = firstPositiveInteger(row, [
     "context_window",
     "context_length",
     "inputTokenLimit",
     "contextWindow",
   ]);
+  // Host storage and model bindings use unsigned 32-bit token counts.
+  return window !== undefined && window <= 0xffff_ffff ? window : undefined;
 }
 
 /** Output capacity the service itself stated on the row, or nothing. */
