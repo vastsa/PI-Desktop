@@ -640,6 +640,18 @@ export class AppUpdaterController {
       this.state.status === "downloading" ||
       this.state.status === "downloaded"
     ) {
+      // An explicit check must re-surface a banner the user closed in this
+      // session even while a release is in flight or staged (#2725): the
+      // in-flight download is not restarted and install-on-quit is untouched,
+      // and a restored historical opt-out is not cleared by it.
+      if (
+        options.manual &&
+        this.state.status !== "checking" &&
+        this.bannerDismissedVersion === this.state.availableVersion
+      ) {
+        this.bannerDismissedVersion = undefined;
+        if (this.state.dismissed) this.setState({ dismissed: false });
+      }
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);

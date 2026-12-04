@@ -156,3 +156,57 @@ test("a late progress event for an opted-out release keeps the settled available
   assert.equal(state.dismissed, true);
   controller.dispose();
 });
+
+// #2725 review round 3: an explicit check must restore a banner the user
+// closed in this session even while the release is downloading or already
+// staged — those states early-return before clearDismissal() otherwise.
+test("a manual check re-surfaces the banner during an active download", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  await controller.check({ manual: true });
+
+  // The banner is back, but the in-flight download is not restarted and
+  // install-on-quit stays enabled.
+  assert.equal(controller.getState().dismissed, false);
+  assert.equal(controller.getState().status, "downloading");
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(updater.cancellations, []);
+  assert.deepEqual(persisted, ["0.16.1"]);
+  controller.dispose();
+});
+
+test("a manual check re-surfaces the banner after the update was staged", async () => {
+  const updater = new FakeUpdater();
+  const { controller } = createController({ updater });
+
+  await controller.check();
+  updater.emit("update-downloaded", {
+    version: "0.16.1",
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  assert.equal(controller.getState().status, "downloaded");
+
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  await controller.check({ manual: true });
+
+  assert.equal(controller.getState().dismissed, false);
+  assert.equal(controller.getState().status, "downloaded");
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  controller.dispose();
+});
