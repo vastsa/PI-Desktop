@@ -501,4 +501,24 @@ async function autoReveal() {
   freshFile = false; flushSync(() => useAppStore.setState({ messages: talk }));
   await until(() => !trigger() && !surface(), "Removing all content clears the card and entry");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal } });
+async function switchClose() {
+  // A manual close must survive a session switch: after switching back, with
+  // focus in the toolbar (not a text field, which suppresses reveals on its
+  // own), a new context item keeps the card closed and shows the unread mark.
+  newNote = false;
+  select(demo);
+  await until(() => trigger() && retainedSurface(), "The demo session context is ready");
+  const hint = () => contextListener?.({ sessionId: demo, cards: [{ pluginId: notes.pluginId, id: notes.id }] });
+  press(trigger()); await until(surface, "The toggle reopens the card before this sequence owns the close");
+  press(trigger()); await until(() => retainedSurface()?.hidden, "The manual close under test is recorded");
+  select(empty); await tick(); select(demo);
+  await until(() => trigger() && retainedSurface(), "The session remounts after the round trip");
+  const toggle = trigger()!;
+  check(!surface() && retainedSurface()?.hidden, "The remounted session honors the earlier close");
+  toggle.focus();
+  check(document.activeElement === toggle, "Focus sits on the toolbar entry, not a text field");
+  newNote = true; hint();
+  await until(() => toggle.dataset.newContent === "true", "New content is flagged unread after the switch");
+  check(!surface() && retainedSurface()?.hidden, "Toolbar focus does not replay a manually closed card");
+}
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal, switchClose } });

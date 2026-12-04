@@ -703,63 +703,6 @@
   }
 }
 
-.text-shimmer {
-  display: inline-grid;
-  min-width: 0;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.text-shimmer > span {
-  grid-area: 1 / 1;
-  white-space: pre;
-}
-.text-shimmer-base {
-  color: inherit;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-}
-.text-shimmer-peak {
-  color: transparent;
-  background-image:
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 5.2ch),
-      var(--ds-text-primary) 50%,
-      transparent calc(50% + 5.2ch)
-    ),
-    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
-  background-size: 360% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-  will-change: background-position;
-}
-.text-shimmer[data-active="true"] .text-shimmer-base {
-  opacity: 0;
-}
-.text-shimmer[data-active="false"] .text-shimmer-peak {
-  animation: none;
-  opacity: 0;
-}
-@keyframes text-shimmer-sweep {
-  from { background-position: 100% 0, 0 0; }
-  to { background-position: 0 0, 0 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .text-shimmer-peak {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-  .text-shimmer-base {
-    opacity: 1 !important;
-  }
-}
-
 @keyframes planning-state-in {
   from {
     opacity: 0;
@@ -3902,6 +3845,19 @@
 /* The nested process levels share the base header row: no level-specific
    width, label or caret overrides are needed now that the row claims the
    band itself (see `.tool-activity-header`). */
+
+.thinking .tool-row-name {
+  white-space: nowrap;
+}
+
+.thinking-excerpt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
 
 .thinking-compact {
   display: flex;
