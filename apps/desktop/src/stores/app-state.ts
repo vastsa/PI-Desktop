@@ -448,7 +448,7 @@ export type AppState = {
   openNewWorkPanelTab: () => void;
   /** Open a tool from a blank launcher page, reusing an existing tool tab. */
   replaceWorkPanelTab: (sourceTabId: string, tab: WorkPanelTab) => void;
-  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab) => void;
+  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab, options?: { userOpened: true }) => void;
   activateWorkPanelTab: (tabId: string) => void;
   reorderWorkPanelTabs: (
     sourceTabId: string,

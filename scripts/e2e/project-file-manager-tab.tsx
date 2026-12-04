@@ -20,7 +20,7 @@ import { switchWorkPanelSession } from "../../apps/desktop/src/stores/slices/wor
 const VIEW_REF = "pi.file-manager/manager";
 const FM = pluginWorkPanelTab("pi.file-manager", "manager");
 const REVIEW = toolWorkPanelTab("review");
-const VIEW_META = { pluginId: "pi.file-manager", viewId: "manager", ref: VIEW_REF, title: "Files", pluginName: "PI-Desktop", order: 0 };
+const VIEW_META = { pluginId: "pi.file-manager", viewId: "manager", ref: VIEW_REF, title: "Files", pluginName: "PI-Desktop", order: 0, sessionFileManager: true as const };
 
 declare global {
   var fileManagerProjectTabProbe: () => Promise<{ ok: true; checks: string[] }>;
@@ -138,7 +138,11 @@ export async function runFileManagerProjectTabProbe() {
   openPanel();
   await rendered();
   check(strip().includes(FM.id), "opening the fresh session's panel hides the file-manager tab");
-  check(store().activeWorkPanelTabId === FM.id, "the file-manager tab is not the active tab");
+  check(store().activeWorkPanelTabId === null, "the file-manager entry replaced the tool chooser");
+  const entry = host.querySelector<HTMLElement>(`[data-work-panel-tab-id="${FM.id}"] [role="tab"]`);
+  check(entry, "the new file-manager entry cannot be selected");
+  flushSync(() => entry.click());
+  check(store().activeWorkPanelTabId === FM.id, "the file-manager tab was not activated by the click");
   checks.push("a fresh session of the project already has the file-manager tab, collapsed");
 
   // Another project is isolated.

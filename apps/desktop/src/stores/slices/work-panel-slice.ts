@@ -1,9 +1,10 @@
 import type { SessionSummary } from "@pi-desktop/shared";
-import { receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
+import { dropForeignFileManagerEntry, receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
 import { api } from "../../lib/api";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
   activateWorkPanelTabState,
+  BROWSER_PLUGIN_TAB,
   browserPluginTab,
   browserTabLabel,
   closeAllWorkPanelTabsState,
@@ -14,6 +15,7 @@ import {
   fileWorkPanelTab,
   newWorkPanelTab,
   openWorkPanelTabState,
+  parsePluginViewRef,
   reorderWorkPanelTabsState,
   replaceWorkPanelTabState,
   sanitizeWorkPanelTabsState,
@@ -89,11 +91,13 @@ export function switchWorkPanelSession(
     nextSessionId,
   );
   const session = createdSession ?? state.sessions.find((item) => item.id === nextSessionId);
-  const received = receiveFileManagerEntry(state, session, switched.visible);
-  const visible = received?.context ?? switched.visible;
+  const context = dropForeignFileManagerEntry(session, switched.visible);
+  const received = receiveFileManagerEntry(state, session, context);
+  const visible = received?.context ?? context;
   return {
     fileManagerTabReceipts: received?.receipts ?? state.fileManagerTabReceipts,
-    workPanelContexts: received && nextSessionId ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
+    workPanelContexts: nextSessionId && visible !== switched.visible
+      ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
     workPanelOpen: visible.open,
     workPanelTabs: visible.tabs,
     activeWorkPanelTabId: visible.activeTabId,
@@ -138,9 +142,10 @@ export function createWorkPanelSlice({
     return createWorkPanelFileRequest(tab, ++workPanelFileRequestSeq);
   };
   const closeNativeTab = (sessionId: string, tab: WorkPanelTab) => {
-    if (tab.resource !== "pi.browser/browser" && tab.resource !== "pi.file-manager/manager") return;
-    const [pluginId, viewId] = tab.resource.split("/");
-    void api.pluginViewClose(pluginId, viewId, { sessionId, tabId: tab.id })
+    const ref = tab.kind === "plugin" ? parsePluginViewRef(tab.resource) : null;
+    if (ref?.pluginId !== BROWSER_PLUGIN_TAB.pluginId || ref.viewId !== BROWSER_PLUGIN_TAB.viewId) return;
+    // File Manager is detached by its renderer, preserving the editor for a manual reopen.
+    void api.pluginViewClose(ref.pluginId, ref.viewId, { sessionId, tabId: tab.id })
       .catch((error) => get().showToast(String(error), { variant: "error" }));
   };
 
@@ -174,7 +179,7 @@ export function createWorkPanelSlice({
     state.openWorkPanel();
   },
 
-  openWorkPanelTabForSession: (sessionId, tab) => {
+  openWorkPanelTabForSession: (sessionId, tab, options) => {
     if (!sessionId) return;
     if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return;
     set((state) => {
@@ -199,7 +204,7 @@ export function createWorkPanelSlice({
         fileRequest,
       };
       return {
-        ...recordFileManagerOpen(state, sessionId, tab),
+        ...(options?.userOpened ? recordFileManagerOpen(state, sessionId, tab) : {}),
         workPanelContexts: {
           ...state.workPanelContexts,
           [sessionId]: nextContext,
@@ -218,7 +223,7 @@ export function createWorkPanelSlice({
   openWorkPanelTab: (tab) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
-    get().openWorkPanelTabForSession(sessionId, tab);
+    get().openWorkPanelTabForSession(sessionId, tab, { userOpened: true });
   },
   openNewWorkPanelTab: () => {
     const sessionId = get().activeSessionId;

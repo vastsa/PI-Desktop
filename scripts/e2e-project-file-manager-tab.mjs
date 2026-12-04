@@ -10,8 +10,8 @@
  * both tabs, closing it locally in B is final, and a fresh session C already
  * has it — while a session in another project never does.
  *
- * Only `window.piDesktop` is inert here; guest-page behaviour and
- * WebContentsView composition stay with scripts/e2e-file-manager-lines.mjs.
+ * Only `window.piDesktop` is inert here; the real docked guest is covered by
+ * apps/desktop/test/file-manager-theme-user-path.e2e.mjs.
  *
  * Prerequisite: `apps/desktop/node_modules` + `packages/agent-runtime/node_modules`
  * (electron, esbuild) shared with the primary checkout. No install, no build

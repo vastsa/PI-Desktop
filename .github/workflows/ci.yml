@@ -203,7 +203,9 @@ jobs:
         run: xvfb-run --auto-servernum node --test apps/desktop/test/mcp-market-owner-user-path.test.mjs
       - name: Run sidebar session deletion E2E
         run: xvfb-run --auto-servernum node --test apps/desktop/test/sidebar-session-delete-user-path.test.mjs
-      - name: Run File Manager theme E2E
+      - name: Run File Manager project tab E2E
+        run: xvfb-run --auto-servernum node scripts/e2e-project-file-manager-tab.mjs
+      - name: Run File Manager theme and editor E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-theme
       - name: Run File Manager directory location E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory

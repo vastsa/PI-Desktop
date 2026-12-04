@@ -12,8 +12,20 @@ unsaved work. The renderer cannot reconstruct editor state from a file path.
 ## Decision
 
 Keep a native page for each session that actually opens the bundled manager.
-Switching sessions detaches the page; closing its tab or deleting its session
-releases it. These pages are excluded from ordinary plugin-view cache eviction:
-retaining unsaved edits costs one live page per opened editor. Renderer reload or window close releases the pages with their tab contexts. Plugin teardown
-and app shutdown still release all pages. Other views retain their existing
-cache keys and limits; bridge permissions and storage partitions are unchanged.
+Switching sessions or closing the tab detaches the page without dropping the
+editor buffer. Reopening it in the same session restores that buffer. The page
+is released when its session is deleted, including deletion through a plugin
+or removal of its project. Renderer reload, window replacement, plugin
+teardown, and app shutdown also release it.
+
+Main resolves workspace metadata from the native page's owning session, not
+the window selection. A folder choice can seed newly opened editors, but each
+live editor supplies its own folder with each file request so a shared
+preference cannot redirect a read or write. The bundled plugin still validates
+paths against the workspace it was given.
+
+## Consequences
+
+Retaining drafts costs one live page per opened editor, outside ordinary
+plugin-view cache eviction. Other views retain their existing cache keys and
+limits; bridge permissions and storage partitions are unchanged.

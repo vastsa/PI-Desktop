@@ -549,14 +549,19 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 ### 1.8 Work panel entry and resources (D128, D142, D154, D173, D179, D207, D221)
 
-- Opening the bundled File Manager opts the project into a default tab for this
-  renderer lifetime. Each existing or new local project session receives one plain
-  entry, without opening its dock, replacing a selection, or copying a file location.
-  Closing that entry (including bulk close) opts out only that session until it
-  reopens the view itself. Closing the last tab does not reset the project default.
-  Temporary sessions, remote sessions, and other projects do not inherit the tab.
-  Each session opens its own editor page: switching away preserves its selection
-  and unsaved text, and closing another session’s editor cannot discard either.
+- Explicitly opening the bundled File Manager opts the local project into a
+  default tab for this renderer lifetime. Automatic artifact previews do not
+  opt in. Existing and new sessions in the project receive a plain entry
+  without opening their dock, replacing a selected tab or the empty launcher,
+  or copying a file location. Temporary sessions, remote sessions, and other
+  projects do not inherit it. Moving a session to another project removes an
+  entry inherited from the old project.
+- Closing the entry (including bulk close) opts out only that session until
+  it reopens File Manager itself; closing the last tab does not reset the
+  project default. Switching projects or sessions, or closing the tab, hides
+  that session's editor but retains its selected folder, file and unsaved text
+  for manual reopening. Saving uses that editor's own folder. Session deletion,
+  renderer reload, and plugin teardown release the editor.
 
 - The shell starts without a visible work panel. The viewport-fixed toggle and
   `Cmd/Ctrl + J` both toggle the active session's panel: they reveal the

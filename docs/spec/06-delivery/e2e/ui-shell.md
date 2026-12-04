@@ -5,15 +5,23 @@
 
 ## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#57)
 
-- Leave Review selected and the dock collapsed in B. Open File Manager from the
-  launcher in same-project A. Return to B: the dock stays collapsed; expanding it
-  shows both tabs with Review still selected. No second launcher pick is needed.
-- Close the entry locally and switch twice: it stays closed there, not elsewhere.
-  Close the final entry in A. A fresh same-project C still gets the tab with a
-  collapsed dock; a session in another project does not.
-- Automated paths: `node scripts/e2e-project-file-manager-tab.mjs` for the tab strip and
-  `node --test apps/desktop/test/file-manager-theme-user-path.e2e.mjs` for the real
-  editor: edit in A, open the same file in B, close B and verify A retains its draft.
+- **Preconditions:** Isolated Electron profile with two projects, at least two
+  sessions in one project, and two project folders containing same-name files.
+- **Steps:** Leave Review selected and the dock collapsed in B. Open File Manager
+  from A's launcher, return to B, and close the inherited entry there. Close A's
+  entry too, then open a new session in the project and one in the other project.
+  Edit a file in A; open its namesake from another folder in B. Switch projects,
+  close and reopen A's tab, and save. Delete B's session.
+- **Expected:** Inheritance only adds a tab; it opens neither the dock nor the
+  editor and leaves Review or the empty launcher in place. B stays opted out
+  after closing; fresh sessions in the original project receive the tab. A's
+  editor retains its draft on return and writes only its own file. Deleting B
+  releases its page without changing A's.
+- **Entry:** `node scripts/e2e-project-file-manager-tab.mjs` and
+  `pnpm test:e2e:file-manager-theme`.
+- **Specs:** `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`.
+- **Acceptance:** Session-local panel and editor state; writes target the selected folder.
+- **Milestone:** Maintenance. **Status:** Automated.
 
 ## E2E-SIDEBAR-upgrade-layout-recovery
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -216,7 +216,11 @@ async function runProbe(main, prepare) {
       await prepare?.(temp);
       await writeFile(join(temp, "main.cjs"), main);
 
-      const env = { ...process.env, PI_FILE_MANAGER_VIEW: viewEntry };
+      const env = {
+        ...process.env,
+        PI_FILE_MANAGER_VIEW: viewEntry,
+        PI_FILE_MANAGER_PLUGIN: join(root, "apps/desktop/resources/plugins/pi.file-manager/main.js"),
+      };
       delete env.ELECTRON_RUN_AS_NODE;
       const child = spawn(
         electronBinary,
@@ -261,47 +265,137 @@ test("File Manager find and replace controls follow light and dark appearance", 
   assertTheme(result.light, "light");
 });
 
-test("closing B leaves A's real editor and its unsaved text intact", options, async () => {
+test("docked File Manager keeps each editor and saves to its own folder across sessions", options, async () => {
   await runProbe(String.raw`
     const { app, BrowserWindow } = require("electron");
     const assert = require("node:assert/strict");
-    app.setPath("userData", require("node:path").join(__dirname, "profile"));
+    const { once } = require("node:events");
+    const { mkdir, readFile, utimes, writeFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    app.setPath("userData", join(__dirname, "profile"));
     app.whenReady().then(async () => {
-      const { PluginViewHost } = await import("./main/host.mjs");
+      const { PluginViewHost, PluginPanelHost, createFileManagerPanelBridge,
+        createFileManagerWorkspaceResolver, pluginWorkspaceInfo } = await import("./main/host.mjs");
+      const first = join(__dirname, "first"), second = join(__dirname, "second"), other = join(__dirname, "other");
+      const name = "test.ts";
+      const stamp = new Date("2026-01-01T12:00:00Z");
+      for (const [folder, value] of [[first,"alpha"], [second,"bravo"], [other,"other"]]) {
+        await mkdir(folder);
+        await writeFile(join(folder, name), "const " + value + " = true;\n");
+        await utimes(join(folder, name), stamp, stamp);
+      }
+      const sessions = new Map([["A", first], ["B", first], ["C", other]]);
+      const group = { id: "fixture", primaryPath: first, roots: [
+        { path: first, name: "first", position: 0 }, { path: second, name: "second", position: 1 },
+      ] };
+      const fixtureHost = {isAvailable: () => true, async call(method, params) {
+        if (method === "project.groups.list") return { groups: [group] };
+        assert.equal(method, "session.get");
+        const projectPath = sessions.get(params.id);
+        return { session: projectPath ? { projectPath } : null };
+      } };
+      let visible = first;
+      global.pi = {
+        workspace: { get: async () => pluginWorkspaceInfo(visible) },
+        plugin: { getDataPath: async () => null, getSettings: async () => ({}), setSettings: async () => {} },
+        fs: {},
+      };
+      const plugin = require(process.env.PI_FILE_MANAGER_PLUGIN);
+      await plugin.onLoad();
       const host = new PluginViewHost();
-      const win = new BrowserWindow({show: false});
+      const scopedWorkspaceRequests = [];
+      const panels = new PluginPanelHost(createFileManagerPanelBridge({
+        getViews: () => host,
+        resolveWorkspace: createFileManagerWorkspaceResolver(() => fixtureHost, () => null),
+        isActive: () => true,
+        async invoke(_pluginId, channel, payload, context) {
+          const workspace = context?.fileManagerWorkspace;
+          if (channel === "app.getAppearance") return { base: "dark", locale: "en" };
+          if (channel === "workspace.get") {
+            const result = workspace === undefined ? await pi.workspace.get() : workspace;
+            scopedWorkspaceRequests.push({ sender: context?.senderId, path: result?.path });
+            return result;
+          }
+          return plugin.onPanelInvoke(channel, payload, workspace);
+        },
+      }));
+      panels.addSenderResolver((id) => host.pluginIdForSender(id));
+      const win = new BrowserWindow({show: false, webPreferences: { backgroundThrottling: false }});
       host.setWindow(win);
-      async function open(sessionId, location) {
-        host.open({pluginId:"pi.file-manager", viewId:"manager", sessionId, location,
-          htmlPath:process.env.PI_FILE_MANAGER_VIEW, locale:"en", theme:"dark"});
+      async function waitFor(check, description) {
+        const deadline = Date.now() + 8000;
+        while (!(await check())) {
+          if (Date.now() >= deadline) throw new Error("Timed out: " + description);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      const text = (page) => page.executeJavaScript("document.querySelector('.cm-content')?.textContent ?? ''");
+      async function open(sessionId, location, expectedText) {
+        host.open({ pluginId: "pi.file-manager", viewId: "manager", sessionId, location,
+          htmlPath: process.env.PI_FILE_MANAGER_VIEW, locale: "en", theme: "dark" });
         host.setVisible("pi.file-manager", "manager", true, sessionId);
         const page = win.contentView.children.at(-1).webContents;
-        await page.executeJavaScript("new Promise((resolve,reject)=>{const deadline=Date.now()+8000; function poll(){ if(document.querySelector('.cm-content')) resolve(); else if(Date.now()>deadline) reject(Error('editor missing')); else setTimeout(poll,25) } poll() })");
+        await waitFor(async () => (await text(page)).includes(expectedText), sessionId + " editor " + expectedText);
         return page;
       }
-      const text = page => page.executeJavaScript("document.querySelector('.cm-content').textContent");
-      const a = await open("A", "test.ts");
+      const a = await open("A", name, "alpha");
       await a.executeJavaScript("document.querySelector('.cm-content').focus()");
       await a.insertText("UNSAVED_A");
-      assert.match(await text(a), /UNSAVED_A/);
-      const b = await open("B", "test.ts");
+      await waitFor(async () => (await text(a)).includes("UNSAVED_A"), "unsaved text");
+
+      const staleInventory = host.beginFileManagerSessionInventory();
+      const b = await open("B", join(second, name), "bravo");
       assert.notEqual(b.id, a.id);
       assert.doesNotMatch(await text(b), /UNSAVED_A/);
-      host.close("pi.file-manager", "manager", "B");
-      const restored = await open("A", "test.ts");
+      staleInventory(new Set(["A"]));
+      assert.equal(host.has("pi.file-manager", "manager", "B"), true);
+
+      visible = other;
+      const c = await open("C", name, "other");
+      const workspaceWhileHidden = await a.executeJavaScript("pluginBridge.invoke('workspace.get')");
+      assert.equal(workspaceWhileHidden.path, first);
+      assert.equal(scopedWorkspaceRequests.filter(({ sender }) => sender === a.id).at(-1).path, first);
+
+      visible = first;
+      assert.equal((await open("A", undefined, "UNSAVED_A")).id, a.id);
+      host.setVisible("pi.file-manager", "manager", false, "A");
+      const restored = await open("A", undefined, "UNSAVED_A");
       assert.equal(restored.id, a.id);
-      assert.match(await text(restored), /UNSAVED_A/);
+      assert.equal(await restored.executeJavaScript("document.querySelector('[aria-modal=true]') === null"), true);
+      await restored.executeJavaScript("document.querySelector('button[aria-label=Save]:not(:disabled)').click()");
+      await waitFor(async () => (await readFile(join(first, name), "utf8")).includes("UNSAVED_A"), "save to first folder");
+      assert.equal(await readFile(join(second, name), "utf8"), "const bravo = true;\n");
+      assert.equal(await readFile(join(other, name), "utf8"), "const other = true;\n");
+
+      const bGone = once(b, "destroyed");
+      host.closeFileManagerSession("B");
+      await bGone;
+      assert.equal(host.has("pi.file-manager", "manager", "B"), false);
+      const cGone = once(c, "destroyed");
+      host.beginFileManagerSessionInventory()(new Set(["A"]));
+      await cGone;
+      assert.equal(host.has("pi.file-manager", "manager", "C"), false);
+      assert.match(await text(a), /UNSAVED_A/);
       host.hideVisibleView();
       assert.equal(host.has("pi.file-manager", "manager", "A"), false);
       await host.dispose();
+      await plugin.onUnload();
       console.log('FILE_MANAGER_THEME_PROBE {"ok":true}'); app.exit(0);
     }).catch(error => { console.error(error); app.exit(1); });
   `, async (temp) => {
     const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
-    await mkdir(join(temp, "preload"));
-    await writeFile(join(temp, "preload/plugin-panel.js"), preloadFixture);
-    await build({ entryPoints: [join(root, "apps/desktop/electron/main/plugin-view-host.ts")],
-      outfile: join(temp, "main/host.mjs"), bundle:true, platform:"node", format:"esm", external:["electron"],
-      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } });
+    const common = { bundle: true, platform: "node", external: ["electron"] };
+    await Promise.all([
+      build({ ...common, stdin: { resolveDir: join(root, "apps/desktop/electron/main"), contents: `
+        export { PluginViewHost } from "./plugin-view-host";
+        export { PluginPanelHost } from "./plugin-panel-host";
+        export { createFileManagerPanelBridge, createFileManagerWorkspaceResolver } from "./services/plugin-session-project";
+        export { pluginWorkspaceInfo } from "./workspace-roots";
+      ` }, outfile: join(temp, "main/host.mjs"), format: "esm",
+      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } }),
+      build({ ...common, entryPoints: [join(root, "apps/desktop/electron/preload/plugin-panel.ts")],
+        outfile: join(temp, "preload/plugin-panel.js"), format: "cjs",
+        alias: { "@pi-desktop/shared/theme": join(root, "packages/shared/src/theme.ts") } }),
+    ]);
   });
 });

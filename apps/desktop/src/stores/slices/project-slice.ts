@@ -2,6 +2,8 @@ import { forgetTranscriptReadingState } from "../../lib/transcript-reading-posit
 import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { dropForeignFileManagerEntry } from "../../lib/project-file-manager-tab";
+import { currentWorkPanelContext } from "./work-panel-slice";
 import {
   rememberProject,
   relocateRecentProject,
@@ -525,8 +527,6 @@ export function createProjectSlice({
       });
       try {
         for (const id of removedSessionIds) {
-          void api.pluginViewClose("pi.file-manager", "manager", { sessionId: id })
-            .catch((error) => get().showToast(String(error), { variant: "error" }));
           clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
         }
         set((state) => {
@@ -643,11 +643,21 @@ export function createProjectSlice({
         return false;
       }
       const result = await api.moveSessionProject(id, projectPath);
-      set((current) => ({
-        sessions: current.sessions.map((item) =>
-          item.id === id ? { ...item, ...result.session } : item,
-        ),
-      }));
+      set((current) => {
+        const previous = current.sessions.find((item) => item.id === id);
+        if (!previous) return {};
+        const moved = { ...previous, ...result.session };
+        const visible = current.activeSessionId === id;
+        const panel = current.workPanelContexts[id] ?? (visible ? currentWorkPanelContext(current) : undefined);
+        const context = panel && dropForeignFileManagerEntry(moved, panel);
+        return {
+          sessions: current.sessions.map((item) => item.id === id ? moved : item),
+          ...(context && context !== panel ? {
+            workPanelContexts: { ...current.workPanelContexts, [id]: context },
+            ...(visible ? { workPanelTabs: context.tabs, activeWorkPanelTabId: context.activeTabId } : {}),
+          } : {}),
+        };
+      });
       return true;
     },
 
@@ -686,8 +696,6 @@ export function createProjectSlice({
           }
           await api.deleteSession(id);
           void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
-            .catch((error) => get().showToast(String(error), { variant: "error" }));
-          void api.pluginViewClose("pi.file-manager", "manager", { sessionId: id })
             .catch((error) => get().showToast(String(error), { variant: "error" }));
           clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
           deletedActive ||= id === activeSessionId;

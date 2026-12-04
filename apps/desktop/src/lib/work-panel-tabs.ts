@@ -13,6 +13,8 @@ export type WorkPanelTab = {
   resource?: string;
   /** Guest URL or workspace path for the Browser plugin view (D333). */
   location?: string;
+  /** An offered File Manager entry, not a tab explicitly opened in this session. */
+  fileManagerProject?: string;
   /** Stored attachment mimeType for extension-less `attachments/<sha256>` images. */
   mimeType?: string;
   /** Optional 1-based line/column for host file tabs (chat `path:line` refs). */

@@ -1,0 +1,61 @@
+--- a/views-src/src/App.tsx
++++ b/views-src/src/App.tsx
+@@ -1,5 +1,5 @@
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+-import { invoke } from "./lib/bridge";
++import { invoke, setFileScope } from "./lib/bridge";
+ import { watchAppearance, type Base, type Locale as HostLocale } from "./lib/appearance";
+ import { watchWorkspace, workspaceKey, type Workspace } from "./lib/workspace";
+ import { channels, failureMessage, isConflict, type DeleteResponse, type EditorOption, type EditorsResponse, type Failure, type FileEntry, type GitDiffResponse, type GitSummary, type HelloResponse, type ListResponse, type Prefs, type PrefsResponse, type ReadRequest, type ReadResponse, type SearchHit, type SearchResponse, type WatchResponse, type WriteRequest, type WriteResponse } from "./lib/rpc";
+@@ -249,6 +249,8 @@
+       if (key === appliedKeyRef.current) return;
+       appliedKeyRef.current = key;
+       workspaceRef.current = workspace;
++      const folder = workspace && resolveSelectedRoot(normalizeRoots(workspace), prefsRef.current.projectRoots[projectKeyOf(workspace)]);
++      setFileScope(workspace?.path, folder?.path);
+       setRoot(workspace);
+       resetExplorer();
+       if (workspace) void loadRef.current("", true);
+@@ -320,6 +322,7 @@
+       try {
+         const hello = await invoke<HelloResponse>(channels.hello);
+         if (hello?.ok) {
++          prefsRef.current = hello.prefs;
+           setPrefs(hello.prefs);
+           workspace = hello.root;
+         }
+@@ -658,6 +661,7 @@
+         setError(tRef.current("switchFailed"));
+         return false;
+       }
++      setFileScope(workspace.path, target.path);
+       setPrefs((prev) => ({ ...prev, projectRoots: memory }));
+       resetExplorer();
+       await loadRef.current("", true);
+--- a/views-src/src/lib/bridge.ts
++++ b/views-src/src/lib/bridge.ts
+@@ -19,6 +19,12 @@
+ 
+ export const hasBridge = (): boolean => typeof window.pluginBridge?.invoke === "function";
+ 
++let fileScope: { workspacePath: string; folderPath: string } | undefined;
++
++export function setFileScope(workspacePath?: string, folderPath?: string): void {
++  fileScope = workspacePath && folderPath ? { workspacePath, folderPath } : undefined;
++}
++
+ export async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
+   const bridge = window.pluginBridge;
+   if (!bridge?.invoke) {
+@@ -26,7 +32,10 @@
+       code: "NO_BRIDGE",
+     });
+   }
+-  return (await bridge.invoke(channel, payload ?? {})) as T;
++  const input = channel.startsWith("fm.") && fileScope
++    ? { ...(payload as Record<string, unknown> | undefined), ...fileScope }
++    : payload ?? {};
++  return (await bridge.invoke(channel, input)) as T;
+ }
+ 
+ /** 订阅宿主推送；嵌入态下宿主不会推送，返回的取消函数仍然安全可调。 */
