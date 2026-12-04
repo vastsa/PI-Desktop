@@ -178,7 +178,7 @@ test("composer hydrates from the shared cache and persists across unmount and hi
   assert.match(composer, /window\.addEventListener\("focus", onVisibility\)/);
   assert.match(composer, /paintCurrentDraft\(element, expected\)/);
   assert.match(composer, /const previousKey = draftKeyRef\.current/);
-  assert.match(composer, /persistDraft\(previousKey\)/);
+  assert.match(composer, /persistDraft\(previousKey, previousWorkspacePathRef\.current\)/);
   assert.match(composer, /flushScheduledHomeDraftAdopt\(draftKey\)/);
   assert.match(composer, /const nextDraft = readComposerDraft\(draftKey\)/);
   assert.match(composer, /setFileReferences\(nextDraftState\.references\)/);

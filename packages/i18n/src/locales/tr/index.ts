@@ -385,6 +385,7 @@ export const tr = {
     suggestionHint: "Tab kabul · Esc yoksay",
     addFiles: "Dosya ekle",
     filesAttached: "Taslağa {{count}} öğe eklendi",
+    fileLineReferenceLimit: "Her mesaja en fazla {{count}} dosya satırı başvurusu ekleyebilirsiniz.",
     filesPasted: "Yapıştırılan {{count}} dosya oturum klasörüne kaydedildi",
     largeTextPasted: "Uzun yapıştırılan metin @{{name}} olarak kaydedildi",
     slashMenu: "Komutlar",
@@ -3274,6 +3275,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     MUTATION_RETRY_BUDGET_EXHAUSTED:
       "Aynı düzenleme üç kez başarısız oldu, bu yüzden körü körüne yeniden denemek yerine tur durdu. Devam etmek için yeniden sorun.",
     CONTEXT_TOO_LARGE: "Bağlam kurtarmadan sonra bu sohbet hâlâ çok uzun. İletinizi kısaltın veya yeni sohbet açın.",
+    FILE_LINE_REFERENCE_INVALID: "Kaydedilen dosya seçimi artık geçerli değil. Satırları yeniden seçin.",
+    FILE_LINE_REFERENCE_TOO_LARGE: "Seçim çok büyük. Daha az veya daha kısa satır seçin.",
     CONTEXT_COMPACTION_FAILED: "Bu sohbetin model bağlamı sıkıştırılamadı.",
     SUBAGENT_CONTEXT_OVERFLOW:
       "Bir alt ajanın görevi, modelinin bağlam sınırını aştı. Görevi daraltın, alt ajana daha büyük bağlam penceresi olan bir model verin veya bir defada daha az okumasını sağlayın.",

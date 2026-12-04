@@ -1,3 +1,5 @@
+import { fileLineLabel, formatFileInsert, type AgentPromptAttachment } from "@pi-desktop/shared";
+import { nextChipToken } from "../features/chat/composer/editor";
 import type { ComposerDraftSnapshot } from "./composer-smart-stop";
 
 export type QueuedPrompt = {
@@ -17,6 +19,43 @@ export type QueuedPrompt = {
 export type QueuedPromptDirection = "up" | "down";
 
 export type QueuedPrompts = Record<string, QueuedPrompt[]>;
+
+export function queuedDraftFromHost(
+  content: string,
+  attachments: readonly AgentPromptAttachment[],
+): ComposerDraftSnapshot {
+  const ranges: Array<{ start: number; end: number; token: string }> = [];
+  const unplaced: string[] = [];
+  const fileReferences = attachments.map(({ lineLabelStart, ...attachment }) => {
+    if (attachment.lineRange) {
+      const label = fileLineLabel(attachment.path, attachment.lineRange);
+      const first = content.indexOf(label);
+      // Legacy entries have no position. Never pick an occurrence when the
+      // same label might be something the user typed.
+      const start = lineLabelStart ?? (first === content.lastIndexOf(label) ? first : -1);
+      const end = start + label.length;
+      const token = nextChipToken();
+      if (Number.isSafeInteger(start) && start >= 0 && content.startsWith(label, start) &&
+          !ranges.some((range) => start < range.end && end > range.start)) {
+        ranges.push({ start, end, token });
+      } else {
+        unplaced.push(token);
+      }
+      return { ...attachment, token };
+    }
+    const token = formatFileInsert(attachment.path, "file").trim();
+    return {
+      ...attachment,
+      ...(attachment.kind === "file" && content.includes(token) ? { token } : {}),
+    };
+  });
+  let text = content;
+  for (const { start, end, token } of ranges.sort((left, right) => right.start - left.start)) {
+    text = text.slice(0, start) + token + text.slice(end);
+  }
+  if (unplaced.length) text = [text, ...unplaced].filter(Boolean).join(" ");
+  return { text, fileReferences };
+}
 
 function withSessionQueue(
   queues: QueuedPrompts,

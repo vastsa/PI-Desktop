@@ -27,6 +27,7 @@ import {
   type PluginPanelBlockedRequest,
 } from "./plugin-panel-host";
 import {
+  PLUGIN_PANEL_COMPOSER_FILE_LINES_ARGUMENT,
   PLUGIN_PANEL_EMBEDDED_ARGUMENT,
   PLUGIN_PANEL_LOCALE_ARGUMENT_PREFIX,
   type PluginPanelTheme,
@@ -66,6 +67,7 @@ export type PluginViewOpenRequest = {
   theme: PluginPanelTheme;
   /** Absolute path to the view's HTML entry. */
   htmlPath: string;
+  composerFileLines?: boolean;
   /** Egress allowlist from `manifest.net.domains`. */
   netDomains?: readonly string[];
   /** The install-time `net.anyHost` grant, passed through to the egress policy. */
@@ -122,7 +124,7 @@ function sessionOwnsView(pluginId: string, viewId: string, sessionId?: string): 
 
 /** Only the bundled build understands the private, page-scoped file requests. */
 export function supportsSessionFileManager(pluginId: string, viewId: string, version?: string): boolean {
-  return pluginId === "pi.file-manager" && viewId === "manager" && version === "0.9.1-pi.3";
+  return pluginId === "pi.file-manager" && viewId === "manager" && version === "0.9.1-pi.4";
 }
 
 function pageKey(pluginId: string, viewId: string, sessionId?: string): string {
@@ -606,6 +608,9 @@ export class PluginViewHost {
           `${PLUGIN_PANEL_LOCALE_ARGUMENT_PREFIX}${encodeURIComponent(request.locale)}`,
           `--pi-plugin-panel-theme=${request.theme}`,
           PLUGIN_PANEL_EMBEDDED_ARGUMENT,
+          ...(request.composerFileLines
+            ? [PLUGIN_PANEL_COMPOSER_FILE_LINES_ARGUMENT]
+            : []),
         ],
       },
     });

@@ -22,6 +22,9 @@ import { resolveComposerFileReference } from "./composer-file-references.ts";
 import {
   ErrorCodes,
   appendLocalFileReferenceContext,
+  fileLineLabel,
+  MAX_FILE_LINE_REFERENCES,
+  parseFileLineRange,
   formatFileInsert,
   formatPromptPathText,
   imageExceedsInlineDimensions,
@@ -33,6 +36,7 @@ import {
   type AgentPromptAttachment,
   type MessageAttachment,
 } from "@pi-desktop/shared";
+import { fileLineReadPath } from "./file-line-reference.ts";
 
 export { MAX_INLINE_IMAGE_BYTES } from "@pi-desktop/shared";
 
@@ -228,6 +232,46 @@ async function fallbackPathForStoredAttachment(
   return target;
 }
 
+export function preparePromptFileLineAttachments(
+  projectPath: string | undefined,
+  attachments: readonly AgentPromptAttachment[],
+): Map<number, PreparedPromptAttachment> {
+  const prepared = new Map<number, PreparedPromptAttachment>();
+  const invalid = (message: string, cause?: unknown) => Object.assign(new Error(message, { cause }), {
+    errorCode: ErrorCodes.FILE_LINE_REFERENCE_INVALID,
+  });
+  for (const [index, attachment] of attachments.entries()) {
+    if (attachment.lineRange === undefined) continue;
+    if (prepared.size >= MAX_FILE_LINE_REFERENCES) throw invalid("Too many file line references");
+    if (attachment.localReference !== undefined) {
+      throw invalid("File references cannot combine a line range and local reference");
+    }
+    const lineRange = parseFileLineRange(attachment.lineRange);
+    const readPath = fileLineReadPath(attachment.path, projectPath ?? null);
+    if (!lineRange || attachment.kind !== "file" || !readPath) {
+      throw invalid("Invalid file line reference for the session project");
+    }
+    // Metadata catches a removed or replaced file before history is changed.
+    // Only the authorized Host Read can verify and return the selected content.
+    let stat;
+    try {
+      stat = statSync(readPath, { throwIfNoEntry: false });
+    } catch (cause) {
+      throw invalid("Cannot check the saved file selection.", cause);
+    }
+    if (!stat?.isFile() || stat.size !== lineRange.size || Math.abs(stat.mtimeMs - lineRange.mtimeMs) > 0.001) {
+      throw invalid("File changed; select the saved lines again.");
+    }
+    const name = attachment.name || attachment.path.split(/[\\/]/).at(-1) || "file";
+    const inlinePath = fileLineLabel(attachment.path, lineRange);
+    prepared.set(index, {
+      message: { kind: "file", name, ref: attachment.path, lineRange, inlinePath },
+      fallbackPath: readPath,
+    });
+  }
+  return prepared;
+}
+
 export async function preparePromptAttachments(
   dataRoot: string,
   sessionId: string,
@@ -240,6 +284,7 @@ export async function preparePromptAttachments(
    * in the prompt, instead of being appended after the body.
    */
   promptContent: string,
+  fileLines = preparePromptFileLineAttachments(projectPath, attachments),
 ): Promise<PreparedPromptAttachment[]> {
   const prepared: PreparedPromptAttachment[] = [];
   // Reference order is the user's order, so each entry takes the next matching
@@ -249,6 +294,11 @@ export async function preparePromptAttachments(
     attachments.map((attachment) => attachment.path),
   );
   for (const [index, attachment] of attachments.entries()) {
+    const fileLine = fileLines.get(index);
+    if (fileLine) {
+      prepared.push(fileLine);
+      continue;
+    }
     if (attachment.localReference !== undefined) {
       const file = await resolveComposerFileReference(dataRoot, projectPath, attachment.path, attachment.localReference);
       prepared.push({
@@ -334,6 +384,19 @@ export async function preparePromptAttachments(
   return prepared;
 }
 
+export function runtimePromptAttachments(prepared: readonly PreparedPromptAttachment[]) {
+  return prepared.flatMap(({ message, inlineData, fallbackPath }) => inlineData || message.lineRange ? [{
+    path: message.lineRange ? fallbackPath : message.ref,
+    name: message.name,
+    kind: message.kind,
+    mimeType: message.mimeType,
+    size: message.size,
+    data: inlineData,
+    ...(message.lineRange ? { lineRange: message.lineRange } : {}),
+    ...(message.inlinePath ? { inlinePath: message.inlinePath } : {}),
+  }] : []);
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -361,7 +424,7 @@ export function appendPromptFallbackPaths(
   attachments: readonly PreparedPromptAttachment[],
 ): string {
   const paths = attachments
-    .filter((attachment) => !attachment.inlineData && !attachment.message.localReference)
+    .filter((attachment) => !attachment.inlineData && !attachment.message.localReference && !attachment.message.lineRange)
     // A path the prompt already names at the user's own position needs no second
     // copy at the end; a rewritten fallback (a replayed copy) still travels.
     .filter(

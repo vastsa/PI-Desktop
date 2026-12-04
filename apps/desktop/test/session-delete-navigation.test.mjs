@@ -442,6 +442,25 @@ for (const action of ["retry", "regenerate", "edit during preparation", "compact
   });
 }
 
+test("a rejected saved-line retry leaves the original conversation visible", async (t) => {
+  const active = session("retry-saved-lines");
+  const lineRange = { start: 2, end: 3, size: 18, mtimeMs: 1000, selectionSha256: "a".repeat(64) };
+  const user = { ...message(active), attachments: [{ kind: "file", name: "note.txt", ref: "/project/note.txt", lineRange }] };
+  const reply = { ...message(active), id: "previous-answer", role: "assistant" };
+  setup(t, [active], active, {
+    [IPC.invoke.agentPrompt]: (input) => {
+      assert.deepEqual(input.attachments?.[0].lineRange, lineRange);
+      return { ok: false, error: { code: "FILE_LINE_REFERENCE_INVALID", message: "Select the saved lines again." } };
+    },
+  }, { messages: [user, reply] });
+
+  await get().retryLastPrompt();
+
+  assert.deepEqual(get().messages, [user, reply]);
+  assert.equal(get().isRunning, false);
+  assert.equal(get().errorCode, "FILE_LINE_REFERENCE_INVALID");
+});
+
 test("an older inventory cannot restore a deleted row even if the fresh inventory fails", { timeout: 5_000 }, async (t) => {
   const keep = session("keep-inventory");
   const remove = session("remove-inventory");

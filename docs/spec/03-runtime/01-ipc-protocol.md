@@ -637,6 +637,11 @@ type QueuedTurnSummary = {
 
 `push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
+A saved-line attachment may carry `lineLabelStart`, the UTF-16 offset of its
+display label in `content`. The Host retains it for the queue editor only; it
+does not affect file authorization, model input, or transcript attachments.
+Older entries omit the field; if their label placement is ambiguous, editing
+preserves the existing text and adds the attachment as a separate chip.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by
 `position`. `prioritize` appends an entry to the end of that priority block

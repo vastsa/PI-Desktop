@@ -5017,3 +5017,19 @@ Build two actual runtimes with identical configuration and different scratch dir
   wrapped descriptions; preserve detail navigation, Stop and responsive layout.
 - Qualification: isolated Chromium geometry checks cover this layout regression;
   installed-client and live-provider checks remain separate.
+
+### E2E-COMPOSER-SAVED-FILE-LINES: Add saved file lines to a session draft
+
+Open a saved text file in a local project's File Manager, select a range spanning
+multiple lines and add it to a draft that already contains text. Check the file
+name and inclusive line numbers, remove the chip, and verify the text remains.
+Add it again: no prompt is sent until the user submits, and the provider receives
+only the selected lines. Switch from the local conversation to a remote one
+with an existing draft, then back; both drafts must stay intact. Reopen a saved
+queue entry containing a typed copy of the chip label and remove the chip: the
+typed copy remains. Repeat with an edited or deleted file and verify a rejected
+regenerate leaves the current transcript intact. Denied reads, Stop during
+Read preparation, and an oversized selection must not send file contents to
+the provider. An oversized selection asks the user to choose a smaller one.
+Unsaved edits, remote files, and non-bundled replacement views cannot add a
+range; ordinary copy and offline PDF preview remain available.

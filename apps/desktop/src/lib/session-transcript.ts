@@ -1,6 +1,6 @@
 import { preservePlanHistory } from "./plan-history";
 import type { AgentEvent, MessageAttachment, UiMessage } from "@pi-desktop/shared";
-import { formatPromptPathText, locateInlinePromptPaths } from "@pi-desktop/shared";
+import { fileLineLabel, formatPromptPathText, locateInlinePromptPaths } from "@pi-desktop/shared";
 import {
   getSessionMessageSnapshot,
   registerSessionMessageAppend,
@@ -34,7 +34,7 @@ export function optimisticUserMessage(
     const kind =
       reference.kind ??
       (IMAGE_PATH_PATTERN.test(reference.path) ? ("image" as const) : ("file" as const));
-    return reference.token && kind !== "image" && !reference.localReference ? [] : [{ reference, kind }];
+    return reference.token && kind !== "image" && !reference.localReference && !reference.lineRange ? [] : [{ reference, kind }];
   });
   const spans = locateInlinePromptPaths(
     content,
@@ -47,7 +47,8 @@ export function optimisticUserMessage(
     ...(reference.size !== undefined ? { size: reference.size } : {}),
     ...(reference.localReference ? { localReference: reference.localReference } : {}),
     ...(reference.mimeType ? { mimeType: reference.mimeType } : {}),
-    ...(spans[index] ? { inlinePath: formatPromptPathText(reference.path) } : {}),
+    ...(reference.lineRange ? { lineRange: reference.lineRange, inlinePath: fileLineLabel(reference.path, reference.lineRange) }
+      : spans[index] ? { inlinePath: formatPromptPathText(reference.path) } : {}),
   }));
   return {
     id,

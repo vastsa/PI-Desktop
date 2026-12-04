@@ -13,7 +13,7 @@ import {
 } from "./linux-glibc";
 import { DbSchemaTooNewError, parseSchemaTooNew } from "./host-boot-diagnostics";
 import { redactValue } from "./logger";
-import { getModuleDirectory } from "./module-path";
+import { getModuleDirectory, resolveBuiltinPluginsDir } from "./module-path";
 
 export type {
   HostNotificationHandler,
@@ -45,25 +45,6 @@ export function resolveHostBinary(): string {
   throw new Error(
     "host-core binary not found. Run `cargo build -p host-core` first.",
   );
-}
-
-/**
- * Directory holding the plugins this build ships, or null when it ships none.
- *
- * Mirrors `resolveBuiltinSkillPath`: electron-builder copies
- * `resources/plugins` to `<resources>/plugins`, and a source checkout reaches
- * the same tree relatively.
- */
-function resolveBuiltinPluginsDir(): string | null {
-  const candidates = [
-    join(process.resourcesPath || "", "plugins"),
-    join(getModuleDirectory(import.meta.url), "../../resources/plugins"),
-    join(getModuleDirectory(import.meta.url), "../../../resources/plugins"),
-  ];
-  for (const candidate of candidates) {
-    if (candidate && existsSync(candidate)) return candidate;
-  }
-  return null;
 }
 
 /**

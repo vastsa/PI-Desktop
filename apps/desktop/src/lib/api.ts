@@ -171,6 +171,8 @@ import type {
 import {
   defaultCommandShellForPlatform,
   IPC,
+  parseFileLineReference,
+  type FileLineReference,
   isCommandShellId,
   normalizeBuiltinMode,
   normalizeLargePasteThreshold,
@@ -1958,6 +1960,15 @@ export const api = {
       });
     });
   },
+  /** Accept only a well-formed, session-owned selection from the shell. */
+  onComposerFileLines: (listener: (payload: { sessionId: string; reference: FileLineReference }) => void) =>
+    window.piDesktop?.on?.(IPC.event.composerFileLines, (payload) => {
+      if (!payload || typeof payload !== "object" || !("reference" in payload) || !("sessionId" in payload)) return;
+      const reference = parseFileLineReference(payload.reference);
+      if (reference && typeof payload.sessionId === "string" && payload.sessionId) {
+        listener({ sessionId: payload.sessionId, reference });
+      }
+    }) ?? (() => {}),
   /**
    * A plugin offered one line for the composer, or the main process ordered
    * whatever is on screen dropped (`pi.composer.suggest`, ADR 0333).

@@ -383,6 +383,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
     suggestionHint: "Tab to accept · Esc to ignore",
     addFiles: "Add files",
     filesAttached: "Added {{count}} item(s) to the draft",
+    fileLineReferenceLimit: "Add up to {{count}} file line references per message.",
     filesPasted: "Saved {{count}} pasted file(s) to the session scratch folder",
     largeTextPasted: "Saved large pasted text as @{{name}}",
     slashMenu: "Commands",
@@ -3383,6 +3384,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     MUTATION_RETRY_BUDGET_EXHAUSTED:
       "The same edit failed three times, so this turn stopped instead of retrying blind. Ask again to continue.",
     CONTEXT_TOO_LARGE: "This chat is still too long after context recovery. Shorten your message or start a new chat.",
+    FILE_LINE_REFERENCE_INVALID: "The saved file selection is no longer valid. Select the lines again.",
+    FILE_LINE_REFERENCE_TOO_LARGE: "The selected lines are too large. Choose a smaller selection.",
     CONTEXT_COMPACTION_FAILED: "Couldn't compact this conversation's model context.",
     SUBAGENT_CONTEXT_OVERFLOW:
       "A subagent's task grew past its model's context limit. Narrow the task, give the subagent a model with a larger context window, or have it read less at once.",

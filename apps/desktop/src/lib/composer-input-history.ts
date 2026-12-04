@@ -1,3 +1,5 @@
+import { parseFileLineRange } from "@pi-desktop/shared";
+import { sameFileLineRange } from "./composer-draft-cache.ts";
 import type { ComposerDraftSnapshot } from "./composer-smart-stop";
 
 /**
@@ -39,9 +41,12 @@ function readReference(value: unknown): HistoryReference | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (typeof row.path !== "string" || !row.path || typeof row.name !== "string") return null;
+  const lineRange = parseFileLineRange(row.lineRange);
+  if (row.lineRange !== undefined && !lineRange) return null;
   const kind = row.kind === "image" || row.kind === "file" || row.kind === "directory" || row.kind === "skill"
     ? row.kind : undefined;
   return {
+    ...(lineRange ? { lineRange } : {}),
     path: row.path,
     name: row.name,
     kind,
@@ -119,7 +124,10 @@ function sameContent(left: ComposerHistoryEntry, right: ComposerHistoryEntry): b
     left.text === right.text &&
     left.fileReferences.length === right.fileReferences.length &&
     left.fileReferences.every(
-      (reference, index) => reference.path === right.fileReferences[index]?.path,
+      (reference, index) => {
+        const other = right.fileReferences[index];
+        return reference.path === other.path && sameFileLineRange(reference.lineRange, other.lineRange);
+      },
     )
   );
 }

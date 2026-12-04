@@ -271,6 +271,13 @@ test("optimistic user row carries the prompt and its file references under the r
   );
 });
 
+test("the optimistic row preserves the selected range for retry before the host echo", () => {
+  const lineRange = { start: 2, end: 3, size: 24, mtimeMs: 10000, selectionSha256: "a".repeat(64) };
+  const ref = { name: "notes.txt", path: "/project/notes.txt", kind: "file", lineRange, token: "\ue001" };
+  const row = optimisticUserMessage("id", "Review /project/notes.txt (2:3)", [ref]);
+  assert.deepEqual(row.attachments, [{ kind: "file", name: ref.name, ref: ref.path, lineRange, inlinePath: "/project/notes.txt (2:3)" }]);
+});
+
 test("host echo under the same id replaces the optimistic user row in place (D288)", () => {
   const optimistic = optimisticUserMessage("same-id", "/review src", [
     { path: "src/a.ts", name: "a.ts" },

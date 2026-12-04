@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 import { pluginProviderCatalogEntries } from "../electron/main/plugin-provider-catalog.ts";
 import { createSessionPushGate } from "../electron/main/plugin-session-push-gate.ts";
 import { normalizeLauncherLaunch } from "../electron/main/ipc/plugin-launcher-ipc.ts";
+import * as fileLineReference from "../electron/main/file-line-reference.ts";
+
+const bundledFileManagerVersion = "0.9.1-pi.4";
 
 /** Load the real main-process registration function with unrelated hosts stubbed. */
 function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}) {
@@ -27,8 +31,13 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
     },
     "../browser-host": { BROWSER_PLUGIN_ID: "pi.browser", BROWSER_VIEW_ID: "browser" },
     "../plugin-runtime": { resolveInsidePlugin: () => "/plugin/index.html" },
-    "../plugin-view-host": { pluginViewKey: (...parts) => parts.join("/") },
+    "../plugin-view-host": {
+      pluginViewKey: (...parts) => parts.join("/"),
+      supportsSessionFileManager: (pluginId, viewId, version) =>
+        pluginId === "pi.file-manager" && viewId === "manager" && version === bundledFileManagerVersion,
+    },
     "../plugin-panel-host": {},
+    "../file-line-reference": fileLineReference,
     "../plugin-provider-catalog": { pluginProviderCatalogEntries },
     "../plugin-session-push-gate": { createSessionPushGate: gateFactory },
     /**
@@ -47,6 +56,49 @@ function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}
   );
   return module.exports.registerPluginUiIpc;
 }
+
+test("File Manager view capabilities survive Host unavailability without a registry query on open", async () => {
+  const handlers = new Map();
+  const views = [];
+  const loaded = {
+    development: false,
+    disposing: false,
+    permissions: new Set(["ui.view", "fs.read"]),
+    path: fileURLToPath(new URL("../resources/plugins/pi.file-manager", import.meta.url)),
+    manifest: { version: bundledFileManagerVersion, contributes: { views: [{ id: "manager", entry: "index.html" }] } },
+  };
+  let hostQueries = 0;
+  const host = { call: async () => { hostQueries++; throw new Error("Host restarting"); } };
+  loadPluginUiIpc()({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler), handleWithEvent() {} },
+    plugins: { getLoaded: () => loaded },
+    getHost: () => host,
+    pluginViews: { open: (view) => views.push(view) },
+    pluginActiveInProject: () => true,
+    currentWorkspacePath: () => "/project",
+    getUpdaterLocale: () => "en",
+    getPluginPanelTheme: () => "dark",
+  });
+  const open = async (pluginId = "pi.file-manager", sessionId = "local-session") => {
+    await handlers.get(IPC.invoke.pluginViewOpen)({ pluginId, viewId: "manager", sessionId });
+    return views.at(-1).composerFileLines;
+  };
+  assert.equal(await open(), true);
+  assert.equal(views.at(-1).sessionId, "local-session");
+  assert.equal(await open("pi.file-manager", ""), false);
+  assert.equal(await open("other.plugin"), false);
+  loaded.development = true;
+  assert.equal(await open(), false);
+  loaded.development = false;
+  assert.equal(await open(), true);
+  const bundledPath = loaded.path;
+  loaded.path = "/plugins/file-manager";
+  assert.equal(await open(), false);
+  loaded.path = bundledPath;
+  loaded.permissions.delete("fs.read");
+  assert.equal(await open(), false);
+  assert.equal(hostQueries, 0);
+});
 
 test("the plugin Add Service IPC returns declared categories through the Host handler", async () => {
   const handlers = new Map();

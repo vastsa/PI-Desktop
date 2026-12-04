@@ -5,7 +5,14 @@ import type { PromptAdmission, SidecarRecovery } from "../runtime/sidecar";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
-import { appendPromptFallbackPaths, durableUserMessageId, preparePromptAttachments, type PreparedPromptAttachment } from "../prompt-attachments";
+import {
+  appendPromptFallbackPaths,
+  durableUserMessageId,
+  preparePromptAttachments,
+  preparePromptFileLineAttachments,
+  runtimePromptAttachments,
+  type PreparedPromptAttachment,
+} from "../prompt-attachments";
 import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { executionFromResponse, resolveSessionMessageInput } from "@pi-desktop/host-runtime";
@@ -193,11 +200,7 @@ export function registerAgentIpc({
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
       ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
-      attachments: prepared.filter((attachment) => attachment.inlineData).map((attachment) => ({
-        path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
-        mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
-        ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
-      })),
+      attachments: runtimePromptAttachments(prepared),
     });
   });
 
@@ -312,6 +315,9 @@ export function registerAgentIpc({
     if (req.revisionOfProposalId && session.mode !== "plan") {
       throw Object.assign(new Error("Session is no longer in Plan mode"), { errorCode: ErrorCodes.CONFLICT });
     }
+    const localProjectPath = !session.remoteWorkspace && typeof session.projectPath === "string"
+      ? session.projectPath.trim() || undefined
+      : undefined;
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
     const expandCommands = !sessionMessage && !req.revisionOfProposalId;
@@ -319,13 +325,15 @@ export function registerAgentIpc({
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
-            !session.remoteWorkspace && typeof session.projectPath === "string" ? session.projectPath.trim() || null : null,
+            localProjectPath ?? null,
             { remote: Boolean(session.remoteWorkspace) },
           ),
           Boolean(req.attachments?.length),
         )
       : null;
 
+    const attachments = req.attachments ?? [];
+    let fileLines = preparePromptFileLineAttachments(localProjectPath, attachments);
     const truncateFromMessageId =
       typeof req.truncateFromMessageId === "string"
         ? req.truncateFromMessageId.trim()
@@ -363,6 +371,7 @@ export function registerAgentIpc({
 
       try {
         await persistenceOutbox.flush(() => host);
+        if (fileLines.size) fileLines = preparePromptFileLineAttachments(localProjectPath, attachments);
         const truncated = await host.call<{
           revision?: {
             rootUserId?: string;
@@ -543,11 +552,12 @@ export function registerAgentIpc({
         !session.remoteWorkspace && typeof session.projectPath === "string" && session.projectPath.trim()
           ? session.projectPath.trim()
           : undefined,
-        req.attachments ?? [],
+        attachments,
         supportsVision,
         // The text the durable message will hold: an image chip the Composer
         // left inline keeps its place in the prompt and in the transcript.
         promptContent,
+        fileLines,
       );
     } catch (error) {
       await finishTurn(req.sessionId, "error", (error as any)?.errorCode, {
@@ -682,19 +692,7 @@ export function registerAgentIpc({
           ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
           ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
           attachments: [
-            ...preparedAttachments
-              .filter((attachment) => attachment.inlineData)
-              .map((attachment) => ({
-                path: attachment.message.ref,
-                name: attachment.message.name,
-                kind: attachment.message.kind,
-                mimeType: attachment.message.mimeType,
-                size: attachment.message.size,
-                data: attachment.inlineData,
-                ...(attachment.message.inlinePath
-                  ? { inlinePath: attachment.message.inlinePath }
-                  : {}),
-              })),
+            ...runtimePromptAttachments(preparedAttachments),
             // A referenced conversation crosses the sidecar as quoted text for
             // this turn; the durable record above keeps it for later turns.
             ...sessionReferences.map((attachment) => ({

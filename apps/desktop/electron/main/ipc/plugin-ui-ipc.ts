@@ -18,6 +18,7 @@ import {
   type PluginComposerSuggestionRefusal,
 } from "@pi-desktop/plugin-sdk";
 import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
+import { canUseFileLineView } from "../file-line-reference";
 
 export type PluginUiIpcDependencies = {
   registrar: IpcRegistrar;
@@ -319,13 +320,15 @@ export function registerPluginUiIpc({
       if (isBrowserView && sessionId) {
         browserHost.setChromeSession(sessionId, typeof payload.tabId === "string" ? payload.tabId : undefined, location);
       }
+      const scopedSession = supportsSessionFileManager(pluginId, viewId, loaded.manifest.version) ? sessionId : undefined;
       pluginViews.open({
-        sessionId: supportsSessionFileManager(pluginId, viewId, loaded.manifest.version) ? sessionId : undefined,
+        sessionId: scopedSession,
         pluginId,
         viewId,
         locale: getUpdaterLocale(),
         theme: getPluginPanelTheme(),
         htmlPath,
+        composerFileLines: Boolean(scopedSession) && canUseFileLineView(loaded),
         netDomains: loaded.manifest.net?.domains?.map((domain) => String(domain)),
         netAnyHost: loaded.permissions.has("net.anyHost"),
         // The browser view owns an address bar and its own history, so its

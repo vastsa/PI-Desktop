@@ -1,18 +1,23 @@
 import { readComposerDraft, readComposerDraftRevision } from "../../../../lib/composer-draft-cache";
 import {
+  useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   type ClipboardEvent,
   type DragEvent as ReactDragEvent,
 } from "react";
 import type { TFunction } from "i18next";
-import { parseSessionLinks, sessionLinkSpans } from "@pi-desktop/shared";
+import { MAX_FILE_LINE_REFERENCES, parseSessionLinks, sessionLinkSpans, type FileLineReference } from "@pi-desktop/shared";
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
+import { normalizeProjectPath, sessionMatchesProject } from "../../../../lib/sidebar-session-groups";
+import { sessionAllows } from "../../../../lib/remote-session-safety";
 import { api } from "../../../../lib/api";
 import {
   HOME_DRAFT_KEY,
   deleteComposerDraft,
   draftFileReference,
+  sameFileLineRange,
   writeComposerDraft,
 } from "../../../../lib/composer-draft-cache";
 import {
@@ -92,6 +97,32 @@ export function useComposerAttachments({
 
   const snapshotReferences = (sourceSessionId: string) =>
     draft.snapshotReferences(sourceSessionId);
+
+  const receiveFileLines = ({ sessionId, reference }: { sessionId: string; reference: FileLineReference }) => {
+    const state = useAppStore.getState();
+    const session = state.sessions.find(item => item.id === sessionId);
+    const editor = draft.ref.current;
+    if (!editor || isInputBlocked || state.activeSessionId !== sessionId || activeSessionId !== sessionId ||
+        !session || !sessionAllows(session, "canAttach") || !sessionMatchesProject(session, reference.workspace) ||
+        normalizeProjectPath(state.activeProjectPath) !== normalizeProjectPath(reference.workspace)) return;
+    const references = draft.fileReferencesRef.current.filter(item => item.sessionId === sessionId);
+    const { path, start, end, mtimeMs, size, selectionSha256 } = reference;
+    const lineRange = { start, end, mtimeMs, size, selectionSha256 };
+    if (references.some(item => item.path === path && sameFileLineRange(item.lineRange, lineRange))) return;
+    if (references.filter(item => item.lineRange).length >= MAX_FILE_LINE_REFERENCES) {
+      state.showToast(t("chat.fileLineReferenceLimit", { count: MAX_FILE_LINE_REFERENCES }), { variant: "error" });
+      return;
+    }
+    // The user acted in the Files panel. Preserve even a selection left in the draft.
+    const token = nextChipToken();
+    const text = readEditorValue(editor) + token;
+    const chip = createFileReference(path, undefined, sessionId, { token, kind: "file", lineRange });
+    draft.applyEditorDraft(text, [...references, chip], text.length);
+  };
+  // IPC outlives the home-to-session transition. Always target the committed editor.
+  const currentFileLineReceiver = useRef(receiveFileLines);
+  useLayoutEffect(() => { currentFileLineReceiver.current = receiveFileLines; });
+  useEffect(() => api.onComposerFileLines(payload => currentFileLineReceiver.current(payload)), []);
 
   const pickAndAttach = async () => {
     // The ref closes the gap before React re-renders the disabled button.

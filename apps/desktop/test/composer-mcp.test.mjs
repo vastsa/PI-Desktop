@@ -1,5 +1,8 @@
 import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
@@ -51,7 +54,7 @@ test("selection uses stable encoded IDs even when labels match", async () => {
   assert.equal(expandMcpInvocation("/mcp:docs template text", [{ name: "mcp:docs", kind: "template" }]), null);
 });
 
-function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
+function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, flush = async () => {}) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -60,6 +63,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
     if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
+    if (method === "session.truncateFrom") return { ok: true };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
@@ -68,7 +72,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     modeRuns: builtinModeRuns,
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
-    getSidecar: () => ({ setProjectInstructionRoot() {}, async call(method, params) {
+    getSidecar: () => ({ setProjectInstructionRoot() {}, clearProjectInstructionRoot() {}, clearVendorAuthBindings() {}, async call(method, params) {
       sidecarCalls.push({ method, params });
       if (method === "agent.steeringContext") return { projectPath, remoteWorkspace, supportsVision: false };
       return { accepted: true, turnId: "turn-1" };
@@ -76,7 +80,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     getAgentHostBridge: () => null,
     isTurnDispatchable: () => true,
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
-    persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
+    persistenceOutbox: { flush }, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {},
     resolveAgentRuntimeLaunch: async () => ({
@@ -84,7 +88,8 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
       sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
     }),
     acquireSessionOperation: async () => () => { released = true; },
-    finishTurn: async () => { assert.fail("no turn failure expected"); },
+    lockAbortReason() {},
+    finishTurn: async (_sessionId, status) => { assert.equal(status, "error"); },
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
@@ -205,6 +210,52 @@ test("unavailable selection rejects before regenerating history", async () => {
   await assert.rejects(fixture.prompt("/mcp:docs find API docs", { truncateFromMessageId: "previous" }), { errorCode: "COMPOSER_MCP_UNAVAILABLE" });
   assert(!fixture.calls.some(c => c.method === "session.truncateFrom"));
   assert.equal(fixture.sidecarCalls.length, 0);
+});
+
+async function savedLineFixture(t, beforeHistoryWrite) {
+  const project = await mkdtemp(join(tmpdir(), "pie-saved-line-ipc-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const path = join(project, "note.txt");
+  await writeFile(path, "original\n");
+  const { mtimeMs, size } = await stat(path);
+  const attachment = { path, name: "note.txt", kind: "file",
+    lineRange: { start: 1, end: 1, mtimeMs, size, selectionSha256: "a".repeat(64) } };
+  const flush = beforeHistoryWrite ? () => beforeHistoryWrite(path) : undefined;
+  return { ...promptFixture(service([], []), project, undefined, flush), attachment, path };
+}
+
+for (const state of ["missing", "changed"]) {
+  test(`regenerate refuses a ${state} saved selection before changing history`, async (t) => {
+    const fixture = await savedLineFixture(t);
+    if (state === "missing") await rm(fixture.path);
+    else await writeFile(fixture.path, "a changed file with a different length\n");
+    await assert.rejects(fixture.prompt("Review these lines", {
+      truncateFromMessageId: "previous",
+      attachments: [fixture.attachment],
+    }), { errorCode: "FILE_LINE_REFERENCE_INVALID" });
+    assert(!fixture.calls.some(c => ["session.truncateFrom", "session.beginTurn"].includes(c.method)));
+    assert.equal(fixture.sidecarCalls.length, 0);
+  });
+}
+
+test("a saved file moved during admission does not replace the active history", async (t) => {
+  const fixture = await savedLineFixture(t, (path) => rm(path));
+  await assert.rejects(fixture.prompt("Review these lines", {
+    truncateFromMessageId: "previous",
+    attachments: [fixture.attachment],
+  }), { errorCode: "FILE_LINE_REFERENCE_INVALID" });
+  assert(!fixture.calls.some(c => ["session.truncateFrom", "session.beginTurn"].includes(c.method)));
+});
+
+test("send and steering forward the same saved range to the runtime", async (t) => {
+  const fixture = await savedLineFixture(t);
+  const input = { attachments: [fixture.attachment] };
+  await fixture.prompt("Review these lines", input);
+  await fixture.steer("Review these lines", input);
+  const [sent, steered] = fixture.sidecarCalls.filter(c => c.method === "agent.prompt" || c.method === "agent.steer");
+  assert.deepEqual(sent.params.attachments, steered.params.attachments);
+  assert.deepEqual(sent.params.attachments[0].lineRange, fixture.attachment.lineRange);
+  assert.equal(sent.params.attachments[0].data, undefined);
 });
 
 test("native Pi cannot silently accept a Desktop-managed MCP selection", async () => {

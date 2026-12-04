@@ -1019,6 +1019,8 @@ type ToolsExecuteParams = {
   /** Isolated `Write`/`Edit` delegate chain id; re-roots the call to that
    * delegate's worktree (ADR 0329). Omitted for every other call. */
   delegationId?: string
+  /** Internal saved-selection Read; no scratch or external path grants. */
+  workspaceOnly?: boolean
 }
 ```
 
@@ -1051,6 +1053,19 @@ outside the workspace and scratch roots before the low-risk auto-allow rule.
 without executing the operation. Relative `..` and symlink escapes use the
 same classification. Bash's working directory and implicit recursive walks do
 not inherit this exception.
+
+For a saved Composer selection the runtime uses `toolName: "Read"` and
+`workspaceOnly: true`, with `args: { path, offset, limit, savedVersion }`.
+`offset` is the zero-based first line; `limit` is the count (1 to 4,000).
+`savedVersion` contains `size`, `mtimeMs`, and `selectionSha256` (the SHA-256 of
+the selected LF-normalized text). The Host requires a durable local session
+project and permits only its registered workspace roots, including project
+group folders; mutable workspace selection, scratch, visualizations, and
+external grants do not apply. The usual Read permission and ignore rules still
+apply. The Host checks the opened file's saved version and the selected lines.
+A successful Read with `truncated: true` is not a usable Composer selection;
+the runtime rejects it instead of forwarding partial text. Ordinary Read is
+unchanged.
 
 Before generic permission evaluation, host-core applies the mode policy:
 

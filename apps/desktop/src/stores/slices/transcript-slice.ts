@@ -3,7 +3,7 @@ import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety"
 import type {
   UiMessage,
 } from "@pi-desktop/shared";
-import { isRenderableAttachment } from "@pi-desktop/shared";
+import { ErrorCodes, isRenderableAttachment } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
@@ -282,7 +282,10 @@ export function createTranscriptSlice({
           truncateFromMessageId,
         });
       } catch (error) {
+        const errorCode = (error as { code?: string })?.code;
         set((current) => ({
+          ...(errorCode === ErrorCodes.FILE_LINE_REFERENCE_INVALID && current.activeSessionId === sessionId &&
+            current.messages === kept ? { messages: state.messages } : {}),
           isRunning:
             current.activeSessionId === sessionId ? false : current.isRunning,
           runningSessions: { ...current.runningSessions, [sessionId]: false },
@@ -292,12 +295,12 @@ export function createTranscriptSlice({
               status: "failed",
               turnId: `${sessionId}:${Date.now()}`,
               finishedAt: Date.now(),
-              errorCode: (error as { code?: string })?.code,
+              errorCode,
             },
           },
           sessionOutcomes: { ...current.sessionOutcomes, [sessionId]: "failed" },
           error: error instanceof Error ? error.message : String(error),
-          errorCode: (error as { code?: string })?.code ?? null,
+          errorCode: errorCode ?? null,
           errorRetriable: false,
         }));
       }

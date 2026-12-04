@@ -378,6 +378,7 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
     suggestionHint: "Tab 接受 · Esc 忽略",
     addFiles: "新增檔案等內容",
     filesAttached: "已將 {{count}} 項加入草稿",
+    fileLineReferenceLimit: "每則訊息最多可新增 {{count}} 處檔案行引用。",
     filesPasted: "已將 {{count}} 個貼上檔案儲存到會話臨時目錄",
     largeTextPasted: "已將大段貼上文本儲存為 @{{name}}",
     slashMenu: "指令",
@@ -3263,6 +3264,8 @@ sklm: {
     MUTATION_RETRY_BUDGET_EXHAUSTED:
       "同一處修改連續失敗三次，本輪已停止，不再盲目重試。再說一次即可繼續。",
     CONTEXT_TOO_LARGE: "上下文恢復後對話仍然過長。請縮短訊息內容或新開對話。",
+    FILE_LINE_REFERENCE_INVALID: "檔案選取範圍已失效，請重新選取。",
+    FILE_LINE_REFERENCE_TOO_LARGE: "檔案選取範圍過大，請選取較少或較短的行。",
     CONTEXT_COMPACTION_FAILED: "無法壓縮當前對話的模型上下文。",
     SUBAGENT_CONTEXT_OVERFLOW:
       "子智慧體的任務超出了其模型的上下文上限。請縮小任務範圍、為它選擇上下文視窗更大的模型，或讓它一次讀取更少的內容。",

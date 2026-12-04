@@ -1,4 +1,5 @@
-import { basename, dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -13,4 +14,14 @@ export function getModuleDirectory(moduleUrl: string): string {
   let directory = dirname(fileURLToPath(moduleUrl));
   while (basename(directory) === "chunks") directory = dirname(directory);
   return directory;
+}
+
+/** The application-owned resources directory, never a path relative to the launch cwd. */
+export function resolveBuiltinPluginsDir(): string | null {
+  const directory = getModuleDirectory(import.meta.url);
+  return [
+    ...(process.resourcesPath ? [join(process.resourcesPath, "plugins")] : []),
+    join(directory, "../../resources/plugins"),
+    join(directory, "../../../resources/plugins"),
+  ].find(existsSync) ?? null;
 }
