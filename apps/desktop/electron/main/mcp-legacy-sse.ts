@@ -37,7 +37,19 @@ export type LegacySseTransport = McpTransport & {
   streamOpened: () => boolean;
 };
 
+type HttpTransportOptions = {
+  url: string;
+  headers: Record<string, string>;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+  assertUrlAllowed?: (url: string) => void;
+};
+
 type SseEvent = { event: string; data: string };
+
+function invalidSseMessage(): McpError {
+  return mcpError("INVALID_RESPONSE", "mcp sse server sent an invalid JSON-RPC message");
+}
 
 function parseSseEvent(block: string): SseEvent | null {
   let event = "message";
@@ -64,13 +76,7 @@ async function cancelBody(response: Response): Promise<void> {
 }
 
 export function createLegacySseTransport(
-  options: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    fetchImpl: typeof fetch;
-    assertUrlAllowed?: (url: string) => void;
-  },
+  options: HttpTransportOptions,
   handlers: McpTransportHandlers,
 ): LegacySseTransport {
   const streamController = new AbortController();
@@ -126,11 +132,15 @@ export function createLegacySseTransport(
         return;
       }
       if (event.event !== "message") return;
+      let message: unknown;
       try {
-        handlers.onMessage(JSON.parse(event.data) as JsonRpcMessage);
+        message = JSON.parse(event.data);
       } catch {
-        // A malformed event is not actionable; its request times out instead.
+        // Parser errors can include private fragments of the server's response.
+        throw invalidSseMessage();
       }
+      if (!message || typeof message !== "object" || Array.isArray(message)) throw invalidSseMessage();
+      handlers.onMessage(message as JsonRpcMessage);
     };
     try {
       for (;;) {
@@ -296,13 +306,7 @@ export function createLegacySseTransport(
  * the initialize exchange and fixed for the rest of the session.
  */
 export function createHttpTransportWithLegacyFallback(
-  options: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    fetchImpl: typeof fetch;
-    assertUrlAllowed?: (url: string) => void;
-  },
+  options: HttpTransportOptions,
   handlers: McpTransportHandlers,
   streamable: McpTransport,
 ): McpTransport {

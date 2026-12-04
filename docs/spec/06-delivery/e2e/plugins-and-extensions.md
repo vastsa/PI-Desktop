@@ -3660,8 +3660,17 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038.
 - **Acceptance**: HTTP transport integration and the main-process MCP handshake.
 - **Milestone**: Maintenance.
-- **Status**: Automated by `apps/desktop/test/mcp-legacy-sse.test.mjs`; no live
-  app process required.
+- **Transport coverage**: `apps/desktop/test/mcp-legacy-sse.test.mjs` exercises
+  framing, fallback, error handling and cleanup without a desktop process.
+- **Desktop acceptance (#51)**: Build the candidate Desktop and Host, then run
+  `node scripts/e2e-pie-code-offline.mjs --legacy-mcp` with `PI_DESKTOP_HOST_BIN` pointing to the
+  candidate Host. An isolated profile first reads a local project file without
+  MCP, then adds an HTTP server through Settings. A loopback model selects the
+  advertised tool; the Host must ask before either business call. The first
+  call returns 503. A new turn in the same session explicitly retries the tool,
+  opens a new legacy connection and records the server marker in the transcript;
+  the server must see each business call exactly once. For the Kylin release
+  check, run with `--require-isolated-network` on Kylin ARM64 with only loopback enabled.
 
 ## E2E-IME-escape: Composition cancellation preserves drafts
 

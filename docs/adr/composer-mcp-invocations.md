@@ -13,12 +13,14 @@ the runtime and Host.
 ## Decision
 
 Catalog discovery refreshes enabled user MCP records through the runtime's
-existing bounded connection path, and the composer exposes ready servers with
-tools in the current project as `/mcp:<URI-encoded-server-id>` entries, appending
+existing bounded connection path, and the composer exposes servers with
+discovered tools in the current project as `/mcp:<URI-encoded-server-id>` entries, appending
 `:<URI-encoded-tool-name>` for a single tool. Entries carry `kind: "mcp"`,
 `mcpServerId`, and an optional `mcpToolName`, existing command aliases keep
 precedence, selecting an entry inserts text without connecting or executing, and
-credentials and tool schemas stay out of the catalog.
+credentials and tool schemas stay out of the catalog. After a disconnect, the
+last discovery remains selectable for an active server; the next explicit call
+reconnects and checks the fresh catalog before execution.
 
 Main revalidates the selection against the session project's catalog on prompt or
 steering submission, adds a short model-facing selection instruction, and

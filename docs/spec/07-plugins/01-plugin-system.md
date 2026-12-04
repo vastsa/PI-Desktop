@@ -535,11 +535,13 @@ Rules the control encodes:
   a server or disposing the runtime discards its remembered names; an obsolete
   in-flight handshake cannot restore them. Concurrent calls share a handshake.
 - A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
-  dial the failed server, but a later explicit tool call retries the handshake
+  dial the failed server. Each turn retains the last tool declarations for that
+  connection; a later explicit tool call retries the handshake
   and can recover without an edit or Test connection. Removed tools return
   `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
-  already have performed a mutation. An HTTP timeout or expired session marks
-  the connection failed. If a settings probe fails during a business call,
+  already have performed a mutation. An HTTP timeout, expired session, or
+  proxy response of 502, 503, or 504 marks the connection failed. Cancelling
+  a call releases its wait for recovery without stopping a shared handshake. If a settings probe fails during a business call,
   explicit recovery waits for that call to finish before replacing its client.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
@@ -568,7 +570,9 @@ Rules the control encodes:
   server that rejects both transports keeps the original streamable HTTP error,
   except that authentication and permission errors from the GET take precedence.
   The transport chosen by initialize is fixed for the session; closing the
-  client aborts the stream, and a stream that ends closes the session.
+  client aborts the stream, and a stream that ends closes the session. Invalid
+  JSON or a non-object message on the legacy stream closes the session and
+  fails pending calls immediately, without logging the response body.
 - The MCP row shows “Authorization required” only when runtime status explicitly
   reports `authRequired`. Missing credentials, an untested connection, and
   non-authentication failures do not imply OAuth is required. A stored OAuth

@@ -40,3 +40,13 @@ export class McpCallRegistry {
     for (const sessionId of this.calls.keys()) this.cancelSession(sessionId);
   }
 }
+
+/** Stop waiting for a shared connection operation without cancelling it for other callers. */
+export function waitForMcpConnection<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  const stopped = Promise.withResolvers<never>();
+  const abort = () => stopped.reject(Object.assign(new Error("mcp tool call aborted"), { code: "TOOL_ABORTED" }));
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  return Promise.race([stopped.promise, pending]).finally(() => signal.removeEventListener("abort", abort));
+}

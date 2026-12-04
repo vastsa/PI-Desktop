@@ -10,7 +10,7 @@ import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp
  * #2528): `GET <url>` opens the event stream and announces a message endpoint;
  * `POST <url>` is not routed, so a streamable-HTTP client gets 405.
  */
-async function startLegacySseServer(t, { postStatus = 405, eol = "\n", endpoint = "/messages?session=abc" } = {}) {
+async function startLegacySseServer(t, { postStatus = 405, eol = "\n", endpoint = "/messages?session=abc", callReply } = {}) {
   const posts = [];
   const streams = new Set();
   const server = createServer((req, res) => {
@@ -44,7 +44,9 @@ async function startLegacySseServer(t, { postStatus = 405, eol = "\n", endpoint 
         } else if (message.method === "tools/call") {
           result = { content: [{ type: "text", text: `echo:${req.headers.authorization}` }] };
         }
-        const payload = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n\n`;
+        const reply = message.method === "tools/call" && callReply !== undefined
+          ? callReply : JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+        const payload = `event: message\ndata: ${reply}\n\n`;
         for (const entry of streams) entry.res.write(payload.replaceAll("\n", eol));
       });
       return;
@@ -91,17 +93,27 @@ for (const status of [405, 404, 400]) {
   });
 }
 
-test("closing a legacy SSE client ends its event stream", async (t) => {
+test("closing a legacy SSE client ends its event stream", { timeout: 5_000 }, async (t) => {
   const { url, streams } = await startLegacySseServer(t);
   const mcp = client(url);
   await mcp.connect();
   assert.equal(streams.size, 1);
+  const closed = new Promise((resolve) => [...streams][0].req.once("close", resolve));
   mcp.close();
-  for (let i = 0; i < 50 && streams.size > 0; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  await closed;
   assert.equal(streams.size, 0);
 });
+
+for (const callReply of ["invalid sensitive response", "null"]) {
+  test(`invalid legacy SSE reply (${callReply === "null" ? "non-object" : "malformed JSON"}) fails the pending call`, async (t) => {
+    const { url } = await startLegacySseServer(t, { callReply });
+    const mcp = client(url);
+    t.after(() => mcp.close());
+    await mcp.connect();
+    await assert.rejects(mcp.callTool("echo", {}), { message: "mcp sse server sent an invalid JSON-RPC message" });
+    assert.equal(mcp.isConnected(), false);
+  });
+}
 
 test("a legacy SSE endpoint on another origin is refused", async (t) => {
   const { url, posts } = await startLegacySseServer(t, { endpoint: "http://evil.example.test/messages" });
