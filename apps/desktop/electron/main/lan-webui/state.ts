@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { isIPv4 } from "node:net";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import type { LanDevice } from "@pi-desktop/shared";
 
@@ -23,7 +23,7 @@ const isSafeInteger = (value: unknown): value is number =>
 
 function parseBinding(value: unknown): LanBinding | null {
   if (value === null) return null;
-  if (!isRecord(value) || typeof value.address !== "string" || !isIPv4(value.address)
+  if (!isRecord(value) || typeof value.address !== "string" || !isIP(value.address)
     || !isSafeInteger(value.port) || value.port < 1 || value.port > 65_535) {
     throw new Error("Invalid saved LAN WebUI binding");
   }

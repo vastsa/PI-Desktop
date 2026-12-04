@@ -372,7 +372,7 @@ export function createLanServer(options: {
       const bound = next.address();
       const boundPort = typeof bound === "object" && bound ? bound.port : port;
       server = next;
-      host = `${address}:${boundPort}`;
+      host = address.includes(":") ? `[${address}]:${boundPort}` : `${address}:${boundPort}`;
       unsubscribe = options.handler.subscribe((change) => void broadcast(change));
       heartbeat = setInterval(() => {
         pruneExpired();
