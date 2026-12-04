@@ -9,11 +9,12 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.5.2`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.8.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
-in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
-`docs/project/pi-152-adoption.md`.
+in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
+`docs/project/pi-152-adoption.md` and for 1.8.0 in
+`docs/project/pi-180-adoption.md`.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
   event, and tool types. Agent Runtime owns desktop-specific compaction,
@@ -41,11 +42,12 @@ in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
   shim from `extensions/loader.ts`. The normal Desktop agent runtime,
   host-core checkpoint-compaction path, and durable session store do not use
   the package's AgentSession.
-- Native Pi sessions use pi-coding-agent's SDK-managed identity, whose
-  attribution follows that SDK's install-telemetry setting. The Desktop-owned
-  main and delegated Agent paths use the explicit identity above.
+- Native Pi sessions use pi-coding-agent's SDK-managed identity. Since Pi 1.7
+  that SDK always sends Pi's attribution; it no longer reads an
+  install-telemetry setting. The Desktop-owned main and delegated Agent paths
+  use the explicit identity above.
 
-The extension shim is a versioned compatibility subset, not the full 1.5.2
+The extension shim is a versioned compatibility subset, not the full 1.8.0
 coding-agent API. Its legacy `VERSION` marker remains sourced from
 `TRUSTED_EXTENSION_KERNEL_VERSION` and intentionally identifies the modeled
 0.87.1 extension surface.

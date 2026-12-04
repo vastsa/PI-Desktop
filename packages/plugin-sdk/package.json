@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/plugin-sdk",
-  "version": "0.24.0-beta.8",
+  "version": "0.25.0-beta.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",

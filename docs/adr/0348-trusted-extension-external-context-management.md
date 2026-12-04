@@ -1,4 +1,4 @@
-# ADR 0347: A trusted extension can take over context management
+# ADR 0348: A trusted extension can take over context management
 
 - Status: Accepted
 - Date: 2026-11-26

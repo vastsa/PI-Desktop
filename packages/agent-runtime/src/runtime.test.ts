@@ -1851,6 +1851,7 @@ describe("custom system prompt files (issue #542)", () => {
     expect(prompt).toContain("File references: when citing a real local file, use a Markdown link");
     expect(prompt).toContain("do not use ranges or GitHub #L anchors");
     expect(prompt).toContain("Do not wrap links in backticks or use file://, vscode://, or https://");
+    expect(prompt).toContain("to display an image in the chat instead, put ! before the link");
     expect(prompt).toContain("Editing workflow: inside the advertised workspace");
     expect(prompt).toContain("You are operating in Agent mode.");
 
@@ -1898,6 +1899,13 @@ describe("custom system prompt files (issue #542)", () => {
 
     expect(prompt).toContain("You are PI-Desktop");
     expect(prompt).toContain("File references: when citing a real local file, use a Markdown link");
+    // The chat renders `![alt](path)` inline; without this the model only links images.
+    expect(prompt).toContain(
+      "to display an image in the chat instead, put ! before the link and leave out the line, e.g. ![login page](/workspace/shots/login.png).",
+    );
+    expect(prompt).toContain(
+      "Images display only as PNG, JPEG, GIF, WebP, SVG, BMP, ICO, or AVIF files of at most 5 MB in the workspace or the session scratch directory",
+    );
     expect(prompt).not.toContain("MARKER-XYZ-123");
 
     await runtime.dispose();

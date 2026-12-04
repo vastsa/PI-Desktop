@@ -78,6 +78,11 @@ test("terminal notifications flow from host completion to the renderer", () => {
   assert.doesNotMatch(changedHandler, /selectSession|openNotification/);
 });
 
+test("task notifications leave the Dock and taskbar icons unbadged", () => {
+  const shellBadgeWrites = mainSource.match(/\b(?:setBadgeCount|setOverlayIcon|setBadge)\s*\(/g);
+  assert.deepEqual(shellBadgeWrites ?? [], []);
+});
+
 test("the visible chat session suppresses durable task notifications", () => {
   assert.match(mainSource, /shouldCreateTaskNotificationPolicy/);
   assert.match(mainSource, /viewingSessionId: getViewingSessionId\(\)/);

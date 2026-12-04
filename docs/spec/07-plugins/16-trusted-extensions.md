@@ -292,7 +292,7 @@ the runtime mode gate runs before extension tool-call hooks or handlers. Plugins
 must not infer permission from the presence of a name in this list.
 
 `setContextManagement("external")`, called while the factory runs, hands the
-session's context management to the extension (ADR 0347, issue #2596). Desktop
+session's context management to the extension (ADR 0348, issue #2596). Desktop
 then registers no `new_context` tool, injects no context-budget reminder, runs no
 threshold compaction, and does not recover a provider overflow by compacting.
 The hard limit is checked against the messages the `context` hook returns for

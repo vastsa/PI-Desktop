@@ -276,7 +276,7 @@ const journey = String.raw`(async () => {
   return JSON.stringify(result);
 })()`;
 
-async function runPhone(t, script, { scan = false, blockCookie = false, prepare, enableToolApprovals = false, width = 390, height = 844 } = {}) {
+async function runPhone(t, script, { scan = false, blockCookie = false, prepare, width = 390, height = 844 } = {}) {
   const { electronBinary } = resolveElectronBinary();
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-ui-"));
   const fake = desktop({ dataDir: temp });
@@ -284,10 +284,6 @@ async function runPhone(t, script, { scan = false, blockCookie = false, prepare,
   const server = createLanServer({
     handler: fake.workspace,
     assets: await assets(),
-    onChange: () => {
-      if (!enableToolApprovals) return;
-      for (const device of server.devices()) if (!device.toolApprovals) server.setToolApprovals(device.id, true);
-    },
   });
   const { port } = await server.start("127.0.0.1", 0);
   server.issueCode();
@@ -680,7 +676,6 @@ test("a phone approves one tool and rejects the next without losing its draft", 
   })()`;
   const { result, fake } = await runPhone(t, script, {
     scan: true,
-    enableToolApprovals: true,
     prepare(fixture) {
       const { agentHost } = fixture.workspaceDeps.getBridge();
       const startTurn = agentHost.startTurn.bind(agentHost);

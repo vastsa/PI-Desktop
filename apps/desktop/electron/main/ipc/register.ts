@@ -48,7 +48,6 @@ import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
 import type { LiveVoiceWidget } from "../live-voice/widget-window";
 import type { IpcRegistrar } from "./types";
 import type { createTraySessions } from "../tray-sessions";
-import type { createTaskbarUnreadBadge } from "../taskbar-unread-badge";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 
@@ -60,7 +59,6 @@ export type RegisterIpcDependencies = {
   /** Push the live computer-use grant to the renderer's indicator. */
   publishComputerGrant: (grant: import("@pi-desktop/shared").ComputerGrantView | null) => void;
   traySessions: ReturnType<typeof createTraySessions>;
-  taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -182,7 +180,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     markLifecycleDialogRendererReady,
     respondLifecycleDialog,
     traySessions,
-    taskbarUnreadBadge,
     executeNativeMenuAction,
     scheduledRunsBySession,
     isDevelopmentBuild,
@@ -225,7 +222,6 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     const handler = async (...args: any[]) => {
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
-      taskbarUnreadBadge.observeInvoke(channel);
       return result;
     };
     ipcHandlers.set(channel, handler);

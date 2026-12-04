@@ -280,11 +280,19 @@
 }
 
 .sidebar-collaboration-workers:not([hidden]) {
+  --sidebar-worker-row-height: max(28px, calc(var(--leading-row) + 10px));
+  --sidebar-worker-row-gap: 1px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--sidebar-worker-row-gap);
   padding-top: 1px;
+  /* Show half of the seventh row, including the six gaps and top inset. */
+  max-height: calc(var(--sidebar-worker-row-height) * 6.5 + var(--sidebar-worker-row-gap) * 6 + 1px);
+  overflow-y: auto;
 }
+
+.sidebar-collaboration-workers:has(> .thread-item:nth-child(7)) { overscroll-behavior-y: contain; }
+.sidebar-collaboration-workers > .thread-item { flex: 0 0 var(--sidebar-worker-row-height); }
 
 /* The decorative elbow itself is the single indent. Keep the ordinary row's
    leading status gutter and trailing actions aligned with the creator. */

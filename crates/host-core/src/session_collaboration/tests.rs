@@ -136,6 +136,54 @@ fn projections_expose_readable_model_names_and_session_discovery_links() {
 }
 
 #[test]
+fn collaboration_projections_include_all_twenty_three_available_workers() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let parent = session(&db, "Parent");
+    let workers: Vec<_> = (0..24)
+        .map(|index| {
+            let worker = session(&db, &format!("Worker {index}"));
+            db.conn()
+                .execute(
+                    "INSERT INTO session_collaboration_links(session_id,created_by_session_id,plugin_id,created_at)
+                     VALUES(?1,?2,?3,?4)",
+                    params![worker, parent, "pi.session-orchestrator", index],
+                )
+                .unwrap();
+            worker
+        })
+        .collect();
+    db.conn()
+        .execute(
+            "UPDATE sessions SET deleted_at=1 WHERE id=?1",
+            [&workers[23]],
+        )
+        .unwrap();
+    let summary = handle(
+        &db,
+        "session.collaboration.status",
+        &json!({"sessionId":parent}),
+    )
+    .unwrap();
+    let list = handle(&db, "session.collaboration.list", &json!({})).unwrap();
+    let listed_parent = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["sessionId"] == parent)
+        .unwrap();
+    assert_eq!(listed_parent["createdSessions"], summary["createdSessions"]);
+    let ids: Vec<_> = summary["createdSessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    let expected: Vec<_> = workers[..23].iter().rev().map(String::as_str).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
 fn turn_bound_result_and_callback_are_durable_and_exactly_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
@@ -548,6 +596,314 @@ fn a_restart_reports_an_interrupted_delivery_to_its_sender_once() {
     recover(&db).unwrap();
     assert_eq!(receipt(&db), 1);
     assert_eq!(turn_count(&db, &child), 1);
+}
+
+fn custom_session(db: &Database, title: &str, mode: &str, permission: &str) -> String {
+    sessions::create_session_with_mode_snapshot(
+        db,
+        sessions::SessionCreateOptions {
+            title: Some(title.into()),
+            mode: Some(mode.into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+        Some(&json!({
+            "version": 1,
+            "id": mode,
+            "permission": permission,
+            "stages": []
+        })),
+    )
+    .unwrap()
+    .id
+}
+
+fn deny_send(db: &Database, source: &str, target: &str, key: &str) -> String {
+    send_record(
+        db,
+        &json!({"sourceSessionId":source,"pluginId":"pi.session-orchestrator",
+        "content":"Review the change","idempotencyKey":key,"notifyOnCompletion":true}),
+        target,
+        "task",
+    )
+    .unwrap_err()
+    .to_string()
+}
+
+const REQUIRES_AGENT_PERMISSION: &str =
+    "PERMISSION_DENIED: session communication requires a mode with permission: agent";
+
+#[test]
+fn custom_agent_permission_modes_can_send_and_receive() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let builtin = session(&db, "Builtin");
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    assert_eq!(
+        sessions::session_mode(&db, &custom).unwrap().as_deref(),
+        Some("orchestrator")
+    );
+    let outbound = send(&db, &custom, &builtin, "out");
+    assert_eq!(outbound.source_session_id, custom);
+    assert_eq!(outbound.target_session_id, builtin);
+    let inbound = send(&db, &builtin, &custom, "in");
+    assert_eq!(inbound.target_session_id, custom);
+    begin_turn(&db, &custom, &inbound.id, None, None).unwrap();
+    let spawned = spawn(
+        &db,
+        &json!({
+            "sourceSessionId":custom,"pluginId":"pi.session-orchestrator",
+            "content":"Worker","idempotencyKey":"spawn-one","notifyOnCompletion":true
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sessions::session_mode(&db, spawned["sessionId"].as_str().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+}
+
+#[test]
+fn contract_and_plan_modes_cannot_communicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let agent = session(&db, "Agent");
+    let review = custom_session(&db, "Review", "review", "contract");
+    let plan = sessions::create_session_with_options(
+        &db,
+        sessions::SessionCreateOptions {
+            title: Some("Plan".into()),
+            mode: Some("plan".into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    assert_eq!(
+        deny_send(&db, &review, &agent, "c-out"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &agent, &review, "c-in"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &plan, &agent, "p-out"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    assert_eq!(
+        deny_send(&db, &agent, &plan, "p-in"),
+        REQUIRES_AGENT_PERMISSION
+    );
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    let inbound = send(&db, &agent, &custom, "later");
+    sessions::configure_session_with_mode_snapshot(
+        &db, &custom, "plan", None, None, None, None, None, None,
+    )
+    .unwrap();
+    assert_eq!(
+        begin_turn(&db, &custom, &inbound.id, None, None)
+            .unwrap_err()
+            .to_string(),
+        REQUIRES_AGENT_PERMISSION
+    );
+}
+
+fn listed_ids(db: &Database) -> Vec<String> {
+    handle(db, "session.collaboration.list", &json!({})).unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn plan_session(db: &Database, title: &str) -> String {
+    sessions::create_session_with_options(
+        db,
+        sessions::SessionCreateOptions {
+            title: Some(title.into()),
+            mode: Some("plan".into()),
+            permission_mode: Some("ask".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+#[test]
+fn custom_agent_permission_sessions_are_discovered_then_complete_a_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let builtin = session(&db, "Builtin");
+    let custom = custom_session(&db, "Orchestrator", "orchestrator", "agent");
+    let review = custom_session(&db, "Review", "review", "contract");
+    let plan = plan_session(&db, "Plan");
+
+    let listed = handle(&db, "session.collaboration.list", &json!({})).unwrap();
+    let sessions = listed["sessions"].as_array().unwrap();
+    let ids: Vec<&str> = sessions
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&builtin.as_str()));
+    assert!(ids.contains(&custom.as_str()));
+    assert!(!ids.contains(&review.as_str()));
+    assert!(!ids.contains(&plan.as_str()));
+
+    let discovered = sessions
+        .iter()
+        .find(|entry| entry["title"] == "Orchestrator")
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap();
+    let message = send(&db, &builtin, discovered, "handoff");
+    let turn = begin_turn(&db, discovered, &message.id, None, None).unwrap();
+    sessions::append_message(&db, discovered, &ui("user", &message.content), Some(&turn)).unwrap();
+    sessions::append_message(
+        &db,
+        discovered,
+        &ui("assistant", "Handoff complete"),
+        Some(&turn),
+    )
+    .unwrap();
+    assert!(settle_turn(&db, &turn).unwrap().is_none());
+    sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
+    let receipt = settle_turn(&db, &turn).unwrap().unwrap();
+    assert_eq!(receipt.target_session_id, builtin);
+    assert_eq!(
+        receipt.reply_to_message_id.as_deref(),
+        Some(message.id.as_str())
+    );
+    assert_eq!(
+        receipt.content,
+        "Orchestrator · completed\nHandoff complete"
+    );
+}
+
+#[test]
+fn collaboration_list_applies_its_bound_after_the_host_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let mut eligible = Vec::new();
+    for index in 0..=super::projections::MAX_DISCOVERABLE_SESSIONS {
+        eligible.push(custom_session(
+            &db,
+            &format!("Keep {index}"),
+            "orchestrator",
+            "agent",
+        ));
+    }
+    let oldest = eligible[0].clone();
+    for (index, session_id) in eligible.iter().enumerate() {
+        db.conn()
+            .execute(
+                "UPDATE sessions SET updated_at=?1 WHERE id=?2",
+                params![index as i64 + 1, session_id],
+            )
+            .unwrap();
+    }
+    let mut contracts = Vec::new();
+    for index in 0..super::projections::MAX_DISCOVERABLE_SESSIONS {
+        contracts.push(custom_session(
+            &db,
+            &format!("Review {index}"),
+            "review",
+            "contract",
+        ));
+    }
+    let contract_base = 10_000i64;
+    for (index, session_id) in contracts.iter().enumerate() {
+        db.conn()
+            .execute(
+                "UPDATE sessions SET updated_at=?1 WHERE id=?2",
+                params![contract_base + index as i64, session_id],
+            )
+            .unwrap();
+    }
+
+    let ids = listed_ids(&db);
+    assert_eq!(
+        ids.len(),
+        super::projections::MAX_DISCOVERABLE_SESSIONS as usize
+    );
+    assert!(!ids.contains(&oldest));
+    for session_id in &eligible[1..] {
+        assert!(ids.contains(session_id), "{session_id}");
+    }
+    for session_id in &contracts {
+        assert!(!ids.contains(session_id), "{session_id}");
+    }
+}
+
+#[test]
+fn collaboration_list_seeks_past_a_large_newer_plan_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let older_agents = super::projections::MAX_DISCOVERABLE_SESSIONS;
+    let newer_plans = 10_000i64;
+    {
+        let tx = db.conn().unchecked_transaction().unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO sessions(id, title, mode, created_at, updated_at)
+                 VALUES(?1, ?1, ?2, ?3, ?3)",
+            )
+            .unwrap();
+        for index in 0..older_agents {
+            let id = format!("agent-{index:04}");
+            insert.execute(params![id, "agent", index + 1]).unwrap();
+        }
+        for index in 0..newer_plans {
+            let id = format!("plan-{index:04}");
+            insert.execute(params![id, "plan", 10_000 + index]).unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    let plan = super::projections::list_seek_query_plan(&db).unwrap();
+    assert!(
+        plan.iter().any(|line| line.contains("SEARCH")
+            && line.contains("idx_sessions_updated_id")
+            && line.contains("(updated_at,id)")),
+        "later pages should SEEK the composite updated_at/id key, got {plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|line| line.contains("SCAN s ")),
+        "later pages must not rescan the newer prefix, got {plan:?}"
+    );
+
+    let scan = super::projections::list_scan(&db).unwrap();
+    let ids: Vec<&str> = scan.sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), older_agents as usize);
+    let expected: Vec<String> = (0..older_agents)
+        .rev()
+        .map(|index| format!("agent-{index:04}"))
+        .collect();
+    assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
+    println!(
+        "mixed-mode discovery on SQLite {}: {} peers, {} pages, {} VM steps",
+        rusqlite::version(),
+        ids.len(),
+        scan.pages,
+        scan.vm_steps
+    );
+    assert!(
+        scan.vm_steps < 500_000,
+        "index-seeking cursor should stay far below a prefix-rescan (~3.92M VM steps); got {} steps over {} pages",
+        scan.vm_steps,
+        scan.pages
+    );
 }
 
 mod completion_batches;
