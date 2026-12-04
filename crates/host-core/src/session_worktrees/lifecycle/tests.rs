@@ -81,6 +81,24 @@ fn canonical(path: &Path) -> PathBuf {
     crate::workspace::simple_canonicalize(path).unwrap()
 }
 
+#[tokio::test]
+async fn worktree_creation_refuses_an_outdated_project_path() {
+    let env = env();
+    let new_path = env._dir.path().join("relocated");
+    fs::create_dir(&new_path).unwrap();
+    let session = new_session(&env, &new_path).await;
+    let result = create_session_worktree(
+        &env.state,
+        &env.git,
+        &session,
+        &env.project.to_string_lossy(),
+    )
+    .await;
+    assert_eq!(result.err().unwrap().code, "WORKTREE_MOVE_UNSUPPORTED");
+    let st = env.state.lock().await;
+    assert!(registry::for_session(&st.db, &session).unwrap().is_empty());
+}
+
 /// AC2: the root lies outside the project, nothing is created inside the
 /// project, and the project stays clean.
 #[tokio::test]

@@ -68,6 +68,14 @@ impl CapabilityState {
         Self { path, values }
     }
 
+    pub(crate) fn has_project_override(&self, path: &str) -> bool {
+        self.values
+            .keys()
+            .filter_map(|raw| serde_json::from_str::<StateKey>(raw).ok())
+            .filter_map(|key| key.project_path)
+            .any(|project| crate::db::matches_workspace_path(&project, path))
+    }
+
     fn key(kind: &str, level: CapabilityLevel, id: &str, project_path: Option<&str>) -> String {
         serde_json::to_string(&StateKey {
             kind: kind.to_string(),
@@ -709,21 +717,36 @@ pub fn file_timestamp(path: &Path) -> String {
         .unwrap_or_else(|| DateTime::<Utc>::from(SystemTime::UNIX_EPOCH).to_rfc3339())
 }
 
-pub fn sorted_files(dir: &Path, extension: &str) -> Vec<PathBuf> {
-    let mut files = fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flat_map(|entries| entries.filter_map(|entry| entry.ok().map(|item| item.path())))
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+pub fn sorted_files(dir: &Path, extension: &str) -> (Vec<PathBuf>, bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (Vec::new(), false);
+    };
+    let mut complete = true;
+    let mut files = entries
+        .filter_map(|entry| {
+            let Ok(entry) = entry else {
+                complete = false;
+                return None;
+            };
+            let path = entry.path();
+            if !path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+            {
+                return None;
+            }
+            match fs::metadata(&path) {
+                Ok(metadata) => metadata.is_file().then_some(path),
+                Err(_) => {
+                    complete = false;
+                    None
+                }
+            }
         })
         .collect::<Vec<_>>();
     files.sort();
-    files
+    (files, complete)
 }
 
 /// Test-only seams shared by every capability module.

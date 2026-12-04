@@ -122,12 +122,20 @@ returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
-root first. The update returns `{ group, relocatedFrom? }`; only a committed
-single-root relocation includes the old path. The editor passes `protectedPaths`
-for folders with separate sidebar settings. Those settings and other
-independent destination data return `CONFLICT` instead of being merged.
-A running source conversation or task
-returns `AGENT_BUSY`.
+root first. The update returns `{ group, relocatedFrom?, sidebarRelocations? }`.
+A committed single-root relocation includes the old path and the ordered
+pending sidebar moves. The editor passes `protectedPaths` for folders with
+separate sidebar settings. Those settings and other independent destination
+data return `CONFLICT` instead of being merged. A running source conversation
+or task returns `AGENT_BUSY`, an isolated Git session returns
+`WORKTREE_MOVE_UNSUPPORTED`, and source project-specific MCP or Skill state
+returns `PROJECT_RELOCATION_CAPABILITIES`.
+
+`sidebar/preferences/get(true)` returns `{ preferences, relocations }`. The
+renderer applies pending moves in order; `sidebar/preferences/set` writes its
+`projectRelocationSequence` with the layout before Main acknowledges any moves.
+The no-argument get continues to return the backup alone.
+
 The primary path is the default builtin-tool workspace. The runtime
 advertises all registered roots; an absolute path under an additional root is
 canonicalized and executed against that root, while arbitrary external paths

@@ -138,7 +138,11 @@ export function registerWorkspaceIpc({
     });
   };
   const assertMainWindowSender = registrar.assertMainWindowSender;
-  registerSidebarPreferencesIpc({ registrar, dataDir });
+  const projectUpdates = new Set<Promise<ProjectGroupUpdateResult>>();
+  registerSidebarPreferencesIpc({
+    registrar, dataDir, getHost,
+    waitForProjectUpdates: () => Promise.allSettled(projectUpdates),
+  });
   let composerPickerActive = false;
   let projectPickerActive = false;
 
@@ -351,13 +355,15 @@ export function registerWorkspaceIpc({
         ? input.protectedPaths.filter((path): path is string => typeof path === "string" && isAbsolute(path))
         : [];
       const updatingHost = host;
-      const updated = await updatingHost.call("project.group.update", {
+      const update = updatingHost.call<ProjectGroupUpdateResult>("project.group.update", {
         groupId,
         name,
         folders: safeFolders,
         ...(safePrimary ? { primary: safePrimary } : {}),
         ...(protectedPaths.length ? { protectedPaths } : {}),
-      }) as ProjectGroupUpdateResult;
+      });
+      projectUpdates.add(update);
+      const updated = await update.finally(() => { projectUpdates.delete(update); });
       const refresh = refreshProjectGroups(updatingHost);
       if (updated.relocatedFrom) {
         await refresh;

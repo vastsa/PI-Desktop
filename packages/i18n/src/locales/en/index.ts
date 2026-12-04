@@ -2199,6 +2199,8 @@ sklm: {
     editDescription: "A removed folder with chats becomes its own project, and those chats stay available.",
     editRelocationConflict: "The replacement folder already has project data. No changes were saved.",
     editRelocationBusy: "Wait for this project's chats and tasks to finish, then try again.",
+    editRelocationWorktrees: "Moving this project would break its isolated Git chats. No changes were saved.",
+    editRelocationCapabilities: "This project's MCP or Skill settings cannot move with it. No changes were saved.",
     editAction: "Save changes",
     editSaving: "Saving…",
     editCancel: "Cancel",

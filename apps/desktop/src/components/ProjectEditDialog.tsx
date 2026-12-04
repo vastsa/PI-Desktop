@@ -4,6 +4,7 @@ import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
 import {
   ErrorCodes,
+  WorktreeErrorCodes,
   type ProjectGroupRecord,
   type ProjectGroupRoot,
   type ProjectGroupUpdateResult,
@@ -186,21 +187,27 @@ export function ProjectEditDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      const protectedPaths = group.roots.length === 1 && folders.length === 1 &&
-        !samePath(group.primaryPath, primaryPath)
+      const protectedPaths = group.roots.length === 1 && !group.remote
         ? Object.entries(useAppStore.getState().projectMeta)
-            .filter(([, meta]) => meta.name || meta.pinned || meta.archived || meta.collapsed || meta.order !== undefined)
+            .filter(([, meta]) => Object.keys(meta).length > 0)
             .map(([path]) => path)
         : undefined;
       const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
         : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath, protectedPaths);
+      if (result.relocatedFrom) {
+        useAppStore.getState().applyProjectRelocation(
+          result.relocatedFrom, result.group.primaryPath, result.group.name, result.sidebarRelocations,
+        );
+      }
       onSaved(result.group, result.relocatedFrom);
       onClose();
     } catch (error) {
       const code = error instanceof Error && "code" in error ? error.code : undefined;
       if (code === ErrorCodes.CONFLICT) onError(new Error(t("project.editRelocationConflict")));
       else if (code === ErrorCodes.AGENT_BUSY) onError(new Error(t("project.editRelocationBusy")));
+      else if (code === WorktreeErrorCodes.MOVE_UNSUPPORTED) onError(new Error(t("project.editRelocationWorktrees")));
+      else if (code === ErrorCodes.PROJECT_RELOCATION_CAPABILITIES) onError(new Error(t("project.editRelocationCapabilities")));
       else onError(error);
     } finally {
       busyRef.current = false;

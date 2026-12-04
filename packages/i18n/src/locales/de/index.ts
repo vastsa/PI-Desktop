@@ -2179,6 +2179,8 @@ sklm: {
     "editDescription": "Ein entfernter Ordner mit Chats wird zu einem eigenen Projekt; die Chats bleiben erhalten.",
     "editRelocationConflict": "Der Zielordner enthält bereits Projektdaten. Es wurden keine Änderungen gespeichert.",
     editRelocationBusy: "Warten Sie, bis die Chats und Aufgaben dieses Projekts beendet sind, und versuchen Sie es erneut.",
+    editRelocationWorktrees: "Ein Verschieben würde die isolierten Git-Chats dieses Projekts beeinträchtigen. Es wurden keine Änderungen gespeichert.",
+    editRelocationCapabilities: "Die projektspezifischen MCP- oder Skill-Einstellungen können nicht mit verschoben werden. Es wurden keine Änderungen gespeichert.",
     "editAction": "Änderungen speichern",
     "editSaving": "Speichern…",
     "editCancel": "Abbrechen",

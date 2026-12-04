@@ -61,7 +61,12 @@ ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
  const ordered=[primary,...input.folders.filter(p=>p!==requested)];
  group={...group,name:input.name,primaryPath:primary,
   roots:ordered.map((p,i)=>({path:p,name:path.basename(p),position:i}))};
- return {ok:true,data:{group,...(${relocation}?{relocatedFrom:previous}:{})}};
+ return {ok:true,data:{group,...(${relocation}?{
+  relocatedFrom:previous,sidebarRelocations:[
+   {sequence:1,sourcePath:'/fixture/original',projectPath:previous,name:'Website'},
+   {sequence:2,sourcePath:previous,projectPath:primary,name:group.name},
+  ]
+ }:{})}};
 });
 app.whenReady().then(async()=>{
  const win=new BrowserWindow({title:'Project editor regression',width:1280,height:900,show:${interactive},

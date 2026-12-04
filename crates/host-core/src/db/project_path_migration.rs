@@ -129,17 +129,119 @@ pub(crate) struct ProjectRelocationConflict(pub String);
 #[error("finish running conversations and scheduled tasks before relocating the project")]
 pub(crate) struct ProjectRelocationBusy;
 
-fn former_workspace_path(path: &str) -> Option<String> {
-    let path = normalize_project_path(path)?;
-    let original = Path::new(&path);
-    // Imported tasks can retain a symlink that now dangles at the old root.
-    // Resolve its still-existing parent without guessing from case alone.
-    let target = match std::fs::read_link(original) {
-        Ok(target) => original.parent()?.join(target),
-        Err(_) => original.to_path_buf(),
+#[derive(Debug, thiserror::Error)]
+#[error("a project with isolated Git conversations cannot be relocated")]
+pub(crate) struct ProjectRelocationWorktrees;
+
+#[derive(Debug, thiserror::Error)]
+#[error("project-specific MCP or Skill settings cannot be moved safely")]
+pub(crate) struct ProjectRelocationCapabilities;
+
+const SIDEBAR_RELOCATIONS_KEY: &str = "projectSidebarRelocations";
+
+#[derive(Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SidebarProjectRelocation {
+    sequence: u64,
+    source_path: String,
+    project_path: String,
+    name: String,
+}
+
+#[derive(Default, Serialize, serde::Deserialize)]
+struct SidebarRelocations {
+    sequence: u64,
+    pending: Vec<SidebarProjectRelocation>,
+}
+
+impl Database {
+    fn sidebar_relocations(&self) -> Result<SidebarRelocations> {
+        self.kv_get("app", SIDEBAR_RELOCATIONS_KEY)?
+            .map(serde_json::from_value)
+            .transpose()
+            .map(Option::unwrap_or_default)
+            .map_err(Into::into)
+    }
+
+    pub(super) fn record_sidebar_relocation(
+        &self,
+        from: &str,
+        to: &str,
+        name: &str,
+    ) -> Result<Vec<SidebarProjectRelocation>> {
+        // Kept in the project update transaction until Electron has saved its backup.
+        let mut journal = self.sidebar_relocations()?;
+        journal.sequence += 1;
+        journal.pending.push(SidebarProjectRelocation {
+            sequence: journal.sequence,
+            source_path: from.to_owned(),
+            project_path: to.to_owned(),
+            name: name.to_owned(),
+        });
+        self.kv_set(
+            "app",
+            SIDEBAR_RELOCATIONS_KEY,
+            &serde_json::to_value(&journal)?,
+        )?;
+        Ok(journal.pending)
+    }
+
+    pub(crate) fn pending_sidebar_relocations(&self) -> Result<Vec<SidebarProjectRelocation>> {
+        Ok(self.sidebar_relocations()?.pending)
+    }
+
+    pub(crate) fn acknowledge_sidebar_relocation(&self, sequence: u64) -> Result<()> {
+        let mut journal = self.sidebar_relocations()?;
+        let before = journal.pending.len();
+        if sequence <= journal.sequence {
+            journal
+                .pending
+                .retain(|relocation| relocation.sequence > sequence);
+        }
+        if journal.pending.len() != before {
+            self.kv_set(
+                "app",
+                SIDEBAR_RELOCATIONS_KEY,
+                &serde_json::to_value(journal)?,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn matches_workspace_path(path: &str, expected: &str) -> bool {
+    let Some(path) = normalize_project_path(path) else {
+        return false;
     };
-    let parent = target.parent()?.canonicalize().ok()?;
-    normalize_project_path(parent.join(target.file_name()?).to_str()?)
+    let mut path = PathBuf::from(path);
+    // An imported link may dangle because even the old root's parent moved.
+    // Check its target spelling before requiring any part of it to exist.
+    for _ in 0..40 {
+        if path.to_str().and_then(normalize_project_path).as_deref() == Some(expected) {
+            return true;
+        }
+        let Some(resolved) = path.ancestors().find_map(|ancestor| {
+            let suffix = path.strip_prefix(ancestor).ok()?;
+            let resolved_prefix = ancestor.canonicalize().ok().or_else(|| {
+                let target = std::fs::read_link(ancestor).ok()?;
+                Some(ancestor.parent()?.join(target))
+            })?;
+            // Joining an empty suffix adds a slash, hiding a dangling link from read_link.
+            Some(
+                resolved_prefix
+                    .components()
+                    .chain(suffix.components())
+                    .collect::<PathBuf>(),
+            )
+        }) else {
+            break;
+        };
+        if resolved == path {
+            break;
+        }
+        path = resolved;
+    }
+    false
 }
 
 pub(super) fn relocate_project_path(
@@ -200,24 +302,36 @@ pub(super) fn relocate_project_path(
         }
         if owner == Some(source)
             || bound_path.as_deref() == Some(old)
-            || former_workspace_path(&path).as_deref() == Some(old)
+            || matches_workspace_path(&path, old)
         {
             moving_tasks.push(id);
         }
     }
-    let running_turn: bool = tx.query_row(
+    let running_work: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN sessions s ON s.id=t.session_id
-         WHERE s.project_id=?1 AND t.status='running')",
+         WHERE s.project_id=?1 AND t.status='running')
+         OR EXISTS(SELECT 1 FROM task_runs r JOIN sessions s ON s.id=r.session_id
+         WHERE s.project_id=?1 AND r.status='running')",
         [source],
         |row| row.get(0),
     )?;
-    if running_turn {
+    if running_work {
         return Err(ProjectRelocationBusy.into());
     }
     for id in &moving_tasks {
         if crate::scheduled::automation::running(db, id)? {
             return Err(ProjectRelocationBusy.into());
         }
+    }
+
+    let has_worktrees: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM worktrees w JOIN sessions s ON s.id=w.session_id
+         WHERE s.project_id=?1)",
+        [source],
+        |row| row.get(0),
+    )?;
+    if has_worktrees {
+        return Err(ProjectRelocationWorktrees.into());
     }
 
     if let Some(target) = target {

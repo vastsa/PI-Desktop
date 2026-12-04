@@ -114,6 +114,8 @@ for (const [locale, source] of [["en", enSource], ["zh-CN", zhSource], ["tr", tr
       "editSetPrimary",
       "editRelocationConflict",
       "editRelocationBusy",
+      "editRelocationWorktrees",
+      "editRelocationCapabilities",
     ]) {
       assert.match(source, new RegExp(`(?:\\b${key}|"${key}"):`));
     }

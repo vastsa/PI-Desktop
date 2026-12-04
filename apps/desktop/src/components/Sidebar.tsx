@@ -2830,10 +2830,7 @@ export function Sidebar({
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
           onSaved={(group, relocatedFrom) => {
-            if (relocatedFrom) {
-              useAppStore.getState().applyProjectRelocation(relocatedFrom, group.primaryPath, group.name);
-              return;
-            }
+            if (relocatedFrom) return;
             editProjectEntry(editProjectFor, group.name);
             // A promoted primary owns the group name from now on, so the entry
             // that opens there later already carries it.

@@ -576,12 +576,18 @@ journeys cover successful reads, saves and directory browsing.
   Repeat with a target that already has a chat, memory, a bound task, a custom
   name or separate sidebar preferences. On a case-insensitive volume, repeat
   with a target that differs from a registered spelling only by case. Retry
-  while a source chat is running, then let it finish and save again.
+  during a chat or an admitted task, then finish it and save again. Repeat
+  with an isolated Git chat and with disabled project capabilities after a
+  startup scan of the missing original. Interrupt sidebar delivery after a
+  commit, then restart or move the same project again.
 - **Expected**: The same project, session, transcript, memory, and scheduled
   task survive, and the workspace uses the new path before and after restart.
   An occupied target is rejected, the editor stays open, and both projects
-  keep their own data. A running source chat cannot change paths mid-turn,
-  and a pre-move session list cannot undo a committed move in the renderer.
+  keep their own data. An active chat or task cannot change paths mid-run.
+  Retained tabs and their settings follow committed moves in order; a stale
+  session list or sidebar write cannot undo them. Imported workspace aliases
+  follow the original even if its parent moved. Unsupported moves do not
+  change the project or re-enable its capabilities.
   Detaching a root from a multi-root project is unchanged.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `04-ux/08-component-spec.md`.
@@ -590,8 +596,10 @@ journeys cover successful reads, saves and directory browsing.
 - **Status**: Real host process and copied profile covered by
   `node --test scripts/e2e-project-relocation.mjs` (set
   `PI_DESKTOP_LEGACY_HOST_BIN` to the 0.23.1 executable for upgrade coverage).
-  Rendered edit, conflict, and workspace/session updates are covered by
-  `node scripts/e2e-project-edit.mjs --relocation` with controlled host IPC.
+  Rendered edit, conflict, and chained workspace/session updates are covered
+  by `node scripts/e2e-project-edit.mjs --relocation` with controlled Host IPC.
+  The desktop `sidebar-backup.test.mjs` and `sidebar-recovery.test.mjs` cover
+  the disk write and replay, including a lost acknowledgement.
 
 ## E2E-048c: Detach a project folder with chats and delete it
 

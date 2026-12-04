@@ -2179,6 +2179,8 @@ sklm: {
     "editDescription": "Un dossier retiré qui contient des discussions devient un projet distinct ; ses discussions sont conservées.",
     "editRelocationConflict": "Le dossier de destination contient déjà des données de projet. Aucune modification n’a été enregistrée.",
     editRelocationBusy: "Attendez la fin des conversations et des tâches de ce projet, puis réessayez.",
+    editRelocationWorktrees: "Déplacer ce projet rendrait ses conversations Git isolées inutilisables. Aucune modification n’a été enregistrée.",
+    editRelocationCapabilities: "Les réglages MCP ou Skill propres à ce projet ne peuvent pas être déplacés avec lui. Aucune modification n’a été enregistrée.",
     "editAction": "Enregistrer les modifications",
     "editSaving": "Enregistrement…",
     "editCancel": "Annuler",

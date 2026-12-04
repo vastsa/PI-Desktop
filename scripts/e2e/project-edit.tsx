@@ -14,19 +14,20 @@ const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en: { translation: en } }, initImmediate: false });
 const relocation = new URLSearchParams(location.search).get("relocation") === "true";
 const oldProject = { path: "/fixture/website", name: "Website" };
+const original = { path: "/fixture/original", name: "Original" };
 const destination = "/fixture/replacement";
 useAppStore.setState({
   sessions: relocation ? [{
-    id: "existing-chat", title: "Existing chat", projectPath: oldProject.path,
+    id: "existing-chat", title: "Existing chat", projectPath: original.path,
     createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", mode: "agent",
     messageCount: 1, thinkingLevel: "off", permissionMode: "inherit",
   }] : [],
-  workspace: relocation ? oldProject : null,
-  activeProjectPath: relocation ? oldProject.path : undefined,
+  workspace: relocation ? original : null,
+  activeProjectPath: relocation ? original.path : undefined,
   activeSessionId: relocation ? "existing-chat" : undefined,
-  openProjectPaths: [oldProject.path],
-  openProjects: relocation ? [oldProject] : [],
-  projectMeta: relocation ? { [oldProject.path]: { pinned: true }, [destination]: { archived: true } } : {},
+  openProjectPaths: [relocation ? original.path : oldProject.path],
+  openProjects: relocation ? [original] : [],
+  projectMeta: relocation ? { [original.path]: { pinned: true }, [destination]: { archived: true } } : {},
   runningSessions: { background: true },
 });
 
@@ -76,7 +77,8 @@ function inputName(value: string) {
 }
 
 async function openEditor() {
-  (await until(() => document.querySelector<HTMLButtonElement>(".projects-row"), "project row")).click();
+  (await until(() => [...document.querySelectorAll<HTMLButtonElement>(".projects-row")]
+    .find((row) => row.textContent?.includes("Website")) ?? null, "project row")).click();
   await click("Open actions for Website");
   (await until(() => document.querySelector<HTMLButtonElement>('[data-action="edit-project"]'), "edit action")).click();
   await until(() => {
@@ -95,10 +97,10 @@ globalThis.projectEditProbe = async () => {
     await until(() => useAppStore.getState().toasts.some((toast) =>
       toast.message === "The replacement folder already has project data. No changes were saved.",
     ), "localized conflict");
-    if (useAppStore.getState().workspace?.path !== oldProject.path) return { ok: false, conflictMovedWorkspace: true };
+    if (useAppStore.getState().workspace?.path !== original.path) return { ok: false, conflictMovedWorkspace: true };
     await until(() => button("Save changes")?.disabled === false, "retry enabled after conflict");
     // Removing the separate project's presentation data makes the retry safe.
-    useAppStore.setState({ projectMeta: { [oldProject.path]: { pinned: true } } });
+    useAppStore.setState({ projectMeta: { [original.path]: { pinned: true } } });
     const before = useAppStore.getState().sessions;
     const staleList = Promise.withResolvers<Awaited<ReturnType<typeof api.listSessions>>>();
     let listCalls = 0;
@@ -117,7 +119,8 @@ globalThis.projectEditProbe = async () => {
       state.openProjectPaths.length === 1 && state.openProjectPaths[0] === destination &&
       state.activeSessionId === "existing-chat" &&
       state.sessions[0]?.projectPath === destination &&
-      state.projectMeta[destination]?.pinned === true;
+      state.projectMeta[destination]?.pinned === true &&
+      JSON.parse(localStorage.getItem("pi.desktop.sidebarPreferences") ?? "{}").projectRelocationSequence === 2;
     return { ok: relocated, relocated, projectPath: state.workspace?.path, sessionPath: state.sessions[0]?.projectPath };
   }
   inputName("Website redesign");

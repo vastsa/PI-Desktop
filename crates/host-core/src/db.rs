@@ -48,7 +48,10 @@ pub use project_groups::{
     ProjectGroupContextRecord, ProjectGroupRecord, ProjectGroupRoot, RemoteWorkspace,
     REMOTE_PROJECT_PREFIX,
 };
-pub(crate) use project_path_migration::{ProjectRelocationBusy, ProjectRelocationConflict};
+pub(crate) use project_path_migration::{
+    matches_workspace_path, ProjectRelocationBusy, ProjectRelocationCapabilities,
+    ProjectRelocationConflict, ProjectRelocationWorktrees,
+};
 pub(crate) use repositories::{
     canonical_project_path, normalize_project_path, project_display_name,
     strip_obsolete_plan_approval_permission_mode, upsert_project_row, MAX_PROJECT_MEMORY_BYTES,

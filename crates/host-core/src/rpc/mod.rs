@@ -2170,12 +2170,35 @@ async fn handle_request(
             let mut st = state.lock().await;
             let updated = st
                 .db
-                .update_project_group(group_id, name, &folders, primary, &protected_paths)
+                .update_project_group(
+                    group_id,
+                    name,
+                    &folders,
+                    primary,
+                    &protected_paths,
+                    |from, to| {
+                        let has_override = |path| {
+                            st.mcp_servers.has_project_override(path)
+                                || st.user_skills.has_project_override(path)
+                        };
+                        if has_override(to) {
+                            return Err(crate::db::ProjectRelocationConflict(to.to_owned()).into());
+                        }
+                        if has_override(from) {
+                            return Err(crate::db::ProjectRelocationCapabilities.into());
+                        }
+                        Ok(())
+                    },
+                )
                 .map_err(|error| {
                     if error.is::<crate::db::ProjectRelocationConflict>() {
                         rpc_err(1008, error.to_string(), "CONFLICT")
                     } else if error.is::<crate::db::ProjectRelocationBusy>() {
                         rpc_err(1008, error.to_string(), "AGENT_BUSY")
+                    } else if error.is::<crate::db::ProjectRelocationWorktrees>() {
+                        rpc_err(1008, error.to_string(), "WORKTREE_MOVE_UNSUPPORTED")
+                    } else if error.is::<crate::db::ProjectRelocationCapabilities>() {
+                        rpc_err(1008, error.to_string(), "PROJECT_RELOCATION_CAPABILITIES")
                     } else {
                         rpc_err(1002, error.to_string(), "INVALID_PARAMS")
                     }
@@ -2192,6 +2215,25 @@ async fn handle_request(
                 }
             }
             Ok(json!(updated))
+        }
+        "project.sidebarRelocations.list" => {
+            let st = state.lock().await;
+            let relocations = st
+                .db
+                .pending_sidebar_relocations()
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            Ok(json!({ "relocations": relocations }))
+        }
+        "project.sidebarRelocations.ack" => {
+            let sequence = params
+                .get("sequence")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| rpc_err(1002, "sequence required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            st.db
+                .acknowledge_sidebar_relocation(sequence)
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            Ok(json!({ "ok": true }))
         }
         "project.group.rename" => {
             let id = params

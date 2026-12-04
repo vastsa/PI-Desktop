@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -224,5 +225,195 @@ test("running conversations and tasks must finish before their project can reloc
       sessionId: session.id, expectedProjectPath: currentPath,
     });
     await host.call("session.endTurn", { turnId: next.turnId, status: "completed", createNotification: false });
+  });
+});
+
+test("relocation refuses a project with an isolated Git conversation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pie-project-relocation-worktree-"));
+  const old = join(root, "old");
+  const next = join(root, "next");
+  const env = { ...process.env, HOME: root, USERPROFILE: root, GIT_CONFIG_NOSYSTEM: "1" };
+  const host = new Host(binary, join(root, "data"), { env });
+  const git = (...args) => execFileSync("git", ["-C", old, ...args], { env, stdio: "pipe" });
+  try {
+    await mkdir(old);
+    git("init", "-q", "-b", "main");
+    await writeFile(join(old, "fixture.txt"), "fixture\n");
+    git("add", "fixture.txt");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Seed");
+    await host.start();
+    const { group } = await host.call("project.group.create", { name: "Original", folders: [old] });
+    const { session } = await host.call("session.create", {
+      projectPath: old, title: "Isolated", isolated: true,
+    });
+    await rename(old, next);
+    await assert.rejects(host.call("project.group.update", {
+      groupId: group.id, name: "Moved", folders: [next], primary: next,
+    }), { errorCode: "WORKTREE_MOVE_UNSUPPORTED" });
+    assert.deepEqual((await host.call("project.groups.list")).groups, [group]);
+    await rename(next, old);
+    assert.ok((await host.call("worktree.pendingWork", { sessionId: session.id })).pending);
+  } finally {
+    await host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an imported task follows its original folder when the parent moves too", { skip: process.platform === "win32" }, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pie-project-relocation-alias-")));
+  const parent = join(root, "old");
+  const next = join(root, "next");
+  const original = join(parent, "project");
+  const firstAlias = join(root, "first-alias");
+  const secondAlias = join(root, "second-alias");
+  const parentAlias = join(root, "links", "parent-alias");
+  const host = new Host(binary, join(root, "data"), { env: { HOME: root, USERPROFILE: root } });
+  try {
+    await mkdir(original, { recursive: true });
+    const oldPath = await realpath(original);
+    await symlink(oldPath, firstAlias);
+    await symlink(firstAlias, secondAlias);
+    await mkdir(join(root, "links"));
+    await symlink("../old", parentAlias);
+    await host.start();
+    const { group } = await host.call("project.group.create", { name: "Original", folders: [original] });
+    const aliases = [firstAlias, secondAlias, join(parentAlias, "project")];
+    const { imported } = await host.call("scheduled.import", {
+      tasks: aliases.map((workspacePath, index) => ({
+        id: `alias-${index}`, title: `Alias ${index}`, prompt: "Fixture", cadence: "manual",
+        config: { workspacePath }, enabled: false,
+      })),
+    });
+    assert.equal(imported, aliases.length);
+    await rename(parent, next);
+    const moved = join(next, "project");
+    await host.call("project.group.update", {
+      groupId: group.id, name: group.name, folders: [moved], primary: moved,
+    });
+    const { tasks } = await host.call("scheduled.list");
+    assert.deepEqual(tasks.map(({ workspacePath }) => workspacePath), Array(aliases.length).fill(await realpath(moved)));
+  } finally {
+    await host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a legacy task admitted in the current project blocks relocation before its turn starts", async () => {
+  await withMovedProject(async ({ oldPath, moved, host, session, update }) => {
+    // Restore the fixture briefly so it is the host's active workspace at admission.
+    await rename(moved, oldPath);
+    await host.call("workspace.set", { path: oldPath });
+    const { task } = await host.call("scheduled.create", {
+      title: "Legacy unbound", prompt: "Fixture", cadence: "manual",
+    });
+    const run = await host.call("scheduled.run", { id: task.id });
+    const { session: active } = await host.call("session.get", { id: run.sessionId });
+    assert.equal(active.projectPath, session.projectPath);
+    await rename(oldPath, moved);
+    await assert.rejects(update(moved), { errorCode: "AGENT_BUSY" });
+    await host.call("scheduled.finishRun", { runId: run.runId, status: "completed" });
+    assert.equal((await update(moved)).relocatedFrom, session.projectPath);
+  });
+});
+
+test("a relocation cannot drop a source MCP override or take over a destination override", async () => {
+  await withMovedProject(async ({ root, oldPath, moved, host, group, session, update }) => {
+    const id = "fixture";
+    await host.call("mcp.upsert", { id, label: "Fixture", level: "global", transport: "stdio", command: "not-run" });
+    const source = session.projectPath;
+    const target = canonical(await realpath(moved));
+    const active = async (projectPath) =>
+      (await host.call("mcp.active", { projectPath })).servers.some((server) => server.id === id);
+    const setEnabled = (projectPath, enabled) =>
+      host.call("mcp.setEnabled", { id, level: "global", projectPath, enabled });
+    await setEnabled(target, false);
+    await assert.rejects(update(moved), { errorCode: "CONFLICT" });
+    assert.equal(await active(target), false);
+    await setEnabled(target, true);
+    await setEnabled(source, false);
+    await assert.rejects(update(moved), { errorCode: "PROJECT_RELOCATION_CAPABILITIES" });
+    assert.equal(await active(source), false);
+    assert.deepEqual((await host.call("project.groups.list")).groups, [group]);
+    await rename(moved, oldPath);
+    assert.equal(await active(source), false);
+    if (process.platform !== "win32") {
+      await setEnabled(source, true);
+      const alias = join(root, "source-alias");
+      await symlink(source, alias);
+      await setEnabled(alias, false);
+      await rename(oldPath, moved);
+      await assert.rejects(update(moved), { errorCode: "PROJECT_RELOCATION_CAPABILITIES" });
+      await rename(moved, oldPath);
+      assert.equal(await active(alias), false);
+    }
+  });
+});
+
+test("incomplete and missing project scans preserve disabled local capabilities", async () => {
+  await withMovedProject(async ({ oldPath, moved, host, session, update }) => {
+    await rename(moved, oldPath);
+    const selected = { level: "project", projectPath: session.projectPath };
+    const { server } = await host.call("mcp.upsert", {
+      ...selected, id: "local", label: "Local", transport: "stdio", command: "not-run",
+    });
+    const { skill } = await host.call("skills.create", {
+      ...selected, name: "Local Skill", body: "Fixture",
+    });
+    await host.call("mcp.setEnabled", { ...selected, id: server.id, enabled: false });
+    await host.call("skills.setEnabled", { ...selected, id: skill.id, enabled: false });
+    const config = await readFile(server.path);
+    try {
+      await writeFile(server.path, "{");
+      assert.deepEqual((await host.call("mcp.active", selected)).servers, []);
+    } finally {
+      await writeFile(server.path, config);
+    }
+    assert.equal((await host.call("mcp.list", selected)).servers[0].enabled, false);
+    if (process.platform !== "win32" && process.getuid() !== 0) {
+      const dirs = ["servers", "skills"].map((leaf) => join(oldPath, ".agents", leaf));
+      try {
+        await Promise.all(dirs.map((dir) => chmod(dir, 0o400)));
+        assert.deepEqual((await host.call("mcp.active", selected)).servers, []);
+        assert.deepEqual((await host.call("skills.active", selected)).skills, []);
+      } finally {
+        await Promise.all(dirs.map((dir) => chmod(dir, 0o700)));
+      }
+      assert.equal((await host.call("mcp.list", selected)).servers[0].enabled, false);
+      assert.equal((await host.call("skills.list", selected)).skills[0].enabled, false);
+    }
+    await rename(oldPath, moved);
+    await host.restart();
+    assert.deepEqual((await host.call("mcp.active", selected)).servers, []);
+    assert.deepEqual((await host.call("skills.active", selected)).skills, []);
+    await assert.rejects(update(moved), { errorCode: "PROJECT_RELOCATION_CAPABILITIES" });
+    await rename(moved, oldPath);
+    assert.equal((await host.call("mcp.list", selected)).servers[0].enabled, false);
+    assert.equal((await host.call("skills.list", selected)).skills[0].enabled, false);
+  });
+});
+
+test("committed relocations are recoverable after restart until the sidebar persists them", async () => {
+  await withMovedProject(async ({ root, moved, host, group, session }) => {
+    const firstPath = canonical(await realpath(moved));
+    await host.call("project.group.update", {
+      groupId: group.id, name: "Moved", folders: [moved], primary: moved,
+    });
+    await host.restart();
+    const last = join(root, "last");
+    await rename(moved, last);
+    const lastPath = canonical(await realpath(last));
+    const expected = [
+      { sequence: 1, sourcePath: session.projectPath, projectPath: firstPath, name: "Moved" },
+      { sequence: 2, sourcePath: firstPath, projectPath: lastPath, name: "Last" },
+    ];
+    const next = await host.call("project.group.update", {
+      groupId: group.id, name: "Last", folders: [last], primary: last,
+    });
+    assert.deepEqual(next.sidebarRelocations, expected);
+    assert.deepEqual((await host.call("project.sidebarRelocations.list")).relocations, expected);
+    await host.call("project.sidebarRelocations.ack", { sequence: 1 });
+    assert.deepEqual((await host.call("project.sidebarRelocations.list")).relocations, expected.slice(1));
+    await host.call("project.sidebarRelocations.ack", { sequence: 2 });
+    assert.deepEqual((await host.call("project.sidebarRelocations.list")).relocations, []);
   });
 });

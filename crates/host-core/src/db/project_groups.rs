@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
+use super::project_path_migration::SidebarProjectRelocation;
 use super::repositories::{
     canonical_project_path, normalize_project_memory_entries, project_display_name,
     render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
@@ -84,6 +85,8 @@ pub(crate) struct ProjectGroupUpdate {
     pub group: ProjectGroupRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relocated_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_relocations: Option<Vec<SidebarProjectRelocation>>,
 }
 
 fn group_from_value(raw: &str) -> Result<ProjectGroupRecord> {
@@ -351,6 +354,7 @@ impl Database {
         paths: &[String],
         primary: Option<&str>,
         protected_paths: &[&str],
+        check_relocation: impl FnOnce(&str, &str) -> Result<()>,
     ) -> Result<ProjectGroupUpdate> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_GROUP_NAME_CHARS {
@@ -370,6 +374,7 @@ impl Database {
             return Ok(ProjectGroupUpdate {
                 group,
                 relocated_from: None,
+                sidebar_relocations: None,
             });
         }
         let current_primary = canonical_project_path(&current.primary_path)
@@ -480,13 +485,16 @@ impl Database {
                 removed_without_sessions.push(*path);
             }
         }
-        if let Some(source) = relocated_from.as_deref() {
+        let sidebar_relocations = if let Some(source) = relocated_from.as_deref() {
+            check_relocation(source, &primary)?;
             super::project_path_migration::relocate_project_path(self, &tx, source, &primary)?;
+            Some(self.record_sidebar_relocation(source, &primary, name)?)
         } else {
             for path in &ordered {
                 self.ensure_project(path, false)?;
             }
-        }
+            None
+        };
 
         if current.legacy && ordered.len() == 1 {
             self.conn
@@ -504,6 +512,7 @@ impl Database {
             return Ok(ProjectGroupUpdate {
                 group: legacy,
                 relocated_from,
+                sidebar_relocations,
             });
         }
 
@@ -584,6 +593,7 @@ impl Database {
         Ok(ProjectGroupUpdate {
             group,
             relocated_from,
+            sidebar_relocations,
         })
     }
 

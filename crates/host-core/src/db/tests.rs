@@ -1688,6 +1688,7 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             ],
             None,
             &[],
+            |_, _| Ok(()),
         )
         .unwrap()
         .group;
@@ -1717,6 +1718,7 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             &[second.to_string_lossy().into()],
             None,
             &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1734,6 +1736,7 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             &[primary.to_string_lossy().into()],
             None,
             &[],
+            |_, _| Ok(()),
         )
         .expect("a root with chats can be detached from the group")
         .group;
@@ -1793,6 +1796,7 @@ fn project_group_update_switches_the_primary_root() {
             &all_folders(),
             Some(&canonical_member),
             &[],
+            |_, _| Ok(()),
         )
         .unwrap()
         .group;
@@ -1840,6 +1844,7 @@ fn project_group_update_switches_the_primary_root() {
             std::slice::from_ref(&canonical_primary),
             Some(&canonical_member),
             &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1852,6 +1857,7 @@ fn project_group_update_switches_the_primary_root() {
             std::slice::from_ref(&canonical_primary),
             None,
             &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1900,6 +1906,7 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
             ],
             Some(&canonical_replacement),
             &[],
+            |_, _| Ok(()),
         )
         .expect("a root the group already owns may be missing on disk")
         .group;
@@ -1916,6 +1923,7 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
             &[replacement.to_string_lossy().into()],
             Some(&canonical_replacement),
             &[],
+            |_, _| Ok(()),
         )
         .expect("the stale root can be dropped from the group")
         .group;
@@ -1935,6 +1943,7 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
             ],
             Some(&canonical_replacement),
             &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1980,12 +1989,14 @@ fn project_group_relocation_rolls_back_a_failed_group_write() {
             std::slice::from_ref(&replacement),
             Some(&replacement),
             &[],
+            |_, _| Ok(()),
         )
     };
     assert!(save()
         .unwrap_err()
         .to_string()
         .contains("test group write failure"));
+    assert!(db.pending_sidebar_relocations().unwrap().is_empty());
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(group.primary_path.as_str())
@@ -2143,6 +2154,7 @@ fn editing_a_legacy_project_with_an_extra_folder_upgrades_it_to_a_group() {
             ],
             None,
             &[],
+            |_, _| Ok(()),
         )
         .unwrap()
         .group;

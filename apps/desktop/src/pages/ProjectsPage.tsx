@@ -49,6 +49,7 @@ export function ProjectsPage() {
   const workspace = useAppStore((s) => s.workspace);
   const openProjectPaths = useAppStore((s) => s.openProjectPaths);
   const projectMeta = useAppStore((s) => s.projectMeta);
+  const projectRelocationRevision = useAppStore((s) => s.projectRelocationRevision);
   const openProject = useAppStore((s) => s.openProject);
   const activateProject = useAppStore((s) => s.activateProject);
   const clearProject = useAppStore((s) => s.clearProject);
@@ -122,7 +123,7 @@ export function ProjectsPage() {
     return () => {
       canceled = true;
     };
-  }, [sessions]);
+  }, [sessions, projectRelocationRevision]);
 
   const items = useMemo(
     () =>
@@ -644,7 +645,6 @@ export function ProjectsPage() {
           onClose={() => setEditProjectFor(null)}
           onSaved={(group, relocatedFrom) => {
             if (relocatedFrom) {
-              useAppStore.getState().applyProjectRelocation(relocatedFrom, group.primaryPath, group.name);
               const previous = normalizeProjectPath(relocatedFrom);
               const next = normalizeProjectPath(group.primaryPath);
               setOpenPath((path) => normalizeProjectPath(path) === previous ? group.primaryPath : path);

@@ -661,10 +661,13 @@ visually distinct from list content.
   tag moves with it, and the host stores the promoted folder as the group's
   primary root on save. When the only local folder was moved outside the app,
   add the replacement, make it Primary, remove the stale row, and save once.
-  The same project and its chats follow the new path. A replacement that
-  already holds project data or separate sidebar settings leaves the editor
-  open with a conflict and saves nothing. Wait for running chats and tasks in
-  the source project to finish before retrying. If the old folder still
+  The same project, chats, and sidebar settings follow the new path, even if
+  the app closes before the sidebar is saved. A replacement that already holds
+  project data or separate settings leaves the editor open with a conflict
+  and saves nothing. Wait for running chats and tasks in the source project to
+  finish before retrying. For isolated Git chats or project-specific MCP or
+  Skill settings, the editor explains why it cannot safely save the move.
+  If the old folder still
   exists or either list has multiple roots, normal folder editing still
   applies. A remote project keeps its host-owned
   binding and shows no promotion action. Background session or run-status updates

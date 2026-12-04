@@ -2189,6 +2189,8 @@ sklm: {
     editDescription: "Sohbetleri olan bir klasör kaldırıldığında ayrı bir proje olur; sohbetleri korunur.",
     editRelocationConflict: "Hedef klasörde zaten proje verileri var. Hiçbir değişiklik kaydedilmedi.",
     editRelocationBusy: "Bu projenin sohbetleri ve görevleri tamamlandıktan sonra yeniden deneyin.",
+    editRelocationWorktrees: "Bu proje taşınırsa yalıtılmış Git sohbetleri çalışmaz. Hiçbir değişiklik kaydedilmedi.",
+    editRelocationCapabilities: "Bu projeye özel MCP veya Skill ayarları projeyle birlikte taşınamaz. Hiçbir değişiklik kaydedilmedi.",
     editAction: "Değişiklikleri kaydet",
     editSaving: "Kaydediliyor…",
     editCancel: "İptal",

@@ -42,7 +42,7 @@ try {
       try { return {ok:true,data:await fn(event,...args)}; }
       catch(error) { return {ok:false,error:{message:error.message,code:'PERMISSION_DENIED'}}; }
     });
-    registerSidebarPreferencesIpc({dataDir:join(root,'data'),registrar:{handleWithEvent:handle,
+    registerSidebarPreferencesIpc({dataDir:join(root,'data'),getHost:()=>null,waitForProjectUpdates:async()=>{},registrar:{handleWithEvent:handle,
       assertMainWindowSender:event => {
         if(event.sender !== primary?.webContents || event.senderFrame !== primary.webContents.mainFrame) throw new Error('Untrusted sender');
       }

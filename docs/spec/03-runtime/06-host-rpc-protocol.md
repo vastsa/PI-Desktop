@@ -288,16 +288,26 @@ type ToolBudgetHealth = {
   suppressed; removed roots with chats remain standalone projects.
   An edit replacing the only local root with one other root relocates its
   project only if the old path is missing. Successful updates return
-  `{ group, relocatedFrom? }`; `relocatedFrom` is the old path and is absent
-  on ordinary edits. The host retains the original project row, moves the
+  `{ group, relocatedFrom?, sidebarRelocations? }`; `relocatedFrom` is the old
+  path and both optional fields are absent on ordinary edits. The host retains
+  the original project row, moves the
   active workspace if it was that root, and rejects independent sessions,
   tasks, memory, custom project settings, and another group's root or alias
   on the destination with `CONFLICT`. Matching a canonical `protectedPaths`
   entry likewise means the destination has preferences. A running source turn
-  or scheduled run returns `AGENT_BUSY`; inability to inspect the original
-  path is an error, not an ordinary replacement.
+  or admitted scheduled run returns `AGENT_BUSY`. Isolated Git sessions or
+  source MCP/Skill overrides return `WORKTREE_MOVE_UNSUPPORTED` or
+  `PROJECT_RELOCATION_CAPABILITIES`, respectively. Inability to inspect the
+  original path is an error, not an ordinary replacement.
   Rejection or a failed database write leaves the original group and its
   data unchanged. Multi-root edits and remote bindings are unchanged.
+- `project.sidebarRelocations.list` — returns
+  `{ relocations: [{ sequence, sourcePath, projectPath, name }] }`, in commit
+  order. A successful relocation returns the same pending list so a later
+  editor response cannot skip an earlier move.
+- `project.sidebarRelocations.ack({ sequence })` — Main acknowledges all pending
+  moves up to that sequence only after it has durably saved the matching sidebar
+  layout. Repeating an acknowledgement is harmless.
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores

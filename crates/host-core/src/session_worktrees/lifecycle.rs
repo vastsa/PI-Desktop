@@ -292,6 +292,7 @@ pub async fn create_session_worktree(
     session_id: &str,
     project_path: &str,
 ) -> Result<CreatedWorktree, WorktreeError> {
+    let expected_project = crate::db::canonical_project_path(project_path);
     let project = Path::new(project_path);
     let repo = probe(git, project).await?;
     let project_had_uncommitted_changes = !merge::worktree_status(git, project).await?.is_empty();
@@ -316,6 +317,16 @@ pub async fn create_session_worktree(
 
     let row = {
         let st = state.lock().await;
+        if expected_project.is_none()
+            || sessions::session_summary(&st.db, session_id)?
+                .and_then(|session| session.project_path)
+                != expected_project
+        {
+            return Err(WorktreeError::new(
+                "WORKTREE_MOVE_UNSUPPORTED",
+                "the project folder changed while creating the isolated session",
+            ));
+        }
         let port = registry::next_port_base(&st.db, port_is_free)?;
         registry::insert(
             &st.db,
