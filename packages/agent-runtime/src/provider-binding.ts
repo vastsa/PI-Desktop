@@ -294,9 +294,11 @@ export function copilotRequestHeaders(
   if (provider.vendorKey?.trim().toLowerCase() !== "github-copilot") {
     return undefined;
   }
+  // Tool activation can append a system update after genuine user steering.
+  const messages = context.messages.filter((message) => message.role !== "system");
   return buildCopilotDynamicHeaders({
-    messages: context.messages,
-    hasImages: hasCopilotVisionInput(context.messages),
+    messages,
+    hasImages: hasCopilotVisionInput(messages),
   });
 }
 

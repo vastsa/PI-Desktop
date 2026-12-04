@@ -1320,7 +1320,7 @@ See ADR 0061.
 - Compaction is inline again: background pre-computation, its 70% limit, the increment-scoped trigger, and the three idle call sites are deleted, and `prepareNextTurn()` compacts when the context crosses `hardLimit` or the model called `new_context`, matching Codex's `should_roll_over`.
 - A checkpoint carries the summary plus recent user messages, unfiltered so no message leaves model context uncovered, retained newest-first to 20,000 tokens with the crossing message truncated rather than dropped and assistant messages taking their tool calls so no orphaned call reaches a provider.
 - Both Codex families ship — the summary path and a `fresh_window` rollover with a fixed marker — behind an internal switch (`PI_DESKTOP_COMPACTION_STRATEGY`) absent from settings and i18n, because no user can judge that trade-off from a settings row.
-- `new_context` is parameterless, sits on the no-confirmation allowlist, and is never assignable to a subagent; two budget reminders ride the turn's system prompt, `compaction_end` carries `mark`, and every successful compaction raises one warning toast, while decision D203 / ADR 0064 amend D200 / ADR 0061 and restore D158 / ADR 0030's visibility property.
+- `new_context` is parameterless, sits on the no-confirmation allowlist, and is never assignable to a subagent; two budget reminders are added to the model request (see ADR 0064 for adapter-specific placement), `compaction_end` carries `mark`, and every successful compaction raises one warning toast, while decision D203 / ADR 0064 amend D200 / ADR 0061 and restore D158 / ADR 0030's visibility property.
 See ADR 0064.
 
 ## 2026-08-06 — Bounded subagents behind a `Task` tool

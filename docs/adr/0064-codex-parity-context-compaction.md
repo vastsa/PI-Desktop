@@ -42,12 +42,16 @@ retained-tail recovery, and ADR 0061's model-window budgets and `buildCheckpoint
    no-confirmation allowlist.
 5. **Two-tier reminders, once each per window.** A remaining-budget reminder asks
    the model to close out and a second tells it to write down what must survive,
-   both claims reset when a checkpoint is installed, and the reminder is appended to
-   the turn's system prompt and restored afterwards, so it never enters the
-   transcript or durable history.
+   both claims reset when a checkpoint is installed. Adapters that retain system
+   updates in place receive a system section; other adapters fold those updates
+   into the reusable prefix, so they receive a request-only user-form reminder
+   after any steering. The reminder does not affect who initiated the request.
 6. **The whole checkpoint chain is durable.** Transcript reads and writes cover
    every record, session detail carries `compactions` with `compaction` as its last
-   element, and forks validate and remap every record.
+   element, and forks validate and remap every record. A correction received during
+   the durable write can narrow the running model view of that checkpoint, but it
+   does not add or rewrite a durable checkpoint. Later compaction uses the durable
+   version as its starting point, just as it would after a restart.
 7. **One transcript row per compaction, and a warning every time.**
    `compaction_end` carries `mark?: ContextCompactionMark` instead of a status and
    drops `phase`, a `kind: "compaction"` entry follows its anchor message, and a
@@ -58,16 +62,17 @@ controls.
 
 ### Deliberate deviations from Codex
 
-- **Summary position.** pi-agent-core emits the summary before the retained tail,
-  and that order is not ours to choose.
+- **Summary position.** An ordinary active-turn summary follows the original
+  goal, so the model sees the checkpoint as the current state rather than a
+  reason to start over. Recovery notices and provider-specific reasoning replay
+  keep the summary-first order.
 - **Task boundary.** ADR 0136 narrows the retained tail, so an active turn keeps
   only its latest user message and a completed-turn checkpoint has an empty tail.
 - **`hardLimit` derivation.** We keep ADR 0030's window-minus-reserve number,
   because we have no separate full-window guard and an oversized request is a hard
   provider error.
 - **Tool registration and reminders.** `new_context` is registered in both
-  families, and reminder thresholds derive from `hardLimit` with our own wording,
-  delivered as a per-turn system-prompt append rather than synthetic history.
+  families, and reminder thresholds derive from `hardLimit` with our own wording.
 
 ## Consequences
 
