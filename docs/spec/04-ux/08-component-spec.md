@@ -3746,7 +3746,9 @@ Anatomy:
 - Active Skill commands use `/skill:<id>` for builtin, plugin, and user Skills.
   Completion inserts an atomic chip and a space for arguments. Sending resolves the chip to the unchanged
   Skill ID. Copying or cutting a selection containing a Skill writes its
-  `/skill:<id>` command as plain text, preserving the surrounding selection.
+  `/skill:<id>` command as plain text. If the selected text touches either side
+  of the chip, insert the same separating space used at send time. Preserve
+  existing whitespace and include only the selected text.
   Undoing a cut restores the chip. Unprefixed names are not Skill aliases; existing app commands and
   prompt templates keep their names. Saved Skill mentions remain unchanged.
 - A whitespace-delimited `/` later in the draft offers active Skills only.
@@ -4786,6 +4788,8 @@ has zero length in the draft and clipboard. Inserting a break or deleting it
 must remain one native undo step: undo restores the previous text and caret,
 and redo repeats the edit without introducing an extra newline. Plain Enter in
 multiline mode and Shift+Enter preserve the same line and caret positions.
+If the browser refuses the edit, keep the draft, selection and undo history
+intact and tell the user they can retry.
 IME preedit and candidate confirmation must not send or rewrite the draft.
 
 ### Dialog long-text containment

@@ -401,6 +401,7 @@ export const tr = {
     removeFileReference: "{{name}} dosya başvurusunu kaldır",
     directoryReference: "Klasör",
     directoryPasteUnavailable: "Kopyalanan klasörün tam yolu alınamıyor. Klasörü giriş alanına sürükleyin.",
+    lineBreakFailed: "Satır sonu eklenemedi. Lütfen tekrar deneyin.",
     removePluginMark: "{{name}} öğesini kaldır",
     pluginTriggerMenu: "Eklenti önerileri",
     messageAttachments: "Bu iletideki ekler",

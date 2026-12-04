@@ -11,11 +11,13 @@ import { I18nextProvider } from "react-i18next";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { editorSelectionRange } from "../../apps/desktop/src/features/chat/composer/editor";
 
 type Snapshot = {
   value: string;
   dom: string;
+  lastError?: { id: number; message: string };
   caret: number;
   /** Distinct painted line tops of a range over the whole editor. */
   lineTops: number[];
@@ -78,7 +80,7 @@ function Fixture() {
         onPaste={noop}
         onAcceptCompletion={completions.acceptCompletion}
         onSubmit={noop}
-        onInsertNewline={() => draft.insertNewlineInEditor()}
+        onInsertNewline={draft.insertNewlineInEditor}
         onHistoryNavigate={() => false}
         onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
         onCompositionStart={() => draft.setComposing(true)}
@@ -126,6 +128,7 @@ function describe(value: string): Snapshot {
   return {
     value,
     dom: element.innerHTML,
+    lastError: useAppStore.getState().toasts.filter((toast) => toast.variant === "error").at(-1),
     caret: editorSelectionRange(element).start,
     lineTops,
     invisibleChars,

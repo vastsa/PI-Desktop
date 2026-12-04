@@ -81,6 +81,10 @@ const model = "fixture-discovered";
 const manualModel = "fixture-manual";
 const marker = "offline-local-file-marker";
 const finished = "Read finished without internet";
+const skillId = "offline-review";
+const skillArgument = "Review the offline fixture.";
+const skillBody = "Local Skill document marker: zebra-4721.";
+const skillFinished = "Local Skill instructions loaded";
 const mcpName = "local_echo";
 const mcpTestName = "connection_probe";
 const mcpToolNames = [mcpName];
@@ -143,19 +147,24 @@ const provider = createServer(async (req, res) => {
   modelRequests.push(request);
   const latestPrompt = request.messages.findLast((message) => message.role === "user");
   const isMcpTurn = JSON.stringify(latestPrompt?.content ?? "").includes(mcpPrompt);
+  const isSkillTurn = JSON.stringify(latestPrompt?.content ?? "").includes(skillArgument);
   const crashProbe = testSidecarCrash && crashProbes.find(({ prompt }) => latestPrompt?.content === prompt);
   const isFollowUp = testSidecarCrash && latestPrompt?.content === followUpPrompt;
   if (isMcpTurn) mcpModelRequests.push(request);
   const sawTool = request.messages.at(-1)?.role === "tool";
-  const toolName = isMcpTurn ? mcpTool : "read";
-  const tool = request.tools?.find((entry) => entry.function?.name?.toLowerCase() === toolName);
+  const turn = isSkillTurn
+    ? { tool: "skill", args: { id: skillId }, callId: "call_local_skill", reply: skillFinished }
+    : isMcpTurn
+      ? { tool: mcpTool, args: {}, callId: mcpCallId, reply: mcpFinished }
+      : { tool: "read", args: { path: "note.txt" }, callId: "call_local_read", reply: finished };
+  const tool = request.tools?.find((entry) => entry.function?.name?.toLowerCase() === turn.tool);
   const delta = sawTool
-    ? { role: "assistant", content: isMcpTurn ? mcpFinished : finished }
+    ? { role: "assistant", content: turn.reply }
     : {
         role: "assistant",
         tool_calls: [{
-          index: 0, id: isMcpTurn ? mcpCallId : "call_local_read", type: "function",
-          function: { name: tool?.function.name ?? toolName, arguments: JSON.stringify(isMcpTurn ? {} : { path: "note.txt" }) },
+          index: 0, id: turn.callId, type: "function",
+          function: { name: tool?.function.name ?? turn.tool, arguments: JSON.stringify(turn.args) },
         }],
       };
   const frame = (change, reason) => "data: " + JSON.stringify({
@@ -229,6 +238,13 @@ desktopChecks: try {
   try {
     await setupHost.start();
     await setupHost.call("workspace.set", { path: workspace });
+    if (!testSidecarCrash) {
+      const { skill } = await setupHost.call("skills.create", {
+        level: "project", projectPath: workspace, shape: "directory", id: skillId,
+        name: "Offline review", description: "Review offline fixtures.", body: skillBody,
+      });
+      assert.ok((await readFile(skill.path, "utf8")).includes(skillBody));
+    }
     await setupHost.call("settings.set", {
       closeBehavior: "quit",
       language: "en",
@@ -488,6 +504,31 @@ desktopChecks: try {
   await click(".settings-dialog-close");
   await click(`[data-sidebar-session-row="${session.id}"]`);
   await until(() => evaluate("Boolean(document.querySelector('.composer-input[contenteditable=true]'))"), "session composer");
+  const selectCommand = (command) => evaluate(`(() => {
+    const option = Array.from(document.querySelectorAll(".composer-autocomplete.is-open [role=option]"))
+      .find(row => row.getClientRects().length && row.querySelector(".composer-ac-name")?.textContent === ${JSON.stringify(command)});
+    if (!option) return false;
+    option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  const skillCommand = `/skill:${skillId}`;
+  const beforeSkill = modelRequests.length;
+  await evaluate('document.querySelector(".composer-input").focus()');
+  await typeComposer(skillCommand.slice(0, -1));
+  await until(() => selectCommand(skillCommand), "select installed project Skill");
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-input [data-skill="${skillId}"]'))`), "installed Skill chip");
+  await typeComposer(skillArgument);
+  assert.equal(modelRequests.length, beforeSkill, "Selecting and editing must not run the Skill");
+  await click(".send-btn");
+  await until(async () => JSON.stringify(await invoke(IPC.invoke.sessionGet, session.id)).includes(skillFinished), "completed local Skill turn");
+  const skillTurns = modelRequests.slice(beforeSkill).filter(request => typeof request === "object");
+  assert.ok(skillTurns[0]?.tools.some(tool => tool.function?.name === "Skill"));
+  const skillPrompt = skillTurns[0].messages.findLast(message => message.role === "user").content;
+  assert.ok(skillPrompt.includes(`"${skillId}"`) && skillPrompt.includes(skillArgument), "Missing Skill invocation or arguments");
+  assert.ok(skillTurns.some(request => request.messages.some(message =>
+    message.role === "tool" && message.tool_call_id === "call_local_skill" && JSON.stringify(message.content).includes(skillBody))),
+    "The real Skill tool must return the installed document");
+  console.log("PASS offline composer selected the installed project Skill and the runtime loaded its local document");
   await click('.composer-permission button[aria-haspopup="menu"]');
   await clickText('.composer-permission-menu button[role="menuitemradio"]', "Ask every time");
   await until(() => evaluate("document.querySelector('.composer-permission .mode-chip')?.innerText.trim() === 'Ask every time'"),
@@ -498,14 +539,7 @@ desktopChecks: try {
   await typeComposer(command.slice(0, -1));
   await until(async () => {
     await until(menuOpen, "slash command menu");
-    const selected = await evaluate(`(() => {
-      const option = Array.from(document.querySelectorAll(".composer-autocomplete.is-open [role=option]"))
-        .find(row => row.getClientRects().length &&
-          row.querySelector(".composer-ac-name")?.textContent === ${JSON.stringify(command)});
-      if (!option) return false;
-      option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      return true;
-    })()`);
+    const selected = await selectCommand(command);
     if (selected) return true;
     // A just-opened menu can still use the catalog cached before MCP was saved.
     // Reopen through the editor so it can reload the catalog when that cache expires.

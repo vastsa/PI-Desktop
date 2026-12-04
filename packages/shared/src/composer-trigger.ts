@@ -288,6 +288,11 @@ function directoryPromptReference(path: string): string {
   return `<dir>${escaped}</dir>`;
 }
 
+/** Keep a serialized reference separate from adjacent non-whitespace text. */
+export function composerTokenSeparator(neighbor: string | undefined): string {
+  return neighbor && !/\s/.test(neighbor) ? " " : "";
+}
+
 /** Canonical slash/at token for a catalog mention, never a filesystem path. */
 export function composerMentionText(reference: { kind?: string; path: string }): string | null {
   if (reference.kind === "skill") return `/skill:${reference.path}`;
@@ -324,9 +329,9 @@ export function serializeInlineComposerFileReferences(
     let index = content.indexOf(token);
     while (index !== -1) {
       const nextChar = content[index + token.length];
-      const separator = nextChar && !/\s/.test(nextChar) ? " " : "";
+      const separator = composerTokenSeparator(nextChar);
       const previousChar = content[index - 1];
-      const lead = mention && previousChar && !/\s/.test(previousChar) ? " " : "";
+      const lead = mention ? composerTokenSeparator(previousChar) : "";
       content =
         content.slice(0, index) +
         lead +

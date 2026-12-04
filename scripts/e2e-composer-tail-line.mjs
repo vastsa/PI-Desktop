@@ -37,6 +37,7 @@ try {
     },
     alias: {
       "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"),
+      "@pi-desktop/shared": join(root, "packages/shared/src/index.ts"),
       react: join(root, "apps/desktop/node_modules/react"),
       "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
     },
@@ -267,6 +268,42 @@ app.whenReady().then(async () => {
     await checkEnd("\\n\\n", "two consecutive empty lines");
     await type("x");
     await checkEnd("\\n\\nx", "type after consecutive breaks");
+
+    // A refused editing command must report the failure without consuming
+    // existing text or bypassing the native undo stack. Retry the same key.
+    for (const [command, atEnd] of [["insertHTML", true], ["insertLineBreak", false]]) {
+      const original = atEnd ? "ab" : "ab\\ncd";
+      const expected = atEnd ? "ab\\n" : "ab\\n\\ncd";
+      await js("globalThis.composerTailReset(" + JSON.stringify(original) + ")");
+      if (!atEnd) await clickLine(1);
+      const previousError = (await state()).lastError?.id;
+      await js("document.execCommand = function(name, ...args) { return name === " + JSON.stringify(command) +
+        " ? false : Document.prototype.execCommand.call(this, name, ...args); }; true");
+      try { await press("Enter"); } finally { await js("delete document.execCommand"); }
+      const refused = await state();
+      expect(refused.value === original && refused.caret === 2 &&
+        refused.lastError?.message === "chat.lineBreakFailed" && refused.lastError.id !== previousError,
+        "refused " + command + ": keep draft and caret and show retry feedback", refused);
+      await press("Enter");
+      const inserted = await state();
+      expect(inserted.value === expected && inserted.caret === 3, "retry " + command, inserted);
+      window.webContents.undo();
+      const undone = await state();
+      expect(undone.value === original && undone.caret === 2, "undo retry " + command, undone);
+      window.webContents.redo();
+      const redone = await state();
+      expect(redone.value === expected && redone.caret === 3, "redo retry " + command, redone);
+    }
+
+    await js("globalThis.composerTailReset('原文')");
+    await type("保留选区");
+    await js("const last = document.querySelector('.composer-input').lastChild; " +
+      "getSelection().setBaseAndExtent(last, last.length - 4, last, last.length); document.execCommand = () => false; true");
+    try { await press("Enter"); } finally { await js("delete document.execCommand"); }
+    const preserved = await js("[document.querySelector('.composer-input').textContent, getSelection().toString()]");
+    expect(preserved[0] === "原文保留选区" && preserved[1] === "保留选区", "refused break keeps selected text", preserved);
+    window.webContents.undo();
+    await checkEnd("原文", "the refused break must not occupy an undo step");
 
     if (failures.length > 0) {
       console.error("COMPOSER_TAIL_LINE " + JSON.stringify({ ok: false, failures }));

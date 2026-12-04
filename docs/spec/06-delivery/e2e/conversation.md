@@ -378,7 +378,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Acceptance**: C (composer send)
 - **Milestone**: M2
 - **Status**: `pnpm test:e2e:composer-tail-line` checks native multiline edits,
-  deletion, undo/redo, caret position and simulated IME in Electron. On Galaxy
+  deletion, undo/redo, caret position and simulated IME in Electron. If the
+  native edit is refused in the middle or at the end, verify that the draft
+  and selection are unchanged, a retry is offered, and the next successful
+  Enter can be undone and redone. On Galaxy
   Kylin V10 SP1 ARM64, repeat with a real Chinese IME: confirm candidates,
   leave the final line empty, delete it, undo, redo and resume typing. Check
   the exact sent text and that candidate confirmation never submits early.
@@ -1414,7 +1417,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. With public network access disconnected, select
   an installed Skill, type arguments, and copy a selection spanning the chip:
-  the plain text keeps `/skill:<id>` and the selected arguments. Cut the chip
+  the plain text keeps `/skill:<id>` and the selected arguments. Remove the
+  spaces around the chip, cut the draft, paste as plain text and submit: the
+  same Skill must resolve with the same arguments as a direct send. Cut the chip
   and undo to restore its identity. Delete and undo its chip, then switch
   sessions and restore the draft. No turn starts until explicit submission.
   The restored chip sends `/skill:<id>` without becoming a file attachment; sending
@@ -1436,7 +1441,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Source-covered (`composer-placeholder-context.test.mjs`);
   slash-menu layout covered by `pnpm test:e2e:composer-autocomplete` after
   `pnpm build:js` (real React/Chromium and production CSS, deterministic command
-  fixtures; no provider required). Full provider/session scenario Draft;
+  fixtures; no provider required). `pnpm test:e2e:pie-code-offline` installs a
+  project Skill and verifies that explicit submission loads its on-disk body
+  through the real Skill tool using a loopback provider and a denying proxy.
+  Full provider/session scenario Draft;
   branch runs do not replace post-integration E2E
 
 ### Connected MCP slash selection (#1377)

@@ -46,6 +46,7 @@ import {
   tailBreakFragment,
   type ComposerFileReference,
 } from "../editor";
+import { deleteComposerSelection } from "../native-deletion";
 import type { ComposerPrefill } from "../model";
 import { useComposerImagePreview, type ComposerImagePreviewController } from "./useComposerImagePreview";
 
@@ -88,7 +89,7 @@ export type ComposerDraftController = {
   persistDraft: (key?: string) => void;
   paintCurrentDraft: (element: HTMLElement, nextValue: string) => void;
   commitEditorDom: () => void;
-  insertNewlineInEditor: () => void;
+  insertNewlineInEditor: (atEnd: boolean) => void;
   removeDirectoryReference: (id: string) => void;
   /** Set the draft; `focus` false leaves focus where it is (plugin writes). */
   applyEditorDraft: (
@@ -357,7 +358,7 @@ export function useComposerDraft({
       range.selectNode(chip);
       selection.removeAllRanges();
       selection.addRange(range);
-      element.ownerDocument.execCommand("delete");
+      deleteComposerSelection(element);
       return;
     }
     const source = readEditorValue(element);
@@ -421,30 +422,23 @@ export function useComposerDraft({
     updateCursor(start);
   };
 
-  /**
-   * End-of-draft break. One native edit adds the real break together with the
-   * layout placeholder, so undo and redo take the new line and its caret at once;
-   * Chromium's own break would add a second, layout-only newline here.
-   */
-  const insertNewlineInEditor = () => {
+  /** Use one native edit so a failed break cannot damage the draft or its history. */
+  const insertNewlineInEditor = (atEnd: boolean) => {
     const element = ref.current;
     if (!element) return;
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
-    const { start } = editorSelectionRange(element);
-    if (document.execCommand("insertHTML", false, tailBreakFragment())) {
-      commitEditorDom();
-      // The edit leaves the caret after the placeholder; the draft end is before
-      // it, on the empty line the placeholder lays out.
-      setEditorCaret(element, readEditorValue(element).length);
+    const doc = element.ownerDocument;
+    const inserted = atEnd
+      ? doc.execCommand("insertHTML", false, tailBreakFragment())
+      : doc.execCommand("insertLineBreak");
+    if (!inserted) {
+      useAppStore.getState().showToast(t("chat.lineBreakFailed"), { variant: "error" });
       return;
     }
-    range.deleteContents();
-    range.insertNode(document.createTextNode("\n"));
-    setEditorCaret(element, start + 1);
-    commitEditorDom();
+    if (atEnd) {
+      commitEditorDom();
+      // The native edit leaves the caret beyond the layout-only final break.
+      setEditorCaret(element, readEditorValue(element).length);
+    }
   };
 
   useEffect(() => {

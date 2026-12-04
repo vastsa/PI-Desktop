@@ -21,9 +21,10 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
-import { findAgentMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
+import { findAgentMentions, findSkillMentions, serializeComposerFileReferences } from "@pi-desktop/shared";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
+import { useComposerAttachments } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerAttachments";
 import { useComposerSubmit } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerSubmit";
 import { loadComposerInputHistory, rememberComposerInput } from "../../apps/desktop/src/lib/composer-input-history";
 import { promptAttachmentsFromDraft } from "../../apps/desktop/src/stores/helpers/store-helpers";
@@ -37,6 +38,7 @@ api.composerCommands = async () => ({ commands: [
   { name: "skill:plugin/review", title: "Review", skillId: "plugin/review", kind: "skill" },
   { name: "compact", title: "Compact", kind: "builtin" },
 ] });
+api.recordClipboardPaste = async () => {};
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
 api.subagentCatalog = async () => {
@@ -71,6 +73,8 @@ function Fixture({ agentsEnabled, sessionId = "s1" }) {
     applyEditorDraft: draft.applyEditorDraft, handleInput: draft.handleInput,
     invalidateComposerTransforms: noop,
   });
+  const attachments = useComposerAttachments({ draft, draftKey: draft.draftKey, activeSessionId: sessionId,
+    largePasteThreshold: 600, inputBlocked: false, t: key => key });
   const submission = useComposerSubmit({
     draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: sessionId,
     modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
@@ -81,7 +85,7 @@ function Fixture({ agentsEnabled, sessionId = "s1" }) {
   return <>
     <ComposerInput inputRef={draft.ref} value={draft.value} placeholderText="" placeholderKey="fixture"
       inputBlocked={false} pasting={false} enterToSend={false} runActive={false}
-      composerAc={completions.ac} onPaste={noop} onAcceptCompletion={completions.acceptCompletion}
+      composerAc={completions.ac} onPaste={attachments.pasteClipboardFiles} onAcceptCompletion={completions.acceptCompletion}
       onSubmit={submission.submit} onInsertNewline={noop} onHistoryNavigate={() => false}
       onInput={(source, caret, composing) => completions.handleInput(source, caret, composing)}
       onCompositionStart={() => draft.setComposing(true)}
@@ -196,8 +200,9 @@ window.agentMentionProbe = async () => {
   const expected = "please /skill:plugin/review changes @README.md";
   check(prompt() === expected, "file and Skill did not coexist");
   // Synthetic clipboard data keeps the operating-system clipboard untouched.
-  const clipboardEvent = (type) => {
+  const clipboardEvent = (type, plainText) => {
     const clipboardData = new DataTransfer();
+    if (plainText !== undefined) clipboardData.setData("text/plain", plainText);
     const event = new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData });
     editor().dispatchEvent(event);
     return { handled: event.defaultPrevented, text: clipboardData.getData("text/plain") };
@@ -207,10 +212,9 @@ window.agentMentionProbe = async () => {
   selection.setBaseAndExtent(first, 0, first, 3);
   check(!clipboardEvent("copy").handled && !clipboardEvent("cut").handled, "plain selections must keep native clipboard handling");
   selection.selectAllChildren(editor());
-  const nativeMixedText = selection.toString();
   const mixedCopy = clipboardEvent("copy");
-  check(mixedCopy.handled && mixedCopy.text === nativeMixedText.replace("Review", "/skill:plugin/review"),
-    "copy must expand only the Skill in a mixed selection");
+  check(mixedCopy.handled && mixedCopy.text === "please /skill:plugin/review changes README.md",
+    "mixed selection lost its text or Skill boundaries: " + mixedCopy.text);
   range.selectNode(skill());
   selection.removeAllRanges();
   selection.addRange(range);
@@ -238,6 +242,45 @@ window.agentMentionProbe = async () => {
   draft.restoreDraftForKey("s1", entry);
   await settle();
   check(skill()?.title === "/skill:plugin/review" && prompt() === sent.content, "history lost the Skill node");
+
+  // Remove both separators in the editable. Direct send and a plain-text
+  // clipboard round trip must still resolve the same catalog entry.
+  await acceptSlash("前 /review", "/skill:plugin/review");
+  document.execCommand("insertText", false, "参数");
+  await settle();
+  const selectSpace = (index) => {
+    const range = document.createRange();
+    setEditorCaret(editor(), index);
+    range.setStart(selection.anchorNode, selection.anchorOffset);
+    setEditorCaret(editor(), index + 1);
+    range.setEnd(selection.anchorNode, selection.anchorOffset);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand("delete");
+  };
+  if (draft.value[3] === " ") selectSpace(3);
+  if (draft.value[1] === " ") selectSpace(1);
+  await settle();
+  check(skill() && draft.value === "前" + skill().dataset.token + "参数", "expected text touching the Skill: " + draft.value);
+  const direct = prompt();
+  selection.selectAllChildren(editor());
+  const joined = clipboardEvent("cut");
+  await settle();
+  check(joined.text === direct, "cut changed the command: " + joined.text);
+  check(joined.handled && !draft.value, "cut did not clear the selected draft: " + JSON.stringify(draft.value));
+  document.execCommand("undo");
+  await settle();
+  check(skill() && prompt() === direct, "undo did not restore the entire cut draft");
+  document.execCommand("redo");
+  await settle();
+  check(!draft.value, "redo of a full cut left a phantom newline");
+  clipboardEvent("paste", joined.text);
+  await settle();
+  sent = undefined;
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  await until(() => sent, "pasted draft was not submitted");
+  check(sent.content === direct && findSkillMentions(sent.content, new Map([["skill:plugin/review", "plugin/review"]])).length === 1,
+    "cut/paste changed the submitted Skill: " + sent.content);
 
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
@@ -274,10 +317,10 @@ const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  // Hidden Windows windows need offscreen painting to advance animation frames.
+  // Keep animation frames running even when the test window is hidden.
   const win = new BrowserWindow({ show: false, width: 900, height: 700,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
-      offscreen: process.platform === "win32" } });
+      offscreen: true } });
   win.webContents.on("console-message", (event) => console.error(event.message));
   try {
     await win.loadFile(path.join(__dirname, "index.html"));

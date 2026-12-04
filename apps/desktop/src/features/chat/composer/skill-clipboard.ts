@@ -1,4 +1,6 @@
+import { composerMentionText, composerTokenSeparator } from "@pi-desktop/shared";
 import type { ClipboardEvent } from "react";
+import { deleteComposerSelection } from "./native-deletion";
 
 /** Copy the command behind a Skill chip; Chromium serializes everything around it. */
 export function copyComposerSkills(event: ClipboardEvent<HTMLDivElement>): void {
@@ -20,17 +22,21 @@ export function copyComposerSkills(event: ClipboardEvent<HTMLDivElement>): void 
   };
   let text = "";
   try {
-    for (const skill of skills) {
-      segment.setEndBefore(skill);
-      text += readSegment() + skill.title;
+    segment.setEndBefore(skills[0]);
+    text = readSegment();
+    for (const [index, skill] of skills.entries()) {
+      const command = composerMentionText({ kind: "skill", path: skill.dataset.skill! });
       segment.setStartAfter(skill);
+      const next = skills[index + 1];
+      if (next) segment.setEndBefore(next);
+      else segment.setEnd(selected.endContainer, selected.endOffset);
+      const following = readSegment();
+      text += composerTokenSeparator(text.at(-1)) + command + composerTokenSeparator(following[0]) + following;
     }
-    segment.setEnd(selected.endContainer, selected.endOffset);
-    text += readSegment();
   } finally {
     selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   }
   event.clipboardData.setData("text/plain", text);
   event.preventDefault();
-  if (event.type === "cut" && editor.isContentEditable) editor.ownerDocument.execCommand("delete");
+  if (event.type === "cut" && editor.isContentEditable) deleteComposerSelection(editor);
 }

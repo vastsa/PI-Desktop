@@ -2,16 +2,33 @@ import { editorIndexAt, editorSelectionRange, readEditorValue, setEditorCaret } 
 
 type DeletionSnapshot = { expected: string; breaks: Set<HTMLBRElement> };
 
+// execCommand("delete") can emit input without beforeinput. Give the guard
+// the same evidence it gets from a keyboard deletion, only during that edit.
+const commandDeletions = new WeakMap<HTMLElement, DeletionSnapshot>();
+
+export function deleteComposerSelection(editor: HTMLElement): void {
+  const { start, end } = editorSelectionRange(editor);
+  const value = readEditorValue(editor);
+  commandDeletions.set(editor, {
+    expected: value.slice(0, start) + value.slice(end),
+    breaks: new Set(editor.querySelectorAll("br")),
+  });
+  try {
+    editor.ownerDocument.execCommand("delete");
+  } finally {
+    commandDeletions.delete(editor);
+  }
+}
+
 /**
  * Preserve native deletion/undo; remove only a proven extra Chromium placeholder.
  * With `onInsertLineBreak` the editor also owns the end-of-draft break: Chromium
  * adds a second, layout-only newline after the caret there, which reaches the
- * draft as one empty line too many. A break anywhere else is exactly one newline
- * natively and stays in the undo stack, so it is left alone.
+ * draft as one empty line too many. Mid-draft Shift+Enter needs no replacement.
  */
 export function installComposerDeletionGuard(
   editor: HTMLElement,
-  onInsertLineBreak?: () => void,
+  onInsertLineBreak?: (atEnd: boolean) => void,
 ): () => void {
   // Chromium reuses its original BR node on redo. Remember only nodes proven
   // spurious, never a string pattern that could also be an intentional newline.
@@ -24,20 +41,17 @@ export function installComposerDeletionGuard(
   const beforeInput = (event: InputEvent) => {
     snapshot = null;
     if (event.isComposing) return;
-    if (
-      onInsertLineBreak && event.cancelable &&
-      (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") &&
-      atDraftEnd()
-    ) {
-      event.preventDefault();
-      onInsertLineBreak();
-      return;
-    }
-    // In the middle of a draft Chromium's paragraph command creates DIVs,
-    // whose boundaries are not draft offsets. Use the native, undoable LF edit.
-    if (onInsertLineBreak && event.inputType === "insertParagraph" && event.cancelable) {
-      event.preventDefault();
-      editor.ownerDocument.execCommand("insertLineBreak");
+    if (onInsertLineBreak && event.cancelable &&
+        (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph")) {
+      const selection = editor.ownerDocument.getSelection();
+      if (!selection?.rangeCount || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+      const atEnd = atDraftEnd();
+      // Mid-draft Shift+Enter is already an undoable LF. Plain Enter would
+      // create DIV boundaries that cannot be represented by draft offsets.
+      if (atEnd || event.inputType === "insertParagraph") {
+        event.preventDefault();
+        onInsertLineBreak(atEnd);
+      }
       return;
     }
     if (!event.inputType.startsWith("delete")) return;
@@ -61,7 +75,7 @@ export function installComposerDeletionGuard(
     };
   };
   const input = (event: Event) => {
-    const deletion = snapshot;
+    const deletion = snapshot ?? commandDeletions.get(editor);
     snapshot = null;
     if (event instanceof InputEvent && event.inputType === "historyUndo") {
       const selection = editor.ownerDocument.getSelection();

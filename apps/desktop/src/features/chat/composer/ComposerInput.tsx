@@ -41,7 +41,7 @@ export type ComposerInputProps = {
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onAcceptCompletion: (index: number) => void;
   onSubmit: (steering?: boolean) => void;
-  onInsertNewline: () => void;
+  onInsertNewline: (atEnd: boolean) => void;
   onInput: (source: string, caret: number, composing: boolean) => void;
   /** Terminal-style recall; returns true when the arrow key was consumed. */
   onHistoryNavigate: (direction: "older" | "newer") => boolean;
@@ -94,7 +94,7 @@ export function ComposerInput({
     if (!editor) return;
     // Enter is owned here, not by React: the native beforeinput handler replaces
     // Chromium's break-plus-placeholder insertion with one newline.
-    return installComposerDeletionGuard(editor, () => insertNewlineRef.current());
+    return installComposerDeletionGuard(editor, (atEnd) => insertNewlineRef.current(atEnd));
   }, [inputRef]);
   return (
     <div className="composer-input-wrap">

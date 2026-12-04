@@ -392,6 +392,7 @@ export const fr = {
     "removeFileReference": "Supprimer la référence de fichier {{name}}",
     directoryReference: "Dossier",
     directoryPasteUnavailable: "Le chemin complet du dossier copié est indisponible. Faites glisser le dossier dans la zone de saisie.",
+    "lineBreakFailed": "Impossible d’insérer un saut de ligne. Réessayez.",
     "removePluginMark": "Supprimer {{name}}",
     "pluginTriggerMenu": "Suggestions de plugins",
     "messageAttachments": "Pièces jointes à ce message",
