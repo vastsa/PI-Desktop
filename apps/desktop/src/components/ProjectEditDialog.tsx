@@ -55,7 +55,7 @@ export function ProjectEditDialog({
 }: {
   project: ProjectEditTarget;
   onClose: () => void;
-  onSaved: (update: ProjectGroupUpdateResult) => void;
+  onSaved: (group: ProjectGroupRecord, relocatedFrom?: string) => void;
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
@@ -195,7 +195,7 @@ export function ProjectEditDialog({
       const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
         : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath, protectedPaths);
-      onSaved(result);
+      onSaved(result.group, result.relocatedFrom);
       onClose();
     } catch (error) {
       const code = error instanceof Error && "code" in error ? error.code : undefined;
