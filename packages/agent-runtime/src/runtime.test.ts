@@ -264,6 +264,28 @@ it("reads each explicit file line range once before passing its text to the mode
   }
 });
 
+it("reads the current selection after a stale version of the same lines and preserves literal entities", async () => {
+  const stale = { start: 2, end: 2, mtimeMs: 1234, size: 24, selectionSha256: "a".repeat(64) };
+  const current = { ...stale, selectionSha256: "b".repeat(64) };
+  const call = vi.fn(async (method: string, params?: { args?: { savedVersion?: { selectionSha256: string } } }) => {
+    if (method !== "tools.execute") return;
+    return params?.args?.savedVersion?.selectionSha256 === current.selectionSha256
+      ? { ok: true, content: { content: "Use &lt; for <" } }
+      : { ok: false, content: "File changed" };
+  });
+  const runtime = createRuntime({ host: { call }, projectPath: "/project", workspaceRoot: "/project" });
+  const model = vi.spyOn((runtime as unknown as { agent: Agent }).agent, "prompt").mockResolvedValue(undefined);
+  try {
+    await runtime.prompt({ text: "Compare", attachments: [stale, current, current].map(lineRange => ({
+      kind: "file", path: "/project/file.txt", name: "file.txt", lineRange,
+    })) });
+    const reads = call.mock.calls.filter(([method]) => method === "tools.execute");
+    expect(reads.map(([, params]) => params?.args?.savedVersion?.selectionSha256)).toEqual([stale.selectionSha256, current.selectionSha256]);
+    expect(model.mock.calls[0]?.[0]).toMatchObject({ content: expect.stringContaining("Use &amp;lt; for &lt;") });
+    expect(model.mock.calls[0]?.[0]).toMatchObject({ content: expect.stringContaining("<file_reference_error") });
+  } finally { await runtime.dispose(); }
+});
+
 it("refreshes the staged objective before reading file references for the same prompt", async () => {
   let readSystemPrompt: string | undefined;
   const call = vi.fn(async (method: string) => {

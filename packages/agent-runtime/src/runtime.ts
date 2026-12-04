@@ -388,7 +388,7 @@ function promptText(input: RuntimePrompt): string {
     .slice(0, MAX_FILE_LINE_REFERENCES)
     .map(attachment => {
       const source = escapeAttribute(fileLineLabel(attachment.path, attachment.lineRange!));
-      const text = attachment.text!.replaceAll("<", "&lt;");
+      const text = attachment.text!.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
       return attachment.fileReferenceError
         ? `<file_reference_error source="${source}" status="${attachment.fileReferenceError}">\n${text}\n</file_reference_error>`
         : `<file_lines source="${source}">\n${text}\n</file_lines>`;
@@ -9400,7 +9400,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         continue;
       }
       const range = parseFileLineRange(attachment.lineRange)!;
-      const key = JSON.stringify([attachment.path, range.start, range.end]);
+      const key = JSON.stringify([attachment.path, range]);
       if (seen.has(key)) continue;
       seen.add(key);
       if (this.runCancelled || this.disposed || turnId !== this.turnId) throw turnAbortedError("Turn ended during file reference reads");

@@ -1,6 +1,6 @@
 # ADR: Saved file selections in session drafts
 
-Status: Accepted
+- Status: Accepted
 
 ## Context
 

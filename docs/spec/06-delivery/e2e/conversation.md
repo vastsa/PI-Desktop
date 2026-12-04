@@ -5016,7 +5016,7 @@ Build two actual runtimes with identical configuration and different scratch dir
 - Qualification: isolated Chromium geometry checks cover this layout regression;
   installed-client and live-provider checks remain separate.
 
-### PIE-56: Add saved file lines to a session draft
+### E2E-COMPOSER-SAVED-FILE-LINES: Add saved file lines to a session draft
 
 Open a saved text file in a local project's File Manager, select a range spanning
 multiple lines and add it to a draft that already contains text. Check the file
