@@ -249,7 +249,7 @@ export function createProjectSlice({
   | "restoreSession"
   | "renameSession"
   | "moveSessionProject"
-  | "deleteSession"
+  | "deleteSessions"
   | "setSessionSort"
   | "setSessionArchiveVisibility"
   | "setSessionView"
@@ -587,25 +587,46 @@ export function createProjectSlice({
       return true;
     },
 
-    deleteSession: async (id) => {
-      if (!id) return;
-      try {
-        await api.deleteSession(id);
-      } catch (error) {
-        // The main-side running guard is the backstop for races the sidebar's
-        // pre-check cannot see (issue #2291); surface it translated instead
-        // of the raw IPC error.
-        if (error instanceof Error && error.message.includes("Cannot delete a running session")) {
-          get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
-          return;
+    deleteSessions: async (ids) => {
+      const { deletingSessionIds, activeSessionId } = get();
+      const queued = [...new Set(ids)].filter((id) => id && !deletingSessionIds.has(id));
+      if (queued.length === 0) return false;
+      const intent = runtime.currentNavigationIntent();
+      set({ deletingSessionIds: new Set([...deletingSessionIds, ...queued]) });
+      let deletedActive = false;
+      for (const id of queued) {
+        try {
+          if (get().runningSessions[id]) {
+            get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
+            continue;
+          }
+          await api.deleteSession(id);
+          void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
+            .catch((error) => get().showToast(String(error), { variant: "error" }));
+          clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
+          deletedActive ||= id === activeSessionId;
+          persistCurrentSidebar(get);
+          await get().refreshSessions();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          // The main-process running guard still owns races with a newly started turn.
+          if (message.includes("Cannot delete a running session")) {
+            get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
+          } else {
+            get().showToast(message, { variant: "error" });
+          }
+        } finally {
+          set((state) => {
+            const next = new Set(state.deletingSessionIds);
+            next.delete(id);
+            return { deletingSessionIds: next };
+          });
         }
-        throw error;
       }
-      void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
-        .catch((error) => get().showToast(String(error), { variant: "error" }));
-      clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
-      persistCurrentSidebar(get);
-      await get().refreshSessions();
+      const current = get();
+      return deletedActive && runtime.navigationIntentIsCurrent(intent) &&
+        !current.activeSessionId && !current.selectingSessionId &&
+        current.page === "chat" && !current.settingsOpen;
     },
 
     setSessionSort: (sort) => {

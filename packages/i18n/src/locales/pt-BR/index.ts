@@ -288,6 +288,7 @@ export const ptBR = {
     branchTitle: "{{title}} (ramificação)",
     deleteTask: "Excluir",
     deleteTaskConfirm: "Excluir?",
+    deletingTask: "Excluindo {{title}}...",
     batchArchive: "Arquivar {{count}} sessões",
     batchDelete: "Excluir {{count}} sessões",
     batchDeleteConfirm: "Excluir {{count}} sessões?",

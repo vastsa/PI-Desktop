@@ -1588,13 +1588,22 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   inside the window. 3) Repeat in a short window and scroll the menu to its last
   action. 4) Delete the session and observe the session list.
 - **Expected**: The menu stays within the viewport, the last action is reachable,
-  and the deleted session disappears from the list with its data removed.
-- **Specs linked**: `03-runtime/04-data-storage.md`,
+  and the deleted session disappears from the list. Its scratch files are
+  removed in the background.
+- **Large scratch variant**: Seed a disposable session with 20,000 small files
+  and keep a second conversation and a project file. Confirm deletion and
+  check the deleting label, then open the second transcript before the request
+  settles. Its selection survives the response. Only the removed session's
+  scratch is cleaned. A failed delete restores the row actions; a disk
+  cleanup failure leaves a path and error in the Host log and is retried on restart.
+- **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§4b),
+  `03-runtime/04-data-storage.md`, `04-ux/08-component-spec.md` (§3.9),
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: F (delete session)
 - **Milestone**: M2
-- **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
-  `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
+- **Status**: Large scratch automated (`pnpm test:e2e` and
+  `sidebar-session-delete-user-path.test.mjs`); viewport checks covered by
+  `sidebar-floating-menu.test.mjs` and `sidebar-navigation.test.mjs`
 
 ## E2E-021a: Rename session title persists without changing activity
 

@@ -59,6 +59,7 @@ export type SessionRuntime = {
   readonly sessionConfigurationFlushes: Map<string, Promise<void>>;
   readonly sessionModeSelections: Map<string, number>;
   beginNavigationIntent: () => number;
+  currentNavigationIntent: () => number;
   navigationIntentIsCurrent: (intent: number) => boolean;
   newSessionScopeKey: (projectPath?: string | null) => string;
   latestSessionInScope: (
@@ -417,6 +418,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     sessionConfigurationFlushes,
     sessionModeSelections,
     beginNavigationIntent: () => navigationIntents.begin(),
+    currentNavigationIntent: () => navigationIntents.snapshot(),
     navigationIntentIsCurrent: (intent) => navigationIntents.isCurrent(intent),
     newSessionScopeKey: (projectPath) =>
       normalizeProjectPath(projectPath) ?? "<temporary>",
