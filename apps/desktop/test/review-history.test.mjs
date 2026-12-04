@@ -18,7 +18,7 @@ test("late delegated tool evidence changes the revision even when the parent is 
   assert.equal(reviewHistoryRevision([parent]), before);
 });
 
-test("a new session's revision reader does not carry over old tool facts", () => {
+test("the same message ID yields different revisions for different review paths", () => {
   const previousSession = createReviewHistoryRevision();
   const nextSession = createReviewHistoryRevision();
   const old = previousSession([entry("edit", "old.txt").message]);
