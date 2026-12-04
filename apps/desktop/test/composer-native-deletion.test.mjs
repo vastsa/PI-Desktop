@@ -8,7 +8,7 @@ const [inputSource, deletionSource] = await Promise.all([
 ]);
 
 test("composer input owns the native deletion guard", () => {
-  assert.match(inputSource, /installComposerDeletionGuard\(editor\)/);
+  assert.match(inputSource, /return installComposerDeletionGuard\(editor,/);
   assert.match(inputSource, /useLayoutEffect\(\(\) => \{/);
   assert.match(deletionSource, /event\.inputType\.startsWith\("delete"\)/);
   assert.match(deletionSource, /event\.getTargetRanges\(\)/);

@@ -1244,6 +1244,7 @@ globalThis.composerHistoryProbe = async (phase) => {
       const originalPrompt = api.prompt;
       let queueState = {
         activeSessionId: null,
+        deletingSessionIds: new Set(),
         pendingPlans: {},
         runningSessions: {},
         sessions: [{ id: "history-created-session" }],
@@ -1254,6 +1255,7 @@ globalThis.composerHistoryProbe = async (phase) => {
         rememberModel: noop,
       } as unknown as AppState;
       const queueRuntime = {
+        sessionModeSelections: new Map(),
         beginNavigationIntent: () => 1,
         submittedComposerDrafts: new Map(),
         sessionTranscriptCache: new Map(),
@@ -1288,8 +1290,10 @@ globalThis.composerHistoryProbe = async (phase) => {
       };
       try {
         await press("Enter");
-        await started;
         const homeSubmission = latestSubmission;
+        await Promise.race([started, homeSubmission.then(() => {
+          throw new Error("Home submission ended before calling the prompt API");
+        })]);
         render("paste-b");
         releaseSend();
         await homeSubmission;

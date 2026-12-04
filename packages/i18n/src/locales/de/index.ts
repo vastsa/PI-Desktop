@@ -392,6 +392,7 @@ export const de = {
     "removeFileReference": "Dateiverweis {{name}} entfernen",
     directoryReference: "Ordner",
     directoryPasteUnavailable: "Der vollständige Pfad des kopierten Ordners ist nicht verfügbar. Ziehen Sie den Ordner in das Eingabefeld.",
+    "lineBreakFailed": "Der Zeilenumbruch konnte nicht eingefügt werden. Bitte erneut versuchen.",
     "removePluginMark": "{{name}} entfernen",
     "pluginTriggerMenu": "Plugin-Vorschläge",
     "messageAttachments": "Anhänge in dieser Nachricht",
