@@ -170,6 +170,14 @@ window.agentMentionProbe = async () => {
   await settle();
   const prompt = () => serializeComposerFileReferences(draft.value, draft.fileReferencesRef.current);
   check(prompt() === "please /skill:plugin/review changes", "arguments or canonical Skill token lost");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    skill().querySelector(".composer-chip-remove").click();
+    await settle();
+    check(!skill() && !prompt().includes("/skill:"), "remove button did not delete the Skill");
+    document.execCommand("undo");
+    await settle();
+    check(skill() && prompt() === "please /skill:plugin/review changes", "undo after remove lost the Skill or its arguments");
+  }
   const range = document.createRange();
   range.selectNode(skill());
   getSelection().removeAllRanges();
@@ -187,6 +195,31 @@ window.agentMentionProbe = async () => {
   await settle();
   const expected = "please /skill:plugin/review changes @README.md";
   check(prompt() === expected, "file and Skill did not coexist");
+  // Synthetic clipboard data keeps the operating-system clipboard untouched.
+  const clipboardEvent = (type) => {
+    const clipboardData = new DataTransfer();
+    const event = new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData });
+    editor().dispatchEvent(event);
+    return { handled: event.defaultPrevented, text: clipboardData.getData("text/plain") };
+  };
+  const selection = getSelection();
+  const first = editor().firstChild;
+  selection.setBaseAndExtent(first, 0, first, 3);
+  check(!clipboardEvent("copy").handled && !clipboardEvent("cut").handled, "plain selections must keep native clipboard handling");
+  selection.selectAllChildren(editor());
+  const nativeMixedText = selection.toString();
+  const mixedCopy = clipboardEvent("copy");
+  check(mixedCopy.handled && mixedCopy.text === nativeMixedText.replace("Review", "/skill:plugin/review"),
+    "copy must expand only the Skill in a mixed selection");
+  range.selectNode(skill());
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const cut = clipboardEvent("cut");
+  await settle();
+  check(cut.handled && cut.text === "/skill:plugin/review" && !skill(), "cut must remove and copy the canonical Skill");
+  document.execCommand("undo");
+  await settle();
+  check(skill() && prompt() === expected, "undo after cutting a Skill lost the chip or neighbors");
   const switchSession = async sessionId => {
     useAppStore.setState({ activeSessionId: sessionId });
     flushSync(() => rootNode.render(<Fixture agentsEnabled sessionId={sessionId} />));

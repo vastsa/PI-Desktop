@@ -118,6 +118,7 @@ function isTailPlaceholder(node: Node): boolean {
 function createTailPlaceholder(): HTMLBRElement {
   const br = document.createElement("br");
   br.setAttribute(TAIL_PLACEHOLDER, "");
+  br.setAttribute("aria-hidden", "true");
   return br;
 }
 
@@ -132,7 +133,7 @@ function paintTailPlaceholder(el: HTMLElement, value: string): void {
  * the new line and its caret together.
  */
 export function tailBreakFragment(): string {
-  return `<br><br ${TAIL_PLACEHOLDER}>`;
+  return `<br><br ${TAIL_PLACEHOLDER} aria-hidden="true">`;
 }
 
 /** Rendered length of a node in draft-string characters (chip = 1 char). */

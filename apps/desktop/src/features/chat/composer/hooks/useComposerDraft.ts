@@ -347,6 +347,19 @@ export function useComposerDraft({
   const removeChipByToken = (token: string) => {
     const element = ref.current;
     if (!element) return;
+    if (referenceByTokenRef.current.get(token)?.kind === "skill") {
+      const chip = element.querySelector<HTMLElement>(`.composer-chip[data-token="${CSS.escape(token)}"]`);
+      const selection = element.ownerDocument.getSelection();
+      if (!chip || !selection) return;
+      // Use the same native transaction as deleting a selected Skill by key.
+      element.focus();
+      const range = element.ownerDocument.createRange();
+      range.selectNode(chip);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      element.ownerDocument.execCommand("delete");
+      return;
+    }
     const source = readEditorValue(element);
     const index = source.indexOf(token);
     if (index === -1) return;

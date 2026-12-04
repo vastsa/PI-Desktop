@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { installComposerDeletionGuard } from "./native-deletion";
+import { copyComposerSkills } from "./skill-clipboard";
 import type {
   ClipboardEvent,
   Dispatch,
@@ -129,6 +130,8 @@ export function ComposerInput({
           autoCorrect="off"
           autoCapitalize="off"
           translate="no"
+          onCopy={copyComposerSkills}
+          onCut={copyComposerSkills}
           onPaste={onPaste}
           onInput={(event) => {
             const element = event.currentTarget;

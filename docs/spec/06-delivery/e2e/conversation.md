@@ -1413,7 +1413,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   command/file hint includes `/` and `@`. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. With public network access disconnected, select
-  an installed Skill, type arguments, delete and undo its chip, then switch
+  an installed Skill, type arguments, and copy a selection spanning the chip:
+  the plain text keeps `/skill:<id>` and the selected arguments. Cut the chip
+  and undo to restore its identity. Delete and undo its chip, then switch
   sessions and restore the draft. No turn starts until explicit submission.
   The restored chip sends `/skill:<id>` without becoming a file attachment; sending
   it keeps the typed command chip visible and the model calls `Skill` with the

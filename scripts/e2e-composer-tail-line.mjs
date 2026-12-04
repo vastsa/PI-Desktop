@@ -114,6 +114,17 @@ app.whenReady().then(async () => {
       return (await state()).caret;
     };
 
+    const expectSilentPlaceholder = async (label) => {
+      const debuggerApi = window.webContents.debugger;
+      const { root } = await debuggerApi.sendCommand("DOM.getDocument");
+      const { nodeId } = await debuggerApi.sendCommand("DOM.querySelector", {
+        nodeId: root.nodeId, selector: ".composer-input br[data-composer-tail]",
+      });
+      const { nodes } = await debuggerApi.sendCommand("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+      expect(nodes.length === 1 && nodes[0].ignored, label, nodes);
+    };
+    await js("globalThis.composerTailReset(" + JSON.stringify("草稿\\n") + ")");
+    await expectSilentPlaceholder("restored draft placeholder must not be a spoken line break");
     await js("globalThis.composerTailReset('')");
     await js("document.querySelector('.composer-input').focus()");
     await type("1test");
@@ -172,6 +183,7 @@ app.whenReady().then(async () => {
     }
     await press("Enter", SHIFT);
     const tailBreak = await state();
+    await expectSilentPlaceholder("native editing placeholder must not be a spoken line break");
     expect(tailBreak.value === "1test\\n\\n2test\\n3test\\n", "a trailing break must add one line", tailBreak);
     expect(tailBreak.invisibleChars.length === 0, "an empty last line must hold no character", tailBreak);
     await checkEnd(base + "\\n", "empty last line before typing");

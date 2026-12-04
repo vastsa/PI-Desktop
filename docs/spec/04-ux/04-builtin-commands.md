@@ -130,7 +130,9 @@ commands. This group is always last; a Skill with the same unprefixed name as a
 command or template remains independently addressable.
 
 Selecting a Skill inserts a non-editable inline chip followed by an editable space.
-The chip shows the catalog title, deletes as a unit, and sends `/skill:<skill-id>`.
+The chip shows the catalog title. Removing it with the keyboard or its remove
+button is undoable. Copying or cutting the selection as plain text preserves
+`/skill:<skill-id>`, the same command used when sending.
 Typing the slash form by hand still works as plain text. After the first token, typing `/`
 offers Skills only; app commands and templates remain first-token actions.
 Multiple Skills may be selected in one message. Sending keeps each validated

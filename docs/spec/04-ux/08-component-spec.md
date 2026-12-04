@@ -3745,7 +3745,9 @@ Anatomy:
   collisions. See `docs/adr/composer-mcp-invocations.md`.
 - Active Skill commands use `/skill:<id>` for builtin, plugin, and user Skills.
   Completion inserts an atomic chip and a space for arguments. Sending resolves the chip to the unchanged
-  Skill ID. Unprefixed names are not Skill aliases; existing app commands and
+  Skill ID. Copying or cutting a selection containing a Skill writes its
+  `/skill:<id>` command as plain text, preserving the surrounding selection.
+  Undoing a cut restores the chip. Unprefixed names are not Skill aliases; existing app commands and
   prompt templates keep their names. Saved Skill mentions remain unchanged.
 - A whitespace-delimited `/` later in the draft offers active Skills only.
   Completion replaces only the token under the cursor, so several Skills and
