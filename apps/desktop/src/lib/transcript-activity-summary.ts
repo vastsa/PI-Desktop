@@ -6,6 +6,7 @@ import {
   type ActivityBucketId,
 } from "./activity-group-label";
 import { getToolAction } from "./tool-display";
+import { activeThinkingItem } from "./turn-process";
 import { messageContentFacts } from "./transcript-summary";
 
 const actionCache = new WeakMap<UiMessage, ActivityBucketId>();
@@ -70,19 +71,20 @@ export function activityTimingInputs(items: readonly AssistantActivityItem[]) {
   return { startedAt, recordedEnd, missingStartDuration };
 }
 export function cachedVisibleActivityItems(items: readonly AssistantActivityItem[], hideThinking: boolean, active: boolean) {
-  return items.filter((item) => item.kind !== "thinking" || !hideThinking ||
-    (active && item.message.status === "streaming" && !messageContentFacts(item.message).hasContent));
+  const liveThinking = activeThinkingItem(items, active);
+  return items.filter((item) => item.kind !== "thinking" || !hideThinking || item === liveThinking);
 }
 
 export function cachedVisibleProcessSteps(parts: readonly AssistantTurnPart[], hideThinking: boolean, active: boolean) {
+  const tail = parts.at(-1);
+  const liveThinking = tail?.kind === "activity" ? activeThinkingItem(tail.items, active) : undefined;
   let count = 0;
   for (const part of parts) {
     if (part.kind === "message") {
       if (messageContentFacts(part.message).hasContent) count += 1;
     } else {
       for (const item of part.items) {
-        if (item.kind !== "thinking" || !hideThinking ||
-          (active && item.message.status === "streaming" && !messageContentFacts(item.message).hasContent)) count += 1;
+        if (item.kind !== "thinking" || !hideThinking || item === liveThinking) count += 1;
       }
     }
   }
