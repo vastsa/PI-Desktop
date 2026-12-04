@@ -392,6 +392,7 @@ export const es = {
     "removeFileReference": "Eliminar referencia de archivo {{name}}",
     directoryReference: "Carpeta",
     directoryPasteUnavailable: "No se puede obtener la ruta completa de la carpeta copiada. Arrastra la carpeta al cuadro de entrada.",
+    "lineBreakFailed": "No se pudo insertar el salto de línea. Vuelve a intentarlo.",
     "removePluginMark": "Eliminar {{name}}",
     "pluginTriggerMenu": "Sugerencias de plugins",
     "messageAttachments": "Archivos adjuntos en este mensaje",
