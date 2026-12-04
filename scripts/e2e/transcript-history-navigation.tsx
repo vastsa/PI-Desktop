@@ -427,7 +427,12 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
       { role: "user", lateEntry: true, fast: false }, { role: "user", lateEntry: false, fast: true },
     ] as const) {
       await reset(`prefetch-${role}${lateEntry ? "-late-entry" : ""}${fast ? "-fast" : ""}`, role);
-      const anchor = begin(fast ? 4000 : scroller().clientHeight * 2);
+      const viewport = scroller();
+      const maxScrollTop = viewport.scrollHeight - viewport.clientHeight;
+      const target = fast ? 4000 : viewport.clientHeight * 2;
+      // Leave room for upward movement when a short mixed transcript makes
+      // the requested position fall beyond the bottom of the scroll range.
+      const anchor = begin(Math.min(target, maxScrollTop - 100));
       try {
         await until(() => pending.length === 1, "history was not requested before reaching the top");
         assert(scroller().scrollTop > scroller().clientHeight, "prefetch started too close to the edge");
