@@ -275,7 +275,7 @@ test("a slow server times out instead of hanging the load", async () => {
 });
 
 /** Streamable-HTTP stub: JSON for the handshake, SSE for discovery. */
-async function startHttpServer(t, { slowToolDelayMs } = {}) {
+async function startHttpServer(t, { waitForSlowTool } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     const chunks = [];
@@ -309,7 +309,7 @@ async function startHttpServer(t, { slowToolDelayMs } = {}) {
           `event: message\ndata: ${JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
-            result: { tools: [{ name: "headers" }, ...(slowToolDelayMs ? [{ name: "slow" }] : [])] },
+            result: { tools: [{ name: "headers" }, ...(waitForSlowTool ? [{ name: "slow" }] : [])] },
           })}\n\n`,
         );
         return;
@@ -332,15 +332,15 @@ async function startHttpServer(t, { slowToolDelayMs } = {}) {
         );
         return;
       }
-      if (message.params?.name === "slow" && slowToolDelayMs) {
-        setTimeout(() => {
+      if (message.params?.name === "slow" && waitForSlowTool) {
+        void waitForSlowTool().then(() => {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
             result: { content: [{ type: "text", text: "finished" }] },
           }));
-        }, slowToolDelayMs);
+        });
         return;
       }
       res.writeHead(503).end("unavailable");
@@ -378,20 +378,35 @@ test("a remote mcp server negotiates over http and keeps its session", async (t)
   assert.equal(requests.at(-1).headers["mcp-session-id"], "sess-42");
 });
 
-test("a remote MCP tool can run longer than the connection timeout", async (t) => {
-  const { url } = await startHttpServer(t, { slowToolDelayMs: 80 });
+test("a remote MCP tool can run longer than the connection timeout", { timeout: 15_000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const { url } = await startHttpServer(t, {
+    waitForSlowTool() {
+      started.resolve();
+      return reply.promise;
+    },
+  });
+  const connectTimeoutMs = 5_000;
   const client = new McpServerClient({
     rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-http-")),
     server: { id: "remote", transport: "http", url },
     values: {},
-    connectTimeoutMs: 20,
-    callTimeoutMs: 500,
+    connectTimeoutMs,
+    callTimeoutMs: 10_000,
   });
   t.after(() => client.close());
 
   assert.deepEqual((await client.connect()).map((tool) => tool.name), ["headers", "slow"]);
-  const result = await client.callTool("slow", {});
-  assert.equal(describeMcpContent(result.content), "finished");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = client.callTool("slow", {});
+  try {
+    await Promise.race([started.promise, result]);
+    t.mock.timers.tick(connectTimeoutMs + 1);
+  } finally {
+    reply.resolve();
+  }
+  assert.equal(describeMcpContent((await result).content), "finished");
 });
 test("an SSE reply is dispatched before the server closes the stream", async (t) => {
   // A streamable-HTTP server may answer immediately and still hold the body
