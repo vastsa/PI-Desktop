@@ -2147,6 +2147,7 @@ export const ptBR = {
     reorder: "Reordenar {{name}}",
     editTitle: "Editar projeto",
     editDescription: "Uma pasta removida com conversas vira um projeto separado, e as conversas são mantidas.",
+    editRelocationConflict: "A pasta de destino já contém dados de um projeto. Nenhuma alteração foi salva.",
     editAction: "Salvar alterações",
     editSaving: "Salvando…",
     editCancel: "Cancelar",

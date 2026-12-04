@@ -89,6 +89,7 @@ import type {
   PluginReviewTicker,
   ProjectRecord,
   ProjectGroupRecord,
+  ProjectGroupUpdateResult,
   ProjectMemory,
   ProjectMemoryEntry,
   ProjectWorkspace,
@@ -1094,7 +1095,7 @@ export const api = {
     folders: string[],
     primary?: string,
   ) =>
-    invoke<{ group: ProjectGroupRecord }>(IPC.invoke.projectGroupUpdate, {
+    invoke<ProjectGroupUpdateResult>(IPC.invoke.projectGroupUpdate, {
       groupId,
       name,
       folders,

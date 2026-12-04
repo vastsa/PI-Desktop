@@ -2177,6 +2177,7 @@ sklm: {
     "reorder": "Reordenar {{name}}",
     "editTitle": "Editar proyecto",
     "editDescription": "Una carpeta quitada con chats pasa a ser un proyecto independiente y conserva sus chats.",
+    "editRelocationConflict": "La carpeta de destino ya contiene datos de un proyecto. No se guardaron los cambios.",
     "editAction": "Guardar cambios",
     "editSaving": "Guardando…",
     "editCancel": "Cancelar",

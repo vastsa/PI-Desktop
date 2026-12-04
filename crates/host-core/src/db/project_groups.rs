@@ -78,6 +78,14 @@ pub struct ProjectGroupContextRecord {
     pub remote: Option<RemoteWorkspace>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectGroupUpdate {
+    pub group: ProjectGroupRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relocated_from: Option<String>,
+}
+
 fn group_from_value(raw: &str) -> Result<ProjectGroupRecord> {
     let group: ProjectGroupRecord = serde_json::from_str(raw)?;
     if group.id.trim().is_empty() || group.name.trim().is_empty() {
@@ -336,17 +344,18 @@ impl Database {
     /// stored primary is kept when it is `None`, and dropping it from `paths`
     /// without naming a replacement is refused. The primary root always stays
     /// first, so naming another root reorders the group around it.
-    pub fn update_project_group(
+    pub(crate) fn update_project_group(
         &self,
         id: &str,
         name: &str,
         paths: &[String],
         primary: Option<&str>,
-    ) -> Result<ProjectGroupRecord> {
+    ) -> Result<ProjectGroupUpdate> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_GROUP_NAME_CHARS {
             return Err(anyhow!("project group name is invalid"));
         }
+        let tx = self.conn.unchecked_transaction()?;
         let Some(current) = self.group_by_id(id.trim())? else {
             return Err(anyhow!("project group not found"));
         };
@@ -355,7 +364,12 @@ impl Database {
             if paths != [current.primary_path.clone()] || !keeps_current_primary {
                 return Err(anyhow!("remote project folder binding cannot be changed"));
             }
-            return self.rename_project_group(&current.id, name);
+            let group = self.rename_project_group(&current.id, name)?;
+            tx.commit()?;
+            return Ok(ProjectGroupUpdate {
+                group,
+                relocated_from: None,
+            });
         }
         let current_primary = canonical_project_path(&current.primary_path)
             .ok_or_else(|| anyhow!("project group primary path is invalid"))?;
@@ -394,17 +408,29 @@ impl Database {
                     "the primary folder must be one of the group folders: {requested}"
                 ))
             }
-            None if selected.iter().any(|path| path == &current_primary) => current_primary,
+            None if selected.iter().any(|path| path == &current_primary) => current_primary.clone(),
             None => return Err(anyhow!("the primary folder cannot be removed")),
         };
         let mut ordered = vec![primary.clone()];
         ordered.extend(selected.into_iter().filter(|path| path != &primary));
 
+        // A swap from an existing directory, or an edit with multiple roots,
+        // keeps the existing detachment semantics.
+        let relocated_from = (current.roots.len() == 1
+            && ordered.len() == 1
+            && primary != current_primary
+            && std::fs::metadata(&current_primary)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
+        .then_some(current_primary);
+
         let removed = current
             .roots
             .iter()
             .map(|root| root.path.as_str())
-            .filter(|path| !ordered.iter().any(|candidate| candidate == path))
+            .filter(|path| {
+                relocated_from.as_deref() != Some(*path)
+                    && !ordered.iter().any(|candidate| candidate == path)
+            })
             .collect::<Vec<_>>();
         let mut removed_without_sessions = Vec::new();
         for path in &removed {
@@ -421,8 +447,21 @@ impl Database {
                 removed_without_sessions.push(*path);
             }
         }
-        for path in &ordered {
-            self.ensure_project(path, false)?;
+        if let Some(source) = relocated_from.as_deref() {
+            if self.stored_project_groups()?.iter().any(|other| {
+                other.id != current.id
+                    && other
+                        .detached_paths
+                        .iter()
+                        .any(|path| canonical_project_path(path).as_deref() == Some(&primary))
+            }) {
+                return Err(super::ProjectRelocationConflict(primary).into());
+            }
+            super::project_path_migration::relocate_project_path(&tx, source, &primary)?;
+        } else {
+            for path in &ordered {
+                self.ensure_project(path, false)?;
+            }
         }
 
         if current.legacy && ordered.len() == 1 {
@@ -431,7 +470,17 @@ impl Database {
                 .execute(params![name, primary])?;
             let mut legacy = current;
             legacy.name = name.to_string();
-            return Ok(legacy);
+            if relocated_from.is_some() {
+                legacy.id = format!("legacy:{primary}");
+                legacy.primary_path = primary.clone();
+                legacy.roots[0].path = primary;
+                legacy.roots[0].name = name.to_string();
+            }
+            tx.commit()?;
+            return Ok(ProjectGroupUpdate {
+                group: legacy,
+                relocated_from,
+            });
         }
 
         let now = now_ms();
@@ -507,7 +556,11 @@ impl Database {
             }
         }
         self.kv_set(GROUP_NAMESPACE, &group.id, &serde_json::to_value(&group)?)?;
-        Ok(group)
+        tx.commit()?;
+        Ok(ProjectGroupUpdate {
+            group,
+            relocated_from,
+        })
     }
 
     /// Removes one root from a stored group as part of that project's delete

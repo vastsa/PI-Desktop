@@ -4,6 +4,7 @@ import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import {
   rememberProject,
+  relocateRecentProject,
   removeRecentProject,
   renameRecentProject,
   setProjectPinned,
@@ -257,6 +258,7 @@ export function createProjectSlice({
   | "archiveProject"
   | "toggleProjectPinned"
   | "renameProject"
+  | "applyProjectRelocation"
   | "toggleProjectArchived"
   | "restoreProject"
   | "restoreProjects"
@@ -697,6 +699,46 @@ export function createProjectSlice({
       }));
       try {
         renameRecentProject(path, normalizedName);
+      } catch {
+        // Recent projects are a best-effort renderer cache.
+      }
+      persistCurrentSidebar(get);
+    },
+
+    applyProjectRelocation: (from, to, name) => {
+      const oldKey = normalizeProjectPath(from);
+      const newKey = normalizeProjectPath(to);
+      if (!oldKey || !newKey || oldKey === newKey) return;
+      const isOld = (path?: string) => normalizeProjectPath(path) === oldKey;
+      const isNew = (path?: string) => normalizeProjectPath(path) === newKey;
+      const updateWorkspace = (workspace: ProjectWorkspace) =>
+        isOld(workspace.path) || isNew(workspace.path) ? { ...workspace, path: to, name } : workspace;
+      set((state) => {
+        const hasOldWorkspace = state.openProjects.some((workspace) => isOld(workspace.path));
+        const projectMeta = { ...state.projectMeta, [newKey]: {
+          ...(state.projectMeta[oldKey] ?? state.projectMeta[newKey]),
+          name,
+        } };
+        delete projectMeta[oldKey];
+        return {
+          projectMeta,
+          activeProjectPath: isOld(state.activeProjectPath) ? to : state.activeProjectPath,
+          workspace: state.workspace && updateWorkspace(state.workspace),
+          openProjectPaths: [...new Set(state.openProjectPaths.map((path) =>
+            isOld(path) || isNew(path) ? to : path,
+          ))],
+          openProjects: state.openProjects
+            .filter((workspace) => !hasOldWorkspace || !isNew(workspace.path))
+            .map(updateWorkspace),
+          sessions: state.sessions.map((session) =>
+            (session.source == null || session.source === "desktop") && isOld(session.projectPath)
+              ? { ...session, projectPath: to }
+              : session,
+          ),
+        };
+      });
+      try {
+        relocateRecentProject(from, to, name);
       } catch {
         // Recent projects are a best-effort renderer cache.
       }

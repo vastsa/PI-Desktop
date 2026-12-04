@@ -565,6 +565,29 @@ journeys cover successful reads, saves and directory browsing.
   `sidebar-preferences.test.mjs`); rendered scenario Draft, with primary
   promotion covered by `node scripts/e2e-project-edit.mjs`
 
+## E2E-PROJECT-relocate-single-root-with-existing-sessions
+
+- **Preconditions**: A local single-root project has a saved chat, a memory
+  entry, and a disabled task bound to the folder. For upgrade validation,
+  seed a throwaway profile with the released 0.23.1 host, then copy it.
+- **Steps**: Move the folder outside the app. Through Edit project, add the
+  replacement, make it Primary, remove the stale row, and save. Reopen the
+  original chat after restart and read a file relative to the new workspace.
+  Repeat with a target that already has a chat, memory, or a bound task.
+- **Expected**: The same project, session, transcript, memory, and scheduled
+  task survive, and the workspace uses the new path before and after restart.
+  An occupied target is rejected, the editor stays open, and both projects
+  keep their own data. Detaching a root from a multi-root project is unchanged.
+- **Specs linked**: `03-runtime/04-data-storage.md`,
+  `03-runtime/06-host-rpc-protocol.md`, `04-ux/08-component-spec.md`.
+- **Acceptance**: C (existing chat), D (workspace identity), F (persistence).
+- **Milestone**: M6+
+- **Status**: Real host process and copied profile covered by
+  `node --test scripts/e2e-project-relocation.mjs` (set
+  `PI_DESKTOP_LEGACY_HOST_BIN` to the 0.23.1 executable for upgrade coverage).
+  Rendered edit, conflict, and workspace/session updates are covered by
+  `node scripts/e2e-project-edit.mjs --relocation` with controlled host IPC.
+
 ## E2E-048c: Detach a project folder with chats and delete it
 
 - **Preconditions**: One retained logical project has a primary folder and an

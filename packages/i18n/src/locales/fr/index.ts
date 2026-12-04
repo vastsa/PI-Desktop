@@ -2177,6 +2177,7 @@ sklm: {
     "reorder": "Réorganiser {{name}}",
     "editTitle": "Modifier le projet",
     "editDescription": "Un dossier retiré qui contient des discussions devient un projet distinct ; ses discussions sont conservées.",
+    "editRelocationConflict": "Le dossier de destination contient déjà des données de projet. Aucune modification n’a été enregistrée.",
     "editAction": "Enregistrer les modifications",
     "editSaving": "Enregistrement…",
     "editCancel": "Annuler",

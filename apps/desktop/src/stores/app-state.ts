@@ -337,6 +337,7 @@ export type AppState = {
   setSessionView: (view: Partial<SessionView> | boolean) => void;
   setShowArchived: (show: boolean) => void;
   renameProject: (path: string, name: string) => void;
+  applyProjectRelocation: (from: string, to: string, name: string) => void;
   toggleProjectPinned: (path: string, pinned?: boolean) => void;
   toggleProjectArchived: (path: string) => void;
   restoreProject: (path: string) => void;

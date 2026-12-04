@@ -122,13 +122,13 @@ returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
-root first. The primary path is the default builtin-tool workspace. The runtime
+root first. The update returns `{ group, relocatedFrom? }`; only a committed
+single-root relocation includes the old path. When the replacement already
+holds independent project data, the edit is refused rather than merged.
+The primary path is the default builtin-tool workspace. The runtime
 advertises all registered roots; an absolute path under an additional root is
 canonicalized and executed against that root, while arbitrary external paths
 still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
 
 ## 4. Common Response Envelope
 

@@ -2177,6 +2177,7 @@ sklm: {
     "reorder": "Reihenfolge von {{name}} ändern",
     "editTitle": "Projekt bearbeiten",
     "editDescription": "Ein entfernter Ordner mit Chats wird zu einem eigenen Projekt; die Chats bleiben erhalten.",
+    "editRelocationConflict": "Der Zielordner enthält bereits Projektdaten. Es wurden keine Änderungen gespeichert.",
     "editAction": "Änderungen speichern",
     "editSaving": "Speichern…",
     "editCancel": "Abbrechen",

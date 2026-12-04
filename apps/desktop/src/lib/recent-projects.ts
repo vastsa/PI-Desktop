@@ -79,6 +79,20 @@ export function renameRecentProject(path: string, name: string): RecentProject[]
   return next;
 }
 
+export function relocateRecentProject(from: string, to: string, name: string): void {
+  const fromKey = normalizedProjectPath(from);
+  const toKey = normalizedProjectPath(to);
+  const list = loadRecentProjects();
+  const source = list.find((project) => normalizedProjectPath(project.path) === fromKey);
+  if (!source) return;
+  const next = list.flatMap((project) => {
+    if (project === source) return [{ ...source, path: to, name }];
+    const key = normalizedProjectPath(project.path);
+    return key === fromKey || key === toKey ? [] : [project];
+  });
+  localStorage.setItem(KEY, JSON.stringify(next));
+}
+
 export function removeRecentProject(path: string): RecentProject[] {
   const key = normalizedProjectPath(path);
   const next = loadRecentProjects().filter(

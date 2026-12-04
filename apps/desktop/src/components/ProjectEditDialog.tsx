@@ -2,7 +2,12 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import type { ProjectGroupRecord, ProjectGroupRoot } from "@pi-desktop/shared";
+import {
+  ErrorCodes,
+  type ProjectGroupRecord,
+  type ProjectGroupRoot,
+  type ProjectGroupUpdateResult,
+} from "@pi-desktop/shared";
 import { api } from "../lib/api";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
@@ -49,7 +54,7 @@ export function ProjectEditDialog({
 }: {
   project: ProjectEditTarget;
   onClose: () => void;
-  onSaved: (group: ProjectGroupRecord) => void;
+  onSaved: (group: ProjectGroupRecord, relocatedFrom?: string) => void;
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
@@ -180,13 +185,15 @@ export function ProjectEditDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      const result = group.remote
+      const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
         : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath);
-      onSaved(result.group);
+      onSaved(result.group, result.relocatedFrom);
       onClose();
     } catch (error) {
-      onError(error);
+      onError(error instanceof Error && "code" in error && error.code === ErrorCodes.CONFLICT
+        ? new Error(t("project.editRelocationConflict"))
+        : error);
     } finally {
       busyRef.current = false;
       setBusy(false);

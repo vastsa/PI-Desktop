@@ -91,6 +91,16 @@ with sessions is omitted from `detachedPaths` and remains readable as a standalo
 legacy group; removing a root from group membership never deletes sessions or files.
 Existing path projects are projected as legacy single-root groups at read time;
 their path-scoped memory and filesystem instructions remain readable.
+
+Replacing a missing sole local root with one new folder keeps the original
+project row and its session and task ownership. The host updates the canonical
+path, moves path-scoped project memory and bound scheduled-task workspace
+paths, and updates the group in the same transaction. Shared group memory and
+instructions stay with the stored group ID. A legacy group's projected ID
+follows its new path. An existing project with no independent data at the new
+path can be replaced; a target with project data rejects the entire edit.
+This is an explicit edit, not a startup migration; the schema is unchanged.
+
 5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
    hash, and size; the existing approval row also carries execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.

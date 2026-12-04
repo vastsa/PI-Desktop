@@ -15,6 +15,7 @@ import {
   type FsChatRefProjectRoot,
   type FsChatRefResolveResult,
   type ProjectGroupRecord,
+  type ProjectGroupUpdateResult,
   type RemoteWorkspace,
   type WorkspaceFilesRequest,
 } from "@pi-desktop/shared";
@@ -345,13 +346,21 @@ export function registerWorkspaceIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
-      const updated = await host.call("project.group.update", {
+      const updatingHost = host;
+      const updated = await updatingHost.call("project.group.update", {
         groupId,
         name,
         folders: safeFolders,
         ...(safePrimary ? { primary: safePrimary } : {}),
-      });
-      void refreshProjectGroups(host);
+      }) as ProjectGroupUpdateResult;
+      const refresh = refreshProjectGroups(updatingHost);
+      if (updated.relocatedFrom) {
+        await refresh;
+        const current = currentWorkspacePath();
+        if (getHost() === updatingHost && current && resolve(current) === resolve(updated.relocatedFrom)) {
+          setCurrentWorkspacePath(updated.group.primaryPath);
+        }
+      }
       return updated;
     },
   );

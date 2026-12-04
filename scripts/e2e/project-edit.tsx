@@ -12,11 +12,20 @@ declare global {
 
 const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en: { translation: en } }, initImmediate: false });
+const relocation = new URLSearchParams(location.search).get("relocation") === "true";
+const oldProject = { path: "/fixture/website", name: "Website" };
 useAppStore.setState({
-  sessions: [],
-  workspace: null,
-  openProjectPaths: ["/fixture/website"],
-  projectMeta: {},
+  sessions: relocation ? [{
+    id: "existing-chat", title: "Existing chat", projectPath: oldProject.path,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", mode: "agent",
+    messageCount: 1, thinkingLevel: "off", permissionMode: "inherit",
+  }] : [],
+  workspace: relocation ? oldProject : null,
+  activeProjectPath: relocation ? oldProject.path : undefined,
+  activeSessionId: relocation ? "existing-chat" : undefined,
+  openProjectPaths: [oldProject.path],
+  openProjects: relocation ? [oldProject] : [],
+  projectMeta: relocation ? { [oldProject.path]: { pinned: true } } : {},
   runningSessions: { background: true },
 });
 
@@ -77,6 +86,28 @@ async function openEditor() {
 
 globalThis.projectEditProbe = async () => {
   await openEditor();
+  if (relocation) {
+    await click("Add folder");
+    await click("Set as Primary folder: replacement");
+    await click("Remove folder: website");
+    await click("Save changes");
+    await until(() => useAppStore.getState().toasts.some((toast) =>
+      toast.message === "The replacement folder already has project data. No changes were saved.",
+    ), "localized conflict");
+    if (useAppStore.getState().workspace?.path !== oldProject.path) return { ok: false, conflictMovedWorkspace: true };
+    await until(() => button("Save changes")?.disabled === false, "retry enabled after conflict");
+    await click("Save changes");
+    await until(() => !document.querySelector("#project-edit-name"), "saved relocation closed");
+    const state = useAppStore.getState();
+    const destination = "/fixture/replacement";
+    const relocated = state.workspace?.path === destination &&
+      state.activeProjectPath === destination &&
+      state.openProjectPaths.length === 1 && state.openProjectPaths[0] === destination &&
+      state.activeSessionId === "existing-chat" &&
+      state.sessions[0]?.projectPath === destination &&
+      state.projectMeta[destination]?.pinned === true;
+    return { ok: relocated, relocated, projectPath: state.workspace?.path };
+  }
   inputName("Website redesign");
   // Promoting a member folder makes it the primary row and the saved root order.
   await click("Set as Primary folder: assets");

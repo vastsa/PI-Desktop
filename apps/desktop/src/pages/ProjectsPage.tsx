@@ -642,7 +642,22 @@ export function ProjectsPage() {
         <ProjectEditDialog
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
-          onSaved={(group) => {
+          onSaved={(group, relocatedFrom) => {
+            if (relocatedFrom) {
+              useAppStore.getState().applyProjectRelocation(relocatedFrom, group.primaryPath, group.name);
+              const previous = normalizeProjectPath(relocatedFrom);
+              const next = normalizeProjectPath(group.primaryPath);
+              setOpenPath((path) => normalizeProjectPath(path) === previous ? group.primaryPath : path);
+              setRecents(loadRecentProjects());
+              setDurableProjects((current) => [
+                ...current.filter((item) => {
+                  const path = normalizeProjectPath(item.primaryPath);
+                  return path !== previous && path !== next;
+                }),
+                group,
+              ]);
+              return;
+            }
             renameProject(group.primaryPath, group.name);
             // Promoting another folder to primary moves the group's identity,
             // while the row that is still open keeps the same display name.

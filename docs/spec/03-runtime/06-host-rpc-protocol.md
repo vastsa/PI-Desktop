@@ -283,10 +283,17 @@ type ToolBudgetHealth = {
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups.
+  are removed, a `primary` outside `folders` is rejected, and roots owned by
+  another non-legacy group are rejected. Removed roots without chats are
+  suppressed; removed roots with chats remain standalone projects.
+  An edit replacing the only local root with one other root relocates its
+  project only if the old path is missing. Successful updates return
+  `{ group, relocatedFrom? }`; `relocatedFrom` is the old path and is absent
+  on ordinary edits. The host retains the original project row, moves the
+  active workspace if it was that root, and rejects independent sessions,
+  tasks, memory, or a worktree setup on the destination with `CONFLICT`.
+  Rejection or a failed database write leaves the original group and its
+  data unchanged. Multi-root edits and remote bindings are unchanged.
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores

@@ -2193,6 +2193,7 @@ sklm: {
     reorder: "{{name}} 순서 변경",
     editTitle: "프로젝트 편집",
     editDescription: "대화가 있는 폴더를 제거하면 별도 프로젝트로 분리되며 대화는 유지됩니다.",
+    editRelocationConflict: "대상 폴더에 이미 프로젝트 데이터가 있습니다. 변경 사항이 저장되지 않았습니다.",
     editAction: "변경 사항 저장",
     editSaving: "저장 중…",
     editCancel: "취소",

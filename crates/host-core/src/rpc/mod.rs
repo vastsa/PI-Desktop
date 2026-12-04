@@ -2160,12 +2160,29 @@ async fn handle_request(
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             let primary = params.get("primary").and_then(Value::as_str);
-            let st = state.lock().await;
-            let group = st
+            let mut st = state.lock().await;
+            let updated = st
                 .db
                 .update_project_group(group_id, name, &folders, primary)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            Ok(json!({ "group": group }))
+                .map_err(|error| {
+                    if error.is::<crate::db::ProjectRelocationConflict>() {
+                        rpc_err(1008, error.to_string(), "CONFLICT")
+                    } else {
+                        rpc_err(1002, error.to_string(), "INVALID_PARAMS")
+                    }
+                })?;
+            if let Some(from) = updated.relocated_from.as_deref() {
+                let active = st
+                    .workspace
+                    .path
+                    .as_deref()
+                    .and_then(crate::db::canonical_project_path);
+                if active.as_deref() == Some(from) {
+                    st.hashline.drop_all();
+                    st.workspace.set(&updated.group.primary_path);
+                }
+            }
+            Ok(json!(updated))
         }
         "project.group.rename" => {
             let id = params

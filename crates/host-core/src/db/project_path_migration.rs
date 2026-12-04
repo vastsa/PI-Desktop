@@ -121,6 +121,78 @@ pub(super) fn reconcile_project_paths(conn: &Connection, target: Option<&str>) -
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("replacement folder already has project data: {0}")]
+pub(crate) struct ProjectRelocationConflict(pub String);
+
+pub(super) fn relocate_project_path(
+    tx: &rusqlite::Transaction<'_>,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let project_id = |path| {
+        tx.query_row("SELECT id FROM projects WHERE path=?1", [path], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()
+    };
+    let source = project_id(old)?.ok_or_else(|| anyhow!("project to relocate not found: {old}"))?;
+    let target = project_id(new)?;
+    let bound_tasks = tx
+        .prepare(
+            "SELECT id,json_extract(config_json,'$.workspacePath') FROM scheduled_tasks
+             WHERE json_type(config_json,'$.workspacePath')='text'",
+        )?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let owns_data: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE project_id=?1)
+             OR EXISTS(SELECT 1 FROM scheduled_tasks WHERE project_id=?1)
+             OR EXISTS(SELECT 1 FROM kv WHERE ns='projectMemory' AND key=?2)
+             OR EXISTS(SELECT 1 FROM projects WHERE id=?1 AND worktree_setup_command IS NOT NULL)",
+        params![target, new],
+        |row| row.get(0),
+    )?;
+    if owns_data
+        || bound_tasks
+            .iter()
+            .any(|(_, path)| canonical_project_path(path).as_deref() == Some(new))
+    {
+        return Err(ProjectRelocationConflict(new.to_string()).into());
+    }
+
+    if let Some(target) = target {
+        // Only an empty project row can be replaced; keep either spelling of
+        // the current selection readable on restart.
+        tx.execute(
+            "UPDATE kv SET value_json=CAST(?1 AS TEXT) WHERE ns='app' AND key='currentProjectId'
+             AND value_json IN (CAST(?2 AS TEXT),json_quote(CAST(?2 AS TEXT)))",
+            params![source, target],
+        )?;
+        tx.execute("DELETE FROM projects WHERE id=?1", [target])?;
+    }
+    for (id, path) in bound_tasks {
+        if canonical_project_path(&path).as_deref() == Some(old) {
+            tx.execute(
+                "UPDATE scheduled_tasks SET config_json=json_set(config_json,'$.workspacePath',?1)
+                 WHERE id=?2",
+                params![new, id],
+            )?;
+        }
+    }
+    tx.execute(
+        "UPDATE kv SET key=?1 WHERE ns='projectMemory' AND key=?2",
+        params![new, old],
+    )?;
+    tx.execute(
+        "UPDATE projects SET path=?1 WHERE id=?2",
+        params![new, source],
+    )?;
+    Ok(())
+}
+
 impl Database {
     /// A destructive operation must prefer the selected stored row. Resolving
     /// symlinks/case first can silently select a different historical row.
