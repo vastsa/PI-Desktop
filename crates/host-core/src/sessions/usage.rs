@@ -364,9 +364,13 @@ mod tests {
         let db = Database::open(&path).unwrap();
         let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
         let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let reply_usage = json!({
+            "inputTokens": 4, "outputTokens": 2, "cacheReadTokens": 3, "totalTokens": 9,
+        });
         let message = serde_json::from_value(json!({
             "id": "reply", "role": "assistant", "content": "Saved reply",
-            "createdAt": "2026-11-01T00:00:00Z", "status": "complete"
+            "createdAt": "2026-11-01T00:00:00Z", "status": "complete",
+            "usage": reply_usage,
         }))
         .unwrap();
         sessions::append_message(&db, &session.id, &message, Some(&turn)).unwrap();
@@ -376,6 +380,7 @@ mod tests {
         };
         let history = read_history(&db);
         assert_eq!(history[0]["content"], "Saved reply");
+        assert_eq!(history[0]["usage"], reply_usage);
 
         let mut partial = operation("request", false);
         partial["totalTokens"] = json!(25);
@@ -387,6 +392,7 @@ mod tests {
         sessions::end_turn(&db, &turn, "completed", None, Some(&partial), false).unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();
+        assert_eq!(read_history(&db), history);
         let read_usage = || {
             let page =
                 plugin_usage::list_turns_page(&db, &json!({ "sessionId": session.id })).unwrap();
