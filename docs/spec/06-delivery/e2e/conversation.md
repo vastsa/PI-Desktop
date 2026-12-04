@@ -2033,6 +2033,8 @@ this does not claim an installed full-app settings journey.
 
 ## E2E-057: Message-owned review history survives commits and rolls back safely
 
+- With a file expanded, stream assistant text: the selected round and displayed diff stay unchanged. A late edit in that round appears without reselecting it; switching sessions shows only the new session’s files.
+
 - **Preconditions**: A project-bound Agent session with a writable workspace;
   no Git repository is required.
 - **Steps**: 1) Ask the active agent to edit an existing file and create a new

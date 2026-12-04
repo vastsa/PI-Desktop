@@ -245,6 +245,13 @@ window.reviewProbe = async () => {
   assert(getComputedStyle(headers()[0].querySelector('.review-file-disclosure svg')!).transform === 'none', 'Closed disclosure faces right');
   headers()[0].click();
   await until(() => document.querySelectorAll(".review-history-record").length === 2, "All same-file change records expand together");
+  const beforeStream = document.querySelector('.review-history-file-body')!.textContent;
+  const transcript = useAppStore.getState().messages;
+  for (const content of ["Working", "Working on it"]) {
+    useAppStore.setState({ messages: [...transcript, { id: "stream", role: "assistant", content, createdAt: "2026-10-30" }] });
+    await frame();
+    assert(document.querySelector('.review-history-file-body')?.textContent === beforeStream, "Streaming preserves the selected file and its expanded diff");
+  }
   assert(document.querySelectorAll('.review-history-file-body .review-change-card-actions').length === 1, "One action bar per file");
   assert(document.querySelectorAll('.review-change-copy').length === 1 && document.querySelectorAll('.review-change-rollback').length === 1, "Exactly one copy and rollback for all operations");
   assert(!document.querySelector('.review-history-file-body')!.textContent?.includes('修改记录'), "No per-operation title");
@@ -321,12 +328,15 @@ window.reviewProbe = async () => {
   await until(() => !document.querySelector('.review-history.is-nowrap'), "Word wrap restores");
 
   headers()[0].click(); await frame(); assert(!document.querySelector(".review-history-file-body"), "File can collapse after browsing");
+  await mode(true); await choose("对话轮次", seed.round); await ready();
+  assert(!headers().some(node => node.textContent?.includes("late.txt")), "The old round starts without the late edit");
+  const late = await action("late") as UiMessage;
+  useAppStore.setState(state => ({ messages: [...state.messages, late] }));
+  await until(() => headers().some(node => node.textContent?.includes("late.txt")), "Late delegate refreshes the displayed old round without a selection change");
   await mode(false); await ready();
-  await action("late");
-  useAppStore.setState({ messages: [seed.late] }); await ready();
   assert(headers().some(node => node.textContent?.includes("latest.txt")), "Late old delegate does not take over Latest");
   await action("restart");
-  await mount(seed.other); assert(headers().length === 0, "Other session has no leaked files");
+  await mount(seed.other); assert(headers().length === 0, "Other session has no leaked files after the late delegate refresh");
   await contextLines(1, 5);
   flushSync(() => root.render(null));
   await mount(seed.other); await contextLines(1, 1);
