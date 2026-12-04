@@ -330,7 +330,7 @@ fn moving_a_declared_endpoint_forgets_the_discovered_answer() {
                 display_name: "Demo Large".into(),
                 capabilities: vec!["text".into()],
                 context_window: Some(200_000),
-                reported_context_window: None,
+                reported_context_window: Some(32_000),
             },
             providers::DiscoveredModelInput {
                 model_id: "demo-remote-only".into(),
@@ -344,6 +344,10 @@ fn moving_a_declared_endpoint_forgets_the_discovered_answer() {
     )
     .unwrap();
     assert_eq!(providers::list_models(&db, Some(row_id)).unwrap().len(), 2);
+    assert_eq!(
+        providers::reported_context_window(&db, row_id, "demo-large").unwrap(),
+        Some(32_000)
+    );
 
     let mut value = serde_json::to_value(manifest()).unwrap();
     value["contributes"]["providers"][0]["baseUrl"] = json!("https://mirror.example.com/v1");
@@ -363,6 +367,10 @@ fn moving_a_declared_endpoint_forgets_the_discovered_answer() {
         .map(|model| model.model_id)
         .collect();
     assert_eq!(cached, vec!["demo-large"]);
+    assert_eq!(
+        providers::reported_context_window(&db, row_id, "demo-large").unwrap(),
+        None
+    );
 }
 
 #[test]

@@ -289,7 +289,7 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
     let (sql, bind_provider) = match provider_id {
         Some(id) => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window, updated_at
          FROM models
          WHERE provider_id = ?1
          ORDER BY display_name COLLATE NOCASE, model_id",
@@ -297,26 +297,36 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
         ),
         None => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window, updated_at
          FROM models
          ORDER BY provider_id, display_name COLLATE NOCASE, model_id",
             None,
         ),
     };
     let mut stmt = db.conn().prepare_cached(sql)?;
+    let now = now_ms();
     let parse = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ModelCatalogItem> {
         let raw_capabilities: String = row.get(4)?;
         let capabilities = serde_json::from_str(&raw_capabilities).unwrap_or_default();
+        let source: String = row.get(3)?;
+        let discovery_state: Option<String> = row.get(6)?;
+        let reported_context_window =
+            if source == "discovered" && discovery_state.as_deref() == Some("published") {
+                fresh_context_window(row.get(7)?, row.get(8)?, now)
+            } else {
+                None
+            };
         Ok(ModelCatalogItem {
-            discovery_state: row.get(6)?,
+            discovery_state,
             provider_id: row.get(0)?,
             model_id: row.get(1)?,
             display_name: row.get(2)?,
-            source: row.get(3)?,
+            source,
             capabilities,
             context_window: row
                 .get::<_, Option<i64>>(5)?
                 .and_then(|value| u32::try_from(value).ok()),
+            reported_context_window,
         })
     };
     let rows = if let Some(id) = bind_provider {
@@ -327,28 +337,30 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+fn fresh_context_window(window: Option<i64>, updated_at: i64, now: i64) -> Option<u32> {
+    const MAX_REPORT_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
+    let window = u32::try_from(window?).ok()?;
+    (window > 0 && (now - MAX_REPORT_AGE_MS..=now).contains(&updated_at)).then_some(window)
+}
+
 pub fn reported_context_window(
     db: &Database,
     provider_id: &str,
     model_id: &str,
 ) -> Result<Option<u32>> {
-    const MAX_REPORT_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
-    let now = now_ms();
-    let window = db
+    let report = db
         .conn()
         .prepare_cached(
-            "SELECT reported_context_window FROM models
+            "SELECT reported_context_window, updated_at FROM models
              WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
-               AND source = 'discovered' AND discovery_state = 'published'
-               AND reported_context_window > 0 AND updated_at BETWEEN ?3 AND ?4
+               AND source = 'discovered' AND discovery_state = 'published' AND reported_context_window > 0
              ORDER BY updated_at DESC LIMIT 1",
         )?
-        .query_row(
-            params![provider_id, model_id.trim(), now - MAX_REPORT_AGE_MS, now],
-            |row| row.get::<_, i64>(0),
-        )
+        .query_row(params![provider_id, model_id.trim()], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?))
+        })
         .optional()?;
-    Ok(window.and_then(|value| u32::try_from(value).ok()))
+    Ok(report.and_then(|(value, updated_at)| fresh_context_window(value, updated_at, now_ms())))
 }
 
 pub fn clear_reported_context_windows(db: &Database, provider_id: &str) -> Result<()> {

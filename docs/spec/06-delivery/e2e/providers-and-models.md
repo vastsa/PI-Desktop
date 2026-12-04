@@ -124,7 +124,9 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Expected:** The restarted session uses 32,000 and checkpoints before its
   next Chat Completions request. Missing or unreachable metadata uses the
   fallback; recovery restores 32,000 without re-saving. Manual and unmarked
-  limits retain precedence. Launch sends no model-list requests. A v33
+  limits retain precedence. Concurrent refreshes cannot revive a stale report,
+  and a routing edit clears it without hiding the configured model. Launch
+  sends no model-list requests. A v33
   display-only cache does not become trusted runtime metadata, and restoring
   the pre-upgrade files with the database backup opens the original conversation
   and binding in the old Host.

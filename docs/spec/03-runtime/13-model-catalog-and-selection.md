@@ -434,9 +434,10 @@ A main session with a catalog-owned binding on a saved, non-OAuth endpoint
 prefers a positive context window explicitly reported by that endpoint for the
 complete wire model ID. The report sets the runtime and compaction budget, not
 the saved binding or output cap. Reports expire after 24 hours. An unsuccessful
-refresh, a matching row with no valid report, a model no longer listed, or an
-endpoint change returns launch to the existing catalog/binding rules. The
-offline picker can still show its display cache. Launch does not probe models;
+refresh, a matching row with no valid report, a model no longer listed, or a
+saved address, wire format, header, or credential change returns launch to
+the existing catalog/binding rules. The offline picker retains model rows
+without using stale reports for a catalog-owned window. Launch does not probe models;
 profiles upgraded from v33 need a successful discovery refresh before an
 endpoint report can take precedence.
 

@@ -672,7 +672,7 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
   never overwrites an edit or delete made while it was in flight.
 
 ### `providers.cacheModels` (internal host RPC)
-- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean, endpoint?: { baseUrl, apiStyle }, discoveryFailed?: boolean }`
+- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean, endpoint?: { baseUrl, apiStyle, updatedAt? }, discoveryFailed?: boolean }`
 - behavior: atomically upsert discovered rows with `discoveryState: "published"`.
   Only an explicitly complete, nonempty, valid answer marks previously published
   missing rows `"unlisted"`; missing configured rows are retained with that state,
@@ -681,7 +681,8 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
   and conversation history are never rewritten by discovery.
   Only an explicit positive endpoint report is stored as `reportedContextWindow`,
   separately from the display value. Reports and failure invalidation require an
-  endpoint matching the saved provider; stale requests do not change its cache.
+  endpoint matching the saved provider; the Main process also ignores an
+  earlier probe superseded by a later one for the same provider.
 - failure/partial behavior: failed or empty responses cannot narrow the picker;
   a failed refresh of the saved endpoint clears its reported windows only.
   paginated, truncated, malformed-row, and larger-reported-total responses are

@@ -443,7 +443,10 @@ export function createSessionLaunchRuntime({
       try {
         const { contextWindow } = await host.call<{ contextWindow: number | null }>(
           "providers.reportedContextWindow",
-          { providerId: provider.id, modelId, endpoint: { baseUrl, apiStyle: apiStyle ?? "" } },
+          {
+            providerId: provider.id, modelId,
+            endpoint: { baseUrl, apiStyle: apiStyle ?? "", updatedAt: provider.updatedAt },
+          },
         );
         if (contextWindow !== null && Number.isSafeInteger(contextWindow) && contextWindow > 0) {
           modelConfig = {

@@ -65,7 +65,7 @@ test("only a live answer is written back to the model cache", () => {
   const cacheCall = handler.indexOf("await cacheForCurrentProvider(");
   const catalog = handler.indexOf("modelsDevCatalog.modelsForProvider(");
   assert.ok(cacheCall >= 0 && cacheCall < catalog, "the cache write must belong to the live branch");
-  assert.match(handler, /!usesSavedDiscoveryEndpoint \|\| req\.source === "cache"/);
+  assert.match(handler, /const savedDiscovery = provider && usesSavedDiscoveryEndpoint/);
 });
 
 test("every returned model is enriched through the published models.dev catalog regardless of origin", () => {

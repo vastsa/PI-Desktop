@@ -117,16 +117,27 @@ struct CacheModelsParams {
 struct ModelDiscoveryEndpoint {
     base_url: String,
     api_style: String,
+    updated_at: Option<String>,
 }
 
 impl ModelDiscoveryEndpoint {
     fn matches(&self, db: &crate::db::Database, provider_id: &str) -> rusqlite::Result<bool> {
-        db.conn().query_row(
-            "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1
-             AND COALESCE(base_url, '') = ?2 AND COALESCE(api_style, '') = ?3)",
-            rusqlite::params![provider_id, self.base_url, self.api_style],
-            |row| row.get(0),
-        )
+        use rusqlite::OptionalExtension;
+
+        let saved = db
+            .conn()
+            .query_row(
+                "SELECT updated_at FROM providers WHERE id = ?1
+             AND COALESCE(base_url, '') = ?2 AND COALESCE(api_style, '') = ?3",
+                rusqlite::params![provider_id, self.base_url, self.api_style],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(saved.is_some_and(|updated_at| {
+            self.updated_at
+                .as_ref()
+                .is_none_or(|snapshot| *snapshot == crate::db::ms_to_ts(updated_at))
+        }))
     }
 }
 
@@ -2824,9 +2835,11 @@ async fn handle_request(
                     return Ok(json!({ "cached": 0, "models": [] }));
                 }
             }
-            let cached = if input.discovery_failed {
+            if input.discovery_failed {
                 providers::clear_reported_context_windows(&st.db, &input.provider_id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            }
+            let cached = if input.models.is_empty() {
                 0
             } else {
                 providers::cache_discovered_models(
@@ -11409,6 +11422,8 @@ mod tests {
             "name": "Local catalog", "baseUrl": endpoint["baseUrl"], "apiStyle": endpoint["apiStyle"], "authKind": "none"
         })).await.unwrap();
         let provider_id = created["provider"]["id"].as_str().unwrap();
+        let mut endpoint = endpoint;
+        endpoint["updatedAt"] = created["provider"]["updatedAt"].clone();
         let snapshot = json!({
             "providerId": provider_id, "endpoint": endpoint, "models": [
                 { "modelId": "relay/model", "displayName": "Model", "contextWindow": 32000, "reportedContextWindow": 32000 },
@@ -11445,6 +11460,34 @@ mod tests {
         call("providers.cacheModels", snapshot.clone())
             .await
             .unwrap();
+        let edited = call(
+            "providers.update",
+            json!({ "id": provider_id, "headers": { "x-tenant": "different" } }),
+        )
+        .await
+        .unwrap();
+        let current = json!({
+            "baseUrl": endpoint["baseUrl"], "apiStyle": endpoint["apiStyle"],
+            "updatedAt": edited["provider"]["updatedAt"]
+        });
+        assert!(call(
+            "providers.reportedContextWindow",
+            json!({ "providerId": provider_id, "endpoint": current, "modelId": "relay/model" }),
+        )
+        .await
+        .unwrap()["contextWindow"]
+            .is_null());
+        assert_eq!(
+            call("providers.cacheModels", snapshot.clone())
+                .await
+                .unwrap()["cached"],
+            0
+        );
+        let mut new_snapshot = snapshot.clone();
+        new_snapshot["endpoint"] = current;
+        call("providers.cacheModels", new_snapshot.clone())
+            .await
+            .unwrap();
         call(
             "providers.update",
             json!({
@@ -11455,7 +11498,7 @@ mod tests {
         .unwrap();
         assert!(read("relay/model").await.unwrap()["contextWindow"].is_null());
         assert_eq!(
-            call("providers.cacheModels", snapshot).await.unwrap()["cached"],
+            call("providers.cacheModels", new_snapshot).await.unwrap()["cached"],
             0
         );
     }

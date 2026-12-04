@@ -26,6 +26,7 @@ let host;
 let body = { data: [{ id: "alpha" }, { id: "beta" }] };
 let offline = false;
 let metadataRequests = 0;
+let holdNextDiscovery;
 const turnOrder = [];
 const endpoint = createServer((req, res) => {
   assert.equal(req.headers.authorization, undefined, "anonymous provider does not send credentials");
@@ -46,6 +47,12 @@ const endpoint = createServer((req, res) => {
     return;
   }
   metadataRequests++;
+  if (holdNextDiscovery) {
+    const hold = holdNextDiscovery;
+    holdNextDiscovery = undefined;
+    hold(res);
+    return;
+  }
   if (offline) {
     req.socket.destroy();
     return;
@@ -71,11 +78,11 @@ try {
   });
   const catalog = new ModelsDevCatalog({ catalogPath: join(root, "apps/desktop/resources/models.dev/api.json") });
   assert.equal(await catalog.loadLocal(), true);
-  const wire = (providerId = provider.id) => {
+  const wire = (providerId = provider.id, { getHost = () => host, logger = { app() {} } } = {}) => {
     const runtime = createProviderCatalogRuntime({ getHost: () => host, modelsDevCatalog: catalog });
     const handlers = new Map();
     registerProviderIpc({ registrar: { handle: (key, handler) => handlers.set(key, handler) },
-      getHost: () => host, modelsDevCatalog: catalog, vendorOAuth: {}, logger: { app() {} }, ...runtime });
+      getHost, modelsDevCatalog: catalog, vendorOAuth: {}, logger, ...runtime });
     return (source = "refresh") => handlers.get(IPC.invoke.providersListModels)({ providerId, source });
   };
   let list = wire();
@@ -224,6 +231,73 @@ try {
   await refresh(report);
   await expectWindow(reportedWindow);
   console.log("PASS missing, invalid, unlisted and unreachable reports fall back; recovery reuses the endpoint limit");
+
+  const invokeSavedDiscovery = wire(windowProvider.id);
+  const delayed = Promise.withResolvers();
+  holdNextDiscovery = delayed.resolve;
+  const lateRefresh = invokeSavedDiscovery();
+  const delayedResponse = await Promise.race([
+    delayed.promise,
+    lateRefresh.then(() => { throw new Error("Delayed refresh did not reach the fixture"); }),
+  ]);
+  try {
+    body = { data: [{ id: modelId }] };
+    await invokeSavedDiscovery();
+  } finally {
+    delayedResponse.writeHead(200, { "content-type": "application/json" });
+    delayedResponse.end(JSON.stringify({ data: report }));
+    await lateRefresh;
+  }
+  await expectWindow(fallbackWindow);
+
+  const firstWrite = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  const failedProbe = Promise.withResolvers();
+  let invalidationSent = false;
+  const gatedHost = {
+    async call(method, params) {
+      if (method === "providers.cacheModels") {
+        if (params.discoveryFailed) {
+          invalidationSent = true;
+        } else {
+          firstWrite.resolve();
+          await releaseWrite.promise;
+        }
+      }
+      return host.call(method, params);
+    },
+  };
+  const refreshWithDelayedWrite = wire(windowProvider.id, {
+    getHost: () => gatedHost,
+    logger: { app(_scope, _level, message) {
+      if (message === "model discovery failed") failedProbe.resolve();
+    } },
+  });
+  body = { data: report };
+  const inFlight = refreshWithDelayedWrite();
+  await Promise.race([firstWrite.promise, inFlight.then(() => { throw new Error("Refresh did not cache"); })]);
+  offline = true;
+  const failedRefresh = refreshWithDelayedWrite();
+  try {
+    await Promise.race([failedProbe.promise, failedRefresh.then(() => { throw new Error("Expected a failed probe"); })]);
+    assert.equal(invalidationSent, false, "the failed refresh must wait for the older cache write");
+  } finally {
+    releaseWrite.resolve();
+    await Promise.all([inFlight, failedRefresh]);
+    offline = false;
+  }
+  await expectWindow(fallbackWindow);
+
+  await refresh(report);
+  await host.call("providers.update", {
+    id: windowProvider.id, headers: { "x-fixture-tenant": "other" },
+  });
+  await expectWindow(fallbackWindow);
+  const cache = await wire(windowProvider.id)("cache");
+  assert.equal(cache.models.find((row) => row.modelId === modelId)?.contextWindow, fallbackWindow);
+  await refresh(report);
+  await expectWindow(reportedWindow);
+  console.log("PASS a late refresh cannot revive an old report; routing edits clear it without hiding the binding");
 
   await host.call("providers.update", { id: windowProvider.id,
     models: [{ ...binding, contextWindow: 64_000, contextWindowSource: undefined }] });
