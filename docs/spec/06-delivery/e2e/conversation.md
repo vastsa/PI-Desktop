@@ -3610,9 +3610,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      visible completion replies.
   2. Advance the context estimate to 91% of `hardLimit`, send task C, and capture
      the first provider request; assert that compaction is installed first.
-  3. Trigger compaction during task D after tool results cross the 90% trigger
-     while remaining below the hard limit; capture the follow-up provider
-     request and confirm it uses the checkpoint.
+  3. Trigger compaction during task D after tool results cross the 90% trigger.
+     Send a correction while the controlled model is generating the summary,
+     then capture the follow-up provider request. Repeat with a rejected summary
+     and a retained window too large to fit on the first attempt.
   4. Force summary plus retained-tail recovery to fail once below `hardLimit`
      and once at/above it; the soft failure may proceed unchanged, while the
      hard-boundary failure must not send the provider request.
@@ -3633,22 +3634,28 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
    checkpoint retains exactly the latest active user prompt, with no older
-   user prompts or pre-boundary assistant/tool messages. Restart honors
+   user prompts or pre-boundary assistant/tool messages. For ordinary
+   successful summaries, the captured request contains the goal, the
+   checkpoint, and the correction once each, in that order. Restart honors
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
    that same bubble once. A failed retry surfaces its terminal error. If
    automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   fallback keeps the recovery notice first, followed by the bounded recent
+   context and the correction. It shrinks the window before failing and
+   never uses old request usage to size the new prefix. The complete visible
+   transcript and checkpoint rows remain.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
 - **Acceptance**: C (chat/stream), F (persistence), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`packages/agent-runtime/src/context-budget.test.ts`,
-  `runtime.test.ts`, `subagent-context.test.ts`); isolated overflow recovery
-  fixture passed through `pnpm test:e2e:transcript`; broader provider/UI journey Draft
+- **Status**: Runtime/provider request and unit regression coverage
+  (`packages/agent-runtime/src/compaction-continuation.test.ts`,
+  `context-budget.test.ts`, `runtime.test.ts`, `subagent-context.test.ts`);
+  isolated overflow recovery fixture passed through `pnpm test:e2e:transcript`;
+  broader provider/UI journey Draft
 
 ## E2E-177: Switching a long running session keeps the newest prompt in view
 

@@ -352,25 +352,25 @@ export function truncateTextWithinOutputCap(
   return truncateTextWithMarker(text, maxChars, marker);
 }
 
+export function supportsMidConversationSystemMessages(model: Pick<Model<Api>, "compat">): boolean {
+  const compat = model.compat;
+  return compat !== undefined &&
+    "supportsMidConvoSystemMessages" in compat &&
+    compat.supportsMidConvoSystemMessages === true;
+}
+
 /**
  * The transcript the adapter puts on the wire. Unless the model declares
  * mid-conversation system support, every adapter folds the later system
  * messages into one leading message holding the current instructions and
  * tools. Estimating the unfolded history charges each superseded instruction
- * snapshot again: a long session with a large instruction section then
- * starves the output budget to the provider's floor while the request itself
- * is far from the window.
+ * snapshot again and can starve the output budget while the request still fits.
  */
 export function requestTranscript(
   model: Pick<Model<Api>, "compat">,
   context: TranscriptContext,
 ): TranscriptContext {
-  const compat = model.compat;
-  const midConversation =
-    compat !== undefined &&
-    "supportsMidConvoSystemMessages" in compat &&
-    compat.supportsMidConvoSystemMessages === true;
-  return resolveTranscript(context, midConversation);
+  return resolveTranscript(context, supportsMidConversationSystemMessages(model));
 }
 
 /**

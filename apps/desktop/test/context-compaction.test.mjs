@@ -123,12 +123,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   assert.match(runtime, /function contextFallbackReminder\(/);
   assert.match(runtime, /contextReminderClaimed/);
   assert.match(runtime, /contextFallbackReminderClaimed/);
-  // The reminder is appended as a replaceable system section so compaction
-  // can expire it without rewriting earlier instructions.
-  assert.match(
-    runtime,
-    /messages: \[\s*\.\.\.context\.messages,\s*\{\s*role: "system",\s*content: "",\s*sections: \{ \[CONTEXT_BUDGET_SECTION\]: reminder \}/,
-  );
+  // The actual reminder projection is covered by compaction-continuation.test.ts.
   assert.match(hostPermissions, /"new_context"/);
 });
 
@@ -309,14 +304,8 @@ test("a failed compaction checkpoint still restores a non-empty context", () => 
   // A retained-tail fallback must not persist an empty tail: with no real
   // summary to carry the boundary, an empty tail restores as an empty context
   // after a runtime rebuild (model switch / restart) — the session reads as if
-  // it had just started (#224). It must not persist one user line either: a
-  // failed summary is the only record of the range behind it, so the tail is the
-  // recent window itself (#827).
-  assert.match(runtime, /const retainedTail = this\.fallbackRetainedTail\(/);
-  assert.match(
-    runtime,
-    /return selectRecentTail\(\s*preparation\.messagesToSummarize,/,
-  );
+  // it had just started (#224). The tail is the recent window (#827), as
+  // exercised against the provider request in compaction-continuation.test.ts.
   assert.match(compactionTail, /export function selectRecentTail\(/);
   assert.match(compactionTail, /export function replayRetainedTail\(/);
   assert.match(

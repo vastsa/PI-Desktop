@@ -579,7 +579,11 @@ decides what a *successful* checkpoint leaves behind:
   carries only the latest user message from the compacted range, up to the
   retention limit below; if that message crosses the limit it is truncated
   rather than dropped (`[checkpoint truncated: this message crossed the
-  retained context budget]`).
+  retained context budget]`). A successful nonempty checkpoint without
+  provider-specific reasoning replay follows this retained goal, then any
+  newer user input. The checkpoint tells the model which work to resume,
+  rather than presenting the retained goal as a new request. Recovery notices
+  and provider-specific reasoning keep the summary-first order.
 - A `completed_turn` checkpoint is created at a terminal turn boundary, before
   a new user prompt, or for manual compaction. It carries no naked historical
   user messages. The summary is authoritative for completed work, and the next
@@ -602,8 +606,10 @@ thinking shares the same character budget as text. Answer text is reserved
 first; a thinking block that has to be shortened drops its provider signature,
 so the replay is not a mutated signed trace. A block that still fits keeps its
 signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary before persistence and before continuation, so
-an oversized request still cannot pass the guard. A fallback also records
+is re-estimated with the summary before persistence and before continuation,
+without anchoring on assistant usage measured against the old prefix. If the
+first recovery window still does not fit, its tail budget is halved until the
+request fits or the minimum is exhausted. A fallback also records
 `details.failureReason` — `no_new_history`, `summary_budget`,
 `summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
 provider error text, which can carry endpoint details.
@@ -623,12 +629,16 @@ and testable.
 
 **Model-facing surface.** `new_context` takes no parameters and starts a new
 context window at the next turn boundary; it never clears or resets environment
-state. Two budget reminders are appended to the current turn's system prompt,
-each at most once per checkpoint window and reset when a checkpoint is
-installed: one when the remaining budget falls to
+state. Two budget reminders can be appended to a request, each at most once per
+checkpoint window and reset when a checkpoint is installed: one when the
+remaining budget falls to
 `clamp(hardLimit * 0.15, 8k, 32k)`, asking the model to start closing out, and
 one at 2,000 tokens remaining, telling it to write down whatever must survive.
-Neither reminder is persisted or shown in the transcript.
+On adapters with verified mid-conversation system support, a reminder is a
+trailing system section that expires at the next checkpoint. Other adapters
+get a request-only user message at the tail so folding system messages does
+not change the reusable prefix. That tail message is not persisted. Neither
+form appears in the visible transcript or triggers a separate request.
 
 The hard boundary is the model context window minus request headroom. Automatic
 compaction starts at 90% of `hardLimit`; this deterministic margin is not
@@ -704,7 +714,9 @@ own `streamSimple` clamp agrees. Superseded instruction snapshots are never
 charged against the output budget.
 
 The incoming user prompt participates in budgeting before the first provider
-request. The automatic summary request retries transient provider failures
+request. Summary requests respect the same no-auth configuration as ordinary
+turns; compatibility adapters do not send the internal credential placeholder.
+The automatic summary request retries transient provider failures
 under a bounded pi-ai retry policy (3 retries, 2s/4s/8s backoff, cancelled by
 Stop); deterministic failures such as quota or auth return at once. The
 preflight guard sizes the prompt pi actually serializes — tool results already

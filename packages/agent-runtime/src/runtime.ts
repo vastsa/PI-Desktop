@@ -236,6 +236,7 @@ import {
   effectiveModelContextWindow,
   estimateOutputCapInputTokens,
   requestTranscript,
+  supportsMidConversationSystemMessages,
   truncateTextWithinOutputCap,
 } from "./output-cap.js";
 import {
@@ -742,8 +743,7 @@ const COMPACTION_FALLBACK_MAX_SUMMARY_CHARS = 12_000;
 const COMPACTION_FALLBACK_NOTICE_TOKENS = 512;
 /**
  * Share of the safe budget a failure's retained window may occupy. The window
- * is bounded by the keep-recent target as well, so it never carries more
- * history than a successful checkpoint would (`fallbackRetainedTail`).
+ * is bounded by the keep-recent target as well.
  */
 const COMPACTION_FALLBACK_KEEP_RECENT_RATIO = 0.25;
 export const COMPACTION_FALLBACK_MARKER =
@@ -7392,7 +7392,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { context };
   }
 
-  /** A replaceable reminder section expires when compaction opens a new window. */
   private withContextBudgetReminder(
     context: AgentContext,
     budget: ContextBudget,
@@ -7400,19 +7399,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const remaining = Math.max(0, budget.hardLimit - budget.tokens);
     const reminder = this.claimContextBudgetReminder(remaining, budget);
     if (!reminder) return context;
-    const legacyContext = context as AgentContext & { systemPrompt?: string };
-    const systemPrompt =
-      typeof legacyContext.systemPrompt === "string"
-        ? `${legacyContext.systemPrompt}\n\n${reminder}`
-        : undefined;
-    return {
-      ...context,
-      ...(systemPrompt ? { systemPrompt } : {}),
-      messages: [
-        ...context.messages,
-        { role: "system", content: "", sections: { [CONTEXT_BUDGET_SECTION]: reminder }, timestamp: Date.now() },
-      ],
-    } as AgentContext;
+    // Adapters that fold system updates would move this reminder into the prefix.
+    const timestamp = Date.now();
+    const message: AgentMessage = supportsMidConversationSystemMessages(this.model)
+      ? { role: "system", content: "", sections: { [CONTEXT_BUDGET_SECTION]: reminder }, timestamp }
+      : { role: "user", content: [{ type: "text", text: reminder }], timestamp };
+    return { ...context, messages: [...context.messages, message] };
   }
 
   private claimContextBudgetReminder(
@@ -7673,7 +7665,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     throughMessageId: string,
     maxSummaryChars: number,
     retentionMode: CompactionRetentionMode,
-    budget: ContextBudget,
+    tailTokens: number,
     failureReason: CompactionFailureReason,
   ): ContextCompactionRecord {
     const previousSummary = preparation.previousSummary
@@ -7692,12 +7684,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       "The automatic summary request did not complete. Older messages before this checkpoint are omitted from the next model request.",
       `The complete transcript remains available in the session. ${continuation}`,
     ].join("\n\n");
-    const retainedTail = this.fallbackRetainedTail(
-      preparation,
-      budget,
-      maxSummaryChars,
-      retentionMode,
-    );
+    const retainedTail = selectRecentTail(preparation.messagesToSummarize, tailTokens, {
+      latestUserGoal: retentionMode === "active_turn",
+    });
     return this.createCheckpoint(
       {
         ...preparation,
@@ -7723,18 +7712,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   /**
-   * The recent window a fallback retains. Bounded by the keep-recent target so a
-   * failure never carries more history than a successful checkpoint would, and
-   * by what the safe budget leaves once the carried-forward summary and the
-   * recovery notice are paid for — `persistCheckpoint` re-estimates the installed
-   * context, and an oversized fallback would fail the run outright.
+   * Start at the smaller of the keep-recent target and the room left after the
+   * carried summary and recovery notice. Persistence rechecks the full request.
    */
-  private fallbackRetainedTail(
-    preparation: ShapedPreparation,
-    budget: ContextBudget,
-    maxSummaryChars: number,
-    retentionMode: CompactionRetentionMode,
-  ): AgentMessage[] {
+  private fallbackTailBudget(budget: ContextBudget, maxSummaryChars: number): number {
     const summaryTokens = Math.ceil(maxSummaryChars / 4);
     const available = Math.max(
       1,
@@ -7747,11 +7728,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         Math.floor(budget.hardLimit * COMPACTION_FALLBACK_KEEP_RECENT_RATIO),
       ),
     );
-    return selectRecentTail(
-      preparation.messagesToSummarize,
-      Math.min(target, available),
-      { latestUserGoal: retentionMode === "active_turn" },
-    );
+    return Math.min(target, available);
   }
 
   /**
@@ -7994,36 +7971,39 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return false;
     }
 
-    const checkpoint = this.createFallbackCheckpoint(
-      fallbackPreparation,
-      throughMessageId,
-      Math.max(
-        256,
-        Math.min(
-          COMPACTION_FALLBACK_MAX_SUMMARY_CHARS,
-          Math.floor(budget.hardLimit * 0.75),
-        ),
-      ),
-      retentionMode,
-      budget,
-      failureReason,
+    const maxSummaryChars = Math.max(
+      256,
+      Math.min(COMPACTION_FALLBACK_MAX_SUMMARY_CHARS, Math.floor(budget.hardLimit * 0.75)),
     );
-    const persisted = await this.persistCheckpoint(
-      checkpoint,
-      reason,
-      willRetry,
-      true,
-      "retained_tail",
-    );
-    if (persisted === "persisted") return true;
-    if (persisted === "oversized") {
-      this.emitCompactionFailure(
-        reason,
-        checkpoint.tokensBefore,
-        "Automatic context recovery could not reduce the retained context below the safe model budget",
+    // A locally sized tail can still exceed the calibrated full-request budget.
+    let tailTokens = this.fallbackTailBudget(budget, maxSummaryChars);
+    for (;;) {
+      const checkpoint = this.createFallbackCheckpoint(
+        fallbackPreparation,
+        throughMessageId,
+        maxSummaryChars,
+        retentionMode,
+        tailTokens,
+        failureReason,
       );
+      const persisted = await this.persistCheckpoint(
+        checkpoint,
+        reason,
+        willRetry,
+        true,
+        "retained_tail",
+      );
+      if (persisted !== "oversized") return persisted === "persisted";
+      if (tailTokens === 1) {
+        this.emitCompactionFailure(
+          reason,
+          checkpoint.tokensBefore,
+          "Automatic context recovery could not reduce the retained context below the safe model budget",
+        );
+        return false;
+      }
+      tailTokens = Math.max(1, Math.floor(tailTokens / 2));
     }
-    return false;
   }
 
   private async generateCompaction(

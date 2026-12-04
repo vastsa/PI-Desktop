@@ -27,6 +27,7 @@ import {
 } from "./opencode-session-headers.js";
 import {
   copilotRequestHeaders,
+  providerRequestFetch,
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import { mergeProviderHeaders, withProviderHeaders } from "./provider-headers.js";
@@ -55,11 +56,13 @@ export function compactionRequestOptions(input: {
   options?: ModelsSimpleStreamOptions;
 }): ModelsSimpleStreamOptions {
   const { provider, sessionId, model, context, options } = input;
+  const fetch = providerRequestFetch(model.api, options?.fetch, provider.authKind);
   return withSessionAffinityOptions(
     withProviderHeaders(
       withOpenCodeSessionHeaders(
         {
           ...options,
+          ...(fetch ? { fetch } : {}),
           sessionId,
           disableContinuation: true,
           reasoning: requestThinkingLevel(model, options?.reasoning ?? "off"),

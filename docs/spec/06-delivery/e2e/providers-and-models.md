@@ -1062,6 +1062,8 @@ an outage, and a Host restart.
      `prompt is too long: N tokens > M maximum` once.
   8. Run a turn where the model calls `new_context` well below the hard budget.
   9. Invoke `/compact` manually while idle.
+  10. With a manually entered model on a no-auth Chat Completions fixture,
+      capture requests across a budget reminder and an automatic summary.
 - **Expected**:
   - The summary request of every checkpoint carries the session's own
     conversation identity: on the Responses-shaped providers
@@ -1137,8 +1139,12 @@ an outage, and a Host restart.
     prompt crosses the hard budget, the runtime rebuilds a smaller tail from
     the full transcript and carries the existing summary forward instead of
     reporting that there is no new context to compact.
-  - The budget reminders appear at most once each per checkpoint window, never
-    in the transcript, and never in a persisted system prompt.
+  - The budget reminders appear at most once each per checkpoint window and
+    never in the visible transcript. The compatible fixture receives the
+    same reusable prefix and tool declarations before and after the reminder.
+    Only that request gets a trailing user message, with no proactive cache
+    traffic. The entered model ID is used unchanged; ordinary turns and
+    summary requests send no authentication header to the no-auth endpoint.
   - Idle `/compact` succeeds and shows its own informational toast on top of the
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
@@ -1153,7 +1159,7 @@ an outage, and a Host restart.
   ADR 0136, D158, D203, D275
 - **Acceptance**: C (chat/stream), F (persistence), Quality
 - **Milestone**: M5
-- **Status**: Partially automated (`runtime.test.ts`,
+- **Status**: Partially automated (`compaction-continuation.test.ts`, `runtime.test.ts`,
   `context-compaction.test.mjs`, `assistant-turns.test.mjs`, host-core
   transcript/session unit tests); full provider/UI journey Draft
 
