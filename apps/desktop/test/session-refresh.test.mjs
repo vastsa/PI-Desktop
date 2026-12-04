@@ -9,6 +9,7 @@ const { createRefreshCoordinator } = await import(
 const { createSessionSlice } = await import(
   "../src/stores/slices/session-slice.ts"
 );
+const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
 const { api } = await import("../src/lib/api.ts");
 
 function deferred() {
@@ -133,6 +134,7 @@ function sessionHarness(t, initialSessions) {
   const restoredPaths = [];
   let state = {
     sessions: initialSessions,
+    deletingSessionIds: new Set(),
     sessionMeta: {},
     activeSessionId: "parent",
     workspace: { path: "/parent-project" },
@@ -140,13 +142,14 @@ function sessionHarness(t, initialSessions) {
     restoreProjects: (paths) => restoredPaths.push(paths),
   };
   t.mock.method(api, "listSessions", () => host.read());
+  const get = () => state;
+  const set = (update) => {
+    const patch = typeof update === "function" ? update(state) : update;
+    commits.push(patch);
+    state = { ...state, ...patch };
+  };
   const slice = createSessionSlice({
-    get: () => state,
-    set: (update) => {
-      const patch = typeof update === "function" ? update(state) : update;
-      commits.push(patch);
-      state = { ...state, ...patch };
-    },
+    get, set, runtime: createSessionRuntime({ get, set }),
     decorateSessions: (sessions, meta) =>
       sessions.map((entry) => ({
         ...entry,

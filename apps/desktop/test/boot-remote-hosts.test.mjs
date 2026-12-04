@@ -189,6 +189,42 @@ test("open connects each paired host and registers a backend per listed session"
   await cleanup();
 });
 
+for (const response of ["stale", "failed"]) {
+  test(`confirmed remote deletion survives a ${response} catalog refresh`, { timeout: 5_000 }, async () => {
+    const { dir, cleanup } = await tmpDir();
+    const router = createBackendRouter();
+    const sessions = [makeSession("keep"), makeSession("remove")];
+    const adapter = fakeAdapter({ sessions });
+    const request = adapter.client.request;
+    const listing = Promise.withResolvers();
+    const changed = Promise.withResolvers();
+    let observing = false;
+    adapter.client.request = (method, params) => observing && method === "session/list"
+      ? listing.promise : request(method, params);
+    const boot = createRemoteHostsBoot({ dataDir: dir, router, encryption: reversibleEncryption(),
+      emit: (channel) => { if (observing && channel === IPC.event.sessionsChanged) changed.resolve(); },
+      clientInfo: { name: "test", version: "1" }, buildAdapter: () => adapter });
+    try {
+      await boot.registry.upsert({ hostKey: "host", label: "Host", url: "wss://host", deviceToken: "t" });
+      await boot.open();
+      const deletedId = makeRemoteSessionId("host", "remove");
+      const keepId = makeRemoteSessionId("host", "keep");
+      const ids = () => boot.sessionSummaries().map(({ id }) => id);
+      assert.deepEqual(ids(), [keepId, deletedId]);
+      observing = true;
+      const stale = response === "stale" ? boot.sessions("host") : null;
+      await router.route(IPC.invoke.sessionDelete, [deletedId]);
+      const atAcknowledgement = ids();
+      if (response === "stale") listing.resolve({ sessions });
+      else listing.reject(new Error("Remote host unavailable"));
+      await changed.promise;
+      if (stale) assert.deepEqual((await stale).map(({ id }) => id), [keepId]);
+      assert.deepEqual(atAcknowledgement, [keepId]);
+      assert.deepEqual(ids(), [keepId]);
+    } finally { await boot.closeAll(); await cleanup(); }
+  });
+}
+
 test("a host whose connect fails is logged and skipped without killing the others", async () => {
   const { dir, cleanup } = await tmpDir();
   const encryption = reversibleEncryption();

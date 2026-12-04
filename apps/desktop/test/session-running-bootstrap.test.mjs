@@ -95,3 +95,25 @@ test("a session list without a running snapshot remains compatible", async () =>
   assert.equal(h.useAppStore.getState().healthOk, true);
   assert.deepEqual(h.useAppStore.getState().runningSessions, {});
 });
+
+test("an older bootstrap snapshot cannot reintroduce a confirmed deletion", async () => {
+  const h = harness();
+  const started = Promise.withResolvers();
+  const initialList = Promise.withResolvers();
+  const surviving = h.snapshot.sessions.filter(({ id }) => id !== "idle");
+  h.useAppStore.setState({ sessions: h.snapshot.sessions });
+  h.api.pluginViewClose = async () => {};
+  h.api.deleteSession = async () => {};
+  h.api.listSessions = () => { started.resolve(); return initialList.promise; };
+
+  const booting = h.useAppStore.getState().bootstrap();
+  await started.promise;
+  h.api.listSessions = async () => ({ sessions: surviving });
+  await h.useAppStore.getState().deleteSessions(["idle"]);
+  initialList.resolve(h.snapshot);
+  await booting;
+
+  const state = h.useAppStore.getState();
+  assert.equal(state.healthOk, true, state.error);
+  assert.deepEqual(state.sessions.map(({ id }) => id), ["running"]);
+});

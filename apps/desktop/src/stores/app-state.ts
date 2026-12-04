@@ -126,6 +126,7 @@ export type AppState = {
   healthOk: boolean;
   settings?: AppSettings;
   sessions: SessionSummary[];
+  deletingSessionIds: ReadonlySet<string>;
   /** Renderer-owned conversation presentation metadata. */
   sessionMeta: Record<string, SessionMeta>;
   sessionView: SessionView;
@@ -227,7 +228,7 @@ export type AppState = {
   prepareReturnToLatestTranscript: (sessionId: string) => () => void;
   selectSession: (
     id: string,
-    opts?: { record?: boolean } & NavigationOptions,
+    opts?: { record?: boolean; historyEntry?: AppState["navStack"][number] } & NavigationOptions,
   ) => Promise<void>;
   newSession: (options?: {
     projectPath?: string | null;
@@ -333,7 +334,8 @@ export type AppState = {
   renameSession: (id: string, title: string) => Promise<void>;
   /** Move an idle session into an already-known project, preserving history. */
   moveSessionProject: (id: string, projectPath: string) => Promise<boolean>;
-  deleteSession: (id: string) => Promise<void>;
+  /** Returns whether the sidebar should replace the deleted active conversation. */
+  deleteSessions: (ids: readonly string[]) => Promise<boolean>;
   setSessionSort: (sort: SessionSort) => void;
   setSessionArchiveVisibility: (show: boolean) => void;
   setSessionView: (view: Partial<SessionView> | boolean) => void;

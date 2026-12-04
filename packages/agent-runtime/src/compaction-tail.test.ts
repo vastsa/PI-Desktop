@@ -172,22 +172,50 @@ describe("selectRecentTail", () => {
     expect(tail.map((message) => message.role)).toEqual(["user"]);
   });
 
-  it("keeps its own newest message when pruning would empty the tail", () => {
+  it("keeps the last tool exchange without replaying omitted sibling calls or a failed assistant", () => {
+    const goal = user("Use the latest observation.");
+    const messages: AgentMessage[] = [
+      goal,
+      { ...toolCallAssistant("keep"), role: "assistant", content: [
+        { type: "toolCall", id: "omit", name: "Read", arguments: { path: "other.txt" } },
+        { type: "toolCall", id: "keep", name: "Read", arguments: { path: "latest.txt" } },
+      ] } as AgentMessage,
+      toolResult("omit", body(20_000)),
+      toolResult("keep", "KEY-OBSERVATION: " + body(20_000)),
+      assistant("failed response", { timestamp: 5, stopReason: "error" }),
+    ];
+
+    const tail = selectRecentTail(messages, 500, { latestUserGoal: true });
+
+    expect(tail).toEqual([
+      goal,
+      expect.objectContaining({ role: "assistant", content: [expect.objectContaining({ type: "toolCall", id: "keep" })] }),
+      expect.objectContaining({ role: "toolResult", toolCallId: "keep", content: [
+        expect.objectContaining({ text: expect.stringContaining("KEY-OBSERVATION") }),
+      ] }),
+    ]);
+    expect(tail.reduce((tokens, message) => tokens + tokensOf(message), 0)).toBeLessThanOrEqual(500);
+  });
+
+  it("shortens the assistant's prose before losing a tool exchange that fits", () => {
+    const goal = user("Use the observed result.");
     const messages = [
+      goal,
       toolCallAssistant("call-1", body(20_000), { timestamp: 2 }),
       toolResult("call-1", "ok"),
     ];
 
-    const tail = selectRecentTail(messages, 400);
+    const tail = selectRecentTail(messages, 400, { latestUserGoal: true });
 
-    expect(tail).toHaveLength(1);
-    expect(tail[0]!.role).toBe("assistant");
-    expect((tail[0] as { content: unknown[] }).content).toEqual([
-      {
-        type: "text",
-        text: expect.stringContaining(CHECKPOINT_TRUNCATION_MARKER.trim()),
-      },
+    expect(tail).toEqual([
+      goal,
+      expect.objectContaining({ role: "assistant", content: [
+        { type: "text", text: expect.stringContaining(CHECKPOINT_TRUNCATION_MARKER.trim()) },
+        { type: "toolCall", id: "call-1", name: "Read", arguments: { path: "a.ts" } },
+      ] }),
+      messages[2],
     ]);
+    expect(tail.reduce((tokens, message) => tokens + tokensOf(message), 0)).toBeLessThanOrEqual(400);
   });
 
   it("bounds assistant thinking so a retained tail can fit the budget", () => {

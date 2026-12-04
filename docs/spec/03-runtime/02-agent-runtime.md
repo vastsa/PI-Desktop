@@ -527,7 +527,8 @@ For every pi loop turn:
 1. pi emits and awaits `turn_end` after the assistant message and all tool
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
-   valid checkpoint and estimates the next request budget
+   valid checkpoint and estimates the next request budget, including any
+   queued user steering
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
@@ -565,11 +566,13 @@ safe budget leaves once the carried-forward summary and the recovery notice are
 paid for — and records `details.retainedTailShape` as `recent_window`, so a
 rebuild replays that window instead of narrowing it back to one user message
 (ADR 0302, issue #827). It drops the assistant messages pi drops from the
-rebuilt context anyway (error, aborted, deferred) and any tool result whose tool
-call is not in the window, because a provider rejects a result whose call is
-missing. An `active_turn` fallback also keeps the active task's user message
-ahead of the window when the window itself cannot hold it, so the continuation
-never loses its goal.
+rebuilt context anyway (error, aborted, deferred) and never replays a tool result
+without its call. If the latest result does not fit whole, recovery tries to
+keep its call and a shortened result together, without replaying omitted sibling
+calls. An `active_turn` fallback also keeps the active task's user message
+ahead of the window when the window itself cannot hold it. In the last resort,
+it keeps the goal alone rather than installing a checkpoint that would replace
+the goal with just a truncation marker.
 
 The retention mode is selected from the lifecycle that requested compaction. It
 decides what a *successful* checkpoint leaves behind:
@@ -579,7 +582,11 @@ decides what a *successful* checkpoint leaves behind:
   carries only the latest user message from the compacted range, up to the
   retention limit below; if that message crosses the limit it is truncated
   rather than dropped (`[checkpoint truncated: this message crossed the
-  retained context budget]`).
+  retained context budget]`). A successful nonempty checkpoint without
+  provider-specific reasoning replay follows this retained goal, then any
+  newer user input. The checkpoint tells the model which work to resume,
+  rather than presenting the retained goal as a new request. Recovery notices
+  and provider-specific reasoning keep the summary-first order.
 - A `completed_turn` checkpoint is created at a terminal turn boundary, before
   a new user prompt, or for manual compaction. It carries no naked historical
   user messages. The summary is authoritative for completed work, and the next
@@ -602,8 +609,16 @@ thinking shares the same character budget as text. Answer text is reserved
 first; a thinking block that has to be shortened drops its provider signature,
 so the replay is not a mutated signed trace. A block that still fits keeps its
 signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary before persistence and before continuation, so
-an oversized request still cannot pass the guard. A fallback also records
+is re-estimated with the provider-form summary and pending user input before
+persistence and continuation, without anchoring on assistant usage measured
+against the old prefix. Budget checks use only the next batch of steering.
+If it grows during the durable write, the runtime may narrow the model view
+for the running session, but the same single checkpoint remains on disk and
+in the visible history. Later compaction uses the durable version. Recovery
+shrinks the carried summary and then the recent window until a usable request
+fits. If none fits, no request is sent. Stop during overflow recovery cancels
+the provider retry without removing an already written checkpoint.
+A durable fallback also records
 `details.failureReason` — `no_new_history`, `summary_budget`,
 `summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
 provider error text, which can carry endpoint details.
@@ -623,12 +638,17 @@ and testable.
 
 **Model-facing surface.** `new_context` takes no parameters and starts a new
 context window at the next turn boundary; it never clears or resets environment
-state. Two budget reminders are appended to the current turn's system prompt,
-each at most once per checkpoint window and reset when a checkpoint is
-installed: one when the remaining budget falls to
+state. Two budget reminders can be appended to a request, each at most once per
+checkpoint window and reset when a checkpoint is installed: one when the
+remaining budget falls to
 `clamp(hardLimit * 0.15, 8k, 32k)`, asking the model to start closing out, and
 one at 2,000 tokens remaining, telling it to write down whatever must survive.
-Neither reminder is persisted or shown in the transcript.
+On adapters with verified mid-conversation system support, a reminder is a
+trailing system section that expires at the next checkpoint. Other adapters
+get a request-only user message after any steering and after the request
+initiator is determined. The tail message does not change the reusable prefix
+or persist in history. Neither form appears in the visible transcript or
+triggers a separate request.
 
 The hard boundary is the model context window minus request headroom. Automatic
 compaction starts at 90% of `hardLimit`; this deterministic margin is not
@@ -704,7 +724,9 @@ own `streamSimple` clamp agrees. Superseded instruction snapshots are never
 charged against the output budget.
 
 The incoming user prompt participates in budgeting before the first provider
-request. The automatic summary request retries transient provider failures
+request. Summary requests respect the same no-auth configuration as ordinary
+turns; compatibility adapters do not send the internal credential placeholder.
+The automatic summary request retries transient provider failures
 under a bounded pi-ai retry policy (3 retries, 2s/4s/8s backoff, cancelled by
 Stop); deterministic failures such as quota or auth return at once. The
 preflight guard sizes the prompt pi actually serializes — tool results already

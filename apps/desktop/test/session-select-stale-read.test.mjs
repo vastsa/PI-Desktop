@@ -12,6 +12,7 @@ function buildStore(id = "session") {
   let state = {
     activeSessionId: id,
     sessions: [{ id, mode: "agent" }],
+    deletingSessionIds: new Set(),
     runningSessions: {},
     pendingPlans: {},
     sessionMeta: {},
