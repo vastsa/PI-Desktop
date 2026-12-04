@@ -624,7 +624,7 @@ test("UserMcpRuntime: maps 401 in callTool to authRequired", async (t) => {
     getTools: () => [{ name: "test_tool" }],
     callTool: async () => {
       if (fail401) {
-        throw new Error("HTTP 401 Unauthorized: token revoked");
+        throw Object.assign(new Error("HTTP 401 Unauthorized: token revoked"), { status: 401 });
       }
       return "ok";
     },

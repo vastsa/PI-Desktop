@@ -1465,7 +1465,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - Submit a server/tool command with no task text or attachment. Main rejects it
   before opening or persisting a turn; adding task text or an attachment allows
   the selected tools to be offered to the model.
-- Disconnect, disable, or remove project access between menu selection and
+- After a tool call fails because its server disconnected, submit the same
+  command in the next turn. The selection survives without a discovery dial;
+  its next explicit tool call revalidates the live catalog before execution.
+- Disable the server or remove project access between menu selection and
   send. Sending fails before a new turn or history replacement. Steering uses
   the same validation; native Pi cannot silently accept Desktop MCP commands.
 - Coverage: `apps/desktop/test/composer-mcp.test.mjs` exercises the real command

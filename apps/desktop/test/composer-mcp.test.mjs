@@ -7,19 +7,20 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
 
 const record = (id, extra = {}) => ({ id, label: "Documentation", transport: "http", enabled: true, createdAt: "", updatedAt: "", ...extra });
-const ready = (serverId) => ({ serverId, state: "ready", toolCount: 1, toolNames: ["search"], updatedAt: 0 });
-function service(records, statuses) {
+const { userMcpToolName } = await import("@pi-desktop/plugin-sdk");
+const descriptor = (serverId, toolName = "search") => ({ serverId, toolName, fullName: userMcpToolName(serverId, toolName) });
+function service(records, tools) {
   return createComposerCommandService({
     plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
     agentExtensions: { allCommands: () => [] },
     activeUserSkills: async () => [], pluginActiveInProject: () => true,
     loadComposerTemplatesCached: async () => [],
-    userMcp: { listRecords: () => records, listStatuses: () => statuses, toolsForProject: async () => [] },
+    userMcp: { listRecords: () => records, toolsForProject: async () => tools },
   });
 }
-test("slash source lists only ready MCP servers in the current project without credentials", async () => {
+test("slash source lists only advertised MCP servers in the current project without credentials", async () => {
   const records = [record("docs", { url: "https://private.invalid", headers: { Authorization: "secret" } }), record("off", { enabled: false }), record("other", { scope: { mode: "projects", projects: ["/other"] } }), record("idle")];
-  const commands = await service(records, records.slice(0, 3).map(r => ready(r.id))).buildComposerCommands("/repo");
+  const commands = await service(records, records.slice(0, 3).map(r => descriptor(r.id))).buildComposerCommands("/repo");
   const mcp = commands.filter(c => c.kind === "mcp");
   assert.equal(mcp.length, 2);
   assert.equal(mcp[0].name, "mcp:docs");
@@ -33,7 +34,7 @@ const { findSkillMentions, formatCommandInsert, IPC } = await import("@pi-deskto
 
 test("selection uses stable encoded IDs even when labels match", async () => {
   const records = [record("docs one"), record("docs/two")];
-  const commands = await service(records, records.map(r => ready(r.id))).buildComposerCommands(null);
+  const commands = await service(records, records.map(r => descriptor(r.id))).buildComposerCommands(null);
   assert.deepEqual(commands.filter(c => c.kind === "mcp" && !c.mcpToolName).map(c => c.name), ["mcp:docs%20one", "mcp:docs%2Ftwo"]);
   const input = "/mcp:docs%2Ftwo find API docs";
   const expansion = expandMcpInvocation(input, commands);
@@ -96,7 +97,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
 }
 
 test("menu selection reaches runtime with MCP instructions and preserves the visible command", async () => {
-  const catalog = service([record("docs")], [ready("docs")]);
+  const catalog = service([record("docs")], [descriptor("docs")]);
   const selected = (await catalog.buildComposerCommands("/repo")).find(c => c.kind === "mcp");
   const input = `/${selected.name} find API docs`;
   const fixture = promptFixture(catalog);
@@ -150,7 +151,7 @@ test("Skill commands use an explicit namespace and resolve original ids at send 
 
 test("an attachment alone supplies request context for an MCP selection", async () => {
   const projectPath = process.cwd();
-  const fixture = promptFixture(service([record("docs")], [ready("docs")]), projectPath);
+  const fixture = promptFixture(service([record("docs")], [descriptor("docs")]), projectPath);
   const input = "/mcp:docs";
   await fixture.prompt(input, {
     attachments: [{ path: fileURLToPath(new URL("../package.json", import.meta.url)), name: "package.json", kind: "file" }],
@@ -163,7 +164,7 @@ test("an attachment alone supplies request context for an MCP selection", async 
 
 for (const method of ["prompt", "steer"]) {
   test(`command-only MCP ${method} is rejected before dispatching work`, async () => {
-    const fixture = promptFixture(service([record("docs")], [ready("docs")]));
+    const fixture = promptFixture(service([record("docs")], [descriptor("docs")]));
     await assert.rejects(fixture[method]("/mcp:docs"), { errorCode: "COMPOSER_MCP_REQUEST_REQUIRED" });
     assert(!fixture.calls.some(c => ["session.beginTurn", "session.appendMessage"].includes(c.method)));
     assert(!fixture.sidecarCalls.some(c => c.method === `agent.${method}`));
@@ -171,13 +172,13 @@ for (const method of ["prompt", "steer"]) {
   });
 }
 
-for (const change of ["disconnect", "disable", "scope"]) {
+for (const change of ["remove", "disable", "scope"]) {
   test(`send revalidates ${change} before opening or persisting a turn`, async () => {
     const records = [record("docs")];
-    const statuses = [ready("docs")];
-    const catalog = service(records, statuses);
+    const tools = [descriptor("docs")];
+    const catalog = service(records, tools);
     assert((await catalog.buildComposerCommands("/repo")).some(c => c.kind === "mcp"));
-    if (change === "disconnect") statuses[0].state = "failed";
+    if (change === "remove") records.pop();
     if (change === "disable") records[0].enabled = false;
     if (change === "scope") records[0].scope = { mode: "projects", projects: ["/other"] };
     const fixture = promptFixture(catalog);
@@ -190,7 +191,7 @@ for (const change of ["disconnect", "disable", "scope"]) {
 
 
 test("steering uses the same MCP expansion and preserves typed text", async () => {
-  const fixture = promptFixture(service([record("docs")], [ready("docs")]));
+  const fixture = promptFixture(service([record("docs")], [descriptor("docs")]));
   await fixture.steer("/mcp:docs find API docs");
   const sent = fixture.sidecarCalls.find(c => c.method === "agent.steer").params;
   assert.equal(sent.message.command, "/mcp:docs find API docs");
@@ -207,14 +208,14 @@ test("unavailable selection rejects before regenerating history", async () => {
 });
 
 test("native Pi cannot silently accept a Desktop-managed MCP selection", async () => {
-  const fixture = promptFixture(service([record("docs")], [ready("docs")]));
+  const fixture = promptFixture(service([record("docs")], [descriptor("docs")]));
   await assert.rejects(fixture.prompt("/mcp:docs find API docs", { sessionId: "native-pi:test" }), { errorCode: "COMPOSER_MCP_UNAVAILABLE" });
   assert.equal(fixture.sidecarCalls.length, 0);
 });
 
 for (const method of ["prompt", "steer"]) {
   test(`specific MCP tool selection reaches ${method} with exact identity`, async () => {
-    const catalog = service([record("docs")], [ready("docs")]);
+    const catalog = service([record("docs")], [descriptor("docs")]);
     const selected = (await catalog.buildComposerCommands("/repo")).find(c => c.mcpToolName);
     assert.equal(selected?.name, "mcp:docs:search");
     const fixture = promptFixture(catalog);
@@ -227,26 +228,30 @@ for (const method of ["prompt", "steer"]) {
 }
 
 test("a removed tool fails before opening a turn even while its server is ready", async () => {
-  const statuses = [ready("docs")];
-  const catalog = service([record("docs")], statuses);
+  const tools = [descriptor("docs")];
+  const catalog = service([record("docs")], tools);
   assert((await catalog.buildComposerCommands("/repo")).some(c => c.name === "mcp:docs:search"));
-  statuses[0].toolNames = ["replacement"];
+  tools[0] = descriptor("docs", "replacement");
   const fixture = promptFixture(catalog);
   await assert.rejects(fixture.prompt("/mcp:docs:search find API docs"), { errorCode: "COMPOSER_MCP_UNAVAILABLE" });
   assert(!fixture.calls.some(c => c.method === "session.beginTurn"));
 });
 
-test("cold composer discovery connects enabled MCP servers before the first prompt", async () => {
+test("composer discovers cold MCP tools and preserves an explicit retry after disconnection", async () => {
   const { UserMcpRuntime } = await import("../electron/main/user-mcp.ts");
   let connected = false;
   let calls = 0;
+  let connections = 0;
   const tools = [{ name: "search", inputSchema: { type: "object", properties: {} } }];
   const runtime = new UserMcpRuntime({ createClient: () => ({
-    async connect() { connected = true; return tools; },
+    async connect() { connections++; connected = true; return tools; },
     isConnected: () => connected,
     getTools: () => connected ? tools : [],
     close() { connected = false; },
-    async callTool() { calls++; return { content: [] }; },
+    async callTool() {
+      if (++calls === 1) throw Object.assign(new Error("upstream unavailable"), { status: 503 });
+      return { content: [] };
+    },
   }) });
   const catalog = createComposerCommandService({
     plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
@@ -265,12 +270,20 @@ test("cold composer discovery connects enabled MCP servers before the first prom
     assert.equal(calls, 0, "discovery must not execute a tool");
     const fixture = promptFixture(catalog);
     await fixture.prompt("/mcp:docs:search find API docs");
-    assert.deepEqual(fixture.sidecarCalls[0].params.mcpToolNames, ["mcp_docs_search"]);
+    const [name] = fixture.sidecarCalls[0].params.mcpToolNames;
+    await assert.rejects(runtime.callTool(name, {}, "/repo"), /upstream unavailable/);
+    assert.equal(runtime.statusFor("docs").state, "failed");
+    await fixture.prompt("/mcp:docs:search try again");
+    assert.equal(connections, 1, "building the next prompt must not dial a failed server");
+    assert.deepEqual(fixture.sidecarCalls.at(-1).params.mcpToolNames, [name]);
+    assert.deepEqual(await runtime.callTool(name, {}, "/repo"), { content: [] });
+    assert.equal(connections, 2);
+    assert.equal(calls, 2);
   } finally { runtime.disposeAll(); }
 });
 
 test("remote workspace prompt and steering never resolve commands from the same local path", async () => {
-  const catalog = service([record("docs")], [ready("docs")]);
+  const catalog = service([record("docs")], [descriptor("docs")]);
   const selected = (await catalog.buildComposerCommands(null)).find(c => c.kind === "mcp");
   const roots = [];
   const fixture = promptFixture({ buildComposerCommands: async root => {
