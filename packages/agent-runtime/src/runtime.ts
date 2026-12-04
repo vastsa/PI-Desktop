@@ -1205,6 +1205,13 @@ type CheckpointPersistResult = "persisted" | "oversized" | "failed";
 
 type CompactionRetentionMode = "active_turn" | "completed_turn";
 
+type CompactionRun = {
+  reason: ContextCompactionReason;
+  willRetry: boolean;
+  retentionMode: CompactionRetentionMode;
+  pendingPrompt?: AgentMessage;
+};
+
 /**
  * A pi preparation plus the anchor the checkpoint is filed against.
  *
@@ -7159,24 +7166,34 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
   }
 
-  private automaticCompactionNeeded(
-    additionalMessages: AgentMessage[] = [],
-  ): boolean {
-    const context = this.liveSessionContext();
-    const messages = [...context.messages, ...additionalMessages];
-    const budget = this.contextBudget(messages);
+  private nextSteeringBatch(): AgentMessage[] {
+    if (!this.pendingSteering.size) return [];
+    const pending = [...this.pendingSteering.keys()];
+    const queued = new Set(this.agent.peekQueuedMessages());
+    const selected = pending.filter((message) => !queued.has(message));
+    // pi only polls again after turn preparation if it did not already take a batch.
+    return selected.length ? selected : pending;
+  }
+
+  private nextRequestBudget(
+    messages: AgentMessage[],
+    pendingPrompt?: AgentMessage,
+    steering = this.nextSteeringBatch(),
+  ): ContextBudget {
+    if (!pendingPrompt && steering.length === 0) return this.contextBudget(messages);
+    return this.contextBudget([...messages, ...(pendingPrompt ? [pendingPrompt] : []), ...steering]);
+  }
+
+  private automaticCompactionNeeded(pendingPrompt?: AgentMessage): boolean {
+    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
     return (
       this.compactionEnabled &&
       budget.tokens >= automaticCompactionThresholdFor(budget)
     );
   }
 
-  private automaticCompactionWouldExceedHardLimit(
-    additionalMessages: AgentMessage[] = [],
-  ): boolean {
-    const context = this.liveSessionContext();
-    const messages = [...context.messages, ...additionalMessages];
-    const budget = this.contextBudget(messages);
+  private automaticCompactionWouldExceedHardLimit(pendingPrompt?: AgentMessage): boolean {
+    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
     return budget.tokens >= budget.hardLimit;
   }
 
@@ -7336,7 +7353,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     _signal?: AbortSignal,
   ): Promise<AgentLoopTurnUpdate> {
     let context = this.rebuiltAgentContext();
-    const budget = this.contextBudget(context.messages);
+    const budget = this.nextRequestBudget(context.messages);
     const hardLimitReached = budget.tokens >= budget.hardLimit;
     if (!this.compactionEnabled) {
       this.pendingModelCompaction = false;
@@ -7368,8 +7385,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       false,
       retentionMode,
     );
+    context = this.rebuiltAgentContext();
+    const postCompactionBudget = this.nextRequestBudget(context.messages);
+    if (postCompactionBudget.tokens < postCompactionBudget.hardLimit) return { context };
     if (!compacted) {
-      if (!hardLimitReached) return { context };
       // A user Stop that lands during the checkpoint aborts the compaction;
       // pi's loop is already aborting, so surface it as the abort it is.
       if (this.compactionAborted) {
@@ -7382,14 +7401,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         "CONTEXT_COMPACTION_FAILED: unable to create a checkpoint before the next model request",
       );
     }
-    context = this.rebuiltAgentContext();
-    const postCompactionBudget = this.contextBudget(context.messages);
-    if (postCompactionBudget.tokens >= postCompactionBudget.hardLimit) {
-      throw new Error(
-        "CONTEXT_COMPACTION_FAILED: checkpoint remained above the safe model context budget",
-      );
-    }
-    return { context };
+    throw new Error(
+      "CONTEXT_COMPACTION_FAILED: checkpoint remained above the safe model context budget",
+    );
   }
 
   private withContextBudgetReminder(
@@ -7436,6 +7450,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     reason: ContextCompactionReason,
     willRetry: boolean,
     retentionMode: CompactionRetentionMode = "completed_turn",
+    pendingPrompt?: AgentMessage,
   ): Promise<boolean> {
     if (this.compactionInProgress) return false;
     this.compactionInProgress = true;
@@ -7456,7 +7471,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         );
         if (decision?.cancel) return false;
       }
-      const compacted = await this.performCompaction(reason, willRetry, retentionMode);
+      const compacted = await this.performCompaction({ reason, willRetry, retentionMode, pendingPrompt });
       // A run stage re-reads its `on.compaction` context into the prompt of
       // the new window (ADR mode-definitions).
       if (compacted && await this.modeState.afterCompaction(this.modeArtifactReader())) {
@@ -7667,7 +7682,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     retentionMode: CompactionRetentionMode,
     tailTokens: number,
     failureReason: CompactionFailureReason,
-  ): ContextCompactionRecord {
+  ): ContextCompactionRecord | undefined {
     const previousSummary = preparation.previousSummary
       ? boundedText(
           preparation.previousSummary,
@@ -7687,6 +7702,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const retainedTail = selectRecentTail(preparation.messagesToSummarize, tailTokens, {
       latestUserGoal: retentionMode === "active_turn",
     });
+    if (retentionMode === "active_turn" && retainedTail.length === 0) return undefined;
     return this.createCheckpoint(
       {
         ...preparation,
@@ -7834,8 +7850,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private async persistCheckpoint(
     checkpoint: ContextCompactionRecord,
-    reason: ContextCompactionReason,
-    willRetry: boolean,
+    { reason, willRetry, pendingPrompt }: CompactionRun,
     mustFitSafeBudget: boolean,
     fallback?: ContextCompactionFallback,
   ): Promise<CheckpointPersistResult> {
@@ -7844,12 +7859,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...checkpoint,
       details: { ...(isRecord(checkpoint.details) ? checkpoint.details : {}), ...(systemMessage ? { systemMessageJson: JSON.stringify(systemMessage) } : {}) },
     };
-    const compactedBudget = this.contextBudget(
-      this.liveSessionContext(checkpoint).messages,
-    );
+    const messages = this.liveSessionContext(checkpoint).messages;
+    const steering = this.nextSteeringBatch();
+    const hasPendingInput = pendingPrompt !== undefined || steering.length > 0;
+    const requestBudget = this.nextRequestBudget(messages, pendingPrompt, steering);
     if (
-      mustFitSafeBudget &&
-      compactedBudget.tokens >= compactedBudget.hardLimit
+      (mustFitSafeBudget || hasPendingInput) &&
+      requestBudget.tokens >= requestBudget.hardLimit
     ) {
       return "oversized";
     }
@@ -7860,7 +7876,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...checkpoint,
       details: {
         ...(isRecord(checkpoint.details) ? checkpoint.details : {}),
-        contextTokens: compactedBudget.tokens,
+        contextTokens: hasPendingInput ? this.contextBudget(messages).tokens : requestBudget.tokens,
       },
     };
     try {
@@ -7882,6 +7898,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.agent.state.messages = this.liveSessionContext().messages;
     for (const message of this.agent.state.messages) {
       if (message.role === "system") this.systemJournal.remember(message, checkpoint.id);
+    }
+    // The durable write cannot be undone. If a correction arrived during it,
+    // let recovery supersede this checkpoint before reporting completion.
+    const latestSteering = this.nextSteeringBatch();
+    if (!this.compactionAborted && latestSteering.length > steering.length) {
+      const latestBudget = this.nextRequestBudget(messages, pendingPrompt, latestSteering);
+      if (latestBudget.tokens >= latestBudget.hardLimit) return "oversized";
     }
     this.emit({
       type: "compaction_end",
@@ -7935,13 +7958,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async recoverCompactionFailure(
     entries: Entry[],
     budget: ContextBudget,
-    reason: ContextCompactionReason,
-    willRetry: boolean,
+    run: CompactionRun,
     preparation: ShapedPreparation | undefined,
     failureMessage: string,
-    retentionMode: CompactionRetentionMode,
     failureReason: CompactionFailureReason = "summary_provider",
   ): Promise<boolean> {
+    const { reason, retentionMode } = run;
     if (reason === "manual") {
       this.emitCompactionFailure(
         reason,
@@ -7986,24 +8008,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         tailTokens,
         failureReason,
       );
-      const persisted = await this.persistCheckpoint(
-        checkpoint,
-        reason,
-        willRetry,
-        true,
-        "retained_tail",
-      );
+      if (!checkpoint) break;
+      const persisted = await this.persistCheckpoint(checkpoint, run, true, "retained_tail");
       if (persisted !== "oversized") return persisted === "persisted";
-      if (tailTokens === 1) {
-        this.emitCompactionFailure(
-          reason,
-          checkpoint.tokensBefore,
-          "Automatic context recovery could not reduce the retained context below the safe model budget",
-        );
-        return false;
-      }
+      if (tailTokens === 1) break;
       tailTokens = Math.max(1, Math.floor(tailTokens / 2));
     }
+    this.emitCompactionFailure(
+      reason,
+      fallbackPreparation.tokensBefore,
+      "Automatic context recovery could not keep a usable recent window within the safe model budget",
+    );
+    return false;
   }
 
   private async generateCompaction(
@@ -8322,16 +8338,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    */
   private async installCheckpoint(
     build: CheckpointBuildSuccess,
-    reason: ContextCompactionReason,
-    willRetry: boolean,
-    retentionMode: CompactionRetentionMode,
+    run: CompactionRun,
   ): Promise<boolean> {
     const mustFitSafeBudget =
-      reason === "overflow" || build.budget.tokens >= build.budget.hardLimit;
+      run.reason === "overflow" || build.budget.tokens >= build.budget.hardLimit;
     const persisted = await this.persistCheckpoint(
       build.checkpoint,
-      reason,
-      willRetry,
+      run,
       mustFitSafeBudget,
     );
     if (persisted === "persisted" || persisted === "failed") {
@@ -8340,20 +8353,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return await this.recoverCompactionFailure(
       build.entries,
       build.budget,
-      reason,
-      willRetry,
+      run,
       build.preparation,
       "The checkpoint did not reduce context below the safe request budget",
-      retentionMode,
       "checkpoint_oversized",
     );
   }
 
-  private async performCompaction(
-    reason: ContextCompactionReason,
-    willRetry: boolean,
-    retentionMode: CompactionRetentionMode,
-  ): Promise<boolean> {
+  private async performCompaction(run: CompactionRun): Promise<boolean> {
+    const { reason, retentionMode } = run;
     this.emit({ type: "compaction_start", reason });
     this.compactionAbort = new AbortController();
     let build: CheckpointBuild;
@@ -8370,15 +8378,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return await this.recoverCompactionFailure(
         build.entries,
         build.budget,
-        reason,
-        willRetry,
+        run,
         build.preparation,
         build.message,
-        retentionMode,
         build.failureReason ?? "summary_provider",
       );
     }
-    return await this.installCheckpoint(build, reason, willRetry, retentionMode);
+    return await this.installCheckpoint(build, run);
   }
 
   async compactManually(): Promise<void> {
@@ -9376,8 +9382,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         content,
         timestamp: Date.now(),
       };
-      if (this.automaticCompactionNeeded([incomingUserMessage])) {
-        const compacted = await this.runCompaction("threshold", false);
+      if (this.automaticCompactionNeeded(incomingUserMessage)) {
+        const compacted = await this.runCompaction("threshold", false, "completed_turn", incomingUserMessage);
         if (!compacted) {
           if (this.compactionAborted) {
             // Stop landed during the pre-flight checkpoint. Keep the user's
@@ -9388,7 +9394,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           }
           // A soft-trigger summary failure is recoverable while the hard
           // provider budget still has room; retain the hard guard below.
-          if (this.automaticCompactionWouldExceedHardLimit([incomingUserMessage])) {
+          if (this.automaticCompactionWouldExceedHardLimit(incomingUserMessage)) {
             this.failBeforeProviderRequest(incomingUserMessage, {
               code: "CONTEXT_COMPACTION_FAILED",
               message: "Automatic context compaction failed before the model request",
@@ -9396,7 +9402,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             });
             return { turnId: this.turnId };
           }
-        } else if (this.automaticCompactionWouldExceedHardLimit([incomingUserMessage])) {
+        } else if (this.automaticCompactionWouldExceedHardLimit(incomingUserMessage)) {
           this.failBeforeProviderRequest(incomingUserMessage, {
             code: "CONTEXT_TOO_LARGE",
             message:
@@ -9408,7 +9414,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }
       if (
         !this.compactionEnabled &&
-        this.automaticCompactionWouldExceedHardLimit([incomingUserMessage])
+        this.automaticCompactionWouldExceedHardLimit(incomingUserMessage)
       ) {
         this.failBeforeProviderRequest(incomingUserMessage, {
           code: "CONTEXT_TOO_LARGE",

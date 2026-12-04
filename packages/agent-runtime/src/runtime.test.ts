@@ -13529,11 +13529,9 @@ describe("compaction fallback retention (#827)", () => {
         (runtime as any).contextBudget(
           (runtime as any).liveSessionContext().messages,
         ),
-        "threshold",
-        false,
+        { reason: "threshold", willRetry: false, retentionMode: "active_turn" },
         undefined,
         "Compaction summary input exceeds the safe model budget",
-        "active_turn",
         "summary_budget",
       ),
     ).resolves.toBe(true);

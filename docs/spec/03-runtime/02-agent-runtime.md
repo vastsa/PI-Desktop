@@ -527,7 +527,8 @@ For every pi loop turn:
 1. pi emits and awaits `turn_end` after the assistant message and all tool
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
-   valid checkpoint and estimates the next request budget
+   valid checkpoint and estimates the next request budget, including any
+   queued user steering
 3. below 90% of `hardLimit`, and with no pending model request, the next turn
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
@@ -568,8 +569,9 @@ rebuild replays that window instead of narrowing it back to one user message
 rebuilt context anyway (error, aborted, deferred) and any tool result whose tool
 call is not in the window, because a provider rejects a result whose call is
 missing. An `active_turn` fallback also keeps the active task's user message
-ahead of the window when the window itself cannot hold it, so the continuation
-never loses its goal.
+ahead of the window when the window itself cannot hold it. In the last resort,
+it keeps the goal alone rather than installing a checkpoint that would replace
+the goal with just a truncation marker.
 
 The retention mode is selected from the lifecycle that requested compaction. It
 decides what a *successful* checkpoint leaves behind:
@@ -606,10 +608,14 @@ thinking shares the same character budget as text. Answer text is reserved
 first; a thinking block that has to be shortened drops its provider signature,
 so the replay is not a mutated signed trace. A block that still fits keeps its
 signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary before persistence and before continuation,
-without anchoring on assistant usage measured against the old prefix. If the
-first recovery window still does not fit, its tail budget is halved until the
-request fits or the minimum is exhausted. A fallback also records
+is re-estimated with the summary and pending user input before persistence and
+continuation, without anchoring on assistant usage measured against the old
+prefix. Budget checks use only the next batch of steering. If it grows during
+the durable write, a smaller fallback may supersede the persisted checkpoint
+before a model request starts. If a recovery window still does not fit, its
+tail budget is halved until it fits or the next reduction cannot keep a usable
+tail. If no usable checkpoint fits, the request does not start. A fallback
+also records
 `details.failureReason` — `no_new_history`, `summary_budget`,
 `summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
 provider error text, which can carry endpoint details.

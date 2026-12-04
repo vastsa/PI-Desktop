@@ -191,6 +191,18 @@ function findLatestUserIndex(messages: AgentMessage[]): number {
   return -1;
 }
 
+function hasRetainedGoalContent(message: AgentMessage): boolean {
+  if (message.role !== "user") return false;
+  const isOriginalText = (text: unknown) => {
+    const value = typeof text === "string" ? text.trim() : "";
+    return value !== "" && !CHECKPOINT_TRUNCATION_MARKER.trim().startsWith(value);
+  };
+  return typeof message.content === "string"
+    ? isOriginalText(message.content)
+    : contentBlocks(message).some((block) => isRecord(block) &&
+      (block.type === "image" || (block.type === "text" && isOriginalText(block.text))));
+}
+
 /**
  * Strip the tool calls of an assistant message. Only the last-resort single
  * message needs this: an assistant whose results are not retained cannot keep
@@ -235,11 +247,9 @@ function soleReplayableMessage(
 /**
  * The newest contiguous run of `messages` that fits `maxTokens`.
  *
- * Always retains the newest replayable message — truncating it when one message
- * alone exceeds the budget — so a fallback can never install an empty tail.
- * With `latestUserGoal` (an `active_turn` fallback) the active task's user
- * message is kept as well, ahead of the window, because the point of the tail is
- * that the provider can continue the turn it was in the middle of.
+ * The newest replayable message may be truncated if it exceeds the budget.
+ * An active turn gives its user goal precedence over newer history and yields
+ * no tail if the goal would be replaced by just a truncation marker.
  */
 export function selectRecentTail(
   messages: AgentMessage[],
@@ -266,29 +276,27 @@ export function selectRecentTail(
     .slice(start)
     .filter(isRetainedTailMessage)
     .filter(isReplayableAssistant);
-  if (options.latestUserGoal && !window.some((message) => message.role === "user")) {
-    const latestUserIndex = findLatestUserIndex(messages);
-    if (latestUserIndex >= 0) {
-      window = [
-        truncateMessageToTail(
-          messages[latestUserIndex]!,
-          Math.floor(budget / 2),
-        ),
-        ...window,
-      ];
-    }
+  const goalIndex = options.latestUserGoal ? findLatestUserIndex(messages) : -1;
+  const goal = messages[goalIndex];
+  if (goal && start > goalIndex) {
+    window = [truncateMessageToTail(goal, Math.floor(budget / 2)), ...window];
   }
-  const tail = pruneOrphanToolResults(
+  let tail = pruneOrphanToolResults(
     window.map((message) =>
       messageTokens(message) > budget
         ? truncateMessageToTail(message, budget)
         : message,
     ),
   );
-  if (tail.length > 0) return tail;
-  // A truncated window can prune down to nothing when its only message was a
-  // tool result whose call fell outside the budget. The checkpoint still has to
-  // restore something the provider accepts, so keep one message of its own.
-  const solo = soleReplayableMessage(messages, options);
-  return solo ? [truncateMessageToTail(solo, budget)] : [];
+  if (tail.length === 0) {
+    // An orphaned last tool result may leave room for a single replayable message.
+    const solo = soleReplayableMessage(messages, options);
+    if (solo) tail = [truncateMessageToTail(solo, budget)];
+  }
+  if (!goal) return tail;
+  const retainedGoal = tail[findLatestUserIndex(tail)];
+  if (retainedGoal && (retainedGoal === goal || hasRetainedGoalContent(retainedGoal))) return tail;
+  // If the goal and recent history cannot share the budget, try the goal alone.
+  const goalOnly = truncateMessageToTail(goal, budget);
+  return hasRetainedGoalContent(goalOnly) ? [goalOnly] : [];
 }

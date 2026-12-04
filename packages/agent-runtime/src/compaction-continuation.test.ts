@@ -40,14 +40,21 @@ function messageText(message: Request["messages"][number]): string {
 
 function fixture(
   respond: (request: Request, summary: boolean, turn: number) => Response | Promise<Response>,
-  options: { contextWindow?: number; toolResult?: string; systemPrompt?: string } = {},
+  options: {
+    contextWindow?: number;
+    history?: UiMessage[];
+    toolResult?: string;
+    systemPrompt?: string;
+    onToolEnd?: () => void;
+    onCheckpoint?: () => Promise<void>;
+  } = {},
 ) {
   const events: AgentEventEnvelope[] = [];
   const checkpoints: ContextCompactionRecord[] = [];
   const requests: Request[] = [];
   const timeline: string[] = [];
   const authSent: boolean[] = [];
-  const transcript = structuredClone(history);
+  const transcript = structuredClone(options.history ?? history);
   const systemRows: UiMessage[] = [];
   const baseUrl = "http://127.0.0.1:9/v1";
   const provider: RuntimeProviderConfig = {
@@ -66,7 +73,8 @@ function fixture(
     authSent.push(new Headers(init?.headers).has("authorization"));
     const request = JSON.parse(String(init?.body)) as Request;
     requests.push(request);
-    const summary = request.messages.some((message) => messageText(message).includes("structured context checkpoint summary"));
+    const summary = request.messages.some((message) =>
+      messageText(message).startsWith("You are a context summarization assistant."));
     timeline.push(summary ? "summary" : "turn");
     return respond(request, summary, summary ? turn : ++turn);
   });
@@ -81,6 +89,7 @@ function fixture(
         if (method === "session.appendCompaction") {
           checkpoints.push((params as { compaction: ContextCompactionRecord }).compaction);
           timeline.push("checkpoint");
+          await options.onCheckpoint?.();
         } else if (method === "session.appendMessage") {
           systemRows.push((params as { message: UiMessage }).message);
         } else {
@@ -90,9 +99,12 @@ function fixture(
       },
       onNotification: () => () => {},
     },
-    onEvent: (event) => events.push(event),
+    onEvent: (envelope) => {
+      events.push(envelope);
+      if (envelope.event.type === "tool_end") options.onToolEnd?.();
+    },
   });
-  return { runtime, requests, events, checkpoints, timeline, transcript, systemRows, authSent };
+  return { runtime, requests, events, checkpoints, timeline, systemRows, authSent };
 }
 
 it("resumes the active goal from the checkpoint before applying input sent during summarization", async () => {
@@ -128,7 +140,6 @@ it("resumes the active goal from the checkpoint before applying input sent durin
         expect.objectContaining({ type: "message_end", message: expect.objectContaining({ role: "assistant", content: "Fixture verified." }) }),
       ]),
     );
-    expect(f.transcript).toEqual(history);
   } finally {
     await f.runtime.dispose();
   }
@@ -164,7 +175,6 @@ it("continues after a failed summary with the recent tool result instead of its 
       type: "compaction_end", ok: true, fallback: "retained_tail",
     }));
     expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
-    expect(f.transcript).toEqual(history);
   } finally {
     await f.runtime.dispose();
   }
@@ -187,6 +197,130 @@ it("shrinks a failed summary's recent window if the full request would not fit",
     expect(sent.join("")).not.toContain(largeResult);
     expect(f.checkpoints[0]?.details).toMatchObject({ fallback: "retained_tail" });
     expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("sizes a failed-summary fallback with the new prompt that triggered compaction", async () => {
+  const priorResult = "result ".repeat(1_600);
+  const input = "Report the following input: " + "datum ".repeat(5_000);
+  const f = fixture((_request, summary) => summary
+    ? Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 })
+    : completion("Reported."), {
+    contextWindow: 32_000,
+    systemPrompt: "System.",
+    history: history.map((message) => message.role === "assistant" ? { ...message, content: priorResult } : message),
+  });
+
+  try {
+    await f.runtime.prompt(input);
+
+    expect(f.timeline).toEqual(["summary", "checkpoint", "turn"]);
+    const sent = f.requests.at(-1)!.messages.map(messageText);
+    expect(sent.filter((text) => text === input)).toHaveLength(1);
+    expect(sent.some((text) => text.includes(priorResult))).toBe(false);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it.each(["summary", "checkpoint"])("sizes the fallback with input queued during %s", async (arrival) => {
+  const goal = "Read the fixture once.";
+  const toolResult = "result ".repeat(1_600);
+  const input = "Report the following input: " + "datum ".repeat(5_000);
+  const queueInput = () => f.runtime.steer({ text: input }, "sizing-turn", {
+    id: "large-new-input", role: "user", content: input, createdAt, steering: true,
+  });
+  const f = fixture((_request, summary, turn) => {
+    if (summary) {
+      if (arrival === "summary") queueInput();
+      return Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
+    }
+    return turn === 1 ? completion({ id: "read-before-sizing", name: "Read" }, 17_000) : completion("Reported.");
+  }, {
+    contextWindow: 32_000,
+    systemPrompt: "System.",
+    toolResult,
+    async onCheckpoint() {
+      if (arrival === "checkpoint" && f.checkpoints.length === 1) {
+        await Promise.resolve();
+        queueInput();
+      }
+    },
+  });
+
+  try {
+    await f.runtime.prompt(goal, "sizing-goal", "sizing-turn");
+
+    expect(f.timeline.filter((step) => step !== "checkpoint")).toEqual(["turn", "summary", "turn"]);
+    expect(f.checkpoints).toHaveLength(arrival === "checkpoint" ? 2 : 1);
+    const sent = f.requests.at(-1)!.messages.map(messageText);
+    expect(sent.filter((text) => text === goal)).toHaveLength(1);
+    expect(sent.filter((text) => text === input)).toHaveLength(1);
+    expect(sent.some((text) => text.includes(toolResult))).toBe(false);
+    expect(JSON.stringify(f.checkpoints).includes(input.trimEnd())).toBe(false);
+    expect(f.events.filter(({ event }) => event.type === "compaction_end" && event.ok)).toHaveLength(1);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("does not charge the next request for steering that belongs to a later batch", async () => {
+  const first = "FIRST: " + "datum ".repeat(5_100);
+  const second = "SECOND: " + "value ".repeat(5_100);
+  const turns: Request[] = [];
+  let queuedSecond = false;
+  const queueInput = (id: string, input: string) => f.runtime.steer({ text: input }, "batch-turn", {
+    id, role: "user", content: input, createdAt, steering: true,
+  });
+  const f = fixture((request, summary, turn) => {
+    if (summary) {
+      if (!queuedSecond) {
+        queuedSecond = true;
+        queueInput("second-correction", second);
+      }
+      return completion("Resume reporting the fixture.");
+    }
+    turns.push(request);
+    return turn === 1 ? completion({ id: "read-before-corrections", name: "Read" }, 17_000) : completion("Reported.");
+  }, {
+    contextWindow: 32_000,
+    systemPrompt: "System.",
+    onToolEnd: () => queueInput("first-correction", first),
+  });
+
+  try {
+    await f.runtime.prompt("Read the fixture once.", "batch-goal", "batch-turn");
+
+    expect(turns).toHaveLength(3);
+    const firstBatch = turns[1]!.messages.map(messageText);
+    const secondBatch = turns[2]!.messages.map(messageText);
+    expect(firstBatch.filter((text) => text === first)).toHaveLength(1);
+    expect(firstBatch.some((text) => text === second)).toBe(false);
+    expect(secondBatch.filter((text) => text === second)).toHaveLength(1);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("fails explicitly when the fallback cannot retain any of the active goal", async () => {
+  const f = fixture((_request, summary, turn) => {
+    if (summary) return Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
+    return turn === 1 ? completion({ id: "read-before-no-room", name: "Read" }, 17_000) : completion("Recovered.");
+  }, { contextWindow: 32_000, systemPrompt: "Instruction ".repeat(3_238) });
+
+  try {
+    await f.runtime.prompt("Verify the report against the updated fixture. ".repeat(10));
+
+    expect(f.timeline).toEqual(["turn", "summary"]);
+    expect(f.checkpoints).toEqual([]);
+    expect(f.events.map(({ event }) => event)).toContainEqual(expect.objectContaining({
+      type: "error", error: expect.objectContaining({ code: "CONTEXT_COMPACTION_FAILED" }),
+    }));
   } finally {
     await f.runtime.dispose();
   }

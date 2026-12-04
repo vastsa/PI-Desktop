@@ -3643,9 +3643,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    that same bubble once. A failed retry surfaces its terminal error. If
    automatic summary generation fails at the hard boundary, the
    fallback keeps the recovery notice first, followed by the bounded recent
-   context and the correction. It shrinks the window before failing and
-   never uses old request usage to size the new prefix. The complete visible
-   transcript and checkpoint rows remain.
+   context and the correction. It includes the pending prompt or correction
+   in the request estimate, shrinks the window before failing, and never uses
+   old request usage to size the new prefix. An active goal reduced to just a
+   truncation marker cannot authorize continuation. The complete visible
+   transcript and checkpoint rows remain, including after a restart.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
