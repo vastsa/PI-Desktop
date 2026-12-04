@@ -5022,8 +5022,12 @@ Open a saved text file in a local project's File Manager, select a range spannin
 multiple lines and add it to a draft that already contains text. Check the file
 name and inclusive line numbers, remove the chip, and verify the text remains.
 Add it again: no prompt is sent until the user submits, and the provider receives
-only the selected lines. Switch sessions before submitting and verify that the
-other draft does not inherit the reference. Repeat with an edited or deleted
-file and with read access denied: no file contents may reach the provider.
-Unsaved edits and remote files cannot create a range; ordinary copy and offline
-PDF preview remain available.
+only the selected lines. Switch from the local conversation to a remote one
+with an existing draft, then back; both drafts must stay intact. Reopen a saved
+queue entry containing a typed copy of the chip label and remove the chip: the
+typed copy remains. Repeat with an edited or deleted file and verify a rejected
+regenerate leaves the current transcript intact. Denied reads, Stop during
+Read preparation, and an oversized selection must not send file contents to
+the provider. An oversized selection asks the user to choose a smaller one.
+Unsaved edits, remote files, and non-bundled replacement views cannot add a
+range; ordinary copy and offline PDF preview remain available.

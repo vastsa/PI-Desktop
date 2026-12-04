@@ -59,9 +59,9 @@ test("accepted files become compact references while directories keep completion
   assert.match(composer, /function isPersistedScratchReference\(path: string\)/);
   assert.match(
     composer,
-    /Boolean\(fileReference\.plugin\) \|\|[\s\S]*?fileReference\.kind === "session" \|\|[\s\S]*?isPersistedScratchReference\(fileReference\.path\)/,
+    /reference\.plugin \|\| reference\.kind === "session" \|\|[\s\S]*?!reference\.lineRange && isPersistedScratchReference\(reference\.path\)/,
   );
-  assert.match(composer, /kept = current\.filter\(survives\)/);
+  assert.match(composer, /draftAfterWorkspaceChange\(source, current,/);
   assert.doesNotMatch(
     composer,
     /current\.filter\(\(fileReference\) => Boolean\(fileReference\.token\)\)/,

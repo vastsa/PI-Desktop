@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { addFileLinesFromView } from "../electron/main/file-line-reference.ts";
 import { createPluginSessionContext } from "../electron/main/services/plugin-session-context.ts";
 
 const pluginId = "pi.file-manager";
 
-test("an installed File Manager can add lines only to the session that authorized the request", async (t) => {
+test("only the bundled File Manager can add lines to the session that authorized the request", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "pi-file-line-bridge-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const path = join(workspace, "sample.txt");
   await writeFile(path, "first\nsecond\n");
   const payload = { workspace, path, start: 2, end: 2, mtimeMs: 123, size: 13, selectionSha256: "a".repeat(64) };
   const loaded = {
+    path: fileURLToPath(new URL("../resources/plugins/pi.file-manager", import.meta.url)),
     development: false,
     disposing: false,
     permissions: new Set(["fs.read", "ui.view"]),
@@ -24,7 +26,7 @@ test("an installed File Manager can add lines only to the session that authorize
   const session = { sessionId: "selected", projectPath: workspace };
   pluginSession.setActiveSession(session);
   const deliveries = [];
-  const record = { id: pluginId, version: "0.9.0", enabled: true, source: "marketplace" };
+  const record = { id: pluginId, version: "0.9.0", enabled: true, source: "builtin", path: loaded.path };
   let registryFailure = false;
   const host = {
     async call(method, params, timeoutMs) {
@@ -69,6 +71,14 @@ test("an installed File Manager can add lines only to the session that authorize
   record.version = "0.8.0";
   await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /not enabled in the Host registry/);
   record.version = "0.9.0";
+
+  record.source = "installed";
+  await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /not enabled in the Host registry/);
+  record.source = "builtin";
+  const bundledPath = loaded.path;
+  loaded.path = workspace;
+  await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /no longer active/);
+  loaded.path = bundledPath;
 
   const pending = addFileLinesFromView(pluginId, 123, payload, bridge);
   pluginSession.setActiveSession({ ...session, sessionId: "different" });

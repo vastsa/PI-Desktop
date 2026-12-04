@@ -264,6 +264,61 @@ it("reads each explicit file line range once before passing its text to the mode
   }
 });
 
+it("does not start the saved line read after Stop during path preparation", async () => {
+  let started = () => {};
+  const preparing = new Promise<void>((resolve) => { started = resolve; });
+  let release = () => {};
+  const preparation = new Promise<void>((resolve) => { release = resolve; });
+  const call = vi.fn(async (method: string) => {
+    if (method === "project.instructions.resolve") {
+      started();
+      await preparation;
+    }
+    if (method === "tools.execute") return { ok: true, content: { content: "saved line" } };
+  });
+  const runtime = createRuntime({ host: { call }, projectPath: "/project", workspaceRoot: "/project" });
+  const agent = (runtime as unknown as { agent: Agent }).agent;
+  const model = vi.spyOn(agent, "prompt").mockResolvedValue(undefined);
+  try {
+    const prompt = runtime.prompt({ text: "Review", attachments: [{ kind: "file", path: "/project/note.txt", name: "note.txt",
+      lineRange: { start: 1, end: 1, mtimeMs: 1000, size: 10, selectionSha256: "a".repeat(64) } }] });
+    const settled = prompt.catch((error: unknown) => error);
+    await preparing;
+    const stopping = runtime.abort();
+    release();
+    await stopping;
+    expect(await settled).toMatchObject({ name: "AbortError" });
+    expect(call.mock.calls.some(([method]) => method === "tools.execute")).toBe(false);
+    expect(model).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await runtime.dispose();
+  }
+});
+
+it("refuses a clipped saved line selection before contacting the model", async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === "tools.execute") return { ok: true, content: { content: "PARTIAL LINE", truncated: true, lineCount: 1 } };
+  });
+  const runtime = createRuntime({ host: { call }, projectPath: "/project", workspaceRoot: "/project" });
+  const agent = (runtime as unknown as { agent: Agent }).agent;
+  const model = vi.spyOn(agent, "prompt").mockResolvedValue(undefined);
+  try {
+    await expect(runtime.prompt({ text: "Review", attachments: [{ kind: "file", path: "/project/note.txt", name: "note.txt",
+      lineRange: { start: 1, end: 1, mtimeMs: 1000, size: 20000, selectionSha256: "a".repeat(64) } }] })).rejects
+      .toMatchObject({ code: "FILE_LINE_REFERENCE_TOO_LARGE", message: expect.stringMatching(/smaller/) });
+    expect(model).not.toHaveBeenCalled();
+    model.mockImplementationOnce(async () => {
+      expect(agent.state.messages).toContainEqual(expect.objectContaining({ role: "user", content: "Review" }));
+      expect(JSON.stringify(agent.state.messages)).not.toContain("PARTIAL LINE");
+    });
+    await runtime.prompt("Continue without the file");
+    expect(model).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("reads the current selection after a stale version of the same lines and preserves literal entities", async () => {
   const stale = { start: 2, end: 2, mtimeMs: 1234, size: 24, selectionSha256: "a".repeat(64) };
   const current = { ...stale, selectionSha256: "b".repeat(64) };

@@ -340,7 +340,7 @@ import {
   type ProviderTransportHealth,
 } from "./provider-transport-recovery.js";
 
-import { fileLineLabel, MAX_FILE_LINE_REFERENCES, parseFileLineRange, type FileLineRange } from "@pi-desktop/shared";
+import { ErrorCodes, fileLineLabel, MAX_FILE_LINE_REFERENCES, parseFileLineRange, type FileLineRange } from "@pi-desktop/shared";
 
 export type { RuntimeProviderConfig } from "./provider-binding.js";
 
@@ -356,6 +356,14 @@ export type RuntimePromptAttachment = Omit<AgentPromptAttachment, "kind"> & {
   text?: string;
   /** Set by the runtime when an explicit line reference could not be read. */
   fileReferenceError?: "blocked" | "failed";
+};
+
+type FileLineRead = {
+  turnId: string | undefined;
+  controller: AbortController;
+  args: { path: string; offset: number; limit: number; savedVersion: Omit<FileLineRange, "start" | "end"> };
+  blocked: boolean;
+  truncated: boolean;
 };
 
 export type RuntimePrompt = {
@@ -2029,7 +2037,7 @@ export class DesktopAgentRuntime {
    */
   private activeToolAborts = new Set<() => void>();
   private readonly steeringToolAborts = new Map<string, () => void>();
-  private fileLineReadCalls = new Map<string, { blocked: boolean; args: { path: string; offset: number; limit: number; savedVersion: Omit<FileLineRange, "start" | "end"> } }>();
+  private readonly fileLineReadCalls = new Map<string, FileLineRead>();
   private hostCloseUnsubscribe?: () => void;
   private turnSubagentUsage?: MessageUsage;
   private compactionRequestShape?: CompactionRequestShape;
@@ -2672,9 +2680,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }
       const blocked = await this.extensionToolCall(context);
       if (blocked?.block) return blocked;
-      await this.preparePathToolCall(context);
+      const selection = this.fileLineReadCalls.get(context.toolCall.id);
+      await this.preparePathToolCall(context, selection ? (instructions) => {
+        if (this.isCurrentFileLineRead(selection)) this.applyProjectInstructions(instructions);
+      } : undefined);
       // Composer prefetches run serially outside the assistant's tool batches.
-      if (!this.fileLineReadCalls.has(context.toolCall.id)) await this.registerBatchCall(context);
+      if (!selection) await this.registerBatchCall(context);
       return undefined;
     }
     const enterKind = enterToolKind(context.toolCall.name);
@@ -3680,6 +3691,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         let executionFailed = false;
         try {
           const fileLineRead = this.fileLineReadCalls.get(toolCallId);
+          if (fileLineRead && !this.isCurrentFileLineRead(fileLineRead)) throw turnAbortedError("File reference read stopped");
           const execution = this.host.call<{
               ok: boolean;
               content: unknown;
@@ -3688,7 +3700,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               denied?: boolean;
             }>("tools.execute", {
               sessionId: this.sessionId,
-              turnId: this.turnId,
+              turnId: fileLineRead ? fileLineRead.turnId : this.turnId,
               toolCallId,
               toolName,
               args: fileLineRead?.args ?? params,
@@ -3791,8 +3803,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (!result) throw new Error("tool execution returned no result");
         const recordParams = isRecord(params) ? params : undefined;
         const fileLineRead = this.fileLineReadCalls.get(toolCallId);
-        if (fileLineRead && (result.denied || result.errorCode === "PERMISSION_DENIED")) {
-          fileLineRead.blocked = true;
+        if (fileLineRead) {
+          if (result.denied || result.errorCode === "PERMISSION_DENIED") fileLineRead.blocked = true;
+          fileLineRead.truncated = result.ok && isRecord(result.content) && result.content.truncated === true;
         }
         const failedToolExecution = !result.ok && result.denied !== true;
         const failedEditPath =
@@ -5588,6 +5601,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private terminateParentTurn(): void {
     this.turnHadError = true;
     this.acceptingSteering = false;
+    for (const { controller } of this.fileLineReadCalls.values()) controller.abort();
     this.steeringWaitAbort?.abort();
     this.retainPendingSteering();
     this.abortRunningDelegations(!this.runCancelled && !this.disposed);
@@ -9380,6 +9394,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
   }
 
+  private isCurrentFileLineRead(read: FileLineRead): boolean {
+    return !read.controller.signal.aborted && !this.runCancelled && !this.disposed &&
+      this.acceptingSteering && read.turnId === this.turnId;
+  }
+
   /** Execute the ordinary Host Read for explicit composer references before model input. */
   async resolveFileLineReferences(input: RuntimePrompt): Promise<RuntimePrompt> {
     if (!input.attachments?.some(attachment => attachment.lineRange !== undefined)) return input;
@@ -9412,10 +9431,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const toolCall = { type: "toolCall" as const, id: randomUUID(), name: "Read", arguments: args };
       const timestamp = Date.now();
       const tools = read ? [read] : [];
-      const prefetch = { blocked: !read, args: { ...args, savedVersion: { mtimeMs: range.mtimeMs, size: range.size, selectionSha256: range.selectionSha256 } } };
+      const prefetch: FileLineRead = {
+        turnId, controller: new AbortController(), blocked: !read, truncated: false,
+        args: { ...args, savedVersion: { mtimeMs: range.mtimeMs, size: range.size, selectionSha256: range.selectionSha256 } },
+      };
+      const abortRead = () => prefetch.controller.abort();
+      this.activeToolAborts.add(abortRead);
       this.fileLineReadCalls.set(toolCall.id, prefetch);
       const { result, isError } = await runToolCall(toolCall, {
         tools,
+        signal: prefetch.controller.signal,
         assistantMessage: {
           role: "assistant", content: [toolCall], api: this.model.api, provider: this.model.provider,
           model: this.model.id, usage: usageToPi(undefined), stopReason: "toolUse", timestamp,
@@ -9423,13 +9448,22 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         context: { messages: this.agent.state.messages, tools },
         beforeToolCall: async context => {
           const decision = await this.beforeToolCall(context);
+          if (!this.isCurrentFileLineRead(prefetch)) abortRead();
           if (decision?.block) prefetch.blocked = true;
           return decision;
         },
         afterToolCall: context => this.afterToolCall(context),
-      }).finally(() => this.fileLineReadCalls.delete(toolCall.id));
+      }).finally(() => {
+        this.fileLineReadCalls.delete(toolCall.id);
+        this.activeToolAborts.delete(abortRead);
+      });
+      if (!this.isCurrentFileLineRead(prefetch)) throw turnAbortedError("Turn ended during file reference reads");
+      if (prefetch.truncated) {
+        throw Object.assign(new Error("The selected lines are too large. Choose a smaller selection."), {
+          errorCode: ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE,
+        });
+      }
       const text = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-      if (this.runCancelled || this.disposed || turnId !== this.turnId) throw turnAbortedError("Turn ended during file reference reads");
       attachments.push({
         ...attachment, lineRange: range, text,
         fileReferenceError: isError ? (prefetch.blocked ? "blocked" : "failed") : undefined,
@@ -9488,7 +9522,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.setAgentTools(this.activeTools());
       if (modePromptChanged) this.setAgentSystemPrompt(this.composeSystemPrompt());
       if (typeof modelInput !== "string" && modelInput.attachments?.some(attachment => attachment.lineRange !== undefined)) {
-        modelInput = await this.resolveFileLineReferences(modelInput);
+        const unresolved = modelInput;
+        try {
+          modelInput = await this.resolveFileLineReferences(unresolved);
+        } catch (error) {
+          if (isRecord(error) && error.errorCode === ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE) {
+            // Main already persisted the user row. Match that history without any prefetch text.
+            this.keepPreflightUserMessage({
+              role: "user",
+              content: promptContent({ ...unresolved, attachments: unresolved.attachments?.filter(attachment => !attachment.lineRange) }),
+              timestamp: Date.now(),
+            });
+          }
+          throw error;
+        }
       }
       const content = promptContent(modelInput);
       const incomingUserMessage: AgentMessage = {
@@ -9847,6 +9894,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.disposed = true;
     this.acceptingSteering = false;
     this.runCancelled = true;
+    for (const { controller } of this.fileLineReadCalls.values()) controller.abort();
     this.steeringWaitAbort?.abort();
     this.resolvePendingAskTools();
     this.abortRunningDelegations();

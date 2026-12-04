@@ -7,6 +7,7 @@ import {
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { register } from "node:module";
 import test from "node:test";
 import { slotSsr } from "./helpers/slot-ssr.mjs";
 import { composerToolbar } from "./helpers/composer-toolbar.mjs";
@@ -25,7 +26,6 @@ const [
   eventsSlice,
   queueSlice,
   transcriptSlice,
-  storeHelpers,
   toolbar,
   submitHook,
   draftHook,
@@ -41,7 +41,6 @@ const [
   readStoreModule("slices/events-slice.ts"),
   readStoreModule("slices/queue-slice.ts"),
   readStoreModule("slices/transcript-slice.ts"),
-  readStoreModule("helpers/store-helpers.ts"),
   readComposerModule("ComposerToolbar.tsx"),
   readComposerModule("hooks/useComposerSubmit.ts"),
   readComposerModule("hooks/useComposerDraft.ts"),
@@ -330,20 +329,9 @@ test("the latest-submit restore guard wraps the asynchronous send (#1809)", () =
   assert.match(submit, /if \(accepted\) remember\(\);/);
 });
 
-test("draft attachment routing keeps image chips structured and file chips textual", () => {
-  const helperSource = storeHelpers.match(
-    /(?:export\s+)?function promptAttachmentsFromDraft\([\s\S]*?\n\}\n\n(?:export\s+)?function promptAttachmentsFromMessage/,
-  )?.[0]
-    ?.replace(/\n\n(?:export\s+)?function promptAttachmentsFromMessage[\s\S]*$/, "")
-    .replace(/^export\s+/, "");
-  assert.ok(helperSource, "prompt attachment mapper not found");
-  const executable = helperSource.replace(
-    /function promptAttachmentsFromDraft\(\s*references: ComposerDraftSnapshot\["fileReferences"\],\s*\): AgentPromptAttachment\[\] \{/,
-    "function promptAttachmentsFromDraft(references) {",
-  );
-  const promptAttachmentsFromDraft = new Function(
-    `${executable}; return promptAttachmentsFromDraft;`,
-  )();
+test("draft attachment routing keeps image chips structured and file chips textual", async () => {
+  register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+  const { promptAttachmentsFromDraft } = await import("../src/stores/helpers/store-helpers.ts");
   const attachments = promptAttachmentsFromDraft([
     {
       path: "/tmp/photo.png",

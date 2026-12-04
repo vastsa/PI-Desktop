@@ -37,7 +37,6 @@ import {
 import {
   editorSelectionRange,
   createFileReference,
-  isChipTokenChar,
   isEditableTextReference,
   isPersistedScratchReference,
   isPluginMark,
@@ -57,15 +56,35 @@ import { attachImageTokens } from "../image-attachments";
 import { detachDirectoryTokens } from "../directory-attachments";
 
 function restoreDraftAttachments(text: string, references: ComposerFileReference[]) {
-  // A queue restored from the Host has serialized labels, not editor tokens.
-  const restored = references.map(reference => {
-    if (!reference.lineRange || !reference.token || isChipTokenChar(reference.token)) return reference;
-    const token = nextChipToken();
-    text = text.replace(reference.token, token);
-    return { ...reference, token };
-  });
-  const draft = detachDirectoryTokens(text, restored);
+  const draft = detachDirectoryTokens(text, references);
   return attachImageTokens(draft.text, draft.references, nextChipToken);
+}
+
+function draftAfterWorkspaceChange(text: string, references: ComposerFileReference[], caret = text.length) {
+  const kept: ComposerFileReference[] = [];
+  const droppedTokens = new Set<string>();
+  for (const reference of references) {
+    if (reference.plugin || reference.kind === "session" || reference.kind === "agent" || reference.kind === "skill" ||
+        (!reference.lineRange && isPersistedScratchReference(reference.path))) {
+      kept.push(reference);
+    } else if (reference.token) {
+      droppedTokens.add(reference.token);
+    }
+  }
+  if (kept.length === references.length) return { text, references, caret };
+
+  let nextText = "";
+  let index = 0;
+  let nextCaret = caret;
+  for (const char of text) {
+    if (droppedTokens.has(char)) {
+      if (index < caret) nextCaret -= char.length;
+    } else {
+      nextText += char;
+    }
+    index += char.length;
+  }
+  return { text: nextText, references: kept, caret: Math.max(0, Math.min(nextCaret, nextText.length)) };
 }
 
 type ComposerSession = { id: string };
@@ -303,12 +322,12 @@ export function useComposerDraft({
 
   const readLiveDraft = () =>
     ref.current ? readEditorValue(ref.current) : valueRef.current;
-  const persistDraft = (key = draftKeyRef.current) =>
+  const persistDraft = (key = draftKeyRef.current, workspace = workspacePathRef.current) =>
     captureComposerDraft(
       key,
       readLiveDraft(),
       fileReferencesRef.current,
-      workspacePathRef.current,
+      workspace,
     );
 
   const paintCurrentDraft = (element: HTMLElement, nextValue: string) => {
@@ -467,14 +486,22 @@ export function useComposerDraft({
     if (previousKey !== draftKey) {
       compositionRef.current = null;
       invalidateComposerTransforms();
-      persistDraft(previousKey);
+      persistDraft(previousKey, previousWorkspacePathRef.current);
       if (previousKey === HOME_DRAFT_KEY) flushScheduledHomeDraftAdopt(draftKey);
       draftKeyRef.current = draftKey;
       const nextDraft = readComposerDraft(draftKey);
+      previousWorkspacePathRef.current = workspacePath;
       const nextReferences = (nextDraft?.fileReferences ?? []).map((fileReference) =>
         createFileReferenceFromSnapshot(fileReference, referenceSessionId),
       );
-      const nextDraftState = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
+      const restored = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
+      // Validate the incoming snapshot before the editor stops displaying the old draft.
+      const nextDraftState = nextDraft?.workspacePath !== undefined && nextDraft.workspacePath !== workspacePath
+        ? draftAfterWorkspaceChange(restored.text, restored.references)
+        : restored;
+      if (nextDraftState.references !== restored.references) markComposerDraftEdited(draftKey);
+      valueRef.current = nextDraftState.text;
+      fileReferencesRef.current = nextDraftState.references;
       renderValue(nextDraftState.text);
       setFileReferences(nextDraftState.references);
       setCursor(nextDraftState.text.length);
@@ -482,13 +509,13 @@ export function useComposerDraft({
     }
     // Current drafts are serialized lazily on switch, unmount, blur, or a
     // snapshot request; plain typing does not serialize on every keystroke.
-  }, [draftKey, referenceSessionId]);
+  }, [draftKey, referenceSessionId, workspacePath]);
 
   useEffect(() => {
     captureComposerDraft(
       draftKey,
       valueRef.current,
-      fileReferences,
+      fileReferencesRef.current,
       workspacePath,
     );
   }, [draftKey, fileReferences, referenceSessionId, workspacePath]);
@@ -543,45 +570,18 @@ export function useComposerDraft({
     if (previousWorkspacePathRef.current === workspacePath) return;
     compositionRef.current = null;
     previousWorkspacePathRef.current = workspacePath;
+    const element = ref.current;
+    const source = readLiveDraft();
     const current = fileReferencesRef.current;
-    // Only workspace-relative file references belong to the previous project.
-    const survives = (fileReference: ComposerFileReference) =>
-      Boolean(fileReference.plugin) ||
-      fileReference.kind === "session" ||
-      fileReference.kind === "agent" ||
-      fileReference.kind === "skill" ||
-      (!fileReference.lineRange && isPersistedScratchReference(fileReference.path));
-    const kept = current.filter(survives);
-    if (kept.length === current.length) return;
+    const next = draftAfterWorkspaceChange(source, current, element ? editorSelectionRange(element).start : source.length);
+    if (next.references === current) return;
     markComposerDraftEdited(draftKeyRef.current);
-    const droppedTokens = new Set(
-      current
-        .filter((fileReference) => !survives(fileReference))
-        .flatMap((fileReference) =>
-          fileReference.token ? [fileReference.token] : [],
-        ),
-    );
-    if (droppedTokens.size > 0) {
-      const element = ref.current;
-      const source = element ? readEditorValue(element) : valueRef.current;
-      const caret = element ? editorSelectionRange(element).start : source.length;
-      let nextValue = "";
-      let nextCaret = caret;
-      let index = 0;
-      for (const char of Array.from(source)) {
-        if (droppedTokens.has(char)) {
-          if (index < caret) nextCaret -= char.length;
-        } else {
-          nextValue += char;
-        }
-        index += char.length;
-      }
-      const nextIndex = Math.max(0, Math.min(nextCaret, nextValue.length));
-      pendingEditorCaretRef.current = nextIndex;
-      setValue(nextValue);
-      setCursor(nextIndex);
+    if (next.text !== source) {
+      pendingEditorCaretRef.current = next.caret;
+      setValue(next.text);
+      setCursor(next.caret);
     }
-    setFileReferences(kept);
+    setFileReferences(next.references);
   }, [workspacePath]);
 
   useEffect(() => {

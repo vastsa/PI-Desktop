@@ -71,6 +71,8 @@ export type AgentPromptAttachment = {
   name: string;
   kind: "image" | "file";
   lineRange?: import("../file-line-reference.js").FileLineRange;
+  /** UTF-16 offset of the serialized line label in queued content; editor only. */
+  lineLabelStart?: number;
   mimeType?: string;
   size?: number;
   /**

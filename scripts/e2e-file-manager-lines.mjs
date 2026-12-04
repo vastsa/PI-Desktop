@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /** Bundled File Manager + production Desktop/Host/sidecar; only the provider is synthetic. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -200,8 +201,33 @@ try {
   const restored = await detail();
   assertReference(restored);
   assert.equal(requests.length, 1, "restart must not resend the prompt");
-  assert.deepEqual(errors, []);
   checks.push("line range survives a full Desktop/Host restart without resending");
+
+  await rename(source, join(project, "renamed.txt"));
+  const reply = shell.getByText("File reference received.", { exact: true });
+  await reply.hover();
+  await shell.getByRole("button", { name: /^(Regenerate|重新生成)$/ }).click();
+  await shell.getByText(/^(The saved file selection is no longer valid\.|文件选区已失效|檔案選取範圍已失效)/).first().waitFor();
+  await reply.waitFor();
+  assert.deepEqual((await detail()).session.messages.map(({ id }) => id), restored.session.messages.map(({ id }) => id));
+  assert.equal(requests.length, 1);
+  checks.push("regenerate after a file is moved keeps the current transcript and never calls the provider");
+
+  const widePath = join(project, "oversized.txt");
+  const wideLine = "x".repeat(17_000);
+  await writeFile(widePath, wideLine + "\n");
+  const { mtimeMs, size } = await stat(widePath);
+  const lineRange = { start: 1, end: 1, mtimeMs, size, selectionSha256: createHash("sha256").update(wideLine).digest("hex") };
+  const submitted = await shell.evaluate(({ sessionId, widePath, lineRange }) => {
+    const { invoke, channels } = window.piDesktop;
+    return invoke(channels.invoke.agentPrompt, { sessionId, content: "Read this saved line.",
+      attachments: [{ path: widePath, name: "oversized.txt", kind: "file", lineRange }] });
+  }, { sessionId, widePath, lineRange });
+  assert.equal(submitted.ok, true, submitted.error?.message);
+  await shell.getByText(/^(The selected lines are too large\.|文件选区过大|檔案選取範圍過大)/).first().waitFor();
+  assert.equal(requests.length, 1, "the provider must not receive any clipped text");
+  checks.push("oversized saved lines show an error without sending partial text to the provider");
+  assert.deepEqual(errors, []);
   passed = true;
   console.log("FILE_LINES_E2E " + JSON.stringify({ ok: true, checks }));
 } catch (error) {

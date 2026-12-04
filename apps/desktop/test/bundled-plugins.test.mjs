@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
+import { resolveBuiltinPluginsDir } from "../electron/main/module-path.ts";
 
 /**
  * Bundled plugins (ADR 0104, ADR 0241).
@@ -186,7 +187,7 @@ test("bundled plugins are packaged and located at runtime", () => {
   );
   // host-core cannot know whether it runs from resources/ or a checkout, so
   // Electron resolves the directory and hands it over.
-  assert.match(hostProcessSource, /function resolveBuiltinPluginsDir\(\)/);
-  assert.match(hostProcessSource, /PI_DESKTOP_BUILTIN_PLUGINS_DIR/);
-  assert.match(hostProcessSource, /join\(process\.resourcesPath \|\| "", "plugins"\)/);
+  assert.equal(resolveBuiltinPluginsDir(), resolve("resources/plugins"));
+  assert.match(hostProcessSource, /const builtinPlugins = resolveBuiltinPluginsDir\(\)/);
+  assert.match(hostProcessSource, /PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins/);
 });

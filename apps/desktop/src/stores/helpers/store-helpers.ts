@@ -23,6 +23,7 @@ import type { AppState } from "../app-state";
 
 export function promptAttachmentsFromDraft(
   references: ComposerDraftSnapshot["fileReferences"],
+  lineLabelStarts?: ReadonlyMap<string, number>,
 ): AgentPromptAttachment[] {
   return references.flatMap((reference) => {
     // A session link is prompt text: main resolves it into a conversation
@@ -38,6 +39,7 @@ export function promptAttachmentsFromDraft(
     // already serialize to @path text (the model can Read them); only image
     // chips need the structured transport for vision/fallback handling.
     if (reference.token && kind !== "image" && !reference.localReference && !reference.lineRange) return [];
+    const lineLabelStart = reference.lineRange && reference.token ? lineLabelStarts?.get(reference.token) : undefined;
     return [
       {
         path: reference.path,
@@ -46,6 +48,7 @@ export function promptAttachmentsFromDraft(
         ...(reference.size !== undefined ? { size: reference.size } : {}),
         ...(reference.localReference ? { localReference: reference.localReference } : {}),
         ...(reference.lineRange ? { lineRange: reference.lineRange } : {}),
+        ...(lineLabelStart === undefined ? {} : { lineLabelStart }),
         ...(reference.mimeType ? { mimeType: reference.mimeType } : {}),
       },
     ];

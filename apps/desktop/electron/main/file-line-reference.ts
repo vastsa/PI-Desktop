@@ -1,19 +1,23 @@
 import { realpathSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { normalizeProjectPath, parseFileLineReference, type FileLineReference } from "@pi-desktop/shared";
 import type { HostProcess } from "./host-process";
 import type { PluginRuntime } from "./plugin-runtime";
 import type { PluginViewHost } from "./plugin-view-host";
 import type { PluginSessionContext } from "./services/plugin-session-context";
+import { resolveBuiltinPluginsDir } from "./module-path.ts";
 import { projectFolderPaths } from "./workspace-roots.ts";
 
-export const FILE_LINES_VIEW_KEY = "pi.file-manager/manager";
+const FILE_MANAGER_ID = "pi.file-manager";
+export const FILE_LINES_VIEW_KEY = `${FILE_MANAGER_ID}/manager`;
 
 type LoadedPlugin = NonNullable<ReturnType<PluginRuntime["getLoaded"]>>;
 
 export function canUseFileLineView(loaded: LoadedPlugin | undefined): loaded is LoadedPlugin {
-  return !!loaded && !loaded.development && !loaded.disposing &&
-    loaded.permissions.has("fs.read") && loaded.permissions.has("ui.view");
+  if (!loaded || loaded.development || loaded.disposing || !isAbsolute(loaded.path) ||
+      !loaded.permissions.has("fs.read") || !loaded.permissions.has("ui.view")) return false;
+  const bundled = resolveBuiltinPluginsDir();
+  return bundled !== null && resolve(loaded.path) === resolve(bundled, FILE_MANAGER_ID);
 }
 
 type FileLineBridge = {
@@ -38,7 +42,7 @@ export async function addFileLinesFromView(
     const loaded = bridge.plugins.getLoaded(pluginId);
     const selected = bridge.pluginSession.snapshot();
     if (
-      pluginId !== "pi.file-manager" || !selected?.projectPath || !isAbsolute(selected.projectPath) ||
+      pluginId !== FILE_MANAGER_ID || !selected?.projectPath || !isAbsolute(selected.projectPath) ||
       !isAbsolute(reference.workspace) || !canUseFileLineView(loaded) ||
       !bridge.pluginViews.isVisibleViewSender(senderId, FILE_LINES_VIEW_KEY) ||
       !bridge.pluginActiveInProject(pluginId, selected.projectPath) ||
@@ -59,9 +63,11 @@ export async function addFileLinesFromView(
     });
   }
   const registry = await host.call<{
-    plugins: Array<{ id: string; enabled: boolean; version: string }>;
+    plugins: Array<{ id: string; enabled: boolean; version: string; source: string; path?: string }>;
   }>("plugins.list", undefined, 5_000);
-  if (!registry?.plugins.some(item => item.id === pluginId && item.enabled && item.version === target.loaded.manifest.version)) {
+  if (!registry?.plugins.some(item => item.id === pluginId && item.enabled && item.source === "builtin" &&
+      item.version === target.loaded.manifest.version && item.path && isAbsolute(item.path) &&
+      resolve(item.path) === resolve(target.loaded.path))) {
     throw new Error("The File Manager is not enabled in the Host registry.");
   }
   const current = currentTarget();

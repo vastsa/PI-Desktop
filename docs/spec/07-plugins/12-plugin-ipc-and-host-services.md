@@ -370,11 +370,12 @@ unchanged and carries no path metadata.
 
 ### File Manager: add a saved line range
 
-The installed `pi.file-manager/manager` view can discover
+The app-bundled `pi.file-manager/manager` view can discover
 `pluginBridge.capabilities.composerFileLines` and invoke `composer.addFileLines`
 with `{ workspace, path, start, end, size, mtimeMs, selectionSha256 }`. Both paths are local and
 absolute; lines are one-based and inclusive. The bridge verifies the visible
-sender, plugin grants and activation, workspace containment, and active session
-before publishing range metadata to that session's composer. It never publishes
-selected text or sends a message. This capability is private to the File Manager
-view; other plugins and detached panels do not receive it.
+sender, the loaded path and matching enabled built-in Host registry entry,
+plugin grants and activation, workspace containment, and active session before
+publishing range metadata to that session's composer. It never publishes
+selected text or sends a message. This capability is private to that bundled
+view; a replacement with the same ID and detached panels do not receive it.

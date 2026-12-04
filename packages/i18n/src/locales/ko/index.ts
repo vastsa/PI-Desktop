@@ -3282,6 +3282,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
     MUTATION_RETRY_BUDGET_EXHAUSTED:
       "같은 편집이 세 번 실패하여 무작정 재시도하지 않고 이 턴을 중지했습니다. 계속하려면 다시 요청하세요.",
     CONTEXT_TOO_LARGE: "컨텍스트를 복구한 후에도 이 채팅이 너무 깁니다. 메시지를 줄이거나 새 채팅을 시작하세요.",
+    FILE_LINE_REFERENCE_INVALID: "저장된 파일 선택 영역이 더 이상 유효하지 않습니다. 줄을 다시 선택하세요.",
+    FILE_LINE_REFERENCE_TOO_LARGE: "선택 영역이 너무 큽니다. 줄 수를 줄이거나 더 짧은 줄을 선택하세요.",
     CONTEXT_COMPACTION_FAILED: "이 대화의 모델 컨텍스트를 압축할 수 없습니다.",
     SUBAGENT_CONTEXT_OVERFLOW:
       "서브에이전트의 작업이 모델의 컨텍스트 한도를 넘었습니다. 작업 범위를 좁히거나, 컨텍스트 창이 더 큰 모델을 지정하거나, 한 번에 읽는 양을 줄이세요.",

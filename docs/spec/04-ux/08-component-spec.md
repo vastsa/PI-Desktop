@@ -3699,7 +3699,14 @@ preserves the rest of the draft. Adding a reference never sends a message.
 Only an explicit submission may resolve the referenced lines, using the host's
 session-scoped read permissions. A changed or inaccessible file must not
 silently turn into a whole-file attachment. Unsaved and remote selections do
-not offer this action.
+not offer this action. Switching sessions or workspaces must not copy or
+replace another session's draft. Reopening a queued prompt preserves both
+the chip and any matching text the user typed separately. If the file is
+missing or its saved metadata has changed before the regenerate history
+write, the request is rejected and the current transcript stays visible.
+Once the runtime receives Stop, a Read still in preparation does not start.
+If the selection exceeds the Read output limit, the user is asked to choose
+fewer or shorter lines and no partial text is sent to the model.
 
 The composer owns an inline autocomplete menu — one component serving two
 modes. Focus never leaves the textarea (D125).

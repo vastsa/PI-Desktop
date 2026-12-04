@@ -313,6 +313,7 @@ export function composerMentionText(reference: { kind?: string; path: string }):
 export function serializeInlineComposerFileReferences(
   draft: string,
   references: ReadonlyArray<{ path: string; kind?: string; token?: string; lineRange?: FileLineRange; plugin?: ComposerReferencePluginPart }>,
+  lineLabelStarts?: Map<string, number>,
 ): string {
   let content = draft;
   for (const reference of references) {
@@ -333,13 +334,20 @@ export function serializeInlineComposerFileReferences(
       const separator = composerTokenSeparator(nextChar);
       const previousChar = content[index - 1];
       const lead = mention ? composerTokenSeparator(previousChar) : "";
+      const insertedLength = lead.length + insert.length + separator.length;
+      if (lineLabelStarts) {
+        for (const [key, start] of lineLabelStarts) {
+          if (start > index) lineLabelStarts.set(key, start + insertedLength - token.length);
+        }
+        if (reference.lineRange && !lineLabelStarts.has(token)) lineLabelStarts.set(token, index + lead.length);
+      }
       content =
         content.slice(0, index) +
         lead +
         insert +
         separator +
         content.slice(index + token.length);
-      index = content.indexOf(token, index + lead.length + insert.length + separator.length);
+      index = content.indexOf(token, index + insertedLength);
     }
   }
   const directories = references.filter(reference => reference.kind === "directory" &&
@@ -348,7 +356,11 @@ export function serializeInlineComposerFileReferences(
     ? DIRECTORY_PROMPT_GUIDANCE
     : "";
   const unpositioned = directories.filter(reference => !reference.token).map(reference => directoryPromptReference(reference.path)).join("\n");
-  return [content.trim(), guidance, unpositioned].filter(Boolean).join("\n");
+  const text = content.trimStart();
+  if (lineLabelStarts) {
+    for (const [token, start] of lineLabelStarts) lineLabelStarts.set(token, start - (content.length - text.length));
+  }
+  return [text.trimEnd(), guidance, unpositioned].filter(Boolean).join("\n");
 }
 
 /** Remove renderer-only inline reference tokens before a text transform. */

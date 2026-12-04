@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -112,7 +112,8 @@ test("line ranges stay deferred and cannot escape the session project", async (t
   await mkdir(project);
   await writeFile(path, "before\nselected\nafter\n");
   await symlink(outside, escape, "file");
-  const range = { start: 2, end: 2, mtimeMs: 1234, size: 24, selectionSha256: "a".repeat(64) };
+  const { mtimeMs, size } = await stat(path);
+  const range = { start: 2, end: 2, mtimeMs, size, selectionSha256: "a".repeat(64) };
   const attachment = { path, name: "sample.txt", kind: "file", lineRange: range };
   const [prepared] = await preparePromptAttachments(data, sessionId, project, [attachment], false, "Review this");
   assert.deepEqual(prepared.message.lineRange, range);
@@ -133,7 +134,7 @@ test("line ranges stay deferred and cannot escape the session project", async (t
   ]) {
     await assert.rejects(
       preparePromptAttachments(data, sessionId, project, references, false, "Review this"),
-      { errorCode: "INVALID_ARGUMENT" },
+      { errorCode: "FILE_LINE_REFERENCE_INVALID" },
     );
   }
 
