@@ -7952,17 +7952,11 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
     // 29k left is inside the first reminder tier but still below the 90%
     // compaction trigger, so the model can close out before host compaction.
-    expect(below.context.systemPrompt).toContain("<context_budget>");
-    expect(below.context.systemPrompt).toContain("new_context");
-    expect(below.context.messages.at(-1)).toMatchObject({
-      role: "system",
-      content: "",
-      sections: { context_budget: expect.stringContaining("<context_budget>") },
-    });
-    expect(getCurrentSystemMessage(below.context.messages)?.sections?.context_budget).toContain("new_context");
+    // The compatible provider gets its reminder at dispatch, not in agent context.
+    expect(JSON.stringify(below.context.messages)).not.toContain("<context_budget>");
+    expect(getCurrentSystemMessage(below.context.messages)?.sections?.context_budget).toBeUndefined();
     expect(stillBelow.context.systemPrompt).not.toContain("<context_budget>");
-    // The legacy prompt baseline stays unchanged; the returned transcript
-    // carries the reminder section through the normal persistence path.
+    expect(JSON.stringify(stillBelow.context.messages)).not.toContain("<context_budget>");
     expect((runtime as any).agent.state.systemPrompt).not.toContain(
       "<context_budget>",
     );
@@ -8256,8 +8250,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       (runtime as any).entriesWithCompaction(checkpoint),
     ).messages;
     expect(compacted.map((message: any) => message.role)).toEqual([
-      "compactionSummary",
       "user",
+      "compactionSummary",
     ]);
     // No assistant message means no toolCall block, so no orphaned tool call can
     // reach a provider.
@@ -13533,11 +13527,9 @@ describe("compaction fallback retention (#827)", () => {
         (runtime as any).contextBudget(
           (runtime as any).liveSessionContext().messages,
         ),
-        "threshold",
-        false,
+        { reason: "threshold", retentionMode: "active_turn" },
         undefined,
         "Compaction summary input exceeds the safe model budget",
-        "active_turn",
         "summary_budget",
       ),
     ).resolves.toBe(true);

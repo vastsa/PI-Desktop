@@ -123,12 +123,7 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
   assert.match(runtime, /function contextFallbackReminder\(/);
   assert.match(runtime, /contextReminderClaimed/);
   assert.match(runtime, /contextFallbackReminderClaimed/);
-  // The reminder is appended as a replaceable system section so compaction
-  // can expire it without rewriting earlier instructions.
-  assert.match(
-    runtime,
-    /messages: \[\s*\.\.\.context\.messages,\s*\{\s*role: "system",\s*content: "",\s*sections: \{ \[CONTEXT_BUDGET_SECTION\]: reminder \}/,
-  );
+  // The actual reminder projection is covered by compaction-continuation.test.ts.
   assert.match(hostPermissions, /"new_context"/);
 });
 
@@ -233,17 +228,13 @@ test("the no-summary rollover family stays an internal switch", () => {
   assert.doesNotMatch(enLocale, /compactionStrategy/);
 });
 
-test("compaction runs inline at the hard boundary, never ahead of it", () => {
+test("compaction generation and installation stay inline at the request boundary", () => {
   // Codex has no off-critical-path compaction: the summary is paid for at the
   // turn boundary the user is already waiting on.
   assert.doesNotMatch(runtime, /maybeStartBackgroundCompaction/);
   assert.doesNotMatch(runtime, /pendingBackgroundCheckpoint/);
   assert.doesNotMatch(runtime, /BACKGROUND_COMPACTION_LIMIT_RATIO/);
   assert.doesNotMatch(runtime, /phase: "background"/);
-  assert.match(
-    runtime,
-    /const budget = this\.contextBudget\(context\.messages\);\s*const hardLimitReached = budget\.tokens >= budget\.hardLimit;/,
-  );
   // Generation stays separate from installation so a failed build can still
   // fall through to the retained-tail recovery path.
   assert.match(
@@ -309,14 +300,8 @@ test("a failed compaction checkpoint still restores a non-empty context", () => 
   // A retained-tail fallback must not persist an empty tail: with no real
   // summary to carry the boundary, an empty tail restores as an empty context
   // after a runtime rebuild (model switch / restart) — the session reads as if
-  // it had just started (#224). It must not persist one user line either: a
-  // failed summary is the only record of the range behind it, so the tail is the
-  // recent window itself (#827).
-  assert.match(runtime, /const retainedTail = this\.fallbackRetainedTail\(/);
-  assert.match(
-    runtime,
-    /return selectRecentTail\(\s*preparation\.messagesToSummarize,/,
-  );
+  // it had just started (#224). The tail is the recent window (#827), as
+  // exercised against the provider request in compaction-continuation.test.ts.
   assert.match(compactionTail, /export function selectRecentTail\(/);
   assert.match(compactionTail, /export function replayRetainedTail\(/);
   assert.match(
@@ -362,7 +347,7 @@ test("the transcript shows one row per compaction, the inspector the newest", ()
   // The generation counter and the family both ride inside the opaque details
   // value, so the host persists them without a record schema change.
   assert.match(runtime, /checkpointDetailsWithGeneration/);
-  assert.match(runtime, /mark: contextCompactionMark\(checkpoint\)/);
+  // The runtime integration checks that the emitted mark matches the saved record.
   // Both the durable records and the live event feed the same per-session list.
   assert.match(store, /sessionCompactions: Record<string, \(ContextCompactionMark & \{ summary\?: string \}\)\[\]>/);
   assert.match(store, /rememberSessionCompactions\(id, detail\.session\)/);

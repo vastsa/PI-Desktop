@@ -12,6 +12,7 @@ const { HostProcess } = await import("../packages/host-runtime/dist/index.js");
 const { registerProviderIpc } = await import("../apps/desktop/electron/main/ipc/provider-ipc.ts");
 const { ModelsDevCatalog } = await import("../apps/desktop/electron/main/models-dev-catalog.ts");
 const { createProviderCatalogRuntime } = await import("../apps/desktop/electron/main/runtime/provider-catalog.ts");
+const { createSessionLaunchRuntime } = await import("../apps/desktop/electron/main/runtime/session-launch.ts");
 const { composerModelsForProvider } = await import("../apps/desktop/src/lib/composer-models.ts");
 const { bindingForCustomModel, IPC } = await import("../packages/shared/dist/index.js");
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -50,12 +51,12 @@ try {
   });
   const catalog = new ModelsDevCatalog({ catalogPath: join(root, "apps/desktop/resources/models.dev/api.json") });
   assert.equal(await catalog.loadLocal(), true);
-  const wire = () => {
+  const wire = (providerId = provider.id) => {
     const runtime = createProviderCatalogRuntime({ getHost: () => host, modelsDevCatalog: catalog });
     const handlers = new Map();
     registerProviderIpc({ registrar: { handle: (key, handler) => handlers.set(key, handler) },
       getHost: () => host, modelsDevCatalog: catalog, vendorOAuth: {}, logger: { app() {} }, ...runtime });
-    return (source = "refresh") => handlers.get(IPC.invoke.providersListModels)({ providerId: provider.id, source });
+    return (source = "refresh") => handlers.get(IPC.invoke.providersListModels)({ providerId, source });
   };
   let list = wire();
   const choices = result => composerModelsForProvider(provider, result.models).map(row => row.modelId);
@@ -101,6 +102,45 @@ try {
     models: [{ modelId: "new", displayName: "New" }] });
   assert.equal(legacyCache.models.find(row => row.modelId === "legacy").discoveryState, "unlisted");
   console.log("PASS real Host -> IPC -> Composer: removal, offline fallback, restart, recovery, partial/empty answers, manual bindings and endpoint isolation");
+
+  const modelId = "claude-sonnet-4-5";
+  const reportedWindow = 32_000;
+  const binding = { ...bindingForCustomModel(modelId), contextWindow: 200_000, contextWindowSource: "catalog" };
+  body = { data: [{ id: modelId, context_length: reportedWindow }] };
+  const { provider: windowProvider } = await host.call("providers.create", {
+    name: "Reported window fixture", baseUrl: `${origin}/v1`, authKind: "none",
+    apiStyle: "chat_completions", defaultModelId: modelId, models: [binding],
+  });
+  const discovery = await wire(windowProvider.id)();
+  assert.equal(discovery.source, "remote");
+  assert.equal(discovery.models.find((model) => model.modelId === modelId)?.contextWindow, reportedWindow);
+  const launchRuntime = createSessionLaunchRuntime({
+    ...createProviderCatalogRuntime({ getHost: () => host, modelsDevCatalog: catalog }),
+    runtimeState: { host, sidecar: { setVendorAuthBindings() {} }, agentHostBridge: null },
+    logger: { app() {} },
+    userMcp: { setRecords() {}, async toolsForProject() { return []; } },
+    plugins: { getTools: () => [], getSkills: () => [], listLoaded: () => [], getAgentExtensions: () => [] },
+    sessionProjects: new Map(), dataDir, vendorOAuth: {}, modelsDevCatalog: catalog,
+    getWorkspacePath: () => null, pluginActiveInProject: () => true, normalizeThinkingLevel: () => "off",
+  });
+  const launch = () => launchRuntime.resolveAgentRuntimeLaunch(
+    "window-fixture", { providerId: windowProvider.id, modelId }, { defaultMode: "agent" },
+  );
+  const auto = await launch();
+  const sessionWindow = auto.sidecarParams.provider.modelConfig.contextWindow;
+  assert.ok(sessionWindow > 0);
+  console.log(JSON.stringify({ endpointWindowMismatch: sessionWindow !== reportedWindow, reportedWindow, sessionWindow }));
+  for (const manualWindow of [24_000, 64_000]) {
+    await host.call("providers.update", {
+      id: windowProvider.id, models: [{ ...binding, contextWindow: manualWindow, contextWindowSource: "user" }],
+    });
+    const manual = (await launch()).sidecarParams.provider;
+    assert.equal(manual.modelConfig.contextWindow, manualWindow);
+    assert.equal(manual.modelId, modelId);
+    assert.equal(manual.authKind, "none");
+    assert.equal(manual.apiKey, "");
+    console.log(`PASS real Host -> session launch: manual window ${manualWindow} overrides endpoint metadata`);
+  }
 } finally {
   await new Promise((resolve) => endpoint.close(resolve));
   if (host) await host.dispose();
