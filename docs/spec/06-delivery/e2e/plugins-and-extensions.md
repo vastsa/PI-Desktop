@@ -2133,13 +2133,21 @@ window; opening a normal panel afterward must still work.
   - Token Insights is the heatmap / KPI dashboard. When the plugin is
     installed, PI-Desktop remainders from the host turns table appear there
     without rewriting `message.usage`.
+  - Offline replay check: save synthetic usage with cache-read, cache-write, and
+    reasoning counts, replay a same-total snapshot without those fields, then
+    reopen the session. Turn usage retains the counts, repeated replays do not
+    add requests, newly priced or larger snapshots can still update usage, and
+    the transcript is unchanged.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
-  `03-runtime/01-ipc-protocol.md`, `03-runtime/06-host-rpc-protocol.md`,
+  `03-runtime/01-ipc-protocol.md`, `03-runtime/04-data-storage.md`,
+  `03-runtime/06-host-rpc-protocol.md`,
   ADR 0171, ADR 0173, `08-meta/decisions-log.md` (D331, D335)
 - **Acceptance**: F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (agent-runtime usage split, host-core history
-  aggregation, settings-search / i18n catalogs); plugin remainder merge
+  aggregation, settings-search / i18n catalogs); replay is covered by the
+  host-core `reloaded_session_keeps_counts_after_partial_usage_replays` test;
+  plugin remainder merge
   covered in `pi-desktop-plugins`; full UI journey Draft (run only in a capable environment when this surface changes)
 
 ## E2E-188: Plugin host APIs list models, read in-flight context, and complete
