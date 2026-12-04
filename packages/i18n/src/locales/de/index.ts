@@ -837,6 +837,7 @@ export const de = {
     "approvalRegion": "Plangenehmigung",
     "readyAnnouncement": "Plan bereit. Der Plan ist im Arbeitsfenster geöffnet.",
     "revisionPrompt": "Was möchtest du ändern?",
+    "staleRevision": "Der Plan wurde geändert. Leere den Entwurf, bevor du eine neue Nachricht schreibst.",
     "sendRevision": "Änderungswunsch senden",
     "chooseApprovalMode": "Genehmigungsmodus auswählen",
     "ask": "Fragen",

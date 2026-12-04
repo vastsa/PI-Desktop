@@ -47,6 +47,7 @@ import {
   initialSidebarPreferences,
 } from "./slices/initial-state";
 import { createSessionSlice } from "./slices/session-slice";
+import { createPlanRevisionService } from "./runtime/plan-revision-service";
 import { createQueueSlice } from "./slices/queue-slice";
 import { createTranscriptSlice } from "./slices/transcript-slice";
 import { createProjectSlice } from "./slices/project-slice";
@@ -176,6 +177,7 @@ export const useAppStore = create<AppState>((set, get) => {
     flushPendingSessionConfiguration,
   }),
 
+  ...createPlanRevisionService({ get, set }),
   ...createQueueSlice({
     get,
     set,

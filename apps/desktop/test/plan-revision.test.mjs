@@ -3,19 +3,20 @@ import { register } from "node:module";
 import test from "node:test";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { createQueueSlice } = await import("../src/stores/slices/queue-slice.ts");
+const { createPlanRevisionService } = await import("../src/stores/runtime/plan-revision-service.ts");
 const { pendingRevisionPlan } = await import("../src/lib/plan-mode-state.ts");
 
 function fixture(t) {
   const plan = { id: "p1", sessionId: "s1", turnId: "t1", toolCallId: "c1", version: 1, kind: "plan", status: "pending" };
   const resolution = Promise.withResolvers();
   const state = {
-    sessions: [{ id: "s1", mode: "plan" }], activeSessionId: "s1", runningSessions: {},
+    sessions: [{ id: "s1", mode: "plan" }], activeSessionId: "s1", runningSessions: {}, revisingSessions: new Set(),
     pendingPlans: { s1: plan }, planCheckpoints: { s1: plan },
     resolvePlan: t.mock.fn(() => resolution.promise), sendPrompt: t.mock.fn(async () => true),
     showToast: t.mock.fn(),
   };
-  const { sendPlanRevision } = createQueueSlice({ get: () => state });
+  Object.assign(state, createPlanRevisionService({ get: () => state, set: update => Object.assign(state, update) }));
+  const { sendPlanRevision } = state;
   return { state, plan, resolution, send: () => sendPlanRevision(plan, "Remove step two") };
 }
 

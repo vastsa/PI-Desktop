@@ -837,6 +837,7 @@ export const fr = {
     "approvalRegion": "Approbation du plan",
     "readyAnnouncement": "Plan prêt. Le plan est ouvert dans le panneau de travail.",
     "revisionPrompt": "Que souhaitez-vous modifier ?",
+    "staleRevision": "Le plan a changé. Effacez le brouillon avant de rédiger un nouveau message.",
     "sendRevision": "Envoyer la demande",
     "chooseApprovalMode": "Choisissez le mode d'approbation",
     "ask": "Demander",

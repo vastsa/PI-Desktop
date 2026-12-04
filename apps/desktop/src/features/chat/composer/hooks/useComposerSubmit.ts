@@ -3,6 +3,7 @@ import {
   serializeComposerFileReferences,
   serializeInlineComposerFileReferences,
 } from "@pi-desktop/shared";
+import { bindRevisionDraft, draftProposalId } from "../../../../lib/composer-draft-cache";
 import type { AppState } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import { runExtensionCommand, runPaletteCommand } from "../../../../lib/commands";
@@ -30,6 +31,7 @@ type UseComposerSubmitOptions = {
   activeFileReferences: ComposerFileReference[];
   t: TFunction;
   sendPrompt: AppState["sendPrompt"];
+  revisionProposalId?: string;
   sendRevision?: (content: string, draft: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: AppState["steerPrompt"];
   sendQueuedNow: AppState["sendQueuedNow"];
@@ -69,6 +71,7 @@ export function useComposerSubmit({
   activeFileReferences,
   t,
   sendPrompt,
+  revisionProposalId,
   sendRevision,
   steerPrompt,
   sendQueuedNow,
@@ -78,6 +81,8 @@ export function useComposerSubmit({
   draft,
 }: UseComposerSubmitOptions): ComposerSubmitController {
   const submit = async (steering = false) => {
+    const owner = draftProposalId(draftKey);
+    if (owner !== undefined && owner !== revisionProposalId) return;
     const rawText = draft.ref.current ? readEditorValue(draft.ref.current) : value;
     // An image chip keeps its place in the prompt: main resolves the `@path` it
     // serializes to against the attachment it prepared, so the image block
@@ -197,6 +202,7 @@ export function useComposerSubmit({
     }
     // Revision first resolves a checkpoint. Keep the original draft throughout both requests.
     if (sendRevision) {
+      bindRevisionDraft(draftKey, rawText, revisionProposalId);
       if (await sendRevision(inlineContent, submittedDraft)) {
         draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
         remember();

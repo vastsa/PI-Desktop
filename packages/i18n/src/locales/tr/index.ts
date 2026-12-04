@@ -846,6 +846,7 @@ export const tr = {
     approvalRegion: "Plan onayı",
     readyAnnouncement: "Plan hazır. Çalışma panelinde açık.",
     revisionPrompt: "Neyi değiştirmek istersiniz?",
+    staleRevision: "Plan değişti. Yeni bir ileti yazmadan önce taslağı temizleyin.",
     sendRevision: "Değişiklik isteğini gönder",
     chooseApprovalMode: "Onay kipini seçin",
     ask: "Sor",

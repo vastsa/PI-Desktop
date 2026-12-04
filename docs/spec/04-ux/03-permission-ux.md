@@ -165,7 +165,10 @@ For a pending local Plan, the existing chat input accepts revision instructions.
 Typing preserves the pending approval. Send revision request (or the configured
 send shortcut) rejects that exact proposal, then submits the draft as a new
 planning turn in the same session. If rejection or delivery fails, the draft
-remains available. Only explicit approval can start execution.
+remains available. Feedback belongs to the proposal displayed when edited. If it
+is resolved or replaced, the composer preserves the text and blocks sending it
+as a command, message, queued follow-up, or revision of another proposal.
+Clearing the draft allows fresh input. Only explicit approval can start execution.
 
 The card has distinct `pending`, `resolving`, `approved`, `queued`, `running`,
 `rejected`, `expired`, and `interrupted` states. Approval is enabled only for a

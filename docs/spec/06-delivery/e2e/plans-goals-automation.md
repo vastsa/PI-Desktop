@@ -201,6 +201,9 @@ being fetched on every subsequent poll.
   Rejection is terminal for the first row, leaves durable mode Plan, and returns
   live state to editable planning. The later prompt/resubmission creates a
   second complete Markdown snapshot and a different `.pi/plan/*.md` artifact.
+  While feedback remains unsent, resolve and replace its proposal from another
+  client. Enter must preserve the text and the replacement approval. Approve
+  the replacement and press Enter again: no ordinary or queued prompt is sent.
   Also exercise that sequence by typing a revision in the pending Plan composer
   and sending it. With a long localized action label, verify the toolbar keeps
   its controls on one line at 450–768 px and the compact send button retains

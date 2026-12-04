@@ -21,6 +21,7 @@ import {
   normalizeLargePasteThreshold,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
+import { draftProposalId } from "../lib/composer-draft-cache";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
 import { isActivePlanExecution, pendingRevisionPlan } from "../lib/plan-mode-state";
 import { headAsk, queuedAskCount } from "../lib/pending-asks";
@@ -183,6 +184,7 @@ export function Composer({
     prefill,
     t,
     invalidateComposerTransforms,
+    revisionProposalId: revisionPlan?.id,
     inputBlocked: approvalBlocksInput || nativeInputBlocked,
   });
   const {
@@ -191,7 +193,6 @@ export function Composer({
     referenceSessionId,
     value,
     setValue,
-    valueRef,
     cursor,
     setCursor,
     composing,
@@ -202,13 +203,7 @@ export function Composer({
     activeFileReferences,
     fileReferencesRef,
     applyEditorDraft,
-    snapshotReferences,
-    draftSnapshot,
-    draftRevision,
-    clearDraftForKey,
-    restoreDraftForKey,
     persistDraft,
-    commitEditorDom,
     readLiveDraft,
     insertNewlineInEditor,
     handleInput,
@@ -229,14 +224,7 @@ export function Composer({
     draftKey,
     largePasteThreshold,
     t,
-    draft: {
-      ref,
-      valueRef,
-      fileReferencesRef: draft.fileReferencesRef,
-      applyEditorDraft,
-      snapshotReferences,
-      commitEditorDom,
-    },
+    draft,
   });
   const {
     pasting,
@@ -256,10 +244,10 @@ export function Composer({
   const runActive = isRunning || executionActive;
   const inputBlocked = approvalBlocksInput || pasting || nativeInputBlocked;
   const controlsBlocked = approvalPending || nativeSession || !sessionAllows(capabilitySession, "canConfigureModel");
-  // SubmitPlan terminates its turn. Wait for its terminal event before starting the revision.
-  const [revisingSessions, setRevisingSessions] = useState<ReadonlySet<string>>(() => new Set());
-  const sendBlocked = inputBlocked || (Boolean(revisionPlan) && isRunning) ||
-    revisingSessions.has(activeSessionId ?? "");
+  const revising = useAppStore((s) => s.revisingSessions.has(activeSessionId ?? ""));
+  const owner = draftProposalId(draftKey);
+  const staleRevision = owner !== undefined && owner !== revisionPlan?.id;
+  const sendBlocked = inputBlocked || staleRevision || revising || (Boolean(revisionPlan) && isRunning);
   // Edit returns one queued row to the composer. The row is removed and its
   // captured draft becomes the input, so the input must be empty first: the
   // live read is the only current source (the draft cache is not per keystroke).
@@ -469,29 +457,14 @@ export function Composer({
     activeFileReferences,
     t,
     sendPrompt,
-    sendRevision: revisionPlan ? async (content, snapshot) => {
-      setRevisingSessions(ids => new Set(ids).add(revisionPlan.sessionId));
-      try { return await sendPlanRevision(revisionPlan, content, snapshot); }
-      finally {
-        setRevisingSessions(ids => {
-          const rest = new Set(ids);
-          rest.delete(revisionPlan.sessionId);
-          return rest;
-        });
-      }
-    } : undefined,
+    revisionProposalId: revisionPlan?.id,
+    sendRevision: revisionPlan ? (content, snapshot) => sendPlanRevision(revisionPlan, content, snapshot) : undefined,
     steerPrompt,
     sendQueuedNow,
     queuedPrompts,
     showToast,
     recordHistory: inputHistory.record,
-    draft: {
-      ref,
-      draftSnapshot,
-      draftRevision,
-      clearDraftForKey,
-      restoreDraftForKey,
-    },
+    draft,
   });
   const { submit } = submitController;
 
@@ -577,6 +550,7 @@ export function Composer({
         {pendingAsk ? (
           <AskToolCard key={pendingAsk.requestId} request={pendingAsk} queued={queuedAsks} />
         ) : null}
+        {staleRevision && !revising && <div className="composer-status" role="status">{t("plan.staleRevision")}</div>}
         {nativeReadOnly ? (
           <div className="composer-status" role="status">
             Native Pi session is read-only: {activeSessionSummary?.readOnlyReason ?? "continuation unavailable"}.

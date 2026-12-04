@@ -23,6 +23,7 @@ export function createInitialState(): AppStateData {
     recentModels: loadRecentModels(),
     healthOk: false,
     sessions: [],
+    revisingSessions: new Set(),
     deletingSessionIds: new Set(),
     sessionMeta: initialSidebarPreferences.sessionMeta,
     sessionView: {

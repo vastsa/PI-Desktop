@@ -86,6 +86,18 @@ export function sameDraftFileReference(
 }
 
 const cache = new Map<string, CachedComposerDraft>();
+// Draft text is serialized lazily, but its proposal owner is captured on edit.
+const proposalOwners = new Map<string, string>();
+
+export function draftProposalId(key: string): string | undefined {
+  return proposalOwners.get(key);
+}
+
+export function bindRevisionDraft(key: string, text: string, proposalId?: string): void {
+  if (!text.length) proposalOwners.delete(key);
+  else if (proposalId && !proposalOwners.has(key)) proposalOwners.set(key, proposalId);
+}
+
 const revisions = new Map<string, number>();
 let revisionCounter = 0;
 
@@ -167,6 +179,7 @@ export function captureComposerDraft(
 
 export function deleteComposerDraft(key: string): void {
   cache.delete(key);
+  proposalOwners.delete(key);
 }
 
 /**
@@ -213,6 +226,9 @@ export function pruneComposerDrafts(keep: Iterable<string>): void {
   for (const key of cache.keys()) {
     if (!retain.has(key)) cache.delete(key);
   }
+  for (const key of proposalOwners.keys()) {
+    if (!retain.has(key)) proposalOwners.delete(key);
+  }
   for (const key of revisions.keys()) {
     if (!retain.has(key)) revisions.delete(key);
   }
@@ -222,5 +238,6 @@ export function pruneComposerDrafts(keep: Iterable<string>): void {
 export function resetComposerDraftCache(): void {
   cache.clear();
   revisions.clear();
+  proposalOwners.clear();
   scheduledHomeAdoptSessionId = null;
 }

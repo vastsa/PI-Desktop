@@ -836,6 +836,7 @@ export const ptBR = {
     approvalRegion: "Aprovação do plano",
     readyAnnouncement: "Plano pronto. O plano está aberto no Painel de Trabalho.",
     revisionPrompt: "O que você gostaria de mudar?",
+    staleRevision: "O plano mudou. Apague o rascunho antes de escrever outra mensagem.",
     sendRevision: "Enviar pedido de alteração",
     chooseApprovalMode: "Escolha o modo de aprovação",
     ask: "Perguntar",

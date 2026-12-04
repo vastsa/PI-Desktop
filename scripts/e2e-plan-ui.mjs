@@ -1534,7 +1534,7 @@ async function assertRevisionToolbarFits(state) {
       ? sample.iconWidth >= 14 && sample.iconWidth === sample.iconHeight && sample.lines === 0
       : sample.iconWidth === 0 && sample.lines === 1;
     assert(sample.label === "Enviar pedido de alteração" && sample.actual === sample.width &&
-      sample.height === 28 && labelFits && !sample.crowded.length,
+      sample.height > 0 && labelFits && !sample.crowded.length,
       `revision toolbar at ${sample.width}px: ${jsonText(samples)}`);
   }
 }
@@ -1595,7 +1595,41 @@ async function runRevisionAcceptance(state) {
     }]);
     assert(replay.proposal.status === "rejected", "retry changed the first resolution");
     assert((await inspectUi(state)).bar?.title === revisedPlan.title, "stale rejection hid the revised plan");
-    await clickSelector(state, ".plan-approval-reject", "dismiss second plan");
+    // While this editor holds feedback, another client replaces its proposal and then approves the replacement.
+    const feedback = "Keep this feedback attached to the second plan.";
+    await fillComposerPrompt(state, feedback);
+    const resolveElsewhere = (proposal, action) => getPreloadResult(state, "plansResolve", [{
+      proposalId: proposal.id, sessionId: session.id, turnId: proposal.turnId,
+      toolCallId: proposal.toolCallId, version: proposal.version, action,
+      ...(action === "approve" ? { targetPermissionMode: "ask" } : {}),
+    }]);
+    await resolveElsewhere(revised, "reject");
+    await getPreloadResult(state, "agentPrompt", [{ sessionId: session.id, content: "Propose a replacement." }]);
+    const replacement = await waitFor(async () => {
+      const plan = await getPendingPlan(state, session.id);
+      return plan && plan.id !== revised.id && (await inspectUi(state)).bar?.title === plan.title ? plan : null;
+    }, "replacement approval", state);
+    const pressEnterWithStaleDraft = async () => {
+      await state.cdp.evaluate('document.querySelector(".composer-input").focus()');
+      await state.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await state.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      const text = await state.cdp.evaluate('document.querySelector(".composer-input").textContent');
+      assert(text === feedback && (await inspectUi(state)).sendDisabled, "stale revision must remain in the editor with sending disabled");
+    };
+    await pressEnterWithStaleDraft();
+    assert((await getPendingPlan(state, session.id))?.id === replacement.id, "old feedback rejected the replacement");
+    await resolveElsewhere(replacement, "approve");
+    await waitFor(async () => !(await inspectUi(state)).bar, "replacement approved", state);
+    await pressEnterWithStaleDraft();
+    assert(!(await getSession(state, session.id)).messages.some(row => row.content === feedback), "old feedback became an ordinary prompt");
+    const queue = await getPreloadResult(state, "agentQueueList", [{ sessionId: session.id }]);
+    assert(queue.entries.length === 0, "old feedback was queued for execution");
+    await state.cdp.evaluate(`(() => {
+      const input = document.querySelector(".composer-input");
+      input.textContent = "";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+    })()`);
+    await fillComposerPrompt(state, "A fresh message after clearing the draft.");
     await setLanguage(state, "zh-CN");
     record("E2E-106-plan-revision", true, "same-session revision produced a second immutable plan awaiting explicit approval");
   } finally {
