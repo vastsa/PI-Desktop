@@ -97,7 +97,7 @@ storage, Target and network-interception methods remain denied.
 - UI shows configured/not-configured only; never echoes key material
 - Logs must never contain secrets: Logger redaction (key-name patterns +
   `sk-`-style token pattern) in Electron main, `redact_value` in host-core
-  audit writes; verified by the no-secret-leak smoke check
+  audit writes (see [logging redaction rules](../03-runtime/09-logging-and-observability.md#6-redaction-rules)).
 - Error messages must not echo full keys
 
 ## 4. Workspace sandbox
@@ -109,6 +109,8 @@ storage, Target and network-interception methods remain denied.
   (`workspace::tests::blocks_escape` covers escape attempts)
 - Symlink targets outside the root are rejected when detectable unless the
   explicit path was approved by the host permission layer
+- The [security denylist](../03-runtime/15-workspace-ignore-rules.md#3-security-denylist-always)
+  also applies to files inside the workspace and to approved outside paths.
 
 Plan is not itself the workspace security boundary. Host-core resolves the
 durable session mode for every `tools.execute` call and applies the Plan matrix

@@ -3,6 +3,7 @@ use ignore::WalkBuilder;
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::future::pending;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
@@ -640,6 +641,7 @@ const GREP_DEFAULT_HEAD_LIMIT: usize = 200;
 /// Bound on the file list Grep sorts before scanning, so a pathological tree
 /// cannot make the candidate pass itself unbounded.
 const GREP_MAX_CANDIDATE_FILES: usize = 20_000;
+const GREP_WALKER_MAX_LINE_BYTES: usize = 128 * 1024;
 
 /// Glob entries returned when the caller does not ask for a limit, and the
 /// ceiling it may ask for.
@@ -965,6 +967,7 @@ struct ScannedLine {
     text: String,
     /// The line was longer than the cap and got cut.
     clipped: bool,
+    lossy: bool,
 }
 
 /// Line reader that never materializes more than the per-line cap.
@@ -1008,12 +1011,8 @@ impl<R: BufRead> LineReader<R> {
         non_printable * 10 > sample.len() * 3
     }
 
-    /// Next line with its trailing newline (and CR) stripped, clipped to
-    /// `max_chars`. `Ok(None)` marks end of input.
-    fn next_line(&mut self, max_chars: usize) -> std::io::Result<Option<ScannedLine>> {
-        // Cap the raw read at the widest UTF-8 encoding of the char budget so
-        // the char clip below never has to split a multi-byte sequence.
-        let max_bytes = max_chars.saturating_mul(4);
+    /// Consume a line but retain at most `max_bytes` for matching.
+    fn next_line(&mut self, max_bytes: usize) -> std::io::Result<Option<ScannedLine>> {
         let mut buf: Vec<u8> = Vec::new();
         let mut clipped = false;
         let mut saw_input = false;
@@ -1048,11 +1047,12 @@ impl<R: BufRead> LineReader<R> {
         if buf.last() == Some(&b'\r') {
             buf.pop();
         }
-        let text = String::from_utf8_lossy(&buf).into_owned();
-        let (text, char_clipped) = clip_chars(text, max_chars);
+        let text = String::from_utf8_lossy(&buf);
+        let lossy = matches!(&text, std::borrow::Cow::Owned(_));
         Ok(Some(ScannedLine {
-            text,
-            clipped: clipped || char_clipped,
+            text: text.into_owned(),
+            clipped,
+            lossy,
         }))
     }
 }
@@ -1574,7 +1574,7 @@ fn tool_read(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| (e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         return Err(ignore_rules::denied_error(path));
     }
     let offset = args
@@ -1725,7 +1725,7 @@ fn tool_write(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| (e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         return Err(ignore_rules::denied_error(path));
     }
     ensure_visualization_fragment(roots, root_kind, &resolved)?;
@@ -1817,7 +1817,7 @@ fn tool_edit(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
-    if ignore_rules::is_sensitive_path(&resolved) {
+    if ignore_rules::is_sensitive_request(path, &resolved, false) {
         let (code, message) = ignore_rules::denied_error(path);
         return Err(hashline::ToolError::new(code, message));
     }
@@ -1914,7 +1914,7 @@ fn tool_edit(
         let (dest_resolved, dest_root) =
             resolve_tool_path_with_external(root, roots, dest, allow_external_paths)
                 .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
-        if ignore_rules::is_sensitive_path(&dest_resolved) {
+        if ignore_rules::is_sensitive_request(dest, &dest_resolved, false) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
         }
@@ -2000,26 +2000,23 @@ fn glob_matches(set: &globset::GlobSet, relative: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolve the optional `path` argument to a search root.
-///
-/// Returns the root plus whether it was explicitly scoped, which decides how
-/// ignore files apply: an explicit path is an explicit request, so only ignore
-/// files at or below it count. Otherwise a `path` pointing into an ignored tree
-/// (`node_modules`, `dist`) would be filtered to zero matches by the
-/// workspace's own `.gitignore` — again pushing the model back to the shell.
 #[derive(Debug, Clone, Copy)]
 enum SearchPathKind {
     DirectoryOnly,
     FileOrDirectory,
 }
 
+type SearchScope = (PathBuf, ToolRoot, bool);
+
+/// Resolve a search scope before either backend can open it. A protected
+/// scope is an empty search; other explicit scopes opt out of default ignores.
 fn search_root(
     root: &Path,
     roots: &ContainedRoots,
     args: &Value,
     allow_external_paths: bool,
     expected: SearchPathKind,
-) -> Result<(PathBuf, ToolRoot, bool), (String, String)> {
+) -> Result<Option<SearchScope>, (String, String)> {
     match args
         .get("path")
         .and_then(|v| v.as_str())
@@ -2030,8 +2027,9 @@ fn search_root(
             let (resolved, kind) =
                 resolve_tool_path_with_external(root, roots, path, allow_external_paths)
                     .map_err(|e| (e.clone(), e))?;
-            let accepted = resolved.is_dir()
-                || matches!(expected, SearchPathKind::FileOrDirectory) && resolved.is_file();
+            let is_dir = resolved.is_dir();
+            let accepted =
+                is_dir || matches!(expected, SearchPathKind::FileOrDirectory) && resolved.is_file();
             if !accepted {
                 let expected_label = match expected {
                     SearchPathKind::DirectoryOnly => "a directory",
@@ -2042,9 +2040,13 @@ fn search_root(
                     format!("path is not {expected_label}: {path}"),
                 ));
             }
-            Ok((resolved, kind, true))
+            Ok(
+                (!ignore_rules::is_sensitive_request(path, &resolved, is_dir))
+                    .then_some((resolved, kind, true)),
+            )
         }
-        None => Ok((root.to_path_buf(), ToolRoot::Workspace, false)),
+        None => Ok((!ignore_rules::is_sensitive_request("", root, true))
+            .then(|| (root.to_path_buf(), ToolRoot::Workspace, false))),
     }
 }
 
@@ -2056,9 +2058,6 @@ fn candidate_files(
     max_files: usize,
 ) -> (Vec<PathBuf>, bool) {
     if search_root.is_file() {
-        if ignore_rules::is_sensitive_path(search_root) {
-            return (Vec::new(), false);
-        }
         let relative = search_root
             .file_name()
             .map(Path::new)
@@ -2079,7 +2078,8 @@ fn candidate_files(
     let mut capped = false;
     for entry in walker.build().flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        // Use the walk entry's type so a recursive search never follows a link.
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
         let relative = path.strip_prefix(search_root).unwrap_or(path);
@@ -2121,13 +2121,16 @@ fn tool_glob(
         .and_then(|v| v.as_str())
         .unwrap_or("**/*");
     let set = build_glob_set(pattern)?;
-    let (search_dir, root_kind, scoped) = search_root(
+    let Some((search_dir, root_kind, scoped)) = search_root(
         root,
         roots,
         args,
         allow_external_paths,
         SearchPathKind::DirectoryOnly,
-    )?;
+    )?
+    else {
+        return Ok(json!({"matches": [], "count": 0, "truncated": false}));
+    };
     let limit = args
         .get("limit")
         .and_then(|v| v.as_u64())
@@ -2196,7 +2199,7 @@ fn tool_grep(
         )
         .build()
         .map_err(|e| ("INVALID_ARGUMENT".into(), e.to_string()))?;
-    let (search_dir, root_kind, scoped) = search_root(
+    let search = search_root(
         root,
         roots,
         args,
@@ -2221,17 +2224,15 @@ fn tool_grep(
             format!("unknown outputMode: {mode} (content | filesWithMatches | count)"),
         ));
     }
+    let Some((search_dir, root_kind, scoped)) = search else {
+        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false).value);
+    };
     let head_limit = args
         .get("headLimit")
         .and_then(|v| v.as_u64())
         .map(|v| v.min(BUDGET_SEARCH.max_lines as u64) as usize)
         .filter(|v| *v > 0)
         .unwrap_or(GREP_DEFAULT_HEAD_LIMIT);
-    let include_pattern = args
-        .get("include")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
     let case_insensitive = args
         .get("caseInsensitive")
         .and_then(|v| v.as_bool())
@@ -2243,9 +2244,6 @@ fn tool_grep(
         search_dir.as_path()
     };
 
-    // Prefer a system `rg` when one is installed (Codex's search default).
-    // The result shape, budgets, newest-first order, and scoped-ignore rule
-    // stay host-defined; a missing or failing binary falls through.
     if let Some(value) = grep_rg::try_system_rg(grep_rg::SystemGrep {
         pattern,
         search_dir: &search_dir,
@@ -2253,7 +2251,7 @@ fn tool_grep(
         ignore_root,
         root_kind,
         scoped,
-        include: include_pattern,
+        include: include.as_ref(),
         mode,
         case_insensitive,
         head_limit,
@@ -2262,7 +2260,6 @@ fn tool_grep(
             root,
             roots,
             allow_external_paths,
-            mode,
             value,
             hashline,
         ));
@@ -2276,11 +2273,12 @@ fn tool_grep(
         GREP_MAX_CANDIDATE_FILES,
     );
 
-    let mut hits: Vec<Value> = Vec::new();
+    let mut hits = Vec::new();
     let mut counts: Vec<Value> = Vec::new();
     let mut matched_files: Vec<String> = Vec::new();
     let mut total_matches = 0_usize;
     let mut clipped_lines = 0_usize;
+    let mut scan_capped_lines = 0_usize;
     let mut bytes = 0_usize;
     'files: for path in &files {
         let Ok(mut reader) = LineReader::open(path) else {
@@ -2296,29 +2294,33 @@ fn tool_grep(
         let mut file_matches = 0_usize;
         // A read error mid-file is treated as end of file: partial matches from
         // what was readable beat dropping the file entirely.
-        while let Ok(Some(line)) = reader.next_line(MAX_LINE_CHARS) {
+        while let Ok(Some(line)) = reader.next_line(GREP_WALKER_MAX_LINE_BYTES) {
             line_no += 1;
+            scan_capped_lines += usize::from(line.clipped);
             if !re.is_match(&line.text) {
                 continue;
             }
             file_matches += 1;
             total_matches += 1;
-            if line.clipped {
+            let (text, preview_clipped) = clip_chars(line.text, MAX_LINE_CHARS);
+            let clipped = line.clipped || preview_clipped;
+            if clipped {
                 clipped_lines += 1;
             }
             match mode {
                 "content" => {
                     // 48 bytes covers the JSON envelope of one hit.
-                    bytes += shown.len() + line.text.len() + 48;
+                    bytes += shown.len() + text.len() + 48;
                     if hits.len() >= head_limit || bytes > BUDGET_SEARCH.max_bytes {
                         truncated = true;
                         break 'files;
                     }
-                    hits.push(json!({
-                        "path": shown,
-                        "line": line_no,
-                        "text": line.text,
-                    }));
+                    hits.push(GrepHit {
+                        path: shown.clone(),
+                        line: line_no,
+                        text,
+                        fully_shown: !clipped && !line.lossy,
+                    });
                 }
                 // One hit settles it; no reason to read the rest of the file.
                 "filesWithMatches" => break,
@@ -2338,33 +2340,61 @@ fn tool_grep(
         }
     }
 
+    let mut out = grep_output(
+        mode,
+        hits,
+        counts,
+        matched_files,
+        total_matches,
+        clipped_lines,
+        truncated || scan_capped_lines > 0,
+    );
+    if scan_capped_lines > 0 {
+        out.add_notice(format!(
+            "parts of {scan_capped_lines} line(s) longer than {GREP_WALKER_MAX_LINE_BYTES} bytes were not searched"
+        ));
+    }
     Ok(mint_grep_tags(
         root,
         roots,
         allow_external_paths,
-        mode,
-        grep_output(
-            mode,
-            hits,
-            counts,
-            matched_files,
-            total_matches,
-            clipped_lines,
-            truncated,
-        ),
+        out,
         hashline,
     ))
 }
 
-pub(super) fn grep_output(
+#[derive(Serialize)]
+struct GrepHit {
+    path: String,
+    line: usize,
+    text: String,
+    #[serde(skip)]
+    fully_shown: bool,
+}
+
+struct GrepOutput {
+    value: Value,
+    seen_lines: BTreeMap<String, Vec<u64>>,
+}
+
+impl GrepOutput {
+    fn add_notice(&mut self, detail: String) {
+        self.value["notice"] = json!(match self.value["notice"].as_str() {
+            Some(previous) => format!("{previous}; {detail}"),
+            None => detail,
+        });
+    }
+}
+
+fn grep_output(
     mode: &str,
-    hits: Vec<Value>,
+    hits: Vec<GrepHit>,
     counts: Vec<Value>,
     matched_files: Vec<String>,
     total_matches: usize,
     clipped_lines: usize,
     truncated: bool,
-) -> Value {
+) -> GrepOutput {
     let mut notes: Vec<String> = Vec::new();
     if truncated {
         notes.push(
@@ -2377,7 +2407,21 @@ pub(super) fn grep_output(
         ));
     }
 
-    let mut out = match mode {
+    let mut seen_lines = BTreeMap::<_, Vec<_>>::new();
+    if mode == "content" {
+        for hit in &hits {
+            let lines = seen_lines.entry(hit.path.clone()).or_default();
+            if hit.fully_shown {
+                lines.push(hit.line as u64);
+            }
+        }
+    } else {
+        for path in &matched_files {
+            seen_lines.entry(path.clone()).or_default();
+        }
+    }
+
+    let mut value = match mode {
         "filesWithMatches" => json!({
             "files": matched_files,
             "count": total_matches,
@@ -2396,73 +2440,32 @@ pub(super) fn grep_output(
         }),
     };
     if !notes.is_empty() {
-        out["notice"] = json!(notes.join("; "));
+        value["notice"] = json!(notes.join("; "));
     }
-    out
+    GrepOutput { value, seen_lines }
 }
 
 fn mint_grep_tags(
     root: &Path,
     roots: &ContainedRoots,
     allow_external_paths: bool,
-    mode: &str,
-    out: Value,
+    out: GrepOutput,
     hashline: Option<&HashlineContext<'_>>,
 ) -> Value {
-    use std::collections::BTreeMap;
-    let mut per_file: BTreeMap<String, Option<Vec<u64>>> = BTreeMap::new();
-    match mode {
-        "content" => {
-            if let Some(matches) = out.get("matches").and_then(|v| v.as_array()) {
-                for hit in matches {
-                    let Some(path) = hit.get("path").and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let line = hit.get("line").and_then(|v| v.as_u64());
-                    let entry = per_file
-                        .entry(path.to_string())
-                        .or_insert_with(|| Some(Vec::new()));
-                    if let (Some(list), Some(line)) = (entry.as_mut(), line) {
-                        list.push(line);
-                    }
-                }
-            }
-        }
-        "filesWithMatches" => {
-            if let Some(files) = out.get("files").and_then(|v| v.as_array()) {
-                for file in files {
-                    if let Some(path) = file.as_str() {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        "count" => {
-            if let Some(counts) = out.get("counts").and_then(|v| v.as_array()) {
-                for row in counts {
-                    if let Some(path) = row.get("path").and_then(|v| v.as_str()) {
-                        per_file.insert(path.to_string(), Some(Vec::new()));
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
     let mut tags = serde_json::Map::new();
-    for (display, lines) in per_file {
+    for (display, lines) in out.seen_lines {
         let Ok((resolved, _)) =
             resolve_tool_path_with_external(root, roots, &display, allow_external_paths)
         else {
             continue;
         };
-        let matched = lines.as_deref();
         if let Some((path, tag)) =
-            hashline::record_grep_file(hashline, &resolved, &display, matched)
+            hashline::record_grep_file(hashline, &resolved, &display, Some(&lines))
         {
             tags.insert(path, json!(tag));
         }
     }
-    hashline::attach_tags(out, tags)
+    hashline::attach_tags(out.value, tags)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4174,19 +4177,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "SECRET_TOKEN=needle\n").unwrap();
         std::fs::write(dir.path().join(".env.example"), "SECRET_TOKEN=needle\n").unwrap();
+        let npmrc = "//registry.example.invalid/:_authToken=fixture-needle\n";
+        std::fs::write(dir.path().join(".npmrc"), npmrc).unwrap();
         std::fs::write(dir.path().join("server.pem"), "needle\n").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "needle\n").unwrap();
 
-        let read = execute_tool(
+        for (tool, args) in [
+            ("Read", json!({ "path": ".env" })),
+            ("Read", json!({ "path": ".npmrc" })),
+            ("Write", json!({ "path": ".npmrc", "content": "changed\n" })),
+            (
+                "Edit",
+                json!({
+                    "path": ".npmrc", "old_string": "fixture-needle", "new_string": "changed"
+                }),
+            ),
+        ] {
+            let result = execute_tool(Some(dir.path()), None, tool, &args, 5_000).await;
+            assert!(!result.ok, "{tool} should refuse {}", args["path"]);
+            assert_eq!(result.error_code.as_deref(), Some("WORKSPACE_PATH_DENIED"));
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".npmrc")).unwrap(),
+            npmrc
+        );
+
+        let write_source = execute_tool(
             Some(dir.path()),
             None,
-            "Read",
-            &serde_json::json!({ "path": ".env" }),
+            "Write",
+            &json!({ "path": "source.rs", "content": "fn needle() {}\n" }),
             5_000,
         )
         .await;
-        assert!(!read.ok);
-        assert_eq!(read.error_code.as_deref(), Some("WORKSPACE_PATH_DENIED"));
+        assert!(write_source.ok);
+        let read_source = execute_tool(
+            Some(dir.path()),
+            None,
+            "Read",
+            &json!({ "path": "source.rs" }),
+            5_000,
+        )
+        .await;
+        assert!(read_source.ok);
+        assert!(read_source.content.to_string().contains("fn needle() {}"));
 
         // An explicit outside-path grant does not lift the denylist either.
         let external = execute_tool_with_path_access(
@@ -4239,9 +4273,22 @@ mod tests {
         .await;
         let shown = grep.content.to_string();
         assert!(shown.contains("notes.txt"), "{shown}");
+        assert!(shown.contains("source.rs"), "{shown}");
         assert!(shown.contains(".env.example"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
+
+        let grep_file = execute_tool(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({ "path": ".npmrc", "pattern": "needle" }),
+            5_000,
+        )
+        .await;
+        assert!(grep_file.ok);
+        assert_eq!(grep_file.content["count"], 0);
 
         let glob = execute_tool(
             Some(dir.path()),
@@ -4255,6 +4302,83 @@ mod tests {
         assert!(shown.contains("notes.txt"), "{shown}");
         assert!(!shown.contains("server.pem"), "{shown}");
         assert!(!shown.contains("\".env\""), "{shown}");
+        assert!(!shown.contains(".npmrc"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn workspace_search_keeps_plain_source_in_directories_with_credential_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let scoped = dir.path().join("metadata.key");
+        std::fs::create_dir(&scoped).unwrap();
+        std::fs::write(scoped.join(".npmrc"), "needle\n").unwrap();
+        std::fs::write(scoped.join("source.rs"), "needle\n").unwrap();
+        let env = dir.path().join(".env.local");
+        std::fs::create_dir(&env).unwrap();
+        std::fs::write(env.join("settings.rs"), "needle\n").unwrap();
+
+        let workspace = Some(dir.path());
+        let grep = |args| async move { execute_tool(workspace, None, "Grep", &args, 5_000).await };
+        let found = grep(json!({
+            "pattern": "needle", "outputMode": "filesWithMatches"
+        }))
+        .await;
+        assert!(found.ok);
+        let files = found.content["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&json!(".env.local/settings.rs")));
+        assert!(files.contains(&json!("metadata.key/source.rs")));
+
+        let found = grep(json!({
+            "path": "metadata.key", "include": "*", "pattern": "needle",
+            "outputMode": "filesWithMatches"
+        }))
+        .await;
+        assert!(found.ok);
+        assert_eq!(found.content["files"], json!(["metadata.key/source.rs"]));
+        let protected = grep(json!({"path": "metadata.key/.npmrc", "pattern": "needle"})).await;
+        assert!(protected.ok);
+        assert_eq!(protected.content["count"], 0);
+
+        let glob = execute_tool(
+            Some(dir.path()),
+            None,
+            "Glob",
+            &json!({"path": "metadata.key", "pattern": "**/*"}),
+            5_000,
+        )
+        .await;
+        assert!(glob.ok);
+        assert_eq!(glob.content["matches"], json!(["metadata.key/source.rs"]));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recursive_workspace_search_does_not_follow_file_links() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("source.rs"), "needle\n").unwrap();
+        std::os::unix::fs::symlink("source.rs", dir.path().join("linked.rs")).unwrap();
+
+        for (tool, args, field) in [
+            ("Glob", json!({"pattern": "**/*"}), "matches"),
+            (
+                "Grep",
+                json!({"pattern": "needle", "outputMode": "filesWithMatches"}),
+                "files",
+            ),
+        ] {
+            let result = execute_tool(Some(dir.path()), None, tool, &args, 5_000).await;
+            assert!(result.ok);
+            assert_eq!(result.content[field], json!(["source.rs"]));
+        }
+        let read = execute_tool(
+            Some(dir.path()),
+            None,
+            "Read",
+            &json!({"path": "linked.rs"}),
+            5_000,
+        )
+        .await;
+        assert!(read.ok, "an explicit ordinary file link stays readable");
     }
 
     #[tokio::test]
@@ -4631,6 +4755,192 @@ mod tests {
         assert_eq!(excluded_file.content["count"].as_u64(), Some(0));
     }
 
+    async fn assert_grep_include_searches_before_clipping(prefix_len: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
+        let bundle = dir.path().join("src/deep/bundle.js");
+        std::fs::write(
+            &bundle,
+            format!("{}needle\nneedle\n", "a".repeat(prefix_len)),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("other.js"), "needle\n").unwrap();
+
+        let store = HashlineStore::new();
+        let result = execute_tool_with_path_access(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({"pattern": "needle", "include": "src/**/*.js"}),
+            ToolExecutionOptions {
+                timeout_ms: Some(5_000),
+                bash_options: None,
+                allow_external_paths: false,
+                hashline: Some(HashlineContext {
+                    session_id: "grep",
+                    store: &store,
+                }),
+                visualization_root: None,
+            },
+        )
+        .await;
+        assert!(result.ok);
+        assert_eq!(result.content["count"], 2);
+        assert_eq!(result.content["matches"][0]["path"], "src/deep/bundle.js");
+        assert_eq!(
+            result.content["matches"][0]["text"],
+            "a".repeat(MAX_LINE_CHARS)
+        );
+        assert!(result.content["notice"]
+            .as_str()
+            .unwrap()
+            .contains("were cut"));
+        let tag = result.content["tags"]["src/deep/bundle.js"]
+            .as_str()
+            .unwrap();
+        let canonical = simple_canonicalize(&bundle).unwrap();
+        let snapshot = store
+            .lookup_tag("grep", &hashline::canonical_key(&canonical), tag)
+            .unwrap();
+        assert_eq!(
+            snapshot.seen_lines.unwrap().into_iter().collect::<Vec<_>>(),
+            vec![2]
+        );
+    }
+
+    #[tokio::test]
+    async fn grep_walker_include_searches_before_clipping() {
+        assert_grep_include_searches_before_clipping(MAX_LINE_CHARS + 4).await;
+    }
+
+    #[tokio::test]
+    async fn grep_walker_reports_when_a_line_exceeds_its_scan_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("bundle.js"),
+            format!("{}needle\n", "a".repeat(MAX_LINE_CHARS * 32)),
+        )
+        .unwrap();
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({"pattern": "needle", "include": "*.js"}),
+            5_000,
+        )
+        .await;
+        assert!(result.ok);
+        assert_eq!(result.content["count"], 0);
+        assert_eq!(result.content["truncated"], true);
+        assert!(result.content["notice"]
+            .as_str()
+            .unwrap()
+            .contains("not searched"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_include_searches_before_clipping() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        assert_grep_include_searches_before_clipping(MAX_LINE_CHARS * 16).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_include_matches_end_of_crlf_line() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("source.js"), "needle\r\n").unwrap();
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({"pattern": "needle$", "include": "*.js"}),
+            5_000,
+        )
+        .await;
+        assert!(result.ok);
+        assert_eq!(result.content["matches"][0]["text"], "needle");
+    }
+
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_include_shows_legacy_text_without_recording_it_as_seen() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("source.js");
+        std::fs::write(&file, b"caf\xe9 needle\n").unwrap();
+        let store = HashlineStore::new();
+        let result = tool_grep(
+            Some(dir.path()),
+            &ContainedRoots::new(),
+            &json!({"pattern": "needle", "include": "*.js"}),
+            false,
+            Some(&HashlineContext {
+                session_id: "grep",
+                store: &store,
+            }),
+        )
+        .unwrap();
+        assert_eq!(result["matches"][0]["text"], "caf\u{fffd} needle");
+        let tag = result["tags"]["source.js"].as_str().unwrap();
+        let canonical = simple_canonicalize(&file).unwrap();
+        let snapshot = store
+            .lookup_tag("grep", &hashline::canonical_key(&canonical), tag)
+            .unwrap();
+        assert!(snapshot.seen_lines.unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_include_keeps_matches_in_non_utf8_paths() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        let dir = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.js");
+        std::fs::write(dir.path().join(name), "needle\n").unwrap();
+        let result = tool_grep(
+            Some(dir.path()),
+            &ContainedRoots::new(),
+            &json!({"pattern": "needle", "include": "*.js", "outputMode": "filesWithMatches"}),
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result["files"], json!(["caf\u{fffd}.js"]));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_include_reports_an_over_budget_record() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("bundle.js"),
+            format!("needle{}\n", "a".repeat(8 * 1024 * 1024)),
+        )
+        .unwrap();
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({"pattern": "needle", "include": "*.js"}),
+            5_000,
+        )
+        .await;
+        assert!(result.ok);
+        assert_eq!(result.content["count"], 0);
+        assert_eq!(result.content["truncated"], true);
+        assert!(result.content["notice"].as_str().unwrap().contains("8 MiB"));
+    }
+
     #[tokio::test]
     async fn grep_head_limit_bounds_hits() {
         let dir = tempfile::tempdir().unwrap();
@@ -4734,12 +5044,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grep_system_rg_honors_scoped_ignore_and_head_limit() {
-        let Some(rg) = super::shell::find_user_program("rg") else {
-            return;
-        };
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_honors_scoped_ignore_and_head_limit() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".ignore"), "node_modules\n").unwrap();
+        std::fs::write(dir.path().join(".pi-desktopignore"), "/generated/\n").unwrap();
+        std::fs::create_dir(dir.path().join("generated")).unwrap();
+        std::fs::write(dir.path().join("generated/out.txt"), "needle\n").unwrap();
         std::fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
         std::fs::write(
             dir.path().join("node_modules/pkg/index.js"),

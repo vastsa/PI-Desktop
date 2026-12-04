@@ -27,6 +27,8 @@ Outside-workspace read/write/search is denied by default. An explicit
 `Read`/`Glob`/`Grep`/`Write`/`Edit` path may proceed only after the host applies
 the permission mode: `auto` allows it, while `ask` and `accept-edits` ask the
 user. An implicit recursive walk never gains outside-workspace access.
+Recursive walks do not follow symbolic links. Explicit tool paths are checked
+both by their requested name and by their resolved target.
 
 Also deny inside workspace (and inside the scratch or an approved external
 root) for:
@@ -35,12 +37,14 @@ root) for:
 - `.env`, `.env.*` — except the documentation variants `.env.example`,
   `.env.sample`, and `.env.template`, which hold no secrets and are what a
   coding task usually needs
-- credential files: `*.p12`, `*.pfx`, `credentials.json` (Google), `.npmrc` with tokens (best-effort)
+- credential files: `*.p12`, `*.pfx`, `credentials.json` (Google), and `.npmrc`
+  regardless of contents
 
-File-name matching is case-insensitive. `Glob` and `Grep` drop matching files
-from their results silently; an explicit `Read`, `Write`, or `Edit` (including
-the `Edit` move destination) fails with `WORKSPACE_PATH_DENIED`, and an
-outside-path grant does not lift the denial. `Bash` is not filtered (§6).
+File-name matching is case-insensitive. `Glob` and `Grep` skip matching files
+without opening them, but can still traverse directories with matching names
+outside `.git/objects`. An explicit `Read`, `Write`, or `Edit` (including the
+`Edit` move destination) fails with `WORKSPACE_PATH_DENIED`, and an outside-path
+grant does not lift the denial. `Bash` is not filtered (§6).
 
 > Read may be allowed with an explicit permission prompt in a later revision;
 > MVP fails closed.
@@ -75,7 +79,9 @@ Support:
 .pi-desktopignore
 ```
 
-Syntax: gitignore-compatible subset.
+Syntax: gitignore-compatible subset. The workspace and app-data ignore
+files must be regular files in their respective roots. The host opens them
+without following a final link and supplies only a private copy to each loader.
 
 ## 6. Tool behavior
 
@@ -86,6 +92,10 @@ Syntax: gitignore-compatible subset.
 | Read | `WORKSPACE_PATH_DENIED` on a denylisted file; otherwise permission-gated when the explicit path is outside; `TOOL_DENIED` after denial |
 | Write/Edit | `WORKSPACE_PATH_DENIED` on a denylisted file or move destination; otherwise permission-gated when the explicit path is outside; `TOOL_DENIED` after denial |
 | Bash | path sandbox still enforced by host; ignore file does not expand bash powers |
+
+`Grep` with `include` still uses system `rg` when available. The host applies
+`include` to its results, not as an `rg` override. Credentials are still
+filtered before searching, and ignored files are not re-included.
 
 ## 7. Diagnostics
 

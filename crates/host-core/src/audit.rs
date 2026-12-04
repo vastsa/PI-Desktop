@@ -65,6 +65,12 @@ fn redact_value_internal(value: Value, depth: usize) -> Value {
                     || key_l.contains("authorization")
                     || key_l.contains("token")
                     || key_l.contains("password")
+                    || key_l.contains("cookie")
+                    || key_l.contains("credential")
+                    || key_l.contains("privatekey")
+                    || key_l.contains("private_key")
+                    || key_l.contains("private-key")
+                    || key_l.contains("private key")
                 {
                     out.insert(k, Value::String("***REDACTED***".into()));
                 } else if is_path_key(&key_l) {
@@ -140,7 +146,12 @@ fn bounded_payload(value: Value) -> String {
 }
 
 fn redact_string(value: &str) -> String {
-    let mut safe = value.to_owned();
+    let mut safe = regex(
+        r"(?i)(\b(?:set-cookie|cookie)[ \t]*:[ \t]*)[^\r\n]+|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z))",
+        "credential_blocks",
+    )
+    .replace_all(value, "${1}***REDACTED***")
+    .into_owned();
     safe = regex(r"(?i)(https?://)[^/\s:@]+:[^@\s]+@", "url_credentials")
         .replace_all(&safe, "$1***:***@")
         .into_owned();
@@ -213,6 +224,7 @@ fn redact_path(value: &str) -> String {
 }
 
 fn regex(pattern: &str, name: &str) -> &'static Regex {
+    static CREDENTIAL_BLOCKS: OnceLock<Regex> = OnceLock::new();
     static URL_CREDENTIALS: OnceLock<Regex> = OnceLock::new();
     static SECRET_ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
     static AUTHORIZATION_SCHEME: OnceLock<Regex> = OnceLock::new();
@@ -220,6 +232,7 @@ fn regex(pattern: &str, name: &str) -> &'static Regex {
     static ABSOLUTE_PATH: OnceLock<Regex> = OnceLock::new();
 
     let slot = match name {
+        "credential_blocks" => &CREDENTIAL_BLOCKS,
         "url_credentials" => &URL_CREDENTIALS,
         "secret_assignment" => &SECRET_ASSIGNMENT,
         "authorization_scheme" => &AUTHORIZATION_SCHEME,
@@ -234,6 +247,68 @@ fn regex(pattern: &str, name: &str) -> &'static Regex {
 mod tests {
     use super::redact_value;
     use serde_json::json;
+
+    #[test]
+    fn new_audit_rows_redact_credential_fields_without_rewriting_history() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = crate::db::Database::open_in_dir(dir.path())?;
+        let old = json!({"cookie": "legacy-fixture-cookie"}).to_string();
+        db.conn().execute(
+            "INSERT INTO audit_log (ts, kind, payload_json) VALUES (?1, 'legacy', ?2)",
+            rusqlite::params![crate::db::now_ms(), old],
+        )?;
+
+        super::append(
+            &db,
+            "fixture",
+            Some("session-123"),
+            json!({
+                "headers": {
+                    "Cookie": "fixture_session=fixture-value; theme=dark",
+                    "Set-Cookie": ["fixture_session=fixture-value"]
+                },
+                "credentials": {"user": "fixture-user", "value": "fixture-credential"},
+                "keys": [{
+                    "privateKey": "-----BEGIN PRIVATE KEY-----\nfixture-only\n-----END PRIVATE KEY-----",
+                    "private_key": "fixture-only",
+                    "private-key": "fixture-only",
+                    "private key": "fixture-only"
+                }],
+                "detail": "request failed\r\nCookie: first=fixture; second=fixture\r\nSet-Cookie: sid=fixture; Path=/\r\n-----BEGIN PRIVATE KEY-----\nfixture-only\n-----END PRIVATE KEY-----\nretryable",
+                "sessionId": "session-123",
+                "durationMs": 42,
+                "status": "complete"
+            }),
+        )?;
+
+        let read_payload = |kind: &str| {
+            db.conn().query_row(
+                "SELECT payload_json FROM audit_log WHERE kind = ?1",
+                [kind],
+                |row| row.get::<_, String>(0),
+            )
+        };
+        let new: serde_json::Value = serde_json::from_str(&read_payload("fixture")?)?;
+        assert_eq!(
+            new,
+            json!({
+                "headers": {"Cookie": "***REDACTED***", "Set-Cookie": "***REDACTED***"},
+                "credentials": "***REDACTED***",
+                "keys": [{
+                    "privateKey": "***REDACTED***",
+                    "private_key": "***REDACTED***",
+                    "private-key": "***REDACTED***",
+                    "private key": "***REDACTED***"
+                }],
+                "detail": "request failed\r\nCookie: ***REDACTED***\r\nSet-Cookie: ***REDACTED***\r\n***REDACTED***\nretryable",
+                "sessionId": "session-123",
+                "durationMs": 42,
+                "status": "complete"
+            }),
+        );
+        assert_eq!(read_payload("legacy")?, old);
+        Ok(())
+    }
 
     #[test]
     fn redacts_secret_formats_inside_audit_strings() {

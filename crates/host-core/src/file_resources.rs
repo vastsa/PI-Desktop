@@ -74,6 +74,9 @@ impl FileResources {
             // Execution still reports the original permission/path/I/O failure.
             return Self::fence(exclusive);
         };
+        if crate::tools::ignore_rules::is_sensitive_request(path, &address, false) {
+            return Self::fence(exclusive);
+        }
         // Classification must never wait for a FIFO reader/writer or open a
         // device. Recheck the opened object as the binding can change here.
         if !std::fs::metadata(&address).is_ok_and(|metadata| metadata.is_file()) {
@@ -218,6 +221,15 @@ mod tests {
             &json!({"path":path}),
             false,
         )
+    }
+
+    #[test]
+    fn protected_file_tools_do_not_hold_a_file_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".npmrc"), "fixture\n").unwrap();
+        for tool in ["Read", "Write", "Edit"] {
+            assert!(claims(dir.path(), tool, ".npmrc")._file.is_none(), "{tool}");
+        }
     }
 
     #[test]

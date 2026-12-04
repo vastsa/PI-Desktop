@@ -262,7 +262,7 @@ pub fn prepare_change(
     else {
         return Ok(None);
     };
-    if crate::tools::ignore_rules::is_sensitive_path(&resolved) {
+    if crate::tools::ignore_rules::is_sensitive_request(input, &resolved, false) {
         return Ok(None);
     }
 
@@ -773,6 +773,23 @@ mod tests {
         )
         .unwrap()
         .is_none());
+        #[cfg(unix)]
+        {
+            let link = outside.path().join(".npmrc");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(prepare_change(
+                data.path(),
+                "s",
+                "sensitive-link",
+                Some(workspace.path()),
+                &ContainedRoots::new(),
+                "Edit",
+                &json!({"path": link.to_string_lossy()}),
+                true
+            )
+            .unwrap()
+            .is_none());
+        }
         assert_eq!(
             fs::read_dir(data.path().join(REVIEW_DIR).join("s"))
                 .unwrap()
