@@ -143,6 +143,7 @@ function consoleText(args: unknown): string {
 export class BrowserCdp {
   private attachedId: number | null = null;
   private interactive = false;
+  private passiveSetup: { id: number; done: Promise<void> } | null = null;
   private interactiveSetup: { id: number; done: Promise<void> } | null = null;
   private nextSetupId = 1;
   private uids = new Map<string, number>();
@@ -161,27 +162,24 @@ export class BrowserCdp {
    * Attach with the passive domain set (Page + Accessibility) unless the
    * caller needs interactivity. Snapshots and screenshots read those two
    * alone, so a page the agent is merely observing is inspected with the
-   * smallest CDP surface that can do the job (least-privilege, #2599): no
-   * Runtime, Console, DOM, or input domain stays enabled while nobody is
-   * driving the page. Escalation is one-way: once the caller drives the page
-   * (click/fill/evaluate), the interactive domains stay on for the session.
+   * smallest CDP surface that can do the job: no Runtime, Console, DOM, or
+   * input domain stays enabled while nobody is driving the page. Escalation
+   * is one-way: once the caller drives the page (click/fill/evaluate), the
+   * interactive domains stay on for the session.
    *
-   * scripts/e2e-browser-anti-bot-detector.mjs pins the behavioral contract on
-   * the supported Electron: passive mode leaves common anti-bot detectors
-   * (console-argument serialization bait, debugger-statement stall) dark
-   * while repeated accessibility snapshots succeed, escalation really drives
-   * click/fill/evaluate, and — because PI never enables Debugger or asks for
-   * argument previews — even the old full attach stays dark to those
-   * detectors. The #2599 trigger itself is not reproduced by any attach
-   * combination; this change narrows the surface instead of claiming that
-   * mechanism.
+   * Each tier is set up once per attachment and shared by every caller on it.
+   * The attachment is published before the passive setup settles, so a
+   * concurrent same-guest caller joins that setup instead of returning while
+   * the domains it reads through are still disabled.
    */
   async attach(wc: WebContents, options: { interactive?: boolean } = {}): Promise<void> {
     if (wc.isDestroyed()) {
       throw new Error("browser guest is not available");
     }
     const interactive = options.interactive === true;
-    if (this.isAttached(wc)) {
+    const joined = this.isAttached(wc) ? this.passiveSetup?.done : undefined;
+    if (joined) {
+      await joined;
       if (interactive && !this.interactive) await this.enableInteractiveDomains(wc);
       return;
     }
@@ -209,10 +207,31 @@ export class BrowserCdp {
       if (this.messages.length > MAX_CONSOLE_MESSAGES) this.messages.shift();
     };
     wc.debugger.on("message", this.onDebuggerMessage);
+    await this.startPassiveSetup(wc);
+    if (interactive) await this.enableInteractiveDomains(wc);
+  }
+
+  /**
+   * Enable the passive domains once per attachment. The attachment is
+   * already published, so callers that arrive while the commands are pending
+   * wait on this same setup and nobody reads through a half-enabled domain.
+   * A rejected command tears the attachment down, leaving nothing that a
+   * later caller could mistake for ready; the next call attaches again.
+   */
+  private startPassiveSetup(wc: WebContents): Promise<void> {
+    const id = this.nextSetupId++;
+    const current = () => this.passiveSetup?.id === id;
+    const done = this.runPassiveSetup(wc);
+    this.passiveSetup = { id, done };
+    done.catch(() => {
+      if (current()) this.detach(wc);
+    });
+    return done;
+  }
+
+  private async runPassiveSetup(wc: WebContents): Promise<void> {
     await wc.debugger.sendCommand("Page.enable");
     await wc.debugger.sendCommand("Accessibility.enable");
-    this.interactive = false;
-    if (interactive) await this.enableInteractiveDomains(wc);
   }
 
   /**
@@ -261,6 +280,7 @@ export class BrowserCdp {
     this.onDebuggerMessage = undefined;
     this.attachedId = null;
     this.interactive = false;
+    this.passiveSetup = null;
     this.interactiveSetup = null;
     this.uids.clear();
   }

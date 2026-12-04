@@ -144,18 +144,37 @@ test("legacy renderer browser IPC cannot place an unclamped guest", () => {
   assert.doesNotMatch(visibleBody, /browserPane\.setVisible/);
 });
 
-test("passive attach keeps the interactive domains off until escalation (#2599 hardening)", () => {
+test("passive attach keeps the interactive domains off until escalation", () => {
   const attachBlock = cdpSource.match(
     /async attach\(wc: WebContents, options: \{ interactive\?: boolean \} = \{\}\): Promise<void> \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
   assert.ok(attachBlock.length > 0, "tiered attach not found");
+  // The attachment is shared: a later same-guest caller joins the passive
+  // setup instead of returning while it is pending.
+  assert.match(attachBlock, /const joined = this\.isAttached\(wc\) \? this\.passiveSetup\?\.done : undefined/);
+  assert.match(attachBlock, /if \(joined\) \{[\s\S]*await joined;/);
+  assert.match(attachBlock, /await this\.startPassiveSetup\(wc\)/);
   // The unconditional (passive) tier enables only Page + Accessibility.
-  assert.match(attachBlock, /sendCommand\("Page\.enable"\)/);
-  assert.match(attachBlock, /sendCommand\("Accessibility\.enable"\)/);
+  const passive = cdpSource.match(
+    /private async runPassiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+  )?.[0] ?? "";
+  assert.ok(passive.length > 0, "passive setup not found");
+  assert.match(passive, /sendCommand\("Page\.enable"\)/);
+  assert.match(passive, /sendCommand\("Accessibility\.enable"\)/);
+  assert.doesNotMatch(passive, /Runtime\.|Console\.|DOM\.|setFocusEmulationEnabled/);
   assert.doesNotMatch(attachBlock, /sendCommand\("Runtime\.enable"\)/);
   assert.doesNotMatch(attachBlock, /sendCommand\("Console\.enable"\)/);
   assert.doesNotMatch(attachBlock, /sendCommand\("DOM\.enable"\)/);
   assert.doesNotMatch(attachBlock, /setFocusEmulationEnabled/);
+  // A rejected passive command tears the attachment down so nothing half-
+  // enabled is left behind, and a detach retires the pending setup.
+  const start = cdpSource.match(
+    /private startPassiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+  )?.[0] ?? "";
+  assert.match(start, /done\.catch\(\(\) => \{\s*if \(current\(\)\) this\.detach\(wc\);\s*\}\)/);
+  const detachBlock = cdpSource.match(/  detach\(wc\?: WebContents\): void \{[\s\S]*?\n  \}/)?.[0] ?? "";
+  assert.match(detachBlock, /this\.passiveSetup = null/);
+  assert.match(detachBlock, /this\.interactiveSetup = null/);
   // The interactive domains live behind the escalation, one-way.
   const escalation = cdpSource.match(
     /private enableInteractiveDomains\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
@@ -213,7 +232,13 @@ function mockedGuest() {
     },
   };
   return {
-    wc: { id: 7, isDestroyed: () => false, debugger: transport },
+    wc: {
+      id: 7,
+      isDestroyed: () => false,
+      getURL: () => "https://example.test/",
+      getTitle: () => "Example",
+      debugger: transport,
+    },
     commands,
     sent: (method) => commands.filter((command) => command.method === method).length,
     at: (method) => commands.findIndex((command) => command.method === method),
@@ -238,6 +263,109 @@ async function until(predicate) {
   }
   assert.ok(predicate(), "condition not reached");
 }
+
+test("concurrent callers share one passive setup and wait for both domains", async () => {
+  const guest = mockedGuest();
+  const accessibility = deferred();
+  guest.onCommand("Accessibility.enable", () => accessibility.promise);
+  const cdp = new BrowserCdp();
+
+  const first = cdp.attach(guest.wc);
+  await until(() => guest.sent("Accessibility.enable") === 1);
+  // A snapshot and a second attach arrive while Page.enable is acknowledged
+  // but Accessibility.enable is still pending.
+  const snapshot = cdp.snapshot(guest.wc);
+  const second = cdp.attach(guest.wc);
+  let settled = 0;
+  for (const pending of [first, snapshot, second]) {
+    pending.then(() => {
+      settled += 1;
+    });
+  }
+  await new Promise((settle) => setTimeout(settle, 25));
+  assert.equal(settled, 0, "every caller waits for the passive setup");
+  assert.equal(guest.sent("Page.enable"), 1, "one setup is shared");
+  assert.equal(
+    guest.sent("Accessibility.getFullAXTree"),
+    0,
+    "no read is issued before the domain is enabled",
+  );
+
+  accessibility.resolve({});
+  await Promise.all([first, snapshot, second]);
+  assert.equal(guest.sent("Accessibility.getFullAXTree"), 1);
+  assert.ok(guest.at("Accessibility.getFullAXTree") > guest.at("Accessibility.enable"));
+  // The attachment is ready now: a later read does not run the setup again.
+  await cdp.attach(guest.wc);
+  assert.equal(guest.sent("Page.enable"), 1);
+});
+
+test("a rejected passive enable rejects its callers and leaves nothing half-enabled", async () => {
+  const guest = mockedGuest();
+  let attempts = 0;
+  const failing = deferred();
+  guest.onCommand("Accessibility.enable", () => {
+    attempts += 1;
+    return attempts === 1 ? failing.promise : Promise.resolve({});
+  });
+  const cdp = new BrowserCdp();
+  const first = cdp.attach(guest.wc);
+  await until(() => guest.sent("Accessibility.enable") === 1);
+  // Two more callers join the attachment while its passive setup is pending;
+  // the read must not go out through a domain that is not enabled.
+  const joined = cdp.attach(guest.wc);
+  const read = cdp.send(guest.wc, "Accessibility.getPartialAXTree");
+  assert.equal(guest.sent("Accessibility.getPartialAXTree"), 0, "the read waits behind the setup");
+  const outcomes = Promise.allSettled([first, joined, read]);
+  failing.resolve(Promise.reject(new Error("target closed while handling command")));
+  for (const outcome of await outcomes) {
+    assert.equal(outcome.status, "rejected");
+    assert.match(outcome.reason.message, /target closed/);
+  }
+  assert.equal(cdp.isAttached(guest.wc), false, "a half-enabled attachment is not left behind");
+  assert.equal(guest.wc.debugger.isAttached(), false, "its debugger is detached");
+
+  // The next call attaches again and runs the passive setup from the start.
+  await cdp.send(guest.wc, "Accessibility.getFullAXTree");
+  assert.equal(guest.sent("Page.enable"), 2, "the passive setup is retried");
+  assert.equal(attempts, 2);
+  const retried = guest.commands.findLastIndex((command) => command.method === "Accessibility.enable");
+  const readAfter = guest.commands.findLastIndex((command) => command.method === "Accessibility.getFullAXTree");
+  assert.ok(readAfter > retried, "the read follows the retried enable");
+});
+
+test("a passive setup that settles after detach does not ready the next attachment", async () => {
+  const guest = mockedGuest();
+  const retiredAccessibility = deferred();
+  const ownAccessibility = deferred();
+  let passiveSetups = 0;
+  guest.onCommand("Accessibility.enable", () => {
+    passiveSetups += 1;
+    return passiveSetups === 1 ? retiredAccessibility.promise : ownAccessibility.promise;
+  });
+  const cdp = new BrowserCdp();
+  const retired = cdp.attach(guest.wc).catch((error) => error);
+  await until(() => guest.sent("Accessibility.enable") === 1);
+  cdp.detach(guest.wc);
+  const own = cdp.attach(guest.wc);
+  await until(() => guest.sent("Accessibility.enable") === 2);
+  const read = cdp.send(guest.wc, "Accessibility.getFullAXTree");
+  let settled = 0;
+  for (const pending of [own, read]) {
+    pending.then(() => {
+      settled += 1;
+    });
+  }
+  retiredAccessibility.resolve({});
+  await retired;
+  await new Promise((settle) => setTimeout(settle, 25));
+  assert.equal(settled, 0, "the retired setup does not ready this attachment");
+  assert.equal(guest.sent("Accessibility.getFullAXTree"), 0);
+
+  ownAccessibility.resolve({});
+  await Promise.all([own, read]);
+  assert.equal(guest.sent("Accessibility.getFullAXTree"), 1);
+});
 
 test("interactive callers share one in-flight setup and wait for focus emulation", async () => {
   const guest = mockedGuest();
