@@ -334,6 +334,10 @@ window.reviewProbe = async () => {
   useAppStore.setState(state => ({ messages: [...state.messages, late] }));
   await until(() => headers().some(node => node.textContent?.includes("late.txt")), "Late delegate refreshes the displayed old round without a selection change");
   await mode(false); await ready();
+  const later = await action("late") as UiMessage;
+  await action("holdReads");
+  useAppStore.setState(state => ({ messages: [...state.messages, later] }));
+  await action("readBlocked"); await action("releaseReads"); await ready();
   assert(headers().some(node => node.textContent?.includes("latest.txt")), "Late old delegate does not take over Latest");
   await action("restart");
   await mount(seed.other); assert(headers().length === 0, "Other session has no leaked files after the late delegate refresh");

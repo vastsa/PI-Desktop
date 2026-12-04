@@ -57,7 +57,7 @@ export async function seedReviewHistory(host, directory) {
   return {
     session, other, populated, round: "round-one", latest: "round-two", firstSnapshot: first.toolResult.details.review.snapshotId,
     lateMessage: { ...first, id: "late-refresh" },
-    async appendLate() { return mutate(firstTurn, "late.txt", "Late old delegate\n", "review-task"); },
+    async appendLate() { return mutate(firstTurn, "late.txt", `Late old delegate ${serial}\n`, "review-task"); },
     startRunning: () => begin("round-running", "运行中首次修改测试"),
     writeRunning: turnId => mutate(turnId, "running.txt", "First modification in the running round\n"),
     endRunning: end,
