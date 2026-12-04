@@ -380,13 +380,20 @@ async function streamSseMessages(
   }
 }
 
+/** Header name whose user-supplied value replaces the built-in protocol version. */
+const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
+
 function headersForMcpRequest(
   headers: Record<string, string>,
   initialUrl: string,
   currentUrl: string,
 ): Record<string, string> {
-  if (new URL(initialUrl).origin === new URL(currentUrl).origin) return { ...headers };
-  return {};
+  if (new URL(initialUrl).origin !== new URL(currentUrl).origin) return {};
+  const stripped: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== PROTOCOL_VERSION_HEADER) stripped[name] = value;
+  }
+  return stripped;
 }
 
 function createHttpTransport(
@@ -406,6 +413,9 @@ function createHttpTransport(
   let closed = false;
   let sessionId: string | undefined;
   const activeControllers = new Set<AbortController>();
+  const overrideName = Object.keys(options.headers).find(
+    (name) => name.toLowerCase() === PROTOCOL_VERSION_HEADER,
+  );
 
   return {
     send: async (message, timeoutMs = options.timeoutMs, signal) => {
@@ -423,13 +433,21 @@ function createHttpTransport(
           const requestHeaders = headersForMcpRequest(options.headers, options.url, url);
           const currentOrigin = new URL(url).origin;
           const initialOrigin = new URL(options.url).origin;
+          // A server that only speaks a newer protocol revision rejects the
+          // built-in version outright (issue #2768), so on the configured
+          // origin a user-supplied header replaces it; a different origin,
+          // such as a redirect target, keeps the built-in version.
+          const protocolVersion =
+            overrideName && currentOrigin === initialOrigin
+              ? options.headers[overrideName]
+              : MCP_PROTOCOL_VERSION;
           const response = await fetchImpl(url, {
             method: "POST",
             headers: {
               ...requestHeaders,
               "content-type": "application/json",
               accept: "application/json, text/event-stream",
-              "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+              "mcp-protocol-version": protocolVersion,
               ...(currentOrigin === initialOrigin && sessionId
                 ? { "mcp-session-id": sessionId }
                 : {}),
