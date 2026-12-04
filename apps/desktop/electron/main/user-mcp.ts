@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
@@ -71,6 +72,7 @@ type Entry = {
   connecting?: Promise<McpTool[]>;
   oauthToken?: string | null;
   activeCalls: number;
+  idle?: EventTarget;
   lastUsedAt: number;
 };
 
@@ -312,7 +314,7 @@ export class UserMcpRuntime {
         { errorCode: "TOOL_NOT_FOUND" },
       );
     }
-    const { entry } = await this.connect(record, projectPath, true);
+    const { entry } = await this.connect(record, projectPath, true, signal);
     if (!entry) {
       throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
         errorCode: "UNAVAILABLE",
@@ -347,11 +349,12 @@ export class UserMcpRuntime {
       } catch (error) {
         const msg = (error as Error).message || "";
         const status = (error as { status?: number }).status;
-        const authRequired = status === 401 || msg.includes("401");
+        const authRequired = status === 401;
         // A restarted HTTP server can reject the old session ID, or lose the
         // response after executing the call. Only a new call may reconnect.
         const disconnected = record.transport === "http" && !signal?.aborted &&
-          (status === 404 || error instanceof TypeError || !entry.client.isConnected());
+          (status === 404 || (error as { code?: string }).code === "TIMEOUT" ||
+            error instanceof TypeError || !entry.client.isConnected());
         if (authRequired || disconnected) {
           entry.status = {
             ...entry.status,
@@ -365,6 +368,7 @@ export class UserMcpRuntime {
       }
     } finally {
       entry.activeCalls -= 1;
+      if (entry.activeCalls === 0) entry.idle?.dispatchEvent(new Event("idle"));
     }
   }
 
@@ -459,6 +463,7 @@ export class UserMcpRuntime {
     record: McpServerRecord,
     projectPath: string | null | undefined = null,
     pin = false,
+    signal?: AbortSignal,
   ): Promise<{ tools: McpTool[]; entry?: Entry }> {
     let oauthToken: string | null = null;
     if (record.transport === "http" && this.options.oauth) {
@@ -501,10 +506,24 @@ export class UserMcpRuntime {
     if (existing?.status.state === "failed") {
       // A settings probe can mark a transport failed while an older call is
       // still in flight. Let that call finish rather than closing its client.
-      if (!pin || existing.activeCalls > 0) {
-        if (pin) existing.activeCalls += 1;
+      if (!pin) {
         existing.lastUsedAt = Date.now();
         return { tools: [], entry: existing };
+      }
+      if (existing.activeCalls > 0) {
+        existing.idle ??= new EventTarget();
+        try {
+          await once(existing.idle, "idle", { signal });
+        } catch (error) {
+          if (signal?.aborted) throw Object.assign(new Error("mcp tool call aborted"), { code: "TOOL_ABORTED" });
+          throw error;
+        }
+        if (this.entries.get(key) !== existing) return { tools: [] };
+        const current = this.listedRecords(projectPath).find((r) => recordKey(r) === recordKey(record));
+        if (!current || !isActiveInProject(current, projectPath) || configurationChanged(record, current)) {
+          return { tools: [] };
+        }
+        return this.connect(current, projectPath, pin, signal);
       }
       existing.client.close();
     }

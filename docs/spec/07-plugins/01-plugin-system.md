@@ -538,7 +538,9 @@ Rules the control encodes:
   dial the failed server, but a later explicit tool call retries the handshake
   and can recover without an edit or Test connection. Removed tools return
   `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
-  already have performed a mutation.
+  already have performed a mutation. An HTTP timeout or expired session marks
+  the connection failed. If a settings probe fails during a business call,
+  explicit recovery waits for that call to finish before replacing its client.
 - Test connection uses the requested settings project, or the currently open
   project when no project is supplied. It retries that workspace and clears the
   same server's other idle failed workspace connections, so a successful test

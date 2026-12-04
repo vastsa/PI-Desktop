@@ -10,14 +10,14 @@ import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp
  * #2528): `GET <url>` opens the event stream and announces a message endpoint;
  * `POST <url>` is not routed, so a streamable-HTTP client gets 405.
  */
-async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages?session=abc" } = {}) {
+async function startLegacySseServer(t, { postStatus = 405, eol = "\n", endpoint = "/messages?session=abc" } = {}) {
   const posts = [];
   const streams = new Set();
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://localhost").pathname;
     if (path === "/mcp" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      res.write(`: connected\n\nevent: endpoint\ndata: ${endpoint}\n\n`);
+      res.write(`: connected\n\nevent: endpoint\ndata: ${endpoint}\n\n`.replaceAll("\n", eol));
       streams.add({ req, res });
       req.on("close", () => {
         for (const entry of streams) if (entry.res === res) streams.delete(entry);
@@ -45,7 +45,7 @@ async function startLegacySseServer(t, { postStatus = 405, endpoint = "/messages
           result = { content: [{ type: "text", text: `echo:${req.headers.authorization}` }] };
         }
         const payload = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n\n`;
-        for (const entry of streams) entry.res.write(payload);
+        for (const entry of streams) entry.res.write(payload.replaceAll("\n", eol));
       });
       return;
     }
@@ -75,7 +75,7 @@ function client(url, values = {}, options = {}) {
 
 for (const status of [405, 404, 400]) {
   test(`an http server that answers POST with ${status} falls back to the legacy SSE transport`, async (t) => {
-    const { url, posts } = await startLegacySseServer(t, { postStatus: status });
+    const { url, posts } = await startLegacySseServer(t, { postStatus: status, eol: status === 400 ? "\r" : status === 404 ? "\r\n" : "\n" });
     const mcp = client(url, { authorization: "Bearer secret" });
     t.after(() => mcp.close());
 

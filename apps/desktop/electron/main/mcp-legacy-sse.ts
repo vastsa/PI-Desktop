@@ -99,7 +99,10 @@ export function createLegacySseTransport(
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "";
+    let parts: string[] = [];
+    let bytes = 0;
+    let lineHasData = false;
+    let afterCR = false;
     let endpointSeen = false;
     const dispatch = (block: string) => {
       const event = parseSseEvent(block);
@@ -115,7 +118,7 @@ export function createLegacySseTransport(
         }
         // The message endpoint receives the configured credentials, so it
         // must stay on the origin the user configured.
-        if (next.origin !== new URL(options.url).origin) {
+        if ((next.protocol !== "http:" && next.protocol !== "https:") || next.origin !== new URL(options.url).origin) {
           throw mcpError("INVALID_RESPONSE", "mcp sse endpoint is on a different origin");
         }
         options.assertUrlAllowed?.(next.toString());
@@ -134,19 +137,31 @@ export function createLegacySseTransport(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
-        buffer += decoder.decode(value, { stream: true });
-        for (;;) {
-          const boundary = /\r?\n\r?\n/.exec(buffer);
-          if (!boundary) break;
-          const block = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary[0].length);
-          if (Buffer.byteLength(block) > MAX_SSE_EVENT_BYTES) {
-            throw mcpError("LIMIT_EXCEEDED", "mcp sse event is too large");
+        const chunk = decoder.decode(value, { stream: true });
+        if (!chunk) continue;
+        let start = afterCR && chunk.startsWith("\n") ? 1 : 0;
+        afterCR = chunk.endsWith("\r");
+        const append = (text: string) => {
+          bytes += Buffer.byteLength(text);
+          if (bytes > MAX_SSE_EVENT_BYTES) throw mcpError("LIMIT_EXCEEDED", "mcp sse event is too large");
+          if (text) parts.push(text);
+        };
+        const ends = /\r\n|[\r\n]/g;
+        ends.lastIndex = start;
+        for (let end = ends.exec(chunk); end; end = ends.exec(chunk)) {
+          append(chunk.slice(start, end.index));
+          if (lineHasData || end.index > start) append("\n");
+          else {
+            dispatch(parts.join(""));
+            parts = [];
+            bytes = 0;
           }
-          dispatch(block);
+          lineHasData = false;
+          start = ends.lastIndex;
         }
-        if (Buffer.byteLength(buffer) > MAX_SSE_EVENT_BYTES) {
-          throw mcpError("LIMIT_EXCEEDED", "mcp sse event is too large");
+        if (start < chunk.length) {
+          append(chunk.slice(start));
+          lineHasData = true;
         }
       }
       onFailure(mcpError("UNAVAILABLE", "mcp sse stream closed"));

@@ -272,13 +272,17 @@ test("refreshing HTTP MCP status detects a server that went offline", async (t) 
   assert.equal(statuses[0].state, "failed");
   assert.equal(rt.statusFor("stub").state, "failed");
   assert.equal(connected, true, "a settings probe must not close an in-flight call");
+  online = true;
+  client.callTool = async () => "recovered";
+  const cancelled = rt.callTool("mcp_stub_lookup", {}, "/repo", "cancelled-session");
+  rt.cancelSessionCalls("cancelled-session");
+  await assert.rejects(cancelled, { code: "TOOL_ABORTED" });
+  const nextCall = rt.callTool("mcp_stub_lookup", {}, "/repo");
   finishCall({ content: [{ type: "text", text: "completed" }] });
   assert.deepEqual(await pendingCall, { content: [{ type: "text", text: "completed" }] });
   assert.equal(pings, 2);
 
-  online = true;
-  client.callTool = async () => "recovered";
-  assert.equal(await rt.callTool("mcp_stub_lookup", {}, "/repo"), "recovered");
+  assert.equal(await nextCall, "recovered");
   assert.equal(handshakes, 2, "a failed live transport should be re-handshaken");
   assert.equal(rt.statusFor("stub").state, "ready");
 });
@@ -1015,26 +1019,36 @@ test("custom timeoutSeconds overrides default connect and call timeouts on clien
   assert.equal(createdConfig.discoveryTimeoutMs, 45_000);
 });
 
-test("an expired HTTP session reports the lost call and handshakes before the next explicit call", async (t) => {
+for (const failure of ["404", "timeout"]) test(`HTTP ${failure} reports the lost call and handshakes before the next explicit call`, async (t) => {
   let generation = 1;
   const calls = [];
-  const fetchImpl = async (_url, { body, headers }) => {
+  const fetchImpl = async (_url, { body, headers, signal }) => {
     const { id, method, params } = JSON.parse(body);
     if (method === "initialize") {
       return Response.json({ jsonrpc: "2.0", id, result: {} }, { headers: { "mcp-session-id": String(generation) } });
     }
     if (method === "tools/call") calls.push(params.arguments.label);
-    if (headers["mcp-session-id"] !== String(generation)) return new Response(null, { status: 404 });
+    if (params?.arguments?.label === "invoice") {
+      return Response.json({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "invoice 401 not found" }] } });
+    }
+    if (headers["mcp-session-id"] !== String(generation)) {
+      if (failure === "timeout" && method === "tools/call") {
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      }
+      return new Response(null, { status: 404 });
+    }
     if (id === undefined) return new Response(null, { status: 202 });
     const result = method === "tools/list" ? { tools: [{ name: "lookup" }] } : { content: [{ type: "text", text: "ok" }] };
     return Response.json({ jsonrpc: "2.0", id, result });
   };
-  const rt = runtime(t, { createClient: (config) => new McpServerClient({ ...config, fetchImpl }) });
+  const rt = runtime(t, { createClient: (config) => new McpServerClient({ ...config, fetchImpl, callTimeoutMs: 100 }) });
   rt.setRecords([stubRecord("/unused", { transport: "http", url: "http://localhost/mcp" })]);
   await rt.toolsForProject("/repo");
+  await assert.rejects(rt.callTool("mcp_stub_lookup", { label: "invoice" }, "/repo"), /invoice 401/);
+  assert.equal(rt.statusFor("stub").state, "ready");
   generation++;
-  await assert.rejects(rt.callTool("mcp_stub_lookup", { label: "first" }, "/repo"), /404/);
+  await assert.rejects(rt.callTool("mcp_stub_lookup", { label: "first" }, "/repo"), failure === "404" ? /404/ : /timed out/);
   assert.deepEqual(await rt.toolsForProject("/repo"), []);
   assert.match(JSON.stringify(await rt.callTool("mcp_stub_lookup", { label: "second" }, "/repo")), /ok/);
-  assert.deepEqual(calls, ["first", "second"]);
+  assert.deepEqual(calls, ["invoice", "first", "second"]);
 });
