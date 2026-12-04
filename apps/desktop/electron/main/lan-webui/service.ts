@@ -19,15 +19,9 @@ function actionError(error: unknown): string {
   return (error as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "PORT_IN_USE" : "FAILED";
 }
 
-/**
- * Bindable LAN address candidates: IPv4 private/CGNAT ranges, IPv6 ULA, plus loopback, in that order.
- */
+/** Bindable LAN address candidates: IPv4 private and RFC 6598 CGNAT ranges only. */
 function isBindableAddress(entry: NetworkInterfaceInfo): boolean {
-  if (entry.family === "IPv6") {
-    // RFC 4193 ULA (fc00::/7); use lowercased address to avoid parsing mapped notation here.
-    const addr = entry.address.toLowerCase();
-    return addr.startsWith("fc") || addr.startsWith("fd");
-  }
+  if (entry.family !== "IPv4") return false;
   const [a, b] = entry.address.split(".").map(Number);
   const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
   // RFC 6598 shared address space (100.64.0.0/10), used by Tailscale/Netbird/WireGuard tunnels.
