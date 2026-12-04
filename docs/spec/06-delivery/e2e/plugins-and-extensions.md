@@ -835,7 +835,8 @@ window; opening a normal panel afterward must still work.
       the same tool in the existing session without searching again.
   11. Repeat with the restarted stub omitting that tool, and with the server
       disabled or scoped away before recovery. Also try concurrent calls after
-       a disconnect and a server that fails its recovery handshake.
+      a disconnect and a server that fails its recovery handshake. Restore that
+      server and call the same tool again without an edit or Test connection.
   12. Connect the HTTP server, stop it, and refresh the MCP settings page.
       Test connection again after restarting the server.
 - **Expected**:
@@ -843,8 +844,9 @@ window; opening a normal panel afterward must still work.
     concurrent calls share one handshake. The fresh server list must still
     advertise the tool. Removed tools and inactive servers are refused without
     executing a call; inactive servers are not reconnected. Recovery failure
-    returns `UNAVAILABLE` and does not trigger repeated handshake attempts until
-    an edit or Test connection. A failed tool execution is never replayed.
+    returns `UNAVAILABLE` and is not redialled by session assembly. A later
+    explicit tool call retries the failed handshake and succeeds after the
+    server recovers. A failed tool execution is never replayed.
   - Two servers import; the third is listed as skipped with "a stdio server
      requires command". The LAN HTTP entry lands as `http` with its url intact,
      and the editor shows the unencrypted-connection warning.
@@ -3639,6 +3641,27 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Milestone**: Maintenance.
 - **Status**: Automated by `apps/desktop/test/plugin-mcp.test.mjs` (held-open
   reply case); no live app process required.
+
+## E2E-MCP-HTTP-legacy-SSE — An HTTP+SSE-only server connects through the compatibility path (issue #2528)
+
+- **Preconditions**: A local mock server speaks only the 2024-11-05 HTTP+SSE
+  transport: `GET /mcp` opens an event stream and announces
+  `/messages?session=…`; `POST /mcp` answers `405` (repeat with `404` and
+  `400`). No provider credentials needed.
+- **Steps**: Configure the server with the `http` transport and an
+  `authorization` header; connect, discover the tools, and call one. Close the
+  client. Repeat with an endpoint on another origin, with `401` from the POST,
+  and with a server that rejects both POST and GET.
+- **Expected**: Handshake, discovery, and the call succeed over the event
+  stream, every message goes to the announced endpoint with the configured
+  header, and closing the client ends the stream. A cross-origin endpoint is
+  refused before any message is posted, `401` does not fall back, and a server
+  speaking neither transport reports the original `HTTP_ERROR` status.
+- **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038.
+- **Acceptance**: HTTP transport integration and the main-process MCP handshake.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `apps/desktop/test/mcp-legacy-sse.test.mjs`; no live
+  app process required.
 
 ## E2E-IME-escape: Composition cancellation preserves drafts
 

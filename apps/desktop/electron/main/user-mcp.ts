@@ -185,7 +185,7 @@ export class UserMcpRuntime {
           } catch (error) {
             if (this.entries.get(key) !== entry) return;
             // A settings probe must not abort a tool call already in flight.
-            // Test connection will close this client before retrying.
+            // The next explicit retry can close the client once it is idle.
             const message = error instanceof Error ? error.message : "mcp server did not respond";
             entry.status = {
               ...entry.status,
@@ -346,11 +346,17 @@ export class UserMcpRuntime {
         return await entry.client.callTool(found.toolName, args, signal);
       } catch (error) {
         const msg = (error as Error).message || "";
-        if (msg.includes("401") || (error as { status?: number }).status === 401) {
+        const status = (error as { status?: number }).status;
+        const authRequired = status === 401 || msg.includes("401");
+        // A restarted HTTP server can reject the old session ID, or lose the
+        // response after executing the call. Only a new call may reconnect.
+        const disconnected = record.transport === "http" && !signal?.aborted &&
+          (status === 404 || error instanceof TypeError || !entry.client.isConnected());
+        if (authRequired || disconnected) {
           entry.status = {
             ...entry.status,
             state: "failed",
-            authRequired: true,
+            authRequired,
             message: msg.slice(0, 500),
             updatedAt: Date.now(),
           };
@@ -489,18 +495,23 @@ export class UserMcpRuntime {
       existing.lastUsedAt = Date.now();
       return { tools: await existing.connecting, entry: existing };
     }
+    // Session assembly must not repeatedly pay a broken server's connect
+    // timeout. A later explicit tool call is a fresh request, however, and
+    // gets a fresh handshake instead of staying unavailable forever.
+    if (existing?.status.state === "failed") {
+      // A settings probe can mark a transport failed while an older call is
+      // still in flight. Let that call finish rather than closing its client.
+      if (!pin || existing.activeCalls > 0) {
+        if (pin) existing.activeCalls += 1;
+        existing.lastUsedAt = Date.now();
+        return { tools: [], entry: existing };
+      }
+      existing.client.close();
+    }
     if (existing?.client.isConnected()) {
       if (pin) existing.activeCalls += 1;
       existing.lastUsedAt = Date.now();
       return { tools: existing.client.getTools(), entry: existing };
-    }
-    // A server that already failed its handshake this run stays failed until the
-    // user edits it or asks for a test, so every session assembly does not pay
-    // the connect timeout again.
-    if (existing?.status.state === "failed") {
-      if (pin) existing.activeCalls += 1;
-      existing.lastUsedAt = Date.now();
-      return { tools: [], entry: existing };
     }
 
     const entry = existing ?? this.createEntry(record, oauthToken, key, projectPath);
