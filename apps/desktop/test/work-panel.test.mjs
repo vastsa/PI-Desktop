@@ -572,7 +572,7 @@ test("file preview request ids stay unique across session contexts", () => {
 test("background panel updates do not replace or resize the visible session", () => {
   const openForSessionBlock =
     storeSource.match(
-      /openWorkPanelTabForSession: \(sessionId, tab\) => \{[\s\S]*?\n  \},\n  activateWorkPanelTab:/,
+      /openWorkPanelTabForSession: \([^)]*\) => \{[\s\S]*?\n  \},\n  openWorkPanelTab:/,
     )?.[0] ?? "";
   assert.ok(openForSessionBlock, "session-scoped tab action exists");
   assert.match(

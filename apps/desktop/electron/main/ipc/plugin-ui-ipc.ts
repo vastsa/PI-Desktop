@@ -6,7 +6,7 @@ import type { BrowserHost } from "../browser-host";
 import { BROWSER_PLUGIN_ID, BROWSER_VIEW_ID } from "../browser-host";
 import type { PluginRuntime } from "../plugin-runtime";
 import { resolveInsidePlugin as resolveInsidePluginRoot } from "../plugin-runtime";
-import { PluginViewHost, pluginViewKey } from "../plugin-view-host";
+import { PluginViewHost, pluginViewKey, supportsSessionFileManager } from "../plugin-view-host";
 import { PluginPanelHost } from "../plugin-panel-host";
 import type { PluginPanelTheme } from "../../shared/plugin-panel-chrome";
 import type { IpcRegistrar } from "./types";
@@ -205,6 +205,7 @@ export function registerPluginUiIpc({
           pluginName: loaded.manifest.name,
           icon: view.icon,
           order: Number.isFinite(view.order) ? Number(view.order) : index,
+          ...(supportsSessionFileManager(pluginId, view.id, loaded.manifest.version) ? { sessionFileManager: true } : {}),
         });
       });
     }
@@ -319,6 +320,7 @@ export function registerPluginUiIpc({
         browserHost.setChromeSession(sessionId, typeof payload.tabId === "string" ? payload.tabId : undefined, location);
       }
       pluginViews.open({
+        sessionId: supportsSessionFileManager(pluginId, viewId, loaded.manifest.version) ? sessionId : undefined,
         pluginId,
         viewId,
         locale: getUpdaterLocale(),
@@ -343,7 +345,11 @@ export function registerPluginUiIpc({
         else browserHost.closeSession(payload.sessionId);
         return { ok: true };
       }
-      pluginViews.close(String(payload?.pluginId ?? ""), String(payload?.viewId ?? ""));
+      const pluginId = String(payload?.pluginId ?? "");
+      const viewId = String(payload?.viewId ?? "");
+      const sessionId = supportsSessionFileManager(pluginId, viewId, plugins.getLoaded(pluginId)?.manifest.version)
+        ? String(payload?.sessionId ?? "").trim() : undefined;
+      pluginViews.close(pluginId, viewId, sessionId);
       return { ok: true };
     },
   );
@@ -375,7 +381,9 @@ export function registerPluginUiIpc({
       ) {
         browserHost.setChromeSession(sessionId);
       }
-      pluginViews.setVisible(pluginId, viewId, payload?.visible === true);
+      const scopedSession = supportsSessionFileManager(pluginId, viewId, plugins.getLoaded(pluginId)?.manifest.version)
+        ? sessionId : undefined;
+      pluginViews.setVisible(pluginId, viewId, payload?.visible === true, scopedSession);
       return { ok: true };
     },
   );

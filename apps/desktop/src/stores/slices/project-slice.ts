@@ -2,6 +2,8 @@ import { forgetTranscriptReadingState } from "../../lib/transcript-reading-posit
 import i18n from "i18next";
 import type { ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { dropForeignFileManagerEntry } from "../../lib/project-file-manager-tab";
+import { currentWorkPanelContext } from "./work-panel-slice";
 import {
   rememberProject,
   relocateRecentProject,
@@ -174,7 +176,6 @@ function clearLocalSessionState(
     const sessionOutcomes = { ...state.sessionOutcomes };
     delete sessionOutcomes[id];
     const queuedPrompts = withoutRecordKey(state.queuedPrompts, id);
-    const workPanelContexts = withoutRecordKey(state.workPanelContexts, id);
     const pendingPermissions = clearSessionPermissions(
       state.pendingPermissions,
       id,
@@ -202,7 +203,8 @@ function clearLocalSessionState(
       agentStatuses,
       sessionOutcomes,
       queuedPrompts,
-      workPanelContexts,
+      workPanelContexts: withoutRecordKey(state.workPanelContexts, id),
+      fileManagerTabReceipts: withoutRecordKey(state.fileManagerTabReceipts, id),
       activeSessionId:
         state.activeSessionId === id ? undefined : state.activeSessionId,
       selectingSessionId:
@@ -530,7 +532,9 @@ export function createProjectSlice({
         set((state) => {
           const projectMeta = { ...state.projectMeta };
           delete projectMeta[key];
-          return { projectMeta };
+          const fileManagerProjects = new Set(state.fileManagerProjects);
+          fileManagerProjects.delete(key);
+          return { projectMeta, fileManagerProjects };
         });
         try {
           removeRecentProject(path);
@@ -639,11 +643,21 @@ export function createProjectSlice({
         return false;
       }
       const result = await api.moveSessionProject(id, projectPath);
-      set((current) => ({
-        sessions: current.sessions.map((item) =>
-          item.id === id ? { ...item, ...result.session } : item,
-        ),
-      }));
+      set((current) => {
+        const previous = current.sessions.find((item) => item.id === id);
+        if (!previous) return {};
+        const moved = { ...previous, ...result.session };
+        const visible = current.activeSessionId === id;
+        const panel = current.workPanelContexts[id] ?? (visible ? currentWorkPanelContext(current) : undefined);
+        const context = panel && dropForeignFileManagerEntry(moved, panel);
+        return {
+          sessions: current.sessions.map((item) => item.id === id ? moved : item),
+          ...(context && context !== panel ? {
+            workPanelContexts: { ...current.workPanelContexts, [id]: context },
+            ...(visible ? { workPanelTabs: context.tabs, activeWorkPanelTabId: context.activeTabId } : {}),
+          } : {}),
+        };
+      });
       return true;
     },
 

@@ -3,6 +3,26 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#57)
+
+- **Preconditions:** Isolated Electron profile with two projects, at least two
+  sessions in one project, and two project folders containing same-name files.
+- **Steps:** Leave Review selected and the dock collapsed in B. Open File Manager
+  from A's launcher, return to B, and close the inherited entry there. Close A's
+  entry too, then open a new session in the project and one in the other project.
+  Edit a file in A; open its namesake from another folder in B. Switch projects,
+  close and reopen A's tab, and save. Delete B's session.
+- **Expected:** Inheritance only adds a tab; it opens neither the dock nor the
+  editor and leaves Review or the empty launcher in place. B stays opted out
+  after closing; fresh sessions in the original project receive the tab. A's
+  editor retains its draft on return and writes only its own file. Deleting B
+  releases its page without changing A's.
+- **Entry:** `node scripts/e2e-project-file-manager-tab.mjs` and
+  `pnpm test:e2e:file-manager-theme`.
+- **Specs:** `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`.
+- **Acceptance:** Session-local panel and editor state; writes target the selected folder.
+- **Milestone:** Maintenance. **Status:** Automated.
+
 ## E2E-SIDEBAR-upgrade-layout-recovery
 
 - In an isolated profile, retain two synthetic Projects and organize metadata.

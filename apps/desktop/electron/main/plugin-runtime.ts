@@ -278,6 +278,10 @@ export type PluginPanelRequest = {
 export type PluginPanelBridgeContext = {
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
+  /** Sender identity assigned by Electron, never by the guest payload. */
+  senderId?: number;
+  /** Workspace assigned to the bundled File Manager's docked page. */
+  fileManagerWorkspace?: import("@pi-desktop/shared").PluginWorkspaceInfo | null;
 };
 
 /** Transport to one plugin host process (ADR 0008). */
@@ -2644,7 +2648,7 @@ export class PluginRuntime {
         );
         return { ok: true };
       case "workspace.get":
-        return api.workspace.get();
+        return context?.fileManagerWorkspace !== undefined ? context.fileManagerWorkspace : api.workspace.get();
       case "projects.list":
         return api.projects.list();
       case "models.list":
@@ -2686,7 +2690,10 @@ export class PluginRuntime {
           {
             t: "call",
             method: "panel.invoke",
-            payload: { channel, payload: payload ?? {} },
+            payload: {
+              channel, payload: payload ?? {},
+              ...(context?.fileManagerWorkspace !== undefined ? { workspace: context.fileManagerWorkspace } : {}),
+            },
           },
           PLUGIN_PANEL_TIMEOUT_MS,
         );
