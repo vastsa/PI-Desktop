@@ -1,4 +1,4 @@
-import { IPC, type AgentEventEnvelope, type ComputerGrantView, type UiMessage } from "@pi-desktop/shared";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type ComputerGrantView, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -52,6 +52,7 @@ export type SidecarRuntimeDependencies = {
   isQuitting: () => boolean;
   dataDir: string;
   agentExtensions: AgentExtensionBridge;
+  cancelSessionTools: (sessionId: string, reason?: string) => void;
   vendorOAuth: VendorOAuth;
   listRuntimeProviders: (includeDisabled?: boolean) => Promise<any[]>;
   modelsDevCatalog: ModelsDevCatalog;
@@ -73,6 +74,14 @@ export type SidecarRuntimeDependencies = {
   publishComputerGrant: (grant: ComputerGrantView | null) => void;
 };
 
+type CrashedTurn = { turnId: string; settled: Promise<void> };
+
+export type SidecarRecovery = {
+  waitForRestart: () => Promise<void> | null;
+  crashedTurn: (sidecar: AgentSidecar, sessionId: string, turnId?: string) => CrashedTurn | undefined;
+  lockNativeStop: (sidecar: AgentSidecar, sessionId: string, expectedTurnId?: string) => string | undefined;
+};
+
 export function createSidecarRuntime({
   runtimeState,
   steeringReplies,
@@ -89,6 +98,7 @@ export function createSidecarRuntime({
   isQuitting,
   dataDir,
   agentExtensions,
+  cancelSessionTools,
   vendorOAuth,
   listRuntimeProviders,
   modelsDevCatalog,
@@ -108,8 +118,26 @@ export function createSidecarRuntime({
   wireSidecar: (sidecar: AgentSidecar) => void;
   startSidecar: () => Promise<void>;
   deferQueueUntilSidecarReady: (sessionId: string) => boolean;
+  recovery: SidecarRecovery;
 } {
   const waitingQueues = new Set<string>();
+  const crashSettlements = new WeakMap<AgentSidecar, Map<string, CrashedTurn>>();
+  const nativeTurns = new Map<string, { turnId: string; stopRequested?: true }>();
+  let restart: Promise<void> | null = null;
+  const recovery: SidecarRecovery = {
+    waitForRestart: () => restart,
+    crashedTurn(sidecar, sessionId, turnId) {
+      const crash = crashSettlements.get(sidecar)?.get(sessionId);
+      return !turnId || crash?.turnId === turnId ? crash : undefined;
+    },
+    lockNativeStop(sidecar, sessionId, expectedTurnId) {
+      if (runtimeState.sidecar !== sidecar) return;
+      const turn = nativeTurns.get(sessionId);
+      if (!turn || (expectedTurnId && turn.turnId !== expectedTurnId)) return;
+      turn.stopRequested = true;
+      return turn.turnId;
+    },
+  };
   const deferQueueUntilSidecarReady = (sessionId: string): boolean => {
     if (runtimeState.sidecar) return false;
     waitingQueues.add(sessionId);
@@ -147,7 +175,7 @@ export function createSidecarRuntime({
   ): Promise<void> => {
     const executionId = approvedExecutionIdsBySession.get(sessionId);
     agentExtensions.cancelPrompts(sessionId);
-    plugins.cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
+    cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
     await finishTurn(sessionId, "aborted", undefined, {
       turnId: crashedTurnId,
       sidecarCrashCode: errorCode,
@@ -166,7 +194,17 @@ export function createSidecarRuntime({
     if (method === "native.agent.event") {
       // Native AgentSession already persisted the event to its canonical Pi
       // JSONL. It owns neither the Desktop outbox nor Host queue/turn state.
-      sendToRenderer(IPC.event.agentMessage, params as AgentEventEnvelope);
+      if (runtimeState.sidecar !== s) return;
+      const envelope = params as AgentEventEnvelope;
+      const { sessionId, turnId, event } = envelope;
+      if (turnId) {
+        if (event.type === "agent_start" || event.type === "turn_start") {
+          if (nativeTurns.get(sessionId)?.turnId !== turnId) nativeTurns.set(sessionId, { turnId });
+        } else if (event.type === "agent_end" || event.type === "error") {
+          if (nativeTurns.get(sessionId)?.turnId === turnId) nativeTurns.delete(sessionId);
+        }
+      }
+      sendToRenderer(IPC.event.agentMessage, envelope);
       return;
     }
     if (method === "agent.event") {
@@ -268,6 +306,8 @@ export function createSidecarRuntime({
     logger.flushChild("agent");
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
+    const interruptedNativeTurns = [...nativeTurns];
+    nativeTurns.clear();
     runtimeState.sidecar = null;
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
@@ -294,6 +334,8 @@ export function createSidecarRuntime({
     // must not read as an unrelated plan-approval interruption (issue #1077).
     const crash = classifySidecarCrash(stderrTail);
     const crashErrorCode = sidecarCrashErrorCode(crash.kind);
+    const settlements = new Map<string, CrashedTurn>();
+    crashSettlements.set(s, settlements);
     // A sidecar crash closes live approval waiters before the replacement
     // sidecar starts. This prevents an old renderer response from waking a
     // dead runtime and records the durable turn as interrupted.
@@ -303,7 +345,9 @@ export function createSidecarRuntime({
       // late cleanup must not settle or abort that newer turn.
       const crashedTurnId = activeTurns.get(sessionId);
       if (!crashedTurnId) continue;
-      void settleCrashedSession(sessionId, crashedTurnId, crashErrorCode).catch((error: unknown) => {
+      const settled = settleCrashedSession(sessionId, crashedTurnId, crashErrorCode);
+      settlements.set(sessionId, { turnId: crashedTurnId, settled });
+      void settled.catch((error: unknown) => {
         // The crash handler cannot await this and the sidecar is already gone:
         // log the failure instead of leaving the rejection unhandled.
         logger.app("runtime", "warn", "crashed-turn settlement failed", {
@@ -311,6 +355,17 @@ export function createSidecarRuntime({
           data: String(error),
         });
       });
+    }
+    for (const [sessionId, { turnId, stopRequested }] of interruptedNativeTurns) {
+      settlements.set(sessionId, { turnId, settled: Promise.resolve() });
+      sendToRenderer(IPC.event.agentMessage, {
+        sessionId,
+        turnId,
+        ts: Date.now(),
+        event: { type: "error", error: stopRequested
+          ? { code: ErrorCodes.TURN_ABORTED, message: "Turn aborted" }
+          : { code: crashErrorCode, message: "Agent sidecar exited unexpectedly" } },
+      } satisfies AgentEventEnvelope);
     }
     for (const [executionId] of claimedExecutionSessions) {
       void finishApprovedExecution(
@@ -333,7 +388,13 @@ export function createSidecarRuntime({
       component: "sidecar",
       restarting: true,
     });
-    void superviseRestart("sidecar");
+    const pending = superviseRestart("sidecar");
+    restart = pending;
+    const clearRestart = () => { if (restart === pending) restart = null; };
+    void pending.then(clearRestart, (error: unknown) => {
+      clearRestart();
+      logger.app("runtime", "warn", "sidecar restart failed", { data: String(error) });
+    });
   });
   };
   const startSidecar = async (): Promise<void> => {
@@ -699,5 +760,5 @@ export function createSidecarRuntime({
   for (const sessionId of waitingQueues) runtimeState.agentHostBridge?.agentHost.kick(sessionId);
   waitingQueues.clear();
   };
-  return { emitAgentEvent, wireSidecar, startSidecar, deferQueueUntilSidecarReady };
+  return { emitAgentEvent, wireSidecar, startSidecar, deferQueueUntilSidecarReady, recovery };
 }

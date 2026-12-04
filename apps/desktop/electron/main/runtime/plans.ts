@@ -64,7 +64,7 @@ export type PlanRuntimeDependencies = {
   announceTurnEnded: (payload: TurnEndedPayload) => void;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   inflightCheckpointer: Pick<InflightCheckpointer, "flush" | "settle">;
-  persistInterruptionMessage: (sessionId: string, turnId: string, message: UiMessage) => Promise<void>;
+  settleInterruptedTranscript: (sessionId: string, turnId: string, message?: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   isQuitting: () => boolean;
@@ -96,7 +96,7 @@ export function createPlanRuntime({
   announceTurnEnded,
   emitAgentEvent,
   inflightCheckpointer,
-  persistInterruptionMessage,
+  settleInterruptedTranscript,
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting,
@@ -276,8 +276,8 @@ function finishTurn(
       if (interruption && ownsLiveTurn()) {
         const ts = Date.now();
         const identity = { sessionId: id, turnId, ts };
-        if (crashError) {
-          const message: UiMessage = {
+        const message: UiMessage | undefined = crashError
+          ? {
             id: randomUUID(),
             role: "assistant",
             turnId,
@@ -286,15 +286,15 @@ function finishTurn(
             status: "error",
             isError: true,
             error: crashError,
-          };
-          await persistInterruptionMessage(id, turnId, message).catch((error: unknown) => {
-            logger.app("persistence", "warn", "interruption message enqueue failed", {
-              sessionId: id, data: String(error),
-            });
+          }
+          : undefined;
+        await settleInterruptedTranscript(id, turnId, message).catch((error: unknown) => {
+          logger.app("persistence", "warn", "interrupted transcript settlement failed", {
+            sessionId: id, data: String(error),
           });
-          if (!ownsLiveTurn()) return;
-          emitAgentEvent({ ...identity, event: { type: "message_end", message } });
-        }
+        });
+        if (!ownsLiveTurn()) return;
+        if (message) emitAgentEvent({ ...identity, event: { type: "message_end", message } });
         // A renderer error settles the transcript; Agent Host records an
         // interruption (not a failure) when this finalization releases.
         sendToRenderer(IPC.event.agentMessage, {
@@ -379,6 +379,7 @@ function finishTurn(
         turnId,
         hostTurnStatus(reason),
         hostTurnError(reason, errorCode, crashError),
+        Boolean(interruption),
       );
       runtimeState.agentHostBridge?.agentHost.kick(id);
     }

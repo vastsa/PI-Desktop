@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
 import { register } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,6 +16,7 @@ register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 // Agent Host bridge, without booting Electron or making a provider request.
 const { createPlanRuntime } = await import("../electron/main/runtime/plans.ts");
 const { createEventPersistence } = await import("../electron/main/runtime/event-persistence.ts");
+const { PersistenceOutbox } = await import("../electron/main/persistence-outbox.ts");
 const { createSessionCoordination } = await import(
   "../electron/main/runtime/session-coordination.ts"
 );
@@ -34,6 +37,9 @@ function deferred() {
 
 const SESSION = "s1";
 const FIRST_TURN = "initial";
+const scratch = await mkdtemp(join(tmpdir(), "pi-queued-turn-finalization-"));
+test.after(() => rm(scratch, { recursive: true, force: true }));
+let fixtureId = 0;
 
 function fixture({ onTurnEnded } = {}) {
   const activeTurns = new Map([[SESSION, FIRST_TURN]]);
@@ -42,6 +48,7 @@ function fixture({ onTurnEnded } = {}) {
   const writes = [];
   const announcements = [];
   const appends = [];
+  const appendStarted = [];
   const rendererEvents = [];
   let quitting = false;
 
@@ -72,6 +79,7 @@ function fixture({ onTurnEnded } = {}) {
       if (method === "session.appendMessage") {
         const write = deferred();
         appends.push({ ...write, ...params });
+        appendStarted[appends.length - 1]?.resolve(appends.at(-1));
         return write.promise;
       }
       if (method === "plans.abort") return {};
@@ -118,8 +126,10 @@ function fixture({ onTurnEnded } = {}) {
   });
 
   const runtimeState = { host, agentHostBridge: bridge };
+  const outbox = new PersistenceOutbox(join(scratch, String(++fixtureId)), () => {});
   const persistence = createEventPersistence({
     runtimeState,
+    persistenceOutbox: outbox,
     completionNoticeTurns: new Set(),
     logger: { app() {} },
   });
@@ -148,7 +158,7 @@ function fixture({ onTurnEnded } = {}) {
       bridge.ingest(envelope);
     },
     inflightCheckpointer: { async flush() {}, settle() {} },
-    persistInterruptionMessage: persistence.persistInterruptionMessage,
+    settleInterruptedTranscript: persistence.settleInterruptedTranscript,
     acquireSessionOperation: coordination.acquireSessionOperation,
     resolveAgentRuntimeLaunch: async () => {
       throw new Error("not used by this fixture");
@@ -207,6 +217,12 @@ function fixture({ onTurnEnded } = {}) {
     announcements,
     writes,
     appends,
+    append: (entry) => outbox.enqueue(entry, () => host),
+    waitForAppend(index) {
+      if (appends[index]) return Promise.resolve(appends[index]);
+      appendStarted[index] ??= deferred();
+      return appendStarted[index].promise;
+    },
     rendererEvents,
     finish,
     finishTurn: planRuntime.finishTurn,
@@ -219,6 +235,13 @@ function fixture({ onTurnEnded } = {}) {
 test("a sidecar crash recovers the reply and records one terminal error before admitting the next prompt", async () => {
   const f = fixture();
   await f.bridge.queue.push({ sessionId: SESSION, content: "follow-up" });
+  await f.append({
+    key: "tool-result",
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    message: { id: "tool-result", role: "tool", content: "Result already displayed" },
+  });
+  const toolResult = await f.waitForAppend(0);
   const options = { turnId: FIRST_TURN, sidecarCrashCode: "AGENT_SIDECAR_CRASHED" };
   const pending = f.finishTurn(SESSION, "aborted", undefined, options);
   assert.equal(f.finishTurn(SESSION, "aborted", undefined, options), pending);
@@ -234,18 +257,21 @@ test("a sidecar crash recovers the reply and records one terminal error before a
   });
   await setImmediate();
   assert.equal(f.appends.length, 1);
-  assert.equal(f.appends[0].turnId, FIRST_TURN);
-  assert.equal(f.appends[0].message.error.code, "AGENT_SIDECAR_CRASHED");
   assert.deepEqual(f.rendererEvents.map(({ event }) => event.type), ["message_end"]);
   assert.deepEqual(f.prompts, []);
-  f.appends[0].resolve({ ok: true });
+  assert.equal(toolResult.message.id, "tool-result");
+  toolResult.resolve({ ok: true });
+  const crashMessage = await f.waitForAppend(1);
+  assert.equal(crashMessage.turnId, FIRST_TURN);
+  assert.equal(crashMessage.message.error.code, "AGENT_SIDECAR_CRASHED");
+  crashMessage.resolve({ ok: true });
   await pending;
   await setImmediate();
   assert.deepEqual(f.rendererEvents.map(({ event }) => event.type), [
     "message_end", "message_end", "error",
   ]);
   assert.equal(f.rendererEvents[0].event.message.id, "partial");
-  assert.deepEqual(f.rendererEvents[1].event.message, f.appends[0].message);
+  assert.deepEqual(f.rendererEvents[1].event.message, crashMessage.message);
   assert.equal(f.rendererEvents[2].event.error.code, "AGENT_SIDECAR_CRASHED");
   assert.ok(f.rendererEvents.every(({ turnId }) => turnId === FIRST_TURN));
   assert.equal(f.bridge.agentHost.getTurn(FIRST_TURN).status, "interrupted");
@@ -256,6 +282,13 @@ test("a sidecar crash recovers the reply and records one terminal error before a
 
 test("a Stop already in flight joins crash recovery without persisting a crash error", async () => {
   const f = fixture();
+  await f.append({
+    key: "stopped-tool-result",
+    sessionId: SESSION,
+    turnId: FIRST_TURN,
+    message: { id: "stopped-tool-result", role: "tool", content: "Earlier result" },
+  });
+  const toolResult = await f.waitForAppend(0);
   f.bridge.markAborting(SESSION);
   f.coordination.lockAbortReason(SESSION, FIRST_TURN);
   const pending = f.finishTurn(SESSION, "aborted", undefined, {
@@ -267,8 +300,11 @@ test("a Stop already in flight joins crash recovery without persisting a crash e
   assert.equal(f.writes[0].errorCode, "TURN_ABORTED");
   assert.equal(f.writes[0].recoverInflight, true);
   f.writes[0].resolve({ ok: true });
+  await setImmediate();
+  assert.deepEqual(f.rendererEvents, []);
+  toolResult.resolve({ ok: true });
   await pending;
-  assert.deepEqual(f.appends, []);
+  assert.deepEqual(f.appends.map(({ message }) => message.id), ["stopped-tool-result"]);
   assert.deepEqual(f.rendererEvents.map(({ event }) => event.error?.code), ["TURN_ABORTED"]);
   assert.equal(f.bridge.agentHost.getTurn(FIRST_TURN).status, "interrupted");
   assert.equal(f.bridge.agentHost.getTurn(FIRST_TURN).error, undefined);
@@ -282,13 +318,13 @@ test("late crash persistence does not end an already started successor", async (
   });
   await setImmediate();
   f.writes[0].resolve({ ok: true });
-  await setImmediate();
-  assert.equal(f.appends[0].message.error.code, "AGENT_SIDECAR_OOM");
+  const crashMessage = await f.waitForAppend(0);
+  assert.equal(crashMessage.message.error.code, "AGENT_SIDECAR_OOM");
   f.activeTurns.set(SESSION, "successor");
   f.bridge.ingest({
     sessionId: SESSION, turnId: "successor", ts: Date.now(), event: { type: "agent_start" },
   });
-  f.appends[0].resolve({ ok: true });
+  crashMessage.resolve({ ok: true });
   await pending;
   assert.deepEqual(f.rendererEvents, []);
   assert.equal(f.activeTurns.get(SESSION), "successor");

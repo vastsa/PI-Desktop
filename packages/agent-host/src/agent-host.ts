@@ -581,8 +581,10 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      if (!isTerminal(turn.status)) {
+        state.activeTurnId = turn.id;
+        state.status = "running";
+      }
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
@@ -909,11 +911,12 @@ export class AgentHost {
     sessionId: string,
     turnId: string,
     status: TurnRecord["status"],
-    options: { error?: NonNullable<TurnRecord["error"]> } = {},
+    options: { error?: NonNullable<TurnRecord["error"]>; includeUnstarted?: boolean } = {},
   ): void {
     const state = this.state(sessionId);
-    const turn = state.turns.get(this.resolveTurnId(state, turnId));
-    if (turn && isActive(turn.status)) {
+    const id = this.resolveTurnId(state, turnId);
+    const turn = state.turns.get(id) ?? (options.includeUnstarted ? this.ensureTurn(state, id) : undefined);
+    if (turn && (isActive(turn.status) || (options.includeUnstarted && !isTerminal(turn.status)))) {
       this.closeTurn(state, turn, {
         status,
         endedAt: new Date(this.clock.now()).toISOString(),
@@ -1014,8 +1017,13 @@ export class AgentHost {
           });
           turn.runtimeTurnId = started.turnId;
           this.runtimeAliases.set(started.turnId, turn.id);
-          if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
+          if (isTerminal(turn.status)) {
+            this.renumberQueue(state);
+            this.notifyQueue(sessionId);
+            continue;
+          }
+          if (!isActive(turn.status)) turn.status = "running";
           turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();
           state.activeTurnId = turn.id;
           state.status = "running";

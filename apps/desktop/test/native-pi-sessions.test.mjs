@@ -45,10 +45,25 @@ test("native compact and session-addressed queue endpoints reject before host or
 });
 
 // Real slices/IPC with synthetic state; no Electron process or native home.
-const { register } = await import("node:module");
+const { register, registerHooks } = await import("node:module");
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+// The sidecar wiring uses Electron APIs only when starting a real child.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "electron") return { url: "test:native-electron", shortCircuit: true };
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url === "test:native-electron") return {
+      format: "module", shortCircuit: true,
+      source: "export const app={}, BrowserWindow={}, dialog={}, desktopCapturer={}, ipcMain={}, Menu={}, nativeImage={}, net={}, protocol={}, screen={}, session={}, shell={}, systemPreferences={}, View={}, WebContentsView={};",
+    };
+    return next(url, context);
+  },
+});
 const { IPC, isImageOnlyChatModel, imageGenerationBindings } = await import("@pi-desktop/shared");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
+const { createSidecarRuntime } = await import("../electron/main/runtime/sidecar.ts");
 const { localNativeProjectPaths, searchSessionsAcrossSources } = await import("../electron/main/services/session-search.ts");
 const { createEventsSlice } = await import("../src/stores/slices/events-slice.ts");
 const { createTranscriptSlice } = await import("../src/stores/slices/transcript-slice.ts");
@@ -158,6 +173,83 @@ test("native prompt only dispatches sidecar and cannot create a host queue entry
   assert.equal(calls[0][1].userMessageId, "optimistic");
 });
 
+for (const stopped of [false, true]) {
+  test(`native sidecar exit releases a ${stopped ? "stopped" : "running"} turn without writing Desktop history`, async () => {
+    const sessionId = "native-pi:fixture";
+    const turnId = "native-turn";
+    const renderer = [];
+    const handlers = new Map();
+    const restart = Promise.withResolvers();
+    const abort = Promise.withResolvers();
+    let notify;
+    let exit;
+    const transport = {
+      onNotification(listener) { notify = listener; },
+      onExit(listener) { exit = listener; },
+      async call(method, params) {
+        if (method === "agent.prompt") {
+          notify("native.agent.event", {
+            sessionId, turnId, ts: 1, event: { type: "agent_start" },
+          });
+          return { accepted: true, turnId };
+        }
+        assert.equal(method, "agent.abort");
+        assert.equal(params.turnId, turnId);
+        return abort.promise;
+      },
+    };
+    const runtimeState = { sidecar: transport };
+    const logger = { app() {}, flushChild() {} };
+    const activeTurns = new Map();
+    const noHost = () => assert.fail("native recovery must not write Desktop history");
+    const sidecarRuntime = createSidecarRuntime({
+      runtimeState,
+      activeTurns,
+      steeringReplies: new Set(),
+      claimedExecutionSessions: new Map(),
+      persistAgentEvent: noHost,
+      finishTurn: noHost,
+      logger,
+      isQuitting: () => false,
+      sendToRenderer(channel, envelope) {
+        if (channel === IPC.event.agentMessage) renderer.push(envelope);
+      },
+      superviseRestart: () => restart.promise,
+    });
+    sidecarRuntime.wireSidecar(transport);
+    registerAgentIpc({
+      registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+      getHost: () => null,
+      getAgentHostBridge: () => null,
+      getSidecar: () => runtimeState.sidecar,
+      sidecarRecovery: sidecarRuntime.recovery,
+      activeTurns,
+      logger,
+      setNotificationViewingSessionId() {},
+    });
+    const prompt = handlers.get(IPC.invoke.agentPrompt);
+    assert.deepEqual(await prompt({ sessionId, content: "first" }), { accepted: true, turnId });
+    const stop = stopped ? handlers.get(IPC.invoke.agentAbort)({ sessionId }) : undefined;
+    exit({ code: null, signal: "SIGKILL", intentional: false, stderrTail: [] });
+    if (stop) {
+      abort.reject(new Error("agent sidecar exited"));
+      assert.deepEqual(await stop, { ok: true, aborted: true, settledByCrash: true });
+    }
+    assert.deepEqual(renderer.map(({ event }) => event.type), ["agent_start", "error"]);
+    assert.equal(renderer[1].turnId, turnId);
+    assert.equal(renderer[1].event.error.code, stopped ? "TURN_ABORTED" : "AGENT_SIDECAR_CRASHED");
+    const next = prompt({ sessionId, content: "next" });
+    runtimeState.sidecar = {
+      async call(method, params) {
+        assert.equal(method, "agent.prompt");
+        assert.equal(params.content, "next");
+        return { accepted: true, turnId: "replacement" };
+      },
+    };
+    restart.resolve();
+    assert.deepEqual(await next, { accepted: true, turnId: "replacement" });
+  });
+}
 
 test("native model readiness never depends on a Desktop provider but read-only fails closed", () => {
   const expression = composer.match(/const modelReady = ([\s\S]*?);/)[1];

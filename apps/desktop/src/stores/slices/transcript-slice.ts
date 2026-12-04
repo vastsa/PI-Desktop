@@ -487,7 +487,8 @@ export function createTranscriptSlice({
       const target = stateBeforeAbort.sessions.find((session) => session.id === sessionId);
       if (!sessionAllows(target, "canStop")) return;
       if (target?.source === "pi-native" || isRemoteSession(target)) {
-        await api.abort(sessionId);
+        const result = await api.abort(sessionId);
+        if (result?.settledByCrash) return;
         runtime.submittedComposerDrafts.delete(sessionId);
         set((current) => ({
           runningSessions: { ...current.runningSessions, [sessionId]: false },

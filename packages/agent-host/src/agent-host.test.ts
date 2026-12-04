@@ -546,8 +546,25 @@ describe("AgentHost turns", () => {
 
     expect(result.turn.status).toBe("completed");
     expect(host.getTurn(result.turn.id).status).toBe("completed");
+    expect((await host.snapshot("s1")).activeTurn).toBeUndefined();
   });
 
+  it("does not revive a queued turn interrupted before prompt acknowledgement", async () => {
+    const { host, runtime, received } = build();
+    runtime.promptOverride = async () => {
+      host.endTurn("s1", "runtime-crashed", "interrupted", { includeUnstarted: true });
+      return { turnId: "runtime-crashed" };
+    };
+    const result = await host.enqueueTurn(owner, {
+      sessionId: "s1",
+      input: { text: "queued before recovery" },
+      context: { requestId: "queued-ack-after-interruption" },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.getTurn(result.turn.id).status).toBe("interrupted");
+    expect((await host.snapshot("s1")).activeTurn).toBeUndefined();
+    expect(received.filter((event) => event.kind === "turn.interrupted")).toHaveLength(1);
+  });
 
   it("delivers Send now into the active turn without stopping it or draining ordinary input", async () => {
     const { host, runtime } = build();

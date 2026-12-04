@@ -312,7 +312,7 @@ test("sidecar crash reports carry the last stderr lines", () => {
     "crash log carries the tail",
   );
   // The crash kind is classified once from the tail and reaches both the
-  // settlement code and the log line, so an OOM death never reads as an
+  // settlement code and the log line.
   assert.match(runtimeSidecarSource, /classifySidecarCrash\(stderrTail\)/);
   assert.match(runtimeSidecarSource, /sidecarCrashErrorCode\(crash\.kind\)/);
   assert.match(runtimeSidecarSource, /crashKind: crash\.kind/);
@@ -325,6 +325,6 @@ test("sidecar crash reports carry the last stderr lines", () => {
   assert.doesNotMatch(runtimeSidecarSource, /finishTurn\([^)]*"PLAN_APPROVAL_INTERRUPTED"/);
   assert.match(
     runtimeSidecarSource,
-    /finishTurn\(sessionId, "aborted", errorCode, \{/,
+    /finishTurn\(sessionId, "aborted", undefined, \{\s*turnId: crashedTurnId,\s*sidecarCrashCode: errorCode,/,
   );
 });

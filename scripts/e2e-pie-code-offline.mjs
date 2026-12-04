@@ -604,10 +604,14 @@ desktopChecks: try {
         process.kill(pid, "SIGKILL");
       }
       await until(async () => !(await evaluate('Boolean(document.querySelector(".stop-btn"))')), "interrupted turn became idle");
-      await until(async () => await restartCount() > restarts, "replacement sidecar ready");
+      if (!probe.stopped) await until(async () => (await errorCount()) === 1, "crash error displayed once");
       assert.equal(await errorCount(), probe.stopped ? 0 : 1);
       assert.equal(await evaluate('document.querySelectorAll(".toast.error").length'), 0);
-      if (probe.stopped) await until(() => visible("Stopped"), "Stop outcome visible");
+      if (probe.stopped) {
+        await until(() => visible("Stopped"), "Stop outcome visible");
+        await sendPrompt(followUpPrompt);
+      }
+      await until(async () => await restartCount() > restarts, "replacement sidecar ready");
       const history = async () => (await invoke(IPC.invoke.sessionGet, probe.sessionId)).session.messages;
       const rows = await history();
       const recovered = rows.filter((entry) => entry.id === checkpoint.message.id);
@@ -627,7 +631,6 @@ desktopChecks: try {
         )?.click()`);
         return false;
       }, "reopened session shows the recovered reply");
-      if (probe.stopped) await sendPrompt(followUpPrompt);
       await until(() => visible(followUpReply), "follow-up reached the replacement sidecar");
       const settled = await until(async () => {
         const messages = await history();

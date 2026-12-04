@@ -201,11 +201,13 @@ test("a Stop acknowledged by crash recovery does not fail when its transport dis
   const handlers = new Map();
   const activeTurns = new Map([["target", "turn-1"]]);
   const stopped = [];
+  const crashed = new Map();
   let sidecar = {
     async call(method, params) {
       assert.equal(method, "agent.abort");
       assert.equal(params.turnId, "turn-1");
       assert.deepEqual(stopped, [["target", "turn-1"]]);
+      crashed.set(this, { turnId: "turn-1", settled: Promise.resolve() });
       sidecar = null;
       throw new Error("agent sidecar exited");
     },
@@ -214,6 +216,7 @@ test("a Stop acknowledged by crash recovery does not fail when its transport dis
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => null,
     getSidecar: () => sidecar,
+    sidecarRecovery: { crashedTurn: (transport) => crashed.get(transport) },
     getAgentHostBridge: () => null,
     activeTurns,
     logger: { app() {} },
@@ -229,4 +232,104 @@ test("a Stop acknowledged by crash recovery does not fail when its transport dis
   assert.deepEqual(await abort({ sessionId: "target" }), {
     ok: true, aborted: true, settledByCrash: true,
   });
+});
+
+test("Stop locks the visible turn before admission releases and does not stop a replacement", async () => {
+  const handlers = new Map();
+  const activeTurns = new Map([["target", "turn-1"]]);
+  const stopped = [];
+  const admission = Promise.withResolvers();
+  const crashedSidecar = { call() { assert.fail("must not call the dead transport"); } };
+  let sidecar = crashedSidecar;
+  let crash;
+  registerAgentIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => null,
+    getSidecar: () => sidecar,
+    sidecarRecovery: {
+      crashedTurn: (transport, sessionId, turnId) =>
+        transport === crashedSidecar && sessionId === "target" && turnId === "turn-1" ? crash : undefined,
+    },
+    getAgentHostBridge: () => null,
+    activeTurns,
+    logger: { app() {} },
+    acquireSessionOperation: () => admission.promise,
+    lockAbortReason: (...args) => stopped.push(args),
+    approvedExecutionIdsBySession: new Map(),
+    claimedExecutionSessions: new Map(),
+    agentExtensions: { cancelPrompts() {} },
+    cancelSessionTools() {},
+    async finishTurn() { assert.fail("crash recovery already settled the old turn"); },
+  });
+  const stop = handlers.get(IPC.invoke.agentAbort)({ sessionId: "target" });
+  assert.deepEqual(stopped, [["target", "turn-1"]]);
+  crash = { turnId: "turn-1", settled: Promise.resolve() };
+  sidecar = { call() { assert.fail("must not stop the replacement"); } };
+  activeTurns.set("target", "turn-2");
+  admission.resolve(() => {});
+  assert.deepEqual(await stop, { ok: true, aborted: true, settledByCrash: true });
+  assert.deepEqual(stopped, [["target", "turn-1"]]);
+});
+
+test("a new prompt waits for a restarting sidecar and does not throw a second failure when its admitted turn crashes", async () => {
+  const handlers = new Map();
+  const activeTurns = new Map();
+  const restarting = Promise.withResolvers();
+  const durableUserMessages = [];
+  let waited = false;
+  let crash;
+  let sidecar = null;
+  const replacement = {
+    setProjectInstructionRoot() {},
+    async call(method) {
+      assert.equal(method, "agent.prompt");
+      crash = { turnId: "turn-1", settled: Promise.resolve() };
+      sidecar = null;
+      throw new Error("agent sidecar exited before acknowledgement");
+    },
+  };
+  registerAgentIpc({
+    modeRuns: builtinModeRuns,
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => ({
+      async call(method, params) {
+        if (method === "settings.get") return {};
+        if (method === "session.get") return { session: { id: "target", messages: [] } };
+        if (method === "session.beginTurn") return { turnId: "turn-1" };
+        if (method === "session.appendMessage") {
+          durableUserMessages.push(params.message.content);
+          return {};
+        }
+        assert.fail(`unexpected RPC ${method}`);
+      },
+    }),
+    getSidecar: () => sidecar,
+    sidecarRecovery: {
+      waitForRestart: () => { waited = true; return restarting.promise; },
+      crashedTurn: (transport, sessionId, turnId) =>
+        transport === replacement && sessionId === "target" && turnId === "turn-1" ? crash : undefined,
+    },
+    getAgentHostBridge: () => null,
+    logger: { app() {} },
+    dataDir: "/unused-for-no-attachments",
+    activeTurns, activeTurnUsages: new Map(), completionNoticeTurns: new Set(),
+    recordTurnStart() {},
+    resolveAgentRuntimeLaunch: async () => ({
+      providerId: "provider", modelId: "model",
+      sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
+    }),
+    acquireSessionOperation: async () => () => {},
+    finishTurn: async () => { assert.fail("must not settle the already recovered turn again"); },
+    emitAgentEvent() {},
+    setNotificationViewingSessionId() {},
+  });
+  const prompt = handlers.get(IPC.invoke.agentPrompt)({ sessionId: "target", content: "hello" });
+  void prompt.catch(() => {});
+  await Promise.resolve();
+  assert.ok(waited);
+  assert.deepEqual(durableUserMessages, []);
+  sidecar = replacement;
+  restarting.resolve();
+  assert.deepEqual(await prompt, { accepted: true, turnId: "turn-1" });
+  assert.deepEqual(durableUserMessages, ["hello"]);
 });

@@ -8,7 +8,7 @@ import type { HostProcess } from "../host-process";
 import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
-import { registerAgentIpc } from "./agent-ipc";
+import { registerAgentIpc, type AgentIpcDependencies } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
 import { registerStartupAnimationIpc } from "./startup-animation-ipc";
@@ -59,6 +59,8 @@ export type RegisterIpcDependencies = {
   traySessions: ReturnType<typeof createTraySessions>;
   taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   getSidecar: () => AgentSidecar | null;
+  sidecarRecovery: AgentIpcDependencies["sidecarRecovery"];
+  cancelSessionTools: AgentIpcDependencies["cancelSessionTools"];
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
    * Resolves the remote backend router once it exists. Renderer IPC calls whose
@@ -452,11 +454,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
     getSidecar,
+    sidecarRecovery: dependencies.sidecarRecovery,
     getAgentHostBridge,
-    cancelSessionTools: (sessionId: string, reason?: string) => {
-      plugins.cancelSessionTools(sessionId, reason);
-      userMcp.cancelSessionCalls(sessionId);
-    },
+    cancelSessionTools: dependencies.cancelSessionTools,
     logger,
     agentExtensions,
     persistenceOutbox,

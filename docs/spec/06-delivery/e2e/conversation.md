@@ -604,10 +604,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Acceptance**: C (abort), F (persistence)
 - **Milestone**: M2
 - **Status**: Partially automated. `pnpm test:e2e:pie-code-offline --agent-crash`
-  runs the crash, reopen, queued follow-up and Stop/crash paths in isolated
-  Electron with a localhost model on macOS/Linux. Desktop integration tests
-  cover a running tool in a background session and a stale settlement
-  racing a successor. The full quit and long-history sequence remains manual.
+  runs the crash, reopen, queued follow-up, Stop/crash and direct follow-up
+  during restart paths in isolated Electron with a localhost model on
+  macOS/Linux. Desktop integration tests cover interruption before prompt
+  acknowledgement, native session settlement, outbox ordering, and a stale
+  settlement racing a successor. The full quit and long-history sequence
+  remains manual.
 
 ## E2E-SESSION-outbox-duplicate-id-does-not-drop-history
 

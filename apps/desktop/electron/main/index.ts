@@ -739,8 +739,7 @@ const planRuntime = createPlanRuntime({
   announceTurnEnded,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
   inflightCheckpointer,
-  persistInterruptionMessage: (sessionId, turnId, message) =>
-    eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
+  settleInterruptedTranscript: (...args) => eventPersistence.settleInterruptedTranscript(...args),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
@@ -794,6 +793,10 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
   if (!grant || grant.state !== "active") computerCursorOverlay.close();
 }
 
+const cancelSessionTools = (sessionId: string, reason?: string): void => {
+  plugins.cancelSessionTools(sessionId, reason);
+  userMcp.cancelSessionCalls(sessionId);
+};
 const sidecarRuntime = createSidecarRuntime({
   runtimeState,
   steeringReplies,
@@ -810,6 +813,7 @@ const sidecarRuntime = createSidecarRuntime({
   isQuitting: () => mainState.quitting,
   dataDir,
   agentExtensions,
+  cancelSessionTools,
   vendorOAuth,
   listRuntimeProviders,
   modelsDevCatalog,
@@ -955,6 +959,8 @@ function registerIpc() {
     getHost,
     publishComputerGrant,
     getSidecar,
+    sidecarRecovery: sidecarRuntime.recovery,
+    cancelSessionTools,
     getAgentHostBridge: () => mainState.agentHostBridge,
     getBackendRouter: () => startupState.backendRouter,
     getNotificationViewingSessionId: () => mainState.notificationViewingSessionId,
