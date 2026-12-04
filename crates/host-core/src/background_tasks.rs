@@ -767,15 +767,23 @@ mod tests {
         // The fail-closed path must have reclaimed the process, not released
         // it. The aborted wait means nobody reaps the child, so a surviving
         // zombie (kernel state Z, SIGKILL delivered) counts as reclaimed.
-        #[cfg(unix)]
+        // Linux only: the kernel state file is the proof; on macOS no
+        // equivalent in-process liveness read exists, so this platform
+        // carries no assertion here (the Windows job-handle paths have their
+        // own tests in background_tasks/windows_tests.rs).
+        #[cfg(target_os = "linux")]
         {
             let mut reclaimed = false;
             for _ in 0..40 {
-                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-                let state = stat.rsplit(')').next().unwrap_or("").trim();
-                if state.starts_with('Z') || state.starts_with('X') || stat.is_empty() {
-                    reclaimed = true;
-                    break;
+                // A failed read must NOT count as reclaimed: only a readable
+                // kernel state of Z (zombie) or X (dead) proves the SIGKILL
+                // landed and the tree is gone.
+                if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                    let state = stat.rsplit(')').next().unwrap_or("").trim();
+                    if state.starts_with('Z') || state.starts_with('X') {
+                        reclaimed = true;
+                        break;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -790,13 +798,34 @@ mod tests {
     /// must not keep the supervisor alive forever: the post-exit drain uses a
     /// deadline fixed at the observed exit, so continuous output cannot reset
     /// the clock (#2738 review).
+    /// Kills exactly the detached writer PID recorded by the
+    /// continuous-output test — even when an assertion fails before the
+    /// explicit cleanup runs. Killing by recorded PID (not a command-line
+    /// pattern) cannot touch concurrent tests or unrelated processes.
+    struct WriterGuard(std::path::PathBuf);
+    impl Drop for WriterGuard {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(&self.0) {
+                if let Ok(pid) = pid.trim().parse::<u32>() {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-9", &pid.to_string()])
+                        .status();
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn continuous_output_settles_on_the_fixed_post_exit_deadline() {
         let dir = tempfile::tempdir().unwrap();
         let shell = crate::tools::shell::default_shell_id();
-        let command =
-            "printf started; sh -c 'while :; do echo background-tick; sleep 0.05; done' &";
+        let pid_path = dir.path().join("writer.pid");
+        let command = format!(
+            "printf started; sh -c 'echo $$ > {}; while :; do echo background-tick; sleep 0.05; done' &",
+            pid_path.display(),
+        );
+        let command = command.as_str();
         let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
         let runner = tools::spawn_tool_runner(&config).await.unwrap();
         let mut registry = BackgroundTaskRegistry::default();
@@ -810,6 +839,9 @@ mod tests {
             runner,
             Arc::new(move || notify.notify_one()),
         );
+        // Armed before any assertion: the recorded writer PID is reclaimed
+        // even when a check below panics.
+        let writer = WriterGuard(pid_path.clone());
         tokio::time::timeout(Duration::from_secs(15), changed.notified())
             .await
             .expect("continuous output must not keep the task unsettled past the fixed deadline");
@@ -820,10 +852,35 @@ mod tests {
             String::from(output["stdout"].as_str().unwrap_or_default()).contains("started"),
             "pre-exit output must be preserved"
         );
-        // Clean up the detached writer loop so the test leaves nothing behind.
-        let _ = std::process::Command::new("pkill")
-            .args(["-f", "background-tick"])
-            .status();
+        // The detached writer PID is verified gone before the test ends; the
+        // guard above still reclaims it on any earlier failure path.
+        let recorded = std::fs::read_to_string(&pid_path)
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .expect("the writer must have recorded its PID");
+        let mut gone = false;
+        for _ in 0..40 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &recorded.to_string()])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(true);
+            if !alive {
+                gone = true;
+                break;
+            }
+            // Still alive: stop it and let the kernel reap it.
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &recorded.to_string()])
+                .status();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            gone,
+            "the supervisor's teardown must have reclaimed the detached writer"
+        );
+        drop(writer);
     }
 
     #[tokio::test]
