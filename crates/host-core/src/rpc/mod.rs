@@ -33,6 +33,8 @@ mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod visualization_tests;
 
 use std::io::{self, BufRead, BufReader as StdBufReader, Read, Write};

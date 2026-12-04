@@ -398,8 +398,12 @@ export function createSessionSlice({
     },
 
     selectSession: async (id, opts) => {
+      if (get().deletingSessionIds.has(id)) return;
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       const selection = runtime.beginSessionSelection(id, intent);
+      const selectionIsCurrent = () =>
+        runtime.isCurrentSessionSelection(selection) && runtime.navigationIntentIsCurrent(intent);
       const stateAtStart = get();
       const native = id.startsWith("native-pi:");
       const runningAtSelection = stateAtStart.runningSessions[id] === true;
@@ -453,7 +457,8 @@ export function createSessionSlice({
       };
 
       const alignWorkspace = async (session?: SessionSummary | null) => {
-        if (isRemoteSession(session)) return runtime.navigationIntentIsCurrent(intent);
+        if (!selectionIsCurrent()) return false;
+        if (isRemoteSession(session)) return true;
         const projectPath = session?.projectPath;
         if (projectPath) {
           if (
@@ -465,18 +470,16 @@ export function createSessionSlice({
             const workspace = await get().activateProject(projectPath, {
               navigationIntent: intent,
             });
-            if (!runtime.navigationIntentIsCurrent(intent)) return false;
+            if (!selectionIsCurrent()) return false;
             if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
           }
         } else if (get().workspace) {
           await get().clearProject({ navigationIntent: intent });
-          if (!runtime.navigationIntentIsCurrent(intent)) return false;
         }
-        return runtime.navigationIntentIsCurrent(intent);
+        return selectionIsCurrent();
       };
 
       try {
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
         const summary = get().sessions.find((session) => session.id === id);
         const detailOptions = {
           messageLimit: 100,
@@ -520,7 +523,7 @@ export function createSessionSlice({
           }
         } else {
           detail = await (detailPromise ?? readDetail());
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          if (!selectionIsCurrent()) return;
           if (
             !(await runtime.queueWorkspaceAlignment(() =>
               alignWorkspace(detail?.session),
@@ -530,8 +533,9 @@ export function createSessionSlice({
           }
         }
 
+        if (!selectionIsCurrent()) return;
         const cachedMessages = runtime.sessionTranscriptCache.get(id);
-        if (canShowCachedTranscript() && cachedMessages && runtime.navigationIntentIsCurrent(intent)) {
+        if (canShowCachedTranscript() && cachedMessages) {
           runtime.cacheSessionTranscript(
             id,
             cachedMessages,
@@ -545,7 +549,7 @@ export function createSessionSlice({
         }
 
         detail ??= await (detailPromise ?? readDetail());
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
+        if (!selectionIsCurrent()) return;
         if (detail.session && sessionReadLooksEmpty(detail.session)) {
           // A window read that comes back empty for a session the sidebar
           // counts as having history is not an empty conversation (#795). Ask
@@ -553,7 +557,7 @@ export function createSessionSlice({
           // the user already has and say so, instead of committing nothing and
           // leaving a blank pane behind.
           const reread = await readDetail();
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          if (!selectionIsCurrent()) return;
           if (reread.session && sessionReadLooksEmpty(reread.session)) {
             const retained =
               runtime.sessionTranscriptCache.get(id) ??
@@ -749,6 +753,7 @@ export function createSessionSlice({
         );
         if (
           latest &&
+          !get().deletingSessionIds.has(latest.id) &&
           sessionIsReusableEmpty(latest, {
             isolated,
             running: get().runningSessions[latest.id] === true,

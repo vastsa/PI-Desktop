@@ -37,6 +37,9 @@ const untouched = makeSession("untouched", "Untouched", 1);
 let sessions = [large, fallback, keep, untouched];
 let finishDelete;
 let deleteCalls = 0;
+let delayedReadId;
+let finishRead;
+let newTask;
 const ok = (data) => ({ ok: true, data });
 window.piDesktop = { platform: "darwin", on() { return () => {}; }, async invoke(channel, params) {
   if (channel === IPC.invoke.sessionDelete) {
@@ -54,10 +57,18 @@ window.piDesktop = { platform: "darwin", on() { return () => {}; }, async invoke
   }
   if (channel === IPC.invoke.sessionGet) {
     const session = sessions.find(({ id }) => id === params.id);
-    return ok({ session: session ? { ...session, messages: [{
+    const detail = ok({ session: session ? { ...session, messages: session.messageCount ? [{
       id: session.id + "-message", role: "user", content: session.title + " transcript",
       createdAt: session.createdAt, status: "complete",
-    }] } : null });
+    }] : [] } : null });
+    return params.id === delayedReadId
+      ? new Promise((resolve) => { finishRead = () => resolve(detail); })
+      : detail;
+  }
+  if (channel === IPC.invoke.sessionCreate) {
+    const session = { ...makeSession("new", params.title, 6), messageCount: 0 };
+    sessions = [session, ...sessions];
+    return ok({ session });
   }
   if (channel === IPC.invoke.sessionList) return ok({ sessions });
   if (channel === IPC.invoke.pluginViewClose) return ok({});
@@ -71,7 +82,7 @@ const app = createRoot(document.getElementById("root"));
 const noop = () => {};
 function Surface({ sidebar }) {
   const messages = useAppStore((state) => state.messages);
-  return <>{sidebar ? <Sidebar onToggleSidebar={noop} onNewTask={noop} sidebarToggleShortcut=""
+  return <>{sidebar ? <Sidebar onToggleSidebar={noop} onNewTask={() => { newTask = useAppStore.getState().newSession(); }} sidebarToggleShortcut=""
     sidebarWidth={275} onWidthChange={noop} onWidthCommit={noop} onResizeCollapse={noop} /> : null}
     <article>{messages.map(({ content }) => content).join(" ")}</article></>;
 }
@@ -126,6 +137,9 @@ window.sidebarDeleteProbe = async () => {
   confirmDelete(fallback.id, "batch-danger", "batch-delete");
   check(more(fallback.id).disabled && more(keep.id).disabled && deleteCalls === 3,
     "both rows must be marked pending before the first batch request settles");
+  await useAppStore.getState().selectSession(fallback.id);
+  check(useAppStore.getState().activeSessionId === keep.id,
+    "a queued session could be opened from outside the sidebar");
   finishDelete("Batch delete refused");
   await frame();
   check(!more(fallback.id).disabled && more(keep.id).disabled && deleteCalls === 4,
@@ -136,6 +150,34 @@ window.sidebarDeleteProbe = async () => {
   check(!row(keep.id) && row(fallback.id), "batch deletion did not preserve the failed row");
   check(document.querySelector("article").textContent === "Untouched transcript",
     "deleting the active conversation without navigating did not reveal the next one");
+
+  delayedReadId = fallback.id;
+  const pendingRead = useAppStore.getState().selectSession(fallback.id);
+  check(typeof finishRead === "function", "the transcript read did not reach the preload boundary");
+  confirmDelete(fallback.id);
+  finishDelete();
+  await frame();
+  check(!row(fallback.id), "the session was not deleted while its earlier read was pending");
+  finishRead();
+  await pendingRead;
+  await frame();
+  check(useAppStore.getState().activeSessionId === untouched.id &&
+    document.querySelector("article").textContent === "Untouched transcript",
+    "an earlier transcript read reopened a deleted session");
+
+  const empty = { ...makeSession("empty", "Empty draft", 5), messageCount: 0 };
+  sessions = [empty, ...sessions];
+  await useAppStore.getState().refreshSessions();
+  await useAppStore.getState().selectSession(empty.id);
+  await frame();
+  confirmDelete(empty.id);
+  click(document.querySelector('[data-nav="new-task"]'));
+  await newTask;
+  check(useAppStore.getState().activeSessionId === "new", "new task reused the pending empty draft");
+  finishDelete();
+  await frame();
+  check(!row(empty.id) && useAppStore.getState().activeSessionId === "new",
+    "delete completion replaced the new task");
   flushSync(() => app.unmount());
 };
 `;

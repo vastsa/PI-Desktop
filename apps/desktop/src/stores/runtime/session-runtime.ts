@@ -95,6 +95,7 @@ export type SessionRuntime = {
   ) => SessionConfiguration;
   queueWorkspaceAlignment: <T>(task: () => Promise<T>) => Promise<T>;
   beginSessionSelection: (id: string, intent: number) => SessionSelection;
+  discardSessionReads: (id: string) => void;
   isCurrentSessionSelection: (selection: SessionSelection) => boolean;
   isSessionSelectionPending: (sessionId: string) => boolean;
   clearSessionSelection: (selection: SessionSelection) => void;
@@ -172,7 +173,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     if (active && options?.messageBefore === undefined) return active;
     const previous = sessionTranscriptCache.get(id);
     const request = api.getSession(id, options).then((detail) => {
-      if (detail.session && options?.messageBefore === undefined) {
+      if (detail.session && sessionDetailLoads.get(id) === request) {
         const state = get();
         const liveMessages =
           sessionTranscriptCache.get(id) ?? state.retainedTranscripts[id];
@@ -462,6 +463,10 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
       const selection = { id, intent };
       pendingSessionSelection = selection;
       return selection;
+    },
+    discardSessionReads: (id) => {
+      if (pendingSessionSelection?.id === id) pendingSessionSelection = null;
+      sessionDetailLoads.delete(id);
     },
     isCurrentSessionSelection: (selection) =>
       pendingSessionSelection === selection,

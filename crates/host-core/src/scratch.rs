@@ -194,47 +194,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removal_detaches_large_scratch_before_recursive_cleanup() {
-        let dir = tempdir().unwrap();
-        let session = session_dir(dir.path(), "large").unwrap();
-        let other = session_dir(dir.path(), "other").unwrap();
-        std::fs::create_dir_all(&session).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("keep"), "other session").unwrap();
-        for file in 0..2_048 {
-            std::fs::File::create(session.join(file.to_string())).unwrap();
-        }
-
-        remove_session_dir(dir.path(), "large");
-
-        assert!(!session.exists());
-        let detached = std::fs::read_dir(base_dir(dir.path()))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path != &other)
-            .expect("recursive removal must not run before the request can return");
-        assert!(detached.join("2047").is_file());
-        std::fs::create_dir(&session).unwrap();
-        std::fs::write(session.join("keep"), "reused path").unwrap();
-
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while detached.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("background cleanup did not finish");
-        assert_eq!(
-            std::fs::read_to_string(session.join("keep")).unwrap(),
-            "reused path"
-        );
-        assert_eq!(
-            std::fs::read_to_string(other.join("keep")).unwrap(),
-            "other session"
-        );
-    }
-
-    #[tokio::test]
     async fn sweep_resumes_interrupted_cleanup_without_removing_live_scratch() {
         let dir = tempdir().unwrap();
         let live = session_dir(dir.path(), "live").unwrap();
