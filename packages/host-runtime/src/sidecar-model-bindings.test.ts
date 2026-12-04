@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { DesktopAgentRuntime } from "../../agent-runtime/src/runtime.js";
 import { AgentSidecar } from "./agent-sidecar.js";
@@ -144,7 +145,7 @@ it("revokes real reverse OAuth after the failed parent's last writer teardown", 
   const provider = (id: string) => ({ id, modelId: id, name: id, baseUrl: "https://fixture.invalid/v1", apiKey: "fixture",
     supportsReasoning: false, supportedThinkingLevels: ["off" as const] });
   const runtime = new DesktopAgentRuntime({
-    sessionId: "session", mode: "agent", thinkingLevel: "off", provider: provider("A"), workspaceRoot: process.env.TEMP,
+    sessionId: "session", mode: "agent", thinkingLevel: "off", provider: provider("A"), workspaceRoot: tmpdir(),
     subagents: [{ name: "writer", description: "Writer fixture", tools: ["Write"], prompt: "Write a file", source: "builtin" }],
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: { async call<T>(method: string): Promise<T> {
