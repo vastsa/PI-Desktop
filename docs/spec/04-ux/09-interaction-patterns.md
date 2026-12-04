@@ -1178,11 +1178,11 @@ no eligible rows the sidebar does not request the collaboration list.
   call stays a header row until the user opens it, including the literal final
   item of the last activity group. With `Show thinking` on, only the reasoning a
   live turn is still streaming starts expanded; completed rows start folded and
-  open on user action, or stay open when `Auto-fold finished thinking` is off. A
-  folded row shows only the Thinking indicator, with no excerpt.
-  With `Show thinking` off, no completed reasoning row renders; only a live
-  whole-run TextShimmer `Thinking` indicator remains while reasoning streams.
-  Stored reasoning is retained and reappears when the preference is turned back on.
+  open on user action, or stay open when `Auto-fold finished thinking` is off.
+  Both states show the latest excerpt in the header. With `Show thinking` off,
+  only the active reasoning row appears as a non-interactive status with the
+  live excerpt. Other reasoning rows are hidden in place and reappear when the
+  preference is turned back on. Tool rows keep their own visibility and controls.
   A group and its reasoning answer to their own switches: neither inherits the
   other's state, so folding a group hides the expanded reasoning inside it.
 - Activating a group or item header toggles only that level. Closing a parent

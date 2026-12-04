@@ -1985,9 +1985,8 @@ this does not claim an installed full-app settings journey.
   reports `Running`, `Finished`, `Stopped`, or `Failed` with failure and stop
   outranking a normal finish, reads `Thinking` while the live step is reasoning,
   never repeats the current command, and omits the duration when none was
-  recorded. When `Show thinking` is off, no completed reasoning row renders; only
-  the live TextShimmer `Thinking` indicator remains while reasoning streams, and
-  turning it back on restores the completed rows. Parent, child and sibling
+  recorded. With `Show thinking` off, only the live `Thinking` status and its
+  excerpt appear. Turning it back on reveals the completed reasoning rows. Parent, child and sibling
   choices are independent; closing/reopening a parent preserves descendants, and
   streaming/completion does not override user-owned choices. Retained-pane
   remounts preserve choices; renderer restart reapplies defaults while tool names,
@@ -4686,11 +4685,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   disclosure lists tools, commands, thinking and progress in transcript order,
   and tool details stay collapsed. In every mode confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
-  rows under it. Turn `Show thinking` off and confirm no completed reasoning row
-  remains and only a live whole-run TextShimmer `Thinking` indicator appears
-  while reasoning streams, with no spinner, pulsing dot or per-character
-  animation and a static presentation under reduced motion; turn it back on and
-  confirm the completed rows return. Select each `Transcript display` value,
+  rows under it. Stream one partial reasoning block, then finish it and send
+  several more blocks inside the same 100 ms window. Inspect the header at the
+  first deadline. Toggle `Show thinking` off while the turn is still reasoning,
+  click the compact status, and verify that tools keep their controls. Let the
+  turn settle with a partial block remaining, then turn the preference back on
+  and expand the final Thinking row. Repeat with a reasoning-only turn to check
+  the empty process and with reduced motion to check the static excerpt.
+  Select each `Transcript display` value,
   restart, and confirm it persists; remove the saved value and confirm it
   defaults to Fully folded. Confirm the header reads running, finished, stopped,
   or failed for each case, names compaction and recovery while those stages are
@@ -4741,9 +4743,15 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   only status, duration and direct tool/search count, with the caret immediately
   after the tool count, a hairline under the row, text-colour-only hover, and no
   issue count. Nested group headers and run rows share the turn header's left
-  edge. When `Show thinking` is off, no completed reasoning row renders, and only
-  the live whole-run TextShimmer `Thinking` indicator remains while reasoning
-  streams; turning it back on restores the rows. No item payload opens itself
+  edge. The Thinking header changes only after a full 24-code-point block and
+  one 100 ms window, showing the latest full block with a leading ellipsis when
+  earlier reasoning was omitted. Each commit rises once, with a static pass
+  under reduced motion. Turning `Show thinking` off leaves the current excerpt
+  as a status with no caret or click action and hides the other reasoning rows in
+  place. Tool rows remain available. Settling hides all reasoning with the
+  preference off and an empty process takes no space. Turning it back on restores
+  the disclosures, the final static excerpt including the partial tail, and the
+  full reasoning body when opened. No item payload opens itself
   except the display mode's Thinking default: a tool/search row stays closed until
   the user opens it.
   Parent/child/sibling states remain independent, pane-owned user choices survive
@@ -4765,14 +4773,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Automation:** `pnpm test:e2e:transcript` covers the command-first and
   fully-folded layouts, group-to-group handoff while the turn continues,
   active-to-completed process disclosure, automatic folding and reading holds,
-  and the activity issue
+  batched reasoning excerpts and preference transitions, and the activity issue
   counter's inline layout at 320/800px and 100%/150% zoom in English and
   Simplified Chinese; `pnpm test:e2e:transcript-disclosure` verifies manual-open
   retention and viewport anchoring; `apps/desktop/test/turn-process.test.mjs`
   covers mode segmentation, `apps/desktop/test/activity-group-folding.test.mjs`
   covers the settled group defaults and the issue-counter contract,
   `apps/desktop/test/transcript-display-modes-ui.test.mjs` covers
-  the renderer's mode wiring, Thinking defaults and TextShimmer,
+  the renderer's mode wiring and Thinking defaults,
   `apps/desktop/test/turn-process-header.test.mjs` covers the top-level header's
   status/duration/tool-count composition and the absence of issue counts,
   `apps/desktop/test/turn-process-header-style.test.mjs` covers its hairline and
