@@ -63,6 +63,8 @@ export class PersistenceOutbox {
   private readonly now: () => number;
   private readonly maxDeadLetters: number;
   private entries: MessageAppend[] = [];
+  private finalAttempt: MessageAppend | null = null;
+  private pendingQuarantine: PendingQuarantine | null = null;
   private deadLetters: QuarantinedAppend[] = [];
   private flushing: Promise<void> | null = null;
   private readonly mutationDrains = new Map<string, number>();
@@ -95,9 +97,12 @@ export class PersistenceOutbox {
     getHost: () => HostProcess | null,
   ): Promise<void> {
     await this.loaded;
-    const existing = this.entries.findIndex((item) => item.key === entry.key && !isPendingQuarantine(item));
+    const existing = this.entries.findLastIndex((item) => item.key === entry.key && item !== this.finalAttempt);
     if (existing >= 0) this.entries[existing] = entry;
-    else {
+    else if (this.finalAttempt?.key === entry.key && this.entries[0] === this.finalAttempt) {
+      // Keep both snapshots durable until the last attempt chooses whether to archive the older one.
+      this.entries.splice(1, 0, entry);
+    } else {
       if (this.entries.length >= MAX_ENTRIES) await this.flush(getHost);
       if (this.entries.length >= MAX_ENTRIES) {
         this.logger("error", "session persistence outbox is full", {
@@ -110,7 +115,7 @@ export class PersistenceOutbox {
       }
       this.entries.push(entry);
     }
-    await this.persist();
+    await this.persistQueue();
     void this.flush(getHost).catch((error: unknown) => {
       this.logger("error", "session persistence background flush failed", String(error));
     });
@@ -133,10 +138,12 @@ export class PersistenceOutbox {
   async dropSession(sessionId: string): Promise<void> {
     await this.loaded;
     const next = this.entries.filter((entry) => entry.sessionId !== sessionId);
+    const dropPending = this.pendingQuarantine?.sessionId === sessionId;
     if (this.headRetry?.entry.sessionId === sessionId) this.headRetry = null;
-    if (next.length !== this.entries.length) {
+    if (dropPending) this.pendingQuarantine = null;
+    if (next.length !== this.entries.length || dropPending) {
       this.entries = next;
-      await this.persist();
+      await this.persistQueue();
     }
     await this.persistDeadLetters((entries) => {
       const retained = entries.filter((entry) => entry.sessionId !== sessionId);
@@ -167,7 +174,7 @@ export class PersistenceOutbox {
     this.mutationDrains.set(sessionId, (this.mutationDrains.get(sessionId) ?? 0) + 1);
     try {
       await this.flush(getHost);
-      if (this.entries.some((entry) => entry.sessionId === sessionId)) {
+      if (this.pendingQuarantine?.sessionId === sessionId || this.entries.some((entry) => entry.sessionId === sessionId)) {
         throw Object.assign(new Error("Session mutation requires pending transcript appends to reach the host"), {
           errorCode: ErrorCodes.HOST_UNAVAILABLE,
         });
@@ -180,16 +187,13 @@ export class PersistenceOutbox {
   }
 
   size(): number {
-    return this.entries.length;
+    return this.entries.length + (this.pendingQuarantine ? 1 : 0);
   }
 
   private async flushLoop(getHost: () => HostProcess | null): Promise<void> {
+    if (this.pendingQuarantine) await this.finishQuarantine(this.pendingQuarantine);
     while (this.entries.length > 0) {
       const current = this.entries[0];
-      if (isPendingQuarantine(current)) {
-        await this.finishQuarantine(current);
-        continue;
-      }
       const currentHost = getHost();
       if (!currentHost || !currentHost.isAvailable()) return;
       // Bounded backoff: a head that just failed is not retried on every
@@ -201,6 +205,10 @@ export class PersistenceOutbox {
         this.headRetry.nextAttemptAt > this.now()
       ) {
         return;
+      }
+      if (!this.pendingQuarantine && this.headRetry?.entry === current &&
+          this.headRetry.attempts >= MAX_TRANSIENT_ATTEMPTS - 1) {
+        this.finalAttempt = current;
       }
       try {
         await currentHost.call(current.usage ? "session.recordUsage" : "session.appendMessage", {
@@ -245,9 +253,9 @@ export class PersistenceOutbox {
           // A deleted session can be enqueued again before its old call settles.
           if (this.entries[0] !== current && this.headRetry?.entry !== current) continue;
           const attempts = this.noteTransientFailure(current, currentHost);
-          if (attempts < MAX_TRANSIENT_ATTEMPTS) {
+          if (attempts < MAX_TRANSIENT_ATTEMPTS || this.pendingQuarantine) {
             // Transient failure (host busy/overloaded/pipe dead). Keep the head
-            // and retry it after this attempt's backoff.
+            // for retry, also while an earlier archive transfer is blocked.
             this.logger("warn", "session persistence flush paused", {
               key: current.key,
               sessionId: current.sessionId,
@@ -261,51 +269,69 @@ export class PersistenceOutbox {
           // An error the outbox cannot classify as permanent or as a
           // duplicate recurs on every retry. Quarantine the head instead of
           // blocking the whole application queue behind it forever (#1560).
-          this.stageQuarantine(current, error);
+          await this.quarantine(current, error);
           continue;
         }
+      } finally {
+        this.finalAttempt = null;
       }
       // A newer snapshot may have replaced this key while the host wrote it.
       // Only remove the exact entry acknowledged by that write.
       if (this.entries[0] === current) this.entries.shift();
       this.headRetry = null;
-      await this.persist();
+      await this.persistQueue();
     }
   }
 
   /** Count one failure of the given head and schedule its next attempt. */
   private noteTransientFailure(entry: MessageAppend, host: HostProcess): number {
-    const attempts = (this.headRetry?.entry === entry ? this.headRetry.attempts : 0) + 1;
+    const attempts = Math.min(
+      (this.headRetry?.entry === entry ? this.headRetry.attempts : 0) + 1,
+      MAX_TRANSIENT_ATTEMPTS,
+    );
     const backoff = Math.min(RETRY_BACKOFF_MS * 2 ** (attempts - 1), MAX_RETRY_BACKOFF_MS);
     this.headRetry = { entry, attempts, nextAttemptAt: this.now() + backoff, host };
     return attempts;
   }
 
-  private stageQuarantine(entry: MessageAppend, error: unknown): void {
+  private async quarantine(entry: MessageAppend, error: unknown): Promise<void> {
     const pending: PendingQuarantine = {
       ...entry,
       pendingQuarantineId: randomUUID(),
       quarantinedAt: new Date(this.now()).toISOString(),
       reason: String(error),
     };
-    if (this.entries[0] === entry) this.entries[0] = pending;
-    else this.entries.unshift(pending); // Preserve a newer snapshot of the same key.
+    if (this.entries[0] === entry) this.entries.shift();
     this.headRetry = null;
+    this.pendingQuarantine = pending;
+    await this.finishQuarantine(pending);
   }
 
   private async finishQuarantine(entry: PendingQuarantine): Promise<void> {
     // Commit the transfer identity and payload to the source before archiving.
-    await this.persist();
+    await this.persistQueue();
     const { pendingQuarantineId, ...letter } = entry;
     let discarded: QuarantinedAppend[] = [];
-    await this.persistDeadLetters((entries) => {
-      if (this.entries[0] !== entry || entries.some((item) => item.quarantineId === pendingQuarantineId)) {
-        return entries;
-      }
-      const next = [...entries, { ...letter, quarantineId: pendingQuarantineId }];
-      discarded = next.splice(0, Math.max(0, next.length - this.maxDeadLetters));
-      return next;
-    });
+    try {
+      await this.persistDeadLetters((entries) => {
+        if (this.pendingQuarantine !== entry || entries.some((item) => item.quarantineId === pendingQuarantineId)) {
+          return entries;
+        }
+        const next = [...entries, { ...letter, quarantineId: pendingQuarantineId }];
+        discarded = next.splice(0, Math.max(0, next.length - this.maxDeadLetters));
+        return next;
+      });
+    } catch (error: unknown) {
+      if (!(error instanceof Error) || !("syscall" in error)) throw error;
+      // Only archive I/O can be deferred: the active queue already holds a durable copy.
+      this.logger("error", "session persistence archive write failed; append retained", {
+        key: entry.key,
+        sessionId: entry.sessionId,
+        file: this.deadLetterPath,
+        data: String(error),
+      });
+      return;
+    }
     for (const dropped of discarded) {
       this.logger("warn", "session persistence outbox dead letter discarded", {
         key: dropped.key,
@@ -314,8 +340,8 @@ export class PersistenceOutbox {
         file: this.deadLetterPath,
       });
     }
-    if (this.entries[0] !== entry) return; // The session was deleted during the write.
-    await this.persist(entry);
+    if (this.pendingQuarantine !== entry) return; // The session was deleted during the write.
+    await this.persistQueue(entry);
     this.logger("error", "session persistence flush quarantined entry", {
       key: entry.key,
       sessionId: entry.sessionId,
@@ -403,13 +429,17 @@ export class PersistenceOutbox {
         return;
       }
       if (!Array.isArray(parsed)) throw new Error("Invalid session persistence outbox: expected an array");
-      this.entries = parsed.map((value) => {
+      for (const value of parsed) {
         const entry = decodeAppend(value);
-        if ("pendingQuarantineId" in entry && !isPendingQuarantine(entry)) {
-          throw new Error("Invalid session persistence pending quarantine");
+        if ("pendingQuarantineId" in entry) {
+          if (this.pendingQuarantine || !isPendingQuarantine(entry)) {
+            throw new Error("Invalid session persistence pending quarantine");
+          }
+          this.pendingQuarantine = entry;
+        } else {
+          this.entries.push(entry);
         }
-        return entry;
-      });
+      }
     } catch (error: unknown) {
       if (!isMissingFile(error)) {
         this.logger("warn", "session persistence outbox load failed", String(error));
@@ -446,14 +476,15 @@ export class PersistenceOutbox {
     }
   }
 
-  private async persist(archived?: PendingQuarantine): Promise<void> {
+  private async persistQueue(completedQuarantine?: PendingQuarantine): Promise<void> {
     const write = this.persistChain.then(async () => {
       await mkdir(dirname(this.path), { recursive: true });
-      const entries = archived ? this.entries.filter((entry) => entry !== archived) : this.entries;
+      const pending = this.pendingQuarantine;
+      const entries = pending && pending !== completedQuarantine ? [...this.entries, pending] : this.entries;
       await writeFile(this.tempPath, `${JSON.stringify(entries.map(encodeBinaryStorage))}\n`, "utf8");
       await rename(this.tempPath, this.path);
       // A failed cleanup must stay visible to a later flush or session deletion.
-      if (archived && this.entries[0] === archived) this.entries.shift();
+      if (completedQuarantine && this.pendingQuarantine === completedQuarantine) this.pendingQuarantine = null;
     });
     this.persistChain = write.catch(() => undefined);
     await write;

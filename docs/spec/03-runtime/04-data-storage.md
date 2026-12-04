@@ -1989,10 +1989,21 @@ after the archive commits. A later flush can finish an interrupted transfer
 after restart, even without a live host. The ID distinguishes an already
 archived transfer from an independent append with the same message key. Both
 files remain JSON arrays and legacy entries without a transfer ID still load.
+An older build does not recognize a pending transfer and may replay it; finish
+the transfer before downgrading.
+
+The final host attempt keeps its older snapshot if a same-key update arrives
+before the outcome is known. If interrupted before the decision is committed,
+that snapshot is still available for normal retry. One such older snapshot or
+pending transfer can be retained in addition to the enqueue capacity. If
+writing the archive fails, the outbox logs the failure and keeps the transfer
+pending while later valid appends can still reach the host. A second refusing
+append stays in retry until the pending transfer can be finished.
+
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed
-replacement rejects the persistence operation instead of reporting success.
+active-queue replacement rejects the persistence operation.
 This prevents process termination during clearing from truncating recovery
 files. Existing corrupt files still fail closed without rewriting their bytes.
 When the 1024-entry cap remains

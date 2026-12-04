@@ -657,18 +657,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session.persistence.outbox.is.full`. 4) Confirm
   `session-message-outbox.dead-letter.json` holds that key with its payload and
   error, and that `session-message-outbox.json` drops below the cap. 5) Restart
-  the app and confirm the quarantined append is not replayed. 6) In an
-  isolated profile with synthetic appends, repeat with an archive write error
-  and with process termination immediately before and after the archive
-  rename. Remove the write fault, reopen the queue, and enqueue a new snapshot
-  with the same key.
+  the app and confirm the quarantined append is not replayed. Deleting its
+  session removes its dead letter. 6) Repeat in an isolated profile with
+  synthetic appends. Keep the archive path unwritable across a restart and
+  flush unrelated appends. Restore writes and finish the transfer. Terminate
+  the process immediately before and after the archive rename. Also interrupt
+  before the initial transfer record is committed after a same-key update
+  arrives during the final host attempt.
 - **Expected**: The failing append is paused four times with a growing backoff
   and quarantined on the fifth consecutive failure, then skipped. Later
   appends from every session drain, no enqueue is rejected with `outbox is
   full`, and the queued outbox file empties. The dead letter survives a
-  restart without being replayed. The write error is diagnosable. At each
-  interruption point the rejected snapshot is archived exactly once, and the
-  new snapshot still reaches the host.
+  restart without being replayed. The archive write error is diagnosable and
+  unrelated appends still reach the host. At each interruption point the
+  rejected snapshot is archived exactly once if the host continues refusing
+  it, and the new snapshot still reaches the host.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, ADR 0041, D318, D444, D597, D656
 - **Acceptance**: F (persistence)

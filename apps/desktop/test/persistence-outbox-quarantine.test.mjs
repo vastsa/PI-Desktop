@@ -32,8 +32,8 @@ async function retryFourTimes(dir, host, { logger = silent, ...options } = {}) {
   return outbox;
 }
 
-for (const boundary of ["before", "after"]) {
-  test(`restart ${boundary} the archive rename recovers the rejected append exactly once`, async (t) => {
+for (const boundary of ["before archive rename", "after archive rename", "before source handoff"]) {
+  test(`restart ${boundary} recovers the rejected append exactly once`, async (t) => {
     const dir = await seedQueue(t);
     // Older archives have no transfer ID, even when the key and payload match.
     const previous = { ...rejected, quarantinedAt: "2026-01-01T00:00:00Z", reason: "earlier rejection" };
@@ -42,41 +42,62 @@ for (const boundary of ["before", "after"]) {
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import fs from "node:fs/promises";
       import { syncBuiltinESMExports } from "node:module";
-      const [moduleUrl, dir, archivePath, boundary] = process.argv.slice(1);
+      const [moduleUrl, dir, archivePath, queuePath, boundary] = process.argv.slice(1);
       const rename = fs.rename;
+      let finalRefusal = false;
       fs.rename = async (from, to) => {
-        if (to === archivePath && boundary === "before") process.exit(77);
+        if (to === queuePath && finalRefusal) process.exit(77);
+        if (to === archivePath && boundary === "before archive rename") process.exit(77);
         await rename(from, to);
-        if (to === archivePath && boundary === "after") process.exit(77);
+        if (to === archivePath && boundary === "after archive rename") process.exit(77);
       };
       syncBuiltinESMExports();
       const { PersistenceOutbox } = await import(moduleUrl);
       let now = 0;
       const outbox = new PersistenceOutbox(dir, () => {}, { now: () => now });
-      const host = { isAvailable: () => true, call: async () => { throw new Error("host busy"); } };
+      let attempts = 0;
+      const host = { isAvailable: () => true, call: async () => {
+        if (boundary === "before source handoff" && ++attempts === 5) {
+          await outbox.enqueue(${JSON.stringify(updated)}, () => host);
+          finalRefusal = true;
+        }
+        throw new Error("host busy");
+      } };
       for (let attempt = 0; attempt < 5; attempt++) {
         await outbox.flush(() => host);
         now += 60_000;
       }
-    `, moduleUrl, dir, join(dir, archiveFile), boundary], { encoding: "utf8", timeout: 10_000 });
-    assert.equal(child.status, 77, child.stderr || "the child must reach the archive rename");
+    `, moduleUrl, dir, join(dir, archiveFile), join(dir, queueFile), boundary], { encoding: "utf8", timeout: 10_000 });
+    assert.equal(child.status, 77, child.stderr || "the child must reach the interrupted handoff");
 
-    if (boundary === "after") await mkdir(join(dir, `${archiveFile}.tmp`));
-    const recovered = new PersistenceOutbox(dir, silent);
-    await recovered.enqueue(updated, () => null);
-    await recovered.flush(() => null);
+    if (boundary === "after archive rename") await mkdir(join(dir, `${archiveFile}.tmp`));
+    const delivered = [];
+    const host = {
+      isAvailable: () => true,
+      call: async (_method, { message }) => {
+        if (boundary === "before source handoff" && message.text === "original") throw new Error("host busy");
+        delivered.push(message);
+      },
+    };
+    if (boundary === "before source handoff") {
+      // Before the handoff commits, the old snapshot must still survive as a regular retry.
+      const recovered = await retryFourTimes(dir, host);
+      await recovered.flush(() => host);
+      assert.deepEqual(delivered, [updated.message, healthy.message]);
+    } else {
+      const recovered = new PersistenceOutbox(dir, silent);
+      await recovered.enqueue(updated, () => null);
+      await recovered.flush(() => null);
+      await new PersistenceOutbox(dir, silent).flush(() => host);
+      assert.deepEqual(delivered, [healthy.message, updated.message]);
+    }
     const archive = await readEntries(dir, archiveFile);
     assert.equal(archive.length, 2, "only the interrupted transfer is added to the legacy archive");
     assert.deepEqual(archive[0], previous);
     assert.deepEqual(archive[1].message, rejected.message);
     assert.match(archive[1].reason, /host busy/);
 
-    const delivered = [];
-    const host = { isAvailable: () => true, call: async (_method, { message }) => delivered.push(message) };
-    await new PersistenceOutbox(dir, silent).flush(() => host);
-    assert.deepEqual(delivered, [healthy.message, updated.message]);
     assert.deepEqual(await readEntries(dir, queueFile), []);
-    assert.deepEqual(await readEntries(dir, archiveFile), archive);
   });
 }
 
@@ -86,7 +107,7 @@ test("an archive write failure keeps the append recoverable after restart", asyn
   const outbox = await retryFourTimes(dir, host);
   const blocked = join(dir, `${archiveFile}.tmp`);
   await mkdir(blocked);
-  await assert.rejects(outbox.flush(() => host), { path: blocked });
+  await outbox.flush(() => host);
   await rmdir(blocked);
 
   const recovered = new PersistenceOutbox(dir, silent);
@@ -97,6 +118,26 @@ test("an archive write failure keeps the append recoverable after restart", asyn
   assert.deepEqual(await readEntries(dir, queueFile), [healthy]);
 });
 
+test("a persistent archive write fault does not block unrelated appends after restart", async (t) => {
+  const dir = await seedQueue(t);
+  const rejecting = { isAvailable: () => true, call: async () => { throw new Error("host busy"); } };
+  const outbox = await retryFourTimes(dir, rejecting);
+  const blocked = join(dir, `${archiveFile}.tmp`);
+  await mkdir(blocked);
+  await outbox.flush(() => rejecting);
+
+  const recovered = new PersistenceOutbox(dir, silent);
+  const delivered = [];
+  const host = { isAvailable: () => true, call: async (_method, { message }) => delivered.push(message) };
+  await recovered.flush(() => host);
+  assert.deepEqual(delivered, [healthy.message]);
+
+  await rmdir(blocked);
+  await recovered.flush(() => null);
+  assert.deepEqual((await readEntries(dir, archiveFile)).map((entry) => entry.message), [rejected.message]);
+  assert.deepEqual(await readEntries(dir, queueFile), []);
+});
+
 test("a failed archive write cannot evict older recovery records if the rejected session is deleted", async (t) => {
   const dir = await seedQueue(t, [rejected]);
   const previous = { ...healthy, quarantinedAt: "2026-01-01T00:00:00Z", reason: "earlier rejection" };
@@ -105,7 +146,7 @@ test("a failed archive write cannot evict older recovery records if the rejected
   const outbox = await retryFourTimes(dir, host, { maxDeadLetters: 1 });
   const blocked = join(dir, `${archiveFile}.tmp`);
   await mkdir(blocked);
-  await assert.rejects(outbox.flush(() => host), { path: blocked });
+  await outbox.flush(() => host);
   await rmdir(blocked);
 
   await outbox.dropSession(rejected.sessionId);
@@ -117,14 +158,19 @@ test("a background archive failure is logged and a later flush finishes the tran
   const dir = await seedQueue(t, [rejected]);
   const failure = Promise.withResolvers();
   const logger = (level, message, data) => {
-    if (level === "error" && message === "session persistence background flush failed") failure.resolve(data);
+    if (level === "error" && message === "session persistence archive write failed; append retained") {
+      failure.resolve(data);
+    }
   };
   const host = { isAvailable: () => true, call: async () => { throw new Error("host busy"); } };
   const outbox = await retryFourTimes(dir, host, { logger });
   const blocked = join(dir, `${archiveFile}.tmp`);
   await mkdir(blocked);
   await outbox.enqueue(healthy, () => host);
-  assert.ok((await failure.promise).includes(blocked));
+  const diagnostic = await failure.promise;
+  assert.equal(diagnostic.key, rejected.key);
+  assert.ok(diagnostic.data.includes(blocked));
+  await outbox.flush(() => null);
   await rmdir(blocked);
 
   await outbox.flush(() => null);
@@ -174,4 +220,41 @@ test("invalid pending transfer metadata prevents recovery from overwriting the q
   const host = { isAvailable: () => true, call: async () => assert.fail("an incomplete transfer must not be replayed") };
   await assert.rejects(outbox.flush(() => host), /invalid session persistence pending quarantine/i);
   assert.deepEqual(await readEntries(dir, queueFile), [{ ...rejected, pendingQuarantineId: "incomplete-transfer" }]);
+});
+
+test("a full queue retains only one extra snapshot during an interrupted handoff", { timeout: 5_000 }, async (t) => {
+  const backlog = Array.from({ length: 1023 }, (_, id) => ({
+    ...healthy, key: `message:t:${id}`, message: { id: String(id) },
+  }));
+  const dir = await seedQueue(t, [rejected, ...backlog]);
+  const started = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  let attempts = 0;
+  const host = {
+    isAvailable: () => attempts < 5,
+    call: async () => {
+      if (++attempts === 5) {
+        started.resolve();
+        await blocked.promise;
+      }
+      throw new Error("host busy");
+    },
+  };
+  const outbox = await retryFourTimes(dir, host);
+  await mkdir(join(dir, `${archiveFile}.tmp`));
+  const flush = outbox.flush(() => host);
+  await started.promise;
+  const latest = { ...updated, message: { id: "one", text: "latest" } };
+  try {
+    await outbox.enqueue(updated, () => host);
+    await outbox.enqueue(latest, () => host);
+    assert.deepEqual(await readEntries(dir, queueFile), [rejected, latest, ...backlog]);
+  } finally {
+    blocked.resolve();
+  }
+  await flush;
+
+  const retained = await readEntries(dir, queueFile);
+  assert.deepEqual(retained.slice(0, -1), [latest, ...backlog]);
+  assert.deepEqual(retained.at(-1).message, rejected.message);
 });
