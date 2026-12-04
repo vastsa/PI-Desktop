@@ -1,7 +1,9 @@
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { PluginMcpServerContrib } from "@pi-desktop/plugin-sdk";
+import { waitForMcpConnection } from "./mcp-call-registry.ts";
 import { minimalChildEnv } from "./child-process-env.ts";
+import { createHttpTransportWithLegacyFallback } from "./mcp-legacy-sse.ts";
 import {
   MCP_STDIO_HOST_ENV_KEYS,
   decodeMcpStderr,
@@ -62,7 +64,7 @@ export type McpTransportHandlers = {
   onClose: (reason: string) => void;
 };
 
-type McpError = Error & { code?: string };
+type McpError = Error & { code?: string; status?: number };
 
 function mcpError(code: string, message: string): McpError {
   const error = new Error(message) as McpError;
@@ -469,7 +471,9 @@ function createHttpTransport(
             } catch {
               // The status is sufficient for the structured MCP error.
             }
-            throw mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);
+            const error = mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);
+            error.status = response.status;
+            throw error;
           }
           const nextSession = response.headers.get("mcp-session-id");
           if (nextSession && new URL(url).origin === initialOrigin) sessionId = nextSession;
@@ -585,21 +589,7 @@ export class McpServerClient {
 
   async callTool(toolName: string, args: unknown, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
-    const connecting = this.connect();
-    if (signal) {
-      let rejectAbort!: (error: Error) => void;
-      const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
-      const abort = () => rejectAbort(mcpError("TOOL_ABORTED", "mcp tool call aborted"));
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      try {
-        await Promise.race([connecting, aborted]);
-      } finally {
-        signal.removeEventListener("abort", abort);
-      }
-    } else {
-      await connecting;
-    }
+    await waitForMcpConnection(this.connect(), signal);
     if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
     const started = Date.now();
     try {
@@ -700,16 +690,18 @@ export class McpServerClient {
         handlers,
       );
     }
-    return createHttpTransport(
-      {
-        url: String(this.opts.server.url ?? ""),
-        headers: this.opts.values,
-        timeoutMs,
-        fetchImpl: this.opts.fetchImpl,
-        assertUrlAllowed: this.opts.assertUrlAllowed,
-      },
-      handlers,
-    );
+    const httpOptions = {
+      url: String(this.opts.server.url ?? ""),
+      headers: this.opts.values,
+      timeoutMs,
+      fetchImpl: this.opts.fetchImpl ?? globalThis.fetch,
+      assertUrlAllowed: this.opts.assertUrlAllowed,
+    };
+    // Servers still on the 2024-11-05 HTTP+SSE transport reject the
+    // streamable initialize POST (issue #2528); the spec's compatibility path
+    // retries over their event stream.
+    const streamable = createHttpTransport(httpOptions, handlers);
+    return this.opts.pluginId ? streamable : createHttpTransportWithLegacyFallback(httpOptions, handlers, streamable);
   }
 
   /**

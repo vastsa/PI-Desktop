@@ -1,4 +1,3 @@
-import { userMcpToolName } from "@pi-desktop/plugin-sdk";
 import type { UserMcpRuntime } from "../user-mcp";
 import { IPC, isActiveInProject, trustedExtensionCommandId, type ComposerCommand } from "@pi-desktop/shared";
 import { builtinSkills } from "../builtin-skills";
@@ -12,7 +11,7 @@ type ComposerTemplateSource = "user" | "project";
 export type ComposerIpcDependencies = {
   registrar: IpcRegistrar;
   plugins: PluginRuntime;
-  userMcp?: Pick<UserMcpRuntime, "listRecords" | "listStatuses" | "toolsForProject">;
+  userMcp?: Pick<UserMcpRuntime, "listRecords" | "toolsForProject">;
   refreshUserMcp?: (root: string | null) => Promise<unknown>;
   agentExtensions: AgentExtensionBridge;
   optionalWorkspaceRoot: () => Promise<string | null>;
@@ -96,8 +95,6 @@ export function createComposerCommandService({
     root: string | null,
     options: ComposerCommandOptions = {},
   ): Promise<ComposerCommand[]> => {
-    await refreshUserMcp?.(root);
-    await userMcp?.toolsForProject(root);
     const templates = await loadComposerTemplatesCached(root).catch(() => []);
     const templateCommands = templates.map((template) => ({
       name: template.name,
@@ -125,26 +122,24 @@ export function createComposerCommandService({
       id: trustedExtensionCommandId(command.name),
     }));
     const skillCommands = await loadComposerSkillCommands(root, options.remote === true).catch(() => []);
-    const statuses = userMcp?.listStatuses(root) ?? [];
-    const ready = new Set(statuses
-      .filter((status) => status.state === "ready" && status.toolCount > 0)
-      .map((status) => status.serverId));
-    const mcpCommands: ComposerCommand[] = (userMcp?.listRecords(root) ?? [])
-      .filter((record) => ready.has(record.id) && isActiveInProject(record, root))
-      .flatMap((record) => {
-        const server: ComposerCommand = {
-          name: `mcp:${encodeURIComponent(record.id)}`,
-          kind: "mcp",
-          title: record.label,
-          mcpServerId: record.id,
-        };
-        const names = statuses.find(status => status.serverId === record.id)?.toolNames ?? [];
-        return [server, ...[...new Set(names)].map(toolName => ({
-          ...server,
-          name: `${server.name}:${encodeURIComponent(toolName)}`,
-          mcpToolName: userMcpToolName(record.id, toolName),
-        }))];
-      });
+    await refreshUserMcp?.(root);
+    const tools = await userMcp?.toolsForProject(root) ?? [];
+    const records = new Map((userMcp?.listRecords(root) ?? [])
+      .filter(record => isActiveInProject(record, root))
+      .map(record => [record.id, record]));
+    const mcpCommands: ComposerCommand[] = [];
+    const servers = new Set<string>();
+    for (const tool of tools) {
+      const record = records.get(tool.serverId);
+      if (!record) continue;
+      const name = `mcp:${encodeURIComponent(record.id)}`;
+      const server: ComposerCommand = { name, kind: "mcp", title: record.label, mcpServerId: record.id };
+      if (!servers.has(record.id)) {
+        servers.add(record.id);
+        mcpCommands.push(server);
+      }
+      mcpCommands.push({ ...server, name: `${name}:${encodeURIComponent(tool.toolName)}`, mcpToolName: tool.fullName });
+    }
     const merged = new Map<string, ComposerCommand>();
     for (const command of [
       ...builtinComposerCommands(),

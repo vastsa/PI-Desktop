@@ -85,6 +85,11 @@ const mcpName = "local_echo";
 const mcpTestName = "connection_probe";
 const mcpToolNames = [mcpName];
 const mcpTool = "mcp_intranet_local_echo";
+const legacyMcp = process.argv.includes("--legacy-mcp");
+const legacyStreams = new Map();
+const businessCalls = [];
+let legacyConnections = 0;
+let nextMcpLabel = legacyMcp ? "interrupted" : "normal";
 const mcpCallId = "call_intranet_mcp";
 const mcpPrompt = "Read the intranet fixture marker.";
 const mcpMarker = "intranet-mcp-tool-result";
@@ -106,27 +111,43 @@ const provider = createServer(async (req, res) => {
     marketRequests.push(req.url);
     return json({ plugins: [] });
   }
-  if (req.url === "/mcp") {
+  if (legacyMcp && req.url === "/mcp") {
+    if (req.method !== "GET") return res.writeHead(405).end();
+    const endpoint = `/messages?session=${++legacyConnections}`;
+    legacyStreams.set(endpoint, res);
+    res.on("close", () => legacyStreams.delete(endpoint));
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    return res.write(`event: endpoint\ndata: ${endpoint}\n\n`);
+  }
+  if (req.url === "/mcp" || legacyStreams.has(req.url)) {
     if (req.method !== "POST") return res.writeHead(405).end();
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     mcpRequests.push(message.method);
     if (message.id === undefined) return res.writeHead(202).end();
+    const stream = legacyStreams.get(req.url);
+    const respond = (body) => {
+      if (!stream) return json(body);
+      stream.write(`event: message\ndata: ${JSON.stringify(body)}\n\n`);
+      res.writeHead(202).end();
+    };
     const reply = { jsonrpc: "2.0", id: message.id };
-    if (message.method === "initialize") return json({ ...reply, result: {
-      protocolVersion: message.params.protocolVersion,
+    if (message.method === "initialize") return respond({ ...reply, result: {
+      protocolVersion: legacyMcp ? "2024-11-05" : message.params.protocolVersion,
       capabilities: { tools: {} },
       serverInfo: { name: "Internal MCP fixture", version: "1" },
     } });
-    if (message.method === "ping") return json({ ...reply, result: {} });
-    if (message.method === "tools/list") return json({ ...reply, result: {
-      tools: mcpToolNames.map((name) => ({ name, inputSchema: { type: "object", properties: {} } })),
+    if (message.method === "ping") return respond({ ...reply, result: {} });
+    if (message.method === "tools/list") return respond({ ...reply, result: {
+      tools: mcpToolNames.map((name) => ({ name, inputSchema: { type: "object", properties: legacyMcp ? { label: { type: "string" } } : {} } })),
     } });
-    if (message.method === "tools/call" && message.params.name === mcpName) return json({ ...reply, result: {
-      content: [{ type: "text", text: mcpMarker }],
-    } });
-    return json({ ...reply, error: { code: -32601, message: "Unexpected MCP request" } });
+    if (message.method === "tools/call" && message.params.name === mcpName) {
+      businessCalls.push(message.params.arguments.label);
+      if (legacyMcp && message.params.arguments.label === "interrupted") return res.writeHead(503).end();
+      return respond({ ...reply, result: { content: [{ type: "text", text: mcpMarker }] } });
+    }
+    return respond({ ...reply, error: { code: -32601, message: "Unexpected MCP request" } });
   }
   if (req.url === "/v1/models") {
     if (req.headers.authorization === "Bearer " + savedKey) savedDiscoveryRequests++;
@@ -150,12 +171,12 @@ const provider = createServer(async (req, res) => {
   const toolName = isMcpTurn ? mcpTool : "read";
   const tool = request.tools?.find((entry) => entry.function?.name?.toLowerCase() === toolName);
   const delta = sawTool
-    ? { role: "assistant", content: isMcpTurn ? mcpFinished : finished }
+    ? { role: "assistant", content: isMcpTurn ? (nextMcpLabel === "interrupted" ? "The server call failed." : mcpFinished) : finished }
     : {
         role: "assistant",
         tool_calls: [{
-          index: 0, id: isMcpTurn ? mcpCallId : "call_local_read", type: "function",
-          function: { name: tool?.function.name ?? toolName, arguments: JSON.stringify(isMcpTurn ? {} : { path: "note.txt" }) },
+          index: 0, id: isMcpTurn ? (nextMcpLabel === "interrupted" ? "call_interrupted" : mcpCallId) : "call_local_read", type: "function",
+          function: { name: tool?.function.name ?? toolName, arguments: JSON.stringify(isMcpTurn ? (legacyMcp ? { label: nextMcpLabel } : {}) : { path: "note.txt" }) },
         }],
       };
   const frame = (change, reason) => "data: " + JSON.stringify({
@@ -492,33 +513,42 @@ desktopChecks: try {
   await clickText('.composer-permission-menu button[role="menuitemradio"]', "Ask every time");
   await until(() => evaluate("document.querySelector('.composer-permission .mode-chip')?.innerText.trim() === 'Ask every time'"),
     "session permission mode is Ask");
+  await until(async () => (await invoke(IPC.invoke.sessionGet, session.id)).session.permissionMode === "ask",
+    "Host persisted the session permission mode before sending");
   const command = `/mcp:intranet:${mcpName}`;
-  const menuOpen = () => evaluate('Boolean(document.querySelector(".composer-autocomplete.is-open"))');
-  await evaluate('document.querySelector(".composer-input").focus()');
-  await typeComposer(command.slice(0, -1));
-  await until(async () => {
-    await until(menuOpen, "slash command menu");
-    const selected = await evaluate(`(() => {
-      const option = Array.from(document.querySelectorAll(".composer-autocomplete.is-open [role=option]"))
-        .find(row => row.getClientRects().length &&
-          row.querySelector(".composer-ac-name")?.textContent === ${JSON.stringify(command)});
-      if (!option) return false;
-      option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      return true;
-    })()`);
-    if (selected) return true;
-    // A just-opened menu can still use the catalog cached before MCP was saved.
-    // Reopen through the editor so it can reload the catalog when that cache expires.
-    await evaluate(`(() => {
-      window.getSelection().selectAllChildren(document.querySelector(".composer-input"));
-      document.execCommand("delete");
-    })()`);
-    await until(async () => !(await menuOpen()), "slash command menu closed");
+  if (legacyMcp) {
+    const { commands } = await invoke(IPC.invoke.composerCommands);
+    assert.ok(commands.some(entry => `/${entry.name}` === command), "Configured tool is selectable in the composer");
+    await evaluate('document.querySelector(".composer-input").focus()');
+    await typeComposer(`${command} `);
+  } else {
+    const menuOpen = () => evaluate('Boolean(document.querySelector(".composer-autocomplete.is-open"))');
+    await evaluate('document.querySelector(".composer-input").focus()');
     await typeComposer(command.slice(0, -1));
-    return false;
-  }, "select the discovered MCP tool from autocomplete");
-  await until(() => evaluate(`document.querySelector(".composer-input")?.textContent.trim() === ${JSON.stringify(command)}`),
-    "MCP menu inserted the full command");
+    await until(async () => {
+      await until(menuOpen, "slash command menu");
+      const selected = await evaluate(`(() => {
+        const option = Array.from(document.querySelectorAll(".composer-autocomplete.is-open [role=option]"))
+          .find(row => row.getClientRects().length &&
+            row.querySelector(".composer-ac-name")?.textContent === ${JSON.stringify(command)});
+        if (!option) return false;
+        option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+      if (selected) return true;
+      // A just-opened menu can still use the catalog cached before MCP was saved.
+      // Reopen through the editor so it can reload the catalog when that cache expires.
+      await evaluate(`(() => {
+        window.getSelection().selectAllChildren(document.querySelector(".composer-input"));
+        document.execCommand("delete");
+      })()`);
+      await until(async () => !(await menuOpen()), "slash command menu closed");
+      await typeComposer(command.slice(0, -1));
+      return false;
+    }, "select the discovered MCP tool from autocomplete");
+    await until(() => evaluate(`document.querySelector(".composer-input")?.textContent.trim() === ${JSON.stringify(command)}`),
+      "MCP menu inserted the full command");
+  }
   await typeComposer(mcpPrompt);
   await click(".send-btn");
   await until(() => evaluate(`document.querySelector(".permission-card")?.innerText.includes(${JSON.stringify(mcpTool)})`),
@@ -531,6 +561,25 @@ desktopChecks: try {
   );
   assert.ok(!mcpRequests.includes("tools/call"), "MCP ran before approval");
   await clickText(".permission-card button", "Allow once");
+  if (legacyMcp) {
+    await until(async () => {
+      const { session: current } = await invoke(IPC.invoke.sessionGet, session.id);
+      return current.messages.some(message => message.toolCallId === "call_interrupted" && message.isError && JSON.stringify(message.toolResult).includes("503")) &&
+        !(await invoke(IPC.invoke.sessionList)).runningSessionIds.includes(session.id);
+    }, "failed tool result persisted; turn ended");
+    const generation = legacyConnections;
+    assert.deepEqual(businessCalls, ["interrupted"]);
+    nextMcpLabel = "explicit";
+    await evaluate('document.querySelector(".composer-input").focus()');
+    await typeComposer(`${command} ${mcpPrompt}`);
+    await click(".send-btn");
+    await until(() => evaluate(`document.querySelector(".permission-card")?.innerText.includes(${JSON.stringify(mcpTool)})`),
+      "new turn requests permission for the previously advertised tool");
+    assert.deepEqual(businessCalls, ["interrupted"], "Recovery must not replay a failed business call");
+    await clickText(".permission-card button", "Allow once");
+    await until(() => businessCalls.length === 2, "explicitly approved retry reached MCP");
+    assert.ok(legacyConnections > generation, "Recovery opened a fresh legacy SSE connection");
+  }
   await until(async () => JSON.stringify(await invoke(IPC.invoke.sessionGet, session.id)).includes(mcpFinished),
     "completed MCP turn");
   const toolRow = `.tool-row.status-success[data-message-id="${mcpCallId}"]`;
@@ -549,9 +598,10 @@ desktopChecks: try {
     const body = row.querySelector(".tool-row-body");
     return body?.getClientRects().length && body.innerText.includes(${JSON.stringify(mcpMarker)});
   })()`), "expand successful MCP tool row");
-  assert.equal(mcpRequests.filter((method) => method === "tools/call").length, 1);
+  assert.deepEqual(businessCalls, legacyMcp ? ["interrupted", "explicit"] : [undefined]);
   assert.ok(mcpModelRequests.some((request) => request.messages?.some((message) =>
     message.role === "tool" && JSON.stringify(message.content).includes(mcpMarker))));
+  if (legacyMcp) console.log("PASS settings, legacy SSE discovery, 503 feedback, approved next-turn reconnection, no replay and visible result");
 
   async function verifySidecarCrash() {
     const readLog = async (category) =>
@@ -662,6 +712,7 @@ desktopChecks: try {
     app.kill("SIGKILL");
     await exited;
   }
+  for (const stream of legacyStreams.values()) stream.destroy();
   for (const server of [provider, proxy]) {
     server.close();
     server.closeAllConnections();

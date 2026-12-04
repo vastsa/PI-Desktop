@@ -3724,8 +3724,10 @@ Anatomy:
 - Catalog discovery refreshes MCP records and initializes enabled in-scope
   servers through the existing runtime connection path, including on cold start.
   Failed handshakes retain the runtime's explicit retry policy.
-- The MCP group exposes enabled user-configured servers that are ready, have
-  tools, and are active in the current project. Rows contain a stable
+- The MCP group exposes enabled user-configured servers with discovered tools
+  active in the current project. If a connection fails, its last discovered
+  tools remain selectable without redialling; an explicit tool call reconnects
+  and checks the fresh catalog before execution. Rows contain a stable
   `/mcp:<URI-encoded-server-id>` and the display label. Individual tools also
   appear as `/mcp:<URI-encoded-server-id>:<URI-encoded-tool-name>`, searchable
   and selectable with the same keyboard and pointer interactions. Tool selections
