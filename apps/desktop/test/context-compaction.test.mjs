@@ -228,17 +228,13 @@ test("the no-summary rollover family stays an internal switch", () => {
   assert.doesNotMatch(enLocale, /compactionStrategy/);
 });
 
-test("compaction runs inline at the hard boundary, never ahead of it", () => {
+test("compaction generation and installation stay inline at the request boundary", () => {
   // Codex has no off-critical-path compaction: the summary is paid for at the
   // turn boundary the user is already waiting on.
   assert.doesNotMatch(runtime, /maybeStartBackgroundCompaction/);
   assert.doesNotMatch(runtime, /pendingBackgroundCheckpoint/);
   assert.doesNotMatch(runtime, /BACKGROUND_COMPACTION_LIMIT_RATIO/);
   assert.doesNotMatch(runtime, /phase: "background"/);
-  assert.match(
-    runtime,
-    /const budget = this\.contextBudget\(context\.messages\);\s*const hardLimitReached = budget\.tokens >= budget\.hardLimit;/,
-  );
   // Generation stays separate from installation so a failed build can still
   // fall through to the retained-tail recovery path.
   assert.match(
