@@ -496,7 +496,7 @@ export function createProjectSlice({
       };
       const isOpen =
         isRemovedPath(get().activeProjectPath) ||
-        get().openProjectPaths.some((openPath) => !isRemovedPath(openPath));
+        get().openProjectPaths.some((openPath) => isRemovedPath(openPath));
       if (isOpen) {
         // A broken fallback open project (missing directory) must not abort
         // the remaining cleanup or the list refresh below (#2719).
