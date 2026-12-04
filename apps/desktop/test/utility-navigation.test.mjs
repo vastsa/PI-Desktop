@@ -35,8 +35,12 @@ function harness(page = "chat") {
   const selections = [];
   let state = {
     page, activeSessionId: "session-a",
+    deletingSessionIds: new Set(),
     navStack: [{ page, sessionId: page === "chat" ? "session-a" : undefined }], navIndex: 0,
-    selectSession: (...args) => selections.push(args),
+    selectSession: (id, options) => {
+      selections.push([id, options]);
+      state = { ...state, page: "chat", navIndex: state.navStack.indexOf(options.historyEntry) };
+    },
   };
   const actions = createInteractionSlice({
     get: () => state,

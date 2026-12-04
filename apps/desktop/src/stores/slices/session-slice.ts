@@ -175,21 +175,27 @@ export function createSessionSlice({
   const pendingInteractiveRestoreGenerations = new Map<string, number>();
 
   const refreshSessionList = createRefreshCoordinator(async () => {
-    let revision: number;
-    let result: Awaited<ReturnType<typeof api.listSessions>>;
-    do {
-      revision = get().projectRelocationRevision;
-      result = await api.listSessions();
-    } while (revision !== get().projectRelocationRevision);
-    set((state) => {
-      const next = result.sessions.map(safeSessionSummary);
-      const active = state.sessions.find((session) => session.id === state.activeSessionId);
-      // A disconnected host may temporarily disappear from inventory; keep the
-      // active identity fail-closed until an authoritative detail/list replaces it.
-      if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
-    });
-    return result;
+    const inventory = runtime.trackSessionInventory();
+    try {
+      let revision: number;
+      let result: Awaited<ReturnType<typeof api.listSessions>>;
+      do {
+        revision = get().projectRelocationRevision;
+        result = await api.listSessions();
+      } while (revision !== get().projectRelocationRevision);
+      const sessions = result.sessions.filter(({ id }) => !inventory.removed.has(id));
+      set((state) => {
+        const next = sessions.map(safeSessionSummary);
+        const active = state.sessions.find((session) => session.id === state.activeSessionId);
+        // A disconnected host may temporarily disappear from inventory; keep the
+        // active identity fail-closed until an authoritative detail/list replaces it.
+        if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
+        return { sessions: decorateSessions(next, state.sessionMeta) };
+      });
+      return { ...result, sessions };
+    } finally {
+      inventory.finish();
+    }
   });
 
   return {
@@ -395,7 +401,7 @@ export function createSessionSlice({
     },
 
     prefetchSession: async (id) => {
-      if (!id || id.startsWith("native-pi:") || runtime.sessionTranscriptCache.has(id)) return;
+      if (!id || id.startsWith("native-pi:") || get().deletingSessionIds.has(id) || runtime.sessionTranscriptCache.has(id)) return;
       await runtime.loadSessionDetail(id, {
         messageLimit: 100,
         contentLimit: 64 * 1024,
@@ -403,8 +409,12 @@ export function createSessionSlice({
     },
 
     selectSession: async (id, opts) => {
+      if (get().deletingSessionIds.has(id)) return;
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       const selection = runtime.beginSessionSelection(id, intent);
+      const selectionIsCurrent = () =>
+        runtime.isCurrentSessionSelection(selection) && runtime.navigationIntentIsCurrent(intent);
       const stateAtStart = get();
       const native = id.startsWith("native-pi:");
       const runningAtSelection = stateAtStart.runningSessions[id] === true;
@@ -430,6 +440,7 @@ export function createSessionSlice({
           },
       ) => {
         const record = opts?.record !== false;
+        const historyEntry = opts?.historyEntry;
         const commit = (state: AppState) => ({
           ...(state.activeSessionId === id ? {} : switchWorkPanelSession(state, id)),
           ...retainSessionPane(state, id, messages),
@@ -441,7 +452,10 @@ export function createSessionSlice({
           isRunning: state.runningSessions[id] ?? false,
         });
         if (!record) {
-          set(commit);
+          set((state) => {
+            const index = historyEntry ? state.navStack.indexOf(historyEntry) : -1;
+            return { ...commit(state), ...(index >= 0 ? { navIndex: index } : {}) };
+          });
           return;
         }
         set((state) => {
@@ -458,7 +472,8 @@ export function createSessionSlice({
       };
 
       const alignWorkspace = async (session?: SessionSummary | null) => {
-        if (isRemoteSession(session)) return runtime.navigationIntentIsCurrent(intent);
+        if (!selectionIsCurrent()) return false;
+        if (isRemoteSession(session)) return true;
         const projectPath = session?.projectPath;
         if (projectPath) {
           if (
@@ -470,18 +485,16 @@ export function createSessionSlice({
             const workspace = await get().activateProject(projectPath, {
               navigationIntent: intent,
             });
-            if (!runtime.navigationIntentIsCurrent(intent)) return false;
+            if (!selectionIsCurrent()) return false;
             if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
           }
         } else if (get().workspace) {
           await get().clearProject({ navigationIntent: intent });
-          if (!runtime.navigationIntentIsCurrent(intent)) return false;
         }
-        return runtime.navigationIntentIsCurrent(intent);
+        return selectionIsCurrent();
       };
 
       try {
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
         const summary = get().sessions.find((session) => session.id === id);
         const detailOptions = {
           messageLimit: 100,
@@ -525,7 +538,7 @@ export function createSessionSlice({
           }
         } else {
           detail = await (detailPromise ?? readDetail());
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          if (!selectionIsCurrent()) return;
           if (
             !(await runtime.queueWorkspaceAlignment(() =>
               alignWorkspace(detail?.session),
@@ -535,8 +548,9 @@ export function createSessionSlice({
           }
         }
 
+        if (!selectionIsCurrent()) return;
         const cachedMessages = runtime.sessionTranscriptCache.get(id);
-        if (canShowCachedTranscript() && cachedMessages && runtime.navigationIntentIsCurrent(intent)) {
+        if (canShowCachedTranscript() && cachedMessages) {
           runtime.cacheSessionTranscript(
             id,
             cachedMessages,
@@ -550,7 +564,7 @@ export function createSessionSlice({
         }
 
         detail ??= await (detailPromise ?? readDetail());
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
+        if (!selectionIsCurrent()) return;
         if (detail.session && sessionReadLooksEmpty(detail.session)) {
           // A window read that comes back empty for a session the sidebar
           // counts as having history is not an empty conversation (#795). Ask
@@ -558,7 +572,7 @@ export function createSessionSlice({
           // the user already has and say so, instead of committing nothing and
           // leaving a blank pane behind.
           const reread = await readDetail();
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          if (!selectionIsCurrent()) return;
           if (reread.session && sessionReadLooksEmpty(reread.session)) {
             const retained =
               runtime.sessionTranscriptCache.get(id) ??
@@ -754,6 +768,7 @@ export function createSessionSlice({
         );
         if (
           latest &&
+          !get().deletingSessionIds.has(latest.id) &&
           sessionIsReusableEmpty(latest, {
             isolated,
             running: get().runningSessions[latest.id] === true,

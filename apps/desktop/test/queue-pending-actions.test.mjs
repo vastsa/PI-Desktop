@@ -27,6 +27,7 @@ test("sending the first prompt derives a replaceable title instead of renaming",
     } } };
     let state = {
       activeSessionId: "session-a",
+      deletingSessionIds: new Set(),
       sessions: [{ id: "session-a", title: "New task", source: "desktop" }],
       messages: [],
       pendingPlans: {},
@@ -108,6 +109,7 @@ test("Send now promotes queued input without stopping the running session", asyn
     } } };
     let state = {
       activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }],
+      deletingSessionIds: new Set(),
       pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: assert.fail,
     };
     const slice = createQueueSlice({
@@ -166,7 +168,7 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
           }
           throw new Error(`Unexpected IPC: ${channel}`);
         } } };
-        let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: assert.fail };
+        let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], deletingSessionIds: new Set(), queuedPrompts: {}, showToast: assert.fail };
         const slice = createQueueSlice({
           runtime: { sessionModeSelections: new Map() },
           get: () => state,
@@ -224,7 +226,7 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
         if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
         throw new Error(`Unexpected IPC: ${channel}`);
       } } };
-      let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: (message) => errors.push(message) };
+      let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], deletingSessionIds: new Set(), queuedPrompts: {}, showToast: (message) => errors.push(message) };
       const slice = createQueueSlice({
         runtime: { sessionModeSelections: new Map() },
         get: () => state,
@@ -284,7 +286,7 @@ test("editing a restored queue preserves attachments when resubmitted", async (t
           }
           throw new Error(`Unexpected IPC: ${channel}`);
         } } };
-        let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: assert.fail };
+        let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], deletingSessionIds: new Set(), queuedPrompts: {}, showToast: assert.fail };
         const slice = createQueueSlice({
           runtime: { sessionModeSelections: new Map() },
           get: () => state,

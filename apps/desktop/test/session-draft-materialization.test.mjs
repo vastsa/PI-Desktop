@@ -21,7 +21,7 @@ function fixture(t) {
     workPanelOpen: false, workPanelFileRequest: null, navStack: [], navIndex: -1,
     settings: {}, providers: [], providerModels: {}, recentModels: [], draftConfiguration: null,
     workspace: { path: "/synthetic/project" }, activeProjectPath: "/synthetic/project",
-    defaultProjectPath: "/synthetic/project", queuedPrompts: {},
+    defaultProjectPath: "/synthetic/project", queuedPrompts: {}, deletingSessionIds: new Set(),
     refreshSessions: async () => {}, rememberModel: () => {}, showToast: () => {},
   };
   const get = () => state;

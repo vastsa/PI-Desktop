@@ -39,6 +39,7 @@ function fixture(sessions = []) {
   const selections = [];
   let state = {
     sessions,
+    deletingSessionIds: new Set(),
     sessionMeta: {},
     runningSessions: {},
     workspace: { path: "/local/app" },

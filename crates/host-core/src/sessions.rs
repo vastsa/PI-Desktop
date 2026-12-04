@@ -7101,8 +7101,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fork_preserves_referenced_pasted_files_independently() {
+    #[tokio::test]
+    async fn fork_preserves_referenced_pasted_files_independently() {
         let db = test_db();
         let source =
             create_session(&db, Some("Attachments".into()), None, None, None, None).unwrap();

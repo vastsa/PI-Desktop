@@ -1,4 +1,7 @@
-use std::{fs, io, path::{Path, PathBuf}};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use super::{shell, ToolRunnerStartConfig};
 use crate::{sessions, state::AppState};
@@ -41,7 +44,10 @@ impl RenderProfiles {
 
     #[cfg(not(unix))]
     fn create() -> io::Result<Self> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "Office rendering requires Unix"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Office rendering requires Unix",
+        ))
     }
 }
 
@@ -120,7 +126,10 @@ pub(super) fn configure(
         return Err(failed("unsupported Bash invocation"));
     }
     let profiles = RenderProfiles::create().map_err(|error| {
-        ("TOOL_FAILED".into(), format!("Could not create a temporary Office rendering directory: {error}"))
+        (
+            "TOOL_FAILED".into(),
+            format!("Could not create a temporary Office rendering directory: {error}"),
+        )
     })?;
     config.extra_env.push((
         "PI_OFFICE_RUNTIME_PROFILES".into(),

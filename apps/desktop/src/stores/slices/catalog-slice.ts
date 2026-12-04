@@ -60,27 +60,32 @@ export function createCatalogSlice({
     },
     refreshProviders: async () => {
       const generation = catalogRuntime.beginProviderRefresh();
-      const [providers, sessions, settings, onboarding] = await Promise.all([
-        api.listProviders(),
-        api.listSessions(),
-        api.getSettings(),
-        api.getOnboarding(),
-      ]);
-      if (generation !== catalogRuntime.providerGeneration()) return;
-      set((state) => {
-        const next = sessions.sessions.map(safeSessionSummary);
-        const active = state.sessions.find(session => session.id === state.activeSessionId);
-        if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
-          next.push(safeSessionSummary(active));
-        }
-        return {
-          providers: providers.providers,
-          providerModels: {},
-          sessions: decorateSessions(next, state.sessionMeta),
-          settings,
-          onboarding,
-        };
-      });
+      const inventory = sessionRuntime.trackSessionInventory();
+      try {
+        const [providers, sessions, settings, onboarding] = await Promise.all([
+          api.listProviders(),
+          api.listSessions(),
+          api.getSettings(),
+          api.getOnboarding(),
+        ]);
+        if (generation !== catalogRuntime.providerGeneration()) return;
+        set((state) => {
+          const next = sessions.sessions.filter(({ id }) => !inventory.removed.has(id)).map(safeSessionSummary);
+          const active = state.sessions.find(session => session.id === state.activeSessionId);
+          if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
+            next.push(safeSessionSummary(active));
+          }
+          return {
+            providers: providers.providers,
+            providerModels: {},
+            sessions: decorateSessions(next, state.sessionMeta),
+            settings,
+            onboarding,
+          };
+        });
+      } finally {
+        inventory.finish();
+      }
     },
 
     loadProviderModels: async (providerId) => {

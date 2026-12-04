@@ -98,13 +98,18 @@ async fn main() -> anyhow::Result<()> {
         let st = state.lock().await;
         // Only sweep with a real session list: an empty fallback on a db
         // error would wipe scratch dirs of sessions that still exist.
-        if let Ok(list) = sessions::list_sessions(&st.db) {
-            let live: std::collections::HashSet<String> = list.into_iter().map(|s| s.id).collect();
-            scratch::sweep(&data_dir, &live);
-            // Visualization dirs are swept for orphans only, never by age
-            // (D671): live transcripts still reference their cards.
-            visualizations::sweep(&data_dir, &live);
-            review::sweep(&data_dir, &live);
+        match sessions::list_sessions(&st.db) {
+            Ok(list) => {
+                let live = list.into_iter().map(|s| s.id).collect();
+                scratch::sweep(&data_dir, &live);
+                // Visualization dirs are swept for orphans only, never by age
+                // (D671): live transcripts still reference their cards.
+                visualizations::sweep(&data_dir, &live);
+                review::sweep(&data_dir, &live);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not list live sessions for startup cleanup")
+            }
         }
     }
     // Drop half-created worktrees, mark vanished ones, repair links after a

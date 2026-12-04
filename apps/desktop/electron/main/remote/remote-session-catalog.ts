@@ -22,7 +22,7 @@ export function createRemoteSessionCatalog(options: {
   getHost: (hostKey: string) => RemoteCatalogHost | undefined;
 }) {
   const cache = new Map<string, SessionSummary[]>();
-  const pending = new Map<string, Promise<SessionSummary[]>>();
+  const pending = new Map<string, { task: Promise<SessionSummary[]>; removed: Set<string> }>();
   const requireHost = (hostKey: string) => {
     const host = options.getHost(hostKey);
     if (!host) throw unavailable();
@@ -36,22 +36,29 @@ export function createRemoteSessionCatalog(options: {
 
   async function sessions(hostKey: string): Promise<SessionSummary[]> {
     const existing = pending.get(hostKey);
-    if (existing) return existing;
+    if (existing) return existing.task;
     const host = requireHost(hostKey);
+    const removed = new Set<string>();
     const task = (async () => {
       const result = await host.client.request<{ sessions: RacpSession[] }>("session/list");
       stillCurrent(host);
-      const rows = result.sessions.map((session) => summary(host, session));
+      const rows = result.sessions.filter(({ id }) => !removed.has(id)).map((session) => summary(host, session));
       cache.set(hostKey, rows);
       return rows;
     })();
-    pending.set(hostKey, task);
+    pending.set(hostKey, { task, removed });
     try { return await task; }
-    finally { if (pending.get(hostKey) === task) pending.delete(hostKey); }
+    finally { if (pending.get(hostKey)?.task === task) pending.delete(hostKey); }
   }
 
   return {
     sessions,
+    removeSession(hostKey: string, hostSessionId: string) {
+      pending.get(hostKey)?.removed.add(hostSessionId);
+      const cached = cache.get(hostKey);
+      const id = makeRemoteSessionId(hostKey, hostSessionId);
+      if (cached) cache.set(hostKey, cached.filter((row) => row.id !== id));
+    },
     summaries(): SessionSummary[] {
       return [...cache.entries()].flatMap(([hostKey, rows]) => {
         const connected = Boolean(options.getHost(hostKey));
