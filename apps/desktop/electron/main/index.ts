@@ -738,6 +738,8 @@ const planRuntime = createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  inflightCheckpointer,
+  settleInterruptedTranscript: (...args) => eventPersistence.settleInterruptedTranscript(...args),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
@@ -791,6 +793,10 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
   if (!grant || grant.state !== "active") computerCursorOverlay.close();
 }
 
+const cancelSessionTools = (sessionId: string, reason?: string): void => {
+  plugins.cancelSessionTools(sessionId, reason);
+  userMcp.cancelSessionCalls(sessionId);
+};
 const sidecarRuntime = createSidecarRuntime({
   runtimeState,
   steeringReplies,
@@ -800,7 +806,6 @@ const sidecarRuntime = createSidecarRuntime({
   activeTurns,
   approvedExecutionIdsBySession,
   claimedExecutionSessions,
-  inflightCheckpointer,
   finishTurn,
   isStaleTerminalEvent,
   finishApprovedExecution,
@@ -808,6 +813,7 @@ const sidecarRuntime = createSidecarRuntime({
   isQuitting: () => mainState.quitting,
   dataDir,
   agentExtensions,
+  cancelSessionTools,
   vendorOAuth,
   listRuntimeProviders,
   modelsDevCatalog,
@@ -953,6 +959,8 @@ function registerIpc() {
     getHost,
     publishComputerGrant,
     getSidecar,
+    sidecarRecovery: sidecarRuntime.recovery,
+    cancelSessionTools,
     getAgentHostBridge: () => mainState.agentHostBridge,
     getBackendRouter: () => startupState.backendRouter,
     getNotificationViewingSessionId: () => mainState.notificationViewingSessionId,
@@ -1115,7 +1123,10 @@ registerApplicationStartup({
   updater,
   modelsDevCatalog,
   plugins,
-  isSessionBusy,
+  isSessionBusy: (sessionId) =>
+    (runtimeState.hostRestartFatal && !runtimeState.host) ||
+    isSessionBusy(sessionId) ||
+    sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
   getHost,
   getMainWindow,
   sendToRenderer,

@@ -45,10 +45,25 @@ test("native compact and session-addressed queue endpoints reject before host or
 });
 
 // Real slices/IPC with synthetic state; no Electron process or native home.
-const { register } = await import("node:module");
+const { register, registerHooks } = await import("node:module");
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+// The sidecar wiring uses Electron APIs only when starting a real child.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "electron") return { url: "test:native-electron", shortCircuit: true };
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url === "test:native-electron") return {
+      format: "module", shortCircuit: true,
+      source: "export const app={}, BrowserWindow={}, dialog={}, desktopCapturer={}, ipcMain={}, Menu={}, nativeImage={}, net={}, protocol={}, screen={}, session={}, shell={}, systemPreferences={}, View={}, WebContentsView={};",
+    };
+    return next(url, context);
+  },
+});
 const { IPC, isImageOnlyChatModel, imageGenerationBindings } = await import("@pi-desktop/shared");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
+const { createSidecarRuntime } = await import("../electron/main/runtime/sidecar.ts");
 const { localNativeProjectPaths, searchSessionsAcrossSources } = await import("../electron/main/services/session-search.ts");
 const { createEventsSlice } = await import("../src/stores/slices/events-slice.ts");
 const { createTranscriptSlice } = await import("../src/stores/slices/transcript-slice.ts");
@@ -158,6 +173,84 @@ test("native prompt only dispatches sidecar and cannot create a host queue entry
   assert.equal(calls[0][1].userMessageId, "optimistic");
 });
 
+for (const stopped of [false, true]) {
+  test(`native sidecar exit releases a ${stopped ? "stopped" : "running"} turn without writing Desktop history`, async () => {
+    const sessionId = "native-pi:fixture";
+    const turnId = "native-turn";
+    const renderer = [];
+    const handlers = new Map();
+    const restart = Promise.withResolvers();
+    const abort = Promise.withResolvers();
+    let notify;
+    let exit;
+    const transport = {
+      onNotification(listener) { notify = listener; },
+      onExit(listener) { exit = listener; },
+      async waitForHostToolCancellation() {},
+      async call(method, params) {
+        if (method === "agent.prompt") {
+          notify("native.agent.event", {
+            sessionId, turnId, ts: 1, event: { type: "agent_start" },
+          });
+          return { accepted: true, turnId };
+        }
+        assert.equal(method, "agent.abort");
+        assert.equal(params.turnId, turnId);
+        return abort.promise;
+      },
+    };
+    const runtimeState = { sidecar: transport };
+    const logger = { app() {}, flushChild() {} };
+    const activeTurns = new Map();
+    const noHost = () => assert.fail("native recovery must not write Desktop history");
+    const sidecarRuntime = createSidecarRuntime({
+      runtimeState,
+      activeTurns,
+      steeringReplies: new Set(),
+      claimedExecutionSessions: new Map(),
+      persistAgentEvent: noHost,
+      finishTurn: noHost,
+      logger,
+      isQuitting: () => false,
+      sendToRenderer(channel, envelope) {
+        if (channel === IPC.event.agentMessage) renderer.push(envelope);
+      },
+      superviseRestart: () => restart.promise,
+    });
+    sidecarRuntime.wireSidecar(transport);
+    registerAgentIpc({
+      registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+      getHost: () => null,
+      getAgentHostBridge: () => null,
+      getSidecar: () => runtimeState.sidecar,
+      sidecarRecovery: sidecarRuntime.recovery,
+      activeTurns,
+      logger,
+      setNotificationViewingSessionId() {},
+    });
+    const prompt = handlers.get(IPC.invoke.agentPrompt);
+    assert.deepEqual(await prompt({ sessionId, content: "first" }), { accepted: true, turnId });
+    const stop = stopped ? handlers.get(IPC.invoke.agentAbort)({ sessionId }) : undefined;
+    exit({ code: null, signal: "SIGKILL", intentional: false, stderrTail: [] });
+    if (stop) {
+      abort.reject(new Error("agent sidecar exited"));
+      assert.deepEqual(await stop, { ok: true, aborted: true, settledByCrash: true });
+    }
+    assert.deepEqual(renderer.map(({ event }) => event.type), ["agent_start", "error"]);
+    assert.equal(renderer[1].turnId, turnId);
+    assert.equal(renderer[1].event.error.code, stopped ? "TURN_ABORTED" : "AGENT_SIDECAR_CRASHED");
+    const next = prompt({ sessionId, content: "next" });
+    runtimeState.sidecar = {
+      async call(method, params) {
+        assert.equal(method, "agent.prompt");
+        assert.equal(params.content, "next");
+        return { accepted: true, turnId: "replacement" };
+      },
+    };
+    restart.resolve();
+    assert.deepEqual(await next, { accepted: true, turnId: "replacement" });
+  });
+}
 
 test("native model readiness never depends on a Desktop provider but read-only fails closed", () => {
   const expression = composer.match(/const modelReady = ([\s\S]*?);/)[1];
@@ -488,6 +581,58 @@ const assistantRow = (id, status, content = "part") => ({
   content,
   createdAt: "2026-09-14T00:00:00Z",
   status,
+});
+
+test("reopening an interrupted native session shows only committed native rows", async (t) => {
+  const { useAppStore } = await import("../src/stores/app-store.ts");
+  const session = { id: "native-pi:reopen", title: "Native fixture", source: "pi-native", mode: "agent", capabilities: { canConfigureModel: false } };
+  const other = { id: "another-conversation", title: "Other fixture", mode: "agent", capabilities: { canConfigureModel: false } };
+  const previous = user("original-native-entry");
+  const savedPrompt = { ...user("acknowledged-native-entry"), content: "new question" };
+  const provisional = assistantRow("provisional-assistant", "streaming", "partial reply");
+  const turnId = "native-turn";
+  let durable = [previous];
+  t.mock.method(api, "getSession", async (id) => ({
+    session: id === session.id
+      ? { ...session, messageCount: durable.length, messages: durable }
+      : { ...other, messageCount: 0, messages: [] },
+  }));
+  t.mock.method(api, "prompt", async () => ({ accepted: true, turnId }));
+  t.mock.method(api, "replaceSessionMessages", () => assert.fail("opening history must not rewrite it"));
+  useAppStore.setState({ sessions: [session, other] });
+  const { selectSession, sendPrompt, handleAgentEvent } = useAppStore.getState();
+  const messageIds = () => useAppStore.getState().messages.map(({ id }) => id);
+  const emit = (event) => handleAgentEvent({ sessionId: session.id, turnId, ts: Date.now(), event });
+
+  await selectSession(session.id);
+  assert.equal(await sendPrompt(savedPrompt.content), true);
+  const optimisticMessageId = messageIds().at(-1);
+  emit({ type: "agent_start" });
+  durable = [previous, savedPrompt];
+  emit({ type: "user_message_persisted", optimisticMessageId, message: savedPrompt });
+  emit({ type: "message_start", message: provisional });
+  await selectSession(other.id);
+  await selectSession(session.id);
+  assert.deepEqual(messageIds(), [previous.id, savedPrompt.id, provisional.id]);
+
+  emit({ type: "error", error: { code: "AGENT_SIDECAR_CRASHED", message: "fixture crash", retriable: true } });
+  assert.equal(useAppStore.getState().isRunning, false);
+  assert.ok(messageIds().includes(provisional.id), "the current pane keeps the interruption visible");
+  await selectSession(other.id);
+  const painted = [];
+  const unsubscribe = useAppStore.subscribe((state) => {
+    if (state.activeSessionId === session.id) painted.push(state.messages.map(({ id }) => id));
+  });
+  try {
+    await selectSession(session.id);
+  } finally {
+    unsubscribe();
+  }
+  const expected = [previous.id, savedPrompt.id];
+  assert.deepEqual(messageIds(), expected);
+  assert.ok(painted.length > 0);
+  for (const ids of painted) assert.deepEqual(ids, expected, "no transient crash rows on reopening");
+  assert.deepEqual(useAppStore.getState().retainedTranscripts[session.id], durable);
 });
 
 test("native terminal events re-key exactly the provisional row they name", async () => {

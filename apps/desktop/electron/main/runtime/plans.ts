@@ -1,10 +1,12 @@
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
-import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@pi-desktop/host-runtime";
+import { randomUUID } from "node:crypto";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type PlansPendingResult, type UiMessage } from "@pi-desktop/shared";
+import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown, type InflightCheckpointer } from "@pi-desktop/host-runtime";
 import type { RuntimeState } from "./context";
-import type {
-  SessionCoordination,
-  TurnEndedPayload,
-  TurnEndReason,
+import {
+  sidecarInterruptionError,
+  type SessionCoordination,
+  type TurnEndedPayload,
+  type TurnEndReason,
 } from "./session-coordination";
 
 /**
@@ -16,7 +18,8 @@ import type {
 export type FinishTurnOptions = {
   turnId: string;
   createNotification?: boolean;
-  recoverInflight?: boolean;
+  sidecarCrashCode?: string;
+  hostToolCancellation?: Promise<void>;
 };
 
 /**
@@ -62,6 +65,8 @@ export type PlanRuntimeDependencies = {
    */
   announceTurnEnded: (payload: TurnEndedPayload) => void;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
+  inflightCheckpointer: Pick<InflightCheckpointer, "flush" | "settle">;
+  settleInterruptedTranscript: (sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   isQuitting: () => boolean;
@@ -92,6 +97,8 @@ export function createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent,
+  inflightCheckpointer,
+  settleInterruptedTranscript,
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting,
@@ -135,7 +142,11 @@ function hostTurnStatus(
 function hostTurnError(
   reason: TurnEndReason,
   errorCode: string | undefined,
+  crashError?: AppError,
 ): { code: string; message: string; retriable: boolean; traceId: string } | undefined {
+  if (crashError) {
+    return { ...crashError, retriable: false, traceId: "" };
+  }
   if (reason !== "error") return undefined;
   const code = errorCode ?? "TURN_ERROR";
   return { code, message: code, retriable: false, traceId: "" };
@@ -153,7 +164,7 @@ function hostTurnError(
 function finishTurn(
   sessionId: string,
   status: TurnEndReason,
-  errorCode: string | undefined,
+  reportedErrorCode: string | undefined,
   options: FinishTurnOptions,
 ): Promise<void> {
   const id = sessionId.trim();
@@ -189,7 +200,14 @@ function finishTurn(
   // Nothing below may read or delete state by session id again: a newer turn can
   // start while this one unwinds, and everything keyed by the session alone is
   // then its data.
-  const reason = peekAbortReason(id, turnId) ?? status;
+  const abortReason = peekAbortReason(id, turnId);
+  const reason = abortReason ?? status;
+  const { sidecarCrashCode } = options;
+  const interruption = sidecarCrashCode
+    ? sidecarInterruptionError(sidecarCrashCode, Boolean(abortReason))
+    : undefined;
+  const crashError = abortReason ? undefined : interruption;
+  const errorCode = interruption?.code ?? reportedErrorCode;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
   const runId = scheduledRunsBySession.get(id);
@@ -198,10 +216,42 @@ function finishTurn(
   const createNotification =
     options.createNotification ??
     (!wasPlanSubmission && shouldCreateTaskNotification(id));
-  const recoverInflight = options.recoverInflight === true;
+  const ownsLiveTurn = () => !isQuitting() && isActiveTurn(id, turnId);
 
   const runFinalization = async (): Promise<void> => {
     try {
+      if (interruption) {
+        // Freeze the terminal reason synchronously, but let Host cancel any
+        // forwarded tools before durable cleanup and the next turn can start.
+        await options.hostToolCancellation;
+        if (!isActiveTurn(id, turnId)) return;
+        const host = runtimeState.host;
+        if (host) {
+          try {
+            await host.call("plans.abort", { sessionId: id });
+            if (!isActiveTurn(id, turnId)) return;
+            if (runtimeState.agentHostBridge && runtimeState.host === host) {
+              // No final planning_state event will come from the dead sidecar.
+              // Read Host's truth even when it had already closed the approval.
+              const { state, kind } = await host.call<PlansPendingResult>("plans.pending", { sessionId: id });
+              if (state && state !== "awaiting_approval" && ownsLiveTurn() && runtimeState.host === host) {
+                runtimeState.agentHostBridge.ingest({
+                  sessionId: id, turnId, ts: Date.now(),
+                  event: { type: "planning_state", state, ...(kind ? { kind } : {}) },
+                });
+              }
+            }
+          } catch (error) {
+            logger.app("runtime", "warn", "crash recovery could not reconcile pending plan", {
+              sessionId: id, data: String(error),
+            });
+          }
+        }
+        if (!isActiveTurn(id, turnId)) return;
+        await inflightCheckpointer.flush(id);
+        if (!isActiveTurn(id, turnId)) return;
+        inflightCheckpointer.settle(id);
+      }
       if (runtimeState.host) {
         try {
           const result = await runtimeState.host.call<{
@@ -216,7 +266,7 @@ function finishTurn(
             ...(turnUsage ? { usage: turnUsage } : {}),
             // The reply can no longer finish on its own: promote its last
             // checkpoint instead of waiting for a final row that never comes.
-            ...(recoverInflight ? { recoverInflight: true } : {}),
+            ...(interruption ? { recoverInflight: true } : {}),
           });
           settledTurnId = turnId;
           if (result.notification) {
@@ -224,7 +274,7 @@ function finishTurn(
               notification: result.notification,
             });
           }
-          if (result.recovered) {
+          if (result.recovered && (!interruption || ownsLiveTurn())) {
             // Settle the renderer's streaming row the same way a final
             // message_end would have, so it does not stay "streaming" forever.
             emitAgentEvent({
@@ -240,6 +290,36 @@ function finishTurn(
             data: String(e),
           });
         }
+      }
+
+      if (interruption && ownsLiveTurn()) {
+        const ts = Date.now();
+        const identity = { sessionId: id, turnId, ts };
+        const message: UiMessage | undefined = crashError
+          ? {
+            id: randomUUID(),
+            role: "assistant",
+            turnId,
+            content: "",
+            createdAt: new Date(ts).toISOString(),
+            status: "error",
+            isError: true,
+            error: crashError,
+          }
+          : undefined;
+        await settleInterruptedTranscript(id, turnId, ownsLiveTurn, message).catch((error: unknown) => {
+          logger.app("persistence", "warn", "interrupted transcript settlement failed", {
+            sessionId: id, data: String(error),
+          });
+        });
+        if (!ownsLiveTurn()) return;
+        if (message) emitAgentEvent({ ...identity, event: { type: "message_end", message } });
+        // A renderer error settles the transcript; Agent Host records an
+        // interruption (not a failure) when this finalization releases.
+        sendToRenderer(IPC.event.agentMessage, {
+          ...identity,
+          event: { type: "error", error: interruption },
+        } satisfies AgentEventEnvelope);
       }
 
       if (runId && runtimeState.host) {
@@ -317,7 +397,9 @@ function finishTurn(
         id,
         turnId,
         hostTurnStatus(reason),
-        hostTurnError(reason, errorCode),
+        hostTurnError(reason, errorCode, crashError),
+        Boolean(interruption),
+        activeTurns.has(id),
       );
       runtimeState.agentHostBridge?.agentHost.kick(id);
     }

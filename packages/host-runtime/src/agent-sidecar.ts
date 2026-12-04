@@ -6,6 +6,7 @@ import type { ProcessExitHandler, StderrHandler } from "./host-process.js";
 // stderr lines kept per sidecar so an unexpected exit can be reported with the
 // process's last words instead of a bare "agent sidecar exited".
 const SIDECAR_STDERR_TAIL_LINES = 40;
+const HOST_TOOL_CANCEL_TIMEOUT_MS = 5_000;
 
 export type SidecarNotificationHandler = (method: string, params: unknown) => void;
 
@@ -103,10 +104,12 @@ export type TrustedExtensionSidecarBridge = {
 
 /** The host-core transport as the sidecar proxy sees it. `HostProcess` satisfies it. */
 export interface SidecarHostLink {
-  call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  call<T = unknown>(method: string, params?: unknown, timeoutOverrideMs?: number): Promise<T>;
   onNotification(handler: (method: string, params: unknown) => void): () => void;
   onExit(handler: ProcessExitHandler): () => void;
 }
+
+type HostToolCall = { sessionId: string; toolCallId: string; toolName: string };
 
 /**
  * How to start the sidecar process. Electron runs its own executable as Node
@@ -153,6 +156,8 @@ export class AgentSidecar {
   private unsubscribeHost: (() => void) | null = null;
   private unsubscribeHostExit: (() => void) | null = null;
   private stdoutReader?: ReturnType<typeof readNdjsonLines>;
+  private pendingHostTools = new Set<HostToolCall>();
+  private hostToolCancellation?: Promise<void>;
   // Tools served by the embedding host itself (e.g. BrowserPreview drives the
   // work panel's WebContentsView) — host-core never sees these.
   private localToolControllers = new Map<string, AbortController>();
@@ -212,11 +217,16 @@ export class AgentSidecar {
   private closeTransport(error: Error) {
     if (this.closed) return;
     this.closed = true;
+    const host = this.host;
     this.unsubscribeHost?.();
     this.unsubscribeHost = null;
     this.unsubscribeHostExit?.();
     this.unsubscribeHostExit = null;
     this.host = null;
+    if (!this.disposed && host && this.pendingHostTools.size) {
+      this.hostToolCancellation = this.cancelHostTools(host, [...this.pendingHostTools]);
+    }
+    this.pendingHostTools.clear();
     for (const [, p] of this.pending) {
       if (p.timer) clearTimeout(p.timer);
       p.reject(error);
@@ -232,6 +242,39 @@ export class AgentSidecar {
     this.child.removeAllListeners("exit");
     this.child.removeAllListeners("error");
     this.child.stderr.removeAllListeners("data");
+  }
+
+  private async cancelHostTools(host: SidecarHostLink, tools: HostToolCall[]): Promise<void> {
+    await Promise.all(tools.map(async (tool) => {
+      try {
+        await host.call("tools.abort", tool, HOST_TOOL_CANCEL_TIMEOUT_MS);
+      } catch {
+        console.warn("[RPC] Failed to cancel an in-flight host tool after agent sidecar exit");
+      }
+    }));
+  }
+
+  /** Wait for crash-triggered Host cancellation RPCs, not for tool execution to finish. */
+  waitForHostToolCancellation(): Promise<void> {
+    return this.hostToolCancellation ?? Promise.resolve();
+  }
+
+  private async executeHostTool<T>(
+    host: SidecarHostLink,
+    params: Record<string, unknown>,
+  ): Promise<T> {
+    const { sessionId, toolCallId, toolName } = params;
+    if (typeof sessionId !== "string" || typeof toolCallId !== "string" || typeof toolName !== "string") {
+      return host.call<T>("tools.execute", params);
+    }
+    const toolCall = { sessionId, toolCallId, toolName };
+    this.pendingHostTools.add(toolCall);
+    try {
+      return await host.call<T>("tools.execute", params);
+    } finally {
+      // A completed launch belongs to the Host, not to this transport.
+      this.pendingHostTools.delete(toolCall);
+    }
   }
 
   private notifyExit(info: {
@@ -299,7 +342,7 @@ export class AgentSidecar {
           if (hostAuthorised) {
             if (imageGeneration) imageGenerationPrompts(input.args);
             if (!this.host) throw new Error("host unavailable");
-            const gate = await this.host.call<LocalToolResult>("tools.execute", params);
+            const gate = await this.executeHostTool<LocalToolResult>(this.host, params);
             if (!gate.ok) return gate;
             controller.signal.throwIfAborted();
           }
@@ -382,6 +425,7 @@ export class AgentSidecar {
   setHost(host: SidecarHostLink) {
     if (this.closed) return;
     if (this.host && this.host !== host) {
+      this.pendingHostTools.clear();
       for (const controller of this.localToolControllers.values()) controller.abort();
     }
     this.host = host;
@@ -402,6 +446,8 @@ export class AgentSidecar {
       this.writeToChild(payload);
     });
     this.unsubscribeHostExit = host.onExit(() => {
+      if (this.host !== host) return;
+      this.pendingHostTools.clear();
       for (const controller of this.localToolControllers.values()) controller.abort();
       this.unsubscribeHost?.();
       this.unsubscribeHost = null;
@@ -585,7 +631,9 @@ export class AgentSidecar {
           return;
         }
         if (!this.host) throw new Error("host unavailable");
-        const result = await this.host.call(method, params);
+        const result = method === "tools.execute"
+          ? await this.executeHostTool(this.host, params)
+          : await this.host.call(method, params);
         this.writeToChild(
           JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",
         );

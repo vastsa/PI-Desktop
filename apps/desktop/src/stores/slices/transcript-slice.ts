@@ -487,7 +487,8 @@ export function createTranscriptSlice({
       const target = stateBeforeAbort.sessions.find((session) => session.id === sessionId);
       if (!sessionAllows(target, "canStop")) return;
       if (target?.source === "pi-native" || isRemoteSession(target)) {
-        await api.abort(sessionId);
+        const result = await api.abort(sessionId);
+        if (result?.settledByCrash) return;
         runtime.submittedComposerDrafts.delete(sessionId);
         set((current) => ({
           runningSessions: { ...current.runningSessions, [sessionId]: false },
@@ -558,6 +559,12 @@ export function createTranscriptSlice({
           }));
         }
         throw abortResult.reason;
+      }
+      if (abortResult.value?.settledByCrash) {
+        // The terminal event already settled the named turn. A follow-up
+        // can start while Stop is awaiting its response.
+        submittedDraft?.resolveAbort?.(false);
+        return;
       }
       set((current) => ({
         pendingPermissions: clearSessionPermissions(

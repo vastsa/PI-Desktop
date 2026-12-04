@@ -505,6 +505,47 @@ function fauxModelRuntime() {
 }
 
 describe("native continuation review regressions", () => {
+  it("publishes one native start before SDK preparation and prompt acceptance", async () => {
+    const f = await configuredFixture();
+    const hook = `${f.root}:before-agent-start`;
+    mkdirSync(join(f.agentDir, "extensions"));
+    writeFileSync(join(f.agentDir, "extensions", "start.js"), `export default function(pi) {
+      pi.on("before_agent_start", () => new Promise(resolve => process.emit(${JSON.stringify(hook)}, resolve)));
+    }`);
+    vi.spyOn(ModelRuntime.prototype, "streamSimple").mockImplementation(() => fauxStream());
+    const service = new NativePiSessionService(f);
+    const events: import("@pi-desktop/shared").AgentEventEnvelope[] = [];
+    let eventsAtPreparation: typeof events = [];
+    let releasePreparation: (() => void) | undefined;
+    const enterPreparation = (release: () => void) => {
+      eventsAtPreparation = [...events];
+      releasePreparation = release;
+    };
+    process.once(hook, enterPreparation);
+    try {
+      const [summary] = await service.list();
+      const accepted = await service.prompt(summary.id, "prepare the turn", (event) => events.push(event));
+      const eventsAtAcceptance = [...events];
+      try {
+        await expect.poll(() => releasePreparation).toBeTypeOf("function");
+        const start = { sessionId: summary.id, turnId: accepted.turnId, event: { type: "agent_start" } };
+        expect(eventsAtPreparation).toMatchObject([start]);
+        expect(eventsAtAcceptance).toMatchObject([start]);
+        expect(service.status(summary.id).status).toMatchObject({ isRunning: true, currentTurnId: accepted.turnId });
+        expect(readFileSync(f.file, "utf8")).not.toContain("prepare the turn");
+      } finally {
+        releasePreparation?.();
+        await expect.poll(() => service.status(summary.id).status.isRunning).toBe(false);
+      }
+      expect(events.filter(({ event }) => event.type === "agent_start")).toHaveLength(1);
+      expect(events.filter(({ event }) => event.type === "agent_end")).toMatchObject([{ turnId: accepted.turnId }]);
+      expect(service.detail(summary.id)?.messages.at(-1)?.content).toBe("fixture reply");
+    } finally {
+      process.off(hook, enterPreparation);
+      service.disposeAll();
+    }
+  });
+
   it.each([true, false])("uses the native SDK telemetry preference for 1.5 attribution (%s)", async (enabled) => {
     const f = await configuredFixture();
     const settingsPath = join(f.agentDir, "settings.json");

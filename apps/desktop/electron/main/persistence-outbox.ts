@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { decodeBinaryStorage, encodeBinaryStorage } from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "@pi-desktop/shared";
 import type { HostProcess } from "./host-process";
@@ -32,6 +33,7 @@ type OutboxLogger = (level: "warn" | "error", message: string, data?: unknown) =
 type OutboxOptions = {
   /** Current time in ms; a test seam for the retry backoff. */
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
   /** Quarantined appends retained on disk, oldest discarded first. */
   maxDeadLetters?: number;
 };
@@ -62,6 +64,7 @@ export class PersistenceOutbox {
   private readonly tempDeadLetterPath: string;
   private readonly logger: OutboxLogger;
   private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly maxDeadLetters: number;
   private entries: MessageAppend[] = [];
   private finalAttempt: { entry: MessageAppend; recovery: PendingQuarantine } | null = null;
@@ -87,6 +90,7 @@ export class PersistenceOutbox {
     this.tempDeadLetterPath = `${this.deadLetterPath}.tmp`;
     this.logger = logger;
     this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? ((ms) => delay(ms, undefined, { ref: false }));
     this.maxDeadLetters = options.maxDeadLetters ?? MAX_DEAD_LETTERS;
     this.loaded = this.load();
     // Observe startup failures immediately while preserving rejection for every caller.
@@ -146,6 +150,20 @@ export class PersistenceOutbox {
       this.flushing = null;
     });
     return this.flushing;
+  }
+
+  async waitForSession(
+    sessionId: string,
+    getHost: () => HostProcess | null,
+    stillOwnsTurn: () => boolean,
+  ): Promise<void> {
+    while (stillOwnsTurn()) {
+      await this.flush(getHost);
+      if (!this.entries.some((entry) => entry.sessionId === sessionId) || !stillOwnsTurn()) return;
+      // flush can pause on a dead Host or an existing backoff. Poll slowly to
+      // notice Host replacement and shutdown without extending either lifetime.
+      await this.sleep(1_000);
+    }
   }
 
   /**
