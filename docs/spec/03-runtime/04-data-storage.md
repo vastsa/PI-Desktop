@@ -1983,6 +1983,12 @@ and host error, so one unclassifiable head cannot starve every session's writes
 (D656). A restarted host is a new generation and retries the head at once.
 Quarantined appends are never replayed automatically, and `session.delete`
 drops that session's quarantined appends too.
+Before archiving, the outbox saves the rejected snapshot, reason, timestamp,
+and a unique transfer ID in the active queue. It removes that snapshot only
+after the archive commits. A later flush can finish an interrupted transfer
+after restart, even without a live host. The ID distinguishes an already
+archived transfer from an independent append with the same message key. Both
+files remain JSON arrays and legacy entries without a transfer ID still load.
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed
