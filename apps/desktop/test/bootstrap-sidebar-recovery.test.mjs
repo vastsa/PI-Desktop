@@ -1,21 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { register } from "node:module";
 import test from "node:test";
-import ts from "typescript";
-import * as sidebar from "../src/lib/sidebar-preferences.ts";
-import { settleBootstrapRequests } from "../src/lib/bootstrap-result.ts";
+import { PROTOCOL_VERSION } from "@pi-desktop/shared";
 
-const source = await readFile(new URL("../src/stores/app-store.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("app-store.ts", source, ts.ScriptTarget.Latest, true);
-let bootstrap;
-function visit(node) {
-  if (ts.isPropertyAssignment(node) && node.name.getText(ast) === "bootstrap") bootstrap = node.initializer;
-  ts.forEachChild(node, visit);
-}
-visit(ast);
-const code = ts.transpileModule(`let bootstrapGeneration = 0; return (${bootstrap.getText(ast)});`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const { api } = await import("../src/lib/api.ts");
+const { useAppStore } = await import("../src/stores/app-store.ts");
 
 test("bootstrap recovers registered project tabs when Chromium state is missing", async t => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -27,32 +17,20 @@ test("bootstrap recovers registered project tabs when Chromium state is missing"
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
     else delete globalThis.localStorage;
   });
-  let state = { ...sidebar.loadSidebarPreferences(), navStack: [], navIndex: -1 };
-  const bindings = {
-    get: () => ({ ...state, refreshPluginViews: async () => {} }),
-    set: update => { state = { ...state, ...(typeof update === "function" ? update(state) : update) }; },
-    api: {
-      getSettings: async () => ({ defaultMode: "agent" }), getVersion: async () => ({ protocolVersion: 11 }),
-      health: async () => ({ ok: true }), listSessions: async () => ({ sessions: [] }),
-      listProviders: async () => ({ providers: [] }), getProject: async () => ({ workspace: { path: "/active" } }),
-      getOnboarding: async () => ({}), listPlugins: async () => ({ plugins: [] }),
-      listNotifications: async () => ({ notifications: [], unreadCount: 0 }), pendingPlans: async () => ({ plans: [] }),
-      getSidebarPreferences: async () => null, setSidebarPreferences: async () => {},
-      listProjects: async () => ({ projects: [{ path: "/synthetic/alpha" }, { path: "/synthetic/beta" }] }),
-    },
-    normalizeMode: mode => mode, migrateKeybindingOverrides: value => value,
-    restoreSidebarPreferences: sidebar.restoreSidebarPreferences, sidebarPreferencesState: sidebar.sidebarPreferencesState,
-    settleBootstrapRequests, PROTOCOL_VERSION: 11,
-    withProjectDisplayName: value => value, projectWorkspaceFromPath: path => ({ path }),
-    promoteProjectPath: (paths, path) => [...new Set([...paths, path])],
-    upsertWorkspace: (projects, workspace) => [...projects.filter(p => p.path !== workspace.path), workspace],
-    decorateSessions: value => value, isPendingPlan: () => false, latestSessionOutcomes: () => ({}),
-    saveSidebarPreferences: sidebar.saveSidebarPreferences,
-    preferencesFromState: value => value, rememberProject: () => {},
-    switchWorkPanelSession: () => ({}), clearSessionPanes: () => ({}),
+  const responses = {
+    getSettings: { defaultMode: "agent" }, getVersion: { protocolVersion: PROTOCOL_VERSION },
+    health: { ok: true }, listSessions: { sessions: [] }, listProviders: { providers: [] },
+    getProject: { workspace: { path: "/active", name: "Active" } }, getOnboarding: {},
+    listPlugins: { plugins: [] }, listPluginViews: [],
+    listNotifications: { notifications: [], unreadCount: 0 }, pendingPlans: { plans: [] },
+    getSidebarPreferences: null, setSidebarPreferences: undefined,
+    listProjects: { projects: [{ path: "/synthetic/alpha" }, { path: "/synthetic/beta" }] },
   };
-  const run = new Function(...Object.keys(bindings), code)(...Object.values(bindings));
-  await run();
-  assert.equal(state.error, undefined);
+  for (const [method, response] of Object.entries(responses)) {
+    t.mock.method(api, method, async () => response);
+  }
+  await useAppStore.getState().bootstrap();
+  const state = useAppStore.getState();
+  assert.equal(state.healthOk, true, state.error);
   assert.deepEqual(state.openProjectPaths, ["/synthetic/alpha", "/synthetic/beta", "/active"]);
 });

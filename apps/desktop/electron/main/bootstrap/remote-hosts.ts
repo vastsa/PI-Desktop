@@ -241,6 +241,7 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
     const adapter = buildAdapter({ ...record, url });
     const connection = createRemoteHostConnection({
       hostKey: record.hostKey, hostLabel: record.label, client: adapter.client, router: options.router,
+      onSessionDeleted: (id) => catalog.removeSession(record.hostKey, id),
       emit: (channel, payload) => {
         if (closed) return;
         if (channel === IPC.event.sessionsChanged) void refresh(record.hostKey);

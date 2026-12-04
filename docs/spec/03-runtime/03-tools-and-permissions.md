@@ -378,10 +378,13 @@ as binary content.
   event carries `sessionId`; the selected foreground workspace is never used
   for a background preview.
 - **Lifecycle.** Created lazily on the first `Write`/`Edit`/`Bash` or
-  composer clipboard paste of a session. Deleted with `session.delete`. A
-  startup sweep removes scratch dirs whose session no longer exists and dirs
-  untouched for over 7 days (crash/force-quit fallback; no scheduled job
-  needed).
+  composer clipboard paste of a session. After the session record is deleted,
+  the Host detaches its scratch directory within the same scratch root. A
+  background worker removes the detached directories one at a time without the
+  shared Host lock. The deletion response acknowledges the session record, not
+  the completion of disk cleanup. Cleanup failures are logged with the path and
+  error. On startup the Host retries leftovers and retires orphaned or more than
+  seven-day-old scratch directories without waiting for recursive removal.
 - A project switch does not redirect or cancel a background session's tools;
   sessions A and B remain sandboxed to projects A and B respectively.
 - A Temporary/path-less session uses only its own scratch directory as its

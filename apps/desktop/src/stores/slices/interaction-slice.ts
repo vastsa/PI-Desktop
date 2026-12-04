@@ -65,6 +65,36 @@ export function createInteractionSlice({
   | "dismissToast"
   | "dismissAssistantErrorMessage"
 > {
+  let pendingHistory: { entry: AppState["navStack"][number]; intent: number } | undefined;
+
+  function historyDestination(direction: -1 | 1) {
+    const state = get();
+    // Rapid history actions compose from the pending destination. The visible
+    // cursor is committed only once that conversation actually opens.
+    const pendingIndex = pendingHistory && pendingHistory.entry.sessionId === state.selectingSessionId &&
+      runtime.navigationIntentIsCurrent(pendingHistory.intent)
+      ? state.navStack.indexOf(pendingHistory.entry) : -1;
+    const from = pendingIndex < 0 ? state.navIndex : pendingIndex;
+    for (let index = from + direction; index >= 0 && index < state.navStack.length; index += direction) {
+      const entry = state.navStack[index];
+      if (!entry.sessionId || !state.deletingSessionIds.has(entry.sessionId)) return { entry, index };
+    }
+  }
+
+  function navigateHistory(direction: -1 | 1) {
+    const destination = historyDestination(direction);
+    if (!destination) return;
+    const { index, entry } = destination;
+    const intent = runtime.beginNavigationIntent();
+    if (entry.page === "chat" && entry.sessionId) {
+      pendingHistory = { entry, intent };
+      void get().selectSession(entry.sessionId, { record: false, historyEntry: entry, navigationIntent: intent });
+    } else {
+      pendingHistory = undefined;
+      set({ navIndex: index, page: entry.page });
+    }
+  }
+
   return {
     dismissAssistantErrorMessage: (messageId) => {
       if (!messageId) return;
@@ -122,40 +152,10 @@ export function createInteractionSlice({
     },
     closeSettings: () => set({ settingsOpen: false, settingsAnchor: null }),
     setSettingsAnchor: (settingsAnchor) => set({ settingsAnchor }),
-    canNavBack: () => get().navIndex > 0,
-    canNavForward: () => get().navIndex < get().navStack.length - 1,
-
-    navBack: () => {
-      const intent = runtime.beginNavigationIntent();
-      const state = get();
-      if (state.navIndex <= 0) return;
-      const index = state.navIndex - 1;
-      const entry = state.navStack[index];
-      set({ navIndex: index, page: entry.page });
-      if (entry.page === "chat" && entry.sessionId) {
-        void get().selectSession(entry.sessionId, {
-          record: false,
-          navigationIntent: intent,
-        });
-        set({ navIndex: index });
-      }
-    },
-
-    navForward: () => {
-      const intent = runtime.beginNavigationIntent();
-      const state = get();
-      if (state.navIndex >= state.navStack.length - 1) return;
-      const index = state.navIndex + 1;
-      const entry = state.navStack[index];
-      set({ navIndex: index, page: entry.page });
-      if (entry.page === "chat" && entry.sessionId) {
-        void get().selectSession(entry.sessionId, {
-          record: false,
-          navigationIntent: intent,
-        });
-        set({ navIndex: index });
-      }
-    },
+    canNavBack: () => Boolean(historyDestination(-1)),
+    canNavForward: () => Boolean(historyDestination(1)),
+    navBack: () => navigateHistory(-1),
+    navForward: () => navigateHistory(1),
 
     resolvePermission: async (sessionId, requestId, decision) => {
       const permission = headPermission(get().pendingPermissions, sessionId);

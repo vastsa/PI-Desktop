@@ -560,8 +560,15 @@ mod tests {
         scratch: Option<&std::path::Path>,
     ) -> Result<String, (String, String)> {
         let config = resolve_runner_config(command_shell_id, command, workspace, scratch)?;
-        super::spawn_background_task_detached(state, session_id, command, command_shell_id, &config, None)
-            .await
+        super::spawn_background_task_detached(
+            state,
+            session_id,
+            command,
+            command_shell_id,
+            &config,
+            None,
+        )
+        .await
     }
 
     /// A real session row, because a background spawn now refuses to start for

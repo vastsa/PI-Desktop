@@ -21,6 +21,7 @@ export type RemoteHostConnectionOptions = {
   client: RemoteHostClient;
   router: BackendRouter;
   emit: (channel: string, payload: unknown) => void;
+  onSessionDeleted?: (hostSessionId: string) => void;
   newRequestId?: () => string;
   /** Reserve one subscription for host scope. Excess sessions remain routable. */
   maxSessionSubscriptions?: number;
@@ -94,6 +95,7 @@ export function createRemoteHostConnection(options: RemoteHostConnectionOptions)
         // The Host publishes no delete event, so the confirmed delete is the
         // only signal that the row must leave every list on this desktop.
         unregister(hostSessionId);
+        options.onSessionDeleted?.(hostSessionId);
         background(enqueue(() => subscriptions.remove(hostSessionId)));
         emit(IPC.event.sessionsChanged, { reason: "remote.session.deleted" });
       },

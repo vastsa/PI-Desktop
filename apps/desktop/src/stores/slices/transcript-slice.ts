@@ -59,6 +59,7 @@ export function createTranscriptSlice({
   const pendingMessageDeletes = new Map<string, Promise<void>>();
   const canEdit = () => {
     const state = get();
+    if (state.activeSessionId && state.deletingSessionIds.has(state.activeSessionId)) return false;
     return sessionAllows(state.sessions.find((session) => session.id === state.activeSessionId)
       ?? { id: state.activeSessionId ?? "" }, "canEditMessages");
   };
@@ -66,7 +67,7 @@ export function createTranscriptSlice({
     compactContext: async () => {
       const state = get();
       const sessionId = state.activeSessionId;
-      if (!sessionId || state.isRunning) return;
+      if (!sessionId || state.isRunning || state.deletingSessionIds.has(sessionId)) return;
       set((current) => ({
         isRunning: true,
         runningSessions: {
@@ -136,7 +137,7 @@ export function createTranscriptSlice({
       const state = get();
       if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return false;
       const sessionId = state.activeSessionId;
-      if (!sessionId) return false;
+      if (!sessionId || state.deletingSessionIds.has(sessionId)) return false;
       if (state.pendingPlans[sessionId]?.status === "pending") return false;
       const prompt = content.trim();
       const userIndex = state.messages.findIndex(

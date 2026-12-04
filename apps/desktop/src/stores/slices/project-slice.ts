@@ -156,6 +156,8 @@ function clearLocalSessionState(
   id: string,
 ): void {
   forgetTranscriptReadingState(id);
+  runtime.recordSessionRemoval(id);
+  runtime.discardSessionReads(id);
   runtime.pendingSessionConfigurations.delete(id);
   runtime.sessionTranscriptCache.delete(id);
   runtime.sessionHistoryCache.delete(id);
@@ -190,6 +192,8 @@ function clearLocalSessionState(
     );
     const navStack =
       retainedNav.length > 0 ? retainedNav : [{ page: "chat" as const }];
+    const navIndex = state.navStack.slice(0, state.navIndex + 1)
+      .filter((entry) => entry.sessionId !== id).length - 1;
     return {
       ...releaseSessionPane(state, id),
       sessionMeta,
@@ -215,7 +219,7 @@ function clearLocalSessionState(
       sessionCompactions,
       sessionHistory,
       navStack,
-      navIndex: Math.min(state.navIndex, navStack.length - 1),
+      navIndex: Math.max(0, navIndex),
     };
   });
 }
@@ -252,7 +256,7 @@ export function createProjectSlice({
   | "restoreSession"
   | "renameSession"
   | "moveSessionProject"
-  | "deleteSession"
+  | "deleteSessions"
   | "setSessionSort"
   | "setSessionArchiveVisibility"
   | "setSessionView"
@@ -271,63 +275,105 @@ export function createProjectSlice({
   | "getVisibleSessions"
   | "getSortedProjects"
 > {
+  let provisionalWorkspace: {
+    visibleSessionId?: string;
+    previous: AppState["workspace"];
+  } | undefined;
+  const removingProjectKeys = new Set<string>();
+
+  async function restoreHostWorkspace() {
+    const path = get().workspace?.path;
+    const key = normalizeProjectPath(path);
+    if (path && key && !removingProjectKeys.has(key)) await api.setProject(path);
+    else await api.clearProject();
+  }
+
+  function changeWorkspace<T, R>(
+    intent: number,
+    request: () => Promise<T>,
+    commit: (result: T, preserveConversation: boolean) => R,
+  ): Promise<R | null> {
+    const preserveConversation = runtime.isSessionSelectionForIntent(intent);
+    const isCurrent = () => runtime.navigationIntentIsCurrent(intent) &&
+      (!preserveConversation || runtime.isSessionSelectionForIntent(intent));
+    const change = async () => {
+      if (!isCurrent()) return null;
+      const result = await request();
+      if (isCurrent()) {
+        const { activeSessionId, selectingSessionId, workspace } = get();
+        // Keep the workspace of the transcript still on screen across successive cold selections.
+        const previous = provisionalWorkspace && provisionalWorkspace.visibleSessionId === activeSessionId
+          ? provisionalWorkspace.previous
+          : workspace;
+        provisionalWorkspace = preserveConversation && activeSessionId !== selectingSessionId
+          ? { visibleSessionId: activeSessionId, previous }
+          : undefined;
+        return commit(result, preserveConversation);
+      }
+      // The Host already switched. Restore the committed workspace before the next queued write.
+      await restoreHostWorkspace();
+      return null;
+    };
+    // Session selections already hold the alignment queue, including the scope check.
+    return preserveConversation ? change() : runtime.queueWorkspaceAlignment(change);
+  }
+
   return {
     activateProject: async (path, opts) => {
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
-      const preserveConversation = runtime.isSessionSelectionForIntent(intent);
       const requestedPath = path.trim();
       if (!requestedPath) return null;
-      const result = await api.setProject(requestedPath);
-      if (!runtime.navigationIntentIsCurrent(intent)) return null;
-      const workspace = result.workspace
-        ? withProjectDisplayName(result.workspace, get().projectMeta)
-        : null;
-      if (!workspace?.path) return null;
-      if (
-        normalizeProjectPath(get().activeProjectPath) !==
-          normalizeProjectPath(workspace.path) &&
-        !preserveConversation
-      ) {
-        get().resetWorkPanelContext();
-      }
+      return changeWorkspace(intent, () => api.setProject(requestedPath), (result, preserveConversation) => {
+        const workspace = result.workspace
+          ? withProjectDisplayName(result.workspace, get().projectMeta)
+          : null;
+        if (!workspace?.path) return null;
+        if (
+          normalizeProjectPath(get().activeProjectPath) !==
+            normalizeProjectPath(workspace.path) &&
+          !preserveConversation
+        ) {
+          get().resetWorkPanelContext();
+        }
 
-      set((state) => {
-        const switchesVisibleProject =
-          normalizeProjectPath(state.activeProjectPath) !==
-          normalizeProjectPath(workspace.path);
-        const openProjectPaths = promoteProjectPath(
-          state.openProjectPaths,
-          workspace.path,
-        );
-        const openProjects = upsertWorkspace(state.openProjects, workspace);
-        return {
-          workspace,
-          activeProjectPath: workspace.path,
-          openProjectPaths,
-          openProjects,
-          page: "chat" as const,
-          ...(switchesVisibleProject && !preserveConversation
-            ? {
-                ...clearSessionPanes(),
-                activeSessionId: undefined,
-                messages: [],
-                isRunning: false,
-              }
-            : {}),
-        };
+        set((state) => {
+          const switchesVisibleProject =
+            normalizeProjectPath(state.activeProjectPath) !==
+            normalizeProjectPath(workspace.path);
+          const openProjectPaths = promoteProjectPath(
+            state.openProjectPaths,
+            workspace.path,
+          );
+          const openProjects = upsertWorkspace(state.openProjects, workspace);
+          return {
+            workspace,
+            activeProjectPath: workspace.path,
+            openProjectPaths,
+            openProjects,
+            page: "chat" as const,
+            ...(switchesVisibleProject && !preserveConversation
+              ? {
+                  ...clearSessionPanes(),
+                  activeSessionId: undefined,
+                  messages: [],
+                  isRunning: false,
+                }
+              : {}),
+          };
+        });
+        rememberProject({
+          ...(workspace.remote ? { remote: workspace.remote } : {}),
+          path: workspace.path,
+          name: workspace.name || workspace.path,
+          branch: workspace.branch,
+        });
+        if (projectIsArchived(workspace.path, get().projectMeta)) {
+          get().restoreProject(workspace.path);
+        } else {
+          persistCurrentSidebar(get);
+        }
+        return workspace;
       });
-      rememberProject({
-        ...(workspace.remote ? { remote: workspace.remote } : {}),
-        path: workspace.path,
-        name: workspace.name || workspace.path,
-        branch: workspace.branch,
-      });
-      if (projectIsArchived(workspace.path, get().projectMeta)) {
-        get().restoreProject(workspace.path);
-      } else {
-        persistCurrentSidebar(get);
-      }
-      return workspace;
     },
 
     refreshProject: async (path) => {
@@ -434,25 +480,28 @@ export function createProjectSlice({
 
     clearProject: async (opts) => {
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
-      const preserveConversation = runtime.isSessionSelectionForIntent(intent);
-      await api.clearProject();
-      if (!runtime.navigationIntentIsCurrent(intent)) return;
-      if (!preserveConversation) get().resetWorkPanelContext();
-      set({
-        workspace: null,
-        activeProjectPath: undefined,
-        ...(preserveConversation
-          ? {}
-          : {
-              ...clearSessionPanes(),
-              activeSessionId: undefined,
-              messages: [],
-              isRunning: false,
-            }),
+      const selecting = runtime.isSessionSelectionForIntent(intent);
+      const committed = await changeWorkspace(intent, api.clearProject, (_, preserveConversation) => {
+        if (!preserveConversation) get().resetWorkPanelContext();
+        set({
+          workspace: null,
+          activeProjectPath: undefined,
+          ...(preserveConversation
+            ? {}
+            : {
+                ...clearSessionPanes(),
+                activeSessionId: undefined,
+                messages: [],
+                isRunning: false,
+              }),
+        });
+        persistCurrentSidebar(get);
+        return true;
       });
-      persistCurrentSidebar(get);
+      if (!committed || !runtime.navigationIntentIsCurrent(intent)) return;
       const onboarding = await api.getOnboarding();
-      if (!runtime.navigationIntentIsCurrent(intent)) return;
+      if (!runtime.navigationIntentIsCurrent(intent) ||
+        (selecting && !runtime.isSessionSelectionForIntent(intent))) return;
       set({ onboarding });
     },
 
@@ -467,31 +516,38 @@ export function createProjectSlice({
       // A path the host has no durable row for is not a failure: the local
       // records cleared below are the only thing that can keep such a row
       // visible, so an already-removed project still leaves the desktop.
-      await api.removeProject(path);
-      for (const id of removedSessionIds) {
-        clearLocalSessionState(
-          { get, set, runtime, withoutRecordKey },
-          id,
-        );
-      }
-      set((state) => {
-        const projectMeta = { ...state.projectMeta };
-        delete projectMeta[key];
-        return { projectMeta };
+      await runtime.queueWorkspaceAlignment(async () => {
+        await api.removeProject(path);
+        removingProjectKeys.add(key);
+        if (normalizeProjectPath(provisionalWorkspace?.previous?.path) === key) {
+          provisionalWorkspace = undefined;
+        }
       });
       try {
-        removeRecentProject(path);
-      } catch {
-        // Recent projects are a best-effort renderer cache.
+        for (const id of removedSessionIds) {
+          clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
+        }
+        set((state) => {
+          const projectMeta = { ...state.projectMeta };
+          delete projectMeta[key];
+          return { projectMeta };
+        });
+        try {
+          removeRecentProject(path);
+        } catch {
+          // Recent projects are a best-effort renderer cache.
+        }
+        const isOpen =
+          normalizeProjectPath(get().activeProjectPath) === key ||
+          get().openProjectPaths.some(
+            (openPath) => normalizeProjectPath(openPath) === key,
+          );
+        if (isOpen) await get().closeProjectPath(path);
+        persistCurrentSidebar(get);
+        await get().refreshSessions();
+      } finally {
+        removingProjectKeys.delete(key);
       }
-      const isOpen =
-        normalizeProjectPath(get().activeProjectPath) === key ||
-        get().openProjectPaths.some(
-          (openPath) => normalizeProjectPath(openPath) === key,
-        );
-      if (isOpen) await get().closeProjectPath(path);
-      persistCurrentSidebar(get);
-      await get().refreshSessions();
     },
 
     toggleSessionPinned: (id) => {
@@ -591,25 +647,66 @@ export function createProjectSlice({
       return true;
     },
 
-    deleteSession: async (id) => {
-      if (!id) return;
-      try {
-        await api.deleteSession(id);
-      } catch (error) {
-        // The main-side running guard is the backstop for races the sidebar's
-        // pre-check cannot see (issue #2291); surface it translated instead
-        // of the raw IPC error.
-        if (error instanceof Error && error.message.includes("Cannot delete a running session")) {
-          get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
-          return;
-        }
-        throw error;
+    deleteSessions: async (ids) => {
+      const { deletingSessionIds, activeSessionId, selectingSessionId } = get();
+      const queued = [...new Set(ids)].filter((id) => id && !deletingSessionIds.has(id));
+      if (queued.length === 0) return false;
+      const intent = runtime.currentNavigationIntent();
+      const cancelSelection = selectingSessionId !== undefined && queued.includes(selectingSessionId);
+      const restoreWorkspace = cancelSelection && selectingSessionId !== activeSessionId &&
+        runtime.isSessionSelectionForIntent(intent) && provisionalWorkspace?.visibleSessionId === activeSessionId
+        ? provisionalWorkspace
+        : undefined;
+      for (const id of queued) runtime.discardSessionReads(id);
+      if (restoreWorkspace) {
+        provisionalWorkspace = undefined;
+        void runtime.queueWorkspaceAlignment(restoreHostWorkspace).catch((error) => {
+          get().showToast(String(error), { variant: "error" });
+        });
       }
-      void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
-        .catch((error) => get().showToast(String(error), { variant: "error" }));
-      clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
-      persistCurrentSidebar(get);
-      await get().refreshSessions();
+      set({
+        deletingSessionIds: new Set([...deletingSessionIds, ...queued]),
+        ...(restoreWorkspace ? {
+          workspace: restoreWorkspace.previous,
+          activeProjectPath: restoreWorkspace.previous?.path,
+        } : {}),
+        ...(cancelSelection ? { selectingSessionId: undefined } : {}),
+      });
+      if (restoreWorkspace) persistCurrentSidebar(get);
+      let deletedActive = false;
+      for (const id of queued) {
+        try {
+          if (get().runningSessions[id]) {
+            get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
+            continue;
+          }
+          await api.deleteSession(id);
+          void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
+            .catch((error) => get().showToast(String(error), { variant: "error" }));
+          clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
+          deletedActive ||= id === activeSessionId;
+          persistCurrentSidebar(get);
+          await get().refreshSessions();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          // The main-process running guard still owns races with a newly started turn.
+          if (message.includes("Cannot delete a running session")) {
+            get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
+          } else {
+            get().showToast(message, { variant: "error" });
+          }
+        } finally {
+          set((state) => {
+            const next = new Set(state.deletingSessionIds);
+            next.delete(id);
+            return { deletingSessionIds: next };
+          });
+        }
+      }
+      const current = get();
+      return deletedActive && runtime.navigationIntentIsCurrent(intent) &&
+        !current.activeSessionId && !current.selectingSessionId &&
+        current.page === "chat" && !current.settingsOpen;
     },
 
     setSessionSort: (sort) => {

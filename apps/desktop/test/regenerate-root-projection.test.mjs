@@ -143,7 +143,7 @@ test("an ordinary user message_end still appends a newly delivered prompt", () =
 
 test("an archive acknowledgement leaves an unloaded background session available to prefetch", async () => {
   const f = fixture({ active: false, includeRoot: false, evictCache: true });
-  f.set({ retainedTranscripts: {} });
+  f.set({ retainedTranscripts: {}, deletingSessionIds: new Set() });
   const originalGetSession = api.getSession;
   const reads = [];
   api.getSession = async (id) => {

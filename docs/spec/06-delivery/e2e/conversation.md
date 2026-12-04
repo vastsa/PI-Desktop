@@ -1588,13 +1588,33 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   inside the window. 3) Repeat in a short window and scroll the menu to its last
   action. 4) Delete the session and observe the session list.
 - **Expected**: The menu stays within the viewport, the last action is reachable,
-  and the deleted session disappears from the list with its data removed.
-- **Specs linked**: `03-runtime/04-data-storage.md`,
+  and the deleted session disappears from the list. Its scratch files are
+  removed in the background.
+- **Large scratch variant**: Seed a disposable session with 20,000 small files
+  and keep a second conversation and a project file. Confirm deletion and
+  check the deleting label, then open the second transcript before the request
+  settles. Its selection survives the response. Other entry points cannot
+  reopen the pending session, and neither a late transcript response nor New
+  Task can bring it back. Only the removed session's scratch is cleaned. A
+  failed delete restores the row actions; a disk cleanup failure leaves a path
+  and error in the Host log and is retried on restart.
+- **Navigation races**: Exercise both orders of delete and transcript replies,
+  workspace changes that answer before or after cancellation, Back and Forward
+  across a pending row, and New Task when the remote draft disappears during
+  selection. Pending rows cannot accept new prompts. Old local and remote list
+  responses cannot bring a confirmed deletion back, even if refresh fails.
+- **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§4b),
+  `03-runtime/04-data-storage.md`, `04-ux/08-component-spec.md` (§3.9),
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: F (delete session)
 - **Milestone**: M2
-- **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
-  `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
+- **Status**: `rpc::scratch_tests` holds active cleanup until an unrelated
+  read succeeds. `pnpm test:e2e` covers the real filesystem lifecycle and
+  samples timing. `session-delete-navigation.test.mjs` and
+  `sidebar-session-delete-user-path.test.mjs` cover navigation and row feedback;
+  `boot-remote-hosts.test.mjs` covers remote catalog invalidation;
+  viewport checks covered by
+  `sidebar-floating-menu.test.mjs` and `sidebar-navigation.test.mjs`
 
 ## E2E-021a: Rename session title persists without changing activity
 

@@ -111,10 +111,12 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
             Some("auto"),
         )
         .unwrap();
-        session.id
+        session
     };
-    let temp = make_session(None);
-    let bound = make_session(Some(project.to_string_lossy().into_owned()));
+    let temp = make_session(None).id;
+    let bound_session = make_session(Some(project.to_string_lossy().into_owned()));
+    let bound_project = bound_session.project_path.unwrap();
+    let bound = bound_session.id;
     let state = Arc::new(Mutex::new(app));
     let (tx, _rx) = mpsc::unbounded_channel();
     let execute = |session: String, command: String, run_in_background: bool| {
@@ -170,7 +172,7 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
             "pie.office-runtime",
             ActivationScope {
                 mode: ActivationMode::Projects,
-                projects: vec![project.to_string_lossy().into_owned()],
+                projects: vec![bound_project],
             },
         )
         .unwrap();
@@ -251,8 +253,15 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
             .parse::<u32>()
             .unwrap();
         let path = format!("/proc/{pid}/stat");
-        assert!(std::path::Path::new(&path).is_file(), "render already exited before Stop");
-        assert!(profile.file_name().unwrap().to_string_lossy().starts_with("python."));
+        assert!(
+            std::path::Path::new(&path).is_file(),
+            "render already exited before Stop"
+        );
+        assert!(profile
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("python."));
         path
     };
     let aborted = handle_request(
@@ -270,7 +279,9 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
         loop {
             match fs::read_to_string(&calc_stat) {
                 Ok(stat)
-                    if stat.rsplit_once(") ").is_some_and(|(_, state)| state.starts_with("Z ")) =>
+                    if stat
+                        .rsplit_once(") ")
+                        .is_some_and(|(_, state)| state.starts_with("Z ")) =>
                 {
                     break;
                 }
