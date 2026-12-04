@@ -2,7 +2,8 @@ use super::*;
 use std::fs;
 
 #[tokio::test(flavor = "current_thread")]
-async fn session_rpc_services_another_transcript_before_large_scratch_cleanup() {
+async fn session_rpc_reads_another_transcript_while_scratch_cleanup_is_running() {
+    let deadline = Duration::from_secs(10);
     let dir = tempfile::tempdir().unwrap();
     let mut app = AppState::open(dir.path()).unwrap();
     app.handshook = true;
@@ -27,47 +28,57 @@ async fn session_rpc_services_another_transcript_before_large_scratch_cleanup() 
     }
     let state = Arc::new(Mutex::new(app));
     let (tx, _rx) = mpsc::unbounded_channel();
+    let (started, resume_cleanup) =
+        scratch::test_support::pause_removal_under(scratch::base_dir(dir.path()));
 
-    let deleted = handle_request(
-        state.clone(),
-        "session.delete",
-        json!({ "id": large.id }),
-        tx.clone(),
+    let deleted = tokio::time::timeout(
+        deadline,
+        handle_request(
+            state.clone(),
+            "session.delete",
+            json!({ "id": large.id }),
+            tx.clone(),
+        ),
     )
     .await
+    .expect("session deletion waited for recursive cleanup")
     .unwrap();
     assert_eq!(deleted, json!({ "ok": true }));
     assert!(!large_path.exists());
 
-    let absent = handle_request(
-        state.clone(),
-        "session.get",
-        json!({ "id": large.id }),
-        tx.clone(),
-    )
-    .await
-    .unwrap();
-    assert!(absent["session"].is_null());
-    let readable = handle_request(state, "session.get", json!({ "id": other.id }), tx)
+    let detached = tokio::time::timeout(deadline, started)
         .await
+        .expect("the cleanup worker did not reach recursive removal")
         .unwrap();
-    assert_eq!(
-        readable["session"]["messages"][0]["content"],
-        "other transcript"
-    );
-
-    // The uncontended RPCs above can finish before the current-thread
-    // executor first polls the deferred cleanup task.
-    let detached = fs::read_dir(scratch::base_dir(dir.path()))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path != &other_path)
-        .expect("recursive removal must not run before the other session can be read");
     assert!(detached.join("2047").is_file());
     fs::create_dir(&large_path).unwrap();
     fs::write(large_path.join("keep"), "reused path").unwrap();
 
-    tokio::time::timeout(Duration::from_secs(10), async {
+    let (absent, readable) = tokio::time::timeout(deadline, async {
+        let absent = handle_request(
+            state.clone(),
+            "session.get",
+            json!({ "id": large.id }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let readable = handle_request(state, "session.get", json!({ "id": other.id }), tx)
+            .await
+            .unwrap();
+        (absent, readable)
+    })
+    .await
+    .expect("the active cleanup worker blocked unrelated Host reads");
+    assert!(absent["session"].is_null());
+    assert_eq!(
+        readable["session"]["messages"][0]["content"],
+        "other transcript"
+    );
+    assert!(detached.join("2047").is_file());
+    resume_cleanup.send(()).unwrap();
+
+    tokio::time::timeout(deadline, async {
         while detached.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

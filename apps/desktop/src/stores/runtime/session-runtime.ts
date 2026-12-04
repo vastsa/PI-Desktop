@@ -94,6 +94,8 @@ export type SessionRuntime = {
     next: SessionConfiguration,
   ) => SessionConfiguration;
   queueWorkspaceAlignment: <T>(task: () => Promise<T>) => Promise<T>;
+  trackSessionInventory: () => { removed: ReadonlySet<string>; finish: () => void };
+  recordSessionRemoval: (id: string) => void;
   beginSessionSelection: (id: string, intent: number) => SessionSelection;
   discardSessionReads: (id: string) => void;
   isCurrentSessionSelection: (selection: SessionSelection) => boolean;
@@ -140,6 +142,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
   const sessionConfigurationFlushes = new Map<string, Promise<void>>();
   const sessionModeSelections = new Map<string, number>();
   const sessionDetailLoads = new Map<string, ReturnType<typeof api.getSession>>();
+  const pendingInventories = new Set<Set<string>>();
   const toolStartsByCallId = new Map<string, ToolStart>();
   const planSyncGenerations = new Map<string, number>();
 
@@ -459,6 +462,14 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
       return merged as SessionConfiguration;
     },
     queueWorkspaceAlignment,
+    trackSessionInventory: () => {
+      const removed = new Set<string>();
+      pendingInventories.add(removed);
+      return { removed, finish: () => { pendingInventories.delete(removed); } };
+    },
+    recordSessionRemoval: (id) => {
+      for (const removed of pendingInventories) removed.add(id);
+    },
     beginSessionSelection: (id, intent) => {
       const selection = { id, intent };
       pendingSessionSelection = selection;

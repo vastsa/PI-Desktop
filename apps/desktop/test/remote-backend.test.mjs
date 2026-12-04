@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { IPC } = await import("@pi-desktop/shared");
+const { RacpError } = await import("@pi-desktop/agent-host");
 const { makeRemoteApprovalRequestId, makeRemoteSessionId } = await import(
   "../electron/main/remote/backend-router.ts"
 );
@@ -316,6 +317,13 @@ test("sessionGet errors when the host returns no snapshot", async () => {
     backend.invoke(IPC.invoke.sessionGet, [{ id: REMOTE_SESSION_ID }]),
     (error) => error.errorCode === "INTERNAL",
   );
+});
+
+test("a deleted remote transcript returns the same absent result as a local transcript", async () => {
+  const { backend } = makeBackend({
+    "session/attach": () => { throw new RacpError("NOT_FOUND", "Session no longer exists"); },
+  });
+  assert.deepEqual(await backend.invoke(IPC.invoke.sessionGet, [{ id: REMOTE_SESSION_ID }]), { session: null });
 });
 
 test("sessionConfigure forwards only the fields the renderer set", async () => {

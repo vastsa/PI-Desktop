@@ -240,7 +240,9 @@ async function main() {
       const acknowledged = performance.now();
       const read = await scratchHost.call("session.get", { id: survivor });
       const readAt = performance.now();
-      const overlapped = otherScratch().length > 0;
+      // The RPC regression holds the worker open to enforce overlap without
+      // relying on how fast this filesystem happens to finish the workload.
+      const cleanupStillPending = otherScratch().length > 0;
       assert(deleted.ok && !existsSync(largeScratch), "the deleted session still owns its scratch path");
       assert(read.session?.messages?.[0]?.content === "Keep reading", "the other transcript could not be read");
       await waitFor(() => otherScratch().length === 0, 30_000, "large scratch cleanup");
@@ -249,8 +251,8 @@ async function main() {
         "the session list did not reflect the deletion");
       assert(readFileSync(join(keptScratch, "keep"), "utf8") === "other session" &&
         readFileSync(join(workspace, "keep"), "utf8") === "project", "cleanup reached another session or the project");
-      record("E2E-021-large-scratch", true,
-        `20,000 files, ack=${(acknowledged - started).toFixed(1)}ms, other read=${(readAt - acknowledged).toFixed(1)}ms, cleanup still pending=${overlapped}`);
+      console.log(`Timing E2E-021: 20,000 files, ack=${(acknowledged - started).toFixed(1)}ms, other read=${(readAt - acknowledged).toFixed(1)}ms, cleanup still pending=${cleanupStillPending}`);
+      record("E2E-021-large-scratch-lifecycle", true, "deleted session removed; other transcript and files preserved");
 
       if (process.platform === "win32" || process.getuid?.() === 0) {
         skip("E2E-021-scratch-restart", "requires a non-root POSIX permission failure");

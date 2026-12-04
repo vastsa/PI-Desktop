@@ -244,6 +244,7 @@ export const useAppStore = create<AppState>((set, get) => {
     // without touching the store.
     const generation = ++bootstrapGeneration;
     let recoveredSettings: AppSettings | undefined;
+    let inventory: ReturnType<SessionRuntime["trackSessionInventory"]> | undefined;
     try {
       const sidebar = await restoreSidebarPreferences({
         read: api.getSidebarPreferences, write: api.setSidebarPreferences, listProjects: api.listProjects,
@@ -276,6 +277,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         return settings;
       });
+      inventory = sessionRuntime.trackSessionInventory();
       const snapshotRequest = Promise.all([
         api.getVersion(),
         api.health(),
@@ -348,7 +350,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const hydratedProjects = currentWorkspace
         ? upsertWorkspace(openProjects, currentWorkspace)
         : openProjects;
-      const hydratedSessions = decorateSessions(sessions.sessions, get().sessionMeta);
+      const { removed } = inventory;
+      const hydratedSessions = decorateSessions(sessions.sessions.filter(({ id }) => !removed.has(id)), get().sessionMeta);
       const latestPlanCheckpoints = Object.fromEntries(
         hydratedSessions.flatMap((session) => {
           const proposal = latestPlanProposal(
@@ -358,7 +361,8 @@ export const useAppStore = create<AppState>((set, get) => {
           return proposal ? [[session.id, proposal] as const] : [];
         }),
       );
-      const activePendingPlans = pendingPlansResult.plans.filter(isPendingPlan);
+      const activePendingPlans = pendingPlansResult.plans.filter(isPendingPlan)
+        .filter(({ sessionId }) => !removed.has(sessionId));
       const pendingPlans = Object.fromEntries(
         activePendingPlans.map((proposal) => [proposal.sessionId, proposal]),
       );
@@ -379,7 +383,7 @@ export const useAppStore = create<AppState>((set, get) => {
         settings,
         sessions: hydratedSessions,
         runningSessions: {
-          ...Object.fromEntries((sessions.runningSessionIds ?? []).map((id) => [id, true])),
+          ...Object.fromEntries((sessions.runningSessionIds ?? []).filter((id) => !removed.has(id)).map((id) => [id, true])),
           // Live start/end events received during bootstrap outrank its snapshot.
           ...state.runningSessions,
         },
@@ -456,6 +460,8 @@ export const useAppStore = create<AppState>((set, get) => {
         ...(recoveredSettings ? { settings: recoveredSettings } : {}),
         error: e instanceof Error ? e.message : String(e),
       });
+    } finally {
+      inventory?.finish();
     }
   },
 

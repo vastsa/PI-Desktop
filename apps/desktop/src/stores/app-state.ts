@@ -226,7 +226,7 @@ export type AppState = {
   prepareReturnToLatestTranscript: (sessionId: string) => () => void;
   selectSession: (
     id: string,
-    opts?: { record?: boolean } & NavigationOptions,
+    opts?: { record?: boolean; historyEntry?: AppState["navStack"][number] } & NavigationOptions,
   ) => Promise<void>;
   newSession: (options?: {
     projectPath?: string | null;

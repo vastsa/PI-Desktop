@@ -1598,13 +1598,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Task can bring it back. Only the removed session's scratch is cleaned. A
   failed delete restores the row actions; a disk cleanup failure leaves a path
   and error in the Host log and is retried on restart.
+- **Navigation races**: Exercise both orders of delete and transcript replies,
+  workspace changes that answer before or after cancellation, Back and Forward
+  across a pending row, and New Task when the remote draft disappears during
+  selection. Pending rows cannot accept new prompts. Old local and remote list
+  responses cannot bring a confirmed deletion back, even if refresh fails.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§4b),
   `03-runtime/04-data-storage.md`, `04-ux/08-component-spec.md` (§3.9),
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: F (delete session)
 - **Milestone**: M2
-- **Status**: Large scratch automated (`pnpm test:e2e`,
-  `rpc::scratch_tests`, and `sidebar-session-delete-user-path.test.mjs`);
+- **Status**: `rpc::scratch_tests` holds active cleanup until an unrelated
+  read succeeds. `pnpm test:e2e` covers the real filesystem lifecycle and
+  samples timing. `session-delete-navigation.test.mjs` and
+  `sidebar-session-delete-user-path.test.mjs` cover navigation and row feedback;
+  `boot-remote-hosts.test.mjs` covers remote catalog invalidation;
   viewport checks covered by
   `sidebar-floating-menu.test.mjs` and `sidebar-navigation.test.mjs`
 

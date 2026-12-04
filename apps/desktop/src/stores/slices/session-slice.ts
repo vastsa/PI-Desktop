@@ -175,16 +175,22 @@ export function createSessionSlice({
   const pendingInteractiveRestoreGenerations = new Map<string, number>();
 
   const refreshSessionList = createRefreshCoordinator(async () => {
-    const result = await api.listSessions();
-    set((state) => {
-      const next = result.sessions.map(safeSessionSummary);
-      const active = state.sessions.find((session) => session.id === state.activeSessionId);
-      // A disconnected host may temporarily disappear from inventory; keep the
-      // active identity fail-closed until an authoritative detail/list replaces it.
-      if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
-    });
-    return result;
+    const inventory = runtime.trackSessionInventory();
+    try {
+      const result = await api.listSessions();
+      const sessions = result.sessions.filter(({ id }) => !inventory.removed.has(id));
+      set((state) => {
+        const next = sessions.map(safeSessionSummary);
+        const active = state.sessions.find((session) => session.id === state.activeSessionId);
+        // A disconnected host may temporarily disappear from inventory; keep the
+        // active identity fail-closed until an authoritative detail/list replaces it.
+        if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
+        return { sessions: decorateSessions(next, state.sessionMeta) };
+      });
+      return { ...result, sessions };
+    } finally {
+      inventory.finish();
+    }
   });
 
   return {
@@ -390,7 +396,7 @@ export function createSessionSlice({
     },
 
     prefetchSession: async (id) => {
-      if (!id || id.startsWith("native-pi:") || runtime.sessionTranscriptCache.has(id)) return;
+      if (!id || id.startsWith("native-pi:") || get().deletingSessionIds.has(id) || runtime.sessionTranscriptCache.has(id)) return;
       await runtime.loadSessionDetail(id, {
         messageLimit: 100,
         contentLimit: 64 * 1024,
@@ -429,6 +435,7 @@ export function createSessionSlice({
           },
       ) => {
         const record = opts?.record !== false;
+        const historyEntry = opts?.historyEntry;
         const commit = (state: AppState) => ({
           ...(state.activeSessionId === id ? {} : switchWorkPanelSession(state, id)),
           ...retainSessionPane(state, id, messages),
@@ -440,7 +447,10 @@ export function createSessionSlice({
           isRunning: state.runningSessions[id] ?? false,
         });
         if (!record) {
-          set(commit);
+          set((state) => {
+            const index = historyEntry ? state.navStack.indexOf(historyEntry) : -1;
+            return { ...commit(state), ...(index >= 0 ? { navIndex: index } : {}) };
+          });
           return;
         }
         set((state) => {

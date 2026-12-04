@@ -10,6 +10,7 @@
  * transport (spec §3.4). Unsupported remote channels fail closed in the router.
  */
 import { ErrorCodes, IPC } from "@pi-desktop/shared";
+import { isRacpError } from "@pi-desktop/agent-host";
 import type {
   AgentCompactResponse,
   AgentPromptRequest,
@@ -252,7 +253,13 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
       case IPC.invoke.sessionGet: {
         const remoteSessionId = remoteIdFor(args);
         const input = typeof args[0] === "object" ? args[0] as RemoteHistoryReadOptions : {};
-        return { session: await history.read(remoteSessionId, hostIdFor(args), input) };
+        try {
+          return { session: await history.read(remoteSessionId, hostIdFor(args), input) };
+        } catch (error) {
+          // Match local session.get when deletion wins a concurrent read.
+          if (isRacpError(error) && error.code === ErrorCodes.NOT_FOUND) return { session: null };
+          throw error;
+        }
       }
       case IPC.invoke.fsList:
       case IPC.invoke.fsRead:

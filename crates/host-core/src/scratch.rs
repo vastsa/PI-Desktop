@@ -96,6 +96,8 @@ fn schedule_removal(path: PathBuf) {
             if !real_directory(base)? || !real_directory(&cleanup_path)? {
                 return Ok(false);
             }
+            #[cfg(test)]
+            test_support::before_removal(&cleanup_path);
             fs::remove_dir_all(cleanup_path)?;
             Ok(true)
         })
@@ -165,6 +167,52 @@ pub fn sweep(data_dir: &Path, live_session_ids: &HashSet<String>) {
             }
         }
         retire_directory(&base, &path);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use tokio::sync::oneshot;
+
+    struct RemovalGate {
+        base: PathBuf,
+        started: oneshot::Sender<PathBuf>,
+        resume: oneshot::Receiver<()>,
+    }
+
+    static GATE: Mutex<Option<RemovalGate>> = Mutex::new(None);
+
+    pub(crate) fn pause_removal_under(
+        base: PathBuf,
+    ) -> (oneshot::Receiver<PathBuf>, oneshot::Sender<()>) {
+        let (started, entered) = oneshot::channel();
+        let (unblock, resume) = oneshot::channel();
+        let mut gate = GATE.lock().unwrap();
+        assert!(
+            gate.is_none(),
+            "a scratch cleanup test already installed a gate"
+        );
+        *gate = Some(RemovalGate {
+            base,
+            started,
+            resume,
+        });
+        (entered, unblock)
+    }
+
+    pub(super) fn before_removal(path: &Path) {
+        let gate = GATE
+            .lock()
+            .unwrap()
+            .take_if(|gate| path.parent() == Some(gate.base.as_path()));
+        if let Some(gate) = gate {
+            if gate.started.send(path.to_path_buf()).is_ok() {
+                // Dropping the sender on assertion failure also releases the worker.
+                let _ = gate.resume.blocking_recv();
+            }
+        }
     }
 }
 
