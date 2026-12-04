@@ -659,28 +659,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   error, and that `session-message-outbox.json` drops below the cap. 5) Restart
   the app and confirm the quarantined append is not replayed. Deleting its
   session removes its dead letter. 6) Repeat in an isolated profile with
-  synthetic appends. Keep the archive path unwritable across a restart and
-  flush unrelated appends. Restore writes and finish the transfer. Terminate
-  the process immediately before and after the archive rename. Also interrupt
-  before the initial transfer record is committed after a same-key update
-  arrives during the final host attempt.
+  synthetic appends. Keep the archive path unreadable or unwritable across a
+  restart with two refusing appends ahead of a healthy session. Complete a
+  regenerated reply in that session. Restore the path and finish the transfers.
+  Terminate the process immediately before and after the archive rename.
+  Also interrupt before the initial transfer record is committed after a
+  same-key update arrives during the final host attempt. Repeat with an update during
+  or after a failed strict transcript edit. Force session cleanup to fail
+  before the queue rename, then retry and restart.
 - **Expected**: The failing append is paused four times with a growing backoff
   and quarantined on the fifth consecutive failure, then skipped. Later
   appends from every session drain, no enqueue is rejected with `outbox is
   full`, and the queued outbox file empties. The dead letter survives a
   restart without being replayed. The archive write error is diagnosable and
-  unrelated appends still reach the host. At each interruption point the
-  rejected or superseded snapshot is archived exactly once. Only the new
-  same-key snapshot is replayed to the host, even if the host could now
-  accept the old snapshot.
+  unrelated appends and regenerated versions are still saved. At each
+  interruption point the rejected or superseded snapshot is archived exactly
+  once. Only the new same-key snapshot is replayed to the host, and a failed
+  strict edit does not archive the old snapshot. Retried cleanup removes the
+  deleted session's pending transfers. A pending transfer is not valid input
+  to a legacy queue reader.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, ADR 0041, D318, D444, D597, D656
 - **Acceptance**: F (persistence)
 - **Milestone**: M2
 - **Status**: Bounded retry, retention, and session deletion are covered by
-  `persistence-outbox.test.mjs`. Write errors, process interruptions, and
-  same-key enqueue races are covered by `persistence-outbox-quarantine.test.mjs`.
-  The full desktop journey is outstanding.
+  `persistence-outbox.test.mjs`. Archive I/O errors, process interruptions,
+  same-key enqueue races, deletion retries, and downgrade handling use
+  `persistence-outbox-quarantine.test.mjs`. The regenerated reply path uses
+  `shutdown-regenerate-persistence.test.mjs`. The full desktop journey is
+  outstanding.
 
 ## E2E-SESSION-outbox-empty-snapshot-is-atomic
 

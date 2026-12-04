@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { register, registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,9 +35,17 @@ const transcriptRewrite = {
   isStaleTranscriptEvent: () => false,
 };
 
-for (const outcome of ["complete", "error", "unresponsive"]) {
+for (const outcome of ["complete", "error", "unresponsive", "unrelated recovery pending"]) {
 test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "pi-quit-regenerate-"));
+  const blockedRecovery = outcome === "unrelated recovery pending";
+  if (blockedRecovery) {
+    await writeFile(join(dataDir, "session-message-outbox.json"), JSON.stringify([{
+      key: "message:other:refused", sessionId: "other", message: { id: "refused" },
+      pendingQuarantineId: "interrupted-transfer", quarantinedAt: new Date(0).toISOString(), reason: "host busy",
+    }]));
+    await mkdir(join(dataDir, "session-message-outbox.dead-letter.json.tmp"));
+  }
   const archiveStarted = Promise.withResolvers();
   const releaseArchive = Promise.withResolvers();
   const sidecarStopped = Promise.withResolvers();
@@ -66,6 +74,7 @@ test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) 
     if (level === "warn") warnings.push(event);
   } };
   const outbox = new PersistenceOutbox(dataDir, () => undefined);
+  if (blockedRecovery) await outbox.flush(() => null);
   const checkpoint = {
     observe() {}, flush: async () => {}, flushAll: async () => {},
     settleIf() {}, dispose() {},
@@ -107,6 +116,7 @@ test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) 
     await state.shutdownPromise;
     await persistence.flush();
     app.removeAllListeners();
+    await rm(dataDir, { recursive: true, force: true });
   });
   const reply = {
     id: "answer", role: "assistant", content: "Completed regenerated answer",
@@ -116,7 +126,13 @@ test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) 
     event: { type: "message_end", message: reply } });
   persistence.persistAgentEvent({ sessionId: "session", turnId: "turn", ts: 2,
     event: { type: "agent_end", messageIds: [reply.id] } });
-  await archiveStarted.promise;
+  if (blockedRecovery) {
+    releaseArchive.resolve();
+    await persistence.flush();
+    assert.deepEqual(archived, [[reply]], "a recovery-only record must not block a healthy revision");
+  } else {
+    await archiveStarted.promise;
+  }
   if (outcome === "unresponsive") t.mock.timers.enable({ apis: ["setTimeout"] });
   app.emit("before-quit", { preventDefault() {} });
   await sidecarStopped.promise;
@@ -131,8 +147,8 @@ test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) 
   }
   releaseArchive.resolve();
   await state.shutdownPromise;
-  assert.deepEqual(archived, outcome === "complete" ? [[reply]] : []);
-  assert.deepEqual(warnings, outcome === "complete" ? [] : ["save active regenerate branch failed"]);
+  assert.deepEqual(archived, outcome === "error" ? [] : [[reply]]);
+  assert.deepEqual(warnings, outcome === "error" ? ["save active regenerate branch failed"] : []);
   assert.equal(hostDisposed, true);
 });
 }
