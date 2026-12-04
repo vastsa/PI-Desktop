@@ -7952,10 +7952,8 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
     // 29k left is inside the first reminder tier but still below the 90%
     // compaction trigger, so the model can close out before host compaction.
-    expect(below.context.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: [{ type: "text", text: expect.stringContaining("new_context") }],
-    });
+    // The compatible provider gets its reminder at dispatch, not in agent context.
+    expect(JSON.stringify(below.context.messages)).not.toContain("<context_budget>");
     expect(getCurrentSystemMessage(below.context.messages)?.sections?.context_budget).toBeUndefined();
     expect(stillBelow.context.systemPrompt).not.toContain("<context_budget>");
     expect(JSON.stringify(stillBelow.context.messages)).not.toContain("<context_budget>");
@@ -13529,7 +13527,7 @@ describe("compaction fallback retention (#827)", () => {
         (runtime as any).contextBudget(
           (runtime as any).liveSessionContext().messages,
         ),
-        { reason: "threshold", willRetry: false, retentionMode: "active_turn" },
+        { reason: "threshold", retentionMode: "active_turn" },
         undefined,
         "Compaction summary input exceeds the safe model budget",
         "summary_budget",

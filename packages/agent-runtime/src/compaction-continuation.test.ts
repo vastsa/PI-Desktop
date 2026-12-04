@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentEventEnvelope, ContextCompactionRecord, UiMessage } from "@pi-desktop/shared";
-import { DesktopAgentRuntime } from "./runtime.js";
+import { estimateOutputCapInputTokens } from "./output-cap.js";
+import { DesktopAgentRuntime, type PluginToolDef } from "./runtime.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 
 type Request = {
@@ -43,7 +44,10 @@ function fixture(
   options: {
     contextWindow?: number;
     history?: UiMessage[];
+    compaction?: ContextCompactionRecord;
+    copilot?: boolean;
     toolResult?: string;
+    pluginTools?: PluginToolDef[];
     systemPrompt?: string;
     onToolEnd?: () => void;
     onCheckpoint?: () => Promise<void>;
@@ -54,12 +58,17 @@ function fixture(
   const requests: Request[] = [];
   const timeline: string[] = [];
   const authSent: boolean[] = [];
+  const initiators: Array<string | null> = [];
   const transcript = structuredClone(options.history ?? history);
   const systemRows: UiMessage[] = [];
   const baseUrl = "http://127.0.0.1:9/v1";
   const provider: RuntimeProviderConfig = {
     id: "local", name: "Local fixture", baseUrl, modelId: "manually-entered-model",
     apiStyle: "chat_completions", authKind: "none", apiKey: "",
+    ...(options.copilot ? {
+      vendorKey: "github-copilot", authKind: "oauth",
+      resolveAuth: async () => ({ apiKey: "fixture-token", baseUrl }),
+    } : {}),
     supportsReasoning: false, supportedThinkingLevels: ["off"],
     modelConfig: {
       source: "generic", name: "Local fixture", baseUrl, reasoning: false, input: ["text"],
@@ -70,7 +79,9 @@ function fixture(
   let turn = 0;
   vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
     expect(String(url)).toBe(`${baseUrl}/chat/completions`);
-    authSent.push(new Headers(init?.headers).has("authorization"));
+    const headers = new Headers(init?.headers);
+    authSent.push(headers.has("authorization"));
+    initiators.push(headers.get("x-initiator"));
     const request = JSON.parse(String(init?.body)) as Request;
     requests.push(request);
     const summary = request.messages.some((message) =>
@@ -80,6 +91,8 @@ function fixture(
   });
   const runtime = new DesktopAgentRuntime({
     sessionId: "existing-session", mode: "agent", provider, history: transcript, thinkingLevel: "off",
+    compaction: options.compaction,
+    pluginTools: options.pluginTools,
     ...(options.systemPrompt ? { customSystemPrompt: { replace: options.systemPrompt } } : {}),
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: {
@@ -104,7 +117,7 @@ function fixture(
       if (envelope.event.type === "tool_end") options.onToolEnd?.();
     },
   });
-  return { runtime, requests, events, checkpoints, timeline, systemRows, authSent };
+  return { runtime, requests, events, checkpoints, timeline, systemRows, authSent, initiators };
 }
 
 it("resumes the active goal from the checkpoint before applying input sent during summarization", async () => {
@@ -202,6 +215,65 @@ it("shrinks a failed summary's recent window if the full request would not fit",
   }
 });
 
+it.each(["success", "failure"])("counts a Chinese checkpoint and new input together after summary %s", async (outcome) => {
+  const goal = "Verify this fixture once.";
+  const correction = "Supplement the result: " + "\u4e2d".repeat(11_000);
+  const summaryText = "Previous checkpoints: " + "\u4e2d".repeat(4_000);
+  const observation = "A single useful observation.";
+  const f = fixture((_request, summary, turn) => {
+    if (summary) {
+      f.runtime.steer({ text: correction }, "cjk-turn", {
+        id: "cjk-correction", role: "user", content: correction, createdAt, steering: true,
+      });
+      return outcome === "success" ? completion(summaryText)
+        : Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
+    }
+    return turn === 1 ? completion({ id: "cjk-read", name: "Read" }, 17_000) : completion("Reported.");
+  }, {
+    contextWindow: 32_000, systemPrompt: "System.", toolResult: observation,
+    history: history.slice(0, 1),
+    compaction: { id: "prior-checkpoint", throughMessageId: history[0]!.id, createdAt,
+      summary: summaryText, tokensBefore: 7_000, retainedTail: [], details: { retainedTailMode: "completed_turn" } },
+  });
+
+  try {
+    await f.runtime.prompt(goal, "cjk-goal", "cjk-turn");
+
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn"]);
+    const request = f.requests.at(-1)!;
+    expect(estimateOutputCapInputTokens(request)).toBeLessThan(16_000);
+    const contents = request.messages.map(messageText);
+    expect(contents.filter((text) => text === correction)).toHaveLength(1);
+    expect(contents).toContain(goal);
+    expect(contents.some((text) => text.includes(observation))).toBe(true);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("keeps a shortened latest tool result with its call when the summary fails", async () => {
+  const toolResult = "KEY-OBSERVATION: reusable result. " + "detail ".repeat(3_100);
+  const f = fixture((_request, summary, turn) => summary
+    ? Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 })
+    : turn === 1 ? completion({ id: "read-large-result", name: "Read" }, 17_000) : completion("Reported."),
+  { contextWindow: 32_000, systemPrompt: "System.", toolResult });
+
+  try {
+    await f.runtime.prompt("Use the latest fixture observation.");
+
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn"]);
+    const request = f.requests.at(-1)!;
+    expect(request.messages.some((row) => row.role === "assistant" && JSON.stringify(row).includes("read-large-result"))).toBe(true);
+    const toolText = request.messages.filter((row) => row.role === "tool").map(messageText);
+    expect(toolText).toEqual([expect.stringContaining("KEY-OBSERVATION: reusable result.")]);
+    expect(toolText[0]!.length).toBeLessThan(toolResult.length);
+    expect(estimateOutputCapInputTokens(request)).toBeLessThan(16_000);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it("sizes a failed-summary fallback with the new prompt that triggered compaction", async () => {
   const priorResult = "result ".repeat(1_600);
   const input = "Report the following input: " + "datum ".repeat(5_000);
@@ -255,13 +327,99 @@ it.each(["summary", "checkpoint"])("sizes the fallback with input queued during 
     await f.runtime.prompt(goal, "sizing-goal", "sizing-turn");
 
     expect(f.timeline.filter((step) => step !== "checkpoint")).toEqual(["turn", "summary", "turn"]);
-    expect(f.checkpoints).toHaveLength(arrival === "checkpoint" ? 2 : 1);
+    expect(f.checkpoints).toHaveLength(1);
     const sent = f.requests.at(-1)!.messages.map(messageText);
     expect(sent.filter((text) => text === goal)).toHaveLength(1);
     expect(sent.filter((text) => text === input)).toHaveLength(1);
     expect(sent.some((text) => text.includes(toolResult))).toBe(false);
     expect(JSON.stringify(f.checkpoints).includes(input.trimEnd())).toBe(false);
-    expect(f.events.filter(({ event }) => event.type === "compaction_end" && event.ok)).toHaveLength(1);
+    expect(f.events.filter(({ event }) => event.type === "compaction_end").map(({ event }) => event)).toEqual([
+      expect.objectContaining({ ok: true, mark: expect.objectContaining({ id: f.checkpoints[0]!.id }) }),
+    ]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it.each([true, false])("keeps a durable checkpoint when late steering changes what fits (can fit: %s)", async (canFit) => {
+  const summaryText = "Durable observation: " + "\u4e2d".repeat(4_000);
+  const correction = "Complement the report: " + "\u4e2d".repeat(canFit ? 11_000 : 20_000);
+  const summaryInputs: Request[] = [];
+  const f = fixture((request, summary, turn) => {
+    if (summary) {
+      summaryInputs.push(request);
+      return completion(summaryInputs.length === 1 ? summaryText : "Updated checkpoint.");
+    }
+    return turn === 1 ? completion({ id: "read-before-durable-summary", name: "Read" }, 17_000) : completion("Reported.");
+  }, {
+    contextWindow: 32_000, systemPrompt: "System.",
+    async onCheckpoint() {
+      if (f.checkpoints.length !== 1) return;
+      await Promise.resolve();
+      f.runtime.steer({ text: correction }, "durable-turn", {
+        id: "durable-correction", role: "user", content: correction, createdAt, steering: true,
+      });
+    },
+  });
+
+  try {
+    await f.runtime.prompt("Verify the fixture.", "durable-goal", "durable-turn");
+
+    expect(f.checkpoints).toHaveLength(1);
+    expect(f.checkpoints[0]!.summary).toContain(summaryText);
+    expect(f.events.filter(({ event }) => event.type === "compaction_end").map(({ event }) => event)).toEqual([
+      expect.objectContaining({ ok: true, mark: expect.objectContaining({ id: f.checkpoints[0]!.id }) }),
+    ]);
+    const errors = f.events.filter(({ event }) => event.type === "error");
+    if (!canFit) {
+      expect(f.timeline).toEqual(["turn", "summary", "checkpoint"]);
+      expect(errors).toEqual([expect.objectContaining({ event: expect.objectContaining({
+        error: expect.objectContaining({ code: "CONTEXT_COMPACTION_FAILED" }),
+      }) })]);
+      return;
+    }
+    expect(errors).toEqual([]);
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn"]);
+    const nextRequest = f.requests.at(-1)!;
+    expect(nextRequest.messages.map(messageText).filter((text) => text === correction)).toHaveLength(1);
+    expect(estimateOutputCapInputTokens(nextRequest)).toBeLessThan(16_000);
+
+    await f.runtime.compactManually();
+
+    expect(summaryInputs[1]?.messages.some((message) => messageText(message).includes(summaryText))).toBe(true);
+    expect(f.checkpoints[1]?.details).toMatchObject({ generation: 2 });
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("honors Stop during an overflow checkpoint write without retrying the provider", async () => {
+  let stopped: Promise<void> | undefined;
+  const f = fixture((_request, summary, turn) => {
+    if (summary) return completion("Resume the fixture.");
+    if (turn === 1) {
+      return Response.json({ error: { message: "This model's maximum context length is 128000 tokens." } }, { status: 400 });
+    }
+    return completion("Unexpected retry.");
+  }, {
+    async onCheckpoint() {
+      await Promise.resolve();
+      stopped = f.runtime.abort();
+    },
+  });
+
+  try {
+    await f.runtime.prompt("Verify the fixture.");
+    await stopped;
+
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint"]);
+    expect(f.checkpoints).toHaveLength(1);
+    expect(f.events.map(({ event }) => event)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "compaction_end", ok: true, willRetry: false,
+        mark: expect.objectContaining({ id: f.checkpoints[0]!.id }) }),
+      expect.objectContaining({ type: "message_end", message: expect.objectContaining({ role: "assistant", status: "aborted" }) }),
+    ]));
     expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
   } finally {
     await f.runtime.dispose();
@@ -341,6 +499,64 @@ it("adds the budget reminder without rewriting the compatible endpoint's request
     expect(warned!.messages.slice(0, before!.messages.length)).toEqual(before!.messages);
     expect(warned!.tools).toEqual(before!.tools);
     expect(JSON.stringify({ request: next, systemRows: f.systemRows })).not.toContain("<context_budget>");
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("appends the reminder after steering without interrupting the reusable prefix", async () => {
+  const correction = "Keep the report full length.";
+  const f = fixture((_request, _summary, turn) => turn === 1
+    ? completion({ id: "read-before-steered-reminder", name: "Read" }, 72_000)
+    : completion("Done."), {
+    onToolEnd() {
+      f.runtime.steer({ text: correction }, "reminder-turn", {
+        id: "reminder-correction", role: "user", content: correction, createdAt, steering: true,
+      });
+    },
+  });
+
+  try {
+    await f.runtime.prompt("Read the fixture once.", "reminder-goal", "reminder-turn");
+    await f.runtime.prompt("Report the final result.");
+
+    const [, warned, next] = f.requests;
+    expect(warned!.messages.slice(-2).map(messageText)).toEqual([correction, expect.stringContaining("<context_budget>")]);
+    const reusablePrefix = warned!.messages.slice(0, -1);
+    expect(next!.messages.slice(0, reusablePrefix.length)).toEqual(reusablePrefix);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it.each(["none", "text", "tool selection"])("keeps Copilot request authorship independent of the reminder (steering: %s)", async (steering) => {
+  const correction = "Include the source in the report.";
+  const pluginTool = {
+    name: "mcp_fixture_lookup", mcpServerId: "fixture", description: "Read fixture", parameters: { type: "object" },
+  } satisfies PluginToolDef;
+  const f = fixture((_request, _summary, turn) => turn === 1
+    ? completion({ id: "read-before-copilot-reminder", name: "Read" }, 72_000)
+    : completion("Done."), {
+    copilot: true,
+    pluginTools: [pluginTool],
+    onToolEnd() {
+      if (steering === "none") return;
+      const selection = steering === "tool selection" ? { mcpServerIds: ["fixture"] } : {};
+      f.runtime.steer({ text: correction, ...selection }, "copilot-turn", {
+        id: "copilot-correction", role: "user", content: correction, createdAt, steering: true,
+      });
+    },
+  });
+
+  try {
+    await f.runtime.prompt("Read the fixture once.", "copilot-goal", "copilot-turn");
+
+    expect(messageText(f.requests[1]!.messages.at(-1)!)).toContain("<context_budget>");
+    if (steering === "tool selection") {
+      expect(JSON.stringify(f.requests[0]!.tools)).not.toContain(pluginTool.name);
+      expect(JSON.stringify(f.requests[1]!.tools)).toContain(pluginTool.name);
+    }
+    expect(f.initiators).toEqual(["user", steering === "none" ? "agent" : "user"]);
   } finally {
     await f.runtime.dispose();
   }

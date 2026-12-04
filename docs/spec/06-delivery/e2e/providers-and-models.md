@@ -1064,6 +1064,8 @@ an outage, and a Host restart.
   9. Invoke `/compact` manually while idle.
   10. With a manually entered model on a no-auth Chat Completions fixture,
       capture requests across a budget reminder and an automatic summary.
+      Repeat the reminder on a Copilot fixture: without steering, with text
+      steering, and with steering that also selects an MCP tool.
 - **Expected**:
   - The summary request of every checkpoint carries the session's own
     conversation identity: on the Responses-shaped providers
@@ -1142,9 +1144,12 @@ an outage, and a Host restart.
   - The budget reminders appear at most once each per checkpoint window and
     never in the visible transcript. The compatible fixture receives the
     same reusable prefix and tool declarations before and after the reminder.
-    Only that request gets a trailing user message, with no proactive cache
-    traffic. The entered model ID is used unchanged; ordinary turns and
-    summary requests send no authentication header to the no-auth endpoint.
+    Only that request gets a trailing user-form reminder, after any steering,
+    with no proactive cache traffic. The reminder does not affect Copilot's
+    request initiator; genuine steering still counts as user input even when
+    it changes the tool declarations. The entered model ID is used unchanged;
+    ordinary turns and summary requests send no authentication header to the
+    no-auth endpoint.
   - Idle `/compact` succeeds and shows its own informational toast on top of the
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error

@@ -566,9 +566,10 @@ safe budget leaves once the carried-forward summary and the recovery notice are
 paid for — and records `details.retainedTailShape` as `recent_window`, so a
 rebuild replays that window instead of narrowing it back to one user message
 (ADR 0302, issue #827). It drops the assistant messages pi drops from the
-rebuilt context anyway (error, aborted, deferred) and any tool result whose tool
-call is not in the window, because a provider rejects a result whose call is
-missing. An `active_turn` fallback also keeps the active task's user message
+rebuilt context anyway (error, aborted, deferred) and never replays a tool result
+without its call. If the latest result does not fit whole, recovery tries to
+keep its call and a shortened result together, without replaying omitted sibling
+calls. An `active_turn` fallback also keeps the active task's user message
 ahead of the window when the window itself cannot hold it. In the last resort,
 it keeps the goal alone rather than installing a checkpoint that would replace
 the goal with just a truncation marker.
@@ -608,14 +609,16 @@ thinking shares the same character budget as text. Answer text is reserved
 first; a thinking block that has to be shortened drops its provider signature,
 so the replay is not a mutated signed trace. A block that still fits keeps its
 signature, and redacted thinking is left unchanged. The retained tail
-is re-estimated with the summary and pending user input before persistence and
-continuation, without anchoring on assistant usage measured against the old
-prefix. Budget checks use only the next batch of steering. If it grows during
-the durable write, a smaller fallback may supersede the persisted checkpoint
-before a model request starts. If a recovery window still does not fit, its
-tail budget is halved until it fits or the next reduction cannot keep a usable
-tail. If no usable checkpoint fits, the request does not start. A fallback
-also records
+is re-estimated with the provider-form summary and pending user input before
+persistence and continuation, without anchoring on assistant usage measured
+against the old prefix. Budget checks use only the next batch of steering.
+If it grows during the durable write, the runtime may narrow the model view
+for the running session, but the same single checkpoint remains on disk and
+in the visible history. Later compaction uses the durable version. Recovery
+shrinks the carried summary and then the recent window until a usable request
+fits. If none fits, no request is sent. Stop during overflow recovery cancels
+the provider retry without removing an already written checkpoint.
+A durable fallback also records
 `details.failureReason` — `no_new_history`, `summary_budget`,
 `summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
 provider error text, which can carry endpoint details.
@@ -642,9 +645,10 @@ remaining budget falls to
 one at 2,000 tokens remaining, telling it to write down whatever must survive.
 On adapters with verified mid-conversation system support, a reminder is a
 trailing system section that expires at the next checkpoint. Other adapters
-get a request-only user message at the tail so folding system messages does
-not change the reusable prefix. That tail message is not persisted. Neither
-form appears in the visible transcript or triggers a separate request.
+get a request-only user message after any steering and after the request
+initiator is determined. The tail message does not change the reusable prefix
+or persist in history. Neither form appears in the visible transcript or
+triggers a separate request.
 
 The hard boundary is the model context window minus request headroom. Automatic
 compaction starts at 90% of `hardLimit`; this deterministic margin is not
