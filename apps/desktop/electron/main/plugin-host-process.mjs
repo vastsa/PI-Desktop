@@ -638,7 +638,11 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "UNSUPPORTED";
         throw error;
       }
-      return invoke(String(payload?.channel ?? ""), payload?.payload ?? {});
+      const channel = String(payload?.channel ?? "");
+      const input = payload?.payload ?? {};
+      return pluginId === "pi.file-manager" && payload?.workspace !== undefined
+        ? invoke(channel, input, payload.workspace)
+        : invoke(channel, input);
     }
     case "provider.oauth": {
       const handle = pluginModule?.onProviderOAuth;

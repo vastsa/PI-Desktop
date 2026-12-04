@@ -59,9 +59,10 @@ import { OAUTH_AUTH_KIND, type VendorOAuth } from "../oauth";
 import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
 import type { HostProcess } from "../host-process";
+import type { AgentSidecar } from "../agent-sidecar";
 import { createPluginSessionContext } from "./plugin-session-context";
 import { createPluginProjectLister } from "./plugin-projects";
-import { createPluginSessionProjectResolver } from "./plugin-session-project";
+import { createFileManagerPanelBridge, createFileManagerWorkspaceResolver, createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
 import type { Logger } from "../logger";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
@@ -73,6 +74,7 @@ export type PluginServicesDependencies = {
   logger: Logger;
   getMainWindow: () => BrowserWindow | null;
   getHost: () => HostProcess | null;
+  getSidecar: () => AgentSidecar | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   stripWinLongPrefix: (path: string) => string;
@@ -113,6 +115,7 @@ export function createPluginServices({
   logger,
   getMainWindow,
   getHost,
+  getSidecar,
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -134,11 +137,19 @@ export function createPluginServices({
   const isHostUnavailable = (error: unknown): boolean =>
     (error as { errorCode?: string } | null | undefined)?.errorCode ===
     ErrorCodes.HOST_UNAVAILABLE;
+  const resolveFileManagerWorkspace = createFileManagerWorkspaceResolver(getHost, getSidecar);
+  const invokeFileManagerPanel = createFileManagerPanelBridge({
+    getViews: () => pluginViews,
+    resolveWorkspace: resolveFileManagerWorkspace,
+    isActive: pluginActiveInProject,
+    invoke: (...args) => plugins.invokePanelBridge(...args),
+  });
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) => {
-      if (channel !== FILE_LINES_ADD_CHANNEL) return plugins.invokePanelBridge(pluginId, channel, payload, context);
+      if (channel !== FILE_LINES_ADD_CHANNEL) return invokeFileManagerPanel(pluginId, channel, payload, context);
       return addFileLinesFromView(pluginId, context?.senderId, payload, {
-        plugins, pluginViews, pluginSession, pluginActiveInProject, getHost, getWorkspacePath,
+        plugins, pluginViews, pluginSession, pluginActiveInProject, getHost,
+        resolveWorkspace: resolveFileManagerWorkspace,
         publish: (selection) => sendToRenderer(IPC.event.composerFileLines, selection),
       });
     },
@@ -186,6 +197,9 @@ export function createPluginServices({
       // `sessionId` scopes the refresh to the session that actually changed, so
       // the shell can repaint an open transcript without re-selecting it.
       const sessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
+      if (method === "plugin.session.delete" && sessionId) {
+        pluginViews.closeFileManagerSession(sessionId);
+      }
       sendToRenderer(IPC.event.sessionsChanged, {
         reason: method,
         pluginId,

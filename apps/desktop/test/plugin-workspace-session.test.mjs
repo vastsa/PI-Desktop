@@ -94,4 +94,26 @@ test('absolute reveal uses only the invoking project registered roots',async t=>
   assert.equal(f.revealed.length,1);
 });
 
+test("the bundled File Manager gets its host-assigned workspace across the plugin process", async (t) => {
+  const f = await fixture(t);
+  const id = "pi.file-manager";
+  const bundle = fileURLToPath(new URL("../resources/plugins/pi.file-manager", import.meta.url));
+  await f.runtime.loadFromPath(bundle, ["fs.read", "ui.view"]);
+  try {
+    const context = { fileManagerWorkspace: {
+      path: f.a, name: "alpha", projectId: "project-a",
+      roots: [{ path: f.a, name: "alpha", primary: true }, { path: f.sibling, name: "Sibling", primary: false }],
+    } };
+    assert.deepEqual(await f.runtime.invokePanelBridge(id, "workspace.get", undefined, context), context.fileManagerWorkspace);
+    const { text } = await f.runtime.invokePanelBridge(id, "fm.read", {
+      path: "marker.txt", workspacePath: f.a, folderPath: f.sibling,
+    }, context);
+    assert.equal(text, "own-sibling");
+    assert.equal((await f.runtime.invokePanelBridge(id, "workspace.get")).path, f.c);
+    assert.equal(await f.runtime.invokePanelBridge(id, "workspace.get", undefined, { fileManagerWorkspace: null }), null);
+  } finally {
+    await f.runtime.unload(id);
+  }
+});
+
 test.after(()=>rmSync(data,{recursive:true,force:true}));

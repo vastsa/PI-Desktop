@@ -312,6 +312,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     persistenceOutbox,
     logger,
     plugins,
+    pluginViews,
     sessionCapabilityContext,
     enrichSession,
     acquireSessionOperation,

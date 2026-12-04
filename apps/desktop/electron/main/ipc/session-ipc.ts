@@ -27,6 +27,7 @@ import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import type { PluginRuntime } from "../plugin-runtime";
+import type { PluginViewHost } from "../plugin-view-host";
 import { readSessionCollaboration } from "../services/session-collaboration";
 import { localNativeProjectPaths, searchSessionsAcrossSources } from "../services/session-search";
 import type { IpcRegistrar } from "./types";
@@ -98,6 +99,7 @@ export type SessionIpcDependencies = {
   persistenceOutbox: PersistenceOutbox;
   logger: Pick<Logger, "app">;
   plugins: Pick<PluginRuntime, "broadcastEvent">;
+  pluginViews?: Pick<PluginViewHost, "beginFileManagerSessionInventory" | "closeFileManagerSession" | "refreshFileManagerSession">;
   sessionCapabilityContext: () => Promise<{ providers: any; defaults: any }>;
   enrichSession: (session: any, providers: any, defaults: any) => any;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
@@ -121,6 +123,7 @@ export function registerSessionIpc({
   persistenceOutbox,
   logger,
   plugins,
+  pluginViews,
   sessionCapabilityContext,
   enrichSession,
   acquireSessionOperation,
@@ -214,13 +217,19 @@ export function registerSessionIpc({
   });
   handle(IPC.invoke.sessionList, async () => {
     if (!host) throw new Error("host unavailable");
+    const listedHost = host;
+    const listedSidecar = sidecar;
+    const reconcileFileManagerPages = pluginViews?.beginFileManagerSessionInventory();
     const [projectPaths, result, { providers, defaults }] = await Promise.all([
-      localNativeProjectPaths(host),
-      host.call<{ sessions: RuntimeSession[] }>("session.list"),
+      localNativeProjectPaths(listedHost),
+      listedHost.call<{ sessions: RuntimeSession[] }>("session.list"),
       sessionCapabilityContext(),
     ]);
-    const native = sidecar
-      ? await sidecar
+    if (reconcileFileManagerPages && getHost() === listedHost) {
+      reconcileFileManagerPages(new Set(result.sessions.flatMap(({ id }) => id ? [id] : [])));
+    }
+    const native = listedSidecar
+      ? await listedSidecar
           .call<{ sessions: RuntimeSession[] }>("native.session.list", { projectPaths })
           .catch(() => ({ sessions: [] as RuntimeSession[] }))
       : { sessions: [] as RuntimeSession[] };
@@ -439,6 +448,7 @@ export function registerSessionIpc({
         });
       }
       const res = await host.call("session.delete", { id });
+      pluginViews?.closeFileManagerSession(id);
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);
       // Drop the session's pi-agent so a later session with the same id (or a
@@ -515,6 +525,7 @@ export function registerSessionIpc({
       if (!result.session) return result;
       const movedProjectPath = result.session.projectPath?.trim() || null;
       sessionProjects.set(sessionId, movedProjectPath);
+      pluginViews?.refreshFileManagerSession(sessionId);
       // The live pi-agent caches the project instruction root and vendor auth
       // bindings. Drop it after a successful move so the next turn is rebuilt
       // from the moved session's own project instead of the previous one.

@@ -39,6 +39,7 @@
  */
 
 const fs = require("node:fs/promises");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const path = require("node:path");
 const { isRemoteWorkspace, invokeRemote } = require("./remote-workspace.js");
 
@@ -208,6 +209,12 @@ async function exists(target) {
   }
 }
 
+const dockedRequest = new AsyncLocalStorage();
+function getRequestWorkspace() {
+  const request = dockedRequest.getStore();
+  return request ? request.workspace : pi.workspace.get();
+}
+
 /**
  * 当前基点：宿主给的组里**被选中**的那个 folder root。所有按相对路径解析的通道
  * （列表 / 读 / 写 / 新建 / 重命名 / 移动 / 搜索 / sqlite）都以它为包含基点。
@@ -217,9 +224,16 @@ async function exists(target) {
  * projectGroup()：两者刻意分开，免得视图把「基点」当成「组的身份」来记忆。
  */
 async function currentRoot() {
-  const workspace = await pi.workspace.get();
+  const request = dockedRequest.getStore();
+  const workspace = await getRequestWorkspace();
   if (!workspace?.path) return null;
   if (isRemoteWorkspace(workspace)) throw fail("REMOTE_UNSUPPORTED", "Remote files must use the Host read gateway");
+  if (request) {
+    const folder = request.folderPath ? matchRoot(rootsOf(workspace), request.folderPath) : null;
+    // A missing or removed folder must never redirect a relative save.
+    if (!folder) throw fail("WORKSPACE_CHANGED", "The editor's folder is no longer available");
+    return rootPayload(workspace, folder);
+  }
   return rootPayload(workspace, selectedRootOf(workspace));
 }
 
@@ -229,7 +243,7 @@ async function currentRoot() {
  * 一共有哪些 folder」，当前看的是哪个由 prefs.projectRoots 推导。
  */
 async function projectGroup() {
-  const workspace = await pi.workspace.get();
+  const workspace = await getRequestWorkspace();
   if (!workspace?.path) return null;
   return rootPayload(workspace, primaryRootOf(rootsOf(workspace)));
 }
@@ -262,8 +276,8 @@ function normalizeRelative(relPath) {
 /**
  * 所有通道的唯一入口守卫。返回 { root, rootPath, abs, rel, isRoot }。
  */
-async function resolveInsideRoot(relPath, { mode = "read", allowRoot = false } = {}) {
-  const root = await currentRoot();
+async function resolveInsideRoot(relPath, { mode = "read", allowRoot = false, root: explicitRoot } = {}) {
+  const root = explicitRoot ?? await currentRoot();
   if (!root) throw fail("NO_WORKSPACE", "no project is open");
   const rootPath = root.path;
   const rel = normalizeRelative(relPath);
@@ -392,7 +406,8 @@ async function resolveTarget(payload, mode) {
  * 项目外路径，那条路仍归 resolveExternal 管。
  */
 async function resolveGroupAbsolute(rawPath, mode) {
-  const workspace = await pi.workspace.get();
+  const scoped = dockedRequest.getStore();
+  const workspace = await getRequestWorkspace();
   if (!workspace?.path) throw fail("NO_WORKSPACE", "no project is open");
 
   const abs = path.resolve(rawPath);
@@ -403,9 +418,10 @@ async function resolveGroupAbsolute(rawPath, mode) {
     throw fail("ABSOLUTE_PATH", "absolute paths are only accepted under a registered folder root");
   }
 
-  await selectRoot(workspace, hit.path);
-  if (exact) return resolveInsideRoot("", { mode, allowRoot: true });
-  return resolveInsideRoot(relativeToRoot(hit.path, abs), { mode });
+  if (!scoped) await selectRoot(workspace, hit.path);
+  return resolveInsideRoot(exact ? "" : relativeToRoot(hit.path, abs), {
+    mode, allowRoot: Boolean(exact), ...(scoped ? { root: rootPayload(workspace, hit) } : {}),
+  });
 }
 
 // ── 项目组与基点（0.5.0） ────────────────────────────────────────────────────
@@ -1342,12 +1358,12 @@ const WATCH_MAX_CHANGED = 200;
 let watchSupported = true;
 let watcher = null;
 let watchRevision = 0;
-/** 增量历史：{ revision, path }，超过上限丢最旧的。 */
+/** 增量历史：{ revision, rootPath, path }，超过上限丢最旧的。 */
 let watchHistory = [];
 /** 去抖窗口里收到的事件（路径去重）。 */
 let watchPending = new Set();
 let watchTimer = null;
-/** 根相对路径 → 本插件自己写它的时间戳。 */
+/** 文件路径 → 本插件自己写它的时间戳。 */
 const selfWrites = new Map();
 
 let fsWatch = null;
@@ -1377,11 +1393,12 @@ function isWatchIgnored(rel) {
 }
 
 /** 本插件自己写下的这个路径刚被监听到了？ */
-function isSelfWrite(rel) {
-  const at = selfWrites.get(rel);
+function isSelfWrite(rel, rootPath) {
+  const key = rootPath ? path.join(rootPath, rel) : rel;
+  const at = selfWrites.get(key);
   if (at === undefined) return false;
   if (Date.now() - at > SELF_WRITE_SUPPRESS_MS) {
-    selfWrites.delete(rel);
+    selfWrites.delete(key);
     return false;
   }
   return true;
@@ -1397,12 +1414,13 @@ function isSelfWrite(rel) {
  * 「外部改动」，刚保存的文档被重装一遍——正是这一节要防的事。根目录自身不发这种
  * 目录事件（实测），所以只记到最外层目录为止。
  */
-function noteSelfWrite(rel) {
+function noteSelfWrite(rel, rootPath) {
   if (!rel) return;
   const stamp = Date.now();
-  selfWrites.set(rel, stamp);
+  const keyOf = (segment) => rootPath ? path.join(rootPath, segment) : segment;
+  selfWrites.set(keyOf(rel), stamp);
   for (let cut = rel.lastIndexOf("/"); cut > 0; cut = rel.lastIndexOf("/", cut - 1)) {
-    selfWrites.set(rel.slice(0, cut), stamp);
+    selfWrites.set(keyOf(rel.slice(0, cut)), stamp);
   }
   if (selfWrites.size > WATCH_SELF_WRITE_CACHE_LIMIT) {
     const now = Date.now();
@@ -1418,12 +1436,14 @@ function flushWatchChanges() {
     watchTimer = null;
   }
   if (watchPending.size === 0) return;
+  const rootPath = watcher?.rootPath;
   const batch = [...watchPending];
   watchPending = new Set();
+  if (!rootPath) return;
   for (const rel of batch) {
-    if (isSelfWrite(rel)) continue;
+    if (isSelfWrite(rel, rootPath)) continue;
     watchRevision += 1;
-    watchHistory.push({ revision: watchRevision, path: rel });
+    watchHistory.push({ revision: watchRevision, rootPath, path: rel });
   }
   if (watchHistory.length > WATCH_HISTORY_LIMIT) {
     watchHistory = watchHistory.slice(-WATCH_HISTORY_LIMIT);
@@ -1457,6 +1477,7 @@ function stopWatching() {
 /** 对着基点 root 开一只递归监听。同一时刻只有一只——换基点就是换监听对象。 */
 function startWatching(rootPath) {
   if (watcher?.rootPath === rootPath) return true;
+  flushWatchChanges();
   stopWatching();
   const watch = fsWatchFn();
   if (!watch) {
@@ -1504,12 +1525,13 @@ async function handleWatch(payload) {
   const root = await currentRoot();
   if (!root) return { ok: true, available: false, revision: watchRevision, changed: [] };
 
+  const switched = watcher !== null && watcher.rootPath !== root.path;
   if (watchSupported) startWatching(root.path);
   flushWatchChanges();
 
   const since = Number.isFinite(payload?.since) ? Number(payload.since) : 0;
   const changed = watchHistory
-    .filter((entry) => entry.revision > since)
+    .filter((entry) => entry.rootPath === root.path && entry.revision > since)
     .map((entry) => entry.path);
 
   return {
@@ -1518,7 +1540,7 @@ async function handleWatch(payload) {
     revision: watchRevision,
     changed: changed.slice(0, WATCH_MAX_CHANGED),
     // 游标已经落到有界历史之外：视图据此也按「可能还有别的变化」做一次保守刷新。
-    stale: since > 0 && watchHistory.length > 0 && since < watchHistory[0].revision,
+    stale: switched || (since > 0 && watchHistory.length > 0 && since < watchHistory[0].revision),
   };
 }
 
@@ -2469,7 +2491,7 @@ async function atomicWrite(abs, serialized, mode) {
 }
 
 async function handleWrite(payload) {
-  const { abs, rel } = await resolveTarget(payload, "write");
+  const { abs, rel, rootPath } = await resolveTarget(payload, "write");
 
   const text = typeof payload?.text === "string" ? payload.text : "";
   if (Buffer.byteLength(text, "utf8") > MAX_WRITE_BYTES) {
@@ -2513,7 +2535,7 @@ async function handleWrite(payload) {
   invalidateGitSnapshots();
   // 监听（0.8.0）会把「临时文件 + rename」报成一次外部改动；记一笔，视图就不会
   // 因为用户自己按的 Ctrl+S 而把文档重新装载一遍（那会丢光标与滚动位置）。
-  noteSelfWrite(rel);
+  if (rootPath) noteSelfWrite(rel, rootPath);
 
   return { ok: true, mtimeMs: next.mtimeMs, size: next.size };
 }
@@ -2561,7 +2583,7 @@ async function handleCreate(payload) {
 
   await audit({ api: "fm.create", path: childRel, result: "ok" });
   invalidateGitSnapshots(); // 新文件立刻就该有「新增」徽标。
-  noteSelfWrite(childRel); // 监听别把这当成「外部新建」。
+  noteSelfWrite(childRel, parent.rootPath); // 监听别把这当成「外部新建」。
   return { ok: true, entry: entryFromStat(name, childRel, await fs.stat(childAbs)) };
 }
 
@@ -2580,8 +2602,8 @@ async function handleRename(payload) {
   await fs.rename(source.abs, nextAbs);
   await audit({ api: "fm.rename", path: `${source.rel} → ${nextRel}`, result: "ok" });
   invalidateGitSnapshots();
-  noteSelfWrite(source.rel);
-  noteSelfWrite(nextRel);
+  noteSelfWrite(source.rel, source.rootPath);
+  noteSelfWrite(nextRel, source.rootPath);
   return { ok: true, entry: entryFromStat(name, nextRel, await fs.stat(nextAbs)) };
 }
 
@@ -2616,8 +2638,8 @@ async function handleMove(payload) {
 
   await audit({ api: "fm.move", path: `${source.rel} → ${nextRel}`, result: "ok" });
   invalidateGitSnapshots();
-  noteSelfWrite(source.rel);
-  noteSelfWrite(nextRel);
+  noteSelfWrite(source.rel, source.rootPath);
+  noteSelfWrite(nextRel, target.rootPath);
   return { ok: true, entry: entryFromStat(name, nextRel, await fs.stat(nextAbs)) };
 }
 
@@ -2645,7 +2667,7 @@ async function handleDelete(payload) {
 
   await audit({ api: "fm.delete", path: target.rel, result: "ok" });
   invalidateGitSnapshots();
-  noteSelfWrite(target.rel);
+  if (target.rootPath) noteSelfWrite(target.rel, target.rootPath);
   return { ok: true };
 }
 
@@ -2673,12 +2695,13 @@ async function handleSearch(payload) {
   const limit = Math.min(Math.max(Number(payload?.limit) || MAX_SEARCH_MATCHES, 1), 200);
 
   let session = cursor ? searchSessions.get(cursor) : null;
-  if (!session) {
+  if (!session || session.rootPath !== rootPath) {
     // 栈里是「目录帧」而不是目录路径：帧被完整扫完才出栈，否则命中上限时
     // 该目录剩余条目会被永久丢掉（分页会漏结果）。
     session = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: Date.now(),
+      rootPath,
       needle: query.toLowerCase(),
       stack: [{ dir: "", entries: null, index: 0, rules: [] }],
       scanned: 0,
@@ -2932,13 +2955,13 @@ function loadSqlite() {
   return sqliteModule;
 }
 
-/** rel 路径 → { db, mtimeMs, size, usedAt }；按 mtime + 体积判断句柄是否还新鲜。 */
+/** Absolute path -> { db, mtimeMs, size, usedAt }. */
 const sqliteHandles = new Map();
 
-function closeSqliteHandle(rel) {
-  const entry = sqliteHandles.get(rel);
+function closeSqliteHandle(abs) {
+  const entry = sqliteHandles.get(abs);
   if (!entry) return;
-  sqliteHandles.delete(rel);
+  sqliteHandles.delete(abs);
   try {
     entry.db.close();
   } catch {
@@ -3021,12 +3044,12 @@ async function sqliteHandle(relPath) {
     if (now - entry.usedAt > SQLITE_IDLE_MS) closeSqliteHandle(key);
   }
 
-  const cached = sqliteHandles.get(rel);
+  const cached = sqliteHandles.get(abs);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
     cached.usedAt = Date.now();
     return { db: cached.db, rel, abs, stat };
   }
-  if (cached) closeSqliteHandle(rel);
+  if (cached) closeSqliteHandle(abs);
 
   const db = new sqlite.DatabaseSync(abs, { readOnly: true });
   try {
@@ -3046,7 +3069,7 @@ async function sqliteHandle(relPath) {
     throw error;
   }
 
-  sqliteHandles.set(rel, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
+  sqliteHandles.set(abs, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
   pruneSqliteHandles();
   return { db, rel, abs, stat };
 }
@@ -3291,21 +3314,28 @@ function sanitizePrefs(partial) {
 }
 
 async function handlePrefsSet(payload) {
-  const partial = payload?.partial;
+  let partial = payload?.partial;
   // 只有动了 root 记忆才需要知道当前项目是谁（并顺手丢掉按相对路径缓存的
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
   const touchesRoots = Boolean(partial && typeof partial === "object" && "projectRoots" in partial);
   let key = null;
   let previous;
   if (touchesRoots) {
-    const workspace = await pi.workspace.get().catch(() => null);
+    const scoped = dockedRequest.getStore();
+    const workspace = await Promise.resolve(getRequestWorkspace()).catch(() => null);
     key = workspace?.path ? projectKeyOf(workspace) : null;
-    if (key) previous = (prefs.projectRoots ?? {})[key];
+    if (scoped) {
+      const target = key ? partial.projectRoots?.[key] : undefined;
+      const root = typeof target === "string" && workspace ? matchRoot(rootsOf(workspace), target) : null;
+      if (!key || !root) throw fail("WORKSPACE_CHANGED", "The selected folder is no longer available");
+      // Each page sends its own snapshot. Persist only its project preference.
+      partial = { ...partial, projectRoots: { [key]: root.path } };
+    } else if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
   prefs = sanitizePrefs(partial);
 
-  if (key && (prefs.projectRoots ?? {})[key] !== previous) dropRootScopedCaches();
+  if (key && !dockedRequest.getStore() && (prefs.projectRoots ?? {})[key] !== previous) dropRootScopedCaches();
 
   await pi.plugin.setSettings({ fmPrefs: prefs });
   return { ok: true, prefs };
@@ -3359,11 +3389,19 @@ const CHANNELS = {
   "fm.openWith": handleOpenWith,
 };
 
-async function onPanelInvoke(channel, payload) {
+async function onPanelInvoke(channel, payload, fileManagerWorkspace) {
+  const request = fileManagerWorkspace === undefined ? undefined : {
+    workspace: fileManagerWorkspace,
+    folderPath: typeof payload?.folderPath === "string" ? payload.folderPath : undefined,
+  };
+  return dockedRequest.run(request, () => dispatchPanelInvoke(channel, payload));
+}
+
+async function dispatchPanelInvoke(channel, payload) {
   const handler = CHANNELS[channel];
   if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
   try {
-    const workspace = await pi.workspace.get();
+    const workspace = await getRequestWorkspace();
     if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }

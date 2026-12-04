@@ -422,4 +422,5 @@ git history.
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |
 | plan-approval-session-permission | [Plan approval defaults to the owning Session's permission](plan-approval-session-permission.md) | Accepted; amends ADR 0053 and ADR 0158 |
+| session-owned-file-manager-pages | [Keep an open File Manager editor with its session](session-owned-file-manager-pages.md) | Accepted (issue #57) |
 | file-manager-line-references | [Saved file selections in session drafts](file-manager-line-references.md) | Accepted (Pie Code #56) |

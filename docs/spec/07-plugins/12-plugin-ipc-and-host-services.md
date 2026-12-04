@@ -375,7 +375,8 @@ The app-bundled `pi.file-manager/manager` view can discover
 with `{ workspace, path, start, end, size, mtimeMs, selectionSha256 }`. Both paths are local and
 absolute; lines are one-based and inclusive. The bridge verifies the visible
 sender, the loaded path and matching enabled built-in Host registry entry,
-plugin grants and activation, workspace containment, and active session before
-publishing range metadata to that session's composer. It never publishes
-selected text or sends a message. This capability is private to that bundled
-view; a replacement with the same ID and detached panels do not receive it.
+plugin grants and activation, and the owning session's workspace. That session
+must still be active when the bridge publishes range metadata to its composer.
+It never publishes selected text or sends a message. This capability is
+private to that bundled view; a replacement with the same ID and detached
+panels do not receive it.

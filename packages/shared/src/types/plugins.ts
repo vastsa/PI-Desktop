@@ -133,6 +133,8 @@ export type PluginViewMeta = {
   pluginName: string;
   icon?: string;
   order: number;
+  /** This bundled File Manager build can safely open independent session pages. */
+  sessionFileManager?: true;
 };
 
 /** A user-invoked text action available beside the Composer controls. */

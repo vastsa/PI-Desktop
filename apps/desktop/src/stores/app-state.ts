@@ -419,6 +419,9 @@ export type AppState = {
   activeWorkPanelTabId: string | null;
   /** Runtime-only work panel state owned by each conversation. */
   workPanelContexts: Record<string, WorkPanelContext>;
+  /** Runtime-only opt-in, and the last project whose entry each session received. */
+  fileManagerProjects: ReadonlySet<string>;
+  fileManagerTabReceipts: Record<string, string>;
   /** The user's preferred panel width; persisted, never below the regular minimum. */
   workPanelWidth: number;
   /**
@@ -445,7 +448,7 @@ export type AppState = {
   openNewWorkPanelTab: () => void;
   /** Open a tool from a blank launcher page, reusing an existing tool tab. */
   replaceWorkPanelTab: (sourceTabId: string, tab: WorkPanelTab) => void;
-  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab) => void;
+  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab, options?: { userOpened: true }) => void;
   activateWorkPanelTab: (tabId: string) => void;
   reorderWorkPanelTabs: (
     sourceTabId: string,

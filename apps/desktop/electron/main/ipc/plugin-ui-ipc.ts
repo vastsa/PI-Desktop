@@ -6,7 +6,7 @@ import type { BrowserHost } from "../browser-host";
 import { BROWSER_PLUGIN_ID, BROWSER_VIEW_ID } from "../browser-host";
 import type { PluginRuntime } from "../plugin-runtime";
 import { resolveInsidePlugin as resolveInsidePluginRoot } from "../plugin-runtime";
-import { PluginViewHost, pluginViewKey } from "../plugin-view-host";
+import { PluginViewHost, pluginViewKey, supportsSessionFileManager } from "../plugin-view-host";
 import { PluginPanelHost } from "../plugin-panel-host";
 import type { PluginPanelTheme } from "../../shared/plugin-panel-chrome";
 import type { IpcRegistrar } from "./types";
@@ -18,7 +18,7 @@ import {
   type PluginComposerSuggestionRefusal,
 } from "@pi-desktop/plugin-sdk";
 import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
-import { canUseFileLineView, FILE_LINES_VIEW_KEY } from "../file-line-reference";
+import { canUseFileLineView } from "../file-line-reference";
 
 export type PluginUiIpcDependencies = {
   registrar: IpcRegistrar;
@@ -206,6 +206,7 @@ export function registerPluginUiIpc({
           pluginName: loaded.manifest.name,
           icon: view.icon,
           order: Number.isFinite(view.order) ? Number(view.order) : index,
+          ...(supportsSessionFileManager(pluginId, view.id, loaded.manifest.version) ? { sessionFileManager: true } : {}),
         });
       });
     }
@@ -319,13 +320,15 @@ export function registerPluginUiIpc({
       if (isBrowserView && sessionId) {
         browserHost.setChromeSession(sessionId, typeof payload.tabId === "string" ? payload.tabId : undefined, location);
       }
+      const scopedSession = supportsSessionFileManager(pluginId, viewId, loaded.manifest.version) ? sessionId : undefined;
       pluginViews.open({
+        sessionId: scopedSession,
         pluginId,
         viewId,
         locale: getUpdaterLocale(),
         theme: getPluginPanelTheme(),
         htmlPath,
-        composerFileLines: pluginViewKey(pluginId, viewId) === FILE_LINES_VIEW_KEY && canUseFileLineView(loaded),
+        composerFileLines: Boolean(scopedSession) && canUseFileLineView(loaded),
         netDomains: loaded.manifest.net?.domains?.map((domain) => String(domain)),
         netAnyHost: loaded.permissions.has("net.anyHost"),
         // The browser view owns an address bar and its own history, so its
@@ -345,7 +348,11 @@ export function registerPluginUiIpc({
         else browserHost.closeSession(payload.sessionId);
         return { ok: true };
       }
-      pluginViews.close(String(payload?.pluginId ?? ""), String(payload?.viewId ?? ""));
+      const pluginId = String(payload?.pluginId ?? "");
+      const viewId = String(payload?.viewId ?? "");
+      const sessionId = supportsSessionFileManager(pluginId, viewId, plugins.getLoaded(pluginId)?.manifest.version)
+        ? String(payload?.sessionId ?? "").trim() : undefined;
+      pluginViews.close(pluginId, viewId, sessionId);
       return { ok: true };
     },
   );
@@ -377,7 +384,9 @@ export function registerPluginUiIpc({
       ) {
         browserHost.setChromeSession(sessionId);
       }
-      pluginViews.setVisible(pluginId, viewId, payload?.visible === true);
+      const scopedSession = supportsSessionFileManager(pluginId, viewId, plugins.getLoaded(pluginId)?.manifest.version)
+        ? sessionId : undefined;
+      pluginViews.setVisible(pluginId, viewId, payload?.visible === true, scopedSession);
       return { ok: true };
     },
   );

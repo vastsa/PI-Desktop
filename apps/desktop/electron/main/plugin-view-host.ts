@@ -62,6 +62,7 @@ const MAX_LIVE_VIEWS = 4;
 export type PluginViewOpenRequest = {
   pluginId: string;
   viewId: string;
+  sessionId?: string;
   locale: string;
   theme: PluginPanelTheme;
   /** Absolute path to the view's HTML entry. */
@@ -90,6 +91,8 @@ export type { PluginViewBounds };
 
 type LiveView = {
   key: string;
+  viewId: string;
+  sessionId?: string;
   pluginId: string;
   view: WebContentsView;
   /** Absolute path to this view's HTML entry; its URL is rebuilt from it. */
@@ -106,8 +109,27 @@ type LiveView = {
   loaded: boolean;
 };
 
+type FileManagerPage = {
+  readonly sessionId: string;
+  retired: boolean;
+};
+
 export function pluginViewKey(pluginId: string, viewId: string): string {
   return `${pluginId}/${viewId}`;
+}
+
+function sessionOwnsView(pluginId: string, viewId: string, sessionId?: string): boolean {
+  return pluginId === "pi.file-manager" && viewId === "manager" && Boolean(sessionId);
+}
+
+/** Only the bundled build understands the private, page-scoped file requests. */
+export function supportsSessionFileManager(pluginId: string, viewId: string, version?: string): boolean {
+  return pluginId === "pi.file-manager" && viewId === "manager" && version === "0.9.1-pi.4";
+}
+
+function pageKey(pluginId: string, viewId: string, sessionId?: string): string {
+  return sessionOwnsView(pluginId, viewId, sessionId)
+    ? JSON.stringify([pluginId, viewId, sessionId]) : pluginViewKey(pluginId, viewId);
 }
 
 export class PluginViewHost {
@@ -134,6 +156,7 @@ export class PluginViewHost {
    * still belongs to its own plugin.
    */
   private senders = new PanelSenders();
+  private sessionPages = new Map<number, FileManagerPage>();
 
   constructor(onBlockedRequest?: PluginPanelBlockedRequest) {
     this.onBlockedRequest = onBlockedRequest;
@@ -180,6 +203,7 @@ export class PluginViewHost {
   setWindow(window: BrowserWindow | null): void {
     if (this.window === window) return;
     this.detachVisible();
+    if (this.window) this.releaseSessionPages();
     this.unbindZoom();
     this.window = window;
     this.bindZoom();
@@ -220,12 +244,8 @@ export class PluginViewHost {
   }
 
   /** Whether a live web contents exists for this view. */
-  has(pluginId: string, viewId: string): boolean {
-    return this.views.has(pluginViewKey(pluginId, viewId));
-  }
-
-  isVisibleViewSender(senderId: number | undefined, key: string): boolean {
-    return senderId !== undefined && this.visibleKey === key && this.views.get(key)?.view.webContents.id === senderId;
+  has(pluginId: string, viewId: string, sessionId?: string): boolean {
+    return this.views.has(pageKey(pluginId, viewId, sessionId));
   }
 
   /**
@@ -234,6 +254,36 @@ export class PluginViewHost {
    */
   pluginIdForSender(senderId: number): string | null {
     return this.senders.pluginFor(senderId);
+  }
+
+  fileManagerPageForSender(senderId: number): Readonly<FileManagerPage> | undefined {
+    return this.sessionPages.get(senderId);
+  }
+
+  closeFileManagerSession(sessionId: string): void {
+    this.close("pi.file-manager", "manager", sessionId);
+  }
+
+  refreshFileManagerSession(sessionId: string): void {
+    const entry = this.views.get(pageKey("pi.file-manager", "manager", sessionId));
+    if (entry) this.sessionPages.set(entry.view.webContents.id, { sessionId, retired: false });
+  }
+
+  isFileManagerPageVisible(senderId: number): boolean {
+    return this.visibleKey !== null && this.views.get(this.visibleKey)?.view.webContents.id === senderId;
+  }
+
+  /** A list result must not evict a page opened while the request was in flight. */
+  beginFileManagerSessionInventory(): (sessionIds: ReadonlySet<string>) => void {
+    const checked = [...this.views.values()];
+    return (sessionIds) => {
+      for (const entry of checked) {
+        const id = entry.sessionId;
+        if (id && !id.startsWith("native-pi:") && this.views.get(entry.key) === entry && !sessionIds.has(id)) {
+          this.destroy(entry.key);
+        }
+      }
+    };
   }
 
   /**
@@ -247,7 +297,7 @@ export class PluginViewHost {
    * not discarded by navigation.
    */
   open(request: PluginViewOpenRequest): void {
-    const key = pluginViewKey(request.pluginId, request.viewId);
+    const key = pageKey(request.pluginId, request.viewId, request.sessionId);
     const location = normalizeLocation(request.location);
     const existing = this.views.get(key);
     if (existing) {
@@ -258,6 +308,8 @@ export class PluginViewHost {
     const view = this.createView(request);
     const entry: LiveView = {
       key,
+      viewId: request.viewId,
+      sessionId: sessionOwnsView(request.pluginId, request.viewId, request.sessionId) ? request.sessionId : undefined,
       pluginId: request.pluginId,
       view,
       htmlPath: request.htmlPath,
@@ -271,7 +323,15 @@ export class PluginViewHost {
     // gone — never when the host merely drops the cached surface around it.
     const senderId = view.webContents.id;
     this.senders.register(senderId, request.pluginId);
-    view.webContents.once("destroyed", () => this.senders.release(senderId));
+    if (entry.sessionId) this.sessionPages.set(senderId, { sessionId: entry.sessionId, retired: false });
+    view.webContents.once("destroyed", () => {
+      this.senders.release(senderId);
+      this.sessionPages.delete(senderId);
+      if (this.views.get(key) === entry) {
+        if (this.visibleKey === key) this.detachVisible();
+        this.views.delete(key);
+      }
+    });
     view.webContents.once("did-finish-load", () => {
       entry.loaded = true;
     });
@@ -398,8 +458,8 @@ export class PluginViewHost {
    * implicitly detaches whichever was attached before. That keeps a stale view
    * from lingering above the renderer when the user switches tabs quickly.
    */
-  setVisible(pluginId: string, viewId: string, visible: boolean): void {
-    const key = pluginViewKey(pluginId, viewId);
+  setVisible(pluginId: string, viewId: string, visible: boolean, sessionId?: string): void {
+    const key = pageKey(pluginId, viewId, sessionId);
     if (!visible) {
       if (this.visibleKey === key) this.detachVisible();
       return;
@@ -418,8 +478,8 @@ export class PluginViewHost {
     this.emitSurface();
   }
 
-  close(pluginId: string, viewId: string): void {
-    this.destroy(pluginViewKey(pluginId, viewId));
+  close(pluginId: string, viewId: string, sessionId?: string): void {
+    this.destroy(pageKey(pluginId, viewId, sessionId));
   }
 
   /** Drop every view a plugin owns — disable, uninstall, reload, or crash. */
@@ -450,21 +510,34 @@ export class PluginViewHost {
     if (!entry) return;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
-    if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+    const contents = entry.view.webContents;
+    if (!contents.isDestroyed()) {
+      const page = this.sessionPages.get(contents.id);
+      if (page) page.retired = true;
+      contents.close();
+    }
   }
 
   /**
-   * Detach the on-screen view without closing its page (renderer reload path).
+   * Detach the on-screen view when the renderer reloads.
    *
    * A renderer reload drops the React tree that owns plugin-view visibility.
    * The native view would keep compositing above the fresh renderer as an
    * orphan layer nothing can hide or close — its owning tab is gone and the
    * new tree starts with an empty panel. Main therefore detaches on every
-   * main-frame navigation; the reloaded renderer re-attaches a view through
-   * the normal open/setVisible path when the user opens the tab again.
+   * main-frame navigation. Session-owned pages are released with their tab
+   * contexts; the ordinary plugin cache can be reattached by the new renderer.
    */
   hideVisibleView(): void {
     this.detachVisible();
+    this.releaseSessionPages();
+  }
+
+  private releaseSessionPages(): void {
+    // A replacement renderer no longer owns the old session tab contexts.
+    for (const entry of this.views.values()) {
+      if (entry.sessionId) this.destroy(entry.key);
+    }
   }
 
   private detachVisible(): void {
@@ -485,14 +558,11 @@ export class PluginViewHost {
       this.onSurface(null);
       return;
     }
-    const separator = this.visibleKey.indexOf("/");
-    if (separator <= 0) {
-      this.onSurface(null);
-      return;
-    }
+    const entry = this.views.get(this.visibleKey);
+    if (!entry) return;
     this.onSurface({
-      pluginId: this.visibleKey.slice(0, separator),
-      viewId: this.visibleKey.slice(separator + 1),
+      pluginId: entry.pluginId,
+      viewId: entry.viewId,
       visible: true,
       bounds: this.bounds,
       scale: this.viewZoom(),
@@ -501,8 +571,9 @@ export class PluginViewHost {
 
   /** Evict least-recently-shown views, never the one currently on screen. */
   private evictBeyondLimit(): void {
-    while (this.views.size > MAX_LIVE_VIEWS) {
-      const candidates = [...this.views.values()]
+    const cached = [...this.views.values()].filter((entry) => !entry.sessionId);
+    if (cached.length > MAX_LIVE_VIEWS) {
+      const candidates = cached
         .filter((entry) => entry.key !== this.visibleKey)
         .sort((a, b) => a.usedAt - b.usedAt);
       const oldest = candidates[0];

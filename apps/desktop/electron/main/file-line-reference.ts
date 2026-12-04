@@ -5,11 +5,11 @@ import type { HostProcess } from "./host-process";
 import type { PluginRuntime } from "./plugin-runtime";
 import type { PluginViewHost } from "./plugin-view-host";
 import type { PluginSessionContext } from "./services/plugin-session-context";
+import type { createFileManagerWorkspaceResolver } from "./services/plugin-session-project";
 import { resolveBuiltinPluginsDir } from "./module-path.ts";
 import { projectFolderPaths } from "./workspace-roots.ts";
 
 const FILE_MANAGER_ID = "pi.file-manager";
-export const FILE_LINES_VIEW_KEY = `${FILE_MANAGER_ID}/manager`;
 
 type LoadedPlugin = NonNullable<ReturnType<PluginRuntime["getLoaded"]>>;
 
@@ -22,11 +22,11 @@ export function canUseFileLineView(loaded: LoadedPlugin | undefined): loaded is 
 
 type FileLineBridge = {
   plugins: Pick<PluginRuntime, "getLoaded">;
-  pluginViews: Pick<PluginViewHost, "isVisibleViewSender">;
+  pluginViews: Pick<PluginViewHost, "fileManagerPageForSender" | "isFileManagerPageVisible">;
   pluginSession: Pick<PluginSessionContext, "snapshot">;
   pluginActiveInProject: (pluginId: string, projectPath: string | null) => boolean;
   getHost: () => Pick<HostProcess, "call"> | null;
-  getWorkspacePath: () => string | null;
+  resolveWorkspace: ReturnType<typeof createFileManagerWorkspaceResolver>;
   publish: (selection: { sessionId: string; reference: FileLineReference }) => void;
 };
 
@@ -38,29 +38,37 @@ export async function addFileLinesFromView(
 ): Promise<{ ok: true }> {
   const reference = parseFileLineReference(payload);
   if (!reference) throw new Error("Invalid file line selection.");
+  if (senderId === undefined) throw new Error("The File Manager view or target session is no longer active.");
   const currentTarget = () => {
     const loaded = bridge.plugins.getLoaded(pluginId);
     const selected = bridge.pluginSession.snapshot();
+    const page = bridge.pluginViews.fileManagerPageForSender(senderId);
     if (
       pluginId !== FILE_MANAGER_ID || !selected?.projectPath || !isAbsolute(selected.projectPath) ||
       !isAbsolute(reference.workspace) || !canUseFileLineView(loaded) ||
-      !bridge.pluginViews.isVisibleViewSender(senderId, FILE_LINES_VIEW_KEY) ||
-      !bridge.pluginActiveInProject(pluginId, selected.projectPath) ||
-      normalizeProjectPath(reference.workspace) !== normalizeProjectPath(bridge.getWorkspacePath())
+      !page || page.retired || page.sessionId !== selected.sessionId ||
+      !bridge.pluginViews.isFileManagerPageVisible(senderId) ||
+      !bridge.pluginActiveInProject(pluginId, selected.projectPath)
     ) return null;
-    return { loaded, selected };
+    return { loaded, page, selected };
   };
   const target = currentTarget();
   if (!target) throw new Error("The File Manager view or target session is no longer active.");
-  if (!fileLinePathInProject(reference.path, target.selected.projectPath)) {
-    throw new Error("The file selection is outside the active project.");
-  }
 
   const host = bridge.getHost();
   if (!host) {
     throw Object.assign(new Error("HOST_UNAVAILABLE: The Host is unavailable. Try adding the selection again when it reconnects."), {
       code: "HOST_UNAVAILABLE",
     });
+  }
+  const { projectPath, workspace } = await bridge.resolveWorkspace(target.page);
+  if (
+    !projectPath || !workspace ||
+    normalizeProjectPath(projectPath) !== normalizeProjectPath(target.selected.projectPath) ||
+    normalizeProjectPath(workspace.path) !== normalizeProjectPath(reference.workspace)
+  ) throw new Error("The File Manager workspace or target session is no longer active.");
+  if (!fileLinePathInProject(reference.path, projectPath)) {
+    throw new Error("The file selection is outside the active project.");
   }
   const registry = await host.call<{
     plugins: Array<{ id: string; enabled: boolean; version: string; source: string; path?: string }>;
@@ -73,10 +81,10 @@ export async function addFileLinesFromView(
   const current = currentTarget();
   if (
     bridge.getHost() !== host || !current || current.loaded !== target.loaded ||
-    current.selected.sessionId !== target.selected.sessionId ||
+    current.page !== target.page || current.selected.sessionId !== target.selected.sessionId ||
     current.selected.projectPath !== target.selected.projectPath
   ) throw new Error("The File Manager or target session is no longer active.");
-  if (!fileLinePathInProject(reference.path, current.selected.projectPath)) {
+  if (!fileLinePathInProject(reference.path, projectPath)) {
     throw new Error("The file selection is outside the active project.");
   }
 

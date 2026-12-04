@@ -25,6 +25,8 @@ test("only the bundled File Manager can add lines to the session that authorized
   const pluginSession = createPluginSessionContext({ getActiveTurn: () => null, announce() {} });
   const session = { sessionId: "selected", projectPath: workspace };
   pluginSession.setActiveSession(session);
+  let page = { sessionId: session.sessionId, retired: false };
+  let visible = true;
   const deliveries = [];
   const record = { id: pluginId, version: "0.9.0", enabled: true, source: "builtin", path: loaded.path };
   let registryFailure = false;
@@ -40,11 +42,14 @@ test("only the bundled File Manager can add lines to the session that authorized
   let activeHost = host;
   const bridge = {
     plugins: { getLoaded: (id) => id === pluginId ? loaded : undefined },
-    pluginViews: { isVisibleViewSender: (id, key) => id === 123 && key === "pi.file-manager/manager" },
+    pluginViews: {
+      fileManagerPageForSender: (id) => id === 123 ? page : undefined,
+      isFileManagerPageVisible: (id) => id === 123 && visible,
+    },
     pluginSession,
     pluginActiveInProject: (id, projectPath) => id === pluginId && projectPath === workspace,
     getHost: () => activeHost,
-    getWorkspacePath: () => workspace,
+    resolveWorkspace: async () => ({ projectPath: workspace, workspace: { path: workspace } }),
     publish: (delivery) => deliveries.push(delivery),
   };
   activeHost = null;
@@ -62,6 +67,18 @@ test("only the bundled File Manager can add lines to the session that authorized
   assert.deepEqual(deliveries.at(-1), { sessionId: "selected", reference: normalizedPayload });
 
   await assert.rejects(addFileLinesFromView(pluginId, 321, payload, bridge), /no longer active/);
+  visible = false;
+  await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /no longer active/);
+  visible = true;
+  page = { ...page, retired: true };
+  await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /no longer active/);
+  page = { sessionId: "different", retired: false };
+  await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /no longer active/);
+  page = { sessionId: session.sessionId, retired: false };
+  const changedPage = addFileLinesFromView(pluginId, 123, payload, bridge);
+  page = { ...page };
+  await assert.rejects(changedPage, /no longer active/);
+
   loaded.permissions.delete("fs.read");
   await assert.rejects(addFileLinesFromView(pluginId, 123, payload, bridge), /no longer active/);
   loaded.permissions.add("fs.read");

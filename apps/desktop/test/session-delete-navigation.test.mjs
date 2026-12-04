@@ -261,7 +261,7 @@ test("desktop removes an obsolete project even if the Host no longer has it", { 
       ipc.remove(obsolete.id);
       return ok({ removed: false, sessionsRemoved: 0 });
     },
-  }, { openProjectPaths: [path], openProjects: [{ path, name: "Obsolete" }], projectMeta: { [path]: { archived: true } } });
+  }, { fileManagerProjects: new Set([path, "/retained"]), openProjectPaths: [path], openProjects: [{ path, name: "Obsolete" }], projectMeta: { [path]: { archived: true } } });
 
   await get().deleteProject(path);
 
@@ -269,6 +269,7 @@ test("desktop removes an obsolete project even if the Host no longer has it", { 
   assert.deepEqual(get().openProjectPaths, []);
   assert.deepEqual(get().openProjects, []);
   assert.equal(get().projectMeta[path], undefined);
+  assert.deepEqual([...get().fileManagerProjects], ["/retained"]);
 });
 
 for (const direction of ["Back", "Forward"]) {
