@@ -416,11 +416,6 @@ function createHttpTransport(
   const overrideName = Object.keys(options.headers).find(
     (name) => name.toLowerCase() === PROTOCOL_VERSION_HEADER,
   );
-  // A server that only speaks a newer protocol revision rejects the built-in
-  // version outright (issue #2768), so a user-supplied header replaces it.
-  const protocolVersion = overrideName
-    ? options.headers[overrideName]
-    : MCP_PROTOCOL_VERSION;
 
   return {
     send: async (message, timeoutMs = options.timeoutMs, signal) => {
@@ -438,6 +433,14 @@ function createHttpTransport(
           const requestHeaders = headersForMcpRequest(options.headers, options.url, url);
           const currentOrigin = new URL(url).origin;
           const initialOrigin = new URL(options.url).origin;
+          // A server that only speaks a newer protocol revision rejects the
+          // built-in version outright (issue #2768), so on the configured
+          // origin a user-supplied header replaces it; a different origin,
+          // such as a redirect target, keeps the built-in version.
+          const protocolVersion =
+            overrideName && currentOrigin === initialOrigin
+              ? options.headers[overrideName]
+              : MCP_PROTOCOL_VERSION;
           const response = await fetchImpl(url, {
             method: "POST",
             headers: {

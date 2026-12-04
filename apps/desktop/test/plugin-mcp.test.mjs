@@ -662,6 +662,7 @@ test("cross-origin mcp redirects do not forward credentials or session ids", asy
       Cookie: "session=secret",
       "x-api-key": "secret",
       "x-safe": "keep",
+      "MCP-Protocol-Version": "2025-11-25",
     },
     fetchImpl: async (url, options) => {
       requests.push({ url, options });
@@ -696,6 +697,10 @@ test("cross-origin mcp redirects do not forward credentials or session ids", asy
   assert.equal(requests[1].options.headers["x-api-key"], undefined);
   assert.equal(requests[1].options.headers["x-safe"], undefined);
   assert.equal(requests[1].options.headers["mcp-session-id"], undefined);
+  // The configured protocol version is origin-scoped like the other headers:
+  // the original origin gets the override, a redirect target the built-in.
+  assert.equal(requests[0].options.headers["mcp-protocol-version"], "2025-11-25");
+  assert.equal(requests[1].options.headers["mcp-protocol-version"], "2025-06-18");
 });
 
 test("an oversized remote mcp response fails closed", async (t) => {
