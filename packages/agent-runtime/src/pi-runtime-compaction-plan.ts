@@ -116,11 +116,9 @@ function createFileOperations(): FileOperations {
 /**
  * Spellings of `path` kept on a stored `Read` / `Write` / `Edit` call.
  *
- * `path` plus `PATH_ARG_ALIASES` from runtime.ts, in that map's order (D273 /
- * issue #454). This module cannot import the map: runtime.ts already imports
- * the planner. `normalizeToolParams` folds an alias only when the call
- * executes, and the runtime defines no `prepareArguments`, so the assistant
- * message still carries the spelling the model sent.
+ * The assistant message retains the original spellings. Keep historical
+ * precedence for older successful calls that supplied different values,
+ * even though the runtime now rejects conflicts.
  */
 const FILE_OPERATION_PATH_KEYS = [
   "path",
@@ -133,9 +131,8 @@ const FILE_OPERATION_PATH_KEYS = [
 ] as const;
 
 /**
- * The path the call actually ran with: the first key that is present wins,
- * the same precedence `normalizeToolParams` applies, and it only counts when
- * it is a non-empty string.
+ * The path the successful call ran with, using historical precedence.
+ * Only non-empty strings count.
  */
 function fileOperationPath(args: unknown): string | undefined {
   if (!args || typeof args !== "object") return undefined;

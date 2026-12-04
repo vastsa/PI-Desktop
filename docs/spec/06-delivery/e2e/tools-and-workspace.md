@@ -73,6 +73,11 @@ journeys cover successful reads, saves and directory browsing.
   tests cover sealing, cleanup, remote/legacy fallback and equal provider IDs in
   independent asynchronous executors. host-runtime/file-batch-bridge.test.ts
   verifies the explicit allowlist through a real stdio child.
+- In a scripted Agent turn, mix conflicting `path`/alias and `pattern`/`query`
+  calls with valid siblings. Only single-spelling and equal-value calls reach
+  Host registration and execution, with canonical arguments. The model
+  receives explicit conflict errors for the rejected calls. Covered in
+  `packages/agent-runtime/src/runtime.test.ts`.
 - Unknown capability/remote workspaces must retain whole-batch sequential writes;
   no local filesystem identity is used for a remote path. Resource and batch
   waits consume no capacity, and uncertain writes are not replayed.

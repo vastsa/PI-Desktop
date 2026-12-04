@@ -755,10 +755,9 @@ summary were always empty (D618). Codex-shaped compaction folds pi's retained
 tail into that same summary, and the runtime records file operations from the
 folded tail as well, so a file touched only inside the recent-token window
 still appears in the checkpoint lists and summary tags. The stored tool call keeps
-the argument spelling the model sent, because `normalizeToolParams` folds
-alias names only when the call executes (D273). The collector therefore reads
-the path from `path` or from the same aliases (`file_path`, `filepath`,
-`filePath`, `filename`, `fileName`, `file`), with the same precedence.
+the argument spelling the model sent (D273). The collector therefore reads
+`path` followed by its aliases (`file_path`, `filepath`, `filePath`, `filename`,
+`fileName`, `file`) in historical precedence order for older successful calls.
 Calls on an assistant that stopped with `error`, `aborted`, or `deferred` are
 not counted: pi returns before executing them, and the rebuilt context drops
 the same turns, so they never read or changed a file.
@@ -1068,9 +1067,10 @@ the on-demand catalog of §7.1. Execution of all four is restricted to Agent mod
   overrides and the model summary. Missing keys default to an empty list;
   successful on-demand resolution is cached separately from launch opt-in and
   does not rewrite definition pins or runtime reuse matching. Grants expire at
-  each new parent prompt or approved plan/goal execution; late responses from
-  an older turn cannot repopulate the cache. On-demand
-  provider matching uses the same unique id/vendor/name rule as pin resolution.
+  each new parent prompt or approved plan/goal execution. A reply received
+  after a new or resumed `Task` is cancelled cannot populate the cache, even
+  within the same parent turn. Late replies from older turns remain invalid.
+  On-demand provider matching uses the same unique id/vendor/name rule as pin resolution.
   A changed opt-in list retires the idle runtime on the next launch. Pins remain usable
   by their own definitions when `model` is omitted or when `Task.model` repeats
   that definition's own pin key, even without an opt-in.
