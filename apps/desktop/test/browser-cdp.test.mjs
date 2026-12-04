@@ -1,8 +1,14 @@
 import { readMainSourceSync } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { register } from "node:module";
 import { resolve } from "node:path";
 import test from "node:test";
+
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+// The real class against a mocked debugger transport: escalation is a
+// sequencing property, so it is exercised without a web page or Electron.
+const { BrowserCdp } = await import("../electron/main/browser-cdp.ts");
 
 const cdpSource = readFileSync(
   resolve("electron/main/browser-cdp.ts"),
@@ -152,13 +158,17 @@ test("passive attach keeps the interactive domains off until escalation (#2599 h
   assert.doesNotMatch(attachBlock, /setFocusEmulationEnabled/);
   // The interactive domains live behind the escalation, one-way.
   const escalation = cdpSource.match(
-    /private async enableInteractiveDomains\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+    /private enableInteractiveDomains\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
   assert.ok(escalation.length > 0, "interactive escalation not found");
-  assert.match(escalation, /Runtime\.enable/);
-  assert.match(escalation, /Console\.enable/);
-  assert.match(escalation, /DOM\.enable/);
-  assert.match(escalation, /setFocusEmulationEnabled/);
+  assert.match(escalation, /this\.runInteractiveSetup\(wc\)/);
+  const setup = cdpSource.match(
+    /private async runInteractiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+  )?.[0] ?? "";
+  assert.match(setup, /Runtime\.enable/);
+  assert.match(setup, /Console\.enable/);
+  assert.match(setup, /DOM\.enable/);
+  assert.match(setup, /setFocusEmulationEnabled/);
   assert.match(cdpSource, /if \(interactive && !this\.interactive\) await this\.enableInteractiveDomains\(wc\)/);
 });
 
@@ -177,4 +187,140 @@ test("read-only operations attach passively; page-driving operations escalate", 
   assert.match(cdpSource, /const INTERACTIVE_CDP_PREFIXES = \["Runtime\.", "Console\.", "DOM\.", "Input\.", "Emulation\."\]/);
   // Reading the console needs message capture, so it escalates too.
   assert.match(hostSource, /page\.cdp\.attach\(wc, \{ interactive: true \}\)/);
+});
+
+/** A guest whose debugger records every command; a test can hold or reject one. */
+function mockedGuest() {
+  const commands = [];
+  const behaviors = new Map();
+  let attached = false;
+  const transport = {
+    attach() {
+      attached = true;
+    },
+    detach() {
+      attached = false;
+    },
+    isAttached() {
+      return attached;
+    },
+    on() {},
+    off() {},
+    sendCommand(method, params) {
+      commands.push({ method, params });
+      const behavior = behaviors.get(method);
+      return behavior ? behavior() : Promise.resolve({});
+    },
+  };
+  return {
+    wc: { id: 7, isDestroyed: () => false, debugger: transport },
+    commands,
+    sent: (method) => commands.filter((command) => command.method === method).length,
+    at: (method) => commands.findIndex((command) => command.method === method),
+    onCommand(method, behavior) {
+      behaviors.set(method, behavior);
+    },
+  };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Yield to the event loop until the predicate holds. */
+async function until(predicate) {
+  for (let i = 0; i < 500 && !predicate(); i += 1) {
+    await new Promise((settle) => setImmediate(settle));
+  }
+  assert.ok(predicate(), "condition not reached");
+}
+
+test("interactive callers share one in-flight setup and wait for focus emulation", async () => {
+  const guest = mockedGuest();
+  const focus = deferred();
+  guest.onCommand("Emulation.setFocusEmulationEnabled", () => focus.promise);
+  const cdp = new BrowserCdp();
+
+  const first = cdp.attach(guest.wc, { interactive: true });
+  await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 1);
+  // A second escalation and a page-driving command arrive while the first
+  // setup is still waiting for focus emulation.
+  const second = cdp.attach(guest.wc, { interactive: true });
+  const input = cdp.send(guest.wc, "Input.insertText", { text: "x" });
+  let settled = 0;
+  for (const pending of [first, second, input]) {
+    pending.then(() => {
+      settled += 1;
+    });
+  }
+  await new Promise((settle) => setTimeout(settle, 25));
+  assert.equal(settled, 0, "every interactive caller waits for the setup");
+  assert.equal(guest.sent("Runtime.enable"), 1, "one setup is shared");
+  assert.equal(guest.sent("Input.insertText"), 0, "no input is issued before focus emulation is ready");
+
+  focus.resolve({});
+  await Promise.all([first, second, input]);
+  assert.equal(guest.sent("Input.insertText"), 1);
+  assert.ok(guest.at("Input.insertText") > guest.at("Emulation.setFocusEmulationEnabled"));
+  // The attachment is ready now: a later interactive call skips the setup.
+  await cdp.attach(guest.wc, { interactive: true });
+  assert.equal(guest.sent("Runtime.enable"), 1);
+});
+
+test("a rejected enable leaves the interactive setup retryable", async () => {
+  const guest = mockedGuest();
+  let attempts = 0;
+  guest.onCommand("DOM.enable", () => {
+    attempts += 1;
+    return attempts === 1 ? Promise.reject(new Error("guest detached")) : Promise.resolve({});
+  });
+  const cdp = new BrowserCdp();
+  await cdp.attach(guest.wc);
+
+  await assert.rejects(cdp.attach(guest.wc, { interactive: true }), /guest detached/);
+  assert.equal(
+    guest.sent("Emulation.setFocusEmulationEnabled"),
+    0,
+    "focus emulation is not assumed after a failed enable",
+  );
+  // The failed setup is not treated as ready: the next interactive call runs
+  // it again and only then issues its own command.
+  await cdp.send(guest.wc, "Runtime.evaluate", { expression: "1 + 1" });
+  assert.equal(attempts, 2);
+  assert.equal(guest.sent("Emulation.setFocusEmulationEnabled"), 1);
+  assert.ok(guest.at("Runtime.evaluate") > guest.at("Emulation.setFocusEmulationEnabled"));
+  await cdp.attach(guest.wc, { interactive: true });
+  assert.equal(attempts, 2, "a ready attachment does not run the setup again");
+});
+
+test("a setup that settles after detach does not mark the next attachment ready", async () => {
+  const guest = mockedGuest();
+  const retiredFocus = deferred();
+  const ownFocus = deferred();
+  let focusSetups = 0;
+  guest.onCommand("Emulation.setFocusEmulationEnabled", () => {
+    focusSetups += 1;
+    return focusSetups === 1 ? retiredFocus.promise : ownFocus.promise;
+  });
+  const cdp = new BrowserCdp();
+  const retired = cdp.attach(guest.wc, { interactive: true });
+  await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 1);
+  cdp.detach(guest.wc);
+  await cdp.attach(guest.wc);
+  retiredFocus.resolve({});
+  await retired;
+
+  // The late setup belonged to the retired attachment: this one is passive
+  // until an interactive call runs a setup of its own, which input waits for.
+  const input = cdp.send(guest.wc, "Input.insertText", { text: "x" });
+  await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 2);
+  assert.equal(guest.sent("Input.insertText"), 0, "input waits for this attachment's setup");
+  ownFocus.resolve({});
+  await input;
+  assert.equal(guest.sent("Runtime.enable"), 2);
+  assert.ok(guest.at("Input.insertText") > guest.at("Emulation.setFocusEmulationEnabled"));
 });

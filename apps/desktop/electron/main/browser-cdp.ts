@@ -143,6 +143,8 @@ function consoleText(args: unknown): string {
 export class BrowserCdp {
   private attachedId: number | null = null;
   private interactive = false;
+  private interactiveSetup: { id: number; done: Promise<void> } | null = null;
+  private nextSetupId = 1;
   private uids = new Map<string, number>();
   private messages: BrowserConsoleMessage[] = [];
   private onDebuggerMessage?: (
@@ -213,8 +215,28 @@ export class BrowserCdp {
     if (interactive) await this.enableInteractiveDomains(wc);
   }
 
-  private async enableInteractiveDomains(wc: WebContents): Promise<void> {
-    this.interactive = true;
+  /**
+   * Enable the interactive domains once per attachment. Every caller waits on
+   * the same setup, so a second page-driving call cannot issue input before
+   * focus emulation is ready. The domains only count as ready once every
+   * enable command succeeded; a rejected one leaves the setup retryable.
+   */
+  private enableInteractiveDomains(wc: WebContents): Promise<void> {
+    if (this.interactiveSetup) return this.interactiveSetup.done;
+    const id = this.nextSetupId++;
+    const current = () => this.interactiveSetup?.id === id;
+    const done = this.runInteractiveSetup(wc).then(() => {
+      // A detach retired this setup; the next attachment sets its own readiness.
+      if (current()) this.interactive = true;
+    });
+    this.interactiveSetup = { id, done };
+    done.catch(() => {
+      if (current()) this.interactiveSetup = null;
+    });
+    return done;
+  }
+
+  private async runInteractiveSetup(wc: WebContents): Promise<void> {
     await wc.debugger.sendCommand("Runtime.enable");
     await wc.debugger.sendCommand("Console.enable");
     await wc.debugger.sendCommand("DOM.enable");
@@ -239,6 +261,7 @@ export class BrowserCdp {
     this.onDebuggerMessage = undefined;
     this.attachedId = null;
     this.interactive = false;
+    this.interactiveSetup = null;
     this.uids.clear();
   }
 
