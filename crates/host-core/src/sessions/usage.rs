@@ -55,6 +55,29 @@ fn sum_counts(records: &[Value], key: &str) -> i64 {
         total.saturating_add(count(record, key))
     })
 }
+
+fn merge_operation(previous: &mut Value, incoming: &Value) {
+    let previous_count = count(previous, "totalTokens");
+    let incoming_count = count(incoming, "totalTokens");
+    if incoming_count != previous_count {
+        if incoming_count > previous_count {
+            *previous = incoming.clone();
+        }
+        return;
+    }
+
+    // Equal-total snapshots can report pricing and optional counts separately.
+    let replace =
+        !known_cost(previous) || (known_cost(incoming) && incoming["costStatus"] == "reported");
+    let replaced = replace.then(|| std::mem::replace(previous, incoming.clone()));
+    let fallback = replaced.as_ref().unwrap_or(incoming);
+    for key in ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] {
+        if let Some(value) = fallback.get(key).filter(|_| previous.get(key).is_none()) {
+            previous[key] = value.clone();
+        }
+    }
+}
+
 fn validate(usage: &Value) -> Result<()> {
     let records = operations(usage);
     if records.is_empty() {
@@ -103,22 +126,11 @@ pub(super) fn merge_usage(existing: Option<&Value>, incoming: &Value) -> Value {
         let Some(id) = record.get("operationId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(index) = records
-            .iter()
-            .position(|v| v.get("operationId").and_then(Value::as_str) == Some(id))
+        if let Some(previous) = records
+            .iter_mut()
+            .find(|v| v.get("operationId").and_then(Value::as_str) == Some(id))
         {
-            let previous = &records[index];
-            let incoming_count = count(record, "totalTokens");
-            let previous_count = count(previous, "totalTokens");
-            if incoming_count > previous_count
-                || (incoming_count == previous_count
-                    && (!known_cost(previous)
-                        || (known_cost(record)
-                            && record.get("costStatus").and_then(Value::as_str)
-                                == Some("reported"))))
-            {
-                records[index] = record.clone();
-            }
+            merge_operation(previous, record);
         } else {
             records.push(record.clone());
         }
@@ -333,12 +345,92 @@ mod tests {
     #[test]
     fn equal_token_replay_preserves_known_cost() {
         let known = operation("request", true);
-        let unknown = operation("request", false);
+        let mut unknown = operation("request", false);
+        unknown["cacheReadTokens"] = json!(8);
         for (left, right) in [(&known, &unknown), (&unknown, &known)] {
             let total = merge_usage(Some(left), right);
             assert_eq!(total["costStatus"], "reported");
             assert_eq!(total["cost"]["total"], 0.15);
+            assert_eq!(total["cacheReadTokens"], 8);
         }
+    }
+
+    #[test]
+    fn reloaded_session_keeps_counts_after_partial_usage_replays() {
+        use crate::{plugin_usage, sessions};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let db = Database::open(&path).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let reply_usage = json!({
+            "inputTokens": 4, "outputTokens": 2, "cacheReadTokens": 3, "totalTokens": 9,
+        });
+        let message = serde_json::from_value(json!({
+            "id": "reply", "role": "assistant", "content": "Saved reply",
+            "createdAt": "2026-11-01T00:00:00Z", "status": "complete",
+            "usage": reply_usage,
+        }))
+        .unwrap();
+        sessions::append_message(&db, &session.id, &message, Some(&turn)).unwrap();
+        let read_history = |db: &Database| {
+            let detail = sessions::get_session(db, &session.id).unwrap().unwrap();
+            serde_json::to_value(detail.messages).unwrap()
+        };
+        let history = read_history(&db);
+        assert_eq!(history[0]["content"], "Saved reply");
+        assert_eq!(history[0]["usage"], reply_usage);
+
+        let mut partial = operation("request", false);
+        partial["totalTokens"] = json!(25);
+        let mut cached = partial.clone();
+        cached["cacheReadTokens"] = json!(8);
+        cached["cacheWriteTokens"] = json!(2);
+        cached["reasoningTokens"] = json!(1);
+        assert!(record_usage(&db, &session.id, &turn, &cached).unwrap());
+        sessions::end_turn(&db, &turn, "completed", None, Some(&partial), false).unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(read_history(&db), history);
+        let read_usage = || {
+            let page =
+                plugin_usage::list_turns_page(&db, &json!({ "sessionId": session.id })).unwrap();
+            let turns = page["turns"].as_array().unwrap();
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0]["turnId"], turn);
+            turns[0].clone()
+        };
+        let saved = read_usage();
+        assert_eq!(saved["cacheReadTokens"], 8);
+        assert_eq!(saved["cacheWriteTokens"], 2);
+        assert_eq!(saved["reasoningTokens"], 1);
+
+        let mut priced = operation("request", true);
+        priced["totalTokens"] = json!(25);
+        for replay in [&priced, &partial, &priced] {
+            assert!(record_usage(&db, &session.id, &turn, replay).unwrap());
+        }
+        assert_eq!(read_usage(), saved);
+        let cost = session_usage_cost(&db, &session.id).unwrap();
+        assert_eq!(cost["requestCount"], 1);
+        assert_eq!(cost["providers"][0]["total"], 0.15);
+
+        priced["cacheWriteTokens"] = json!(0);
+        assert!(record_usage(&db, &session.id, &turn, &priced).unwrap());
+        let corrected = read_usage();
+        assert_eq!(corrected["cacheWriteTokens"], 0);
+        assert_eq!(corrected["cacheReadTokens"], 8);
+
+        priced["inputTokens"] = json!(24);
+        priced["totalTokens"] = json!(27);
+        for replay in [&priced, &partial] {
+            assert!(record_usage(&db, &session.id, &turn, replay).unwrap());
+        }
+        let updated = read_usage();
+        assert_eq!(updated["inputTokens"], 24);
+        assert_eq!(updated["cacheReadTokens"], 0);
+        assert_eq!(read_history(&db), history);
     }
 
     #[test]

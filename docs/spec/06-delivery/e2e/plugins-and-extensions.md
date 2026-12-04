@@ -2117,13 +2117,26 @@ window; opening a normal panel afterward must still work.
 
 ## E2E-186: Token usage dashboard is plugin-owned; host still stores turn totals
 
-- **Preconditions**: A profile with at least one completed Agent turn that
-  reported provider usage after this build. Settings is reachable. Plugin
-  `pi.token-insights` may be installed.
-- **Steps**: 1) Complete a turn that also settled a subagent. 2) Open
-  Settings. 3) Search settings for "tokens" / "用量". 4) Open Token Insights
-  from the command palette (`usage` / `用量`). 5) Confirm the transcript
-  assistant chip.
+- **Preconditions**: The dashboard path uses a profile with at least one
+  completed Agent turn that reported provider usage after this build. Settings
+  is reachable. Plugin `pi.token-insights` may be installed. The offline
+  replay path needs cached Rust dependencies but no provider credentials.
+  It uses a temporary host database.
+- **Steps**:
+  - Dashboard:
+    1. Complete a turn that also settled a subagent.
+    2. Open Settings and search for "tokens" / "用量".
+    3. Open Token Insights from the command palette (`usage` / `用量`).
+    4. Check the transcript assistant chip.
+  - Offline replay (independent of the dashboard): From the repository root, run
+    `cargo test -p host-core --locked --offline reloaded_session_keeps_counts_after_partial_usage_replays`.
+    The test exercises these steps:
+    1. Save an assistant reply with its own usage and record synthetic turn
+       usage with cache-read, cache-write, and reasoning counts.
+    2. Replay the same operation and token total without those optional counts,
+       then reopen the session and read the turn usage and reply.
+    3. Submit a newly priced snapshot, repeat the partial and priced replays,
+       then submit a snapshot with a larger token total.
 - **Expected**:
   - The rail has no Usage / 用量 destination. Preferences is General, AI,
     Shortcuts.
@@ -2135,13 +2148,19 @@ window; opening a normal panel afterward must still work.
   - Token Insights is the heatmap / KPI dashboard. When the plugin is
     installed, PI-Desktop remainders from the host turns table appear there
     without rewriting `message.usage`.
+  - Offline replay: the reopened turn retains all three optional counts.
+    The request is counted once; pricing and a larger total still update turn
+    usage. The assistant reply and its own usage are unchanged.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
-  `03-runtime/01-ipc-protocol.md`, `03-runtime/06-host-rpc-protocol.md`,
+  `03-runtime/01-ipc-protocol.md`, `03-runtime/04-data-storage.md`,
+  `03-runtime/06-host-rpc-protocol.md`,
   ADR 0171, ADR 0173, `08-meta/decisions-log.md` (D331, D335)
 - **Acceptance**: F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (agent-runtime usage split, host-core history
-  aggregation, settings-search / i18n catalogs); plugin remainder merge
+  aggregation, settings-search / i18n catalogs); replay is covered by the
+  host-core `reloaded_session_keeps_counts_after_partial_usage_replays` test;
+  plugin remainder merge
   covered in `pi-desktop-plugins`; full UI journey Draft (run only in a capable environment when this surface changes)
 
 ## E2E-188: Plugin host APIs list models, read in-flight context, and complete
