@@ -186,6 +186,7 @@ for (const stopped of [false, true]) {
     const transport = {
       onNotification(listener) { notify = listener; },
       onExit(listener) { exit = listener; },
+      async waitForHostToolCancellation() {},
       async call(method, params) {
         if (method === "agent.prompt") {
           notify("native.agent.event", {
@@ -580,6 +581,58 @@ const assistantRow = (id, status, content = "part") => ({
   content,
   createdAt: "2026-09-14T00:00:00Z",
   status,
+});
+
+test("reopening an interrupted native session shows only committed native rows", async (t) => {
+  const { useAppStore } = await import("../src/stores/app-store.ts");
+  const session = { id: "native-pi:reopen", title: "Native fixture", source: "pi-native", mode: "agent", capabilities: { canConfigureModel: false } };
+  const other = { id: "another-conversation", title: "Other fixture", mode: "agent", capabilities: { canConfigureModel: false } };
+  const previous = user("original-native-entry");
+  const savedPrompt = { ...user("acknowledged-native-entry"), content: "new question" };
+  const provisional = assistantRow("provisional-assistant", "streaming", "partial reply");
+  const turnId = "native-turn";
+  let durable = [previous];
+  t.mock.method(api, "getSession", async (id) => ({
+    session: id === session.id
+      ? { ...session, messageCount: durable.length, messages: durable }
+      : { ...other, messageCount: 0, messages: [] },
+  }));
+  t.mock.method(api, "prompt", async () => ({ accepted: true, turnId }));
+  t.mock.method(api, "replaceSessionMessages", () => assert.fail("opening history must not rewrite it"));
+  useAppStore.setState({ sessions: [session, other] });
+  const { selectSession, sendPrompt, handleAgentEvent } = useAppStore.getState();
+  const messageIds = () => useAppStore.getState().messages.map(({ id }) => id);
+  const emit = (event) => handleAgentEvent({ sessionId: session.id, turnId, ts: Date.now(), event });
+
+  await selectSession(session.id);
+  assert.equal(await sendPrompt(savedPrompt.content), true);
+  const optimisticMessageId = messageIds().at(-1);
+  emit({ type: "agent_start" });
+  durable = [previous, savedPrompt];
+  emit({ type: "user_message_persisted", optimisticMessageId, message: savedPrompt });
+  emit({ type: "message_start", message: provisional });
+  await selectSession(other.id);
+  await selectSession(session.id);
+  assert.deepEqual(messageIds(), [previous.id, savedPrompt.id, provisional.id]);
+
+  emit({ type: "error", error: { code: "AGENT_SIDECAR_CRASHED", message: "fixture crash", retriable: true } });
+  assert.equal(useAppStore.getState().isRunning, false);
+  assert.ok(messageIds().includes(provisional.id), "the current pane keeps the interruption visible");
+  await selectSession(other.id);
+  const painted = [];
+  const unsubscribe = useAppStore.subscribe((state) => {
+    if (state.activeSessionId === session.id) painted.push(state.messages.map(({ id }) => id));
+  });
+  try {
+    await selectSession(session.id);
+  } finally {
+    unsubscribe();
+  }
+  const expected = [previous.id, savedPrompt.id];
+  assert.deepEqual(messageIds(), expected);
+  assert.ok(painted.length > 0);
+  for (const ids of painted) assert.deepEqual(ids, expected, "no transient crash rows on reopening");
+  assert.deepEqual(useAppStore.getState().retainedTranscripts[session.id], durable);
 });
 
 test("native terminal events re-key exactly the provisional row they name", async () => {

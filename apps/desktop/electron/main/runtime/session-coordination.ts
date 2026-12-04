@@ -1,7 +1,9 @@
 import type { BrowserWindow } from "electron";
 import {
   addUsage,
+  ErrorCodes,
   type AgentEventEnvelope,
+  type AppError,
   type MessageUsage,
 } from "@pi-desktop/shared";
 import {
@@ -14,6 +16,12 @@ import {
  * boundary decision), and `error` covers a failed or interrupted turn.
  */
 export type TurnEndReason = "completed" | "aborted" | "error";
+
+export function sidecarInterruptionError(crashCode: string, stopRequested: boolean): AppError {
+  return stopRequested
+    ? { code: ErrorCodes.TURN_ABORTED, message: "Turn aborted" }
+    : { code: crashCode, message: "Agent sidecar exited unexpectedly" };
+}
 
 /** Payload of the `session:turnEnded` host event. */
 export type TurnEndedPayload = {

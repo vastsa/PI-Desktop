@@ -4271,27 +4271,23 @@ async fn handle_request(
             // an approval wait even when the tool does not own a process.
             // Bash and image generation retain their existing process registry;
             // all other calls use a typed registry to avoid cross-tool ID reuse.
+            // Background Bash is cancellable before launch; the detached
+            // process never listens to the turn's cancellation.
             let cancellation_receiver = if matches!(p.tool_name.as_str(), "Bash" | "GenerateImages")
             {
-                // Background Bash tasks are detached from the turn and must
-                // outlive a later Stop request.
-                if remote_workspace.is_none() && p.tool_name == "Bash" && p.run_in_background {
-                    None
-                } else {
-                    let mut st = state.lock().await;
-                    match st.register_bash_cancellation(&p.session_id, &p.tool_call_id) {
-                        Ok(receiver) => Some(receiver),
-                        Err(error_code) => {
-                            let result = shell_failure_result(
-                                &p,
-                                &error_code,
-                                "another Bash call is already active for this tool call ID",
-                                command_shell_id.clone(),
-                                call_started,
-                            );
-                            return serde_json::to_value(result)
-                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
-                        }
+                let mut st = state.lock().await;
+                match st.register_bash_cancellation(&p.session_id, &p.tool_call_id) {
+                    Ok(receiver) => Some(receiver),
+                    Err(error_code) => {
+                        let result = shell_failure_result(
+                            &p,
+                            &error_code,
+                            "another Bash call is already active for this tool call ID",
+                            command_shell_id.clone(),
+                            call_started,
+                        );
+                        return serde_json::to_value(result)
+                            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                     }
                 }
             } else {
@@ -9472,6 +9468,15 @@ mod tests {
 
     #[tokio::test]
     async fn tools_abort_during_permission_removes_the_pending_request() {
+        assert_bash_abort_during_permission(false).await;
+    }
+
+    #[tokio::test]
+    async fn tools_abort_during_permission_removes_the_pending_background_request() {
+        assert_bash_abort_during_permission(true).await;
+    }
+
+    async fn assert_bash_abort_during_permission(run_in_background: bool) {
         let Some(shell_id) = available_test_shell_id() else {
             return;
         };
@@ -9512,6 +9517,7 @@ mod tests {
                     "toolCallId": "abort-during-approval",
                     "toolName": "Bash",
                     "args": { "command": sleeping_bash_command() },
+                    "runInBackground": run_in_background,
                     "expectedCommandShellId": shell_id,
                     "expectedCommandShellDialect": crate::tools::shell::dialect_for_id(&shell_id),
                     "mode": "agent"
@@ -9540,7 +9546,8 @@ mod tests {
             "tools.abort",
             json!({
                 "sessionId": session.id,
-                "toolCallId": "abort-during-approval"
+                "toolCallId": "abort-during-approval",
+                "toolName": "Bash"
             }),
             mpsc::unbounded_channel().0,
         )
@@ -9560,6 +9567,94 @@ mod tests {
         .unwrap_err();
         assert_eq!(late_resolution.data.unwrap()["errorCode"], "NOT_FOUND");
         assert_bash_registry_empty(&state).await;
+    }
+
+    #[tokio::test]
+    async fn tools_abort_cancels_background_bash_launch_but_not_a_detached_task() {
+        let Some(shell_id) = available_test_shell_id() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let state = Arc::new(Mutex::new(app));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let call = |method: &'static str, params: Value| {
+            handle_request(state.clone(), method, params, tx.clone())
+        };
+        let created = call(
+            "session.create",
+            json!({ "mode": "agent", "projectPath": dir.path() }),
+        )
+        .await
+        .unwrap();
+        let session_id = created["session"]["id"].as_str().unwrap();
+        let configure = |permission_mode: &str| {
+            call(
+                "session.configure",
+                json!({ "id": session_id, "mode": "agent", "permissionMode": permission_mode }),
+            )
+        };
+        configure("ask").await.unwrap();
+        let abort = |tool_call_id: &str| {
+            call(
+                "tools.abort",
+                json!({ "sessionId": session_id, "toolCallId": tool_call_id, "toolName": "Bash" }),
+            )
+        };
+        let execute = |tool_call_id: &str| {
+            call(
+                "tools.execute",
+                json!({
+                    "sessionId": session_id,
+                    "toolCallId": tool_call_id,
+                    "toolName": "Bash",
+                    "args": { "command": sleeping_bash_command() },
+                    "runInBackground": true,
+                    "expectedCommandShellId": shell_id,
+                    "expectedCommandShellDialect": crate::tools::shell::dialect_for_id(&shell_id),
+                    "mode": "agent"
+                }),
+            )
+        };
+        let aborted = abort("early-abort").await.unwrap();
+        assert_eq!(aborted["queued"], true);
+
+        let result = tokio::select! {
+            result = execute("early-abort") => result.unwrap(),
+            notification = rx.recv() => panic!("cancelled Bash launched or requested approval: {notification:?}"),
+        };
+        assert_eq!(result["errorCode"], "TOOL_ABORTED");
+        assert!(rx.try_recv().is_err());
+        assert_bash_registry_empty(&state).await;
+        assert_eq!(
+            call("backgroundTasks.list", json!({})).await.unwrap()["tasks"],
+            json!([])
+        );
+
+        configure("auto").await.unwrap();
+        let launched = execute("detached").await.unwrap();
+        let task_id = launched["content"]["backgroundTaskId"].as_str().unwrap();
+        let late_abort = abort("detached").await.unwrap();
+        let still_running = call(
+            "backgroundJobs.wait",
+            json!({ "sessionId": session_id, "id": task_id }),
+        )
+        .await
+        .unwrap();
+        let stopped = call(
+            "backgroundJobs.stop",
+            json!({ "sessionId": session_id, "id": task_id, "timeoutMs": 1000 }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(late_abort["found"], false);
+        assert_eq!(still_running["state"], "running");
+        assert_eq!(still_running["stopRequested"], false);
+        assert_eq!(
+            stopped["stopRequested"], true,
+            "only explicit task Stop should signal the detached process"
+        );
     }
 
     #[tokio::test]

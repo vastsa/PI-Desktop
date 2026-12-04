@@ -28,6 +28,7 @@ import type { ModelsDevCatalog } from "../models-dev-catalog";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
+import { sidecarInterruptionError } from "./session-coordination";
 import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
 
@@ -76,9 +77,14 @@ export type SidecarRuntimeDependencies = {
 
 type CrashedTurn = { turnId: string; settled: Promise<void> };
 
+/** A prompt can have a durable turn before any sidecar receives it. */
+export type PromptAdmission = { turnId?: string; sidecar?: AgentSidecar; stopRequested?: boolean };
+
 export type SidecarRecovery = {
   waitForRestart: () => Promise<void> | null;
   crashedTurn: (sidecar: AgentSidecar, sessionId: string, turnId?: string) => CrashedTurn | undefined;
+  pendingCrash: (sessionId: string) => Promise<void> | undefined;
+  promptAdmissions: Map<string, Set<PromptAdmission>>;
   lockNativeStop: (sidecar: AgentSidecar, sessionId: string, expectedTurnId?: string) => string | undefined;
 };
 
@@ -122,6 +128,8 @@ export function createSidecarRuntime({
 } {
   const waitingQueues = new Set<string>();
   const crashSettlements = new WeakMap<AgentSidecar, Map<string, CrashedTurn>>();
+  const pendingCrashes = new Map<string, Promise<void>>();
+  const promptAdmissions = new Map<string, Set<PromptAdmission>>();
   const nativeTurns = new Map<string, { turnId: string; stopRequested?: true }>();
   let restart: Promise<void> | null = null;
   const recovery: SidecarRecovery = {
@@ -130,6 +138,8 @@ export function createSidecarRuntime({
       const crash = crashSettlements.get(sidecar)?.get(sessionId);
       return !turnId || crash?.turnId === turnId ? crash : undefined;
     },
+    pendingCrash: (sessionId) => pendingCrashes.get(sessionId),
+    promptAdmissions,
     lockNativeStop(sidecar, sessionId, expectedTurnId) {
       if (runtimeState.sidecar !== sidecar) return;
       const turn = nativeTurns.get(sessionId);
@@ -172,6 +182,7 @@ export function createSidecarRuntime({
     // durable turn row names the real failure instead of an unrelated
     // plan-approval code (issue #1077).
     errorCode: string,
+    hostToolCancellation: Promise<void>,
   ): Promise<void> => {
     const executionId = approvedExecutionIdsBySession.get(sessionId);
     agentExtensions.cancelPrompts(sessionId);
@@ -179,6 +190,7 @@ export function createSidecarRuntime({
     await finishTurn(sessionId, "aborted", undefined, {
       turnId: crashedTurnId,
       sidecarCrashCode: errorCode,
+      hostToolCancellation,
     });
     if (executionId) {
       await finishApprovedExecution(
@@ -336,6 +348,7 @@ export function createSidecarRuntime({
     const crashErrorCode = sidecarCrashErrorCode(crash.kind);
     const settlements = new Map<string, CrashedTurn>();
     crashSettlements.set(s, settlements);
+    const hostToolCancellation = s.waitForHostToolCancellation();
     // A sidecar crash closes live approval waiters before the replacement
     // sidecar starts. This prevents an old renderer response from waking a
     // dead runtime and records the durable turn as interrupted.
@@ -345,9 +358,17 @@ export function createSidecarRuntime({
       // late cleanup must not settle or abort that newer turn.
       const crashedTurnId = activeTurns.get(sessionId);
       if (!crashedTurnId) continue;
-      const settled = settleCrashedSession(sessionId, crashedTurnId, crashErrorCode);
+      const admission = [...(promptAdmissions.get(sessionId) ?? [])]
+        .find((pending) => pending.turnId === crashedTurnId);
+      if (admission && admission.sidecar !== s) continue;
+      const settled = settleCrashedSession(sessionId, crashedTurnId, crashErrorCode, hostToolCancellation);
       settlements.set(sessionId, { turnId: crashedTurnId, settled });
-      void settled.catch((error: unknown) => {
+      pendingCrashes.set(sessionId, settled);
+      const clearPending = () => {
+        if (pendingCrashes.get(sessionId) === settled) pendingCrashes.delete(sessionId);
+      };
+      void settled.then(clearPending, (error: unknown) => {
+        clearPending();
         // The crash handler cannot await this and the sidecar is already gone:
         // log the failure instead of leaving the rejection unhandled.
         logger.app("runtime", "warn", "crashed-turn settlement failed", {
@@ -362,9 +383,7 @@ export function createSidecarRuntime({
         sessionId,
         turnId,
         ts: Date.now(),
-        event: { type: "error", error: stopRequested
-          ? { code: ErrorCodes.TURN_ABORTED, message: "Turn aborted" }
-          : { code: crashErrorCode, message: "Agent sidecar exited unexpectedly" } },
+        event: { type: "error", error: sidecarInterruptionError(crashErrorCode, Boolean(stopRequested)) },
       } satisfies AgentEventEnvelope);
     }
     for (const [executionId] of claimedExecutionSessions) {

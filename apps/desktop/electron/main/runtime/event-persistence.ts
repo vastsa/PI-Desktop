@@ -64,7 +64,7 @@ export function createEventPersistence({
 }: EventPersistenceDependencies): {
   subagentTagged: (message: UiMessage, envelope: AgentEventEnvelope) => UiMessage;
   persistAgentEvent: (envelope: AgentEventEnvelope) => UiMessage | undefined;
-  settleInterruptedTranscript: (sessionId: string, turnId: string, message?: UiMessage) => Promise<void>;
+  settleInterruptedTranscript: (sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage) => Promise<void>;
   beginTranscriptRewrite: (sessionId: string) => {
     commit: () => void;
     rollback: () => void;
@@ -86,7 +86,9 @@ export function createEventPersistence({
     }
   }
 
-  async function settleInterruptedTranscript(sessionId: string, turnId: string, message?: UiMessage): Promise<void> {
+  async function settleInterruptedTranscript(
+    sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage,
+  ): Promise<void> {
     inflightSnapshots.delete(sessionId);
     completionNoticeTurns.delete(turnId);
     if (message) {
@@ -96,7 +98,11 @@ export function createEventPersistence({
     }
     // Preserve the order of earlier assistant/tool messages, and wait for
     // the healthy Host to acknowledge them before admitting a follow-up.
-    await persistenceOutbox.flush(() => runtimeState.host);
+    await persistenceOutbox.waitForSession(
+      sessionId,
+      () => runtimeState.host,
+      () => stillOwnsTurn() && (!runtimeState.hostRestartFatal || Boolean(runtimeState.host)),
+    );
   }
 
   function beginTranscriptRewrite(sessionId: string) {

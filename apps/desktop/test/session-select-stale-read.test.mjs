@@ -8,10 +8,10 @@ const { createSessionRuntime } = await import("../src/stores/runtime/session-run
 const { api } = await import("../src/lib/api.ts");
 const { withoutRecordKey } = await import("../src/stores/helpers/store-helpers.ts");
 
-function buildStore() {
+function buildStore(id = "session") {
   let state = {
-    activeSessionId: "session",
-    sessions: [{ id: "session", mode: "agent" }],
+    activeSessionId: id,
+    sessions: [{ id, mode: "agent" }],
     runningSessions: {},
     pendingPlans: {},
     sessionMeta: {},
@@ -74,6 +74,38 @@ test("an uneventful warm re-select still hydrates the read window", async t => {
   assert.deepEqual(stateRef().sessionHistory.session,
     { messageStart: 5, hasMoreBefore: true, contentLimited: true });
   assert.equal(stateRef().selectingSessionId, undefined);
+});
+
+test("a stale native detail cannot replace a newer committed transcript", async t => {
+  const id = "native-pi:read-race";
+  const existing = { id: "old-entry", role: "user", content: "first question" };
+  const acknowledged = { id: "new-entry", role: "user", content: "next question" };
+  const { stateRef, runtime, slice } = buildStore(id);
+  const session = { id, mode: "agent", source: "pi-native", capabilities: { canConfigureModel: false } };
+  const window = { messageStart: 0, hasMoreBefore: false };
+  stateRef().sessions = [session];
+  stateRef().messages = [existing];
+  runtime.liveSessionTranscripts.add(id);
+
+  const started = Promise.withResolvers();
+  const detail = Promise.withResolvers();
+  t.mock.method(api, "getSession", () => {
+    started.resolve();
+    return detail.promise;
+  });
+  const selecting = slice.selectSession(id);
+  await started.promise;
+  // A Stop refresh or settled turn can update the projection while the
+  // prior read is in flight.
+  const committed = [existing, acknowledged];
+  runtime.cacheSessionTranscript(id, committed, window);
+  stateRef().messages = committed;
+  detail.resolve({ session: { ...session, messages: [existing] } });
+  await selecting;
+
+  assert.deepEqual(stateRef().messages, committed);
+  assert.deepEqual(runtime.sessionTranscriptCache.get(id), committed);
+  assert.deepEqual(stateRef().sessionHistory[id], window);
 });
 
 test("a running session still merges its live tail over the detail window", async t => {

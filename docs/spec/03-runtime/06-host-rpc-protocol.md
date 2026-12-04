@@ -738,12 +738,12 @@ active typed cancellation by session and call id.
   task starts, exits, or is stopped
 
 A `tools.execute` call with `runInBackground: true` starts a `Bash` command the
-host owns instead of the turn: the call resolves immediately with a
-`backgroundTaskId`, the task never joins the per-tool-call cancellation registry
-so `tools.abort` / `agent.abort` cannot reach it, and its output is kept in
-bounded per-stream rings. The registry lives in the host process, so every task
-stops during host shutdown and an application exit never leaves an orphan
-process.
+host owns instead of the turn. The launch request is cancellable by tool call
+while awaiting permission or admission. Once the host starts the task, the
+call resolves with a `backgroundTaskId`; `tools.abort` / `agent.abort` no longer
+reach the detached task. Output is kept in bounded per-stream rings. The task
+registry lives in the host process, so every task stops during host shutdown
+and an application exit never leaves an orphan process.
 
 Output chunks do not emit `backgroundTasks.changed`; the event remains a
 lifecycle invalidation, not a high-volume log transport. Clients fetch only the

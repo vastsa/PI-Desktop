@@ -911,10 +911,11 @@ export class AgentHost {
     sessionId: string,
     turnId: string,
     status: TurnRecord["status"],
-    options: { error?: NonNullable<TurnRecord["error"]>; includeUnstarted?: boolean } = {},
+    options: { error?: NonNullable<TurnRecord["error"]>; includeUnstarted?: boolean; superseded?: boolean } = {},
   ): void {
     const state = this.state(sessionId);
-    const id = this.resolveTurnId(state, turnId);
+    // A successor awaiting its prompt acknowledgement must not inherit an old turn's identity.
+    const id = options.superseded ? this.runtimeAliases.get(turnId) ?? turnId : this.resolveTurnId(state, turnId);
     const turn = state.turns.get(id) ?? (options.includeUnstarted ? this.ensureTurn(state, id) : undefined);
     if (turn && (isActive(turn.status) || (options.includeUnstarted && !isTerminal(turn.status)))) {
       this.closeTurn(state, turn, {
@@ -924,6 +925,7 @@ export class AgentHost {
         kind: turnEventKindForStatus(status),
         payload: {},
         meta: { turnId: turn.id },
+        superseded: options.superseded,
       });
       return;
     }
@@ -954,6 +956,7 @@ export class AgentHost {
       kind: Parameters<EventHub["publish"]>[0]["kind"];
       payload: Record<string, unknown>;
       meta: { turnId?: string; parentToolCallId?: string; nestedParentToolCallId?: string; agentName?: string };
+      superseded?: boolean;
     },
   ): void {
     if (turn) {
@@ -961,15 +964,27 @@ export class AgentHost {
       turn.endedAt = outcome.endedAt;
       if (outcome.error) turn.error = outcome.error;
     }
-    if (turn === undefined || state.activeTurnId === turn.id) {
+    const scopedTurnId = turn && (outcome.superseded || (state.activeTurnId && state.activeTurnId !== turn.id))
+      ? turn.id
+      : undefined;
+    if (scopedTurnId === undefined) {
       state.activeTurnId = undefined;
+      state.activeItems.clear();
+      state.status = "idle";
+    } else {
+      if (state.activeTurnId === scopedTurnId) {
+        state.activeTurnId = undefined;
+        state.status = "idle";
+      }
+      for (const [id, item] of state.activeItems) {
+        if (item.turnId === scopedTurnId) state.activeItems.delete(id);
+      }
     }
-    state.activeItems.clear();
-    state.status = "idle";
-    for (const closed of this.approvals.cancelForSession(state.id, state.revision + 1)) {
+    for (const closed of this.approvals.cancelForSession(state.id, state.revision + 1, scopedTurnId)) {
       this.emit(state, "approval.resolved", closed, outcome.meta);
     }
-    for (const [inputId] of state.pendingInputs) {
+    for (const [inputId, input] of state.pendingInputs) {
+      if (scopedTurnId !== undefined && input.request.turnId !== scopedTurnId) continue;
       state.pendingInputs.delete(inputId);
       this.emit(state, "input.resolved", { inputId, status: "canceled" }, outcome.meta);
     }

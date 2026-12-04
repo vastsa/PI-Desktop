@@ -456,6 +456,8 @@ class NativePiRuntime {
     this.turnId = turnId;
     this.userMessageId = userMessageId;
     try {
+      // Track the accepted turn before SDK preparation can await extensions.
+      this.emit({ type: "agent_start" });
       await this.session.prompt(content);
     } catch (error) {
       // A rejected run persists nothing; close the provisional stream row so
@@ -503,8 +505,8 @@ class NativePiRuntime {
   }
 
   private onEvent(event: AgentSessionEvent): void {
-    if (event.type === "agent_start" || event.type === "turn_start") {
-      this.emit({ type: event.type });
+    if (event.type === "turn_start") {
+      this.emit({ type: "turn_start" });
     } else if (event.type === "message_start") {
       // The durable entry id is minted when the SDK appends the finished
       // message, so the live row carries a provisional id that the renderer

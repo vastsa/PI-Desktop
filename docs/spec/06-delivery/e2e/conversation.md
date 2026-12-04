@@ -578,8 +578,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   app (Cmd+Q / tray Quit) mid-stream, relaunch, and open the session. 3) Repeat
   the send, queue a follow-up, and kill the agent sidecar process mid-stream.
   Repeat with the turn in the background or while a tool is running.
-  4) Repeat the send and press Stop mid-stream. Also kill the sidecar while
-  it is handling Stop, then send again after restart. Reopen the
+  4) Repeat the send and press Stop mid-stream. Also press Stop while the
+  prompt is still being prepared, then kill the sidecar after dispatch and
+  before its acknowledgement. Send again after restart. Reopen the
   session from the sidebar and inspect `sessions/<id>.jsonl` and
   `sessions/<id>.inflight.json`. 5) Repeat the send and let it finish normally.
 - **Expected**: 2) The session shows the user prompt followed by the streamed
@@ -588,9 +589,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   The streaming row settles to `aborted` in place. The running indicator and
   tool spinner stop; the recovered reply, completed tool results and one
   localized crash card remain after reopening. No `.inflight.json` remains.
-  The queued follow-up runs once on the replacement sidecar and is unaffected
-  by the old turn's settlement. 4) The partial reply is visible after Stop
-  and after reopening. A crash after Stop adds no failure card or toast, and
+  A pending Host tool approval is withdrawn. The queued follow-up runs once
+  on the replacement sidecar after any transcript append retry settles and is
+  unaffected by the old turn's settlement. 4) If a partial reply was visible
+  when Stop was pressed, it stays visible after reopening. A crash after
+  Stop adds no failure card or toast, and
   the next prompt still completes. The transcript
   file was not rewritten (its earlier lines are byte-identical) and the
   checkpoint file is gone once the aborted final row landed. 5) The completed
@@ -606,10 +609,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Partially automated. `pnpm test:e2e:pie-code-offline --agent-crash`
   runs the crash, reopen, queued follow-up, Stop/crash and direct follow-up
   during restart paths in isolated Electron with a localhost model on
-  macOS/Linux. Desktop integration tests cover interruption before prompt
-  acknowledgement, native session settlement, outbox ordering, and a stale
-  settlement racing a successor. The full quit and long-history sequence
-  remains manual.
+  macOS/Linux. Desktop integration tests cover prompt preparation during
+  restart, early Stop, native session settlement and reopening, deferred
+  appends, an unrecoverable Host, and a stale settlement racing a successor.
+  Host Runtime tests cover canceling uncompleted tool calls when the sidecar exits. The full
+  quit and long-history sequence remains manual.
 
 ## E2E-SESSION-outbox-duplicate-id-does-not-drop-history
 

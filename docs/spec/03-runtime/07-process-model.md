@@ -109,7 +109,7 @@ errors remain readable instead of becoming replacement characters.
 |---|---|
 | Renderer crash | reload the current window after an unexpected renderer exit, unless the window is closing or the app is quitting; keep host/agent processes; same-host reload restores only live pending Plan/Goal approvals and their deadlines, not terminal cards |
 | Rust host crash | mark app degraded, interrupt pending/queued/running approval work, keep pending sessions in their contract mode (Plan or Goal) and already-approved sessions in Agent, attempt restart host, and fail active sessions closed |
-| Node agent crash | abort active turns and live approval waiters/queue entries, keep pending sessions in their contract mode, preserve already-approved Agent mode in Rust, restart sidecar, and never replay an execution; the sidecar's stderr tail is classified at exit — a V8 heap-exhaustion banner settles the owning turn as `AGENT_SIDECAR_OOM`, any other unexpected exit as `AGENT_SIDECAR_CRASHED` (issue #1077) |
+| Node agent crash | interrupt dispatched turns and live approval waiters, preserve queued prompts and the session's durable mode, restart the sidecar, and never replay dispatched work; a V8 heap-exhaustion banner settles the owning turn as `AGENT_SIDECAR_OOM`, any other unexpected exit as `AGENT_SIDECAR_CRASHED` (issue #1077) |
 | Electron main crash | full app exit |
 
 Crashpad is started local-only (`uploadToServer: false`) before `ready`, and
@@ -189,11 +189,23 @@ renderer-facing status):
 - Restart supervision is single-flight per child. A host process has a unique
   generation; stale generation requests and notifications are rejected before
   they reach the current bridge.
+- Sidecar readiness means the replacement is configured. Approved Plan
+  dispatch resumes independently: waiting for a session operation held by a
+  prompt does not delay readiness for that prompt.
+- On an unexpected sidecar exit, Main requests Host cancellation for tools
+  forwarded by that process and still in flight, including pending approvals.
+  Crash finalization waits for those bounded control replies, not the tool
+  results. Completed tools and already-launched detached tasks are not stopped.
 - Host persistence appends are buffered in an Electron-main-owned outbox while
   the host is unavailable and flushed sequentially after a new handshake. A
   missing sessions row is restored from the live transcript (or created as a
   stub) before those appends apply; deleting a session drops its outbox
   entries (D318).
+- A session's successor cannot start while crash recovery is still retrying
+  that session's transcript appends. Completed rows and the crash row drain in
+  order under the existing retry and quarantine policy. If Host cannot restart,
+  Main ends the interrupted turn in the UI and keeps the outbox and queued
+  prompts for the next boot.
 - Before replacing or activating a session transcript, Electron main fences
   persistence callbacks for that session and drains appends already queued for
   the old transcript. If the rewrite succeeds, events from turns that existed

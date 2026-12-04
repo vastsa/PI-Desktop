@@ -1,7 +1,7 @@
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
-import type { SidecarRecovery } from "../runtime/sidecar";
+import type { PromptAdmission, SidecarRecovery } from "../runtime/sidecar";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
@@ -123,6 +123,7 @@ export function registerAgentIpc({
   // mark is what keeps a queued prompt from starting against a compacting
   // runtime (issue #2289).
   const compactingSessions = new Set<string>();
+  const promptAdmissions = sidecarRecovery?.promptAdmissions ?? new Map<string, Set<PromptAdmission>>();
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
   let agentHostBridge: AgentHostBridge | null = null;
@@ -209,8 +210,7 @@ export function registerAgentIpc({
     });
   }
 
-  async function waitForPromptSidecar(): Promise<AgentSidecar> {
-    await sidecarRecovery.waitForRestart();
+  function requirePromptSidecar(): AgentSidecar {
     const current = getSidecar();
     if (!current) throw new Error("sidecar unavailable");
     return current;
@@ -237,7 +237,8 @@ export function registerAgentIpc({
         });
       }
       setNotificationViewingSessionId(req.sessionId);
-      const nativeSidecar = getSidecar() ?? await waitForPromptSidecar();
+      if (!getSidecar()) await sidecarRecovery.waitForRestart();
+      const nativeSidecar = requirePromptSidecar();
       try {
         return await nativeSidecar.call("agent.prompt", {
           sessionId: req.sessionId,
@@ -257,9 +258,17 @@ export function registerAgentIpc({
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
     }
-    const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
+    const admissions = promptAdmissions.get(req.sessionId) ?? new Set<PromptAdmission>();
+    const admission: PromptAdmission = {};
+    admissions.add(admission);
+    promptAdmissions.set(req.sessionId, admissions);
+    let releaseSessionOperation: (() => void) | undefined;
     try {
-    const promptSidecar = getSidecar() ?? await waitForPromptSidecar();
+    releaseSessionOperation = await acquireSessionOperation(req.sessionId);
+    if (!getSidecar()) {
+      await sidecarRecovery.waitForRestart();
+      requirePromptSidecar();
+    }
     // The mark is added while the compaction still holds the operation and
     // cleared only when the sidecar call settles, so a prompt that acquires
     // the operation after a compaction started always sees it here — checking
@@ -320,6 +329,8 @@ export function registerAgentIpc({
         ? Math.floor(req.truncateBefore)
         : undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
+      const pendingCrash = sidecarRecovery?.pendingCrash?.(req.sessionId);
+      if (pendingCrash) await pendingCrash;
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
@@ -330,8 +341,9 @@ export function registerAgentIpc({
       // the request is in flight must not restate this abort as a completion.
       const regenerateTurnId = activeTurns.get(req.sessionId);
       lockAbortReason(req.sessionId, regenerateTurnId);
-      if (sidecar) {
-        await sidecar
+      const regenerateSidecar = getSidecar();
+      if (regenerateSidecar) {
+        await regenerateSidecar
           .call("agent.abort", { sessionId: req.sessionId })
           .catch(() => undefined);
       }
@@ -373,10 +385,10 @@ export function registerAgentIpc({
         });
         throw error;
       }
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(req.sessionId);
-        sidecar.clearVendorAuthBindings(req.sessionId);
-        await sidecar
+      if (regenerateSidecar) {
+        regenerateSidecar.clearProjectInstructionRoot(req.sessionId);
+        regenerateSidecar.clearVendorAuthBindings(req.sessionId);
+        await regenerateSidecar
           .call("agent.disposeSession", { sessionId: req.sessionId })
           .catch(() => undefined);
       }
@@ -392,9 +404,11 @@ export function registerAgentIpc({
       session,
       settings,
     );
-    promptSidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
-
     // Open a durable turn row, then persist the user message under it.
+    if (!getSidecar()) await sidecarRecovery.waitForRestart();
+    const pendingCrash = sidecarRecovery?.pendingCrash?.(req.sessionId);
+    if (pendingCrash) await pendingCrash;
+    requirePromptSidecar();
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
       providerId: launch.providerId,
@@ -405,7 +419,9 @@ export function registerAgentIpc({
     if (!durableTurnId) {
       throw new Error("session.beginTurn returned no turn");
     }
+    admission.turnId = durableTurnId;
     activeTurns.set(req.sessionId, durableTurnId);
+    if (admission.stopRequested) lockAbortReason(req.sessionId, durableTurnId);
     recordTurnStart(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
 
@@ -635,6 +651,11 @@ export function registerAgentIpc({
     // provenance Main-owned and tied to the durable turn, never the prompt text.
     if (isTrustedCompletionNotice) completionNoticeTurns.add(durableTurnId);
     try {
+      if (!getSidecar()) await sidecarRecovery.waitForRestart();
+      const promptSidecar = requirePromptSidecar();
+      promptSidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
+      // From this point the transport owns this turn, even if its reply is lost.
+      admission.sidecar = promptSidecar;
       result = await promptSidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",
         {
@@ -682,8 +703,8 @@ export function registerAgentIpc({
         },
       );
     } catch (e) {
-      if (getSidecar() !== promptSidecar) {
-        const crash = sidecarRecovery.crashedTurn(promptSidecar, req.sessionId, durableTurnId);
+      if (admission.sidecar && getSidecar() !== admission.sidecar) {
+        const crash = sidecarRecovery.crashedTurn(admission.sidecar, req.sessionId, durableTurnId);
         if (crash) {
           // The user row is already durable, and recovery owns the terminal
           // event. Rejecting here would restore the draft and show a second error.
@@ -710,7 +731,9 @@ export function registerAgentIpc({
     });
     return result;
     } finally {
-      releaseSessionOperation();
+      admissions.delete(admission);
+      if (!admissions.size) promptAdmissions.delete(req.sessionId);
+      releaseSessionOperation?.();
     }
   });
 
@@ -809,10 +832,20 @@ export function registerAgentIpc({
         return abortSettledByCrash;
       }
     }
-    const targetAtStop = req.turnId ?? activeTurns.get(req.sessionId);
-    // A known turn receives Stop before any wait. If it crashes while prompt
-    // admission still holds the session operation, recovery must see the lock.
-    if (targetAtStop && originalSidecar) lockAbortReason(req.sessionId, targetAtStop);
+    const admissions = promptAdmissions.get(req.sessionId);
+    const firstAdmission = admissions?.values().next().value;
+    const activeAtStop = activeTurns.get(req.sessionId);
+    // The renderer can show a successor's Stop while the previous turn still
+    // owns its durable teardown. A caller naming a turn keeps that identity.
+    const preparingSuccessor = firstAdmission && activeAtStop &&
+      firstAdmission.turnId !== activeAtStop && !isTurnDispatchable(req.sessionId, activeAtStop);
+    const targetAtStop = req.turnId ?? (preparingSuccessor ? undefined : activeAtStop);
+    const pendingAtStop = targetAtStop
+      ? [...(admissions ?? [])].find((admission) => admission.turnId === targetAtStop)
+      : firstAdmission;
+    // Stop belongs to the prompt being admitted, even before it has a turn ID.
+    if (pendingAtStop) pendingAtStop.stopRequested = true;
+    if (targetAtStop) lockAbortReason(req.sessionId, targetAtStop);
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -820,23 +853,24 @@ export function registerAgentIpc({
     // runtime, and the prompt then starts after the user's first click.
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
     try {
-    if (originalSidecar && targetAtStop && getSidecar() !== originalSidecar) {
-      const crash = sidecarRecovery.crashedTurn(originalSidecar, req.sessionId, targetAtStop);
+    const stopTarget = targetAtStop ?? pendingAtStop?.turnId;
+    const stopTransport = pendingAtStop?.sidecar ?? originalSidecar;
+    if (stopTransport && stopTarget && getSidecar() !== stopTransport) {
+      const crash = sidecarRecovery.crashedTurn(stopTransport, req.sessionId, stopTarget);
       if (crash) {
         await crash.settled;
         return abortSettledByCrash;
       }
     }
     const abortedTurnId = activeTurns.get(req.sessionId);
-    if (targetAtStop && abortedTurnId !== targetAtStop) return { ok: false, aborted: false };
+    if ((pendingAtStop || stopTarget) && (!stopTarget || abortedTurnId !== stopTarget)) {
+      return { ok: false, aborted: false };
+    }
     const abortSidecar = getSidecar();
     if (!abortSidecar) throw new Error("sidecar unavailable");
     logger.app("session", "info", "prompt aborted", { sessionId: req.sessionId });
     agentHostBridge?.markAborting(req.sessionId);
-    // Lock the abort reason before the first await: the cancel RPC can take a
-    // while, and a terminal event arriving in that window must not settle the
-    // turn as completed.
-    if (!targetAtStop || !originalSidecar) lockAbortReason(req.sessionId, abortedTurnId);
+    if (!targetAtStop && !pendingAtStop) lockAbortReason(req.sessionId, abortedTurnId);
     const executionId =
       approvedExecutionIdsBySession.get(req.sessionId) ??
       [...claimedExecutionSessions].find(

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@pi-desktop/shared";
+import { ErrorCodes, IPC, type AgentEventEnvelope, type AppError, type AppNotification, type MessageUsage, type PlanExecution, type PlanExecutionFinishStatus, type PlansPendingResult, type UiMessage } from "@pi-desktop/shared";
 import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown, type InflightCheckpointer } from "@pi-desktop/host-runtime";
 import type { RuntimeState } from "./context";
-import type {
-  SessionCoordination,
-  TurnEndedPayload,
-  TurnEndReason,
+import {
+  sidecarInterruptionError,
+  type SessionCoordination,
+  type TurnEndedPayload,
+  type TurnEndReason,
 } from "./session-coordination";
 
 /**
@@ -18,6 +19,7 @@ export type FinishTurnOptions = {
   turnId: string;
   createNotification?: boolean;
   sidecarCrashCode?: string;
+  hostToolCancellation?: Promise<void>;
 };
 
 /**
@@ -64,7 +66,7 @@ export type PlanRuntimeDependencies = {
   announceTurnEnded: (payload: TurnEndedPayload) => void;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   inflightCheckpointer: Pick<InflightCheckpointer, "flush" | "settle">;
-  settleInterruptedTranscript: (sessionId: string, turnId: string, message?: UiMessage) => Promise<void>;
+  settleInterruptedTranscript: (sessionId: string, turnId: string, stillOwnsTurn: () => boolean, message?: UiMessage) => Promise<void>;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   resolveAgentRuntimeLaunch: (...args: any[]) => Promise<any>;
   isQuitting: () => boolean;
@@ -201,12 +203,10 @@ function finishTurn(
   const abortReason = peekAbortReason(id, turnId);
   const reason = abortReason ?? status;
   const { sidecarCrashCode } = options;
-  const crashError: AppError | undefined = sidecarCrashCode && !abortReason
-    ? { code: sidecarCrashCode, message: "Agent sidecar exited unexpectedly" }
-    : undefined;
   const interruption = sidecarCrashCode
-    ? crashError ?? { code: ErrorCodes.TURN_ABORTED, message: "Turn aborted" }
+    ? sidecarInterruptionError(sidecarCrashCode, Boolean(abortReason))
     : undefined;
+  const crashError = abortReason ? undefined : interruption;
   const errorCode = interruption?.code ?? reportedErrorCode;
   const turnUsage = activeTurnUsages.get(id);
   activeTurnUsages.delete(id);
@@ -221,13 +221,32 @@ function finishTurn(
   const runFinalization = async (): Promise<void> => {
     try {
       if (interruption) {
-        // Claim before the Stop RPC's rejection can also start finalization.
+        // Freeze the terminal reason synchronously, but let Host cancel any
+        // forwarded tools before durable cleanup and the next turn can start.
+        await options.hostToolCancellation;
         if (!isActiveTurn(id, turnId)) return;
-        await runtimeState.host?.call("plans.abort", { sessionId: id }).catch((error: unknown) => {
-          logger.app("runtime", "warn", "crash recovery could not abort pending plan", {
-            sessionId: id, data: String(error),
-          });
-        });
+        const host = runtimeState.host;
+        if (host) {
+          try {
+            await host.call("plans.abort", { sessionId: id });
+            if (!isActiveTurn(id, turnId)) return;
+            if (runtimeState.agentHostBridge && runtimeState.host === host) {
+              // No final planning_state event will come from the dead sidecar.
+              // Read Host's truth even when it had already closed the approval.
+              const { state, kind } = await host.call<PlansPendingResult>("plans.pending", { sessionId: id });
+              if (state && state !== "awaiting_approval" && ownsLiveTurn() && runtimeState.host === host) {
+                runtimeState.agentHostBridge.ingest({
+                  sessionId: id, turnId, ts: Date.now(),
+                  event: { type: "planning_state", state, ...(kind ? { kind } : {}) },
+                });
+              }
+            }
+          } catch (error) {
+            logger.app("runtime", "warn", "crash recovery could not reconcile pending plan", {
+              sessionId: id, data: String(error),
+            });
+          }
+        }
         if (!isActiveTurn(id, turnId)) return;
         await inflightCheckpointer.flush(id);
         if (!isActiveTurn(id, turnId)) return;
@@ -288,7 +307,7 @@ function finishTurn(
             error: crashError,
           }
           : undefined;
-        await settleInterruptedTranscript(id, turnId, message).catch((error: unknown) => {
+        await settleInterruptedTranscript(id, turnId, ownsLiveTurn, message).catch((error: unknown) => {
           logger.app("persistence", "warn", "interrupted transcript settlement failed", {
             sessionId: id, data: String(error),
           });
@@ -373,13 +392,14 @@ function finishTurn(
     // settlement closes the turn in the module, which also releases the queue it
     // was holding. `kick` stays as the belt-and-braces retry for a turn the module
     // never saw.
-    if (!isQuitting() && (!interruption || !activeTurns.has(id))) {
+    if (!isQuitting()) {
       runtimeState.agentHostBridge?.endTurn(
         id,
         turnId,
         hostTurnStatus(reason),
         hostTurnError(reason, errorCode, crashError),
         Boolean(interruption),
+        activeTurns.has(id),
       );
       runtimeState.agentHostBridge?.agentHost.kick(id);
     }

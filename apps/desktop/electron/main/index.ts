@@ -1124,7 +1124,9 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy: (sessionId) =>
-    isSessionBusy(sessionId) || sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
+    (runtimeState.hostRestartFatal && !runtimeState.host) ||
+    isSessionBusy(sessionId) ||
+    sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
   getHost,
   getMainWindow,
   sendToRenderer,
