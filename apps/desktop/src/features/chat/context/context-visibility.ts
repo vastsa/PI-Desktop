@@ -21,3 +21,15 @@ export function canAutoRevealContext(doc: Document): boolean {
     !doc.activeElement?.closest('input, textarea, [contenteditable="true"], [role="textbox"]') &&
     !doc.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]');
 }
+
+/** A user's manual close must outlive the toggle. The header remounts on every
+ * session switch, which resets its in-component reveal bookkeeping, so keep the
+ * per-session choice in module scope or the next content change auto-reopens
+ * the card the user just hid. */
+const manuallyClosed = new Set<string>();
+
+export const rememberManualClose = (sessionId: string) => { manuallyClosed.add(sessionId); };
+
+export const forgetManualClose = (sessionId: string) => { manuallyClosed.delete(sessionId); };
+
+export const hasManualClose = (sessionId: string) => manuallyClosed.has(sessionId);
