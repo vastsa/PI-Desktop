@@ -289,6 +289,7 @@ export const fr = {
     "branchTitle": "{{title}} (branche)",
     "deleteTask": "Supprimer",
     "deleteTaskConfirm": "Supprimer ?",
+    "deletingTask": "Suppression de {{title}}…",
     batchArchive: "Archiver {{count}} sessions",
     batchDelete: "Supprimer {{count}} sessions",
     batchDeleteConfirm: "Supprimer {{count}} sessions ?",

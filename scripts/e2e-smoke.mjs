@@ -11,17 +11,20 @@
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PROTOCOL_VERSION } from "../packages/shared/dist/protocol.js";
 import { readNdjsonLines } from "../packages/shared/dist/ndjson.js";
+import { assert } from "./e2e/assert.mjs";
+import { withScenario } from "./e2e/fixture.mjs";
 import {
   loadDevelopmentPlugin,
   resolvePluginExecution,
   waitForPluginExecution,
 } from "./e2e/plugin.mjs";
+import { waitFor } from "./e2e/wait.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");
@@ -209,6 +212,76 @@ async function main() {
       got.session?.messages?.length === 1,
       `messages=${got.session?.messages?.length}`,
     );
+
+    await withScenario("E2E-021-scratch", async ({ host: scratchHost, dataDir, workspace }) => {
+      const create = async (title) => (await scratchHost.call("session.create", { title, mode: "agent" })).session.id;
+      const survivor = await create("Kept session");
+      await scratchHost.call("session.appendMessage", {
+        sessionId: survivor,
+        message: {
+          id: randomUUID(), role: "user", content: "Keep reading",
+          createdAt: new Date().toISOString(), status: "complete",
+        },
+      });
+      const scratchBase = join(dataDir, "scratch");
+      const keptScratch = join(scratchBase, survivor);
+      mkdirSync(keptScratch);
+      writeFileSync(join(keptScratch, "keep"), "other session");
+      writeFileSync(join(workspace, "keep"), "project");
+      const otherScratch = () => readdirSync(scratchBase).filter((name) => name !== survivor);
+
+      const large = await create("Large scratch");
+      const largeScratch = join(scratchBase, large);
+      mkdirSync(largeScratch);
+      for (let file = 0; file < 20_000; file += 1) writeFileSync(join(largeScratch, String(file)), "");
+      if (process.platform !== "win32") symlinkSync(workspace, join(largeScratch, "project-link"), "dir");
+      const started = performance.now();
+      const deleted = await scratchHost.call("session.delete", { id: large });
+      const acknowledged = performance.now();
+      const read = await scratchHost.call("session.get", { id: survivor });
+      const readAt = performance.now();
+      // The RPC regression holds the worker open to enforce overlap without
+      // relying on how fast this filesystem happens to finish the workload.
+      const cleanupStillPending = otherScratch().length > 0;
+      assert(deleted.ok && !existsSync(largeScratch), "the deleted session still owns its scratch path");
+      assert(read.session?.messages?.[0]?.content === "Keep reading", "the other transcript could not be read");
+      await waitFor(() => otherScratch().length === 0, 30_000, "large scratch cleanup");
+      const list = await scratchHost.call("session.list");
+      assert(list.sessions.some(({ id }) => id === survivor) && !list.sessions.some(({ id }) => id === large),
+        "the session list did not reflect the deletion");
+      assert(readFileSync(join(keptScratch, "keep"), "utf8") === "other session" &&
+        readFileSync(join(workspace, "keep"), "utf8") === "project", "cleanup reached another session or the project");
+      console.log(`Timing E2E-021: 20,000 files, ack=${(acknowledged - started).toFixed(1)}ms, other read=${(readAt - acknowledged).toFixed(1)}ms, cleanup still pending=${cleanupStillPending}`);
+      record("E2E-021-large-scratch-lifecycle", true, "deleted session removed; other transcript and files preserved");
+
+      if (process.platform === "win32" || process.getuid?.() === 0) {
+        skip("E2E-021-scratch-restart", "requires a non-root POSIX permission failure");
+        return;
+      }
+      const interrupted = await create("Scratch to retry after restart");
+      const blocked = join(scratchBase, interrupted, "blocked");
+      mkdirSync(blocked, { recursive: true });
+      writeFileSync(join(blocked, "leftover"), "retry");
+      chmodSync(blocked, 0o500);
+      try {
+        const result = await scratchHost.call("session.delete", { id: interrupted });
+        await waitFor(() => scratchHost.stderr.includes("scratch cleanup failed"), 10_000, "scratch failure log");
+        const [pending] = otherScratch();
+        assert(result.ok && pending && pending !== interrupted, "failed scratch cleanup was not retained for retry");
+        const pendingDir = join(scratchBase, pending);
+        chmodSync(join(pendingDir, "blocked"), 0o700);
+        await scratchHost.restart(PROTOCOL_VERSION);
+        assert((await scratchHost.call("session.get", { id: survivor })).session?.id === survivor, "restart lost the other session");
+        await waitFor(() => !existsSync(pendingDir), 10_000, "restart scratch retry");
+        assert(readFileSync(join(keptScratch, "keep"), "utf8") === "other session", "restart removed live scratch");
+        record("E2E-021-scratch-restart", true, "cleanup failure logged and retried after restart");
+      } finally {
+        for (const name of otherScratch()) {
+          const leftover = join(scratchBase, name, "blocked");
+          if (existsSync(leftover)) chmodSync(leftover, 0o700);
+        }
+      }
+    }, hostBin, dataDir, PROTOCOL_VERSION);
 
     // Durable notification lifecycle: terminal turns create one inbox item,
     // read state mutates in place, and clear removes the retained history.

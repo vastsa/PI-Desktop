@@ -604,8 +604,8 @@ test("deleting a session also removes its retained work panel context", () => {
     /delete workPanelContexts\[id\]|withoutRecordKey\([^)]*workPanelContexts,\s*id\)/,
   );
   const deleteBlock =
-    storeSource.match(/deleteSession: async[\s\S]*?\n\s+setSessionSort:/)?.[0] ?? "";
-  assert.ok(deleteBlock, "deleteSession action exists");
+    storeSource.match(/deleteSessions: async[\s\S]*?\n\s+setSessionSort:/)?.[0] ?? "";
+  assert.ok(deleteBlock, "deleteSessions action exists");
   assert.match(deleteBlock, /clearLocalSessionState\(/);
 });
 

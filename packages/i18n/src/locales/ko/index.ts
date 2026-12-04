@@ -298,6 +298,7 @@ export const ko = {
     branchTitle: "{{title}} (브랜치)",
     deleteTask: "삭제",
     deleteTaskConfirm: "삭제할까요?",
+    deletingTask: "삭제 중: {{title}}",
     batchArchive: "{{count}}개 세션 보관",
     batchDelete: "{{count}}개 세션 삭제",
     batchDeleteConfirm: "{{count}}개 세션을 삭제하시겠습니까?",

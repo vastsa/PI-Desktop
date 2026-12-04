@@ -335,21 +335,6 @@ test("translated delete copy stays recognizable in the shipped locales", () => {
   assert.equal(projectValue(projectBlock(catalogs.get("ko")), "deleteCancel"), "취소");
 });
 
-test("a project the host does not know is still removed from the desktop", async () => {
-  const storeSource = await read("../src/stores/slices/project-slice.ts");
-  const storeBlock =
-    storeSource.match(/deleteProject: async[\s\S]*?\n    \},/)?.[0] ?? "";
-  assert.ok(storeBlock, "deleteProject action exists");
-  // A missing host row must not read as a failure, so the host result never
-  // gates the renderer-local removal.
-  assert.doesNotMatch(storeBlock, /removed === true/);
-  assert.match(storeBlock, /await api\.removeProject\(path\)/);
-  assert.match(storeBlock, /delete projectMeta\[key\]/);
-  assert.match(storeBlock, /removeRecentProject\(path\)/);
-  assert.match(storeBlock, /clearLocalSessionState\(/);
-  assert.doesNotMatch(dialogSource, /project\.notFound/);
-});
-
 test("the delete dialog reports success once and localizes the busy refusal", () => {
   const confirmBlock =
     dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";

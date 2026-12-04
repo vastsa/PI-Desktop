@@ -289,6 +289,7 @@ export const de = {
     "branchTitle": "{{title}} (Verzweigung)",
     "deleteTask": "Löschen",
     "deleteTaskConfirm": "Löschen?",
+    "deletingTask": "Wird gelöscht: {{title}}",
     batchArchive: "{{count}} Sitzungen archivieren",
     batchDelete: "{{count}} Sitzungen löschen",
     batchDeleteConfirm: "{{count}} Sitzungen löschen?",

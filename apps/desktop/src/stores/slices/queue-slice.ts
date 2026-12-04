@@ -158,7 +158,7 @@ export function createQueueSlice({
   return {
     enqueuePrompt: async (content, draft, requestedSessionId) => {
       const sessionId = requestedSessionId ?? get().activeSessionId;
-      if (!sessionId) return false;
+      if (!sessionId || get().deletingSessionIds.has(sessionId)) return false;
       if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return false;
       const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -383,6 +383,7 @@ export function createQueueSlice({
 
     sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
+      if (sessionId && get().deletingSessionIds.has(sessionId)) return false;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
       if (!sessionAllows(target, "canPrompt")) return false;
       if (draft?.fileReferences.length && !sessionAllows(target, "canAttach")) return false;
@@ -405,6 +406,7 @@ export function createQueueSlice({
           materializedKey = key;
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
+        if (get().deletingSessionIds.has(sessionId)) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         if (get().runningSessions[sessionId]) {
           // Native Pi children have no Desktop prompt queue. Reject the send
