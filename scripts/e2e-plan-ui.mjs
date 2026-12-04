@@ -1588,6 +1588,13 @@ async function runRevisionAcceptance(state) {
     await verifyArtifact(state, first, firstPlan);
     await verifyArtifact(state, revised, revisedPlan);
     assert(first.artifact.relativePath !== revised.artifact.relativePath, "revision reused the first artifact");
+    // A stale window may retry its original resolution after the replacement appears.
+    const replay = await getPreloadResult(state, "plansResolve", [{
+      proposalId: first.id, sessionId: session.id, turnId: first.turnId,
+      toolCallId: first.toolCallId, version: first.version, action: "reject",
+    }]);
+    assert(replay.proposal.status === "rejected", "retry changed the first resolution");
+    assert((await inspectUi(state)).bar?.title === revisedPlan.title, "stale rejection hid the revised plan");
     await clickSelector(state, ".plan-approval-reject", "dismiss second plan");
     await setLanguage(state, "zh-CN");
     record("E2E-106-plan-revision", true, "same-session revision produced a second immutable plan awaiting explicit approval");

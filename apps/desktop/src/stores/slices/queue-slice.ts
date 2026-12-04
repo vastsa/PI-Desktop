@@ -398,7 +398,7 @@ export function createQueueSlice({
         if (result.proposal.status !== "rejected" || result.state !== "planning") return false;
         if (get().runningSessions[sessionId] || get().planCheckpoints[sessionId]?.id !== id ||
             get().sessions.find((row) => row.id === sessionId)?.mode !== "plan") return false;
-        return await get().sendPrompt(content, draft, sessionId, undefined, "plan");
+        return await get().sendPrompt(content, draft, sessionId, undefined, id);
       } catch (error) {
         get().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
         return false;
@@ -407,7 +407,7 @@ export function createQueueSlice({
       }
     },
 
-    sendPrompt: async (content, draft, requestedSessionId, onAccepted, expectedMode) => {
+    sendPrompt: async (content, draft, requestedSessionId, onAccepted, revisionOfProposalId) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
       if (sessionId && get().deletingSessionIds.has(sessionId)) return false;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
@@ -435,7 +435,7 @@ export function createQueueSlice({
         if (get().deletingSessionIds.has(sessionId)) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         if (get().runningSessions[sessionId]) {
-          if (expectedMode) return false;
+          if (revisionOfProposalId) return false;
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
           // queue item the backend refuses.
@@ -527,7 +527,7 @@ export function createQueueSlice({
             sessionId,
             content,
             startGoal,
-            ...(expectedMode ? { expectedMode } : {}),
+            ...(revisionOfProposalId ? { revisionOfProposalId } : {}),
             messageId: optimisticMessage.id,
             viewingSessionId: isRemoteSession(current) ? null : viewingSessionIdForPrompt(get(), sessionId),
             attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],

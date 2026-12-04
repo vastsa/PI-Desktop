@@ -5,43 +5,106 @@ fn definition(mode: &str) -> Value {
 }
 
 #[tokio::test]
-async fn plan_revision_opens_no_turn_after_another_window_selects_agent() {
+async fn plan_revision_admits_one_turn_and_replaying_the_rejection_preserves_the_next_proposal() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = AppState::open(dir.path()).unwrap();
     app.handshook = true;
+    let session = sessions::create_session(
+        &app.db,
+        None,
+        Some("plan".into()),
+        None,
+        None,
+        Some(dir.path().to_string_lossy().into_owned()),
+    )
+    .unwrap();
     let state = Arc::new(Mutex::new(app));
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let session = handle_request(
-        state.clone(),
-        "session.create",
-        json!({"mode":"plan"}),
-        tx.clone(),
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let rpc = |method, params| handle_request(state.clone(), method, params, tx.clone());
+    let submit = |turn: &Value, name: &str| {
+        rpc(
+            "plans.submit",
+            json!({"sessionId":session.id,
+        "turnId":turn["turnId"],"toolCallId":name,"title":name,"markdown":"# A plan","question":"Approve?"}),
+        )
+    };
+    let end = |turn: &Value| {
+        rpc(
+            "session.endTurn",
+            json!({"turnId":turn["turnId"],"status":"completed","createNotification":false}),
+        )
+    };
+    let t1 = rpc("session.beginTurn", json!({"sessionId":session.id}))
+        .await
+        .unwrap();
+    let p1 = submit(&t1, "first").await.unwrap()["proposal"].clone();
+    end(&t1).await.unwrap();
+    let reject = || {
+        rpc(
+            "plans.resolve",
+            json!({"proposalId":p1["id"], "sessionId":session.id,
+        "turnId":t1["turnId"],"toolCallId":"first","version":p1["version"],"action":"reject"}),
+        )
+    };
+    let revise = || {
+        rpc(
+            "session.beginTurn",
+            json!({"sessionId":session.id,"revisionOfProposalId":p1["id"]}),
+        )
+    };
+    let first_rejection = reject().await.unwrap();
+    for mode in ["agent", "plan"] {
+        rpc("session.configure", json!({"id":session.id,"mode":mode}))
+            .await
+            .unwrap();
+        if mode == "agent" {
+            assert_eq!(
+                revise().await.unwrap_err().data.unwrap()["errorCode"],
+                "CONFLICT"
+            );
+        }
+    }
+    let t2 = revise().await.unwrap();
+    let p2 = submit(&t2, "second").await.unwrap()["proposal"].clone();
+    end(&t2).await.unwrap();
+    while rx.try_recv().is_ok() {}
+    assert_eq!(reject().await.unwrap(), first_rejection);
+    assert!(
+        rx.try_recv().is_err(),
+        "an idempotent reply must not broadcast the first rejection over P2"
+    );
+    assert_eq!(
+        revise().await.unwrap_err().data.unwrap()["errorCode"],
+        "CONFLICT"
+    );
+    let pending = {
+        let st = state.lock().await;
+        st.plans
+            .pending_for_session(&st.db, Some(&session.id))
+            .unwrap()
+    };
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, p2["id"]);
+    rpc(
+        "plans.resolve",
+        json!({"proposalId":p2["id"], "sessionId":session.id,
+        "turnId":t2["turnId"],"toolCallId":"second","action":"reject"}),
     )
     .await
     .unwrap();
-    let id = &session["session"]["id"];
-    for mode in ["agent", "plan"] {
-        handle_request(
-            state.clone(),
-            "session.configure",
-            json!({"id":id,"mode":mode}),
-            tx.clone(),
-        )
-        .await
-        .unwrap();
-        let turn = handle_request(
-            state.clone(),
+    let revise_p2 = || {
+        rpc(
             "session.beginTurn",
-            json!({"sessionId":id,"expectedMode":"plan"}),
-            tx.clone(),
+            json!({"sessionId":session.id,"revisionOfProposalId":p2["id"]}),
         )
-        .await;
-        if mode == "agent" {
-            assert_eq!(turn.unwrap_err().data.unwrap()["errorCode"], "CONFLICT");
-        } else {
-            assert!(turn.unwrap()["turnId"].is_string());
-        }
-    }
+    };
+    let t3 = revise_p2().await.unwrap();
+    end(&t3).await.unwrap();
+    // No new proposal was produced. A second window still cannot submit the same revision twice.
+    assert_eq!(
+        revise_p2().await.unwrap_err().data.unwrap()["errorCode"],
+        "CONFLICT"
+    );
 }
 
 #[tokio::test]

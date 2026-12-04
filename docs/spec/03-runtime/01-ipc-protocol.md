@@ -1242,9 +1242,9 @@ at a guessed position. The kept prefix never crosses the JSON-RPC pipe
 is only correct when the caller holds the entire history: a renderer showing a
 bounded window addresses different messages than the transcript does.
 `agent/prompt` itself loads only a bounded `session.get` for launch
-configuration. A local Plan revision supplies `expectedMode: "plan"`.
+configuration. A local Plan revision supplies `revisionOfProposalId`.
 Both this launch snapshot and the stored session at `session.beginTurn` must
-still be in Plan mode. A mismatch returns `CONFLICT` without dispatching the
+still be in Plan mode, and the rejected proposal must belong to the latest turn in this session. A mismatch returns `CONFLICT` without dispatching the
 revision. Revision text is not expanded as MCP commands, templates, or mentions.
 Native and remote sessions do not accept this option.
 

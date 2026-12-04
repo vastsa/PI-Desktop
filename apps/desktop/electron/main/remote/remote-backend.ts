@@ -143,7 +143,7 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
     req: AgentPromptRequest | AgentQueuePushRequest,
     admission: "reject_if_busy" | "queue",
   ): Promise<{ accepted: boolean; turn: RacpTurn }> => {
-    if ("expectedMode" in req && req.expectedMode !== undefined) {
+    if ("revisionOfProposalId" in req && req.revisionOfProposalId !== undefined) {
       throw capabilityUnavailable("this remote host does not accept Plan revisions");
     }
     if ("attachments" in req && req.attachments?.length) {

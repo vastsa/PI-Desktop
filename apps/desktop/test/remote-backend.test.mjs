@@ -177,7 +177,7 @@ test("agentPrompt starts a turn with reject_if_busy and returns the local respon
 
 test("agentPrompt refuses attachments and Plan revisions without any RACP call", async () => {
   const { backend, client } = makeBackend();
-  for (const unsupported of [{ attachments: [{ id: "a" }] }, { expectedMode: "plan" }]) {
+  for (const unsupported of [{ attachments: [{ id: "a" }] }, { revisionOfProposalId: "p1" }]) {
     await assert.rejects(
       backend.invoke(IPC.invoke.agentPrompt, [
         { sessionId: REMOTE_SESSION_ID, content: "hi", ...unsupported },

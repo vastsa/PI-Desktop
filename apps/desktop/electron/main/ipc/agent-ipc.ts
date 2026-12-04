@@ -222,12 +222,12 @@ export function registerAgentIpc({
     const modeOrigin = modeContinuationOrigin(req);
     const startGoal = goalStartRequested(req);
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
-    if (req.expectedMode !== undefined && (req.expectedMode !== "plan" || startGoal ||
+    if (req.revisionOfProposalId !== undefined && (typeof req.revisionOfProposalId !== "string" || !req.revisionOfProposalId.trim() || startGoal ||
         req.sessionMessageId || req.truncateFromMessageId || req.truncateBefore !== undefined)) {
       throw Object.assign(new Error("Invalid Plan revision prompt"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
     }
     if (req.sessionId.startsWith("native-pi:")) {
-      if (startGoal || req.expectedMode) rejectNativeAgentOperation(req.sessionId);
+      if (startGoal || req.revisionOfProposalId) rejectNativeAgentOperation(req.sessionId);
       // Desktop-managed MCP servers are not installed in native Pi sessions.
       if (/^\/mcp:\S/.test(req.content)) expandMcpInvocation(req.content, []);
       if (voiceOrigin) {
@@ -309,12 +309,12 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
-    if (req.expectedMode && session.mode !== req.expectedMode) {
+    if (req.revisionOfProposalId && session.mode !== "plan") {
       throw Object.assign(new Error("Session is no longer in Plan mode"), { errorCode: ErrorCodes.CONFLICT });
     }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const expandCommands = !sessionMessage && !req.expectedMode;
+    const expandCommands = !sessionMessage && !req.revisionOfProposalId;
     const mcpExpansion = expandCommands && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
@@ -419,7 +419,7 @@ export function registerAgentIpc({
     requirePromptSidecar();
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
-      ...(req.expectedMode ? { expectedMode: req.expectedMode } : {}),
+      ...(req.revisionOfProposalId ? { revisionOfProposalId: req.revisionOfProposalId } : {}),
       providerId: launch.providerId,
       modelId: launch.modelId,
       ...(launch.projectPath ? { expectedProjectPath: launch.projectPath } : {}),

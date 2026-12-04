@@ -23,9 +23,13 @@ pub(crate) fn execution_from_proposal(proposal: &PlanProposal) -> Result<Option<
     }))
 }
 
-pub(crate) fn resolution_from_proposal(proposal: PlanProposal) -> Result<PlanResolution> {
+pub(crate) fn resolution_from_proposal(
+    proposal: PlanProposal,
+    changed: bool,
+) -> Result<PlanResolution> {
     let execution = execution_from_proposal(&proposal)?;
     Ok(PlanResolution {
+        changed,
         status: proposal.status.clone(),
         action: proposal.action.clone(),
         target_permission_mode: proposal.target_permission_mode.clone(),

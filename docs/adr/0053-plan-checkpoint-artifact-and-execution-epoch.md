@@ -69,9 +69,11 @@ that turn or run is active, and configuration is accepted only while idle.
 
 A revision leaves a short idle interval between rejecting the checkpoint and
 opening the next turn. Another window can change the mode during that interval.
-The revision therefore carries an optional Plan precondition through the normal
-prompt path: Main checks its launch snapshot, and host-core checks the persisted
-mode when it opens the turn. Ordinary prompts retain their original semantics.
+The revision carries the rejected proposal ID through the normal prompt path.
+Main checks the launch mode; host-core checks that the session is still in
+Plan and that its latest turn owns the rejected proposal before opening a turn.
+A second window cannot reuse the same rejection to start another turn.
+Ordinary prompts retain their original semantics.
 
 ### 6. Scheduled Plan policy
 

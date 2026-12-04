@@ -30,7 +30,7 @@ test("sending twice rejects the displayed checkpoint once and delivers to its or
   state.activeSessionId = "s2";
   resolution.resolve({ state: "planning", proposal: { ...plan, status: "rejected" } });
   assert.equal(await first, true);
-  assert.deepEqual(state.sendPrompt.mock.calls[0].arguments, ["Remove step two", undefined, "s1", undefined, "plan"]);
+  assert.deepEqual(state.sendPrompt.mock.calls[0].arguments, ["Remove step two", undefined, "s1", undefined, "p1"]);
 });
 
 test("a winning approval, stale checkpoint, or failed rejection keeps revision text out of execution", async t => {

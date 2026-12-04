@@ -73,7 +73,7 @@ test("Plan revision instructions reach the model literally even when they name c
       skills: [{ name: "fix", kind: "template" }, { name: "skill:review", kind: "skill", skillId: "review" }],
       templates: [{ name: "fix", body: "Expanded: $ARGUMENTS", description: "" }],
     });
-    const row = await fixture.prompt(content, { expectedMode: "plan" });
+    const row = await fixture.prompt(content, { revisionOfProposalId: "p1" });
     assert.equal(row.content, content);
     assert.equal(row.command, undefined);
     assert.equal(fixture.sidecarCalls[0].params.content, content);

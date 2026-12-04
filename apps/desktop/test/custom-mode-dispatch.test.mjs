@@ -67,11 +67,11 @@ test("revision admission refuses a stale mode before persisting or dispatching i
     const { prompt, prompts, hostCalls } = await promptFixture({
       mode,
       onBeginTurn: params => {
-        assert.equal(params.expectedMode, "plan");
+        assert.equal(params.revisionOfProposalId, "p1");
         throw Object.assign(new Error("Session changed to Agent before admission"), { errorCode: "CONFLICT" });
       },
     });
-    await assert.rejects(prompt({ expectedMode: "plan" }), { errorCode: "CONFLICT" });
+    await assert.rejects(prompt({ revisionOfProposalId: "p1" }), { errorCode: "CONFLICT" });
     assert.equal(hostCalls.includes("session.beginTurn"), mode === "plan");
     assert.ok(!hostCalls.includes("session.appendMessage"));
     assert.equal(prompts.length, 0);
@@ -81,9 +81,9 @@ test("revision admission refuses a stale mode before persisting or dispatching i
 test("Plan revisions cannot request a Goal, rewrite history, or enter a native session", async () => {
   const { prompt, hostCalls, prompts } = await promptFixture();
   for (const input of [{ startGoal: true }, { truncateBefore: 0 }, { sessionMessageId: "message" }]) {
-    await assert.rejects(prompt({ ...input, expectedMode: "plan" }), { errorCode: "INVALID_ARGUMENT" });
+    await assert.rejects(prompt({ ...input, revisionOfProposalId: "p1" }), { errorCode: "INVALID_ARGUMENT" });
   }
-  await assert.rejects(prompt({ sessionId: "native-pi:s", expectedMode: "plan" }), { errorCode: "NATIVE_PI_UNSUPPORTED" });
+  await assert.rejects(prompt({ sessionId: "native-pi:s", revisionOfProposalId: "p1" }), { errorCode: "NATIVE_PI_UNSUPPORTED" });
   assert.deepEqual(hostCalls, []);
   assert.deepEqual(prompts, []);
 });
