@@ -4107,3 +4107,16 @@ for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
+
+## E2E-PLUGIN-open-request-identity
+
+Distinct request ids deliver the same path to a loaded page without navigation;
+duplicate ids execute once. Cold URLs preserve Chinese names, spaces and
+reserved characters. Consumed tab restoration must leave a shared page alone,
+including A-to-B-to-A; recreation initializes a fresh page from retained state.
+Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
+`plugin-provider-catalog-ipc.test.mjs`, real sandbox lifecycle in
+`plugin-standby-user-path.test.mjs`, and `pnpm test:e2e:plan-artifact-reopen`.
+The shipped File Manager's own source verification covers legacy path callers
+and identity replay; the Desktop journey asserts visible content and draft
+preservation against the bundled asset, not only a stored tab path.

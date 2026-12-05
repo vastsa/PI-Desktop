@@ -1512,3 +1512,14 @@ host store state. No renderer action sends a message.
 A draft page is not an implemented SDK export. Start with the current SDK and
 runtime when deciding whether a capability exists. The built-in authoring
 instructions are shipped at `apps/desktop/resources/skills/plugin-development.md`.
+
+### Reopening a file in a docked view
+
+The initial subject is `piViewOpen` in the entry URL; its optional request id
+is `piViewOpenRequestId`. Later `view:open` events carry
+`{ path: string, requestId?: string }`. If an id is present, deduplicate by id
+instead of path: two clicks can ask to show the same closed or background
+document. Without an id, preserve legacy path deduplication. Register the
+listener during initial bootstrap, preserve unsaved drafts, and activate an
+existing document rather than reloading the page. Request identity grants no
+additional file or plugin permissions.

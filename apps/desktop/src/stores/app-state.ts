@@ -447,6 +447,7 @@ export type AppState = {
   abortSession: (sessionId: string) => Promise<void>;
   openWorkPanel: () => void;
   toggleWorkPanel: () => void;
+  acknowledgePluginViewOpen: (sessionId: string, tabId: string, requestId: string) => void;
   openWorkPanelTab: (tab: WorkPanelTab) => void;
   /** Create and activate a new blank tool launcher page. */
   openNewWorkPanelTab: () => void;
