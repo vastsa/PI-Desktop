@@ -10,12 +10,20 @@ import {
   type HostStatusEvent,
 } from "@pi-desktop/shared";
 import { isGlibcUnsupportedError, GLIBC_UNSUPPORTED_STATUS } from "../linux-glibc";
+import { resolveHostBinary } from "../host-process";
 import {
   DB_SCHEMA_TOO_NEW_STATUS,
   detectRuntimeArch,
   schemaTooNewOf,
 } from "../host-boot-diagnostics";
 import type { Logger } from "../logger";
+import {
+  WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+  WindowsExecutableBlockedError,
+  findCodeIntegrityBlockEvidence,
+  isWindowsSpawnBlocked,
+  isWindowsExecutableBlockedError,
+} from "../windows-app-control";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { RuntimeState } from "./context";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
@@ -70,6 +78,51 @@ export function createRuntimeLifecycle({
   let runtimeArchCache: ReturnType<typeof detectRuntimeArch> | null = null;
 
   /**
+   * A `spawn UNKNOWN` failure on Windows is only a candidate policy block.
+   * The fatal branch is taken only when Windows' Code Integrity log confirms
+   * a block event for the host-core executable; without that evidence the
+   * original error is rethrown unchanged so the supervisor keeps its normal
+   * retry path (#2744 review).
+   */
+  const startHostNamed = async (): Promise<void> => {
+    // The launch boundary anchors evidence correlation: a Code Integrity event
+    // only proves THIS attempt's block when it happened at/after this time.
+    const launchStartedAtMs = Date.now();
+    try {
+      await startHost();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isWindowsSpawnBlocked(process.platform, message)) throw error;
+      // Correlate the log with the actual host-core executable path; when it
+      // cannot be resolved the query stays uncorrelated and returns false.
+      let hostCorePath: string | null = null;
+      try {
+        hostCorePath = resolveHostBinary();
+      } catch {
+        hostCorePath = null;
+      }
+      const evidence = await findCodeIntegrityBlockEvidence({
+        executablePath: hostCorePath,
+        launchStartedAtMs,
+      });
+      if (!evidence) {
+        logger.app(
+          "runtime",
+          "warn",
+          "host spawn failed without policy evidence; recovery continues",
+          { code: ErrorCodes.HOST_UNAVAILABLE, data: message },
+        );
+        throw error;
+      }
+      logger.app("runtime", "error", "windows blocked the host-core executable", {
+        code: ErrorCodes.HOST_UNAVAILABLE,
+        data: message,
+      });
+      throw new WindowsExecutableBlockedError();
+    }
+  };
+
+  /**
    * Fatal boot refusals a restart can never fix (D380): the schema check comes
    * first because its stderr line is the more specific one.
    */
@@ -100,6 +153,18 @@ export function createRuntimeLifecycle({
         message: GLIBC_UNSUPPORTED_STATUS,
       };
     }
+    if (isWindowsExecutableBlockedError(error)) {
+      logger.app("runtime", "error", "windows blocked the host-core executable", {
+        code: ErrorCodes.HOST_UNAVAILABLE,
+        data: String(error),
+      });
+      return {
+        ok: false,
+        component: kind,
+        fatal: true,
+        message: WINDOWS_EXECUTABLE_BLOCKED_STATUS,
+      };
+    }
     return null;
   };
 
@@ -108,7 +173,7 @@ export function createRuntimeLifecycle({
   const supervisor = new RuntimeSupervisor({
     start: {
       host: async () => {
-        await startHost();
+        await startHostNamed();
         const sidecar = runtimeState.sidecar;
         const host = runtimeState.host;
         if (sidecar && host) sidecar.setHost(host);
@@ -120,7 +185,10 @@ export function createRuntimeLifecycle({
       sidecar: startSidecar,
     },
     afterRestart: () => drainApprovedPlanExecutions(),
-    isUnrecoverable: (error) => Boolean(schemaTooNewOf(error)) || isGlibcUnsupportedError(error),
+    isUnrecoverable: (error) =>
+      Boolean(schemaTooNewOf(error)) ||
+      isGlibcUnsupportedError(error) ||
+      isWindowsExecutableBlockedError(error),
     isShuttingDown: isQuitting,
     onEvent: (event) => {
       const { kind } = event;
@@ -187,6 +255,8 @@ export function createRuntimeLifecycle({
         status.schema = schema;
       } else if (isGlibcUnsupportedError(bootError)) {
         status.message = GLIBC_UNSUPPORTED_STATUS;
+      } else if (isWindowsExecutableBlockedError(bootError)) {
+        status.message = WINDOWS_EXECUTABLE_BLOCKED_STATUS;
       } else {
         status.message = String(bootError);
       }
@@ -220,13 +290,13 @@ export function createRuntimeLifecycle({
       data: { protocolVersion: PROTOCOL_VERSION },
     });
     try {
-      await startHost();
+      await startHostNamed();
     } catch (error) {
       if (isQuitting() || !(error instanceof Error) ||
           error.message !== "host RPC timeout: app.handshake") throw error;
       // startHost disposes the timed-out child before rejecting.
       logger.app("runtime", "warn", "retrying host startup after handshake timeout");
-      await startHost();
+      await startHostNamed();
     }
     // Plugin rows are resolved in the host, so the app language is pushed once
     // the process answers. The startup sequence re-applies it with the stored

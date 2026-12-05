@@ -3149,6 +3149,8 @@ sklm: {
     fatal: "无法连接本地服务",
     unsupportedGlibc:
       "当前 Linux 构建需要 glibc 2.35 或更高版本（Ubuntu 22.04、Debian 12、Fedora 36+）。",
+    windowsExecutableBlocked:
+      "Windows 拦截了 PI-Desktop 的本地服务（智能应用控制或杀毒软件）。请确认 PI-Desktop 已签名且受信任，或联系管理员。被智能应用控制拦截的文件在官方发布签名版本之前会一直被拦截。",
     dbSchemaTooNew:
       "当前 PI-Desktop 比本地数据更旧（数据库 schema {{found}}，此版本仅支持 {{supported}}）。请安装上次打开这些数据的更新版本，或更高版本。",
     archMismatch:
