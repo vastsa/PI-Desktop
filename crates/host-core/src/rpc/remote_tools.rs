@@ -64,6 +64,38 @@ pub(super) fn session_value(
     )
 }
 
+/// Judge containment in the remote path namespace. A remote root is
+/// POSIX-absolute (`RemoteWorkspace::validate` requires a leading `/`), so the
+/// host-native `std::path` semantics cannot decide this: on Windows,
+/// `Path::new("/srv/work").is_absolute()` is false and every in-root candidate
+/// would be judged "outside". Compare lexically on `/` instead, treating the
+/// remote path never as a local path (ADR `local-agent-remote-workspace-tools`).
+pub(super) fn posix_lexically_inside(root: &str, path: &str) -> bool {
+    fn segments(input: &str) -> Vec<&str> {
+        let mut segments: Vec<&str> = Vec::new();
+        for segment in input.split('/') {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                s => segments.push(s),
+            }
+        }
+        segments
+    }
+    let root_segments = segments(root);
+    let joined;
+    let candidate_segments = if path.starts_with('/') {
+        segments(path)
+    } else {
+        joined = format!("{root}/{path}");
+        segments(&joined)
+    };
+    candidate_segments.len() >= root_segments.len()
+        && candidate_segments[..root_segments.len()] == root_segments[..]
+}
+
 pub(super) fn requires_external_permission(
     root: Option<&str>,
     tool_name: &str,
@@ -73,16 +105,7 @@ pub(super) fn requires_external_permission(
         && args
             .get("path")
             .and_then(Value::as_str)
-            .is_some_and(|path| {
-                root.is_some_and(|root| {
-                    let candidate = if Path::new(path).is_absolute() {
-                        PathBuf::from(path)
-                    } else {
-                        Path::new(root).join(path)
-                    };
-                    !workspace::lexically_inside(Path::new(root), &candidate.to_string_lossy())
-                })
-            })
+            .is_some_and(|path| root.is_some_and(|root| !posix_lexically_inside(root, path)))
 }
 
 pub(super) fn unsupported_write_scope() -> JsonRpcError {

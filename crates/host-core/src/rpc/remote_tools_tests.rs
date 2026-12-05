@@ -411,3 +411,36 @@ async fn remote_projects_cannot_create_isolated_sessions() {
         .len();
     assert_eq!(before, after);
 }
+
+#[test]
+fn in_root_remote_paths_never_request_external_permission() {
+    for tool in ["Read", "Glob", "Grep", "Write", "Edit"] {
+        for path in [
+            "README.md",
+            "/srv/work/README.md",
+            "/srv/work/sub/../README.md",
+            "/srv/work/",
+        ] {
+            assert!(
+                !requires_external_permission(Some("/srv/work"), tool, &json!({"path": path})),
+                "{tool} {path} must be judged in-root"
+            );
+        }
+    }
+    for path in [
+        "/etc/passwd",
+        "/srv/other/README.md",
+        "../escape",
+        "/srv/../srv2/x",
+    ] {
+        assert!(
+            requires_external_permission(Some("/srv/work"), "Read", &json!({"path": path})),
+            "{path} must be judged outside"
+        );
+    }
+    assert!(!requires_external_permission(
+        Some("/srv/work"),
+        "Bash",
+        &json!({"path": "/etc/passwd"})
+    ));
+}
