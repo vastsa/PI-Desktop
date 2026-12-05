@@ -37,6 +37,7 @@ import {
 import { api } from "../../lib/api";
 import { dropAskDraft } from "../../lib/pending-asks";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../../lib/remote-session-safety";
+import { isAutomationSession } from "../../lib/session-origin";
 import { createRefreshCoordinator } from "../../lib/refresh-coordinator";
 import { openRemoteProjectSession, remoteProjectForSession } from "../../lib/remote-project-session";
 import {
@@ -754,6 +755,34 @@ export function createSessionSlice({
         if (requestedProjectPath === null && get().workspace) {
           await get().clearProject({ navigationIntent: intent });
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
+        }
+
+        // The slot the user is looking at is the reuse candidate even when a
+        // background append made another session newer (#2405): prefer the
+        // selected, in-scope, fully eligible slot over the ordinary
+        // latest-session fallback. ADR 0113 keeps other empty rows in
+        // ordinary order — ranking every zero-count row ahead of history
+        // would reopen an unrelated older row when nothing is being composed.
+        const selected = get().sessions.find(
+          (session) => session.id === get().activeSessionId,
+        );
+        if (
+          selected &&
+          !isAutomationSession(selected) &&
+          sessionMatchesProject(selected, requestedProjectPath) &&
+          !sessionIsArchived(selected.id, get().sessionMeta) &&
+          sessionIsReusableEmpty(selected, {
+            isolated,
+            running: get().runningSessions[selected.id] === true,
+            liveMessageCount: runtime.liveMessageCountForSession(selected.id, get()),
+            submitted: runtime.submittedComposerDrafts.has(selected.id),
+          })
+        ) {
+          if (get().activeSessionId === selected.id && get().page === "chat") {
+            return selected.id;
+          }
+          await get().selectSession(selected.id, { navigationIntent: intent });
+          return runtime.navigationIntentIsCurrent(intent) ? selected.id : null;
         }
 
         const latest = runtime.latestSessionInScope(
