@@ -8,39 +8,130 @@ type IdentityRegistrar = {
 
 type IdentityHostGetter = () => { call: (method: string) => Promise<unknown> } | null;
 
+/** Chunk cap: native lookups run at most this many spellings per chunk. */
+export const PROJECT_IDENTITY_MAX_BATCH = 64;
+
+/** Hard per-string cap; longer inputs are rejected before any filesystem work. */
+export const PROJECT_IDENTITY_MAX_PATH_LENGTH = 4096;
+
+/** Native row resolution cache lifetime; repeated sidebar calls reuse it. */
+const PROJECT_ROW_CACHE_TTL_MS = 10_000;
+
+/** Renderer-held remote identities never resolve onto local project rows. */
+const REMOTE_IDENTITY_PREFIXES = ["remote-project:", "remote::"];
+
+/**
+ * Slash-normalized, caseless admission key. It is ONLY a membership precheck
+ * that bounds native lookups to spellings that could name an approved
+ * project row on a case-insensitive filesystem — never the identity itself.
+ * Identity confirmation is always `realpath(raw)` matching a Host row's
+ * `realpath(row.path)`; a caseless key match without a confirming realpath
+ * (distinct directory on a case-sensitive volume, missing directory) stays
+ * unconfirmed.
+ */
+function admissionKey(path: string): string {
+  return path.replace(/\\/g, "/").toLowerCase();
+}
+
+type ProjectRowCache = {
+  signature: string;
+  byReal: Map<string, ProjectRecord>;
+  admissions: Set<string>;
+};
+
 /**
  * Resolve raw persisted spellings onto Host-confirmed project identities.
- * Alias confirmation is native filesystem resolution plus the projects
- * table, never renderer-side case folding: two spellings of the same local
- * directory realpath to identical strings (the on-disk casing on Windows),
- * while distinct case-sensitive directories stay apart, and only a Host
- * project row turns a resolution into an identity. A spelling that cannot
- * be resolved or matches no row stays unconfirmed (null) and keeps its own
- * sidebar entry.
+ *
+ * The operation is scoped to the sidebar's approved project identities:
+ * only paths that pass admission against the current `projects.list` rows
+ * reach the filesystem, rejected inputs (relative, remote, oversized,
+ * control characters, duplicates, no approved-row match) never touch it.
+ * All remaining spellings resolve in bounded chunks. Alias confirmation remains native `realpath`
+ * resolution plus the projects table, never renderer-side case folding:
+ * two spellings of the same local directory realpath to identical strings
+ * (the on-disk casing on Windows), while distinct case-sensitive directories
+ * stay apart, and only a Host project row turns a resolution into an
+ * identity. A spelling that cannot be resolved or matches no row stays
+ * unconfirmed (null) and keeps its own sidebar entry.
  */
 export function registerProjectIdentityIpc(
   registrar: IdentityRegistrar,
   getHost: IdentityHostGetter,
 ): void {
+  let rowCache: ProjectRowCache | null = null;
+  let rowCacheAt = 0;
+
+  async function approvedRows(
+    host: NonNullable<ReturnType<IdentityHostGetter>>,
+  ): Promise<ProjectRowCache> {
+    const { projects } = (await host.call("projects.list")) as {
+      projects?: ProjectRecord[];
+    };
+    const rows = (projects ?? []).filter(
+      (project) => typeof project?.path === "string" && isAbsolute(project.path),
+    );
+    const signature = JSON.stringify(rows.map((project) => [project.id, project.path]));
+    if (
+      rowCache &&
+      rowCache.signature === signature &&
+      Date.now() - rowCacheAt < PROJECT_ROW_CACHE_TTL_MS
+    ) {
+      return rowCache;
+    }
+    const byReal = new Map<string, ProjectRecord>();
+    const admissions = new Set<string>();
+    await Promise.all(rows.map(async (project) => {
+      const real = await realpath(project.path).catch(() => null);
+      if (!real) return;
+      if (!byReal.has(real)) byReal.set(real, project);
+      admissions.add(admissionKey(real));
+    }));
+    rowCache = { signature, byReal, admissions };
+    rowCacheAt = Date.now();
+    return rowCache;
+  }
+
   registrar.handle(IPC.invoke.projectIdentities, async (input: { rawPaths?: unknown } = {}) => {
     const host = getHost();
     if (!host) throw new Error("host unavailable");
-    const requested = [...new Set((Array.isArray(input.rawPaths) ? input.rawPaths : [])
-      .filter((p): p is string => typeof p === "string" && isAbsolute(p)
-        && p.length <= 4096 && !/[\u0000-\u001f]/.test(p)))];
-    const { projects } = (await host.call("projects.list")) as { projects?: ProjectRecord[] };
-    const byReal = new Map<string, ProjectRecord>();
-    await Promise.all((projects ?? []).map(async (project) => {
-      if (typeof project?.path !== "string") return;
-      const real = await realpath(project.path).catch(() => null);
-      if (real && !byReal.has(real)) byReal.set(real, project);
-    }));
+    const seen = new Set<string>();
+    const candidates: string[] = [];
+    const rejected = new Set<string>();
+    for (const raw of Array.isArray(input.rawPaths) ? input.rawPaths : []) {
+      if (
+        typeof raw !== "string" ||
+        !isAbsolute(raw) ||
+        raw.length > PROJECT_IDENTITY_MAX_PATH_LENGTH ||
+        /[\u0000-\u001f]/.test(raw) ||
+        REMOTE_IDENTITY_PREFIXES.some((prefix) => raw.startsWith(prefix)) ||
+        seen.has(raw)
+      ) {
+        if (typeof raw === "string") rejected.add(raw);
+        continue;
+      }
+      seen.add(raw);
+      candidates.push(raw);
+    }
+    const { byReal, admissions } = await approvedRows(host);
     const identities: Record<string, { id: number; path: string } | null> = {};
-    await Promise.all(requested.map(async (raw) => {
+    for (const raw of Array.from(rejected)) identities[raw] = null;
+    // Every sidebar input is resolved; the batch cap bounds the native
+    // lookup fan-out per chunk, not the total number of spellings (#2664
+    // review): inputs past the first batch resolve in the next bounded
+    // chunk instead of staying unconfirmed.
+    for (let i = 0; i < candidates.length; i += PROJECT_IDENTITY_MAX_BATCH) {
+      await Promise.all(candidates.slice(i, i + PROJECT_IDENTITY_MAX_BATCH).map(async (raw) => {
+      // Admission first: a spelling that cannot name an approved project row
+      // is never sent to the filesystem.
+      if (!admissions.has(admissionKey(raw))) {
+        identities[raw] = null;
+        return;
+      }
       const real = await realpath(raw).catch(() => null);
       const hit = real ? byReal.get(real) : undefined;
       identities[raw] = hit ? { id: hit.id, path: hit.path } : null;
-    }));
+      }));
+    }
     return { identities };
   });
 }
