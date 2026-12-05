@@ -249,11 +249,13 @@ fn rewrite_capability_state(path: &Path, roots: &Roots) -> Result<()> {
                 .as_deref()
                 .and_then(|path| roots.remap(path))
             {
-                // CapabilityState keys on `normalize_project_path`; `remap`
-                // answers in the destination's native spelling, which differs
-                // from that key on Windows.
+                // CapabilityState keys on the forward-slash spelling
+                // (`agent_capabilities::normalize_project_path`), so store the
+                // identity under the same canonical spelling the database
+                // rewrite uses; on Windows `Roots::remap` answers with
+                // backslashes that nothing looks up.
                 identity.project_path =
-                    Some(crate::agent_capabilities::normalize_project_path(&project));
+                    Some(crate::db::canonical_project_path(&project).unwrap_or(project));
                 changed = true;
                 serde_json::to_string(&identity)?
             } else {
