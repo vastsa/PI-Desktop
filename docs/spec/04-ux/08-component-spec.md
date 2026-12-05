@@ -918,6 +918,12 @@ changes, and opening a detail or work panel view do not. Closing a detail dialog
 returns to its originating control. Switching sessions or leaving chat discards
 the old owner's context.
 
+The overlay is an opaque plate without backdrop blur, because it stays open
+over a streaming, scrolling transcript. Rows the card does not read (replies,
+prompts, a delegate reply's streamed text) neither re-render the entry nor
+re-read its sources; a tool row re-reads changes and the branch when it
+settles, not when it starts.
+
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
 preview. Its **All** opens Source Control → History, and a row opens the
@@ -1365,6 +1371,15 @@ entirely inside the plugin's isolated page:
   files. Missing files, directories, remote file authorities, and unsupported
   schemes are rejected before loading. Relative paths remain rooted in the
   session workspace. BrowserPreview remains workspace-scoped.
+
+- The Browser toolbar has a per-tab mute toggle next to Open externally. It is
+  enabled while the tab has a live guest. A first load error without a guest
+  leaves it disabled. Its label switches between Mute tab and
+  Unmute tab with `aria-pressed` reflecting the state. The icon is emphasized
+  while the page is playing audio, including while muted. Mute belongs to that
+  tab only: switching tabs shows the destination tab's own state, a recreated
+  guest keeps the choice, and closing the tab discards it. Only the shipped
+  Browser toolbar can change this in-memory choice.
 
 - Browser address input accepts HTTP(S) URLs and scheme-less web hosts. A
   `localhost` or dotted hostname followed by a numeric port (for example,

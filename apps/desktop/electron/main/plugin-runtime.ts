@@ -106,6 +106,8 @@ import {
   type PluginComposerTransformMeta,
   type PluginWorkspaceInfo,
   BUILTIN_SPEECH_PROTOCOL_IDS,
+  isBrowserAction,
+  type BrowserAction,
   workPanelViews,
 } from "@pi-desktop/shared";
 import {
@@ -285,6 +287,8 @@ export type PluginPanelRequest = {
 };
 
 export type PluginPanelBridgeContext = {
+  /** Web contents identity supplied by the Main IPC handler. */
+  senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
 };
@@ -510,7 +514,8 @@ export type PluginHostServices = {
       sessionId?: string,
       tabId?: string,
     ) => Promise<unknown>;
-    action: (action: "back" | "forward" | "reload" | "stop", sessionId?: string, tabId?: string) => void;
+    action: (action: BrowserAction, sessionId?: string, tabId?: string) => void;
+    setAudioMutedFromChrome: (senderId: number | undefined, payload?: Record<string, unknown>) => { ok: boolean };
     setBounds: (pluginId: string, hole: unknown) => unknown;
     setVisible: (pluginId: string, visible: boolean) => void;
     getState: (sessionId?: string, tabId?: string) => unknown;
@@ -2727,6 +2732,9 @@ export class PluginRuntime {
         return this.invokeBrowser(loaded, "navigate", payload);
       case "browser.action":
         return this.invokeBrowser(loaded, "action", payload);
+      case "pi.browser.setAudioMuted":
+        this.assertPermission(loaded, "browser.cdp");
+        return this.services.browser?.setAudioMutedFromChrome(context?.senderId, payload);
       case "browser.setBounds":
         return this.invokeBrowser(loaded, "setBounds", payload);
       case "browser.setVisible":
@@ -5037,15 +5045,8 @@ export class PluginRuntime {
           path: payload?.path != null ? String(payload.path) : undefined,
         });
       case "action": {
-        const action = String(payload?.action ?? "");
-        if (
-          action === "back" ||
-          action === "forward" ||
-          action === "reload" ||
-          action === "stop"
-        ) {
-          api.action(action);
-        }
+        const action = payload?.action;
+        if (isBrowserAction(action)) api.action(action);
         return { ok: true };
       }
       case "setBounds":
@@ -6744,18 +6745,13 @@ export class PluginRuntime {
           });
           return result;
         },
-        action: (input: "back" | "forward" | "reload" | "stop" | { action?: string }) => {
+        action: (input: BrowserAction | { action?: string }) => {
           this.assertPermission(loaded, "browser.cdp");
           if (!this.services.browser) {
             throw apiError("UNAVAILABLE", "browser host missing");
           }
-          const action = typeof input === "string" ? input : String(input?.action ?? "");
-          if (
-            action === "back" ||
-            action === "forward" ||
-            action === "reload" ||
-            action === "stop"
-          ) {
+          const action = typeof input === "string" ? input : input?.action;
+          if (isBrowserAction(action)) {
             this.services.browser.action(action, this.browserSessionId(pluginId) ?? browserContext?.sessionId, browserContext?.tabId);
           }
         },

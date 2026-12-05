@@ -170,6 +170,11 @@ transcript store, remote provider copy, or browser-owned execution/queue.
 |---|---|
 | Project/session IDs, membership, labels, pins, archives, transcripts, turns, queue, pending interactions and their resolutions | Selected project/session, route, filters, sidebar expansion, scroll, focus and unsent draft |
 
+When a turn the WebUI admitted ends, Desktop re-reads that session's open
+conversation once, so the phone's prompt appears there. Turns started on Desktop
+already hold their live rows: their end re-reads nothing, whether or not the
+WebUI service is enabled.
+
 The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
 change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
 `/v1/sessions/:id/turns`, `/v1/turns/:id:interrupt|:cancel`, `…/organize`). It
