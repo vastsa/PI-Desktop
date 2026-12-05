@@ -828,6 +828,8 @@ fixtures; do not use a user's running instance.
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
   message. Work runs in B, not A; the other client continues the same ID/history.
+  When the phone's turn ends, Desktop's open B shows the phone prompt; a turn
+  started on Desktop ends without reloading Desktop's open conversation.
   Concurrent sends never start two active turns in a session. A losing send is
   queued only by request; otherwise its client sees busy and keeps the draft.
   Canceled work never runs and stop preserves partial output. Paging older
