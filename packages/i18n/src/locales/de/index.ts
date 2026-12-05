@@ -364,6 +364,8 @@ export const de = {
       "tokens": "{{tokens}} Tokens",
     },
     fileLineReferenceLimit: "Pro Nachricht sind bis zu {{count}} Verweise auf Dateizeilen möglich.",
+    browserElementFileLabel: "Seitenauswahl",
+    browserElementUnavailable: "Das ausgewählte Element kann dieser Unterhaltung gerade nicht hinzugefügt werden.",
     promptRetractionFailed: "Der Entwurf konnte nicht sicher wiederhergestellt werden. Der Gesprächsverlauf bleibt erhalten.",
     "tableActions": "Tabellenaktionen",
     "markdownPlainTextFallback": "Große Antworten werden zur besseren Reaktionsfähigkeit als Klartext angezeigt.",

@@ -364,6 +364,8 @@ export const fr = {
       "tokens": "{{tokens}} jetons",
     },
     fileLineReferenceLimit: "Vous pouvez ajouter jusqu’à {{count}} références à des lignes de fichier par message.",
+    browserElementFileLabel: "sélection-de-page",
+    browserElementUnavailable: "Impossible d’ajouter l’élément sélectionné à cette conversation pour le moment.",
     promptRetractionFailed: "Impossible de restaurer le brouillon en toute sécurité. La conversation a été conservée.",
     "tableActions": "Actions du tableau",
     "markdownPlainTextFallback": "La réponse volumineuse est affichée en texte brut pour préserver la réactivité.",

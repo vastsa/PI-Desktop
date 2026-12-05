@@ -35,7 +35,7 @@
         color: var(--fg);
       }
       body { padding-top: var(--pi-plugin-titlebar-height, 0px); overflow: hidden; }
-      button, input { font: inherit; color: inherit; }
+      button, input, textarea { font: inherit; color: inherit; }
       button {
         background: transparent;
         border: 0;
@@ -43,7 +43,7 @@
         cursor: pointer;
       }
       button:disabled { opacity: 0.35; cursor: default; }
-      button:focus-visible, input:focus-visible {
+      button:focus-visible, input:focus-visible, textarea:focus-visible {
         outline: 2px solid color-mix(in oklab, var(--accent) 58%, transparent);
         outline-offset: -2px;
       }
@@ -76,6 +76,34 @@
       .icon-btn[data-audible="true"], .icon-btn[aria-pressed="true"] { color: var(--fg); }
       .icon-btn[aria-pressed="true"] { background: color-mix(in oklab, var(--fg) 12%, transparent); }
       #mute[aria-pressed="true"] .mute-on, #mute:not([aria-pressed="true"]) .mute-off { display: none; }
+      form.url[hidden], .pick-bar[hidden], .icon-btn[hidden] { display: none; }
+      .pick-bar {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        align-items: center;
+        gap: 4px;
+        height: 28px;
+        padding: 0 3px 0 10px;
+        border: 1px solid color-mix(in oklab, var(--accent) 28%, transparent);
+        border-radius: 999px;
+        background: color-mix(in oklab, var(--fg) 4%, transparent);
+      }
+      .pick-status {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--muted);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .text-btn {
+        flex: 0 0 auto;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+      }
+      .text-btn:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); }
       form.url {
         display: flex;
         flex: 1;
@@ -131,6 +159,13 @@
         <form class="url" id="form">
           <input id="url" spellcheck="false" autocapitalize="off" autocorrect="off" />
         </form>
+        <div class="pick-bar" id="pick-bar" hidden>
+          <span class="pick-status" id="pick-status" role="status" aria-live="polite"></span>
+          <button type="button" class="text-btn" id="pick-cancel">Cancel</button>
+        </div>
+        <button type="button" class="icon-btn" id="pick" disabled aria-pressed="false" title="Select an element" aria-label="Select an element">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l5.5 15 2.2-6.3L19 10.5z"/><path d="M13 13l5 5"/></svg>
+        </button>
         <button type="button" class="icon-btn" id="mute" disabled aria-pressed="false" title="Mute tab" aria-label="Mute tab">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="mute-on" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="mute-off" d="M16 9l5 6M21 9l-5 6"/></svg>
         </button>
@@ -152,6 +187,10 @@
       const reload = document.getElementById("reload");
       const external = document.getElementById("external");
       const mute = document.getElementById("mute");
+      const pick = document.getElementById("pick");
+      const pickBar = document.getElementById("pick-bar");
+      const pickStatus = document.getElementById("pick-status");
+      const pickCancel = document.getElementById("pick-cancel");
       const form = document.getElementById("form");
       const input = document.getElementById("url");
       const guest = document.getElementById("guest");
@@ -182,6 +221,11 @@
           localFileBody: "Only existing local files can be opened.",
           emptyTitle: "No page open",
           emptyBody: "Enter an address, or preview an HTML file from the conversation.",
+          pick: "Select an element",
+          picking: "Click an element on the page · Esc to cancel",
+          pickCancel: "Cancel",
+          pickClose: "Close",
+          pickFailed: "Could not add the element to the chat",
         },
         zh: {
           back: "后退",
@@ -201,6 +245,11 @@
           localFileBody: "只能打开已存在的本地文件。",
           emptyTitle: "尚未打开页面",
           emptyBody: "输入地址，或从对话预览 HTML 文件。",
+          pick: "选择页面元素",
+          picking: "点击页面中的元素 · Esc 取消",
+          pickCancel: "取消",
+          pickClose: "关闭",
+          pickFailed: "无法把元素添加到对话",
         },
       };
 
@@ -222,9 +271,60 @@
         forward.setAttribute("aria-label", t("forward"));
         external.title = t("external");
         external.setAttribute("aria-label", t("external"));
+        pick.title = t("pick");
+        pick.setAttribute("aria-label", t("pick"));
         input.placeholder = t("placeholder");
         emptyTitle.textContent = t("emptyTitle");
         emptyBody.textContent = t("emptyBody");
+        renderPick();
+      };
+
+      // Element picking (#2393): the host runs inspect mode on the guest page.
+      // Clicking an element is the choice: Main adds it to the chat as an HTML
+      // file card and the address bar comes back, so the bar only shows the
+      // prompt or a failure. `pickRequest` drops replies from an older pick.
+      let pickRequest = 0;
+      let pickPhase = "idle";
+
+      function renderPick() {
+        const active = pickPhase !== "idle";
+        form.hidden = active;
+        pickBar.hidden = !active;
+        // The side panel is narrow; navigation yields its room to the pick status.
+        for (const button of [back, forward, reload]) button.hidden = active;
+        pick.setAttribute("aria-pressed", String(pickPhase === "picking"));
+        pickCancel.textContent = t(pickPhase === "failed" ? "pickClose" : "pickCancel");
+        pickStatus.textContent = pickPhase === "failed" ? t("pickFailed")
+          : pickPhase === "picking" ? t("picking") : "";
+      }
+
+      const setPickPhase = (phase) => {
+        pickPhase = phase;
+        renderPick();
+      };
+
+      const endPick = () => {
+        pickRequest += 1;
+        setPickPhase("idle");
+      };
+
+      const cancelPick = () => {
+        if (pickPhase === "idle") return;
+        const picking = pickPhase === "picking";
+        endPick();
+        if (picking) void bridge.invoke("browser.cancelElementPick");
+      };
+
+      const startPick = () => {
+        const request = ++pickRequest;
+        setPickPhase("picking");
+        bridge.invoke("browser.pickElement", navigationContext).then(() => {
+          if (request === pickRequest) endPick();
+        }).catch((error) => {
+          if (request !== pickRequest) return;
+          console.warn("[pi.browser] adding the picked element to the chat failed", error);
+          setPickPhase("failed");
+        });
       };
 
       const setBaseTheme = (appearance) => {
@@ -247,8 +347,11 @@
         if (contextChanged) {
           navigationRequest += 1;
           navigationContext = { sessionId: state.sessionId, tabId: state.tabId };
+          cancelPick();
         }
         started = Boolean(state?.url) && !state?.loadError;
+        if (!started && pickPhase === "picking") cancelPick();
+        pick.disabled = !started;
         empty.hidden = started && !state?.isLoading;
         const phase = state?.loadError === "ERR_ABORTED" ? "stopped" : state?.loadError ? "failed" : state?.isLoading ? "loading" : "empty";
         emptyTitle.textContent = t(`${phase}Title`);
@@ -302,6 +405,14 @@
         void bridge.invoke("pi.browser.setAudioMuted", { muted: !muted, ...navigationContext });
       });
       external.addEventListener("click", () => void bridge.invoke("browser.openExternal", navigationContext));
+      // While picking, the pressed button turns picking off; otherwise it starts a new pick.
+      pick.addEventListener("click", () => (pickPhase === "picking" ? cancelPick() : startPick()));
+      pickCancel.addEventListener("click", cancelPick);
+      window.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || pickPhase === "idle") return;
+        event.preventDefault();
+        cancelPick();
+      });
       input.addEventListener("focus", () => {
         inputFocused = true;
         input.select();
