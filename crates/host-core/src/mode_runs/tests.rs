@@ -138,6 +138,7 @@ pub(super) fn settle(
             tokens: 100,
             outcome,
             error: Some("PROVIDER_FAILED".into()),
+            handoff: None,
         },
     )
     .unwrap()
@@ -350,6 +351,8 @@ fn ask_gate_waits_for_approve_or_reject() {
             run_id: run.id.clone(),
             expected_revision: settled.run.revision - 1,
             action: ResolveAction::Approve,
+            artifact_revision: None,
+            feedback: None,
         },
     );
     assert_eq!(stale.unwrap_err().to_string(), "MODE_REVISION_CONFLICT");
@@ -360,6 +363,8 @@ fn ask_gate_waits_for_approve_or_reject() {
             run_id: run.id.clone(),
             expected_revision: settled.run.revision,
             action: ResolveAction::Reject,
+            artifact_revision: None,
+            feedback: None,
         },
     )
     .unwrap();
@@ -372,6 +377,8 @@ fn ask_gate_waits_for_approve_or_reject() {
             run_id: run.id.clone(),
             expected_revision: rejected.run.revision,
             action: ResolveAction::Approve,
+            artifact_revision: None,
+            feedback: None,
         },
     );
     assert_eq!(again.unwrap_err().to_string(), "MODE_NOT_AWAITING_APPROVAL");
@@ -387,6 +394,8 @@ fn ask_gate_waits_for_approve_or_reject() {
             run_id: run.id.clone(),
             expected_revision: settled.run.revision,
             action: ResolveAction::Approve,
+            artifact_revision: None,
+            feedback: None,
         },
     )
     .unwrap();

@@ -352,7 +352,7 @@ test("minimap hover magnification never measures geometry per dash", () => {
   assert.match(resize, /measureMagnifyCenters\(\)/);
 });
 
-test("minimap re-measures dash centers when the rail's own box changes", () => {
+test("minimap re-measures dash centers when the rail's own box changes", async () => {
   // The rail's height is `calc(var(--composer-dock-height) + 16px)` and the
   // composer republishes that variable on documentElement as its draft grows.
   // That moves every dash without changing the marker set and without a window
@@ -369,11 +369,11 @@ test("minimap re-measures dash centers when the rail's own box changes", () => {
   assert.match(railObserver, /cancelAnimationFrame\(frame\)/);
   // `overflows` gates whether the rail is mounted, so the observer must reattach.
   assert.match(railObserver, /\}, \[measureMagnifyCenters, overflows\]\)/);
-  // The composer is the source of that variable.
-  assert.match(
-    composer,
-    /setProperty\(\s*"--composer-dock-height"/,
-  );
+  // The measured reserve belongs to the whole dock (including both overlays).
+  const dock = await read("../src/components/ComposerDock.tsx");
+  assert.match(composer, /<ComposerDock\b/);
+  assert.match(dock, /observer\.observe\(dock\)/);
+  assert.match(dock, /document\.documentElement\.style\.setProperty\(\s*"--composer-dock-height"/);
 });
 
 test("motion feedback is composited, bounded, and accessible", () => {

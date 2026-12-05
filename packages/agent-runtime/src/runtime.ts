@@ -4436,7 +4436,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // exists only while this turn holds a run claim.
     const modeTools = [
       ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
-      ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
+      ...(this.mode === "plan" && !this.modeState.definition?.composition ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
     ];
     // Job controls are available without subagents. Contract modes retain
@@ -4548,7 +4548,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private rebuildToolCatalog(): void {
     const catalog = new Map<string, AgentTool>();
     for (const tool of this.buildToolDefinitions()) {
-      if (!this.isToolAllowedInMode(tool.name) && !retainModeToolDeclaration(tool.name)) continue;
+      if (!this.isToolAllowedInMode(tool.name) && (this.modeState.isWorkflowInspect() || !retainModeToolDeclaration(tool.name))) continue;
       // The execution mode is decided here, in one place, so no tool can grow
       // an accidental parallel batch: unknown tools remain sequential.
       // pi runs a whole batch sequentially when it holds one sequential tool;
@@ -4627,13 +4627,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private isToolAllowedInMode(name: string): boolean {
+    if (this.modeState.isWorkflowInspect()) {
+      return name === "Read" || name === "Glob" || name === "Grep"
+        || (name === COMPLETE_STAGE_TOOL_NAME && this.modeState.activeTurn !== undefined);
+    }
     if (this.modeState.isAgentLevel()) return true;
     // The contract level is read-only (Plan's hard deny, ADR mode-definitions
     // for every other contract mode or stage): inspection tools, plan-safe
     // plugin actions (ADR 0211), Plan's own submit tool, and CompleteStage
     // while this turn holds a run claim. Unknown modes fail closed here.
     if (this.isPlanSafePluginTool(name)) return true;
-    if (name === SUBMIT_TOOL_NAMES.plan) return this.mode === "plan";
+    if (name === SUBMIT_TOOL_NAMES.plan) return this.mode === "plan" && !this.modeState.definition?.composition;
     if (name === COMPLETE_STAGE_TOOL_NAME) return this.modeState.modeTurn !== undefined;
     return CONTRACT_ALLOWED_TOOL_NAMES.has(name);
   }
@@ -4807,6 +4811,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
       },
       runGateCommand: (request, signal, onUpdate) => this.runModeGateCommand(request, signal, onUpdate),
+      acceptSummary: (summary) => this.modeState.acceptWorkflowSummary(summary),
       // A terminal outcome ends the turn at the next boundary, the same way
       // a graceful Stop does.
       endTurn: () => {
@@ -9407,6 +9412,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           };
           if (!this.currentAssistant.providerReplay) delete this.currentAssistant.providerReplay;
           if (!this.currentAssistant.responseModelId) delete this.currentAssistant.responseModelId;
+          if (!failed && !aborted) this.modeState.recordWorkflowReply(nextText);
           this.emit({ type: "message_end", message: this.currentAssistant });
           this.liveCommentary = undefined;
           this.activeProviderRetryAttempt = 0;
@@ -9546,14 +9552,36 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         this.autonomousExecution = false;
         this.clearAgentActivity();
         this.reportMutationTermination();
+        const settledNormally = !this.turnHadError && !this.runCancelled;
+        const workflowHandoff = settledNormally ? this.modeState.workflowHandoff() : undefined;
+        const replyFallback = this.modeState.takeWorkflowReplyFallback();
+        if (settledNormally && replyFallback) this.publishWorkflowReply(replyFallback);
         this.emit({
           type: "agent_end",
           messageIds: [],
+          ...(workflowHandoff ? { workflowHandoff } : {}),
         });
         break;
       default:
         break;
     }
+  }
+
+  /** The accepted summary is transcript text, not another provider request or handoff. */
+  private publishWorkflowReply(summary: string): void {
+    const timestamp = Date.now();
+    const message: UiMessage = {
+      id: randomUUID(), role: "assistant", content: summary,
+      createdAt: new Date(timestamp).toISOString(), status: "complete",
+    };
+    const reply: AssistantMessage = {
+      role: "assistant", content: [{ type: "text", text: summary }], timestamp,
+      api: this.model.api, provider: this.model.provider, model: this.model.id,
+      stopReason: "stop", usage: usageToPi(undefined),
+    };
+    this.appendLiveEntry(message.id, reply);
+    this.setAgentMessages([...this.agent.state.messages, reply]);
+    this.emit({ type: "message_end", message });
   }
 
   /**
@@ -10137,7 +10165,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   /** Resolve attachments against the configuration of the running turn. */
-  steeringContext(expectedTurnId: string): { projectPath?: string; remoteWorkspace?: { hostKey: string; path: string }; supportsVision: boolean } {
+  steeringContext(expectedTurnId: string): { mode: string; projectPath?: string; remoteWorkspace?: { hostKey: string; path: string }; supportsVision: boolean } {
     if (
       this.disposed || !this.acceptingSteering || this.runCancelled ||
       this.turnHadError || !this.getStatus().isRunning ||
@@ -10148,7 +10176,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         errorCode: "TURN_NOT_FOUND",
       });
     }
-    return { projectPath: this.projectPath, ...(this.remoteWorkspace ? { remoteWorkspace: this.remoteWorkspace } : {}), supportsVision: this.model.input.includes("image") };
+    return { mode: this.mode, projectPath: this.projectPath, ...(this.remoteWorkspace ? { remoteWorkspace: this.remoteWorkspace } : {}), supportsVision: this.model.input.includes("image") };
   }
 
   steer(input: RuntimePrompt, expectedTurnId: string, message: UiMessage): { accepted: boolean; turnId: string } {

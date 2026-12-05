@@ -132,6 +132,7 @@ function fixture({ onTurnEnded } = {}) {
     },
   });
   const planRuntime = createPlanRuntime({
+    assertModeEnabled: async () => {},
     runtimeState,
     planState: { approvedExecutionDrain: null },
     logger: { app() {} },
@@ -577,8 +578,13 @@ test("queued Goal waits for mode settlement and retains its explicit startup ide
   await setImmediate();
   assert.equal(settling, true);
   assert.equal(f.prompts.length, 0, "mode accounting still holds the queue");
+  let released = false;
+  const waiter = f.coordination.waitForTurnSettlement(SESSION, FIRST_TURN).then(() => { released = true; });
+  await setImmediate();
+  assert.equal(released, false, "a late handoff waiter must join in-flight mode accounting");
   settled.resolve();
   await pending;
+  await waiter;
   await setImmediate();
   assert.equal(f.prompts[0].startGoal, true);
 });

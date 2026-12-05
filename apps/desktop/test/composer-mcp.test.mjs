@@ -58,6 +58,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
+    if (method === "modes.get") return { run: null };
     if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};

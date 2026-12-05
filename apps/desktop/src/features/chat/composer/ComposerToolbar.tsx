@@ -11,6 +11,7 @@ import {
 import { type AppState, useAppStore } from "../../../stores/app-store";
 import { ComposerModePicker } from "./ComposerModePicker";
 import { modeErrorMessage } from "../../modes/mode-run-model";
+import { useModesStore } from "../../modes/modes-store";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
 import { ComposerControlSlots } from "./ComposerControlSlots";
@@ -116,6 +117,9 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
+  const canInterruptGoal = useModesStore((state) => Boolean(workSessionId && state.runs[workSessionId]?.some(
+    (run) => run.modeId === "goal" && run.composition && run.activeTurnId,
+  )));
   return (
     <div className="composer-toolbar">
       <div className="composer-left">
@@ -145,18 +149,19 @@ export function ComposerToolbar({
           open={modeOpen}
           setOpen={setModeOpen}
           controlsBlocked={controlsBlocked}
+          canInterruptGoal={canInterruptGoal}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
             setPermissionOpen(false);
           }}
-          onSelect={async (next) => {
+          onSelect={async (next, timing) => {
             try {
               await configureActiveSession({
                 mode: next,
                 providerId,
                 modelId,
                 thinkingLevel,
-              });
+              }, timing);
             } catch (error) {
               // MODE_RUN_ACTIVE / MODE_NOT_FOUND are named, not shown raw.
               showToast(modeErrorMessage(t, error), {

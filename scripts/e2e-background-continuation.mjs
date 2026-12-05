@@ -8,6 +8,8 @@ import { dirname, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
 const { createBackgroundContinuationCoordinator } = await import("../apps/desktop/electron/main/runtime/background-continuations.ts");
+const { createModeCatalogService } = await import("../apps/desktop/electron/main/runtime/mode-catalog.ts");
+const { createModeRunCoordinator } = await import("../apps/desktop/electron/main/runtime/mode-runs.ts");
 const { createAgentHostBridge } = await import("../apps/desktop/electron/main/agent-host-bridge.ts");
 const { registerAgentIpc } = await import("../apps/desktop/electron/main/ipc/agent-ipc.ts");
 const { IPC } = await import("../packages/shared/dist/index.js");
@@ -59,10 +61,13 @@ try {
   await configureSession(host, owner, "agent", "auto");
   const { effective: commandShell } = await host.call("commandShells.list");
   const providerConfig = { id: "fixture", name: "Local deterministic fixture", baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, modelId: "fixture", apiKey: "", authKind: "none", apiStyle: "chat_completions", supportsReasoning: false, supportedThinkingLevels: ["off"] };
+  const catalog = createModeCatalogService({ dir: join(scratch, "data", "modes"), composedBuiltins: true });
+  const modeRuns = createModeRunCoordinator({ catalog, getHost: () => host });
   const sidecar = { setProjectInstructionRoot() {}, async call(method, params) {
     assert.equal(method, "agent.prompt"); starts.push(params.turnId);
     continuationRun = runtime.prompt({ text: params.content, backgroundCompletion: params.backgroundCompletion }, undefined, params.turnId).then(async () => {
       await endTurn(host, params.turnId); activeTurns.delete(owner.id);
+      await modeRuns.settleTurn(owner.id, params.turnId, { reason: "completed" });
     });
     return { accepted: true, turnId: params.turnId };
   } };
@@ -70,7 +75,7 @@ try {
   coordinator = createBackgroundContinuationCoordinator({ getHost: () => host, start: (sessionId, origin) => bridge.startBackgroundContinuation(sessionId, origin), isQuitting: () => false, log: (...args) => errors.push(args) });
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) }, getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => bridge,
-    modeRuns: { definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
+    modeRuns,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: join(scratch, "data"), activeTurns, activeTurnUsages: new Map(), completionNoticeTurns: new Set(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {}, isTurnDispatchable: (id, turn) => activeTurns.get(id) === turn, acquireSessionOperation: async () => () => {},
     resolveAgentRuntimeLaunch: async () => ({ workspaceRoot: workspace, providerId: "fixture", modelId: "fixture", sidecarParams: { sessionId: owner.id, mode: "agent", provider: providerConfig } }),
@@ -83,6 +88,11 @@ try {
   if (fixtureFailure) throw fixtureFailure;
   assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: job.id })).state, "running");
   await endTurn(host, first); activeTurns.delete(owner.id); settled = true;
+  // A pending job does not grant permission to enter a disabled Agent mode.
+  await catalog.setEnabled("agent", false);
+  await assert.rejects(bridge.startBackgroundContinuation(owner.id, { id: job.id, host }), { errorCode: "MODE_DISABLED" });
+  assert.equal(starts.length, 0);
+  await catalog.setEnabled("agent", true);
   await writeFile(join(workspace, "release"), "ready");
   // Same event-driven wake as wireHost; the harness exposes notifications as a log.
   let cursor = 0;
@@ -119,7 +129,7 @@ try {
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: pendingJob.id, timeoutMs: 1000 });
   await endTurn(host, source);
   assert.deepEqual((await host.call("backgroundContinuations.list", {})).tasks, []);
-  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default off", "disable revokes without killing process", "disabled launch rejected before registration"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "disabled Agent rejects background admission", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default off", "disable revokes without killing process", "disabled launch rejected before registration"] }, null, 2));
 } finally {
   clearInterval(wakeTimer); coordinator?.dispose(); await runtime?.dispose(); await host.stop(); await new Promise(resolve => provider.close(resolve));
 }

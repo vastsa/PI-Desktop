@@ -29,12 +29,12 @@ test("staged next-turn configuration merges per field instead of replacing", () 
   assert.match(merge, /if \(value !== undefined\) merged\[key\] = value;/);
   assert.match(
     sessionSlice,
-    /runtime\.pendingSessionConfigurations\.set\(\n\s*sessionId,\n\s*runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\n\s*config,\n\s*\),\n\s*\)/,
+    /runtime\.pendingSessionConfigurations\.set\(\s*sessionId,\s*runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\),?\s*\)/,
   );
   // The direct (idle) path folds a leftover staged entry under the new fields.
   assert.match(
     sessionSlice,
-    /const payload = runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\n\s*config,\n\s*\);\n\s*runtime\.pendingSessionConfigurations\.delete\(sessionId\);\n\s*const write = api\.configureSession\(sessionId, payload\)/,
+    /const payload = runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\);\s*runtime\.pendingSessionConfigurations\.delete\(sessionId\);\s*const write = api\.configureSession\(sessionId, payload\)/,
   );
 });
 

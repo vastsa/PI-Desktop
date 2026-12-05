@@ -114,7 +114,7 @@ test("running session configuration is queued for the next turn", () => {
   assert.match(store, /pendingSessionConfigurations = new Map/);
   assert.match(
     sessionSlice,
-    /get\(\)\.runningSessions\[sessionId\][\s\S]*runtime\.pendingSessionConfigurations\.set\(\n\s*sessionId,\n\s*runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,\n\s*\),\n\s*\)/,
+    /if \(\(!settledGoal && get\(\)\.runningSessions\[sessionId\]\) \|\| runtime\.sessionConfigurationFlushes\.has\(sessionId\)\) \{\s*runtime\.pendingSessionConfigurations\.set\(\s*sessionId,\s*runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\),?\s*\)/,
   );
   assert.match(sessionSlice, /applyOptimisticSessionConfiguration\(session, config\)/);
   assert.match(eventsSlice, /event\.type === "agent_end"[\s\S]*flushPendingSessionConfiguration\(envelope\.sessionId\)/);

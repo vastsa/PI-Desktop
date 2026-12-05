@@ -23,6 +23,7 @@ type Harness = {
   gates: ModeGateCommand[];
   endTurn: ReturnType<typeof vi.fn>;
   failTurn: ReturnType<typeof vi.fn>;
+  acceptSummary: ReturnType<typeof vi.fn>;
   tool: ReturnType<typeof createCompleteStageTool>;
 };
 
@@ -43,6 +44,7 @@ function harness(
   const gates: ModeGateCommand[] = [];
   const endTurn = vi.fn();
   const failTurn = vi.fn();
+  const acceptSummary = vi.fn();
   const tool = createCompleteStageTool({
     host: host as never,
     sessionId: "session-1",
@@ -51,10 +53,11 @@ function harness(
       gates.push(request);
       return options.gate ? options.gate(request) : { isError: false, text: "ok" };
     },
+    acceptSummary,
     endTurn,
     failTurn,
   });
-  return { host, gates, endTurn, failTurn, tool };
+  return { host, gates, acceptSummary, endTurn, failTurn, tool };
 }
 
 function text(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -231,7 +234,7 @@ describe("CompleteStage", () => {
     { status: "failed", gateIndex: 0, message: "Not ready", retriesLeft: 1, run: RUN },
   ])("ignores a stale %s outcome without running gates or ending a newer turn", async (outcome) => {
     const options = { claimed: true };
-    const { host, tool, gates, failTurn, endTurn } = harness({}, options);
+    const { host, tool, gates, acceptSummary, failTurn, endTurn } = harness({}, options);
     host.call.mockImplementation(async () => {
       options.claimed = false;
       return outcome;
@@ -239,7 +242,20 @@ describe("CompleteStage", () => {
     const result = await tool.execute("call-1", { summary: "Done" }) as { isError?: boolean };
     expect(result.isError).toBe(true);
     expect(gates).toEqual([]);
+    expect(acceptSummary).not.toHaveBeenCalled();
     expect(failTurn).not.toHaveBeenCalled();
+    expect(endTurn).not.toHaveBeenCalled();
+  });
+
+  it("does not publish a successful summary received after cancellation", async () => {
+    const controller = new AbortController();
+    const { host, tool, acceptSummary, endTurn } = harness({});
+    host.call.mockImplementation(async () => {
+      controller.abort();
+      return { status: "finished", run: RUN };
+    });
+    await expect(tool.execute("call-1", { summary: "Done" }, controller.signal)).rejects.toMatchObject({ errorCode: "TOOL_ABORTED" });
+    expect(acceptSummary).not.toHaveBeenCalled();
     expect(endTurn).not.toHaveBeenCalled();
   });
 

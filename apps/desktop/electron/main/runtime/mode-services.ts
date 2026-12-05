@@ -3,7 +3,7 @@
  * (ADR mode-definitions). Kept out of `index.ts` so the entry stays wiring.
  */
 import { IPC, type ModeCatalog } from "@pi-desktop/shared";
-import { DESKTOP_PRINCIPAL, type AgentHostBridge } from "../agent-host-bridge";
+import type { AgentHostBridge } from "../agent-host-bridge";
 import type { HostProcess } from "../host-process";
 import { createModeCatalogService, type ModeCatalogService } from "./mode-catalog";
 import { createModeRunCoordinator, type ModeRunCoordinator } from "./mode-runs";
@@ -12,6 +12,7 @@ export type ModeServices = { catalog: ModeCatalogService; runs: ModeRunCoordinat
 
 export function createModeServices(deps: {
   getHost: () => HostProcess | null;
+  waitForTurnSettlement: (sessionId: string, turnId: string) => Promise<void>;
   getAgentHostBridge: () => AgentHostBridge | null;
   getSidecar: () => { call<T = unknown>(method: string, params?: unknown): Promise<T> } | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -19,22 +20,24 @@ export function createModeServices(deps: {
   isQuitting: () => boolean;
 }): ModeServices {
   const catalog = createModeCatalogService({
+    composedBuiltins: true,
     logger: deps.logger,
     onChanged: (next: ModeCatalog) => deps.sendToRenderer(IPC.event.modesCatalogChanged, next),
   });
   const runs = createModeRunCoordinator({
     getHost: deps.getHost,
+    waitForTurnSettlement: deps.waitForTurnSettlement,
     catalog,
     startContinuation: async (sessionId, origin, content) => {
       const bridge = deps.getAgentHostBridge();
       if (!bridge) throw Object.assign(new Error("agent host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
       return bridge.startModeContinuation(sessionId, origin, content);
     },
-    abortTurn: async (sessionId) => {
+    abortTurn: async (sessionId, turnId) => {
       const bridge = deps.getAgentHostBridge();
-      const turnId = bridge?.observeWorkTarget(sessionId);
-      if (!bridge || !turnId) return;
-      await bridge.agentHost.interruptTurn(DESKTOP_PRINCIPAL, turnId);
+      if (!bridge) throw new Error("agent host unavailable");
+      // Mode claims, like collaboration receipts, hold durable IDs, not queue IDs.
+      await bridge.interruptSessionMessage(sessionId, turnId);
     },
     notifyTurn: async (sessionId, turnId, notice) => {
       const sidecar = deps.getSidecar();

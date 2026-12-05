@@ -72,6 +72,8 @@ export type CompleteStageToolDeps = {
     signal: AbortSignal | undefined,
     onUpdate: Parameters<AgentTool["execute"]>[3],
   ) => Promise<ModeGateRunResult>;
+  /** Receive a summary only after the Host accepts this stage's submission. */
+  acceptSummary?: (summary: string) => void;
   /** Ask the agent loop to end the turn at the next boundary. */
   endTurn: () => void;
   /** Fail this run turn: Host settlement must not treat it as normal completion. */
@@ -150,6 +152,10 @@ export function parseModeStageOutcome(value: unknown): ModeStageOutcome {
     case "blocked":
       if (typeof value.message !== "string") return invalid();
       break;
+    case "finished":
+    case "awaiting_approval":
+      if (value.unmetReason !== undefined && (typeof value.unmetReason !== "string" || !value.unmetReason.trim())) return invalid();
+      break;
     default:
       break;
   }
@@ -185,8 +191,10 @@ export function describeStageOutcome(outcome: Exclude<ModeStageOutcome, { status
     case "blocked":
       return `The stage is blocked: ${outcome.message}\nThe run waits for the user; this turn ends now.`;
     case "awaiting_approval":
+      if (outcome.unmetReason) return `${outcome.unmetReason}\nThe next stage waits for the user to confirm start; this turn ends now.`;
       return "The stage's checks passed and it now awaits the user's approval; this turn ends now.";
     case "finished":
+      if (outcome.unmetReason) return `${outcome.unmetReason}\nThe run ended on its unmet branch; this turn ends now.`;
       return "All exit checks passed and the run is finished; this turn ends now.";
   }
 }
@@ -308,12 +316,17 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
         }
       }
       if (!ownsContext()) return staleResult();
+      if (signal?.aborted) throw abortedError();
 
       const text = describeStageOutcome(outcome);
       // A failed check is a failed completion attempt; the turn goes on so
       // the model can fix the cause and call again.
       if (outcome.status === "failed") {
         return textResult(text, { outcome, gates }, { isError: true });
+      }
+      if (outcome.status === "advanced"
+        || ((outcome.status === "finished" || outcome.status === "awaiting_approval") && !outcome.unmetReason)) {
+        deps.acceptSummary?.(params.summary);
       }
       deps.endTurn();
       return textResult(text, { outcome, gates }, { terminate: true });

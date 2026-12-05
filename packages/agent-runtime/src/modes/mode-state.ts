@@ -42,6 +42,8 @@ export class RuntimeModeState {
   private turn?: ModeTurnContext;
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
+  private workflowReply?: string;
+  private acceptedWorkflowSummary?: string;
   private enterInjects: string[] = [];
   private compactionInjects: string[] = [];
   /** The context window was compacted at least once (restored or live). */
@@ -87,6 +89,10 @@ export class RuntimeModeState {
     return this.level() === "agent";
   }
 
+  isWorkflowInspect(): boolean {
+    return this.currentDefinition?.composition !== undefined && this.level() === "contract";
+  }
+
   offersAgentModeOnlyTools(): boolean {
     return offersAgentModeOnlyTools(this.currentModeId);
   }
@@ -113,6 +119,8 @@ export class RuntimeModeState {
    */
   async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader): Promise<boolean> {
     const hadPromptState = Boolean(this.turn);
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.epoch += 1;
     const epoch = this.epoch;
     this.turn = turn && this.currentDefinition ? turn : undefined;
@@ -140,6 +148,31 @@ export class RuntimeModeState {
   endTurn(): void {
     this.turnActive = false;
     this.closeoutRequests = undefined;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
+  }
+
+  recordWorkflowReply(text: string): void {
+    if (this.activeComposition() && text.trim()) this.workflowReply = Array.from(text).slice(-8192).join("");
+  }
+
+  workflowHandoff(): string | undefined {
+    return this.activeComposition()?.output.history ? this.workflowReply : undefined;
+  }
+
+  acceptWorkflowSummary(summary: string): void {
+    if (this.activeComposition()?.roundReplyFallback && !this.closingOut) this.acceptedWorkflowSummary = summary;
+  }
+
+  takeWorkflowReplyFallback(): string | undefined {
+    const summary = this.acceptedWorkflowSummary;
+    this.acceptedWorkflowSummary = undefined;
+    return this.activeTurn && !this.closingOut && !this.workflowReply ? summary : undefined;
+  }
+
+  private activeComposition() {
+    const turn = this.activeTurn;
+    return turn && this.currentDefinition ? modeStage(this.currentDefinition, turn.stageId)?.composition : undefined;
   }
 
   /**
@@ -214,6 +247,8 @@ export class RuntimeModeState {
     this.inputEdited = false;
     this.turn = undefined;
     this.turnActive = false;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.enterInjects = [];
     this.compactionInjects = [];
   }

@@ -40,7 +40,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function rejectUnknownKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>, at: string, ctx: Ctx): void {
+function rejectUnknownKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>, at: string, ctx: Pick<Ctx, "errors">): void {
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) ctx.errors.push(`${at}${at ? "." : ""}${key}: unknown key`);
   }
@@ -66,7 +66,7 @@ function readString(value: unknown, at: string, ctx: Ctx, opts: { maxChars?: num
   return text;
 }
 
-function readInteger(value: unknown, at: string, ctx: Ctx, min: number, max: number): number | undefined {
+function readInteger(value: unknown, at: string, ctx: Pick<Ctx, "errors">, min: number, max: number): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
     ctx.errors.push(`${at}: expected an integer from ${min} to ${max}`);
@@ -84,7 +84,7 @@ function readPermission(value: unknown, at: string, ctx: Ctx): ModePermission | 
 
 type VariableScope = { input: boolean; artifacts: boolean };
 
-function checkVariables(text: string, at: string, scope: VariableScope, artifactIds: ReadonlySet<string>, ctx: Ctx): void {
+export function checkVariables(text: string, at: string, scope: VariableScope, artifactIds: ReadonlySet<string>, ctx: Pick<Ctx, "errors">): void {
   for (const match of text.matchAll(VARIABLE_RE)) {
     const name = match[1];
     if (name === "run.id") continue;
@@ -160,7 +160,7 @@ function readArtifacts(value: unknown, templates: Readonly<Record<string, string
   return artifacts;
 }
 
-function readBudget(value: unknown, ctx: Ctx): ModeBudget {
+export function readModeBudget(value: unknown, ctx: Pick<Ctx, "errors">, minTokens: number = MODE_LIMITS.minTokens): ModeBudget {
   const budget: ModeBudget = { maxTurns: MODE_LIMITS.defaultMaxTurns, maxTokens: null };
   if (value === undefined) return budget;
   if (!isPlainObject(value)) {
@@ -171,7 +171,7 @@ function readBudget(value: unknown, ctx: Ctx): ModeBudget {
   if (value.maxTurns === null) budget.maxTurns = null;
   else budget.maxTurns = readInteger(value.maxTurns, "budget.maxTurns", ctx, 1, MODE_LIMITS.maxTurns) ?? budget.maxTurns;
   if (value.maxTokens !== undefined && value.maxTokens !== null) {
-    budget.maxTokens = readInteger(value.maxTokens, "budget.maxTokens", ctx, MODE_LIMITS.minTokens, Number.MAX_SAFE_INTEGER) ?? null;
+    budget.maxTokens = readInteger(value.maxTokens, "budget.maxTokens", ctx, minTokens, Number.MAX_SAFE_INTEGER) ?? null;
   }
   return budget;
 }
@@ -323,7 +323,7 @@ function checkCycles(stages: readonly ModeStage[], ctx: Ctx): void {
     if (breaks.has(stage.id)) continue;
     const targets = [
       ...(stage.next ? [stage.next] : []),
-      ...stage.exit.flatMap((gate) => gate.kind !== "ask" && gate.onFail.goto ? [gate.onFail.goto] : []),
+      ...stage.exit.flatMap((gate) => "onFail" in gate && gate.onFail.goto ? [gate.onFail.goto] : []),
     ].filter((target) => !breaks.has(target));
     edges.set(stage.id, targets);
   }
@@ -347,7 +347,7 @@ function checkReferences(stages: readonly ModeStage[], ctx: Ctx): void {
   for (const stage of stages) {
     if (stage.next !== undefined && !ids.has(stage.next)) ctx.errors.push(`stages.${stage.id}.next: unknown stage "${stage.next}"`);
     stage.exit.forEach((gate, index) => {
-      if (gate.kind !== "ask" && gate.onFail.goto !== undefined && !ids.has(gate.onFail.goto)) {
+      if ("onFail" in gate && gate.onFail.goto !== undefined && !ids.has(gate.onFail.goto)) {
         ctx.errors.push(`stages.${stage.id}.exit[${index}].onFail.goto: unknown stage "${gate.onFail.goto}"`);
       }
     });
@@ -361,7 +361,7 @@ function checkReferences(stages: readonly ModeStage[], ctx: Ctx): void {
     const stage = stages.find((entry) => entry.id === id);
     if (!stage) continue;
     if (stage.next) queue.push(stage.next);
-    for (const gate of stage.exit) if (gate.kind !== "ask" && gate.onFail.goto) queue.push(gate.onFail.goto);
+    for (const gate of stage.exit) if ("onFail" in gate && gate.onFail.goto) queue.push(gate.onFail.goto);
   }
   for (const stage of stages) {
     if (!reachable.has(stage.id)) ctx.warnings.push(`stages.${stage.id}: unreachable from the first stage`);
@@ -420,7 +420,7 @@ export function parseModeDefinition(frontmatter: unknown, body: string, options:
       }
     }
     checkVariables(prompt, "body", { input: true, artifacts: true }, artifactIds, ctx);
-    budget = readBudget(raw.budget, ctx);
+    budget = readModeBudget(raw.budget, ctx);
     const declaredReturn = readString(raw.returnTo, "returnTo", ctx);
     if (declaredReturn !== undefined) {
       if (!ID_RE.test(declaredReturn)) ctx.errors.push(`returnTo: invalid mode id "${declaredReturn}"`);

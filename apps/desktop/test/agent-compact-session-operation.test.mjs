@@ -6,6 +6,7 @@ import ts from "typescript";
 import * as hostRuntime from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
+import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
 
 function load(relative, imports) {
   const file = new URL(relative, import.meta.url);
@@ -72,7 +73,7 @@ function buildHarness({ hostCall, sidecarCall }) {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
     },
-    "../runtime/goal-start": { goalPromptMode: () => null, goalStartRequested: () => false },
+    "../runtime/goal-start": { goalPromptMode: (mode) => mode, goalStartRequested: () => false },
     "@pi-desktop/agent-runtime": { expandSlashInvocation: () => null, visionFromModelConfig: () => null },
     "../prompt-attachments": {
       appendPromptFallbackPaths: () => [],
@@ -119,7 +120,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     optionalWorkspaceRoot: async () => null,
     composerCommandService: { buildComposerCommands: async () => [] },
     loadComposerTemplatesCached: async () => [],
-    modeRuns: {},
+    modeRuns: builtinModeRuns,
   });
   return { handlers, activeTurns };
 }
