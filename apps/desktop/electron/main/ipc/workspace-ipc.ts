@@ -6,7 +6,7 @@ import {
   type ComposerTemplate,
   loadComposerTemplates,
 } from "@pi-desktop/agent-runtime";
-import { collectWorkspaceDiff, 
+import { collectWorkspaceDiff,
   isAttachmentBlobRef,
   listDir,
   readOpenableFile,
