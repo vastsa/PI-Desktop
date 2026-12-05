@@ -608,6 +608,28 @@ fn acknowledged_manifest(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static APPLY_CAPTURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn capture_for_apply(
+    st: &mut AppState,
+    config: &StoredConfig,
+    key: &VaultKey,
+) -> Result<LocalSnapshot> {
+    #[cfg(test)]
+    APPLY_CAPTURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    domains::capture(
+        st,
+        key,
+        &selection(config),
+        config.include_secrets,
+        &config.plugin_intents,
+        &identity_overrides(config),
+    )
+}
+
 fn apply_bundle_locked(
     st: &mut AppState,
     config: &mut StoredConfig,
@@ -621,6 +643,16 @@ fn apply_bundle_locked(
     // snapshot capture cannot be overwritten merely because the candidate
     // ID is new.
     let local_map = logical_manifest_map(Some(local_before));
+    // Capture the live local state once under the exclusive AppState lock
+    // instead of re-capturing inside the per-entity loop: `domains::capture`
+    // scans and hashes every selected domain on disk and in SQLite, so calling
+    // it per entity is O(N^2) and starves the global AppState lock for tens of
+    // minutes on large snapshots. No other RPC can mutate AppState while this
+    // function holds `&mut AppState`; only refresh if a later ready candidate
+    // targets a logical entity already mutated earlier in this loop.
+    let mut current = capture_for_apply(st, config, key)?;
+    let mut current_map = logical_manifest_map(Some(&current.manifest));
+    let mut mutated_logical_keys = BTreeSet::new();
     let mut applied = BTreeSet::new();
     let mut staged = bundle.clone();
     let mut entities = bundle.manifest.entities.iter().collect::<Vec<_>>();
@@ -637,15 +669,11 @@ fn apply_bundle_locked(
         }
         let key_id = entity_key(entity);
         let logical_key = logical_entity_key(entity);
-        let current = domains::capture(
-            st,
-            key,
-            &selection(config),
-            config.include_secrets,
-            &config.plugin_intents,
-            &identity_overrides(config),
-        )?;
-        let current_map = logical_manifest_map(Some(&current.manifest));
+        if mutated_logical_keys.contains(&logical_key) {
+            current = capture_for_apply(st, config, key)?;
+            current_map = logical_manifest_map(Some(&current.manifest));
+            mutated_logical_keys.clear();
+        }
         if let Some(before) = local_map.get(&logical_key) {
             if entity.deleted && before.deleted && !current_map.contains_key(&logical_key) {
                 // The local snapshot already represented this tombstone and
@@ -678,6 +706,7 @@ fn apply_bundle_locked(
         match apply_entity(st, config, &staged, entity) {
             Ok(()) => {
                 applied.insert(key_id);
+                mutated_logical_keys.insert(logical_key);
             }
             Err(error) => {
                 if let Some(reason) = deferred_apply_reason(&error) {
@@ -696,14 +725,11 @@ fn apply_bundle_locked(
         .filter(|item| !item.approved)
         .cloned()
         .collect();
-    let after = domains::capture(
-        st,
-        key,
-        &selection(config),
-        config.include_secrets,
-        &config.plugin_intents,
-        &identity_overrides(config),
-    )?;
+    let after = if mutated_logical_keys.is_empty() {
+        current
+    } else {
+        capture_for_apply(st, config, key)?
+    };
     let previous = baseline::load(st, key)?;
     let applied_logical = bundle
         .manifest
@@ -772,4 +798,200 @@ pub(crate) fn recover_import_journal(
         .or_else(|| base.clone())
         .unwrap_or_else(empty_manifest);
     apply_bundle_locked(st, config, key, base.as_ref(), &local_before, bundle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_config_and_key() -> Result<(StoredConfig, VaultKey)> {
+        let (header, key) = create_vault("test-passphrase", "test-vault")?;
+        let mut categories = BTreeMap::new();
+        categories.insert(domains::DOMAIN_PLUGINS.to_string(), true);
+        let config = StoredConfig {
+            format: FORMAT.into(),
+            version: 1,
+            connection: S3Connection {
+                endpoint: "https://example.invalid".into(),
+                region: "us-east-1".into(),
+                bucket: "bucket".into(),
+                prefix: "prefix".into(),
+                access_key_id: "key".into(),
+                path_style: true,
+            },
+            mode: SyncMode::Sync,
+            state_id: new_device_id(),
+            device_label: "test-device".into(),
+            device_id: new_device_id(),
+            categories,
+            include_secrets: false,
+            include_memory: false,
+            automatic_sync: false,
+            enabled: true,
+            paused: false,
+            vault_id: header.vault_id.clone(),
+            vault_header: header,
+            last_run_at: None,
+            last_success_at: None,
+            last_revision_id: None,
+            last_error: None,
+            last_error_code: None,
+            last_local_digest: None,
+            local_change_seen_at: None,
+            retry_count: 0,
+            next_retry_at: None,
+            project_mappings: BTreeMap::new(),
+            project_group_mappings: BTreeMap::new(),
+            dismissed: BTreeMap::new(),
+            resolved_conflicts: Vec::new(),
+            plugin_intents: BTreeMap::new(),
+            recovery_points: Vec::new(),
+        };
+        Ok((config, key))
+    }
+
+    fn plugin_entity(entity_id: &str, plugin_id: &str, version: &str) -> PortableEntity {
+        let mut entity = PortableEntity {
+            domain: domains::DOMAIN_PLUGINS.into(),
+            entity_id: entity_id.into(),
+            label: plugin_id.into(),
+            deleted: false,
+            requires_approval: false,
+            secret_bearing: false,
+            mapping_required: false,
+            digest: String::new(),
+            payload: json!({
+                "id": plugin_id,
+                "version": version,
+                "enabled": true,
+            }),
+            resource_ids: Vec::new(),
+        };
+        domains::refresh_digest(&mut entity);
+        entity
+    }
+
+    #[test]
+    fn apply_bundle_captures_once_per_batch_and_preserves_conflict_safety() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut st = AppState::open(dir.path())?;
+        let (mut config, key) = test_config_and_key()?;
+        save_config(&st, &config)?;
+
+        let local_before = domains::capture(
+            &mut st,
+            &key,
+            &selection(&config),
+            config.include_secrets,
+            &config.plugin_intents,
+            &identity_overrides(&config),
+        )?
+        .manifest;
+
+        // Simulate a concurrent local edit made after `local_before` was captured.
+        config
+            .plugin_intents
+            .insert("concurrent.plugin".into(), json!({"id":"concurrent.plugin","version":"local-edit","enabled":true}));
+
+        let mut entities: Vec<PortableEntity> = (0..25)
+            .map(|i| plugin_entity(&format!("plugin:p.{i}"), &format!("p.{i}"), "1.0.0"))
+            .collect();
+        entities.push(plugin_entity(
+            "plugin:concurrent.plugin",
+            "concurrent.plugin",
+            "remote-edit",
+        ));
+
+        let manifest = RevisionManifest {
+            format: REVISION_FORMAT.into(),
+            version: 1,
+            revision_id: "rev-1".into(),
+            parents: Vec::new(),
+            created_at: Utc::now().to_rfc3339(),
+            entities,
+            resource_ids: Vec::new(),
+        };
+        let bundle = PendingBundle {
+            manifest,
+            local_before: Some(local_before.clone()),
+            resources: BTreeMap::new(),
+            approvals: Vec::new(),
+            conflicts: Vec::new(),
+            journal_state: "applying".into(),
+            remote_revision_id: "rev-1".into(),
+        };
+
+        APPLY_CAPTURE_CALLS.with(|c| c.set(0));
+        apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+        let first_pass_captures = APPLY_CAPTURE_CALLS.with(|c| c.get());
+        // 1 capture before the loop + 1 capture after mutations (NOT 26 + 1).
+        assert_eq!(first_pass_captures, 2);
+        assert_eq!(config.plugin_intents.len(), 26);
+        assert_eq!(
+            config.plugin_intents["concurrent.plugin"]["version"],
+            "local-edit"
+        );
+        assert_eq!(config.plugin_intents["p.24"]["version"], "1.0.0");
+
+        // Re-applying an already-matching snapshot should reuse `current` as `after` (1 capture).
+        let local_now = domains::capture(
+            &mut st,
+            &key,
+            &selection(&config),
+            config.include_secrets,
+            &config.plugin_intents,
+            &identity_overrides(&config),
+        )?
+        .manifest;
+        let noop_bundle = PendingBundle {
+            manifest: local_now.clone(),
+            local_before: Some(local_now.clone()),
+            resources: BTreeMap::new(),
+            approvals: Vec::new(),
+            conflicts: Vec::new(),
+            journal_state: "applying".into(),
+            remote_revision_id: "rev-2".into(),
+        };
+        APPLY_CAPTURE_CALLS.with(|c| c.set(0));
+        apply_bundle_locked(&mut st, &mut config, &key, None, &local_now, &noop_bundle)?;
+        assert_eq!(APPLY_CAPTURE_CALLS.with(|c| c.get()), 1);
+
+        // Two ready conflict candidates for the same logical entity must refresh once
+        // on the second candidate so only the first wins.
+        let before_dup = domains::capture(
+            &mut st,
+            &key,
+            &selection(&config),
+            config.include_secrets,
+            &config.plugin_intents,
+            &identity_overrides(&config),
+        )?
+        .manifest;
+        let dup_bundle = PendingBundle {
+            manifest: RevisionManifest {
+                format: REVISION_FORMAT.into(),
+                version: 1,
+                revision_id: "rev-3".into(),
+                parents: Vec::new(),
+                created_at: Utc::now().to_rfc3339(),
+                entities: vec![
+                    plugin_entity("plugin:dup.plugin:local", "dup.plugin", "v-local"),
+                    plugin_entity("plugin:dup.plugin:remote", "dup.plugin", "v-remote"),
+                ],
+                resource_ids: Vec::new(),
+            },
+            local_before: Some(before_dup.clone()),
+            resources: BTreeMap::new(),
+            approvals: Vec::new(),
+            conflicts: Vec::new(),
+            journal_state: "applying".into(),
+            remote_revision_id: "rev-3".into(),
+        };
+        APPLY_CAPTURE_CALLS.with(|c| c.set(0));
+        apply_bundle_locked(&mut st, &mut config, &key, None, &before_dup, &dup_bundle)?;
+        // 1 initial + 1 refresh on duplicate logical key (no mutation on second -> reused as after).
+        assert_eq!(APPLY_CAPTURE_CALLS.with(|c| c.get()), 2);
+        assert_eq!(config.plugin_intents["dup.plugin"]["version"], "v-local");
+        Ok(())
+    }
 }
