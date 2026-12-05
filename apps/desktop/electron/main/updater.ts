@@ -583,7 +583,16 @@ export class AppUpdaterController {
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 100 : undefined,
-        dismissed: this.dismissedVersion === info.version,
+        // Keep THIS version's banner visibility exactly as it stands: a
+        // session banner dismissal stays hidden through the completion event,
+        // and a manual check that re-surfaced the banner keeps it visible
+        // (#2740 review). Only a different release falls back to the restored
+        // opt-out marker. Visibility is independent of delivery, which is
+        // decided by `automatic` above.
+        dismissed:
+          this.state.availableVersion === info.version
+            ? this.state.dismissed
+            : this.restoredOptOutVersion === info.version,
         manualReminder: automatic
           ? false
           : this.manualReminderFor(info.version),
@@ -649,7 +658,11 @@ export class AppUpdaterController {
         this.state.status !== "checking" &&
         this.bannerDismissedVersion === this.state.availableVersion
       ) {
-        this.bannerDismissedVersion = undefined;
+        // The banner is back, but the session marker must survive: a later
+        // completion event still has to know this was a session banner
+        // dismissal (banner-only), not a restored historical opt-out —
+        // otherwise it falls back to `dismissedVersion` and mistakes this
+        // session's choice for the old exit preference (#2740 review).
         if (this.state.dismissed) this.setState({ dismissed: false });
       }
       return this.state;

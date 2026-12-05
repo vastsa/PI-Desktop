@@ -183,6 +183,83 @@ test("a manual check re-surfaces the banner during an active download", async ()
   assert.equal(updater.autoInstallOnAppQuit, true);
   assert.deepEqual(updater.cancellations, []);
   assert.deepEqual(persisted, ["0.16.1"]);
+
+  // #2740 review: the download still completes. The session banner dismissal
+  // is not a restored exit preference, so the completion event must land on
+  // `downloaded` with the banner visible — the manual check that cleared the
+  // session marker's *visibility* must not turn this into the old opt-out.
+  updater.emit("update-downloaded", {
+    version: "0.16.1",
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  const afterCompletion = controller.getState();
+  assert.equal(afterCompletion.status, "downloaded");
+  assert.equal(afterCompletion.dismissed, false);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  controller.dispose();
+});
+
+// #2740 review: the persisted opt-out keeps the old guard through the
+// completion event — no session banner dismissal ever existed here, so the
+// completion event must not promote to `downloaded` nor enable
+// install-on-quit without an explicit user action.
+test("a completion event for a restored opt-out keeps the settled available state", async () => {
+  const updater = new FakeUpdater();
+  const { controller } = createController({
+    updater,
+    settings: { updatePreference: "automatic", updateDismissedVersion: "0.16.1" },
+  });
+
+  await controller.check();
+  assert.equal(controller.getState().status, "available");
+  assert.equal(controller.getState().dismissed, true);
+
+  // A late `update-downloaded` event (e.g. a staged installer from the
+  // previous session) must not flip the settled state or enable
+  // install-on-quit.
+  updater.emit("update-downloaded", {
+    version: "0.16.1",
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  const state = controller.getState();
+  assert.equal(state.status, "available");
+  assert.equal(state.dismissed, true);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  controller.dispose();
+});
+
+// #2740 review (silent completion): closing the banner and letting the
+// download finish WITHOUT an intervening manual check must keep the banner
+// hidden — the completion event preserves the same-version dismissal state
+// while still settling to `downloaded` and keeping install-on-quit.
+test("a silent completion keeps a session-dismissed banner hidden", async () => {
+  const updater = new FakeUpdater();
+  const { controller } = createController({ updater });
+
+  await controller.check();
+  assert.deepEqual(updater.downloadStarts, ["0.16.1"]);
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  // No manual check here — the download just completes.
+  updater.emit("update-downloaded", {
+    version: "0.16.1",
+    files: [],
+    path: "",
+    sha512: "",
+    releaseDate: "2026-10-03T00:00:00.000Z",
+  });
+  const state = controller.getState();
+  assert.equal(state.status, "downloaded");
+  assert.equal(state.dismissed, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
   controller.dispose();
 });
 
