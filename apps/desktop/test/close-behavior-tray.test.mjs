@@ -170,8 +170,32 @@ test("Windows sizes the tray icon to the primary display's physical DPI", async 
   assert.match(lifecycle, /if \(process\.platform !== "win32"\) return \{ width: 16, height: 16 \};/);
   const create = lifecycle.slice(lifecycle.indexOf("function createTray()"));
   const body = create.slice(0, create.indexOf("function resetMenuRendererReady"));
-  assert.match(body, /source\.resize\(trayIconSize\(\)\)/);
+  assert.match(body, /const size = trayIconSize\(\);/);
+  assert.match(body, /source\.resize\(size\)/);
   assert.doesNotMatch(body, /resize\(\{\s*width: process\.platform/);
+});
+
+test("Windows tray icon refreshes when the display scale changes at runtime", async () => {
+  // issue #2784 follow-up: the icon is built at startup scale, and the shell
+  // keeps stretching it after a runtime 100% → 200% change unless the bitmap
+  // is rebuilt and swapped via setImage. The size check must skip no-op
+  // topology events.
+  const lifecycle = await readMainModule("bootstrap/app-lifecycle.ts");
+  assert.match(lifecycle, /function refreshTrayIconOnDpiChange\(\)/);
+  const refresh = lifecycle.slice(
+    lifecycle.indexOf("function refreshTrayIconOnDpiChange()"),
+    lifecycle.indexOf("function createTray()"),
+  );
+  assert.match(refresh, /if \(!state\.tray \|\| size\.width === trayIconSizePx\) return;/);
+  assert.match(refresh, /state\.tray\.setImage\(source\.resize\(size\)\)/);
+  assert.match(refresh, /trayIconSizePx = size\.width;/);
+  const create = lifecycle.slice(lifecycle.indexOf("function createTray()"));
+  const body = create.slice(0, create.indexOf("function resetMenuRendererReady"));
+  assert.match(body, /trayIconSizePx = size\.width;/);
+  assert.match(
+    body,
+    /if \(process\.platform === "win32"\) \{[\s\S]*screen\.on\("display-metrics-changed", refreshTrayIconOnDpiChange\)[\s\S]*screen\.on\("display-added", refreshTrayIconOnDpiChange\)[\s\S]*screen\.on\("display-removed", refreshTrayIconOnDpiChange\)/,
+  );
 });
 
 test("lifecycle dialog responses stay bound to the ready main renderer", async () => {

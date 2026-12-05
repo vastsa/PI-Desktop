@@ -120,6 +120,7 @@ export function createApplicationLifecycle({
     logger,
   });
   let trayActivationGeneration = 0;
+  let trayIconSizePx = 0;
 
   function applyDevelopmentBranding() {
     if (process.platform !== "darwin" || !isDevelopmentBuild || !app.dock) return;
@@ -258,27 +259,51 @@ export function createApplicationLifecycle({
     );
   }
 
-  function createTray() {
-    if (state.tray) return;
+  function loadTraySource() {
     const iconPath = trayIconPath();
     if (!iconPath) {
-    logger.app("lifecycle", "warn", "tray icon missing", {
+      logger.app("lifecycle", "warn", "tray icon missing", {
         data: { packaged: app.isPackaged, resourcesPath: process.resourcesPath },
       });
-      return;
+      return null;
     }
 
     const source = nativeImage.createFromPath(iconPath);
     if (source.isEmpty()) {
-    logger.app("lifecycle", "warn", "tray icon could not be loaded", {
+      logger.app("lifecycle", "warn", "tray icon could not be loaded", {
         data: { iconPath },
       });
-      return;
+      return null;
     }
-    const icon = source.resize(trayIconSize());
+    return source;
+  }
+
+  /**
+   * Rebuild the tray bitmap when the primary display's scale changes at
+   * runtime (user changes Windows display scaling, or the primary display
+   * itself changes). Without this the shell keeps stretching the icon created
+   * at startup scale (issue #2784). The size check makes repeated topology
+   * events cheap no-ops while the effective size is unchanged.
+   */
+  function refreshTrayIconOnDpiChange() {
+    const size = trayIconSize();
+    if (!state.tray || size.width === trayIconSizePx) return;
+    const source = loadTraySource();
+    if (!source) return;
+    state.tray.setImage(source.resize(size));
+    trayIconSizePx = size.width;
+  }
+
+  function createTray() {
+    if (state.tray) return;
+    const source = loadTraySource();
+    if (!source) return;
+    const size = trayIconSize();
+    const icon = source.resize(size);
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);
+    trayIconSizePx = size.width;
     state.tray.setToolTip(APP_NAME);
     // macOS single-click opens its attached menu without focusing/reading a conversation.
     // mouse-enter/move/leave replace the native NSStatusItem with a custom view,
@@ -291,6 +316,15 @@ export function createApplicationLifecycle({
     state.tray.on("double-click", restoreMainWindow);
     updateTrayMenu();
     void traySessions.refresh();
+    if (process.platform === "win32") {
+      // Same topology events as the window minimum-size reconciliation: a
+      // scale change fires display-metrics-changed, a primary-display switch
+      // fires display-added/removed. The refresh no-ops when the size is
+      // unchanged. The tray lives for the app lifetime, so no removal.
+      screen.on("display-metrics-changed", refreshTrayIconOnDpiChange);
+      screen.on("display-added", refreshTrayIconOnDpiChange);
+      screen.on("display-removed", refreshTrayIconOnDpiChange);
+    }
   }
 
 
