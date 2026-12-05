@@ -24,8 +24,9 @@ mod window_snap_rpc;
 mod worktree_rpc;
 
 #[cfg(test)]
+mod project_group_delete_tests;
+#[cfg(test)]
 mod session_mode_create_tests;
-
 #[cfg(test)]
 mod session_mode_migration_tests;
 
@@ -2352,33 +2353,73 @@ async fn handle_request(
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+            // `deleteGroup: true` deletes every root of the multi-folder group
+            // the path belongs to as one unit. Callers that omit it keep the
+            // single-path detach semantics below (#2719).
+            let delete_group = params
+                .get("deleteGroup")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let st = state.lock().await;
             let path = st
                 .db
                 .stored_project_path(path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
-            }
-            let session_ids = st
+            let group = st
                 .db
-                .project_session_ids(&path)
+                .stored_project_group_for_path(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let group_deletes_group = delete_group
+                && group
+                    .as_ref()
+                    .is_some_and(|g| g.roots.len() > 1 && g.remote.is_none());
+            let targets: Vec<String> = if group_deletes_group {
+                group
+                    .as_ref()
+                    .map(|g| g.roots.iter().map(|root| root.path.clone()).collect())
+                    .unwrap_or_else(|| vec![path.clone()])
+            } else {
+                vec![path.clone()]
+            };
+            // Refuse before mutating anything so a busy root never leaves the
+            // group half-deleted.
+            for target in &targets {
+                if crate::scheduled::project::has_running_tasks(&st.db, target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                {
+                    return Err(rpc_err(
+                        1008,
+                        "project has running scheduled tasks",
+                        "CONFLICT",
+                    ));
+                }
+            }
             // A running turn still owns its session's tools and working
             // directory and is still writing to that session's transcript, so
             // the bulk delete waits until every attached session is idle.
-            for id in &session_ids {
-                if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+            // Soft-deleted sessions are hidden from the UI and cannot be
+            // aborted by the user, so a stale `running` turn on one must not
+            // permanently block deletion (#2719); they are still cleaned up
+            // with their transcripts below.
+            for target in &targets {
+                let session_ids = st
+                    .db
+                    .project_session_ids(target)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                for id in session_ids {
+                    if st
+                        .db
+                        .session_is_soft_deleted(&id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    {
+                        continue;
+                    }
+                    if sessions::session_has_running_turn(&st.db, &id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    {
+                        return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+                    }
                 }
             }
             // Check for a running session before changing group membership.
@@ -2386,43 +2427,32 @@ async fn handle_request(
             // Once the project is known to be idle, detach its root as part of
             // this delete because the group editor keeps its primary root
             // fixed and preserves chats on detached non-primary roots (#1358).
-            // If the primary is removed, the first remaining root becomes primary. A
-            // single-folder group is just a wrapper around one project, so
-            // deleting that project also removes the now-empty group record.
-            if let Some(group) = st
+            // The durable writes below run as ONE transaction (#2741 review):
+            // group membership/schedule pauses/sessions/projects/memory either
+            // all land or all roll back. Transcript and side-data file cleanup
+            // is deferred until after the commit so a failure never deletes
+            // files belonging to data that is still present, and a
+            // post-preflight write failure can be retried from the original
+            // roots.
+            let outcome = st
                 .db
-                .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
-                    st.db
-                        .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
+                .delete_projects_atomically(
+                    group.as_ref(),
+                    group_deletes_group || group.as_ref().is_some_and(|g| g.roots.len() <= 1),
+                    &targets,
+                )
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            for id in &outcome.removed_session_ids {
+                // Post-commit file-side cleanup only: the rows are already
+                // gone, so a failure here can no longer half-delete the group.
+                crate::transcripts::remove_session_files(st.db.data_dir(), id);
+                drop_session_side_data(&st, id);
             }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut sessions_removed = 0;
-            for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    drop_session_side_data(&st, id);
-                    sessions_removed += 1;
-                }
-            }
-            let removed = st
-                .db
-                .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            st.db
-                .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
+            Ok(json!({
+                "removed": outcome.removed,
+                "sessionsRemoved": outcome.removed_session_ids.len(),
+                "paths": targets,
+            }))
         }
         "project.memory.get" => {
             let path = params
@@ -7115,6 +7145,128 @@ mod tests {
             assert!(!transcript.exists());
         }
         assert!(project_dir.exists());
+    }
+
+    /// A write failure after the preflight (here: a trigger aborting the
+    /// project-row delete) must roll the whole atomic delete back — sessions,
+    /// memory and group membership stay intact and transcripts are untouched —
+    /// so the caller can retry from the original roots (#2741 review).
+    #[tokio::test]
+    async fn projects_remove_rolls_back_atomically_and_can_retry() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let primary_dir = data_dir.path().join("primary");
+        let extra_dir = data_dir.path().join("extra");
+        fs::create_dir_all(&primary_dir).unwrap();
+        fs::create_dir_all(&extra_dir).unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let primary_path = primary_dir.to_string_lossy().to_string();
+        let extra_path = extra_dir.to_string_lossy().to_string();
+        app_state
+            .db
+            .create_project_group("Grouped", &[primary_path.clone(), extra_path.clone()])
+            .unwrap();
+        let session_id = sessions::create_session_with_options(
+            &app_state.db,
+            sessions::SessionCreateOptions {
+                project_path: Some(primary_path.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let state = Arc::new(Mutex::new(app_state));
+
+        append_test_message(state.clone(), &session_id, "message-0").await;
+        let transcript = crate::transcripts::transcript_path(data_dir.path(), &session_id).unwrap();
+        assert!(transcript.exists());
+
+        let saved_memory = handle_request(
+            state.clone(),
+            "project.memory.set",
+            json!({ "path": primary_path, "content": "Keep me." }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved_memory["memory"]["content"], "Keep me.");
+
+        // Inject a mid-transaction failure: deleting the project row aborts.
+        let canonical_primary =
+            crate::db::canonical_project_path(&primary_path).expect("canonical primary path");
+        let trigger_sql = format!(
+            "CREATE TRIGGER block_project_delete BEFORE DELETE ON projects
+             WHEN OLD.path = '{}'
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+            canonical_primary.replace('\'', "''")
+        );
+        {
+            let st = state.lock().await;
+            st.db.conn().execute(&trigger_sql, []).unwrap();
+        }
+
+        let error = handle_request(
+            state.clone(),
+            "projects.remove",
+            json!({ "path": primary_path }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .expect_err("the injected write failure must fail the request");
+        assert_eq!(error.code, 1000);
+
+        // Everything rolled back: the session, its transcript, the memory and
+        // both group roots are all still there.
+        let st = state.lock().await;
+        assert!(st
+            .db
+            .project_session_ids(&canonical_primary)
+            .unwrap()
+            .contains(&session_id));
+        assert_eq!(
+            st.db.get_project_memory(&primary_path).unwrap().content,
+            "Keep me."
+        );
+        let group = st
+            .db
+            .stored_project_group_for_path(&canonical_primary)
+            .unwrap()
+            .expect("group survived the rollback");
+        assert_eq!(group.roots.len(), 2);
+        drop(st);
+        assert!(transcript.exists());
+
+        // Remove the injected failure and retry from the original roots.
+        {
+            let st = state.lock().await;
+            st.db
+                .conn()
+                .execute("DROP TRIGGER block_project_delete", [])
+                .unwrap();
+        }
+        let retried = handle_request(
+            state.clone(),
+            "projects.remove",
+            json!({ "path": primary_path }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(retried["removed"], json!(true));
+        assert_eq!(retried["sessionsRemoved"], json!(1));
+        assert!(!transcript.exists());
+        let st = state.lock().await;
+        assert!(st
+            .db
+            .project_session_ids(&canonical_primary)
+            .unwrap()
+            .is_empty());
+        assert_eq!(st.db.get_project_memory(&primary_path).unwrap().content, "");
+        let group = st
+            .db
+            .stored_project_group_for_path(&canonical_primary)
+            .unwrap();
+        assert!(group.is_none());
     }
 
     #[tokio::test]

@@ -90,7 +90,7 @@ export function ProjectDeleteDialog({
       for (const sessionId of runningSessionIds) {
         await abortSession(sessionId);
       }
-      await deleteProject(project.path);
+      await deleteProject(project.path, { deleteGroup: true });
       await onDeleted();
     } catch (error) {
       // The host refuses the delete while a task of this project is running;

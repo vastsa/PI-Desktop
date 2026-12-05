@@ -533,34 +533,55 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("workspace.clear");
   });
-  handle(IPC.invoke.projectRemove, async (input: { path?: unknown } = {}) => {
-    const requestedPath =
-      typeof input.path === "string" ? input.path.trim() : "";
-    if (!requestedPath) {
-      throw Object.assign(new Error("project path required"), {
-        errorCode: ErrorCodes.INVALID_ARGUMENT,
-      });
-    }
-    if (!host) throw new Error("host unavailable");
-    // Deletion only touches host records, so a project whose folder was moved
-    // or deleted on disk stays deletable: deliberately no existence check.
-    const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
-    const result = (await host.call("projects.remove", {
-      path: projectPath,
-    })) as { removed?: boolean; sessionsRemoved?: number };
-    const removed = Boolean(result?.removed);
-    if (removed) onProjectRemoved?.(projectPath);
-    const workspacePath = currentWorkspacePath();
-    if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
-      // Leaving the host bound to a deleted project would re-create it on boot.
-      setCurrentWorkspacePath(null);
-      await host.call("workspace.clear");
-    }
-    return {
-      removed,
-      sessionsRemoved: Number(result?.sessionsRemoved ?? 0),
-    };
-  });
+  handle(
+    IPC.invoke.projectRemove,
+    async (input: { path?: unknown; deleteGroup?: unknown } = {}) => {
+      const requestedPath =
+        typeof input.path === "string" ? input.path.trim() : "";
+      if (!requestedPath) {
+        throw Object.assign(new Error("project path required"), {
+          errorCode: ErrorCodes.INVALID_ARGUMENT,
+        });
+      }
+      if (!host) throw new Error("host unavailable");
+      // Deletion only touches host records, so a project whose folder was moved
+      // or deleted on disk stays deletable: deliberately no existence check.
+      const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
+      const result = (await host.call("projects.remove", {
+        path: projectPath,
+        deleteGroup: input.deleteGroup === true,
+      })) as {
+        removed?: boolean;
+        sessionsRemoved?: number;
+        paths?: unknown;
+      };
+      // The host answers with the canonical root paths it actually removed, so
+      // symlink / non-canonical aliases can be purged from renderer caches.
+      const removedPaths = Array.isArray(result?.paths)
+        ? result.paths.filter((path): path is string => typeof path === "string")
+        : [projectPath];
+      const removed = Boolean(result?.removed);
+      if (removed) {
+        for (const path of removedPaths) onProjectRemoved?.(path);
+      }
+      const workspacePath = currentWorkspacePath();
+      const isRemovedWorkspacePath = (path: string) =>
+        workspacePath &&
+        (workspacePath.startsWith("remote-project:")
+          ? workspacePath
+          : resolve(workspacePath)) === path;
+      if (removed && workspacePath && removedPaths.some(isRemovedWorkspacePath)) {
+        // Leaving the host bound to a deleted project would re-create it on boot.
+        setCurrentWorkspacePath(null);
+        await host.call("workspace.clear");
+      }
+      return {
+        removed,
+        sessionsRemoved: Number(result?.sessionsRemoved ?? 0),
+        paths: removedPaths,
+      };
+    },
+  );
 
   handle(
     IPC.invoke.projectMemoryGet,

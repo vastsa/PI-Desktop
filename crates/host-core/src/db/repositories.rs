@@ -89,6 +89,18 @@ pub(crate) fn upsert_project_row(conn: &Connection, raw: &str, touch: bool) -> R
     Ok(Some(id))
 }
 
+/// Outcome of an atomic project-group deletion. Session rows are removed
+/// inside the transaction; the caller cleans up their file-side data only
+/// after the commit, so a mid-transaction failure leaves the database
+/// consistent and no files are dropped for data that is still present.
+pub struct DeletedProjects {
+    /// Whether any project row was removed.
+    pub removed: bool,
+    /// Session rows deleted by the transaction; clean up their transcripts
+    /// and side data after the commit.
+    pub removed_session_ids: Vec<String>,
+}
+
 impl Database {
     pub fn open_in_dir(data_dir: &Path) -> Result<Self> {
         Self::open(&data_dir.join("pi.sqlite"))
@@ -487,6 +499,87 @@ impl Database {
         )?;
         let rows = stmt.query_map(params![path], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Whether a session row is soft-deleted (`deleted_at` set). Soft-deleted
+    /// sessions are hidden from the UI and cannot be aborted by the user, so
+    /// callers must not let a stale running turn on one block deletion.
+    pub fn session_is_soft_deleted(&self, id: &str) -> Result<bool> {
+        let deleted: bool = self.conn().query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sessions WHERE id = ?1 AND deleted_at IS NOT NULL
+             )",
+            params![id],
+            |row| row.get(0),
+        )?;
+        Ok(deleted)
+    }
+
+    /// Delete one or more project roots — with their group membership,
+    /// scheduled-task pauses, sessions and project memory — as a single
+    /// transaction (#2741 review). A failure after the preflight rolls every
+    /// write back, so a later retry starts again from the original roots.
+    ///
+    /// `group` is the (already resolved) group the targets belong to;
+    /// `delete_group_record` removes the group record itself (multi-root
+    /// group delete or a single-folder wrapper) instead of removing the
+    /// targets' roots one by one.
+    pub fn delete_projects_atomically(
+        &self,
+        group: Option<&crate::db::project_groups::ProjectGroupRecord>,
+        delete_group_record: bool,
+        targets: &[String],
+    ) -> Result<DeletedProjects> {
+        // unchecked_transaction keeps using this connection, so every
+        // self.conn write issued below joins the same transaction.
+        let tx = self.conn.unchecked_transaction()?;
+        // Pause scheduled tasks for every target inside the same transaction
+        // (the standalone `scheduled::project::pause` commits its own
+        // transaction and cannot be nested here).
+        let mut disabled_tasks: Vec<String> = Vec::new();
+        for target in targets {
+            for task in crate::scheduled::project::bound_tasks(self, target)? {
+                disabled_tasks.push(task.id);
+            }
+        }
+        for id in &disabled_tasks {
+            tx.execute(
+                "UPDATE scheduled_tasks SET enabled = 0, updated_at = ?1 WHERE id = ?2",
+                params![crate::db::now_ms(), id],
+            )?;
+        }
+        match group {
+            Some(group) if delete_group_record => {
+                self.delete_project_group_record(&group.id)?;
+            }
+            Some(group) => {
+                for target in targets {
+                    self.remove_project_from_group(&group.id, target)?;
+                }
+            }
+            None => {}
+        }
+        let mut removed_session_ids = Vec::new();
+        let mut removed = false;
+        for target in targets {
+            for id in self.project_session_ids(target)? {
+                let n = tx
+                    .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+                    .execute(params![id])?;
+                if n > 0 {
+                    removed_session_ids.push(id);
+                }
+            }
+            if self.delete_project(target)? {
+                removed = true;
+            }
+            self.delete_project_memory(target)?;
+        }
+        tx.commit()?;
+        Ok(DeletedProjects {
+            removed,
+            removed_session_ids,
+        })
     }
 
     /// Delete a project row by canonical path. Returns whether a row existed so

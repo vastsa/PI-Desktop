@@ -1188,10 +1188,10 @@ export const api = {
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
-  removeProject: (path: string) =>
-    invoke<{ removed: boolean; sessionsRemoved: number }>(
+  removeProject: (path: string, deleteGroup?: boolean) =>
+    invoke<{ removed: boolean; sessionsRemoved: number; paths?: string[] }>(
       IPC.invoke.projectRemove,
-      { path },
+      { path, deleteGroup: deleteGroup === true },
     ),
   setProject: (path: string) =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectSet, path),

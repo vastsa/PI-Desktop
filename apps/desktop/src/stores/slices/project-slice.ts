@@ -453,7 +453,7 @@ export function createProjectSlice({
       set({ onboarding });
     },
 
-    deleteProject: async (path) => {
+    deleteProject: async (path, options) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
       const removedSessionIds = get()
@@ -464,7 +464,14 @@ export function createProjectSlice({
       // A path the host has no durable row for is not a failure: the local
       // records cleared below are the only thing that can keep such a row
       // visible, so an already-removed project still leaves the desktop.
-      await api.removeProject(path);
+      const result = await api.removeProject(path, options?.deleteGroup === true);
+      // The host answers with the canonical root paths it actually removed so
+      // a symlink / non-canonical spelling of the same project is purged too.
+      const removedKeys = new Set<string>([key]);
+      for (const removedPath of result.paths ?? []) {
+        const removedKey = normalizeProjectPath(removedPath);
+        if (removedKey) removedKeys.add(removedKey);
+      }
       for (const id of removedSessionIds) {
         clearLocalSessionState(
           { get, set, runtime, withoutRecordKey },
@@ -473,20 +480,47 @@ export function createProjectSlice({
       }
       set((state) => {
         const projectMeta = { ...state.projectMeta };
-        delete projectMeta[key];
+        for (const removedKey of removedKeys) delete projectMeta[removedKey];
         return { projectMeta };
       });
-      try {
-        removeRecentProject(path);
-      } catch {
-        // Recent projects are a best-effort renderer cache.
+      for (const removedPath of result.paths ?? [path]) {
+        try {
+          removeRecentProject(removedPath);
+        } catch {
+          // Recent projects are a best-effort renderer cache.
+        }
       }
+      const isRemovedPath = (candidate?: string | null): boolean => {
+        const normalized = normalizeProjectPath(candidate);
+        return normalized !== null && removedKeys.has(normalized);
+      };
       const isOpen =
-        normalizeProjectPath(get().activeProjectPath) === key ||
-        get().openProjectPaths.some(
-          (openPath) => normalizeProjectPath(openPath) === key,
-        );
-      if (isOpen) await get().closeProjectPath(path);
+        isRemovedPath(get().activeProjectPath) ||
+        get().openProjectPaths.some((openPath) => isRemovedPath(openPath));
+      if (isOpen) {
+        // A broken fallback open project (missing directory) must not abort
+        // the remaining cleanup or the list refresh below (#2719).
+        try {
+          await get().closeProjectPath(path);
+        } catch {
+          // Deletion already succeeded on the host; drop stale state instead.
+          // The filters must KEEP everything that is not a removed path
+          // (`isRemovedPath` is a "should be dropped" predicate, so it is
+          // negated here): an unrelated open project and its workspace stay
+          // open while the stale entries of the deleted roots are dropped.
+          set((current) => ({
+            openProjectPaths: current.openProjectPaths.filter(
+              (openPath) => !isRemovedPath(openPath),
+            ),
+            openProjects: current.openProjects.filter(
+              (project) => !isRemovedPath(project.path),
+            ),
+            ...(current.workspace && isRemovedPath(current.workspace.path)
+              ? { workspace: null, activeProjectPath: undefined }
+              : {}),
+          }));
+        }
+      }
       persistCurrentSidebar(get);
       await get().refreshSessions();
     },
