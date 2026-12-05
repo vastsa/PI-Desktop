@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { app, BrowserWindow, desktopCapturer, WebContentsView, type View } from "electron";
+import { app, BrowserWindow, desktopCapturer, nativeImage, WebContentsView, type View } from "electron";
 import { BrowserHost } from "../../apps/desktop/electron/main/browser-host";
 import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
 import { checkBrowserPaneLifecycle } from "./browser-pane-lifecycle";
@@ -202,8 +202,22 @@ async function probe(artifactDir: string) {
     const image = await wc.capturePage();
     assert(!image.isEmpty(), "native guest screenshot is empty");
     writeFileSync(join(artifactDir, "browser-viewport.png"), image.toPNG());
+    // Browser screenshots are bounded in encoded pixels, so a high-DPI guest
+    // cannot hand the model an image larger than 1280x2048.
+    resize(960, 620);
+    await frame();
+    const devicePixelRatio = Number(await wc.executeJavaScript("window.devicePixelRatio"));
+    const encoded: Record<string, { width: number; height: number }> = {};
+    for (const fullPage of [false, true]) {
+      const shot = await host.screenshot({ fullPage });
+      const size = nativeImage.createFromBuffer(Buffer.from(shot.data, "base64")).getSize();
+      const mode = fullPage ? "full-page" : "viewport";
+      encoded[mode] = size;
+      assert(size.width > 0 && size.width <= 1280, `${mode}: encoded width ${size.width}`);
+      assert(size.height > 0 && size.height <= 2048, `${mode}: encoded height ${size.height}`);
+    }
     const lifecycle = await checkBrowserPaneLifecycle(host, panes, window, `http://127.0.0.1:${address.port}`, stage);
-    const report = { electron: process.versions.electron, chrome: process.versions.chrome, results, transitions, lifecycle, nativeScreenshots };
+    const report = { electron: process.versions.electron, chrome: process.versions.chrome, devicePixelRatio, encoded, results, transitions, lifecycle, nativeScreenshots };
     writeFileSync(join(artifactDir, "results.json"), JSON.stringify(report, null, 2));
     for (const row of results) assert.deepEqual(row.actual, row.expected, row.entry);
     console.log(`BROWSER_CAPTURE_RESIZE ${JSON.stringify({ ok: true, ...report })}`);

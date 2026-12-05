@@ -39,6 +39,8 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         url: "", destroyed: false, viewport: { width: 0, height: 0 },
         captures: [],
         layoutSize: { width: 800, height: 6000 },
+        devicePixelRatio: 1,
+        scroll: { x: 0, y: 0 },
         async loadURL(url) {
           this.emit("did-start-navigation", {}, url, false, true);
           this.url = url;
@@ -66,7 +68,16 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         detach() { this.attached = false; },
         async sendCommand(method, params) {
           if (method === "Page.getLayoutMetrics") {
-            return { cssContentSize: { ...wc.layoutSize } };
+            return {
+              cssContentSize: { ...wc.layoutSize },
+              cssVisualViewport: {
+                pageX: wc.scroll.x, pageY: wc.scroll.y,
+                clientWidth: wc.viewport.width, clientHeight: wc.viewport.height,
+              },
+            };
+          }
+          if (method === "Runtime.evaluate" && params?.expression === "window.devicePixelRatio") {
+            return { result: { value: wc.devicePixelRatio } };
           }
           if (method !== "Page.captureScreenshot") return {};
           const savedViewport = { ...wc.viewport };
@@ -150,6 +161,50 @@ test("full-page screenshot scales both dimensions to provider-safe limits", asyn
     wc.captures.at(-1).resolve();
     await capture;
   }
+});
+
+test("full-page screenshot limits encoded pixels on a high-DPI guest", async (t) => {
+  const { host, wc } = await harness(t);
+  wc.devicePixelRatio = 2;
+  wc.layoutSize = { width: 800, height: 6000 };
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot({ fullPage: true });
+  await started;
+  const { clip, captureBeyondViewport } = wc.captures.at(-1).params;
+  assert.equal(captureBeyondViewport, true);
+  assert.equal(clip.scale, 2048 / (6000 * 2));
+  assert.ok(clip.height * clip.scale * 2 <= 2048);
+  wc.captures.at(-1).resolve();
+  await capture;
+});
+
+test("viewport screenshot keeps its native size when it already fits", async (t) => {
+  const { host, wc } = await harness(t);
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot();
+  await started;
+  assert.equal(wc.captures.at(-1).params.clip, undefined);
+  wc.captures.at(-1).resolve();
+  await capture;
+});
+
+test("viewport screenshot on a high-DPI guest scales the visible area to provider-safe limits", async (t) => {
+  const { host, resize, wc } = await harness(t);
+  // A wide work panel on a Retina display: 1100x850 CSS px renders as 2200x1700.
+  wc.devicePixelRatio = 2;
+  wc.scroll = { x: 0, y: 340 };
+  resize(1100, 850);
+  assert.deepEqual(wc.viewport, { width: 1100, height: 850 });
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot();
+  await started;
+  const { clip, captureBeyondViewport } = wc.captures.at(-1).params;
+  assert.equal(captureBeyondViewport, undefined, "a viewport capture must not render offscreen content");
+  assert.deepEqual(clip, { x: 0, y: 340, width: 1100, height: 850, scale: 1280 / 2200 });
+  assert.ok(clip.width * clip.scale * 2 <= 1280);
+  assert.ok(clip.height * clip.scale * 2 <= 2048);
+  wc.captures.at(-1).resolve();
+  await capture;
 });
 
 for (const raw of [false, true]) {
