@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
@@ -151,13 +152,17 @@ function select(id: string) {
     workPanelOpen: false, workPanelTabs: [], activeWorkPanelTabId: null, workPanelFileRequest: null,
   }));
 }
+/** Commits of the header and the context card it portals (profiling build). */
+let headerCommits = 0;
 function Harness() {
   const ids = useAppStore(s => s.retainedSessionIds);
   const chat = useAppStore(s => s.page === "chat");
   const open = useAppStore(s => s.workPanelOpen);
   const tab = useAppStore(s => s.workPanelTabs.find(item => item.id === s.activeWorkPanelTabId));
   return chat ? <div className="demo-workspace"><main className="main-pane">
-    <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
+    <Profiler id="header" onRender={() => { headerCommits++; }}>
+      <ConversationTopbar sidebarCollapsed={false} onToggleSidebar={() => {}} onNewTask={() => {}} onOpenSearch={() => {}} />
+    </Profiler>
     <div className="chat-surface"><ConversationWidthHandles /><div className="session-panes">{ids.map((id, n) => <SessionPane key={id} sessionId={id} visible={n === 0} />)}</div><Composer variant="docked" /></div>
     </main>{open && <aside className="demo-dock"><button id="close-dock" onClick={() => useAppStore.getState().collapseWorkPanel()}>Close panel</button>
       {tab?.kind === "review" ? <ReviewTab /> : tab?.kind === "subagent" && tab.resource ? <SubagentTranscriptTab delegationId={tab.resource} /> : null}
@@ -278,6 +283,28 @@ async function delegatePhase() {
   press(disclosure);
   flushSync(() => useAppStore.setState({ messages: demoMessages, runningSessions: {} }));
   await until(() => delegateRows().length === 2, "Settled fixture restored");
+}
+/** Rows the card never reads stream every frame without re-rendering it. */
+async function streamingQuiet() {
+  await until(() => surface() && delegateRows().length === 2, "The open card lists the demo delegates");
+  const reply = demoMessages.find(message => message.id === "reply")!;
+  const delegate = demoMessages.find(message => message.id === "delegate-reply")!;
+  const transcript = (replace: (message: UiMessage) => UiMessage) => demoMessages.map(replace);
+  await tick();
+  const commits = headerCommits, sourceReads = reads().length;
+  for (let frame = 1; frame <= 30; frame++) {
+    flushSync(() => useAppStore.setState({ messages: transcript(message =>
+      message === reply ? { ...reply, status: "streaming", content: `${reply.content} ${"token ".repeat(frame)}` }
+        : message === delegate ? { ...delegate, content: `${delegate.content} ${"step ".repeat(frame)}` } : message) }));
+    await tick();
+  }
+  check(headerCommits === commits, `Streaming text re-rendered the context entry ${headerCommits - commits} times`);
+  check(reads().length === sourceReads, "Streaming text re-read no context source");
+  flushSync(() => useAppStore.setState({ messages: transcript(message => message === delegate
+    ? { ...delegate, usage: { inputTokens: 24_000, outputTokens: 840, totalTokens: 0 } } : message) }));
+  await until(() => delegateRows().some(row => row.textContent?.includes("24.8K tokens")), "A delegate's final usage still updates the card");
+  flushSync(() => useAppStore.setState({ messages: demoMessages }));
+  await until(() => delegateRows().some(row => row.textContent?.includes("12.4K tokens")), "Settled fixture restored");
 }
 async function collaboration() {
   showCollaborators = true;
@@ -521,4 +548,4 @@ async function switchClose() {
   await until(() => toggle.dataset.newContent === "true", "New content is flagged unread after the switch");
   check(!surface() && retainedSurface()?.hidden, "Toolbar focus does not replay a manually closed card");
 }
-Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal, switchClose } });
+Object.assign(window, { contextProbe: { begin, wide, delegates: delegatePhase, streamingQuiet, collaboration, contributions, reviewAndDelegate, narrowBaseline, narrow: () => checkOpened(false), dismissal, ownership, autoReveal, switchClose } });

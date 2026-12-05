@@ -918,6 +918,12 @@ changes, and opening a detail or work panel view do not. Closing a detail dialog
 returns to its originating control. Switching sessions or leaving chat discards
 the old owner's context.
 
+The overlay is an opaque plate without backdrop blur, because it stays open
+over a streaming, scrolling transcript. Rows the card does not read (replies,
+prompts, a delegate reply's streamed text) neither re-render the entry nor
+re-read its sources; a tool row re-reads changes and the branch when it
+settles, not when it starts.
+
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
 preview. Its **All** opens Source Control → History, and a row opens the
