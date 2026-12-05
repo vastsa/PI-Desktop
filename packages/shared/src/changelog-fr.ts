@@ -5,6 +5,7 @@ export const frEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Ajoutez une instruction après /compact pour résumer la conversation en cours avant d’envoyer la tâche.",
       "Computer use fonctionne désormais sous Windows via UI Automation et bascule sur de vraies saisies souris et clavier lorsqu’un contrôle ne propose aucune action d’accessibilité.",
       "Cliquez sur une image de la conversation pour l’afficher dans une visionneuse superposée au chat : parcourez les images de ce message, zoomez par pincement ou avec les commandes de zoom, et déplacez-vous en faisant glisser ou défiler.",
       "Les agents peuvent afficher les captures d’écran et les images enregistrées directement dans la conversation au lieu de seulement renvoyer vers le fichier.",

@@ -3758,6 +3758,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M5.
 - **Status**: Automated by `node --test apps/desktop/test/compaction-summary-user-path.test.mjs`.
 
+## E2E-CHAT-compact-follow-up: Compact before sending a task
+
+- **Preconditions**: An idle desktop session has a configured model and history
+  that can be compacted.
+- **Steps**: Submit `/compact Continue the remaining validation checks` with a
+  delayed checkpoint reply. Repeat with a failed checkpoint, a session switch
+  during compaction, and a newer draft typed while compaction is pending.
+- **Expected**: The checkpoint finishes before the task is sent, and the visible
+  user message contains only the task. A failed checkpoint sends no task. If a
+  different session is active at completion, the original draft remains available
+  and no prompt is sent. A newer draft remains available after the task is sent.
+- **Specs linked**: `04-ux/04-builtin-commands.md` §7.
+- **Status**: The composer Electron fixture in
+  `apps/desktop/test/composer-agent-mention-user-path.test.mjs` verifies the
+  keyboard submission and checkpoint order. The integration tests in
+  `apps/desktop/test/slash-command-source.test.mjs` cover draft recovery.
+
 ## E2E-164: Context compaction preserves the active task boundary
 
 - **Preconditions**: A provider fixture can complete multiple sequential tasks,
