@@ -12,9 +12,13 @@ const require = createRequire(import.meta.url);
 
 // A shallow clone reports no parents at the boundary commit, so a naive
 // `diff-tree --root` without a parent mislabels every existing file as added.
-// The history panel must instead ask for the missing history and show the real
-// change once the clone is completed.
-test("shallow clone commit detail rejects the boundary commit and works after unshallowing", async t => {
+// #2691 review: the production adapter cannot pin the Git subprocess to the
+// validated shallow marker snapshot (Git consults the live marker at execution
+// time), so a shallow repository returns an EXPLICIT unavailable commit detail
+// and collects no diff at all; the real change appears once the clone is
+// completed, and a genuine root commit in a complete repository keeps its
+// `--root` diff.
+test("shallow clone commit detail is explicitly unavailable and works after unshallowing", async t => {
   const full = await mkdtemp(join(tmpdir(), "fm-shallow-full-"));
   const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-clone-"));
   const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
@@ -46,21 +50,22 @@ test("shallow clone commit detail rejects the boundary commit and works after un
     assert.equal(rejected.ok, false);
     assert.equal(rejected.code, "GIT_SHALLOW");
 
-    // A genuine root commit on a local orphan branch is parentless but complete even
-    // while the repository stays shallow: the shallow marker lists only the original
-    // boundary OID, so this commit must keep its real `--root` diff.
-    const branch = (await run("git", ["-C", shallow, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+    // Explicit unavailable means NO shallow detail is produced at all: even a
+    // genuine root commit (a local orphan branch, parentless but not listed in
+    // the marker) gets the same refusal, because the adapter cannot prove any
+    // Git read consumed the validated snapshot. The positive control for
+    // genuine roots runs in a complete repository below.
     await run("git", ["-C", shallow, "config", "user.email", "test@example.com"]);
     await run("git", ["-C", shallow, "config", "user.name", "Test"]);
+    const branch = (await run("git", ["-C", shallow, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
     await run("git", ["-C", shallow, "checkout", "-q", "--orphan", "fresh"]);
     await run("git", ["-C", shallow, "rm", "-rq", "--cached", "."]);
     await run("sh", ["-c", `printf 'new\\n' > new.txt && git add new.txt`], { cwd: shallow });
     await run("git", ["-C", shallow, "commit", "-qm", "orphan root"]);
     const rootOid = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
     const rootDetail = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
-    assert.equal(rootDetail.ok, true, "a genuine root commit is not a shallow boundary");
-    assert.deepEqual(rootDetail.files.map(file => ({ path: file.path, status: file.status })),
-      [{ path: "new.txt", status: "A" }]);
+    assert.equal(rootDetail.ok, false, "a shallow repository produces no commit detail, genuine root included");
+    assert.equal(rootDetail.code, "GIT_SHALLOW");
     await run("sh", ["-c", "rm -f README.md other.txt"], { cwd: shallow });
     await run("git", ["-C", shallow, "checkout", "-q", branch]);
     await run("git", ["-C", shallow, "branch", "-qD", "fresh"]);
@@ -147,16 +152,13 @@ test("invalid shallow metadata is rejected without being read", async t => {
   }
 });
 
-// The diff collection itself is bound to the validated shallow snapshot: every
-// Git command on the raw-diff and patch paths re-verifies the snapshot before
-// it runs. A stub at the Git boundary replaces the marker just before the
-// `diff-tree` dispatch, simulating a shallow-state change during diff
-// collection: the request must fail closed with `GIT_STALE` and return no diff
-// result at all, and the same commit must still produce its real diff once the
-// marker matches the validated snapshot again.
-test("a shallow snapshot change during diff collection returns no diff result", async t => {
-  const full = await mkdtemp(join(tmpdir(), "fm-shallow-bound-full-"));
-  const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-bound-clone-"));
+// Explicit unavailable for shallow repositories: with a validated marker in
+// place, the detail path must not spawn any Git read that could describe
+// another history (no merge-base, no parent-row log, no diff-tree, no patch
+// reads), while the history list stays viewable.
+test("a shallow commit detail spawns no boundary or diff read", async t => {
+  const full = await mkdtemp(join(tmpdir(), "fm-shallow-nodiff-full-"));
+  const shallow = await mkdtemp(join(tmpdir(), "fm-shallow-nodiff-clone-"));
   const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
   const previousPi = globalThis.pi;
   globalThis.pi = {
@@ -166,16 +168,10 @@ test("a shallow snapshot change during diff collection returns no diff result", 
   delete require.cache[entry];
   const plugin = require(entry);
   const childProcess = require("node:child_process");
-  const { writeFileSync, readFileSync } = require("node:fs");
   const realSpawn = childProcess.spawn;
-  const payload = { workspacePath: shallow, rootPath: shallow };
-  const marker = join(shallow, ".git", "shallow");
-  let mutateBeforeDiffTree = null;
+  const readArgs = [];
   childProcess.spawn = (file, argv, ...rest) => {
-    if (mutateBeforeDiffTree && Array.isArray(argv) && argv.includes("diff-tree")) {
-      mutateBeforeDiffTree();
-      mutateBeforeDiffTree = null;
-    }
+    if (Array.isArray(argv)) readArgs.push(argv[0]);
     return realSpawn(file, argv, ...rest);
   };
   t.after(() => { childProcess.spawn = realSpawn; });
@@ -187,36 +183,18 @@ test("a shallow snapshot change during diff collection returns no diff result", 
     await run("git", ["-C", full, "commit", "-qm", "init"]);
     await run("git", ["clone", "-q", "--depth=1", "--no-local", full, shallow]);
     const head = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
-    const original = readFileSync(marker, "utf8");
 
     await plugin.onLoad();
-    // A genuine root commit takes the successful diff path: parentless but not
-    // a listed boundary, so its `--root` diff is collected.
-    await run("git", ["-C", shallow, "config", "user.email", "test@example.com"]);
-    await run("git", ["-C", shallow, "config", "user.name", "Test"]);
-    await run("git", ["-C", shallow, "checkout", "-q", "--orphan", "fresh"]);
-    await run("git", ["-C", shallow, "rm", "-rq", "--cached", "."]);
-    await run("sh", ["-c", `printf 'new\\n' > new.txt && git add new.txt`], { cwd: shallow });
-    await run("git", ["-C", shallow, "commit", "-qm", "orphan root"]);
-    const rootOid = (await run("git", ["-C", shallow, "rev-parse", "HEAD"])).stdout.trim();
+    const payload = { workspacePath: shallow, rootPath: shallow };
+    const history = await plugin.onPanelInvoke("fm.git.history", payload);
+    assert.equal(history.ok, true, "the history list stays viewable for a shallow clone");
 
-    // Replace the marker (different contents and file instance) at the moment
-    // the diff-tree command is about to run: the pre-command re-verification
-    // must abort before the diff is collected.
-    mutateBeforeDiffTree = () => writeFileSync(marker, `${rootOid}\n`);
-    const interrupted = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
-    assert.equal(interrupted.ok, false, "a mid-diff shallow change fails closed");
-    assert.equal(interrupted.code, "GIT_STALE", "the request is refreshed, not served from a moved snapshot");
-    assert.equal(interrupted.files, undefined, "no diff result is returned");
-    assert.equal(interrupted.commit, undefined, "no commit detail is returned");
-
-    // With the marker matching the validated snapshot again, the same request
-    // returns the real diff: the successful diff path stays reachable.
-    writeFileSync(marker, original);
-    const completed = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: rootOid });
-    assert.equal(completed.ok, true);
-    assert.deepEqual(completed.files.map(file => ({ path: file.path, status: file.status })),
-      [{ path: "new.txt", status: "A" }]);
+    const rejected = await plugin.onPanelInvoke("fm.git.commitDetail", { ...payload, oid: head });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, "GIT_SHALLOW", "the detail is an explicit unavailable");
+    for (const sub of ["merge-base", "log", "diff-tree", "cat-file", "diff"]) {
+      assert.equal(readArgs.some(args => args[0] === sub), false, `no \`${sub}\` read runs for a shallow detail`);
+    }
   } finally {
     await plugin.onUnload();
     globalThis.pi = previousPi;
