@@ -138,6 +138,20 @@ export class AppUpdaterController {
   private state: UpdateState;
   /** Version whose notice the user dismissed; cleared when a new one appears. */
   private dismissedVersion?: string;
+  /**
+   * Version whose banner the user dismissed *in this session* (#2740 review).
+   * A persisted delivery opt-out (`updateDismissedVersion` hydrated at boot)
+   * never sets this, so a completion event for an already-dismissed version
+   * cannot promote install-on-quit without explicit user action.
+   */
+  private bannerDismissedVersion?: string;
+  /**
+   * The persisted delivery opt-out as restored from settings at startup
+   * (#2740 review): only this variant arms the late-progress guard. A banner
+   * the user closes in the current session is not a restored exit preference
+   * and must never block live progress.
+   */
+  private restoredOptOutVersion?: string;
   private activeDownloadCancellation?: {
     version: string;
     cancel: () => void;
@@ -298,6 +312,10 @@ export class AppUpdaterController {
           dismissedVersion.length <= 128
         ) {
           this.dismissedVersion = dismissedVersion;
+          // Mark the exit preference as *restored* (#2740 review): the late
+          // progress guard only applies to this persisted opt-out, never to
+          // a banner the user closed in this session.
+          this.restoredOptOutVersion = dismissedVersion;
           if (this.state.availableVersion === dismissedVersion) {
             this.setState({ dismissed: true });
           }
@@ -396,30 +414,32 @@ export class AppUpdaterController {
 
   /**
    * Records the user's decision to stop nudging about `availableVersion`
-   * until a newer version is detected (#1317). The banner hides itself from
-   * the pushed `dismissed` flag, so the decision survives restarts.
+   * until a newer version is detected (#1317) or an explicit check or
+   * download clears it (#2725). The banner hides itself from the pushed
+   * `dismissed` flag, so the decision survives restarts. Dismissal only
+   * hides the notice: an active download keeps running and install-on-quit
+   * stays enabled, so closing the banner can never block updating to that
+   * version (#2725).
    */
   async dismiss(): Promise<void> {
     const version = this.state.availableVersion;
     if (!version) return;
     this.dismissedVersion = version;
-    if (this.state.mode === "in-app") {
-      this.autoUpdater.autoDownload = false;
-      this.autoUpdater.autoInstallOnAppQuit = false;
-    }
-    this.setState({
-      status:
-        this.state.status === "downloading" || this.state.status === "downloaded"
-          ? "available"
-          : this.state.status,
-      progressPercent: undefined,
-      dismissed: true,
-    });
-    if (this.activeDownloadCancellation?.version === version) {
-      this.activeDownloadCancellation.cancel();
-      this.activeDownloadCancellation = undefined;
-    }
+    // A session banner dismissal keeps the #2725 completion promotion: closing
+    // the banner must not block updating to that version.
+    this.bannerDismissedVersion = version;
+    this.setState({ dismissed: true });
     await this.persistDismissedVersionInOrder(version);
+  }
+
+  /** Clears a banner dismissal so checks and downloads can surface again. */
+  private clearDismissal(): void {
+    if (!this.dismissedVersion) return;
+    this.dismissedVersion = undefined;
+    this.restoredOptOutVersion = undefined;
+    this.bannerDismissedVersion = undefined;
+    void this.persistDismissedVersionInOrder(null);
+    if (this.state.dismissed) this.setState({ dismissed: false });
   }
 
   private persistDismissedVersionInOrder(version: string | null): Promise<void> {
@@ -448,9 +468,8 @@ export class AppUpdaterController {
     // electron-updater emits `error` or `update-cancelled` before rejecting
     // this promise. The event handlers own diagnostics and state transitions.
     void downloadPromise.catch(() => undefined);
-    if (this.dismissedVersion === result.updateInfo.version) {
-      cancellationToken.cancel();
-    }
+    // Dismissal only hides the banner (#2725); it must not cancel an
+    // in-flight download.
   }
 
   private attachListeners() {
@@ -494,6 +513,8 @@ export class AppUpdaterController {
       // A newly discovered version supersedes any earlier dismissal.
       if (this.dismissedVersion && this.dismissedVersion !== info.version) {
         this.dismissedVersion = undefined;
+        this.restoredOptOutVersion = undefined;
+        this.bannerDismissedVersion = undefined;
         void this.persistDismissedVersionInOrder(null);
       }
       const dismissed = this.dismissedVersion === info.version;
@@ -528,7 +549,13 @@ export class AppUpdaterController {
     });
     this.autoUpdater.on("download-progress", (progress: ProgressInfo) => {
       if (this.state.mode !== "in-app") return;
-      if (this.dismissedVersion === this.state.availableVersion) return;
+      // A dismissed banner only hides the top notice (#2725); progress keeps
+      // flowing so Settings → Info shows the live download — including after
+      // a banner closed in THIS session (#2740 review). Only a *restored*
+      // persisted exit preference keeps the old guard: a late progress event
+      // must not flip the settled `available` state back to `downloading`
+      // and block the manual download.
+      if (this.restoredOptOutVersion === this.state.availableVersion) return;
       this.setState({
         status: "downloading",
         // Preserve notes already attached when discovery advanced to download.
@@ -538,16 +565,34 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
-      const dismissed = this.dismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      // A dismissed banner only hides the top notice (#2725); the downloaded
+      // state and install-on-quit must survive so Settings → Info keeps
+      // offering "Restart to update". A *persisted* delivery opt-out for the
+      // same version keeps the old guard instead: without an explicit user
+      // action (manual check, explicit download) or a newer release, a
+      // completion event must not flip to `downloaded` nor enable
+      // install-on-quit (#2740 review).
       this.activeDownloadCancellation = undefined;
-      this.autoUpdater.autoInstallOnAppQuit = automatic;
+      const bannerOnly = this.bannerDismissedVersion === info.version;
+      const optOut = this.dismissedVersion === info.version;
+      const automatic =
+        this.state.mode === "in-app" && (bannerOnly || !optOut);
+      if (automatic) this.autoUpdater.autoInstallOnAppQuit = true;
       this.setState({
         status: automatic ? "downloaded" : "available",
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 100 : undefined,
-        dismissed,
+        // Keep THIS version's banner visibility exactly as it stands: a
+        // session banner dismissal stays hidden through the completion event,
+        // and a manual check that re-surfaced the banner keeps it visible
+        // (#2740 review). Only a different release falls back to the restored
+        // opt-out marker. Visibility is independent of delivery, which is
+        // decided by `automatic` above.
+        dismissed:
+          this.state.availableVersion === info.version
+            ? this.state.dismissed
+            : this.restoredOptOutVersion === info.version,
         manualReminder: automatic
           ? false
           : this.manualReminderFor(info.version),
@@ -604,9 +649,28 @@ export class AppUpdaterController {
       this.state.status === "downloading" ||
       this.state.status === "downloaded"
     ) {
+      // An explicit check must re-surface a banner the user closed in this
+      // session even while a release is in flight or staged (#2725): the
+      // in-flight download is not restarted and install-on-quit is untouched,
+      // and a restored historical opt-out is not cleared by it.
+      if (
+        options.manual &&
+        this.state.status !== "checking" &&
+        this.bannerDismissedVersion === this.state.availableVersion
+      ) {
+        // The banner is back, but the session marker must survive: a later
+        // completion event still has to know this was a session banner
+        // dismissal (banner-only), not a restored historical opt-out —
+        // otherwise it falls back to `dismissedVersion` and mistakes this
+        // session's choice for the old exit preference (#2740 review).
+        if (this.state.dismissed) this.setState({ dismissed: false });
+      }
       return this.state;
     }
     this.manualRequested = Boolean(options.manual);
+    // A manual check re-surfaces a dismissed update banner so the user can
+    // act on the version they asked about (#2725).
+    if (this.manualRequested) this.clearDismissal();
     const timeoutMs = this.manualRequested
       ? MANUAL_CHECK_TIMEOUT_MS
       : AUTO_CHECK_TIMEOUT_MS;
@@ -653,6 +717,8 @@ export class AppUpdaterController {
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
     }
+    // An explicit download overrides any banner dismissal (#2725).
+    this.clearDismissal();
     await this.autoUpdater.downloadUpdate();
     return this.state;
   }

@@ -141,6 +141,31 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /autoUpdater\.on\("error"/);
   assert.match(
     updaterSource,
+    /if \(this\.manualRequested\) this\.clearDismissal\(\)/,
+    "a manual check clears a banner dismissal so the update can be taken (#2725)",
+  );
+  assert.match(
+    updaterSource,
+    /banner only hides the top notice \(#2725\)/i,
+    "download progress and downloaded state survive a banner dismissal (#2725)",
+  );
+  assert.match(
+    updaterSource,
+    /const bannerOnly = this\.bannerDismissedVersion === info\.version;\s*\n\s*const optOut = this\.dismissedVersion === info\.version;\s*\n\s*const automatic =\s*\n\s*this\.state\.mode === "in-app" && \(bannerOnly \|\| !optOut\);/,
+    "a completion event promotes a session banner dismissal, but a persisted delivery opt-out keeps status available and install-on-quit unchanged (#2740 review)",
+  );
+  assert.match(
+    updaterSource,
+    /private bannerDismissedVersion\?: string;/,
+    "session-only banner dismissals are tracked separately from the persisted opt-out (#2740 review)",
+  );
+  assert.match(
+    updaterSource,
+    /this\.bannerDismissedVersion = version;/,
+    "dismiss() marks the dismissal as a session banner-only dismissal (#2740 review)",
+  );
+  assert.match(
+    updaterSource,
     /github\.com\/vastsa\/PI-Desktop\/releases/,
     "releases fallback URL",
   );
@@ -176,6 +201,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
 test("renderer exposes the updates API, banner and settings row", () => {
   assert.match(apiSource, /updatesGetState:/);
   assert.match(apiSource, /updatesCheck:/);
+  assert.match(apiSource, /updatesDownload:/);
   assert.match(apiSource, /updatesInstall:/);
   assert.match(bannerSource, /update\.dismissed === true/);
   assert.match(bannerSource, /api\.updatesDismiss\(\)/);
@@ -235,6 +261,7 @@ test("check-for-updates is reachable from the application menu", () => {
       "downloading",
       "downloaded",
       "restart",
+      "download",
       "whatsNew",
       "releaseNotes",
       "closeReleaseNotes",

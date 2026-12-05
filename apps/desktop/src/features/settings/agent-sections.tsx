@@ -137,6 +137,18 @@ export function UpdatesRow({
         {t("updates.restart")}
       </Button>
     );
+  } else if (update?.status === "available" && update.mode === "in-app") {
+    // An in-app update stuck in "available" (e.g. after dismissing the
+    // banner, #2725) stays downloadable from Settings → Info.
+    action = (
+      <Button
+        variant="primary"
+        disabled={disabled}
+        onClick={() => void api.updatesDownload().catch(() => undefined)}
+      >
+        {t("updates.download")}
+      </Button>
+    );
   } else if (update?.status === "available" && update.mode === "manual") {
     action = (
       <Button
