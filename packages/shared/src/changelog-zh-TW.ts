@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "工作階段意外中斷後能更可靠地復原。",
+      "已儲存的模型遵守設定的上下文上限。",
+      "手動設定的內網 MCP 伺服器可在斷線後重新連線。",
+      "可復原輸入框最後一行的編輯。",
+      "可將螢幕截圖貼為圖片附件。",
+      "可要求修改待核准的計畫。",
+      "可引用已儲存檔案的選取行。",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

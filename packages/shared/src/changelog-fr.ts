@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "Les sessions reprennent plus sûrement après une interruption.",
+      "Les modèles enregistrés respectent les limites de contexte configurées.",
+      "Les serveurs MCP de l’intranet configurés manuellement peuvent se reconnecter après une panne.",
+      "Annulez les modifications sur la dernière ligne de saisie.",
+      "Collez des captures d’écran en pièces jointes.",
+      "Demandez la révision d’un plan en attente d’approbation.",
+      "Citez des lignes sélectionnées dans des fichiers enregistrés.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

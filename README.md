@@ -37,7 +37,10 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 
 </div>
 
-> **Current release line: 0.23.x.**
+> **Current release line: 0.24.x.**
+> [Pie Code releases](https://github.com/w4yne00/Pie-Code/releases) are separate
+> from the upstream PI-Desktop downloads described below. The 0.24.0 delivery
+> includes the Kylin ARM64 and general Linux amd64 Debian packages.
 
 ---
 

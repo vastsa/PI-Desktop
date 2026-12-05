@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "Sessions recover more reliably after interruptions.",
+      "Saved models honor their configured context limits.",
+      "Manually configured intranet MCP servers can reconnect after an outage.",
+      "Undo edits on the last line of the composer.",
+      "Paste screenshots as image attachments.",
+      "Request changes to a plan awaiting approval.",
+      "Quote selected lines from saved files.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

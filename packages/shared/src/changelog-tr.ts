@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "Oturumlar kesintilerden sonra daha güvenilir biçimde kurtarılır.",
+      "Kaydedilen modeller ayarlanan bağlam sınırlarına uyar.",
+      "Elle yapılandırılan intranet MCP sunucuları kesintiden sonra yeniden bağlanabilir.",
+      "Mesaj alanının son satırındaki değişiklikleri geri alın.",
+      "Ekran görüntülerini resim eki olarak yapıştırın.",
+      "Onay bekleyen bir plan için değişiklik isteyin.",
+      "Kaydedilmiş dosyalardaki seçili satırlardan alıntı yapın.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

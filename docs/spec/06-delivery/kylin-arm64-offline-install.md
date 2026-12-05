@@ -5,13 +5,84 @@ Test the actual `pie-code_<version>_arm64.deb` on a Galaxy Kylin V10 SP1
 or a clean image. Only a clean-image test can establish what a stock system
 provides. A Debian 11 smoke test cannot establish Kylin desktop behavior.
 
-The first Pie Code release delivers only the validated Kylin ARM64 Debian
-package and any offline dependencies it needs. Use “Pie Code · Ars longa, vita brevis.”
-in the release notes and check the same subtitle in the package description.
-The inherited multi-platform tag workflow is not the
-first-release delivery procedure.
+Use “Pie Code · Ars longa, vita brevis.” in the release notes and check the
+same subtitle in the package description.
 
-1. For the 0.23.1 Offline Office candidate, use the dedicated build below.
+## Pie Code 0.24.0 release qualification
+
+After all required issues have been merged and closed, build the candidate
+from the `pie-code` maintenance line using the
+[dedicated ARM64 Office build](#office-runtime-and-a-self-installed-word-skill).
+Run the package inspection with `--with-offline-office`. Keep the build
+revision, ARM64 DEB SHA-256, package inspection and any offline dependencies
+together. [Issue #58](https://github.com/w4yne00/Pie-Code/issues/58) qualifies
+this Kylin ARM64 DEB. The release also includes a general Linux amd64 DEB
+built from the same revision. Inspect it with `check-linux-deb.mjs x64` and
+run the installed offline smoke test on x86-64. The amd64 package uses the
+general Linux runtime. The bundled Office Runtime is available in the Kylin
+ARM64 package.
+
+Use that same DEB for both installation paths in UTM with Galaxy Kylin
+Desktop V10 SP1 (2403) ARM64, glibc 2.31, and public networking disconnected.
+This is the approved environment for the 0.24.0 acceptance in issue #58.
+Report the results for the tested UTM guest configuration.
+
+- **Clean installation.** Start with a stock Kylin installation or use a
+  disposable system write layer with the old package removed and a new app
+  profile. For a reused guest, compare the candidate dependencies with the
+  original installation media and record any additional dependency packages.
+  Only a stock-image test demonstrates installation on an untouched system.
+  Start Pie Code from the UKUI menu and confirm Office Runtime is off by default.
+- **In-place upgrade and rollback.** Start from the published 0.23.1 ARM64
+  package. In a disposable profile, save a project, a completed session, a
+  non-default setting, a self-installed plugin, and a self-installed Skill.
+  Record the Office Runtime scope. With Pie Code closed, save the old DEB and
+  back up the complete app data, including custom storage locations. Install
+  the candidate over 0.23.1 with `dpkg -i` and launch it from UKUI. Verify the
+  data, enabled plugin, Skill and Office Runtime scope. On a disposable copy,
+  reinstall the old package and restore the pre-upgrade data before launching
+  0.23.1. Confirm that the old app starts and the saved project, session,
+  settings, plugin and Skill are usable again. Never open the migrated
+  database with 0.23.1. The historical `--seed-0.23.0` and `--seed-legacy`
+  scenarios exercise different upgrades.
+
+On the installed candidate, run the [offline installation and workbench
+checks](#offline-installation-procedure), including local coding with a manual
+model ID, a no-key endpoint, and both with and without MCP. Use controlled
+endpoints or authorized intranet services. Verify that public login, the
+market, automatic updates, online model catalog refresh and hosted search
+stay disabled. Compare `ss -lntup` output for the 0.23.1 and 0.24.0 app process
+trees at startup and while exercising the workbench with the same fixtures.
+Record the address, port and owning process for any listener and confirm the
+candidate adds no inbound listeners. Keep test fixture listeners out of the
+app comparison. The egress trace below covers outbound traffic separately.
+
+Verify Word, PowerPoint, Excel, PDF and WX with their original self-installed
+Skills. Include the Office Runtime scope, Bash permission, temporary resource
+cleanup and the separate remote-workspace and system-terminal checks in the
+[Office scenarios](e2e/release-and-platform.md#e2e-pie-office-word-offline-word-on-kylin-arm64).
+In the offline desktop, open a local PDF in the File Manager preview. Use a
+real Chinese IME in the composer to confirm candidates, insert a newline,
+delete, undo and redo without submitting early. Capture a screenshot with the
+system tool, paste it into the composer and verify it appears as an image
+attachment.
+
+Record the build revision, DEB SHA-256, OS build, UTM guest configuration,
+starting package state, and results for each scenario as passed, failed or
+unverified. Keep the PR open until the
+required checks pass, the results have been independently reviewed, and the
+maintainer explicitly approves the merge.
+
+After approval and merge, confirm that the merged revision has the same
+executable inputs as the recorded build revision, then tag it
+`pie-code-v0.24.0`. Publish both previously checked DEBs, their SHA-256 file,
+any offline installation dependencies, and the applicable source and license
+materials to that GitHub Release. The inherited `v0.24.0` workflow rebuilds a
+generic ARM64 installer. Keep the qualified artifacts byte-for-byte.
+
+## Offline installation procedure
+
+1. For the Kylin Offline Office candidate, use the dedicated build below.
    The generic Linux package workflow does not have the approved Office Runtime.
    For generic validation, use the `pie-code-linux-arm64-generic-deb` workflow artifact or
    build on an ARM64 Linux runner with Docker
@@ -115,8 +186,8 @@ loopback proxy alone can miss direct connections from child processes.
 
 ## Office Runtime and a self-installed Word Skill
 
-On the Pie Code 0.23.1 maintenance line, the Kylin ARM64 Debian package
-ships an Office Runtime extension without any office Skills. To install a
+The dedicated Kylin ARM64 Debian package ships an Office Runtime extension
+without any office Skills. To install a
 `docx` folder that contains symbolic links, place the complete folder or a link
 to it under `~/.agents/skills` or the project Skill directory. If Agent → Skills
 finds it in **Scan skills from other tools**, choose **Symlink** and keep the
@@ -156,7 +227,8 @@ are outside this Word qualification.
 ```sh
 export PI_CODE_OFFICE_RUNTIME_DIR=/absolute/path/to/staged/office-runtime
 pnpm --filter @pi-desktop/desktop run dist:kylin
-deb=apps/desktop/release/kylin-offline-office/pie-code_0.23.1_arm64.deb
+version=$(node -p 'require("./apps/desktop/package.json").version')
+deb="apps/desktop/release/kylin-offline-office/pie-code_${version}_arm64.deb"
 node scripts/check-linux-deb.mjs arm64 "$deb" --with-offline-office
 ```
 
@@ -391,6 +463,41 @@ Expand the same DEB and inspect its resources and `app.asar` contents,
 including nested archives, for WX launchers, `wx-doc-format`,
 `wx_template.docx`, and the WX wheel archive.
 Record their absence alongside the package's runtime and license checks.
+
+## Pie Code 0.24.0 UTM acceptance record — 2026-12-05
+
+Issue #58 qualification ran in `KylinV10` on UTM with four vCPUs and 8 GiB
+of RAM. The guest ran Galaxy Kylin Desktop V10 SP1 (2403), build
+`20240407/54202`, ARM64, glibc 2.31. Public networking was unavailable in
+isolated namespaces. Model, MCP, and remote workspace tests used loopback
+fixtures. Clean install, upgrade, and rollback used disposable system write
+layers and user profiles. The existing guest installation stayed at 0.23.1.
+The release ISO manifest contained every declared runtime dependency, at the
+same versions installed in the guest. A direct install into an untouched
+stock image was outside this run.
+
+- Candidate commit: `509c369c9960174bded6107717ed0472ae6ecc1e`.
+- ARM64 DEB SHA-256 for all candidate tests:
+  `7255b1fafd2800e05cf0d217907f56652fee3e28723a27e30e6e3121d7e08933`.
+- Published 0.23.1 ARM64 DEB SHA-256:
+  `ae9605579a88faa6f54d8602512c9ff5b700dd0fa5f36c0780bebfe978301300`.
+
+| Checks | Result |
+| --- | --- |
+| Package, clean application install, UKUI menu | Passed. The dependency list was satisfied without installing additional OS packages. Checked 523 ARM64 ELF files at glibc 2.31 or below, excluding seven optional microphone files. The native UKUI menu showed the Pie Code icon and launched the candidate after clicking its result. |
+| Offline workbench, listeners, process-tree egress | Passed. A manual model ID and a no-key model completed local coding. MCP required approval and was optional. The workbench verified disabled public services, while both versions had one loopback-only listener at startup. The egress trace found loopback requests and four IPv6 route lookups, and rejected a non-loopback control. |
+| Word, PowerPoint, Excel, PDF, WX | Passed with the original self-installed Skills. The Office Runtime defaulted to off. Project and global scoping, Bash denial and approval, and system-terminal isolation passed. A separate candidate-backed loopback fixture verified remote Bash isolation. The temporary rendering profile was removed after both successful and failed Bash commands. |
+| In-place upgrade and rollback | Passed. SQLite schema advanced from 33 to 34. The project, completed session, settings, user plugin and Skill, and Office Runtime project scope survived. A separate pre-upgrade data copy was restored before starting 0.23.1. The recovered app started with schema 33 and the saved state was usable. |
+| Desktop interaction | Passed. The bundled File Manager rendered an offline PDF, a system screenshot pasted as an image attachment, and the installed Fcitx/Sogou engine committed Chinese text. Newline, trailing-line delete, undo and redo passed. The isolated display needed two Fcitx add-ons disabled and the guest Cairo library preloaded for the input-method probe. |
+
+The separately inspected general Linux amd64 DEB has SHA-256
+`21360036071c1295f12266f3affbc9bd921a5089303f82a79370c3d838821849`.
+Its x86-64 offline process test passed session persistence, Unicode round-trip,
+sidecar error replies and recovery. The Office and UTM checks above cover ARM64.
+
+No physical hardware, optional microphone add-ons, or live intranet services
+were used in this run. Merge approval and independent review are recorded
+separately from test execution.
 
 ## Issue #22: 0.23.1 qualification — 2026-11-27
 
