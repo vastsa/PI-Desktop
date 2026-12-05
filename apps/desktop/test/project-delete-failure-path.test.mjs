@@ -70,6 +70,11 @@ function fixture(t, overrides = {}) {
     persistCurrentSidebar: () => {},
   });
   Object.assign(state, project);
+  // `createProjectSlice` ships its own `closeProjectPath`, so the assignment
+  // above would silently replace the injected one and the normal-close path
+  // below would never run through the injection (#2741 review). Re-apply the
+  // override after the slice so the injected behavior is what delete calls.
+  if (overrides.closeProjectPath) state.closeProjectPath = overrides.closeProjectPath;
   return { get, removals };
 }
 
@@ -115,6 +120,7 @@ test("an open removed root is closed even with no active workspace", async (t) =
     else globalThis.localStorage = previous;
   });
 
+  const closed = [];
   const f = fixture(t, {
     initial: {
       // Inactive desktop: no active project, only the removed root is open.
@@ -124,6 +130,9 @@ test("an open removed root is closed even with no active workspace", async (t) =
       openProjects: [{ path: "/gone", name: "gone" }],
     },
     closeProjectPath: async (path) => {
+      // The injection must actually run: record the close so the assertions
+      // below can prove the normal path, not the fallback, cleaned up.
+      closed.push(path);
       // A normal close drops the path from the open lists.
       const state = f.get();
       f.set({
@@ -135,6 +144,8 @@ test("an open removed root is closed even with no active workspace", async (t) =
   await f.get().deleteProject("/gone", { deleteGroup: true });
 
   const state = f.get();
+  // The injected normal close ran (the fixture no longer clobbers it).
+  assert.deepEqual(closed, ["/gone"]);
   assert.deepEqual(state.openProjectPaths, []);
   assert.deepEqual(state.openProjects, []);
   assert.equal(state.projectMeta["/gone"], undefined);
