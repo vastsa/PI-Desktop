@@ -46,7 +46,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const page = {
   sessionId: "session-a", tabId: "tab-1", url: "https://fixture.invalid/video",
-  title: "video", isLoading: false, canGoBack: false, canGoForward: false,
+  title: "video", isLoading: false, canGoBack: false, canGoForward: false, audioMuted: false,
 };
 
 test("a user mutes and unmutes the current tab from the toolbar", async () => {
@@ -63,8 +63,8 @@ test("a user mutes and unmutes the current tab from the toolbar", async () => {
 
   mute.handlers.get("click")();
   assert.deepEqual(plain(view.calls.at(-1)), {
-    name: "browser.action",
-    payload: { action: "mute", sessionId: "session-a", tabId: "tab-1" },
+    name: "pi.browser.setAudioMuted",
+    payload: { muted: true, sessionId: "session-a", tabId: "tab-1" },
   });
 
   view.state({ ...page, audible: true, audioMuted: true });
@@ -73,7 +73,7 @@ test("a user mutes and unmutes the current tab from the toolbar", async () => {
   assert.equal(mute["aria-pressed"], "true");
 
   mute.handlers.get("click")();
-  assert.equal(view.calls.at(-1).payload.action, "unmute");
+  assert.equal(view.calls.at(-1).payload.muted, false);
 });
 
 test("switching to another tab shows that tab's own mute state", async () => {
@@ -85,7 +85,7 @@ test("switching to another tab shows that tab's own mute state", async () => {
   assert.equal(mute["aria-pressed"], "false");
   assert.equal(mute.title, "Mute tab");
   mute.handlers.get("click")();
-  assert.deepEqual(plain(view.calls.at(-1).payload), { action: "mute", sessionId: "session-a", tabId: "tab-2" });
+  assert.deepEqual(plain(view.calls.at(-1).payload), { muted: true, sessionId: "session-a", tabId: "tab-2" });
 });
 
 test("the mute control is labelled in Chinese", async () => {
@@ -95,4 +95,16 @@ test("the mute control is labelled in Chinese", async () => {
   assert.equal(view.element("mute").title, "静音此标签页");
   view.state({ ...page, audioMuted: true });
   assert.equal(view.element("mute").title, "取消静音");
+});
+
+test("a failed first navigation has no page to mute", async () => {
+  const view = render("en");
+  await new Promise(setImmediate);
+  view.state({ ...page, url: "/tmp/missing.html", loadError: "LOCAL_FILE_NOT_ALLOWED", audioMuted: undefined });
+  const mute = view.element("mute");
+  assert.equal(mute.disabled, true);
+  assert.equal(mute["aria-pressed"], "false");
+  view.state(page);
+  assert.equal(mute.disabled, false);
+  assert.equal(mute["aria-pressed"], "false");
 });

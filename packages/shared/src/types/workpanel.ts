@@ -113,8 +113,7 @@ export type WorkspaceDiff = {
   truncated?: boolean;
 };
 
-/** Toolbar actions; mute/unmute are user-only and not part of the agent Browser tool. */
-export const BROWSER_ACTIONS = ["back", "forward", "reload", "stop", "mute", "unmute"] as const;
+export const BROWSER_ACTIONS = ["back", "forward", "reload", "stop"] as const;
 
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
@@ -133,7 +132,7 @@ export type BrowserState = {
   isLoading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** The user muted this tab from the browser toolbar. Absent means unmuted. */
+  /** The toolbar's mute choice, present while the tab has a live guest. */
   audioMuted?: boolean;
   /** The page is currently producing audio (reported even while muted). */
   audible?: boolean;

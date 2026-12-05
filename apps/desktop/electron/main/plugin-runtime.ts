@@ -287,6 +287,8 @@ export type PluginPanelRequest = {
 };
 
 export type PluginPanelBridgeContext = {
+  /** Web contents identity supplied by the Main IPC handler. */
+  senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
 };
@@ -513,6 +515,7 @@ export type PluginHostServices = {
       tabId?: string,
     ) => Promise<unknown>;
     action: (action: BrowserAction, sessionId?: string, tabId?: string) => void;
+    setAudioMutedFromChrome: (senderId: number | undefined, payload?: Record<string, unknown>) => { ok: boolean };
     setBounds: (pluginId: string, hole: unknown) => unknown;
     setVisible: (pluginId: string, visible: boolean) => void;
     getState: (sessionId?: string, tabId?: string) => unknown;
@@ -2729,6 +2732,9 @@ export class PluginRuntime {
         return this.invokeBrowser(loaded, "navigate", payload);
       case "browser.action":
         return this.invokeBrowser(loaded, "action", payload);
+      case "pi.browser.setAudioMuted":
+        this.assertPermission(loaded, "browser.cdp");
+        return this.services.browser?.setAudioMutedFromChrome(context?.senderId, payload);
       case "browser.setBounds":
         return this.invokeBrowser(loaded, "setBounds", payload);
       case "browser.setVisible":

@@ -49,6 +49,7 @@ async function probe(output: string) {
   });
   const passed: string[] = [];
   const state = (tabId: string) => host.getStateForPlugin("M", tabId);
+  const mute = (tabId: string, muted: boolean) => host.setChromeAudioMuted({ sessionId: "M", tabId, muted });
   try {
     await window.loadURL("data:text/html,<h1>Browser audio mute validation</h1>");
     host.setWindow(window);
@@ -63,7 +64,7 @@ async function probe(output: string) {
     passed.push("pages playing sound publish audible state");
 
     host.setChromeSession("M", "one");
-    host.action("mute", "M", "one");
+    assert.deepEqual(mute("one", true), { ok: true });
     assert.equal(state("one")?.audioMuted, true);
     assert.equal(state("two")?.audioMuted, false);
     assert.deepEqual(panes.map((pane) => pane.getWebContents()?.isAudioMuted()), [true, false],
@@ -74,16 +75,28 @@ async function probe(output: string) {
     assert.equal(audibleWhileMuted, true, "a muted tab still reports that it is playing");
     passed.push("muting one tab leaves the sibling tab audible and unmuted");
 
-    host.action("unmute", "M", "one");
+    assert.deepEqual(mute("one", false), { ok: true });
     assert.equal(state("one")?.audioMuted, false);
     passed.push("unmuting restores the tab");
 
-    host.action("mute", "M", "two");
+    host.setChromeSession("M", "two");
+    assert.deepEqual(mute("one", true), { ok: false });
+    assert.equal(state("one")?.audioMuted, false);
+    assert.deepEqual(mute("two", true), { ok: true });
     host.closeTab("M", "two");
     host.setChromeSession("M", "two");
     await host.navigate({ url: `${origin}/two-again` }, "M", "two");
     assert.equal(state("two")?.audioMuted, false, "a closed tab does not leak its mute choice");
     passed.push("closing a tab discards its mute choice");
+
+    host.setChromeSession("M", "missing");
+    assert.equal(await host.navigate({ path: join(output, "missing.html") }, "M", "missing"), null);
+    assert.equal(state("missing")?.audioMuted, undefined);
+    assert.deepEqual(mute("missing", true), { ok: false });
+    await host.navigate({ url: origin + "/recovered" }, "M", "missing");
+    assert.equal(state("missing")?.audioMuted, false);
+    assert.equal(panes.at(-1)?.getWebContents()?.isAudioMuted(), false);
+    passed.push("a first load failure cannot mute the next page");
 
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, "result.json"), JSON.stringify({ ok: true, passed }, null, 2));

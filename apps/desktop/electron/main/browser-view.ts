@@ -323,10 +323,6 @@ export class BrowserPane {
   }
 
   action(action: BrowserAction): void {
-    if (action === "mute" || action === "unmute") {
-      this.setAudioMuted(action === "mute");
-      return;
-    }
     const wc = this.view?.webContents;
     if (!wc || wc.isDestroyed()) return;
     if (action === "stop" && this.pendingTarget) {
@@ -352,12 +348,16 @@ export class BrowserPane {
     }
   }
 
-  private setAudioMuted(muted: boolean): void {
-    if (this.audioMuted === muted) return;
-    this.audioMuted = muted;
-    this.getWebContents()?.setAudioMuted(muted);
-    const state = this.getState();
-    if (state) this.onState(state);
+  setAudioMuted(muted: boolean): boolean {
+    const wc = this.getWebContents();
+    if (!wc) return false;
+    if (this.audioMuted !== muted) {
+      this.audioMuted = muted;
+      wc.setAudioMuted(muted);
+      const state = this.getState();
+      if (state) this.onState(state);
+    }
+    return true;
   }
 
   setBounds(bounds: { x: number; y: number; width: number; height: number }): void {

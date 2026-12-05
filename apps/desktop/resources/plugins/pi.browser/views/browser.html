@@ -259,7 +259,7 @@
         reload.disabled = !started;
         external.disabled = !state?.url;
         muted = state?.audioMuted === true;
-        mute.disabled = !state?.url;
+        mute.disabled = !state?.sessionId || !state?.tabId || typeof state.audioMuted !== "boolean";
         mute.setAttribute("aria-pressed", String(muted));
         mute.setAttribute("data-audible", String(state?.audible === true));
         applyMuteCopy();
@@ -299,7 +299,7 @@
         void bridge.invoke("browser.action", { action: reload.title === t("stop") ? "stop" : "reload", ...navigationContext });
       });
       mute.addEventListener("click", () => {
-        void bridge.invoke("browser.action", { action: muted ? "unmute" : "mute", ...navigationContext });
+        void bridge.invoke("pi.browser.setAudioMuted", { muted: !muted, ...navigationContext });
       });
       external.addEventListener("click", () => void bridge.invoke("browser.openExternal", navigationContext));
       input.addEventListener("focus", () => {

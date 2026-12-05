@@ -329,14 +329,14 @@ async function loadedPane() {
 test("the toolbar mute action mutes only that guest and publishes the choice", async () => {
   const { pane, wc, published } = await loadedPane();
   assert.equal(pane.getState().audioMuted, false);
-  pane.action("mute");
+  assert.equal(pane.setAudioMuted(true), true);
   assert.equal(wc.audioMuted, true);
   assert.equal(published.at(-1).audioMuted, true);
   assert.equal(published.at(-1).url, "https://fixture.invalid/media");
   const count = published.length;
-  pane.action("mute");
+  pane.setAudioMuted(true);
   assert.equal(published.length, count, "repeating the same choice is a no-op");
-  pane.action("unmute");
+  pane.setAudioMuted(false);
   assert.equal(wc.audioMuted, false);
   assert.equal(published.at(-1).audioMuted, false);
 });
@@ -345,7 +345,7 @@ test("page audibility is published so the toolbar can show which tab is playing"
   const { pane, wc, published } = await loadedPane();
   wc.emit("audio-state-changed", { audible: true });
   assert.equal(published.at(-1).audible, true);
-  pane.action("mute");
+  pane.setAudioMuted(true);
   assert.equal(published.at(-1).audible, true, "a muted tab still reports that it is playing");
   wc.emit("audio-state-changed", { audible: false });
   assert.equal(published.at(-1).audible, false);
@@ -353,7 +353,7 @@ test("page audibility is published so the toolbar can show which tab is playing"
 
 test("a muted tab stays muted when its guest is recreated", async () => {
   const { pane, wc } = await loadedPane();
-  pane.action("mute");
+  pane.setAudioMuted(true);
   wc.isDestroyed = () => true;
   const next = pane.navigateAndWait("https://fixture.invalid/again");
   const replacement = WebContentsView.instances.at(-1).webContents;
@@ -363,4 +363,20 @@ test("a muted tab stays muted when its guest is recreated", async () => {
   replacement.url = "https://fixture.invalid/again";
   replacement.pendingLoads.shift().resolve();
   await next;
+});
+
+test("a failed first navigation cannot mute a guest opened later", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "browser-audio-missing-"));
+  const pane = new BrowserPane(() => {});
+  t.after(() => { pane.dispose(); rmSync(root, { recursive: true, force: true }); });
+  assert.equal(await pane.navigateAndWait(join(root, "missing.html")), null);
+  assert.equal(pane.getWebContents(), null);
+  assert.equal(pane.setAudioMuted(true), false);
+
+  const next = pane.navigateAndWait("https://fixture.invalid/media");
+  const wc = pane.getWebContents();
+  wc.url = "https://fixture.invalid/media";
+  wc.pendingLoads.shift().resolve();
+  assert.equal((await next).audioMuted, false);
+  assert.equal(wc.audioMuted, false);
 });

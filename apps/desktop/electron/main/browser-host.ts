@@ -493,6 +493,14 @@ export class BrowserHost {
     if (page.state) page.pane.action(action);
   }
 
+  setChromeAudioMuted(input?: Record<string, unknown>): { ok: boolean } {
+    const { sessionId, tabId, muted } = input ?? {};
+    const page = this.active;
+    if (!page || !isBrowserChromeVisible(this.chrome) || typeof muted !== "boolean" ||
+      page.sessionId !== sessionId || page.tabId !== tabId) return { ok: false };
+    return { ok: page.pane.setAudioMuted(muted) };
+  }
+
   getState(): BrowserState | null {
     return this.active ? this.stateFor(this.active) : null;
   }

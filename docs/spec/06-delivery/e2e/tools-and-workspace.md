@@ -887,14 +887,17 @@ journeys cover successful reads, saves and directory browsing.
   profile and localhost pages that play a quiet Web Audio tone.
 - **Steps**: Open two tabs in one session and wait until both report audible.
   Mute the first tab through the toolbar action, then unmute it. Mute the
-  second tab, close it, and open a new page with the same tab id.
+  second tab, close it, and open a new page with the same tab id. In an empty
+  tab, open a missing local file and then navigate to a valid page.
 - **Expected**: Only the chosen guest is muted in Chromium and its published
   state reports `audioMuted` while still reporting `audible`; the sibling tab is
   unaffected. Unmute restores the tab. Closing a tab discards its mute choice.
-  The toolbar button enables with a page, toggles Mute tab / Unmute tab and
-  `aria-pressed`, and follows the selected tab's own state.
+  The toolbar follows the selected tab's own mute state and ignores an action
+  addressed to a tab that is no longer selected. A load error without a guest
+  leaves the button disabled and the next page starts unmuted.
 - **Automation**: `node scripts/e2e-browser-audio-mute.mjs`,
-  `browser-pane-navigation.test.mjs`, `browser-mute-toolbar.test.mjs`.
+  `browser-pane-navigation.test.mjs`, `browser-mute-toolbar.test.mjs`, and
+  `plugin-tool-invocations.test.mjs` (the public plugin API rejects mute actions).
 - **Specs**: `04-ux/08-component-spec.md`, `07-plugins/03-plugin-api.md`.
 - **Status**: Automated native Chromium path.
 
