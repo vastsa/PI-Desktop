@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { IPC, type ProjectRecord } from "@pi-desktop/shared";
+import { IPC, PROJECT_IDENTITY_MAX_INPUTS, type ProjectRecord } from "@pi-desktop/shared";
 
 type IdentityRegistrar = {
   handle: (channel: string, fn: (...args: any[]) => Promise<any>) => void;
@@ -109,16 +109,26 @@ export function registerProjectIdentityIpc(
         if (typeof raw === "string") rejected.add(raw);
         continue;
       }
+      // Handler-level TOTAL cap (#2664 review): the handler resolves every
+      // accepted spelling natively, so one request accepts at most
+      // PROJECT_IDENTITY_MAX_INPUTS distinct paths. The excess are refused
+      // (null) without any filesystem work; the renderer batches larger
+      // input sets into sequential requests instead.
+      if (candidates.length >= PROJECT_IDENTITY_MAX_INPUTS) {
+        rejected.add(raw);
+        continue;
+      }
       seen.add(raw);
       candidates.push(raw);
     }
     const { byReal, admissions } = await approvedRows(host);
     const identities: Record<string, { id: number; path: string } | null> = {};
     for (const raw of Array.from(rejected)) identities[raw] = null;
-    // Every sidebar input is resolved; the batch cap bounds the native
-    // lookup fan-out per chunk, not the total number of spellings (#2664
-    // review): inputs past the first batch resolve in the next bounded
-    // chunk instead of staying unconfirmed.
+    // Every accepted spelling is resolved; the chunk cap bounds the native
+    // lookup fan-out per chunk, while PROJECT_IDENTITY_MAX_INPUTS bounds the
+    // total a single request accepts (#2664 review): the renderer batches
+    // larger input sets, and an approved alias past the first request still
+    // resolves in a later bounded chunk instead of staying unconfirmed.
     for (let i = 0; i < candidates.length; i += PROJECT_IDENTITY_MAX_BATCH) {
       await Promise.all(candidates.slice(i, i + PROJECT_IDENTITY_MAX_BATCH).map(async (raw) => {
       // Admission first: a spelling that cannot name an approved project row

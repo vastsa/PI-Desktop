@@ -230,7 +230,11 @@ test("Main confirms identities by native resolution plus the projects table, bou
     new URL("../src/lib/project-identities-ipc.ts", import.meta.url),
     "utf8",
   );
-  assert.match(ipcModuleSource, /export function resolveProjectIdentities/);
+  // The renderer batches large input sets into sequential requests against the
+  // handler's per-request cap instead of asking Main to lift its bound.
+  assert.match(ipcModuleSource, /export async function resolveProjectIdentities/);
+  assert.match(ipcModuleSource, /PROJECT_IDENTITY_MAX_INPUTS/);
+  assert.match(ipcModuleSource, /inputs\.slice\(i, i \+ PROJECT_IDENTITY_MAX_INPUTS\)/);
   // workspace-ipc wires the domain module instead of inlining the handler.
   const workspaceSource = await readFile(
     new URL("../electron/main/ipc/workspace-ipc.ts", import.meta.url),

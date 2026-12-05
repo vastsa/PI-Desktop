@@ -11,6 +11,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { registerProjectIdentityIpc, PROJECT_IDENTITY_MAX_BATCH } = await import(
   "../electron/main/ipc/project-identity-ipc.ts"
 );
+const { PROJECT_IDENTITY_MAX_INPUTS } = await import("@pi-desktop/shared");
 // Resolve the channel through the same IPC constants the handler module uses,
 // so the harness cannot drift from the registration key.
 const { IPC } = await import("@pi-desktop/shared");
@@ -56,7 +57,12 @@ async function fsSupportsCaseOnlyPaths(base) {
 }
 
 test("handler confirms an alias spelling through native realpath plus the projects row", async (t) => {
-  const base = await mkdtemp(join(tmpdir(), "pid-identity-"));
+  // Canonicalize the fixture root (#2664 review): on default macOS the temp
+  // directory spells `/var/...` while realpath returns `/private/var/...`, so
+  // non-canonical spellings were rejected by admission before the alias could
+  // resolve. Building every fixture spelling from the canonical root keeps the
+  // case-identity behavior exercised on every platform by default.
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
   try {
     // `SoftWare/AI` is the on-disk directory; the alias is the case-variant
     // spelling `Software/AI` — the Windows shape of #2663. On a volume that
@@ -84,7 +90,8 @@ test("handler confirms an alias spelling through native realpath plus the projec
 });
 
 test("distinct and unconfirmed spellings stay unconfirmed through the handler", async (t) => {
-  const base = await mkdtemp(join(tmpdir(), "pid-identity-"));
+  // Canonical fixture root, like above (#2664 review).
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
   try {
     const caseOnly = await fsSupportsCaseOnlyPaths(base);
     // Distinct approved directories: real case-only controls (App/app) only
@@ -112,7 +119,7 @@ test("distinct and unconfirmed spellings stay unconfirmed through the handler", 
 });
 
 test("rejected inputs never reach the filesystem", async () => {
-  const base = await mkdtemp(join(tmpdir(), "pid-identity-"));
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
   try {
     const dir = join(base, "Project");
     await mkdir(dir, { recursive: true });
@@ -146,8 +153,9 @@ test("rejected inputs never reach the filesystem", async () => {
   }
 });
 
-test("bounded batches resolve every sidebar input, including aliases past the first chunk", async () => {
-  const base = await mkdtemp(join(tmpdir(), "pid-identity-"));
+test("bounded batches resolve every sidebar input, including aliases past the first chunk", async (t) => {
+  // Canonical fixture root, like above (#2664 review).
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
   try {
     const dir = join(base, "Project");
     await mkdir(dir, { recursive: true });
@@ -170,8 +178,10 @@ test("bounded batches resolve every sidebar input, including aliases past the fi
     }
     const raws = variants;
     const { identities } = await handler({ rawPaths: raws });
-    // The chunk cap bounds the lookup fan-out per chunk, not the total: an
-    // approved alias past the first batch still resolves (#2664 review).
+    // The chunk cap bounds the lookup fan-out per chunk, and the handler-level
+    // total cap accepts all 70 distinct inputs (well under the per-request
+    // maximum the renderer batches at): an approved alias past the first
+    // chunk still resolves (#2664 review).
     const hits = raws.filter((raw) => identities[raw]?.id === 5);
     assert.equal(hits.length, raws.length);
     assert.deepEqual(identities[raws[PROJECT_IDENTITY_MAX_BATCH]], { id: 5, path: dir });
@@ -180,6 +190,42 @@ test("bounded batches resolve every sidebar input, including aliases past the fi
     // of the project rows instead of re-realpathing every row.
     await handler({ rawPaths: [dir] });
     assert.ok(listCalls() >= 2);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("one request accepts at most PROJECT_IDENTITY_MAX_INPUTS distinct paths", async (t) => {
+  // Canonical fixture root, like above (#2664 review).
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "Projector");
+    await mkdir(dir, { recursive: true });
+    const { handler } = makeHarness([{ id: 9, path: dir }]);
+    const caseOnly = await fsSupportsCaseOnlyPaths(base);
+    // PROJECT_IDENTITY_MAX_INPUTS + 8 distinct approved spellings: the handler
+    // resolves the first PROJECT_IDENTITY_MAX_INPUTS (its own total cap) and
+    // refuses the excess as null WITHOUT any filesystem work — the renderer,
+    // not the handler, lifts the total by batching sequential requests.
+    const count = PROJECT_IDENTITY_MAX_INPUTS + 8;
+    const raws = [];
+    // 9 letters → 512 distinct case spellings of the on-disk name, enough to
+    // exceed the cap; every spelling case-folds onto the approved row.
+    for (let i = 0; i < count; i += 1) {
+      const spelling = join(base, "projector".split("").map((ch, bit) =>
+        (i >> bit) & 1 ? ch.toUpperCase() : ch).join(""));
+      if (spelling !== dir && caseOnly) await symlink(dir, spelling);
+      raws.push(spelling);
+    }
+    const { identities } = await handler({ rawPaths: raws });
+    const hits = raws.filter((raw) => identities[raw]?.id === 9);
+    assert.equal(hits.length, PROJECT_IDENTITY_MAX_INPUTS);
+    // The last accepted input resolves; the refused excess stay null and keep
+    // their own sidebar entry until the renderer's next batched request.
+    assert.deepEqual(identities[raws[PROJECT_IDENTITY_MAX_INPUTS - 1]], { id: 9, path: dir });
+    for (const raw of raws.slice(PROJECT_IDENTITY_MAX_INPUTS)) {
+      assert.equal(identities[raw], null);
+    }
   } finally {
     await rm(base, { recursive: true, force: true });
   }
