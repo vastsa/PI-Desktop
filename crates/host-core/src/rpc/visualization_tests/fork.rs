@@ -34,8 +34,13 @@ async fn rpc_bash_created_visualization_survives_relocation_fork_and_source_dele
         ),
         _ => format!("mkdir -p '{}'; printf '%s' '<p>chart</p>' > '{}'", quote(&root), quote(&chart)),
     };
+    // The request starts the runner's real shell, and the Windows job runs the
+    // whole `visualization` filter at once on a small VM, where a cold shell
+    // start can outlive a tight bound (runs 47395079652 and 47353136424 both
+    // timed out at 10 s). The bound only turns a hang into a failure; it is
+    // not a performance assertion.
     let result = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(60),
         handle_request(
             state.clone(),
             "tools.execute",
