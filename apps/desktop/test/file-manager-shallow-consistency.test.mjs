@@ -83,8 +83,23 @@ const stubCommands = ({ headOid, parentOid = "" }) => {
   const calls = [];
   // Snapshot of the attestation the command observed at execution time.
   const attested = [];
+  // Attestations the adapter actually consumed (attest() awaited) per command.
+  const consumed = [];
   const command = async (ctx, args, codes) => {
     calls.push(args);
+    // Production adapter contract (main.js `panelCommand`, #2691): a command
+    // that runs under an attestation must CONSUME it — re-attest the
+    // validated snapshot before Git sees the repository — and decline
+    // (`GIT_STALE`) when consumption cannot be proven. A stub that merely
+    // records the property would verify presence, not consumption.
+    if (ctx.attested) {
+      if (!(await ctx.attested.attest())) {
+        const error = new Error("the adapter cannot prove the read consumes the attested snapshot");
+        error.code = "GIT_STALE";
+        throw error;
+      }
+      consumed.push({ args, snapshot: ctx.attested });
+    }
     attested.push(ctx.attested === undefined ? "absent" : ctx.attested);
     const sub = args[0];
     if (sub === "symbolic-ref") return { stdout: Buffer.from("refs/heads/main\n") };
@@ -107,12 +122,12 @@ const stubCommands = ({ headOid, parentOid = "" }) => {
     }
     throw new Error(`unexpected git command: ${args.join(" ")}`);
   };
-  return { command, calls, attested };
+  return { command, calls, attested, consumed };
 };
 
 const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "", pinBroken = false }) => {
   const fs = stubFs({ versions, pinBroken });
-  const { command, calls, attested } = stubCommands({ headOid, parentOid });
+  const { command, calls, attested, consumed } = stubCommands({ headOid, parentOid });
   const history = createGitHistory({
     gitContext: async () => ({ root: ROOT, key: "k", nested: false }),
     panelCommand: command,
@@ -120,7 +135,7 @@ const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "", pinBroken =
     fail: (code, message) => { const err = new Error(message); err.code = code; throw err; },
     fs,
   });
-  return { history, calls, attested, fs };
+  return { history, calls, attested, consumed, fs };
 };
 
 const HEAD = "c".repeat(40);
@@ -140,12 +155,15 @@ test("an unchanged shallow marker still rejects the boundary commit as incomplet
   assert.equal(err?.code, "GIT_SHALLOW");
 });
 
-test("the reader consumes the validated snapshot at read time (bound read, not two checks)", async () => {
+test("the production read path consumes the validated snapshot at execution time", async () => {
   // Every diff-path command must run under an attestation naming the validated
-  // snapshot object: the stub records `ctx.attested` at execution time, and it
-  // must be the snapshot whose OID set was validated at open time — not merely
-  // a marker that happened to match before and after the call.
-  const { history, calls, attested } = makeHandler({
+  // snapshot object, and the adapter contract must CONSUME it: the stub
+  // re-attests at execution time (like the production `panelCommand`) and
+  // records what it consumed, so the read is proven to describe the snapshot
+  // whose OID set was validated at open time — not merely a property set on
+  // the context, and not merely a marker that happened to match before and
+  // after the call.
+  const { history, calls, attested, consumed } = makeHandler({
     versions: stable(4),
     headOid: HEAD,
     parentOid: "9".repeat(40),
@@ -158,6 +176,11 @@ test("the reader consumes the validated snapshot at read time (bound read, not t
   assert.notEqual(snapshot, "absent", "the diff-tree read must run under an attestation");
   assert.equal(snapshot.oids.has("9".repeat(40)), true, "the attested snapshot is the validated one");
   assert.equal(snapshot.bytes.toString("utf8"), "9".repeat(40) + "\n");
+  // Consumption, not presence: the adapter re-attested THIS snapshot just
+  // before dispatching THIS command.
+  const proof = consumed.find(({ args }) => args === calls[diff]);
+  assert.ok(proof, "the production read contract must consume the attestation before dispatch");
+  assert.equal(proof.snapshot, snapshot);
 });
 
 test("a reader that cannot attest to the snapshot gets no commit detail", async () => {
@@ -257,4 +280,22 @@ test("metadata that changes after the last Git read fails closed with no details
   // The commands did run (each under its own attestation), but no detail
   // assembled across the change escapes the handler.
   assert.equal(calls.some(args => args[0] === "diff-tree"), true);
+});
+
+test("a genuine root commit outside the shallow boundary keeps its diff (positive control)", async () => {
+  // Parentless but NOT listed in the marker: a complete root commit, so the
+  // `--root` diff is trustworthy and the adapter consumes the attestation on
+  // every diff-path read exactly as for an ordinary commit.
+  const { history, calls, consumed } = makeHandler({
+    versions: stable(8),
+    headOid: HEAD,
+    parentOid: "",
+  });
+  const result = await history["fm.git.commitDetail"]({ oid: HEAD, path: "file.txt" });
+  assert.equal(result.ok, true);
+  assert.equal(result.parent, null);
+  assert.equal(result.files[0]?.path, "file.txt");
+  const diff = calls.findIndex(args => args[0] === "diff-tree");
+  assert.notEqual(diff, -1);
+  assert.ok(consumed.some(({ args }) => args === calls[diff]));
 });
