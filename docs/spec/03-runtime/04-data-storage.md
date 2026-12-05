@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v36)
+# 04. Data Storage (Schema v37)
 
 The Shared TypeScript schema version mirrors the current Rust storage version.
 Changing the storage schema does not by itself change the IPC protocol version.
@@ -714,6 +714,12 @@ Refresh (spec 13 §6/§9) upserts `discovered` rows and **never overwrites
 `source='user'`** rows. Recent-model MRU stays in `kv(cache)` — it is a
 bounded display list, not relational data.
 
+Schema v37 adds `sessions.fast_mode_tier` (#2507), the tier the session's
+speed switch asks for: `fast` (`/fast`, `service_tier: "priority"`) or
+`ultrafast` (`/ultrafast`). Every existing session gets `fast`, the only tier
+earlier versions could request, so a session that had `/fast` on keeps
+behaving the same. Forks copy it; the migration keeps a v36 backup.
+
 Schema v34 adds nullable `models.reported_context_window` for a limit explicitly
 reported by the endpoint. The backed-up migration preserves the display cache
 and leaves the new field unknown until the next successful discovery refresh.
@@ -745,6 +751,8 @@ CREATE TABLE sessions (
                 CHECK (permission_mode IN ('inherit', 'ask', 'accept-edits', 'auto')),
   fast_mode   INTEGER NOT NULL DEFAULT 0       -- ADR 0334: session /fast switch
                CHECK (fast_mode IN (0, 1)),
+  fast_mode_tier TEXT NOT NULL DEFAULT 'fast'  -- #2507: tier for /fast or /ultrafast
+               CHECK (fast_mode_tier IN ('fast', 'ultrafast')),
   source      TEXT,                            -- import origin: claude-code | codex | opencode | pi
   deleted_at  INTEGER,                         -- plugin trash marker; null means active
   pinned      INTEGER NOT NULL DEFAULT 0,
@@ -1863,6 +1871,9 @@ truncating at a guessed position.
   multiple completion receipts to share one turn. Migration backs up v35 and
   registers existing receipts as singletons without rewriting transcript text,
   changing queue identities, or replaying settled work.
+- **Schema v37 is additive.** It adds `sessions.fast_mode_tier` (#2507),
+  defaulting to `fast` for every existing session. The migration keeps a v36
+  backup.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded
