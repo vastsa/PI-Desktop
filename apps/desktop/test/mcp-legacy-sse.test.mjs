@@ -146,6 +146,42 @@ test("closing during the fallback endpoint wait tears the legacy stream down (#2
   assert.equal(posts.length, 0);
 });
 
+test("closing during the endpoint wait aborts the pending stream before the handshake timeout", async (t) => {
+  // Old main left the withheld endpoint wait to its own timeout before the
+  // stream closed; the landed close() aborts it immediately. A 10s handshake
+  // timeout makes the distinction observable: the server must see the stream
+  // end well inside that bound.
+  const { url, streamOpened, streamClosed, announceEndpoint } = await startLegacySseServer(t, { holdEndpoint: true });
+  const mcp = new McpServerClient({
+    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-sse-")),
+    server: { id: "legacy", transport: "http", url },
+    values: {},
+    connectTimeoutMs: 10_000,
+    callTimeoutMs: 10_000,
+  });
+  t.after(() => mcp.close());
+  const connecting = mcp.connect().then(
+    () => "resolved",
+    (error) => `rejected:${error.code ?? error.message}`,
+  );
+  await streamOpened;
+  const closedAt = Date.now();
+  mcp.close();
+  const outcome = await connecting;
+  assert.equal(outcome, "rejected:UNAVAILABLE");
+  const closed = await Promise.race([
+    streamClosed.then(() => "closed"),
+    new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000)),
+  ]);
+  assert.equal(closed, "closed", "close() must abort the pending stream, not wait for the handshake timeout");
+  assert.ok(Date.now() - closedAt < 2_000, `the stream closed after ${Date.now() - closedAt}ms`);
+  // The late announce still must not start any legacy traffic.
+  announceEndpoint();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+});
+
 test("a 405 whose body settles after close() starts no legacy traffic", async (t) => {
   // Adjacent interleaving from the close path: the streamable initialize
   // POST's body cancel is still in flight when close() lands. When it
