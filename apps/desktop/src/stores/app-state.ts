@@ -329,7 +329,10 @@ export type AppState = {
    * (such as a path that belongs to a multi-folder project group) propagate to
    * the caller.
    */
-  deleteProject: (path: string) => Promise<void>;
+  deleteProject: (
+    path: string,
+    options?: { paths?: readonly string[]; deleteGroup?: boolean },
+  ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
   archiveSession: (id: string) => void;
