@@ -4,12 +4,16 @@
 #![allow(clippy::await_holding_lock)]
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::task::{Context, Waker};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::time::timeout;
 
 use super::handle_request;
 use crate::plugins::market_browse::clear_browse_cache;
@@ -98,7 +102,7 @@ impl Center {
     }
 }
 
-async fn serve(mut stream: TcpStream, status: u16, body: String, seen: Arc<StdMutex<Vec<String>>>) {
+async fn read_request_target(stream: &mut TcpStream) -> String {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 4096];
     while let Ok(read) = stream.read(&mut chunk).await {
@@ -111,25 +115,36 @@ async fn serve(mut stream: TcpStream, status: u16, body: String, seen: Arc<StdMu
         }
     }
     let request = String::from_utf8_lossy(&buffer);
-    let target = request
+    request
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .unwrap_or("/")
-        .to_string();
+        .to_string()
+}
+
+async fn serve(mut stream: TcpStream, status: u16, body: String, seen: Arc<StdMutex<Vec<String>>>) {
+    let target = read_request_target(&mut stream).await;
     let (status, body) = if target.starts_with("/api/v1/catalog/search") {
         seen.lock().unwrap().push(target);
         (status, body)
     } else {
         (404, "{}".to_string())
     };
+    let _ = write_json_response(&mut stream, status, &body).await;
+}
+
+async fn write_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &str,
+) -> std::io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(body.as_bytes()).await;
-    let _ = stream.flush().await;
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(body.as_bytes()).await
 }
 
 fn remote_page() -> Value {
@@ -297,4 +312,206 @@ async fn browse_backs_off_a_failing_center_and_refresh_clears_it() {
     clear_browse_cache();
     browse(&state, &tx, json!({ "query": "abc" })).await;
     assert_eq!(center.searches().len(), 2);
+}
+
+#[test]
+fn market_cancel_reaches_an_install_queued_before_its_first_progress() {
+    const ID: &str = "acme.queued-download";
+    const WRONG_ID: &str = "acme.other";
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    let env = MarketEnv::hold();
+    env.point_at(OFFLINE_MARKET_URL);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (_data, state, _) = fixture_state();
+            let (_other_data, other_host, _) = fixture_state();
+            let (tx, mut events) = mpsc::unbounded_channel();
+            let (occupied, worker_started) = oneshot::channel();
+            let (release_worker, worker_gate) = oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                occupied.send(()).unwrap();
+                let _ = worker_gate.blocking_recv();
+            });
+            worker_started.await.unwrap();
+
+            let state_gate = state.lock().await;
+            let install = handle_request(state.clone(), "market.install", json!({ "id": ID }), tx.clone());
+            tokio::pin!(install);
+            let cancel = |host, id| {
+                handle_request(host, "market.cancelInstall", json!({ "id": id }), tx.clone())
+            };
+            let wrong_id = cancel(state.clone(), WRONG_ID);
+            let matching = cancel(state.clone(), ID);
+            tokio::pin!(wrong_id, matching);
+
+            // Queue the install before either cancel can look up its token.
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(install.as_mut().poll(&mut cx).is_pending());
+            assert!(wrong_id.as_mut().poll(&mut cx).is_pending());
+            assert!(matching.as_mut().poll(&mut cx).is_pending());
+            assert!(events.try_recv().is_err());
+            drop(state_gate);
+
+            let replies = async {
+                assert_eq!(
+                    wrong_id.await.unwrap(),
+                    json!({ "id": WRONG_ID, "cancelled": false })
+                );
+                assert_eq!(
+                    cancel(other_host, ID).await.unwrap(),
+                    json!({ "id": ID, "cancelled": false })
+                );
+                assert_eq!(
+                    matching.await.unwrap(),
+                    json!({ "id": ID, "cancelled": true })
+                );
+            };
+            // The download cannot run until the cancellation replies arrive.
+            tokio::select! {
+                result = &mut install => panic!("install finished before download could run: {result:?}"),
+                result = timeout(DEADLINE, replies) => result.expect("cancel waited for the download worker"),
+            }
+            assert!(events.try_recv().is_err());
+            release_worker.send(()).unwrap();
+
+            let error = timeout(DEADLINE, install).await.unwrap().unwrap_err();
+            assert_eq!(error.code, 1019);
+            assert_eq!(error.data, Some(json!({ "errorCode": "PLUGIN_CANCELLED" })));
+            let state = state.lock().await;
+            assert!(state.plugins.list().iter().all(|plugin| plugin.id != ID));
+            assert!(!state.plugins.installed_dir(ID).exists());
+        });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn market_cancel_disconnects_a_stalled_http_download_for_the_matching_id() {
+    const ID: &str = "acme.stalled-download";
+    const WRONG_ID: &str = "acme.other";
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    let env = MarketEnv::hold();
+    env.point_at(OFFLINE_MARKET_URL);
+    let (_data, state, tx) = fixture_state();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    env.point_at(&format!("http://{address}/catalog.json"));
+    let catalog = json!({
+        "providerId": "fixture",
+        "plugins": [{
+            "id": ID, "name": "Stalled download", "description": "", "author": "acme",
+            "versions": [{
+                "version": "1.0.0", "publishedAt": "2026-03-01T00:00:00Z",
+                "url": "package.piplug", "shasum": "ab".repeat(32),
+                "sizeBytes": 1, "permissions": []
+            }]
+        }]
+    })
+    .to_string();
+    let install = tokio::spawn(handle_request(
+        state.clone(),
+        "market.install",
+        json!({ "id": ID }),
+        tx.clone(),
+    ));
+    // The market source is process-global, so a catalog fetch that another
+    // test starts while this install runs can land on this listener before
+    // the package request. Answer every catalog request and keep waiting for
+    // the one target this install owns; anything else is refused and skipped.
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let recorded = seen.clone();
+    let mut mirror = timeout(DEADLINE, async {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let target = read_request_target(&mut stream).await;
+            recorded.lock().unwrap().push(target.clone());
+            match target.as_str() {
+                "/catalog.json" => {
+                    write_json_response(&mut stream, 200, &catalog)
+                        .await
+                        .unwrap();
+                }
+                "/package.piplug" => {
+                    // Promise a package body but leave the connection open at
+                    // zero bytes.
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n",
+                        )
+                        .await
+                        .unwrap();
+                    break stream;
+                }
+                _ => {
+                    let _ = write_json_response(&mut stream, 404, "{}").await;
+                }
+            }
+            drop(stream);
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the install should reach the HTTP package mirror; saw {seen:?}"));
+
+    let cancel = |id| {
+        timeout(
+            DEADLINE,
+            handle_request(
+                state.clone(),
+                "market.cancelInstall",
+                json!({ "id": id }),
+                tx.clone(),
+            ),
+        )
+    };
+    assert_eq!(
+        cancel(WRONG_ID)
+            .await
+            .expect("wrong-ID cancel should reply while the download is stalled")
+            .unwrap(),
+        json!({ "id": WRONG_ID, "cancelled": false })
+    );
+    let mut byte = [0];
+    assert!(
+        timeout(Duration::from_millis(500), mirror.read(&mut byte))
+            .await
+            .is_err(),
+        "wrong-ID cancel should leave the download connection open"
+    );
+    assert!(!install.is_finished());
+
+    assert_eq!(
+        cancel(ID)
+            .await
+            .expect("matching cancel should reply while the download is stalled")
+            .unwrap(),
+        json!({ "id": ID, "cancelled": true })
+    );
+    assert_eq!(
+        timeout(DEADLINE, mirror.read(&mut byte))
+            .await
+            .expect("matching cancel should disconnect the HTTP client")
+            .unwrap(),
+        0
+    );
+    let error = timeout(DEADLINE, install)
+        .await
+        .expect("matching cancel should finish the install RPC")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, 1019);
+    assert_eq!(error.data, Some(json!({ "errorCode": "PLUGIN_CANCELLED" })));
+
+    let installed = handle_request(state.clone(), "plugins.list", json!({}), tx)
+        .await
+        .unwrap();
+    assert!(installed["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|plugin| plugin["id"] != ID));
+    assert!(!state.lock().await.plugins.installed_dir(ID).exists());
 }
