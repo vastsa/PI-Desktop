@@ -868,34 +868,13 @@ mod tests {
             String::from(output["stdout"].as_str().unwrap_or_default()).contains("started"),
             "pre-exit output must be preserved"
         );
-        // The detached writer PID is verified gone before the test ends; the
-        // guard above still reclaims it on any earlier failure path.
-        let recorded = std::fs::read_to_string(&pid_path)
-            .unwrap()
-            .trim()
-            .parse::<u32>()
-            .expect("the writer must have recorded its PID");
-        let mut gone = false;
-        for _ in 0..40 {
-            let alive = std::process::Command::new("kill")
-                .args(["-0", &recorded.to_string()])
-                .status()
-                .map(|status| status.success())
-                .unwrap_or(true);
-            if !alive {
-                gone = true;
-                break;
-            }
-            // Still alive: stop it and let the kernel reap it.
-            let _ = std::process::Command::new("kill")
-                .args(["-9", &recorded.to_string()])
-                .status();
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(
-            gone,
-            "the supervisor's teardown must have reclaimed the detached writer"
-        );
+        // The detached writer may legitimately outlive the task: a normal
+        // exit releases the job's kill-on-close containment on purpose, so
+        // no supervisor teardown is asserted here. This test only verifies
+        // that the task still settles on the fixed deadline; the writer is
+        // reclaimed solely by the guard on every path (success, assertion
+        // failure, or panic). Abnormal-exit reclamation is covered separately
+        // by an_aborted_wait_fails_closed_and_reaps_the_process.
         drop(writer);
     }
 
