@@ -214,6 +214,7 @@ export const en = {
     checking: "Checking for updates…",
     upToDate: "You're on the latest version.",
     available: "Version {{version}} is available.",
+    download: "Download update",
     downloading: "Downloading update… {{percent}}%",
     downloaded: "Version {{version}} is ready to install.",
     restart: "Restart to update",

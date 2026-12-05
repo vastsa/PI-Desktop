@@ -216,6 +216,7 @@ export const ko = {
     checking: "업데이트 확인 중…",
     upToDate: "최신 버전을 사용 중입니다.",
     available: "버전 {{version}}을(를) 사용할 수 있습니다.",
+    download: "업데이트 다운로드",
     downloading: "업데이트 다운로드 중… {{percent}}%",
     downloaded: "버전 {{version}}을(를) 설치할 준비가 되었습니다.",
     restart: "다시 시작하여 업데이트",

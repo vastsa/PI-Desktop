@@ -79,8 +79,10 @@ export type UpdateState = {
   /** True when the transition came from a user-initiated check. */
   manual?: boolean;
   /**
-   * True when the user dismissed the notice for `availableVersion`. Stays
-   * dismissed across restarts until a newer version is detected (#1317).
+   * True when the ambient banner is hidden for `availableVersion` (collapsed
+   * while downloading, persisted via `updateBannerDismissedVersion` without
+   * blocking delivery/install, or restored from a legacy `updateDismissedVersion`
+   * delivery opt-out until a newer version or manual check/download).
    */
   dismissed?: boolean;
   releasesUrl: string;

@@ -1088,26 +1088,36 @@
   again. 4) Confirm the same version does not raise another notice, while the
   Settings row still shows it and opens Releases. 5) Select Automatic and
   surface an available version. Dismiss the in-app banner while downloading;
-  verify the transfer is cancelled and the update will not install on quit.
-  Restart, check the same version again, and verify it remains dismissed and
-  does not download. Then surface a newer version and verify automatic
-  downloading resumes. 6) Launch the portable ZIP profile and confirm Manual
-  is the default; inspect the warning before explicitly selecting Automatic.
+  verify the banner hides while background download continues uninterrupted,
+  Settings still shows progress, and once downloaded the ready-to-install state
+  appears. Dismiss the downloaded banner; verify Settings still offers Restart
+  to update, install-on-quit remains enabled, and a manual Check for Updates or
+  a newer release clears the banner dismissal. 6) Launch the portable ZIP
+  profile and confirm Manual is the default; inspect the warning before
+  explicitly selecting Automatic.
 - **Expected**: The preference persists per installation. Manual performs
   discovery only and stores the last reminded version so repeated checks and
-  app restarts do not repeat the notice; the Info row remains actionable. A
-  dismissed version stays ignored across restarts in either mode. In-app
-  dismissal cancels an active transfer and prevents install-on-quit for that
-  version; a newer release clears the dismissal and resumes automatic delivery.
-  ZIP and legacy portable builds default to Manual, and Automatic is an
-  explicit, warned opt-in that can replace the extracted copy with NSIS.
+  app restarts do not repeat the notice; the Info row remains actionable.
+  Closing a downloading banner only hides the notice without cancelling the
+  transfer or persisting a block; closing a downloaded banner persists a
+  banner-only dismissal (`updateBannerDismissedVersion`) that hides the ambient
+  notice across restarts without downgrading status or disabling
+  install-on-quit, and explicit manual check/download or a newer release clears
+  the banner dismissal. Legacy `updateDismissedVersion` records from earlier
+  releases remain delivery opt-outs (suppressing automatic download and
+  install-on-quit) until a newer release is offered or the user explicitly
+  checks/downloads. Settings → Info offers Download update whenever an
+  in-app update is in `available` state. ZIP and legacy portable builds default
+  to Manual, and Automatic is an explicit, warned opt-in that can replace the
+  extracted copy with NSIS.
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `04-ux/09-interaction-patterns.md`, ADR 0022 / D628
 - **Acceptance**: Quality (settings interaction and release safety)
 - **Milestone**: M6+
 - **Status**: Setting selection/persistence covered by
-  `pnpm test:e2e:settings-scroll`; dismissal and download cancellation covered
-  by `updater-controller.test.mjs`. Packaged Windows installer journey remains
+  `pnpm test:e2e:settings-scroll`; banner dismissal, background download
+  continuity, and manual check/download recovery covered by
+  `updater-controller.test.mjs`. Packaged Windows installer journey remains
   runner validation.
 
 ## E2E-217: Windows host starts on a clean x64-emulated ARM64 install

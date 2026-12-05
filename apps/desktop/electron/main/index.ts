@@ -46,7 +46,7 @@ import {
   catalogModelConfigFor,
 } from "./models-dev-catalog";
 import { VendorOAuth } from "./oauth";
-import { AppUpdaterController } from "./updater";
+import { AppUpdaterController, type UpdaterSettings } from "./updater";
 import {
   WINDOW_MIN_HEIGHT,
   WINDOW_MIN_WIDTH,
@@ -259,20 +259,17 @@ const updater = new AppUpdaterController({
   readUpdateSettings: async () => {
     const host = getHost();
     if (!host?.isAvailable()) throw new Error("host unavailable");
-    return host.call<{
-      updatePreference?: unknown;
-      lastNotifiedUpdateVersion?: unknown;
-    }>("settings.get");
+    return host.call<UpdaterSettings>("settings.get");
   },
   persistLastNotifiedVersion: async (version) => {
     const host = getHost();
     if (!host?.isAvailable()) throw new Error("host unavailable");
     await host.call("settings.set", { lastNotifiedUpdateVersion: version });
   },
-  persistDismissedVersion: async (version) => {
+  persistDismissal: async (patch) => {
     const host = getHost();
     if (!host?.isAvailable()) throw new Error("host unavailable");
-    await host.call("settings.set", { updateDismissedVersion: version });
+    await host.call("settings.set", patch);
   },
 });
 

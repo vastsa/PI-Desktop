@@ -209,6 +209,7 @@ export const zhCN = {
     checking: "正在检查更新…",
     upToDate: "已是最新版本。",
     available: "发现新版本 {{version}}。",
+    download: "下载更新",
     downloading: "正在下载更新… {{percent}}%",
     downloaded: "新版本 {{version}} 已就绪，可安装。",
     restart: "重启以更新",

@@ -216,6 +216,7 @@ export const tr = {
     checking: "Güncellemeler denetleniyor…",
     upToDate: "En son sürümü kullanıyorsunuz.",
     available: "{{version}} sürümü kullanılabilir.",
+    download: "Güncellemeyi indir",
     downloading: "Güncelleme indiriliyor… %{{percent}}",
     downloaded: "{{version}} sürümü kuruluma hazır.",
     restart: "Güncellemek için yeniden başlat",

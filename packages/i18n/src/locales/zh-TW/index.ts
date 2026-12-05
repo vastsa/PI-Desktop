@@ -209,6 +209,7 @@ export const zhTW = {
     checking: "正在檢查更新…",
     upToDate: "已是最新版本。",
     available: "發現新版本 {{version}}。",
+    download: "下載更新",
     downloading: "正在下載更新… {{percent}}%",
     downloaded: "新版本 {{version}} 已就緒，可安裝。",
     restart: "重啟以更新",

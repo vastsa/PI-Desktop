@@ -207,6 +207,7 @@ export const de = {
     "checking": "Nach Updates suchen…",
     "upToDate": "Sie sind auf der neuesten Version.",
     "available": "Version {{version}} ist verfügbar.",
+    "download": "Update herunterladen",
     "downloading": "Update wird heruntergeladen… {{percent}}%",
     "downloaded": "Version {{version}} ist zur Installation bereit.",
     "restart": "Zum Aktualisieren neu starten",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { UpdateState } from "@pi-desktop/shared";
 import { api } from "../lib/api";
@@ -40,6 +40,14 @@ export function UpdateBanner() {
     shownManualReminderVersions.add(manualReminderVersion);
   }, [manualReminderVersion]);
   const [dismissedState, setDismissedState] = useState<string | null>(null);
+  const prevDismissedRef = useRef(false);
+  useEffect(() => {
+    const isDismissed = update?.dismissed === true;
+    if (prevDismissedRef.current && !isDismissed) {
+      setDismissedState(null);
+    }
+    prevDismissedRef.current = isDismissed;
+  }, [update?.dismissed]);
 
   if (!update?.availableVersion) return null;
   const stateKey = `${update.availableVersion}:${update.status}`;
@@ -126,7 +134,7 @@ export function UpdateBanner() {
         className="update-notice-dismiss"
         onClick={() => {
           setDismissedState(stateKey);
-          void api.updatesDismiss().catch(() => undefined);
+          void api.updatesDismiss().catch(() => setDismissedState(null));
         }}
       >
         <IconClose className="size-3.5" />
