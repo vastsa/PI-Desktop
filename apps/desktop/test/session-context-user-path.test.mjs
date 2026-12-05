@@ -20,7 +20,8 @@ test('session context: native and contributed navigation, layout, focus and sess
     await build({ entryPoints:[join(app,'test/helpers/session-context-renderer.tsx')],outfile:join(temp,'renderer.js'),bundle:true,
       platform:'browser',format:'esm',jsx:'automatic',minify:true,
       define:{'process.env.NODE_ENV':'"production"','import.meta.env.DEV':'false'},
-      alias:{'@pi-desktop/shared':join(root,'packages/shared/src/index.ts')},
+      // The profiling client runs the header Profiler that counts its commits.
+      alias:{'@pi-desktop/shared':join(root,'packages/shared/src/index.ts'),'react-dom/client':'react-dom/profiling'},
       plugins:[{ name:'url-assets', setup(b) {
         b.onResolve({filter:/\?url$/}, args=>({path:join(args.resolveDir,args.path.slice(0,-4)),namespace:'url-asset'}));
         b.onLoad({filter:/.*/,namespace:'url-asset'}, async args=>({contents:await readFile(args.path),loader:'file'}));
@@ -58,7 +59,7 @@ test('session context: native and contributed navigation, layout, focus and sess
             type, key: name, code, windowsVirtualKeyCode: number,
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
-        for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['collaboration', 'collaboration'], ['contributions'],
+        for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['streamingQuiet'], ['collaboration', 'collaboration'], ['contributions'],
           ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership'], ['autoReveal'], ['switchClose']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
