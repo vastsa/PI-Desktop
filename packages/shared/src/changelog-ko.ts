@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "중단된 세션을 더 안정적으로 복구합니다. 저장된 모델은 설정된 컨텍스트 한도를 따르며 수동으로 설정한 인트라넷 MCP 서버는 연결이 끊겼다가 다시 연결될 수 있습니다.",
+      "입력창 마지막 줄의 편집을 취소하고, 스크린샷을 이미지 첨부로 붙여넣고, 승인 대기 중인 계획에 수정을 요청하고, 저장된 파일에서 선택한 줄을 인용할 수 있습니다.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

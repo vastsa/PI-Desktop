@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "会话异常中断后可更可靠地恢复；已保存的模型遵守配置的上下文上限，手动配置的内网 MCP 服务断线后可重新连接。",
+      "支持撤销输入框末行编辑、粘贴截图作为图片附件、对待审批方案提出修改意见，以及引用已保存文件的选中行。",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

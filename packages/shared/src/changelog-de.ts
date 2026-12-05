@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "Sitzungen lassen sich nach Unterbrechungen zuverlässiger wiederherstellen. Gespeicherte Modelle halten die eingestellten Kontextgrenzen ein, und manuell eingerichtete MCP-Server im Intranet können sich nach einem Ausfall erneut verbinden.",
+      "Mache Änderungen in der letzten Eingabezeile rückgängig, füge Screenshots als Bildanhänge ein, fordere Änderungen an einem noch nicht genehmigten Plan an und zitiere ausgewählte Zeilen aus gespeicherten Dateien.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

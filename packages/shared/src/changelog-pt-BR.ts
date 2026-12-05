@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    highlights: [
+      "As sessões se recuperam com mais confiabilidade após interrupções. Modelos salvos respeitam os limites de contexto configurados, e servidores MCP da intranet configurados manualmente podem se reconectar após uma falha.",
+      "Desfaça edições na última linha do campo de mensagem, cole capturas de tela como imagens anexadas, solicite alterações em planos pendentes e cite linhas selecionadas de arquivos salvos.",
+    ],
+  },
+  {
     version: "0.23.1",
     date: "2026-11-25",
     highlights: [

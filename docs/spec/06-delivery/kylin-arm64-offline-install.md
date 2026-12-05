@@ -11,6 +11,39 @@ in the release notes and check the same subtitle in the package description.
 The inherited multi-platform tag workflow is not the
 first-release delivery procedure.
 
+## Pie Code 0.24.0 release qualification
+
+Build both Debian packages from the same revision of the `pie-code`
+maintenance line after the required issues have landed. Use the
+[dedicated Office build](#office-runtime-and-a-self-installed-word-skill)
+for ARM64. On an x64 Linux builder with Docker, build the additional
+general Linux package independently:
+
+```sh
+pnpm --filter @pi-desktop/desktop run dist:linux --linux deb --x64
+node scripts/check-linux-deb.mjs x64 apps/desktop/release/pie-code_0.24.0_amd64.deb
+```
+
+The `amd64` package does not include the ARM64 Office Runtime and does not
+qualify as a Kylin acceptance package.
+
+Use the same inspected ARM64 DEB for a clean installation and an in-place
+upgrade from the published 0.23.1 release on a physical Kylin Desktop V10
+SP1 (2403) ARM64 machine with public networking disconnected. Record the
+build revision, DEB SHA-256, OS build, hardware model, and passed, failed
+or unverified scenarios. Before upgrading, save the original package and
+back up the complete application data with the app closed. Verify rollback
+against a disposable copy by restoring the old data before launching
+0.23.1; never point it at the migrated database. A VM or container run may
+supplement, but cannot replace, this result.
+
+After qualification and release approval, publish the exact tested ARM64
+DEB, the inspected `amd64` DEB, their checksums, and the applicable source
+and license materials to the same GitHub Release. Do not rebuild or replace
+the ARM64 DEB after acceptance.
+
+## Offline installation procedure
+
 1. For the 0.23.1 Offline Office candidate, use the dedicated build below.
    The generic Linux package workflow does not have the approved Office Runtime.
    For generic validation, use the `pie-code-linux-arm64-generic-deb` workflow artifact or
@@ -156,7 +189,8 @@ are outside this Word qualification.
 ```sh
 export PI_CODE_OFFICE_RUNTIME_DIR=/absolute/path/to/staged/office-runtime
 pnpm --filter @pi-desktop/desktop run dist:kylin
-deb=apps/desktop/release/kylin-offline-office/pie-code_0.23.1_arm64.deb
+version=$(node -p 'require("./apps/desktop/package.json").version')
+deb="apps/desktop/release/kylin-offline-office/pie-code_${version}_arm64.deb"
 node scripts/check-linux-deb.mjs arm64 "$deb" --with-offline-office
 ```
 
