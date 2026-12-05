@@ -39,10 +39,23 @@ test("lan address candidates keep the RFC 1918 private boundaries", () => {
   ]);
 });
 
-test("lan address candidates exclude IPv6 and internal entries, always ending with loopback", () => {
+test("lan address candidates include IPv6 ULA (fc00::/7) and exclude other IPv6 ranges", () => {
   const source = {
-    eth0: [entry("fd12::1", "IPv6"), entry("fc00::1", "IPv6"), entry("fe80::1", "IPv6"), entry("192.168.0.2")],
-    lo0: [entry("127.0.0.1", "IPv4", true)],
+    eth0: [entry("fd12::1", "IPv6"), entry("fc00::1", "IPv6"), entry("fe80::1", "IPv6"),
+      entry("2001:db8::1", "IPv6"), entry("fd12::1%eth0", "IPv6")],
+  };
+  assert.deepEqual(listLanInterfaces(source), [
+    { address: "fd12::1", name: "eth0" },
+    { address: "fc00::1", name: "eth0" },
+    { address: "fd12::1", name: "eth0" },
+    { address: "127.0.0.1", name: "loopback" },
+  ]);
+});
+
+test("lan address candidates exclude internal entries and global unicast IPv6, always ending with loopback", () => {
+  const source = {
+    eth0: [entry("2001:db8::1", "IPv6"), entry("fe80::1", "IPv6"), entry("192.168.0.2")],
+    lo0: [entry("127.0.0.1", "IPv4", true), entry("::1", "IPv6", true)],
   };
   assert.deepEqual(listLanInterfaces(source), [
     { address: "192.168.0.2", name: "eth0" },
