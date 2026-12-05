@@ -28,13 +28,38 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   // before any Git history command runs: an ordinary in-repository regular file
   // only, size-checked on the opened file descriptor and read bounded by the cap,
   // so no history command ever sees indirection or unbounded metadata.
-  // `open()` reads it before any Git command; the commit-detail path re-reads
-  // it just before deciding a boundary, and a changed set or a different
-  // descriptor fails closed (`GIT_STALE`) instead of trusting Git's parent
-  // lookup against a shallow set that no longer matches it. The diff path is
-  // bound the same way: every Git command on the raw-diff and patch paths
-  // re-verifies the snapshot before it runs, so no diff is ever collected
-  // against a shallow state that changed during collection.
+  // `open()` reads it before any Git command and keeps the descriptor open: the
+  // request's shallow decisions and every diff-path read attest against THAT
+  // validated snapshot — the pinned descriptor must still yield exactly the
+  // validated bytes, and the live marker Git itself consults must still be the
+  // same file instance with the same content. A reader that cannot attest to
+  // the snapshot fails closed (`GIT_STALE`): no commit detail is returned from
+  // a shallow request whose reads cannot be proven to consume the validated
+  // state (#2691 review).
+  const readAll = async (handle, size) => {
+    const buffer = Buffer.alloc(Math.min(size, SHALLOW_LIMIT));
+    let read = 0;
+    while (read < buffer.length) {
+      const chunk = await handle.read(buffer, read, buffer.length - read, read);
+      if (!chunk.bytesRead) break;
+      read += chunk.bytesRead;
+    }
+    return buffer.subarray(0, read);
+  };
+  const readMarkerBytes = async marker => {
+    let info;
+    try { info = await fs.lstat(marker); }
+    catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
+    if (info.isSymbolicLink() || !info.isFile() || info.size > SHALLOW_LIMIT) throw layout();
+    let handle;
+    try { handle = await fs.open(marker, "r"); }
+    catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.size > SHALLOW_LIMIT) throw layout();
+      return { stat: { dev: opened.dev, ino: opened.ino }, bytes: await readAll(handle, opened.size) };
+    } finally { await handle.close(); }
+  };
   const readShallow = async marker => {
     let info;
     try { info = await fs.lstat(marker); }
@@ -46,40 +71,51 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
     try {
       const opened = await handle.stat();
       if (!opened.isFile() || opened.size > SHALLOW_LIMIT) throw layout();
-      const buffer = Buffer.alloc(Math.min(opened.size, SHALLOW_LIMIT));
-      let read = 0;
-      while (read < buffer.length) {
-        const chunk = await handle.read(buffer, read, buffer.length - read);
-        if (!chunk.bytesRead) break;
-        read += chunk.bytesRead;
-      }
+      const bytes = await readAll(handle, opened.size);
+      const oids = new Set(bytes.toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean));
       return {
         stat: { dev: opened.dev, ino: opened.ino },
-        oids: new Set(buffer.subarray(0, read).toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean)),
+        bytes,
+        oids,
+        // attest: prove the request still consumes the validated snapshot. The
+        // pinned descriptor must re-read exactly the validated bytes (the
+        // decision uses these bytes, so consumption is by construction), and
+        // the marker Git consults on disk must still be the same instance with
+        // the same content. Any difference — replaced instance, edited content,
+        // removed marker (unshallow) — or any reader error is not attested.
+        attest: async () => {
+          try {
+            if (!bytes.equals(await readAll(handle, bytes.length))) return false;
+            const fresh = await readMarkerBytes(marker);
+            if (!fresh) return false;
+            if (fresh.stat.dev !== opened.dev || fresh.stat.ino !== opened.ino) return false;
+            return fresh.bytes.equals(bytes);
+          } catch { return false; }
+        },
+        close: () => handle.close(),
       };
-    } finally { await handle.close(); }
+    } catch (e) { try { await handle.close(); } catch {} throw e; }
   };
   const shallowBoundary = (ctx, oid) => ctx.shallow !== null && ctx.shallow.oids.has(oid);
-  const sameShallow = (previous, next) => {
-    if (previous === null || next === null) return previous === next;
-    if (previous.oids.size !== next.oids.size) return false;
-    for (const oid of previous.oids) if (!next.oids.has(oid)) return false;
-    // Same OID set through a replaced file (different descriptor identity) is
-    // still a change: the validated snapshot must describe one file instance.
-    if (previous.stat && next.stat && (previous.stat.dev !== next.stat.dev || previous.stat.ino !== next.stat.ino)) return false;
-    return true;
-  };
   const rereadShallow = async ctx => {
-    if (!await sameShallow(ctx.shallow, await readShallow(path.join(ctx.root, ".git", "shallow")))) throw stale();
+    // Fail closed unless the validated snapshot can still be attested; a
+    // non-shallow repository (no snapshot) has nothing to attest.
+    if (ctx.shallow !== null && !await ctx.shallow.attest()) throw stale();
   };
   // bound: re-verify the validated shallow snapshot immediately before every
   // Git command on the diff path (raw diff collection and per-file patch
-  // reads). Metadata that changed mid-request fails closed with `GIT_STALE`
+  // reads). The command runs under `ctx.attested`, which names the exact
+  // validated snapshot object its reads must be consistent with — a reader
+  // can observe the attestation at execution time, so a bound read is
+  // distinguishable from a read merely surrounded by two checks (#2691
+  // review). Metadata that changed mid-request fails closed with `GIT_STALE`
   // before the command sees the repository, so no diff is ever collected
   // against a shallow state the validated snapshot no longer describes.
   const bound = async (ctx, args, codes) => {
     await rereadShallow(ctx);
-    return command(ctx, args, codes);
+    ctx.attested = ctx.shallow;
+    try { return await command(ctx, args, codes); }
+    finally { ctx.attested = null; }
   };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
@@ -121,16 +157,22 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   }
   async function checked(payload, read) {
     const ctx = await open(payload);
-    const start = await branchHead(ctx);
-    const data = await read(ctx, start);
-    // The result must describe ONE validated state end to end: re-verify the
-    // shallow snapshot after the last Git read, so metadata that changed
-    // mid-request fails closed with GIT_STALE instead of returning a detail
-    // assembled from mixed metadata states.
-    await rereadShallow(ctx);
-    const end = await branchHead(ctx);
-    if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
-    return { ok: true, ...data };
+    // The pinned shallow descriptor belongs to this request: it is closed on
+    // every exit path, so no fd outlives the response.
+    try {
+      const start = await branchHead(ctx);
+      const data = await read(ctx, start);
+      // The result must describe ONE validated state end to end: re-verify the
+      // shallow snapshot after the last Git read, so metadata that changed
+      // mid-request fails closed with GIT_STALE instead of returning a detail
+      // assembled from mixed metadata states.
+      await rereadShallow(ctx);
+      const end = await branchHead(ctx);
+      if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
+      return { ok: true, ...data };
+    } finally {
+      if (ctx.shallow !== null) await ctx.shallow.close();
+    }
   }
   async function commits(ctx, head, limit, cmd = command) {
     if (!head) return [];

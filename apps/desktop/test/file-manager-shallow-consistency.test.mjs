@@ -4,11 +4,13 @@ import test from "node:test";
 
 // Defensive contract test for the shallow-boundary decision in
 // git-history.js. File and command boundaries are stubbed, so the test
-// verifies the state machine directly: when the validated shallow metadata
-// changes between the open-time read and the commit-detail decision, the
-// request must fail closed with a safe error (GIT_STALE) instead of letting
-// the boundary check and Git's parent lookup disagree (which would surface a
-// `--root` diff mislabeling every file as added).
+// verifies the state machine directly: every shallow request must attest to
+// the validated snapshot at read time — the pinned descriptor must still
+// yield the validated bytes and the live marker must still be the same file
+// instance with the same content — and a reader that cannot attest to the
+// snapshot fails closed with no commit detail (#2691 review). The attestation
+// the command observes at execution time (`ctx.attested`) is what
+// distinguishes a bound read from a read merely surrounded by two checks.
 
 const require = createRequire(import.meta.url);
 const NUL = String.fromCharCode(0);
@@ -26,26 +28,36 @@ const fakeStat = props => ({
   ino: props.ino ?? 1,
 });
 
-/** Filesystem stub: `.git` looks ordinary; the shallow marker is scripted. */
-const stubFs = ({ versions }) => {
-  // One marker snapshot per logical read: lstat peeks the current snapshot,
-  // open consumes it and advances. Each snapshot carries its own inode so
-  // descriptor-identity changes can be scripted. A `null` snapshot means the
-  // marker is gone (post-unshallow state).
+/**
+ * Filesystem stub: `.git` looks ordinary; the shallow marker is scripted.
+ * One marker snapshot per logical open: each snapshot carries its own inode
+ * and content. A `null` snapshot means the marker is gone (post-unshallow
+ * state). The handle returned by `open` is PINNED to its snapshot: re-reading
+ * through the same handle always yields that snapshot's own bytes, exactly
+ * like the pinned descriptor in production. `pinBroken` simulates a reader
+ * that cannot attest to the snapshot it validated (its pinned re-read fails).
+ */
+const stubFs = ({ versions, pinBroken = false }) => {
   let opens = 0;
   const snapshot = () => versions[Math.min(opens, versions.length - 1)];
+  const contentOf = snap => Buffer.from(snap.content, "utf8");
   const open = async markerPath => {
     if (!markerPath.endsWith("/.git/shallow")) throw new Error(`unexpected open: ${markerPath}`);
     const snap = snapshot();
     opens += 1;
     if (snap === null) { const e = new Error("no marker"); e.code = "ENOENT"; throw e; }
-    const { content, ino } = snap;
+    const bytes = contentOf(snap);
+    let reads = 0;
     return {
-      stat: async () => fakeStat({ file: true, size: content.length, ino }),
-      read: async (buffer, offset, length) => {
-        const bytes = Buffer.from(content, "utf8");
-        const n = Math.min(length, bytes.length - offset);
-        bytes.copy(buffer, offset, offset, offset + n);
+      stat: async () => fakeStat({ file: true, size: bytes.length, ino: snap.ino }),
+      read: async (buffer, offset, length, position) => {
+        // The open-time validation read succeeds; every later re-read through
+        // the pinned handle fails, so the reader cannot attest to the snapshot.
+        reads += 1;
+        if (pinBroken && reads > 1) throw new Error("the pinned reader cannot attest to the snapshot");
+        const p = position ?? 0;
+        const n = Math.min(length, bytes.length - p);
+        bytes.copy(buffer, offset, p, p + n);
         return { bytesRead: n };
       },
       close: async () => {},
@@ -55,7 +67,7 @@ const stubFs = ({ versions }) => {
     if (p.endsWith("/.git/shallow")) {
       const snap = snapshot();
       if (snap === null) { const e = new Error("no marker"); e.code = "ENOENT"; throw e; }
-      return fakeStat({ file: true, size: snap.content.length, ino: snap.ino });
+      return fakeStat({ file: true, size: contentOf(snap).length, ino: snap.ino });
     }
     if (p === `${ROOT}/.git`) return fakeStat({ dir: true });
     if (p === ROOT) return fakeStat({ file: true });
@@ -69,8 +81,11 @@ const stubFs = ({ versions }) => {
 /** Command boundary stub for the git invocations commitDetail performs. */
 const stubCommands = ({ headOid, parentOid = "" }) => {
   const calls = [];
+  // Snapshot of the attestation the command observed at execution time.
+  const attested = [];
   const command = async (ctx, args, codes) => {
     calls.push(args);
+    attested.push(ctx.attested === undefined ? "absent" : ctx.attested);
     const sub = args[0];
     if (sub === "symbolic-ref") return { stdout: Buffer.from("refs/heads/main\n") };
     if (sub === "rev-parse") {
@@ -92,12 +107,12 @@ const stubCommands = ({ headOid, parentOid = "" }) => {
     }
     throw new Error(`unexpected git command: ${args.join(" ")}`);
   };
-  return { command, calls };
+  return { command, calls, attested };
 };
 
-const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "" }) => {
-  const fs = stubFs({ versions });
-  const { command, calls } = stubCommands({ headOid, parentOid });
+const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "", pinBroken = false }) => {
+  const fs = stubFs({ versions, pinBroken });
+  const { command, calls, attested } = stubCommands({ headOid, parentOid });
   const history = createGitHistory({
     gitContext: async () => ({ root: ROOT, key: "k", nested: false }),
     panelCommand: command,
@@ -105,21 +120,57 @@ const makeHandler = ({ versions, headOid = BOUNDARY, parentOid = "" }) => {
     fail: (code, message) => { const err = new Error(message); err.code = code; throw err; },
     fs,
   });
-  return { history, calls, fs };
+  return { history, calls, attested, fs };
 };
 
+const HEAD = "c".repeat(40);
+const v = ino => ({ content: `${"9".repeat(40)}\n`, ino });
+const stable = n => Array.from({ length: n }, () => v(10));
+
 test("an unchanged shallow marker still rejects the boundary commit as incomplete", async () => {
-  // The marker reports the same OID set (and the same descriptor identity) at
-  // open time and decision time: the boundary decision runs as before.
-  const { history } = makeHandler({ versions: [
-    { content: `${BOUNDARY}\n`, ino: 10 },
-    { content: `${BOUNDARY}\n`, ino: 10 },
-  ] });
+  // The marker lists the boundary commit and reports the same OID set (and the
+  // same descriptor identity) whenever the request attests to it: the boundary
+  // decision runs as before.
+  const marker = { content: `${BOUNDARY}\n`, ino: 10 };
+  const { history } = makeHandler({ versions: [marker, marker, marker, marker] });
   const err = await history["fm.git.commitDetail"]({ oid: BOUNDARY }).then(
     () => null,
     error => error,
   );
   assert.equal(err?.code, "GIT_SHALLOW");
+});
+
+test("the reader consumes the validated snapshot at read time (bound read, not two checks)", async () => {
+  // Every diff-path command must run under an attestation naming the validated
+  // snapshot object: the stub records `ctx.attested` at execution time, and it
+  // must be the snapshot whose OID set was validated at open time — not merely
+  // a marker that happened to match before and after the call.
+  const { history, calls, attested } = makeHandler({
+    versions: stable(4),
+    headOid: HEAD,
+    parentOid: "9".repeat(40),
+  });
+  const result = await history["fm.git.commitDetail"]({ oid: HEAD, path: "file.txt" });
+  assert.equal(result.ok, true);
+  const diff = calls.findIndex(args => args[0] === "diff-tree");
+  assert.notEqual(diff, -1);
+  const snapshot = attested[diff];
+  assert.notEqual(snapshot, "absent", "the diff-tree read must run under an attestation");
+  assert.equal(snapshot.oids.has("9".repeat(40)), true, "the attested snapshot is the validated one");
+  assert.equal(snapshot.bytes.toString("utf8"), "9".repeat(40) + "\n");
+});
+
+test("a reader that cannot attest to the snapshot gets no commit detail", async () => {
+  // Fail closed: the pinned reader cannot prove its reads consume the
+  // validated snapshot, so the shallow request returns no detail at all —
+  // conservative refusal instead of trusting partial output.
+  const { history, calls } = makeHandler({ versions: stable(2), pinBroken: true });
+  const err = await history["fm.git.commitDetail"]({ oid: HEAD, path: "file.txt" }).then(
+    () => null,
+    error => error,
+  );
+  assert.equal(err?.code, "GIT_STALE");
+  assert.equal(calls.some(args => args[0] === "diff-tree"), false);
 });
 
 test("shallow metadata that changes mid-request fails closed instead of diffing a moved boundary", async () => {
@@ -147,9 +198,9 @@ test("a replaced marker file with identical contents still fails closed", async 
   // same OIDs through a different file instance are not the validated state.
   const { history } = makeHandler({ versions: [
     { content: `${BOUNDARY}\n`, ino: 10 },
+    { content: `${BOUNDARY}\n`, ino: 10 },
     { content: `${BOUNDARY}\n`, ino: 11 },
   ] });
-  // Same OID set through a different descriptor identity (inode 11).
   const err = await history["fm.git.commitDetail"]({ oid: BOUNDARY }).then(
     () => null,
     error => error,
@@ -160,10 +211,9 @@ test("a replaced marker file with identical contents still fails closed", async 
 test("a marker that disappears mid-request (unshallow) also fails closed", async () => {
   // Open time: a shallow snapshot exists. By decision time the marker is gone
   // (`git fetch --unshallow` removed it): the validated state no longer
-  // describes the repository, so the request must fail closed. Git can now
-  // resolve the full history, but the snapshot the request was authorized on
-  // has changed — a stale refresh, not a diff against moved metadata.
+  // describes the repository, so the request must fail closed.
   const { history } = makeHandler({ versions: [
+    { content: `${BOUNDARY}\n`, ino: 10 },
     { content: `${BOUNDARY}\n`, ino: 10 },
     null,
   ] });
@@ -174,17 +224,12 @@ test("a marker that disappears mid-request (unshallow) also fails closed", async
   assert.equal(err?.code, "GIT_STALE");
 });
 
-
-const HEAD = "c".repeat(40);
-const v1 = { content: `${"9".repeat(40)}\n`, ino: 10 };
-const v2 = { content: `${"9".repeat(40)}\n${"8".repeat(40)}\n`, ino: 10 };
-
 test("an ordinary commit inside the boundary still returns its detail", async () => {
-  // The marker is stable across every read of the request: the parent row,
+  // The attestation holds across every read of the request: the parent row,
   // raw diff and patch are all collected against one validated state and the
   // detail is returned as before.
   const { history } = makeHandler({
-    versions: [v1, v1, v1, v1, v1, v1, v1, v1, v1, v1],
+    versions: stable(8),
     headOid: HEAD,
     parentOid: "9".repeat(40),
   });
@@ -195,12 +240,12 @@ test("an ordinary commit inside the boundary still returns its detail", async ()
 });
 
 test("metadata that changes after the last Git read fails closed with no details", async () => {
-  // Every Git read (parent row, diff-tree, cat-file) runs against the same
-  // validated snapshot; the marker changes only AFTER the last command, at
-  // the final state check. The result must not be returned: the detail was
-  // authorized on metadata the repository no longer matches.
+  // Every Git read (parent row, diff-tree, cat-file) runs attested against the
+  // same validated snapshot; the marker changes only for the final state
+  // check. The result must not be returned: the detail was authorized on
+  // metadata the repository no longer matches.
   const { history, calls } = makeHandler({
-    versions: [v1, v1, v1, v1, v1, v1, v1, v1, v1, v2],
+    versions: [...stable(7), { content: `${"9".repeat(40)}\n${"8".repeat(40)}\n`, ino: 10 }],
     headOid: HEAD,
     parentOid: "9".repeat(40),
   });
@@ -209,7 +254,7 @@ test("metadata that changes after the last Git read fails closed with no details
     error => error,
   );
   assert.equal(err?.code, "GIT_STALE");
-  // The commands did run (bound() verified the state before each one), but no
-  // detail assembled across the change escapes the handler.
+  // The commands did run (each under its own attestation), but no detail
+  // assembled across the change escapes the handler.
   assert.equal(calls.some(args => args[0] === "diff-tree"), true);
 });
