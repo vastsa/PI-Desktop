@@ -6,6 +6,8 @@ import {
   normalizeProjectPath,
   projectPathsForNewSessions,
   sessionMatchesProject,
+  sameProjectPath,
+  projectPathKey,
 } from "../src/lib/sidebar-session-groups.ts";
 
 function session(overrides) {
@@ -136,4 +138,78 @@ test("global pins honor session and project archives including normalized paths"
       .length,
     0,
   );
+});
+
+test("matches local Windows project paths after slash normalization only", () => {
+  const windowsSession = session({ projectPath: "C:\\Software\\AI" });
+  assert.equal(sessionMatchesProject(windowsSession, "C:/Software/AI/"), true);
+  assert.equal(sessionMatchesProject(windowsSession, "C:\\SoftWare\\AI"), false);
+  assert.equal(sessionMatchesProject(windowsSession, "C:/software/ai/"), false);
+
+  const groups = groupSidebarSessions(
+    [
+      session({ id: "software", projectPath: "C:\\Software\\AI" }),
+      session({ id: "other", projectPath: "C:\\Software\\Other" }),
+    ],
+    "C:/Software/AI",
+  );
+  assert.deepEqual(groups.projectSessions.map((item) => item.id), ["software"]);
+});
+
+test("does not treat remote sessions as members of a local project", () => {
+  assert.equal(
+    sessionMatchesProject(
+      session({ projectPath: "C:\\Software\\AI", source: "remote", id: "remote:1" }),
+      "C:\\Software\\AI",
+    ),
+    false,
+  );
+});
+
+test("keeps case-sensitive remote project identities distinct", () => {
+  assert.equal(sameProjectPath("remote-project:alpha", "remote-project:Alpha"), false);
+  assert.equal(projectPathKey("remote-project:Alpha"), "remote-project:Alpha");
+  assert.equal(sameProjectPath("remote::[\"Host\",\"p1\"]", "remote::[\"host\",\"p1\"]"), false);
+  assert.equal(projectPathKey("remote::[\"Host\",\"p1\"]"), "remote::[\"Host\",\"p1\"]");
+});
+
+test("keeps case-sensitive local paths independent", () => {
+  assert.equal(sameProjectPath("/srv/App", "/srv/app"), false);
+  assert.equal(projectPathKey("/srv/App"), "/srv/App");
+  assert.equal(projectPathKey("/srv/app"), "/srv/app");
+  assert.equal(sessionMatchesProject(session({ projectPath: "/srv/App" }), "/srv/app"), false);
+
+  const groups = groupSidebarSessions(
+    [
+      session({ id: "upper", projectPath: "/srv/App" }),
+      session({ id: "lower", projectPath: "/srv/app" }),
+    ],
+    "/srv/App",
+  );
+  assert.deepEqual(groups.projectSessions.map((item) => item.id), ["upper"]);
+});
+
+test("does not fold WSL or case-sensitive NTFS identities by prefix", () => {
+  assert.equal(
+    sameProjectPath(
+      "//wsl.localhost/Ubuntu/home/demo/App",
+      "//wsl.localhost/Ubuntu/home/demo/app",
+    ),
+    false,
+  );
+  assert.equal(
+    projectPathKey("//wsl.localhost/Ubuntu/home/demo/App"),
+    "//wsl.localhost/Ubuntu/home/demo/App",
+  );
+  assert.equal(
+    projectPathKey("//wsl.localhost/Ubuntu/home/demo/app"),
+    "//wsl.localhost/Ubuntu/home/demo/app",
+  );
+  assert.equal(sameProjectPath("C:/Projects/App", "C:/Projects/app"), false);
+  assert.equal(projectPathKey("C:/Projects/App"), "C:/Projects/App");
+  assert.equal(projectPathKey("C:\\Software\\AI"), "C:/Software/AI");
+  assert.equal(sameProjectPath("C:\\Software\\AI", "C:/Software/AI/"), true);
+  // Persistence keys keep the original case and do not follow the locale.
+  assert.equal("I".toLocaleLowerCase("tr"), "ı");
+  assert.equal(projectPathKey("C:/AI"), "C:/AI");
 });

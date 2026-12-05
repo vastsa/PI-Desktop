@@ -20,7 +20,8 @@ import {
 } from "../components/icons";
 import { loadRecentProjects, type RecentProject } from "../lib/recent-projects";
 import { collectSessionProjects } from "../lib/session-projects";
-import { normalizeProjectPath } from "../lib/sidebar-session-groups";
+import { lookupProjectMeta } from "../lib/sidebar-preferences";
+import { projectPathKey, sameProjectPath } from "../lib/sidebar-session-groups";
 import { ProjectInstructionsDialog } from "../components/ProjectInstructionsDialog";
 import { ProjectMemoryDialog } from "../components/ProjectMemoryDialog";
 import { ProjectEditDialog } from "../components/ProjectEditDialog";
@@ -175,9 +176,8 @@ export function ProjectsPage() {
 
   const activate = async (path: string): Promise<boolean> => {
     try {
-      const key = normalizeProjectPath(path);
-      const archived = Boolean(key && projectMeta[key]?.archived);
-      if (normalizeProjectPath(workspace?.path) === normalizeProjectPath(path)) {
+      const archived = lookupProjectMeta(projectMeta, path)?.archived === true;
+      if (sameProjectPath(workspace?.path, path)) {
         if (archived) restoreProject(path);
         setPage("chat");
         return true;
@@ -198,8 +198,7 @@ export function ProjectsPage() {
 
   const startTask = async (path: string) => {
     try {
-      const key = normalizeProjectPath(path);
-      if (key && projectMeta[key]?.archived) restoreProject(path);
+      if (lookupProjectMeta(projectMeta, path)?.archived) restoreProject(path);
       await newSession({ projectPath: path });
       setRecents(loadRecentProjects());
       setPage("chat");
@@ -211,8 +210,7 @@ export function ProjectsPage() {
   const openProjectSession = async (path: string, sessionId: string) => {
     if (!(await activate(path))) return;
     if (
-      normalizeProjectPath(useAppStore.getState().workspace?.path) !==
-      normalizeProjectPath(path)
+      !sameProjectPath(useAppStore.getState().workspace?.path, path)
     ) {
       return;
     }
@@ -244,14 +242,14 @@ export function ProjectsPage() {
       return;
     }
     try {
-      const projectKey = normalizeProjectPath(project.path);
-      const isActive = normalizeProjectPath(workspace?.path) === projectKey;
+      const projectKey = projectPathKey(project.path);
+      const isActive = sameProjectPath(workspace?.path, project.path);
       if (isActive) {
         const fallbackPath = [...openProjectPaths]
           .reverse()
           .find((path) => {
-            const key = normalizeProjectPath(path);
-            return key !== projectKey && !(key && projectMeta[key]?.archived);
+            const key = projectPathKey(path);
+            return key !== projectKey && !lookupProjectMeta(projectMeta, path)?.archived;
           });
         if (fallbackPath) {
           const activated = await activateProject(fallbackPath);
@@ -286,7 +284,7 @@ export function ProjectsPage() {
   const menuOpen = Boolean(project && menuFor === project.path);
   const selectedActive =
     project != null &&
-    normalizeProjectPath(workspace?.path) === normalizeProjectPath(project.path);
+    sameProjectPath(workspace?.path, project.path);
   const selectedArchived = project?.archived === true;
 
   /*
@@ -646,10 +644,7 @@ export function ProjectsPage() {
             renameProject(group.primaryPath, group.name);
             // Promoting another folder to primary moves the group's identity,
             // while the row that is still open keeps the same display name.
-            if (
-              normalizeProjectPath(editProjectFor.path) !==
-              normalizeProjectPath(group.primaryPath)
-            ) {
+            if (!sameProjectPath(editProjectFor.path, group.primaryPath)) {
               renameProject(editProjectFor.path, group.name);
             }
             setDurableProjects((current) =>

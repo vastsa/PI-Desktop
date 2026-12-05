@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
-import { listSwitcherProjects, normalizeProjectPath } from "../lib/sidebar-preferences";
+import { listSwitcherProjects, projectPathKey } from "../lib/sidebar-preferences";
 import { useAppStore } from "../stores/app-store";
 import { AnchoredMenu } from "./settings/AnchoredMenu";
 import { IconChat, IconCheck, IconFolder } from "./icons";
@@ -37,7 +37,7 @@ export function ConversationProjectMenu({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const currentKey = normalizeProjectPath(session.projectPath) ?? TEMPORARY_KEY;
+  const currentKey = projectPathKey(session.projectPath) ?? TEMPORARY_KEY;
   const targets = useMemo((): Target[] => [
     { key: TEMPORARY_KEY, name: t("project.noProject"), path: null },
     ...listSwitcherProjects({ openProjectPaths, openProjects, workspace, projectMeta, projectSort })

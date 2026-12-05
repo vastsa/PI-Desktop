@@ -1,8 +1,7 @@
 import { loadRecentModels } from "../../lib/recent-models";
 import { DEFAULT_SETTINGS_TAB } from "../../lib/settings-search";
 import type { AppState, AppStateData } from "../app-state";
-import { projectWorkspaceFromPath } from "../../lib/sidebar-preferences";
-import { loadSidebarPreferences } from "../../lib/sidebar-preferences";
+import { loadSidebarPreferences, lookupProjectMeta, projectWorkspaceFromPath } from "../../lib/sidebar-preferences";
 import { loadWorkPanelWidth } from "./work-panel-slice";
 
 export const initialSidebarPreferences = loadSidebarPreferences();
@@ -12,7 +11,7 @@ function withProjectDisplayName(
   workspace: NonNullable<AppState["workspace"]>,
   projectMeta: AppState["projectMeta"],
 ): NonNullable<AppState["workspace"]> {
-  const name = projectMeta[workspace.path]?.name;
+  const name = lookupProjectMeta(projectMeta, workspace.path)?.name;
   return name ? { ...workspace, name } : workspace;
 }
 

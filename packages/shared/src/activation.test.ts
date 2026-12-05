@@ -5,6 +5,7 @@ import {
   isActiveInProject,
   normalizeProjectPath,
   projectPathMatches,
+  samePath,
   resolveScope,
   withoutProject,
   withProject,
@@ -23,6 +24,14 @@ describe("normalizeProjectPath", () => {
   it("treats blank input as no path", () => {
     expect(normalizeProjectPath("   ")).toBe("");
     expect(normalizeProjectPath(undefined)).toBe("");
+  });
+});
+
+describe("samePath", () => {
+  it("compares already-normalized spellings without regard to case", () => {
+    expect(samePath("C:/Software/AI", "C:/SoftWare/AI")).toBe(true);
+    expect(samePath("/Users/me/App", "/users/me/app")).toBe(true);
+    expect(samePath("/repo", "/repo-other")).toBe(false);
   });
 });
 

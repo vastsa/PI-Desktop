@@ -136,3 +136,44 @@ test("moving is refused for running sessions and unopened projects", async (t) =
   assert.equal(await f.get().moveSessionProject("s1", null), true, "already temporary is a no-op");
   assert.equal(f.moveRequests.length, 0);
 });
+
+test("moving between case-sensitive local paths is not skipped", async (t) => {
+  const f = fixture(t);
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: ["/srv/App", "/srv/app"],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: "/srv/App", updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", "/srv/app"), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: "/srv/app" });
+  assert.equal(f.get().sessions[0].projectPath, "/srv/app");
+});
+
+test("moving between WSL path case variants is not skipped", async (t) => {
+  const f = fixture(t);
+  const from = "//wsl.localhost/Ubuntu/home/demo/App";
+  const to = "//wsl.localhost/Ubuntu/home/demo/app";
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: [from, to],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: from, updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", to), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: to });
+  assert.equal(f.get().sessions[0].projectPath, to);
+});
+
+test("moving between case-sensitive NTFS path spellings is not skipped", async (t) => {
+  const f = fixture(t);
+  f.set({
+    activeSessionId: "s1",
+    openProjectPaths: ["C:/Projects/App", "C:/Projects/app"],
+    sessions: [{ id: "s1", title: "Work", mode: "agent", messageCount: 1,
+      projectPath: "C:/Projects/App", updatedAt: "2026-11-20T00:00:00Z" }],
+  });
+  assert.equal(await f.get().moveSessionProject("s1", "C:/Projects/app"), true);
+  assert.deepEqual(f.moveRequests.at(-1), { sessionId: "s1", projectPath: "C:/Projects/app" });
+  assert.equal(f.get().sessions[0].projectPath, "C:/Projects/app");
+});
