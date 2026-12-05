@@ -15,6 +15,7 @@ import { collectWorkspaceDiff,
   resolveRealOpenablePath,
   resolveUserOpenablePath,} from "@pi-desktop/host-runtime";
 import {
+  ErrorCodes,
   type ComposerPasteFile,
   type FsChatRefProjectRoot,
   type FsChatRefResolveResult,
