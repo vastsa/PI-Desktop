@@ -1,6 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { IPC, PROJECT_IDENTITY_MAX_INPUTS, type ProjectRecord } from "@pi-desktop/shared";
+import {
+  ErrorCodes,
+  IPC,
+  PROJECT_IDENTITY_MAX_INPUTS,
+  type ProjectRecord,
+} from "@pi-desktop/shared";
 
 type IdentityRegistrar = {
   handle: (channel: string, fn: (...args: any[]) => Promise<any>) => void;
@@ -94,10 +99,24 @@ export function registerProjectIdentityIpc(
   registrar.handle(IPC.invoke.projectIdentities, async (input: { rawPaths?: unknown } = {}) => {
     const host = getHost();
     if (!host) throw new Error("host unavailable");
+    const rawInputs = Array.isArray(input.rawPaths) ? input.rawPaths : [];
+    // Request-level admission (#2664 review, ipc-request-budget): the whole
+    // request is refused BEFORE any traversal, admission precheck, or
+    // `projects.list` when it carries more than the declared budget. Main's
+    // validation and response size scale with the declared limit, never with
+    // the caller's batch; the renderer batches larger input sets instead.
+    if (rawInputs.length > PROJECT_IDENTITY_MAX_INPUTS) {
+      throw Object.assign(
+        new Error(
+          `projectIdentities accepts at most ${PROJECT_IDENTITY_MAX_INPUTS} paths per request, got ${rawInputs.length}`,
+        ),
+        { errorCode: ErrorCodes.LIMIT_EXCEEDED },
+      );
+    }
     const seen = new Set<string>();
     const candidates: string[] = [];
     const rejected = new Set<string>();
-    for (const raw of Array.isArray(input.rawPaths) ? input.rawPaths : []) {
+    for (const raw of rawInputs) {
       if (
         typeof raw !== "string" ||
         !isAbsolute(raw) ||
@@ -109,20 +128,15 @@ export function registerProjectIdentityIpc(
         if (typeof raw === "string") rejected.add(raw);
         continue;
       }
-      // Handler-level TOTAL cap (#2664 review): the handler resolves every
-      // accepted spelling natively, so one request accepts at most
-      // PROJECT_IDENTITY_MAX_INPUTS distinct paths. The excess are refused
-      // (null) without any filesystem work; the renderer batches larger
-      // input sets into sequential requests instead.
-      if (candidates.length >= PROJECT_IDENTITY_MAX_INPUTS) {
-        rejected.add(raw);
-        continue;
-      }
       seen.add(raw);
       candidates.push(raw);
     }
     const { byReal, admissions } = await approvedRows(host);
     const identities: Record<string, { id: number; path: string } | null> = {};
+    // The response carries only in-budget spellings: per-input refusals
+    // (relative, remote, oversized, control characters, duplicates, no
+    // approved-row match) plus every accepted candidate. There is no
+    // beyond-budget bucket — an oversized request never reaches this point.
     for (const raw of Array.from(rejected)) identities[raw] = null;
     // Every accepted spelling is resolved; the chunk cap bounds the native
     // lookup fan-out per chunk, while PROJECT_IDENTITY_MAX_INPUTS bounds the

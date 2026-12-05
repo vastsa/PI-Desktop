@@ -8,11 +8,12 @@ type IdentityMap = Record<string, { id: number; path: string } | null>;
  * identities`). Kept in a domain module so `api.ts` does not grow past its
  * size budget; the sidebar is the only consumer.
  *
- * The Main handler caps ONE request at `PROJECT_IDENTITY_MAX_INPUTS` distinct
- * paths and refuses the excess (#2664 review), so the renderer batches larger
- * input sets into sequential requests and merges the identity maps — every
- * input still resolves, an alias beyond the first request included, without
- * asking the handler to lift its bound.
+ * The Main handler refuses any request carrying more than
+ * `PROJECT_IDENTITY_MAX_INPUTS` paths whole (`LIMIT_EXCEEDED`, #2664 review),
+ * so the renderer batches input sets into sequential requests of at most the
+ * cap and merges the identity maps — every input still resolves, an alias
+ * beyond the first request included, without asking the handler to lift its
+ * bound.
  */
 export async function resolveProjectIdentities(rawPaths: string[]) {
   const inputs = Array.isArray(rawPaths) ? rawPaths : [];

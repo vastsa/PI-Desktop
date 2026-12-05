@@ -195,18 +195,19 @@ test("bounded batches resolve every sidebar input, including aliases past the fi
   }
 });
 
-test("one request accepts at most PROJECT_IDENTITY_MAX_INPUTS distinct paths", async (t) => {
+test("a request above PROJECT_IDENTITY_MAX_INPUTS is refused whole before any work", async (t) => {
   // Canonical fixture root, like above (#2664 review).
   const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
   try {
     const dir = join(base, "Projector");
     await mkdir(dir, { recursive: true });
-    const { handler } = makeHarness([{ id: 9, path: dir }]);
+    const { handler, listCalls } = makeHarness([{ id: 9, path: dir }]);
     const caseOnly = await fsSupportsCaseOnlyPaths(base);
-    // PROJECT_IDENTITY_MAX_INPUTS + 8 distinct approved spellings: the handler
-    // resolves the first PROJECT_IDENTITY_MAX_INPUTS (its own total cap) and
-    // refuses the excess as null WITHOUT any filesystem work — the renderer,
-    // not the handler, lifts the total by batching sequential requests.
+    // PROJECT_IDENTITY_MAX_INPUTS + 8 distinct approved spellings: the request
+    // is refused WHOLE at entry (#2664 review, ipc-request-budget) — no
+    // traversal, no admission precheck, no `projects.list`, no filesystem
+    // work. The renderer, not the handler, lifts the total by batching
+    // sequential requests of at most the cap.
     const count = PROJECT_IDENTITY_MAX_INPUTS + 8;
     const raws = [];
     // 9 letters → 512 distinct case spellings of the on-disk name, enough to
@@ -217,15 +218,105 @@ test("one request accepts at most PROJECT_IDENTITY_MAX_INPUTS distinct paths", a
       if (spelling !== dir && caseOnly) await symlink(dir, spelling);
       raws.push(spelling);
     }
-    const { identities } = await handler({ rawPaths: raws });
-    const hits = raws.filter((raw) => identities[raw]?.id === 9);
-    assert.equal(hits.length, PROJECT_IDENTITY_MAX_INPUTS);
-    // The last accepted input resolves; the refused excess stay null and keep
-    // their own sidebar entry until the renderer's next batched request.
-    assert.deepEqual(identities[raws[PROJECT_IDENTITY_MAX_INPUTS - 1]], { id: 9, path: dir });
-    for (const raw of raws.slice(PROJECT_IDENTITY_MAX_INPUTS)) {
-      assert.equal(identities[raw], null);
+    let realpathCalls = 0;
+    const origRealpath = fsp.realpath.bind(fsp);
+    const spy = mock.method(fsp, "realpath", async (...args) => {
+      realpathCalls += 1;
+      return origRealpath(...args);
+    });
+    let error = null;
+    try {
+      await handler({ rawPaths: raws });
+    } catch (caught) {
+      error = caught;
+    } finally {
+      spy.mock.restore();
     }
+    // Fixed-size refusal: LIMIT_EXCEEDED with a message naming the limit and
+    // the actual count — never a per-path response that scales with the batch.
+    assert.ok(error, "oversized request is rejected");
+    assert.equal(error.errorCode, "LIMIT_EXCEEDED");
+    assert.match(error.message, new RegExp(`at most ${PROJECT_IDENTITY_MAX_INPUTS}`));
+    assert.match(error.message, new RegExp(`got ${count}`));
+    // The refusal happened at entry: zero native lookups and zero
+    // `projects.list` calls for the oversized request.
+    assert.equal(realpathCalls, 0);
+    assert.equal(listCalls(), 0);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("a request at exactly the budget resolves every input", async (t) => {
+  // Canonical fixture root, like above (#2664 review).
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "Budgeted");
+    await mkdir(dir, { recursive: true });
+    const { handler, listCalls } = makeHarness([{ id: 21, path: dir }]);
+    const caseOnly = await fsSupportsCaseOnlyPaths(base);
+    // Exactly PROJECT_IDENTITY_MAX_INPUTS distinct approved spellings: the
+    // boundary request is accepted whole and every input resolves (#2664
+    // review: in-budget requests behave normally).
+    const raws = [];
+    for (let i = 0; i < PROJECT_IDENTITY_MAX_INPUTS; i += 1) {
+      const spelling = join(base, "budgeted".split("").map((ch, bit) =>
+        (i >> bit) & 1 ? ch.toUpperCase() : ch).join(""));
+      if (spelling !== dir && caseOnly) await symlink(dir, spelling);
+      raws.push(spelling);
+    }
+    const { identities } = await handler({ rawPaths: raws });
+    const hits = raws.filter((raw) => identities[raw]?.id === 21);
+    assert.equal(hits.length, PROJECT_IDENTITY_MAX_INPUTS);
+    assert.deepEqual(identities[dir], { id: 21, path: dir });
+    // The accepted request did reach the projects table exactly once.
+    assert.equal(listCalls(), 1);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("an approved alias past the first renderer batch resolves in a later request", async (t) => {
+  // Canonical fixture root, like above (#2664 review).
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "CrossBatch");
+    await mkdir(dir, { recursive: true });
+    const { handler, listCalls } = makeHarness([{ id: 31, path: dir }]);
+    const caseOnly = await fsSupportsCaseOnlyPaths(base);
+    // The renderer's user path: PROJECT_IDENTITY_MAX_INPUTS + 1 spellings go
+    // out as two sequential requests of at most the cap. The alias placed
+    // first in the SECOND request (past the first batch) must still resolve
+    // through the handler's own budget — the positive control for renderer
+    // batching (#2664 review).
+    const alias = join(base, "crossbatch");
+    if (caseOnly) await symlink(dir, alias);
+    const firstBatch = [];
+    // 10 letters → 1024 spellings; i=0 spells the alias itself, so iterate
+    // one past the cap and skip it — the first batch still carries exactly
+    // PROJECT_IDENTITY_MAX_INPUTS distinct spellings, none of them the alias.
+    for (let i = 0; firstBatch.length < PROJECT_IDENTITY_MAX_INPUTS; i += 1) {
+      const spelling = join(base, "crossbatch".split("").map((ch, bit) =>
+        (i >> bit) & 1 ? ch.toUpperCase() : ch).join(""));
+      if (spelling === alias) continue;
+      if (spelling !== dir && caseOnly) await symlink(dir, spelling);
+      firstBatch.push(spelling);
+    }
+    assert.equal(firstBatch.length, PROJECT_IDENTITY_MAX_INPUTS);
+    // Request 1: exactly the cap, without the alias.
+    const first = await handler({ rawPaths: firstBatch });
+    assert.equal(firstBatch.filter((raw) => first.identities[raw]?.id === 31).length,
+      PROJECT_IDENTITY_MAX_INPUTS);
+    assert.equal(first.identities[alias], undefined);
+    // Request 2: the alias (and the on-disk spelling) resolve in their own
+    // in-budget request against the same registered handler.
+    const second = await handler({ rawPaths: [alias, dir] });
+    assert.deepEqual(second.identities[alias], { id: 31, path: dir });
+    assert.deepEqual(second.identities[dir], { id: 31, path: dir });
+    assert.equal(second.identities[alias].id, second.identities[dir].id);
+    // Both requests hit the projects table (row cache TTL may serve the
+    // second, but the harness counts the calls the handler actually made).
+    assert.ok(listCalls() >= 2);
   } finally {
     await rm(base, { recursive: true, force: true });
   }

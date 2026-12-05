@@ -8,13 +8,14 @@
 export const MAX_HOST_STDIN_LINE_BYTES = 64 * 1024 * 1024;
 
 /**
- * Most distinct paths one `pi-desktop/project/identities` request may carry.
+ * Most paths one `pi-desktop/project/identities` request may carry.
  *
- * The Main-process handler resolves every accepted spelling natively, so the
- * number of paths accepted by ONE request is capped at the handler: beyond
- * this many distinct inputs the excess are refused (null) without any
- * filesystem work. The renderer batches larger input sets into sequential
- * requests instead of lifting this cap (#2664 review); the handler's chunk
- * cap bounds simultaneous lookups, not total work.
+ * The Main-process handler enforces this at entry: a request carrying more
+ * than this many paths is refused whole (`LIMIT_EXCEEDED`) before any
+ * traversal, admission precheck, or `projects.list` — validation and response
+ * size scale with the declared limit, never with the caller's batch (#2664
+ * review). The renderer batches larger input sets into sequential requests
+ * instead of lifting this cap; the handler's chunk cap bounds simultaneous
+ * native lookups, not total work.
  */
 export const PROJECT_IDENTITY_MAX_INPUTS = 256;
