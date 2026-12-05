@@ -39,9 +39,6 @@ function fixture(t, overrides = {}) {
     refreshSessions: async () => {},
     showToast: () => {},
     resetWorkPanelContext: () => {},
-    closeProjectPath: overrides.closeProjectPath ?? (async () => {
-      throw new Error("closeProjectPath failed");
-    }),
   };
   const get = () => state;
   const set = (update) => {
@@ -71,11 +68,21 @@ function fixture(t, overrides = {}) {
   });
   Object.assign(state, project);
   // `createProjectSlice` ships its own `closeProjectPath`, so the assignment
-  // above would silently replace the injected one and the normal-close path
-  // below would never run through the injection (#2741 review). Re-apply the
-  // override after the slice so the injected behavior is what delete calls.
-  if (overrides.closeProjectPath) state.closeProjectPath = overrides.closeProjectPath;
-  return { get, removals };
+  // above would silently replace whatever stub the state was built with
+  // (#2741 review). The selected stub — the test's override, or the failing
+  // default below — is wired in AFTER the slice so it is exactly what
+  // `deleteProject` calls, on both the normal and the failure paths.
+  const closeCalls = [];
+  state.closeProjectPath =
+    overrides.closeProjectPath ??
+    // Default failure stub: every call is recorded, then it really throws —
+    // the production catch must be what recovers, not a stub that never ran.
+    (async (path) => {
+      closeCalls.push(path);
+      throw new Error("closeProjectPath failed");
+    });
+  // Expose `set` so test stubs can drive the same state the slice sees.
+  return { get, set, removals, closeCalls };
 }
 
 test("a failed cleanup after a successful group delete keeps unrelated open projects open", async (t) => {
@@ -96,6 +103,10 @@ test("a failed cleanup after a successful group delete keeps unrelated open proj
   await f.get().deleteProject("/gone", { deleteGroup: true });
 
   assert.deepEqual(f.removals, ["/gone"]);
+  // The default close stub really ran and threw before the fallback cleanup:
+  // the fixture wires it in after the slice, so a clobbering `Object.assign`
+  // cannot quietly substitute the slice's own close for the failure.
+  assert.deepEqual(f.closeCalls, ["/gone"]);
   const state = f.get();
   // The deleted root's stale entries are dropped...
   assert.deepEqual(state.openProjectPaths, ["/kept"]);
@@ -121,6 +132,7 @@ test("an open removed root is closed even with no active workspace", async (t) =
   });
 
   const closed = [];
+  let closeSettled = false;
   const f = fixture(t, {
     initial: {
       // Inactive desktop: no active project, only the removed root is open.
@@ -139,13 +151,18 @@ test("an open removed root is closed even with no active workspace", async (t) =
         openProjectPaths: state.openProjectPaths.filter((p) => p !== path),
         openProjects: state.openProjects.filter((p) => p.path !== path),
       });
+      // Settled only AFTER `f.set` took effect: if the stub aborted early the
+      // production catch would recover via the fallback and mask it.
+      closeSettled = true;
     },
   });
   await f.get().deleteProject("/gone", { deleteGroup: true });
 
   const state = f.get();
-  // The injected normal close ran (the fixture no longer clobbers it).
+  // The injected normal close ran (the fixture wires it in after the slice).
   assert.deepEqual(closed, ["/gone"]);
+  // ...and it completed: the stub's own `f.set` state change landed.
+  assert.equal(closeSettled, true);
   assert.deepEqual(state.openProjectPaths, []);
   assert.deepEqual(state.openProjects, []);
   assert.equal(state.projectMeta["/gone"], undefined);
@@ -172,6 +189,9 @@ test("a failed cleanup still drops only removed paths with no unrelated open pro
   });
   await f.get().deleteProject("/gone", { deleteGroup: true });
 
+  // The failing default stub really ran and threw (the fixture wires the
+  // selected stub in after the slice, so it cannot be clobbered).
+  assert.deepEqual(f.closeCalls, ["/gone"]);
   const state = f.get();
   assert.deepEqual(state.openProjectPaths, ["/kept"]);
   assert.deepEqual(state.openProjects.map((project) => project.path), ["/kept"]);
