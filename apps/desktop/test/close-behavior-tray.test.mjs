@@ -158,6 +158,22 @@ test("macOS tray keeps the native status item instead of mouse-enter tracking", 
   assert.equal((body.match(/on\("mouse-enter"/g) || []).length, 1);
 });
 
+test("Windows sizes the tray icon to the primary display's physical DPI", async () => {
+  // issue #2784: a fixed 16px bitmap let the shell stretch the tray icon at
+  // high display scaling (200% reads as blur). The source must be resized to
+  // 16 * scaleFactor physical pixels on Windows; macOS/Linux keep the fixed
+  // logical sizes.
+  const lifecycle = await readMainModule("bootstrap/app-lifecycle.ts");
+  assert.match(lifecycle, /function trayIconSize\(\)/);
+  assert.match(lifecycle, /screen\.getPrimaryDisplay\(\)\.scaleFactor/);
+  assert.match(lifecycle, /Math\.max\(16, Math\.round\(16 \* factor\)\)/);
+  assert.match(lifecycle, /if \(process\.platform !== "win32"\) return \{ width: 16, height: 16 \};/);
+  const create = lifecycle.slice(lifecycle.indexOf("function createTray()"));
+  const body = create.slice(0, create.indexOf("function resetMenuRendererReady"));
+  assert.match(body, /source\.resize\(trayIconSize\(\)\)/);
+  assert.doesNotMatch(body, /resize\(\{\s*width: process\.platform/);
+});
+
 test("lifecycle dialog responses stay bound to the ready main renderer", async () => {
   const brokerSource = await readMainModule("bootstrap/lifecycle-dialog.ts");
   const windowIpcSource = await readMainModule("ipc/window-ipc.ts");

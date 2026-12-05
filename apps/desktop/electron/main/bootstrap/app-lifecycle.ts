@@ -150,6 +150,21 @@ export function createApplicationLifecycle({
     return candidates.find((candidate) => existsSync(candidate)) ?? null;
   }
 
+  /**
+   * Tray icon size in physical pixels. Windows renders the tray at the
+   * primary display's DPI, so a fixed 16px bitmap gets stretched blurry at
+   * high display scaling; resize the source to the physical size instead
+   * (issue #2784). macOS status items and Linux status notifiers take a
+   * logical size, so they keep the fixed px below.
+   */
+  function trayIconSize() {
+    if (process.platform === "darwin") return { width: 18, height: 18 };
+    if (process.platform !== "win32") return { width: 16, height: 16 };
+    const factor = screen.getPrimaryDisplay().scaleFactor;
+    const size = Math.max(16, Math.round(16 * factor));
+    return { width: size, height: size };
+  }
+
   function hasVisibleWindow(): boolean {
     return BrowserWindow.getAllWindows().some(
       (window) => !window.isDestroyed() && window.isVisible(),
@@ -260,10 +275,7 @@ export function createApplicationLifecycle({
       });
       return;
     }
-    const icon = source.resize({
-      width: process.platform === "darwin" ? 18 : 16,
-      height: process.platform === "darwin" ? 18 : 16,
-    });
+    const icon = source.resize(trayIconSize());
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);
