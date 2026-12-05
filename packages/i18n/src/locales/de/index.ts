@@ -1829,7 +1829,7 @@ sklm: {
     "thinkingDisplayDetailed": "Detailliert",
     "thinkingDisplayCompact": "Kompakt",
     "showThinking": "Denkprozess anzeigen",
-    "showThinkingDesc": "Zeigt den Denkprozess des Modells. Wenn aus, bleibt die Live-Denk-Anzeige sichtbar und abgeschlossene Denkzeilen und Auszüge werden ausgeblendet.",
+    "showThinkingDesc": "Zeigt den vollständigen Denkprozess und die Auszüge abgeschlossener Schritte. Der Live-Auszug bleibt auch bei deaktivierter Einstellung sichtbar.",
     "autoCollapseThinking": "Abgeschlossenes Denken einklappen",
     "autoCollapseThinkingDesc": "Nur laufendes Denken bleibt offen. Aus lässt alle Denkzeilen offen.",
     "autoCollapseSettledGroups": "Abgeschlossene Gruppen einklappen",

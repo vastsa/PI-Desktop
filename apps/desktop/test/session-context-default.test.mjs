@@ -52,6 +52,19 @@ test('a legacy context card value survives a Host restart', { skip: !hostBinary 
   }
 });
 
+test('a manual context close survives the header remount', async () => {
+  const visibility = await import('../src/features/chat/context/context-visibility.ts');
+  visibility.rememberManualClose('session-a');
+  assert.equal(visibility.hasManualClose('session-a'), true);
+  visibility.forgetManualClose('session-a');
+  assert.equal(visibility.hasManualClose('session-a'), false);
+  // The toggle must honor the remembered close on remount and record closes.
+  const card = readFileSync(new URL('../src/features/chat/context/SessionContextCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /autoHandled = useRef\(hasManualClose\(session\.id\)\)/);
+  assert.match(card, /rememberManualClose\(session\.id\)/);
+  assert.match(card, /forgetManualClose\(session\.id\)/);
+});
+
 test('card collapse, Review All and the delegate list have explicit owner-driven behavior', () => {
   const surface = readFileSync(new URL('../src/features/chat/context/ContextCardSurface.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(surface, /addEventListener\("pointerdown"|addEventListener\("focusin"|addEventListener\("keydown"/);

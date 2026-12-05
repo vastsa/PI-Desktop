@@ -1819,7 +1819,7 @@ sklm: {
     thinkingDisplayDetailed: "詳細",
     thinkingDisplayCompact: "精簡",
     showThinking: "顯示思考",
-    showThinkingDesc: "顯示模型的推理內容。關閉後仍顯示即時思考指示器，並隱藏已完成的推理列與摘要。",
+    showThinkingDesc: "顯示完整推理和已完成思考的摘要。關閉後，思考時仍顯示即時摘要。",
     autoCollapseThinking: "已完成思考自動收合",
     autoCollapseThinkingDesc: "只有正在生成的思考保持展開；關閉後所有思考內容保持展開。",
     autoCollapseSettledGroups: "已完成群組自動收合",

@@ -33,7 +33,9 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 ## 2. Enable, pair and leave (W01, W06)
 
 1. On Desktop, **Settings → System → LAN WebUI** shows the service off on a
-   fresh install. The user chooses a private IPv4 interface (or loopback) and a
+   fresh install. The user chooses an IPv4 interface address (or loopback)
+   from the candidates: RFC 1918 private ranges plus the RFC 6598 shared/CGNAT
+   range 100.64.0.0/10 (WireGuard tunnels such as Tailscale/Netbird), and
    port, and sees the exact origin after starting. Bind only the selected
    address; never fall back to a wildcard, another adapter, or public
    exposure. IPv6-only networks are outside this first release.

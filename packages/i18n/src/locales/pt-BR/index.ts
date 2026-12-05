@@ -1801,7 +1801,7 @@ export const ptBR = {
     thinkingDisplayDetailed: "Detalhado",
     thinkingDisplayCompact: "Compacto",
     showThinking: "Mostrar raciocínio",
-    showThinkingDesc: "Mostra o raciocínio do modelo. Quando desativado, o indicador de raciocínio ao vivo continua visível e as linhas e trechos de raciocínio concluídos ficam ocultos.",
+    showThinkingDesc: "Mostra o raciocínio completo e os trechos das etapas concluídas. O trecho ao vivo continua visível quando esta opção está desativada.",
     autoCollapseThinking: "Recolher raciocínio concluído",
     autoCollapseThinkingDesc: "Apenas o raciocínio em geração fica aberto. Desative para manter todas as linhas de raciocínio abertas.",
     autoCollapseSettledGroups: "Recolher grupos concluídos",

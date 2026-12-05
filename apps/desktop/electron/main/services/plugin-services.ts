@@ -55,7 +55,8 @@ import { createBrowserElementPickChannels } from "../browser-element-pick-channe
 import type { VendorOAuth } from "../oauth";
 import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
-import type { HostProcess } from "../host-process";
+import { resolveBuiltinPluginsDir, type HostProcess } from "../host-process";
+import { createBrowserPluginService } from "./browser-plugin-service";
 import { createPluginSessionContext } from "./plugin-session-context";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createPluginSessionProjectResolver } from "./plugin-session-project";
@@ -770,22 +771,7 @@ export function createPluginServices({
     /** `pi.composer.clearSuggestion`: drop this plugin's own line. */
     clearComposerSuggestion: (pluginId, sessionId) =>
       composerSuggestion.clearSuggestion(pluginId, sessionId),
-    browser: {
-      reveal: (sessionId) => browserHost.reveal(sessionId),
-      navigate: (input, sessionId, tabId) => browserHost.navigate(input, sessionId, tabId),
-      action: (action, sessionId, tabId) => browserHost.action(action, sessionId, tabId),
-      setBounds: (pluginId, hole) => browserHost.setGuestHole(pluginId, hole),
-      setVisible: (pluginId, visible) => browserHost.setGuestVisible(pluginId, visible),
-      getState: (sessionId, tabId) => browserHost.getStateForPlugin(sessionId, tabId),
-      openExternal: (sessionId, tabId) => browserHost.openExternal(sessionId, tabId),
-      snapshot: (sessionId, tabId) => browserHost.snapshot(sessionId, tabId),
-      screenshot: (input, sessionId, tabId) => browserHost.screenshot(input, sessionId, tabId),
-      click: (uid, sessionId, tabId) => browserHost.click(uid, sessionId, tabId),
-      fill: (uid, text, sessionId, tabId) => browserHost.fill(uid, text, sessionId, tabId),
-      evaluate: (expression, sessionId, tabId) => browserHost.evaluate(expression, sessionId, tabId),
-      console: (limit, sessionId, tabId) => browserHost.console(limit, sessionId, tabId),
-      cdp: (method, params, sessionId, tabId) => browserHost.cdpCommand(method, params, sessionId, tabId),
-    },
+    browser: createBrowserPluginService(browserHost, pluginViews, resolveBuiltinPluginsDir()),
     onPluginUnload: (pluginId) => {
       if (pluginId === BROWSER_PLUGIN_ID) browserHost.disposeGuest();
       // A stopped plugin loses its line in the composer with it.

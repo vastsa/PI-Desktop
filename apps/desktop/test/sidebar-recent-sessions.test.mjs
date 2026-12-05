@@ -25,6 +25,34 @@ test("recent sessions merge project and temporary chats newest first, without pi
   assert.deepEqual(sessions[0].id, "project-old", "input order is untouched");
 });
 
+test("the selected composing slot leads recent history without reordering other rows (#2405)", () => {
+  // B is the selected empty task; A received a newer background update.
+  const sessions = [
+    { id: "a-background", updatedAt: at(9) },
+    { id: "b-composing", updatedAt: at(2) },
+    { id: "c-other-empty", updatedAt: at(1) },
+  ];
+  assert.deepEqual(
+    selectRecentSessions(sessions, new Set(), "b-composing").map((s) => s.id),
+    ["b-composing", "a-background", "c-other-empty"],
+  );
+  assert.deepEqual(
+    selectRecentSessions(sessions, new Set()).map((s) => s.id),
+    ["a-background", "b-composing", "c-other-empty"],
+    "without the lead, ordinary updated-time order is unchanged",
+  );
+  assert.deepEqual(
+    selectRecentSessions(sessions, new Set(["b-composing"]), "b-composing").map((s) => s.id),
+    ["a-background", "c-other-empty"],
+    "a pinned row stays in the Pinned section",
+  );
+  assert.deepEqual(
+    selectRecentSessions(sessions, new Set(), "not-listed").map((s) => s.id),
+    ["a-background", "b-composing", "c-other-empty"],
+    "a lead outside the list changes nothing",
+  );
+});
+
 test("recent sessions start with ten roots and grow by ten per Load more", () => {
   assert.equal(RECENT_SESSIONS_INITIAL_COUNT, 10);
   assert.equal(RECENT_SESSIONS_PAGE_SIZE, 10);
