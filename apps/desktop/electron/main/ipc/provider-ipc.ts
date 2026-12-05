@@ -499,7 +499,7 @@ export function registerProviderIpc({
       };
 
       const decorateCached = (model: CachedModel) => {
-        const info = decorate(model);
+        const info = decorate(model, apiStyle, provider?.baseUrl ?? baseUrl);
         if (!provider || provider.authKind === OAUTH_AUTH_KIND) return info;
         const binding = bindingForModel(provider, model.modelId);
         if (binding?.contextWindowSource !== "catalog") return info;
@@ -545,6 +545,23 @@ export function registerProviderIpc({
           ? [decorate({ modelId: fallbackModelId, displayName: fallbackModelId })]
           : [];
         return withConfiguredBindings(fallback);
+      };
+
+      const cachedProviderList = () => {
+        // A partial or empty cache still includes every configured binding.
+        const byId = new Map(cachedModels.map((model) => [model.modelId.trim().toLowerCase(), model]));
+        for (const binding of provider?.models ?? []) {
+          const id = binding.id.trim().toLowerCase();
+          if (!byId.has(id)) {
+            byId.set(id, { modelId: binding.id, displayName: binding.id, source: "user" });
+          }
+        }
+        if (byId.size > 0) return { models: [...byId.values()].map(decorateCached), source: "cache" as const };
+        const defaultId = provider?.defaultModelId;
+        return {
+          models: defaultId ? [decorateCached({ modelId: defaultId, displayName: defaultId, source: "user" })] : [],
+          source: "fallback" as const,
+        };
       };
 
       if (needsSavedEndpoint) {
@@ -635,34 +652,7 @@ export function registerProviderIpc({
       }
 
       if (req.source === "cache" && provider) {
-        // Keep every configured binding visible when the endpoint cache is
-        // partial or empty. Decorating these ids through models.dev or generic
-        // defaults preserves the per-model state for offline editing too.
-        const cachedById = new Map(cachedModels.map((model) => [model.modelId.trim().toLowerCase(), model]));
-        for (const binding of provider.models ?? []) {
-          if (!cachedById.has(binding.id.trim().toLowerCase())) {
-            cachedById.set(binding.id.trim().toLowerCase(), {
-              modelId: binding.id,
-              displayName: binding.id,
-              source: "user" as const,
-            });
-          }
-        }
-        if (cachedById.size > 0) {
-          return {
-            models: [...cachedById.values()].map(decorateCached),
-            source: "cache" as const,
-          };
-        }
-        const fallbackModelId = provider.defaultModelId;
-        const fallback = fallbackModelId
-          ? [decorate({
-              modelId: fallbackModelId,
-              displayName: fallbackModelId,
-              source: "user",
-            })]
-          : [];
-        return { models: fallback, source: "fallback" as const };
+        return cachedProviderList();
       }
 
       // Dialog edits can omit the key to reuse the stored secret; the raw key
@@ -719,16 +709,22 @@ export function registerProviderIpc({
               ...model, discoveryState: "published",
             }));
             const matchesSavedRoute =
+              !outcome.redirected &&
               canonicalEndpointUrl(outcome.effectiveBaseUrl) === canonicalEndpointUrl(baseUrl) &&
               (outcome.apiStyleHint === undefined || outcome.apiStyleHint === normalizeApiStyle(apiStyle));
-            // Keep the picker's display data, but attest capacity only for the saved route.
-            await cacheForCurrentProvider(matchesSavedRoute
-              ? models.map((model, index) => ({
+            if (matchesSavedRoute) {
+              await cacheForCurrentProvider(models.map((model, index) => ({
                 ...model,
                 reportedContextWindow: outcome.models[index].contextWindow,
-              }))
-              : models, outcome.complete, !matchesSavedRoute);
+              })), outcome.complete);
+            } else {
+              // Settings can suggest a different route, but it cannot speak for the saved one.
+              await cacheForCurrentProvider([], false, true);
+            }
             answered = true;
+            if (savedDiscovery && !matchesSavedRoute && req.source === "refresh") {
+              return { ...cachedProviderList(), error: "PROVIDER_ENDPOINT_CHANGED" };
+            }
             return {
               models: withConfiguredBindings(models),
               source: "remote" as const,

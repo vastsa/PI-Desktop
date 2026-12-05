@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelInfo, ProviderPublic } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { useAppStore } from "../../stores/app-store";
 
 /** Where the returned list came from, as reported by the host. */
 export type ProviderModelsSource = "cache" | "remote" | "catalog" | "fallback";
@@ -149,6 +150,11 @@ export function useProviderModels(
         apiStyle: style,
         ...(Object.keys(hdrs ?? {}).length > 0 ? { headers: hdrs } : {}),
       });
+      // A saved refresh can change Host state even after this dialog has closed.
+      // Read the saved snapshot, never the draft results, for the conversation.
+      if (id && !key) {
+        void useAppStore.getState().refreshProviderModelsFromCache(id);
+      }
       if (requestSeq.current !== requestId) return;
       /*
         A resolution result travels with the list: the address that answered and

@@ -38,7 +38,9 @@ export type DiscoveryAttempt = {
 export type DiscoveryProbeOutcome = {
   complete: boolean;
   models: DiscoveredModel[];
-  /** The base URL that answered: what the row should store and display. */
+  /** A redirected list can suggest models but is not evidence for this route. */
+  redirected: boolean;
+  /** The winning candidate's base URL, not an inferred base for a redirect. */
   effectiveBaseUrl: string;
   discoveryStyle: DiscoveryStyle;
   /** Wire style the winning candidate suggested, if it suggested one. */
@@ -138,6 +140,7 @@ export async function probeDiscoveryCandidates(
         outcome: {
           models: result.models,
           complete: result.complete === true,
+          redirected: result.redirected,
           effectiveBaseUrl: candidate.baseUrl,
           discoveryStyle: candidate.discoveryStyle,
           ...(candidate.apiStyleHint ? { apiStyleHint: candidate.apiStyleHint } : {}),

@@ -343,6 +343,67 @@ fn fresh_context_window(window: Option<i64>, updated_at: i64, now: i64) -> Optio
     (window > 0 && (now - MAX_REPORT_AGE_MS..=now).contains(&updated_at)).then_some(window)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDiscoveryEndpoint {
+    base_url: String,
+    api_style: String,
+    updated_at: String,
+}
+
+impl ModelDiscoveryEndpoint {
+    fn matches(&self, db: &Database, provider_id: &str) -> Result<bool> {
+        let saved = db
+            .conn()
+            .query_row(
+                "SELECT updated_at FROM providers WHERE id = ?1
+             AND COALESCE(base_url, '') = ?2 AND COALESCE(api_style, '') = ?3",
+                params![provider_id, self.base_url, self.api_style],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(saved.is_some_and(|updated_at| self.updated_at == ms_to_ts(updated_at)))
+    }
+}
+
+/// Updates for a stale saved route are ignored. Failed discovery only clears
+/// capacity, even if the probe returned a model list from another deployment.
+pub fn cache_model_discovery(
+    db: &Database,
+    provider_id: &str,
+    endpoint: Option<&ModelDiscoveryEndpoint>,
+    models: &[DiscoveredModelInput],
+    complete: bool,
+    discovery_failed: bool,
+) -> Result<(usize, Vec<ModelCatalogItem>)> {
+    if let Some(endpoint) = endpoint {
+        if !endpoint.matches(db, provider_id)? {
+            return Ok((0, Vec::new()));
+        }
+    }
+    let cached = if discovery_failed {
+        clear_reported_context_windows(db, provider_id)?;
+        0
+    } else if models.is_empty() {
+        0
+    } else {
+        cache_discovered_models(db, provider_id, models, complete)?
+    };
+    Ok((cached, list_models(db, Some(provider_id))?))
+}
+
+pub fn saved_reported_context_window(
+    db: &Database,
+    provider_id: &str,
+    model_id: &str,
+    endpoint: &ModelDiscoveryEndpoint,
+) -> Result<Option<u32>> {
+    if !endpoint.matches(db, provider_id)? {
+        return Ok(None);
+    }
+    reported_context_window(db, provider_id, model_id)
+}
+
 pub fn reported_context_window(
     db: &Database,
     provider_id: &str,

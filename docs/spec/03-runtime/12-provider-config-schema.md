@@ -672,7 +672,7 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
   never overwrites an edit or delete made while it was in flight.
 
 ### `providers.cacheModels` (internal host RPC)
-- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean, endpoint?: { baseUrl, apiStyle, updatedAt? }, discoveryFailed?: boolean }`
+- in: `{ providerId, models: DiscoveredModelInput[], complete?: boolean, endpoint?: { baseUrl, apiStyle, updatedAt }, discoveryFailed?: boolean }`
 - behavior: atomically upsert discovered rows with `discoveryState: "published"`.
   Only an explicitly complete, nonempty, valid answer marks previously published
   missing rows `"unlisted"`; missing configured rows are retained with that state,
@@ -680,13 +680,19 @@ The canonical DDL lives in [04-data-storage](04-data-storage.md) (D086). Summary
   additive-only for backward compatibility. User-owned rows, bindings, defaults,
   and conversation history are never rewritten by discovery.
   Only an explicit positive endpoint report is stored as `reportedContextWindow`,
-  separately from the display value. Reports and failure invalidation require an
-  endpoint matching the saved provider; the Main process also ignores an
-  earlier probe superseded by a later one for the same provider.
+  separately from the display value. Reports and invalidation require the
+  saved endpoint and its revision (`updatedAt`). A stale revision changes
+  nothing. Legacy calls without `endpoint` can write metadata but cannot
+  submit or explicitly clear reports. Main updates membership and records
+  capacity only from a direct answer to the saved route; a probe superseded
+  by a later one for the same provider is ignored.
 - failure/partial behavior: failed or empty responses cannot narrow the picker;
-  a failed refresh of the saved endpoint clears its reported windows only.
-  paginated, truncated, malformed-row, and larger-reported-total responses are
-  additive-only. The client does not claim to detect undisclosed truncation.
+  `discoveryFailed` clears the saved route's reports only, even if the request
+  includes model rows or `complete: true`. Alternate candidates and redirects
+  can provide Settings suggestions, but do not publish rows for the saved route.
+  Paginated, truncated, malformed-row, and larger-reported-total responses are
+  additive-only for membership. The client does not claim to detect undisclosed
+  truncation.
 - consumers: settings keep saved bindings editable; Composer excludes explicitly
   unlisted rows from ordinary and recent choices. Manual ids never discovered
   remain selectable. Reappearance restores publication; endpoint edits clear

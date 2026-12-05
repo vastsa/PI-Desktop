@@ -21,9 +21,15 @@ identity, OAuth and transport, and typed non-chat operations.
 
 ## Consequences
 
-- Published limits follow the models.dev record across Settings, context budgeting,
-  and runtime launch; a missing or ambiguous record stays generic.
-- No credentials reach models.dev, and no stored data, protocol, or schema changes.
+- Published limits supply the baseline for Settings, context budgeting, and
+  runtime launch; a missing or ambiguous record stays generic.
+- The original catalog switch did not change storage or protocol. The
+  [saved endpoint capacity rule](../spec/03-runtime/13-model-catalog-and-selection.md)
+  later added separate, expiring discovery evidence. A direct response for the
+  saved route can override only a catalog-owned main-chat context window on a
+  non-OAuth provider. It does not change published metadata, configured limits,
+  or the output limit.
+- No credentials reach models.dev.
 
 ## Alternatives
 

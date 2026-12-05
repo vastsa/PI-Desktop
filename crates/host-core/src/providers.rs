@@ -19,7 +19,8 @@ mod repository;
 mod validation;
 
 pub use catalog::{
-    cache_discovered_models, clear_reported_context_windows, list_models, reported_context_window,
+    cache_discovered_models, cache_model_discovery, clear_reported_context_windows, list_models,
+    reported_context_window, saved_reported_context_window, ModelDiscoveryEndpoint,
 };
 pub use credentials::get_secret_for_provider;
 pub use model::{

@@ -224,7 +224,7 @@ identify the platform validation still needed.
 | C / D / F / M6+ — Single-root relocation preserves a copied profile | E2E-PROJECT-relocate-single-root-with-existing-sessions |
 | B / F / Security — Provider copy | E2E-PROVIDER-copy-config-without-credentials |
 | C / Quality — Self-hosted endpoint receives the session id | E2E-PROVIDER-custom-endpoint-session-identity |
-| B / C / F — Saved endpoint capacity, compaction and upgrade | E2E-PROVIDER-saved-endpoint-context-window |
+| B / C / F / M6+ — Saved endpoint capacity, compaction and upgrade | [E2E-PROVIDER-saved-endpoint-context-window](e2e/providers-and-models.md#e2e-provider-saved-endpoint-context-window-saved-route-capacity-and-upgrade) |
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |

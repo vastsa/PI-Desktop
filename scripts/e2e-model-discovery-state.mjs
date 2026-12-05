@@ -24,6 +24,9 @@ const hostBinary = join(root, "target/debug/pi-desktop-host-core");
 const previousHostBinary = process.env.PI_DESKTOP_PREVIOUS_HOST_BIN;
 let host;
 let body = { data: [{ id: "alpha" }, { id: "beta" }] };
+let otherBody = { data: [{ id: "other" }] };
+let modelRedirect;
+let localModelsMissing = false;
 let offline = false;
 let metadataRequests = 0;
 let holdNextDiscovery;
@@ -42,11 +45,19 @@ const endpoint = createServer((req, res) => {
     res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
     return;
   }
-  if (req.method !== "GET" || !["/v1/models", "/other/v1/models"].includes(req.url)) {
+  if (req.method !== "GET" || !["/v1/models", "/other/v1/models", "/local/models", "/local/v1/models"].includes(req.url)) {
     res.writeHead(404).end();
     return;
   }
   metadataRequests++;
+  if (modelRedirect && req.url === "/v1/models") {
+    res.writeHead(307, { location: modelRedirect }).end();
+    return;
+  }
+  if (localModelsMissing && req.url === "/local/models") {
+    res.writeHead(404).end();
+    return;
+  }
   if (holdNextDiscovery) {
     const hold = holdNextDiscovery;
     holdNextDiscovery = undefined;
@@ -58,7 +69,7 @@ const endpoint = createServer((req, res) => {
     return;
   }
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify(req.url === "/other/v1/models" ? { data: [{ id: "other" }] } : body));
+  res.end(JSON.stringify(["/other/v1/models", "/local/v1/models"].includes(req.url) ? otherBody : body));
 });
 try {
   await new Promise((resolve, reject) => {
@@ -83,7 +94,9 @@ try {
     const handlers = new Map();
     registerProviderIpc({ registrar: { handle: (key, handler) => handlers.set(key, handler) },
       getHost, modelsDevCatalog: catalog, vendorOAuth: {}, logger, ...runtime });
-    return (source = "refresh") => handlers.get(IPC.invoke.providersListModels)({ providerId, source });
+    return (input = { source: "refresh" }) => handlers.get(IPC.invoke.providersListModels)({
+      providerId, ...(typeof input === "string" ? { source: input } : input),
+    });
   };
   let list = wire();
   const choices = result => composerModelsForProvider(provider, result.models).map(row => row.modelId);
@@ -231,6 +244,43 @@ try {
   await refresh(report);
   await expectWindow(reportedWindow);
   console.log("PASS missing, invalid, unlisted and unreachable reports fall back; recovery reuses the endpoint limit");
+
+  modelRedirect = "/other/v1/models";
+  otherBody = { data: [{ id: modelId, context_length: 96_000 }, { id: "foreign" }] };
+  const draftProbe = await wire(windowProvider.id)({ baseUrl: `${origin}/v1` });
+  assert.equal(draftProbe.source, "remote", "Settings can still inspect the redirected model list");
+  assert.equal(draftProbe.models.find((row) => row.modelId === modelId)?.contextWindow, 96_000);
+  await expectWindow(fallbackWindow);
+  const afterRedirect = await wire(windowProvider.id)("cache");
+  assert.deepEqual(afterRedirect.models.map(({ modelId }) => modelId), [modelId]);
+  assert.equal(afterRedirect.models[0].discoveryState, "published");
+  assert.equal(afterRedirect.models[0].contextWindow, fallbackWindow);
+  modelRedirect = undefined;
+  await refresh(report);
+  await expectWindow(reportedWindow);
+  console.log("PASS a same-origin redirect cannot supply the saved route's window or membership");
+
+  const { provider: local } = await host.call("providers.create", {
+    name: "Alternative route fixture", baseUrl: `${origin}/local`, authKind: "none",
+    apiStyle: "chat_completions", defaultModelId: modelId, models: [binding],
+  });
+  const listLocal = wire(local.id);
+  await listLocal();
+  const exactRows = (await listLocal("cache")).models;
+  assert.equal(exactRows[0].contextWindow, reportedWindow);
+  localModelsMissing = true;
+  otherBody = { data: [{ id: "alternative", context_length: 96_000 }] };
+  const suggestion = await listLocal({ baseUrl: local.baseUrl });
+  assert.equal(suggestion.effectiveBaseUrl, `${origin}/local/v1`);
+  assert.ok(suggestion.models.some((row) => row.modelId === "alternative"));
+  const afterAlternate = await listLocal("cache");
+  assert.deepEqual(afterAlternate.models.map(({ modelId }) => modelId), [modelId]);
+  assert.equal(afterAlternate.models[0].discoveryState, "published");
+  assert.equal(composerModelsForProvider(local, afterAlternate.models)[0]?.contextWindow, fallbackWindow);
+  const automaticRefresh = await listLocal();
+  assert.deepEqual(automaticRefresh.models.map(({ modelId }) => modelId), [modelId]);
+  assert.equal(automaticRefresh.models[0].contextWindow, fallbackWindow);
+  console.log("PASS an alternate route remains a Settings suggestion without changing saved models");
 
   const invokeSavedDiscovery = wire(windowProvider.id);
   const delayed = Promise.withResolvers();
