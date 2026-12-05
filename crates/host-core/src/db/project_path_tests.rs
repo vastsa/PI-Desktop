@@ -210,10 +210,11 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         first
     );
     tx.rollback().unwrap();
-    assert_eq!(
-        db.project_path(first).unwrap().unwrap(),
-        alias.to_string_lossy().replace('\\', "/")
-    );
+    // The stored spelling drops the verbatim prefix canonicalize() adds on
+    // Windows.
+    let stored =
+        crate::db::normalize_project_path(&alias.to_string_lossy().replace('\\', "/")).unwrap();
+    assert_eq!(db.project_path(first).unwrap().unwrap(), stored);
     let canonical = canonical_project_path(folder.to_str().unwrap()).unwrap();
     db.conn()
         .execute(
@@ -228,10 +229,7 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 2);
-    assert_eq!(
-        db.project_path(first).unwrap().unwrap(),
-        alias.to_string_lossy().replace('\\', "/")
-    );
+    assert_eq!(db.project_path(first).unwrap().unwrap(), stored);
     db.conn()
         .execute_batch("DROP TRIGGER reject_merge")
         .unwrap();

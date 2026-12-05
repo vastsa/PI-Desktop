@@ -6613,9 +6613,15 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            workspace["workspace"]["path"],
-            json!(crate::db::canonical_project_path(&new.to_string_lossy()).unwrap())
+            stored_workspace_path(&workspace),
+            crate::db::canonical_project_path(&new.to_string_lossy()).unwrap()
         );
+    }
+
+    /// `workspace.set` answers in the platform's native spelling; compare the
+    /// canonical spelling the database stores.
+    fn stored_workspace_path(workspace: &Value) -> String {
+        crate::db::canonical_project_path(workspace["workspace"]["path"].as_str().unwrap()).unwrap()
     }
 
     #[tokio::test]
@@ -6672,7 +6678,7 @@ mod tests {
         )
         .await;
         let workspace = send("workspace.get", json!({})).await;
-        assert_eq!(workspace["workspace"]["path"], json!(old_path));
+        assert_eq!(stored_workspace_path(&workspace), old_path);
 
         send(
             "project.group.update",
@@ -6685,7 +6691,7 @@ mod tests {
         )
         .await;
         let workspace = send("workspace.get", json!({})).await;
-        assert_eq!(workspace["workspace"]["path"], json!(new_path));
+        assert_eq!(stored_workspace_path(&workspace), new_path);
     }
 
     #[tokio::test]
