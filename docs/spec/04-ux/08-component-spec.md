@@ -3459,7 +3459,7 @@ reasoning-level control.
 | Home/new-session initialization | textarea and mode/model × reasoning/permission triggers remain available while the durable empty session is loading; the session row is already present and the first configuration selection applies to that session | Configure the session, then send |
 | New session (reasoning model) | Combined model × reasoning chip shows the model and its binding default thinking level; an unmatched model starts at Off while keeping the manual ladder available | User may select any level enabled in the model binding, or any canonical level for an unmatched model |
 | New session / switch while another session is running | textarea active, send button enabled for the destination session's own run state | Send active, Stop hidden unless the destination session itself is running with an empty draft |
-| Running | textarea and mode/model × reasoning/permission controls remain editable for the next turn; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
+| Running | draft and mode/permission remain editable for the next turn; Desktop model × reasoning saves immediately for the next normal request; the single submit slot shows Stop only with an empty draft | Send queues text or attachments; Stop when both are empty |
 | Context checkpoint | Same as Running until durable checkpoint completion; intermediate `turn_end` does not reactivate controls. A retained-tail fallback remains Running and shows a warning toast | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
@@ -3588,12 +3588,16 @@ reasoning-level control.
   permission, and mode triggers in the Composer use compact line-height rather
   than `leading-none` under overflow. The Composer model label ellipsizes long
   IDs.
-- Mode, provider/model, thinking, and permission changes update the active
-  session immediately while idle. During a turn, the renderer applies the
-  latest selection optimistically as a next-turn choice and persists it only
-  after `agent_end` or `error`; the host never mutates the running turn's pinned
-  configuration. An optimistic model or thinking pin must not keep capability
-  fields computed for an unpinned or previous model. The Composer falls back to
+- Mode and permission changes update the active session immediately while idle;
+  during a turn they retain the latest deferred next-turn choice. Desktop model
+  and thinking changes save immediately through model-only configuration and
+  stage the next normal request. The current request/retries and already-started
+  tools continue. Show a compact `role=status` Queued label with the request-boundary
+  tooltip until actual adapter dispatch; failed/unknown delivery has a visible
+  label and error tooltip while preserving the saved preference. Applied state
+  removes the indicator. Late ACKs cannot restore a finalized or different turn.
+  Model changes remove stale deferred model fields so policy flushes cannot
+  overwrite the accepted selection. Capability
   the selected model's catalog/binding levels whenever the session snapshot has
   no usable thinking menu (`supportsReasoning: false`, a missing level list, or
   an empty list), so changing a level during a turn cannot collapse the submenu
@@ -4098,7 +4102,7 @@ there is no separate top-bar model selector.
 |---|---|
 | Configured | shows the current model and reasoning level, clickable from the Composer |
 | No provider | muted model text with a settings entry in the Composer menu |
-| Running | remains available for next-turn configuration |
+| Running | Desktop-owned model selection saves for the next normal request; other engines retain their existing capabilities |
 | Dropdown open | model and reasoning entries open in-place submenus |
 
 ### 12.4 Interactions

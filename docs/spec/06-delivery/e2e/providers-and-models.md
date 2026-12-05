@@ -1,5 +1,34 @@
 # E2E Scenarios: Providers and Models
 
+## E2E-MODEL-active-request-switch
+
+- **Preconditions:** Built Desktop with Pi 1.8.0 and a native Host supporting
+  paginated context restore, an isolated temporary home, data directory and
+  Chromium profile, an empty MCP/agent catalog, and a local HTTP simulated
+  provider. No installed user app or real provider credentials.
+- **Steps:** Submit through the real Composer. A returns a Bash tool call that
+  blocks at the fixture's loopback HTTP barrier. While that tool is running,
+  open the actual model menu, select the provider section and B, and observe
+  Queued. Release the tool; B must receive the original prompt, A's tool call,
+  and its real result. Wait for completion and read durable session messages.
+- **Expected:** Exactly A then B, one tool execution, one durable turn, applied
+  status before completion, actual A/B message identities and 101/11 versus
+  202/22 usage. Saved B persists; completion sends no extra request. Terminate
+  and verify the owned process tree before deleting the successful profile.
+- **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
+  `PI_SCRATCH_DIR` isolates temporary state; optional
+  `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
+- **Boundary coverage:** Runtime integration tests cover B→C, inner/outer retry
+  binding, target credentials/no-auth/OAuth, cross-API tool history, thinking,
+  fast mode and target 401. Handler/store tests cover malformed input, exact ACK
+  tuple, lost ACK without replay, failed save, applied-before-ACK, navigation
+  and old-turn ACK after finalization/new launch. Runtime tests also cover a
+  summary on B that persists with B's attribution while C receives the next
+  request and the steering accepted during preparation, plus local failure and
+  Stop before adapter dispatch. The runtime fixtures restore an excluded
+  checkpoint anchor across pages before switching and verify that lazy archive
+  loading after compaction preserves the active child binding and chain.
+
 ## E2E-provider-refresh-remote-identity
 
 Render the normal Composer toolbar for an active remote session that denies Stop/local tools, then refresh providers while session inventory omits the Host. Verify the remote identity and capability restrictions remain, and the Stop control remains disabled. Return an authoritative summary and verify its updated capabilities replace the retained value. Coverage: `provider-refresh-remote-identity.test.mjs`, remote project regressions and `scripts/e2e-provider-refresh-remote-identity.mjs` with production ComposerToolbar/useAppStore in Electron.
@@ -67,7 +96,8 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 Hold the first idle configuration response, select a second model, then release
 both responses. Assert a single in-flight write and the final newest model.
 Coverage: `session-model-write-order.test.mjs`, using real slice/coordination
-with only Host API controlled. Running-turn configuration remains queued.
+with only Host API controlled. Mode/permission changes remain queued while running;
+Desktop model-only changes use E2E-MODEL-active-request-switch.
 
 ## E2E-PROVIDER-DASHSCOPE-terminal-parameter-error
 
