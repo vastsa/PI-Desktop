@@ -37,6 +37,16 @@ against a disposable copy by restoring the old data before launching
 0.23.1; never point it at the migrated database. A VM or container run may
 supplement, but cannot replace, this result.
 
+For the upgrade, use a disposable profile in published 0.23.1 to save a
+project, a completed session, a non-default setting, a self-installed
+plugin, and a self-installed Skill. Record the Office Runtime scope and
+back up the profile and any separately configured storage together. Install
+the candidate over 0.23.1 with `dpkg -i`, then launch it from UKUI and verify
+the saved data, enabled plugin, Skill, and Office Runtime scope in the app.
+Use another empty profile for the clean install and its default-off check.
+The historical `--seed-0.23.0` and `--seed-legacy` scenarios below do not
+exercise this upgrade path.
+
 After qualification and release approval, publish the exact tested ARM64
 DEB, the inspected `amd64` DEB, their checksums, and the applicable source
 and license materials to the same GitHub Release. Do not rebuild or replace

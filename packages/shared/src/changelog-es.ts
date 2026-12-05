@@ -4,8 +4,13 @@ export const esEntries: ChangelogEntry[] = [
   {
     version: "0.24.0",
     highlights: [
-      "Las sesiones se recuperan mejor tras una interrupción. Los modelos guardados respetan los límites de contexto configurados y los servidores MCP de la intranet configurados manualmente pueden reconectarse tras un fallo.",
-      "Deshaz cambios en la última línea del editor, pega capturas como imágenes adjuntas, pide cambios en un plan pendiente de aprobación y cita líneas seleccionadas de archivos guardados.",
+      "Las sesiones se recuperan mejor tras una interrupción.",
+      "Los modelos guardados respetan los límites de contexto configurados.",
+      "Los servidores MCP de la intranet configurados manualmente pueden reconectarse tras un fallo.",
+      "Deshaz cambios en la última línea del campo de texto.",
+      "Pega capturas como imágenes adjuntas.",
+      "Pide cambios en un plan pendiente de aprobación.",
+      "Cita líneas seleccionadas de archivos guardados.",
     ],
   },
   {
