@@ -1266,6 +1266,19 @@ window; opening a normal panel afterward must still work.
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
   is Draft (run only in a capable environment when this surface changes)
 
+## E2E-PLUGIN-file-manager-ssh-agent
+
+- Launch a packaged desktop with an SSH agent containing a disposable key.
+  Add an already-trusted SSH Git remote whose test account accepts only that
+  agent identity. Use a clean local clone with an upstream and a pending
+  fast-forward.
+- Use the bundled File Manager to Fetch and Pull. Verify the tracking ref and
+  local branch move to the expected commits without an authentication prompt.
+- Relaunch without the agent and repeat against the same remote. Verify the
+  remote error is reported and does not change the local branch.
+- Start a development or installed replacement with the same plugin ID.
+  Verify the host does not pass its agent socket to that process.
+
 ## E2E-PLUGIN-file-view-collapse-persists
 
 - **Preconditions**: The bundled File Manager view is open on a project with

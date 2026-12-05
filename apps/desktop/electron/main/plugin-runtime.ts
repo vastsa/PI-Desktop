@@ -1446,12 +1446,13 @@ function resolveWindowCornerRadius(value: unknown): number | undefined {
 }
 
 /** Default spawner: an Electron utilityProcess per plugin. */
-const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry }) => {
-  const { utilityProcess } = await import("electron");
+const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry, pluginPath }) => {
+  const { app, utilityProcess } = await import("electron");
+  const env = pluginChildEnv(pluginId, pluginPath, app.isPackaged ? process.resourcesPath : undefined);
   const child = utilityProcess.fork(entry, [], {
     serviceName: `pi-plugin-${pluginId.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
     stdio: "pipe",
-    env: pluginChildEnv(pluginId),
+    env,
   });
   return {
     postMessage: (message) => child.postMessage(message),
