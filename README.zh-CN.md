@@ -104,7 +104,7 @@ Subagent 与 Worker Session 可以承担独立任务并行工作。
 
 > **当前发布线：0.24.x。**
 > [Pie Code 发布页](https://github.com/w4yne00/Pie-Code/releases)与下文的上游
-> PI-Desktop 下载入口不同。0.24.0 交付范围为麒麟 ARM64 和通用 Linux amd64 的 DEB 包。
+> PI-Desktop 下载入口不同。0.24.0 提供麒麟 ARM64 和通用 Linux amd64 的 DEB 包。
 
 ---
 

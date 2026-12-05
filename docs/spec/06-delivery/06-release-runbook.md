@@ -5,6 +5,11 @@
 > macOS signing/notarization remains the detailed qualification lane below.
 > Cross-references: [milestones](01-mvp-milestones.md) · [process model](../03-runtime/07-process-model.md) · [security](../05-security/01-security.md)
 
+For Pie Code releases from `pie-code`, use the
+[Kylin offline release procedure](kylin-arm64-offline-install.md#pie-code-0240-release-qualification).
+It uses `pie-code-v<version>` tags and publishes the checked packages as-is.
+The `v<version>` tag and multi-platform workflow below are for PI-Desktop.
+
 ## 1. Build lanes
 
 | Lane | Command | Signing | Use |
