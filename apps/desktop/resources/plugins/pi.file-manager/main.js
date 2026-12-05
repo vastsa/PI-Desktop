@@ -1400,6 +1400,13 @@ async function gitFileAllowed(root, rel, mode, nested = [], fingerprint) {
 }
 
 async function panelCommand(ctx, args, allowed = [0]) {
+  // Shallow history reads run under an attestation (`ctx.attested`, #2691):
+  // the production adapter must prove consumption at execution time —
+  // re-attest the validated snapshot immediately before Git sees the
+  // repository — and fail closed when the read can no longer be proven to
+  // consume that state, so no shallow detail is ever produced from
+  // unvalidated metadata.
+  if (ctx?.attested && !(await ctx.attested.attest())) throw fail("GIT_STALE", "The repository history changed. Refresh and retry.");
   const result = await runGitCommand(ctx.root, [...(ctx.options || []), ...args], { maxBytes: MAX_STATUS_BYTES });
   if (result.timedOut || result.truncated) throw fail("GIT_LIMIT", "Git exceeded the time or output limit. Use Git directly for this repository.");
   if (!allowed.includes(result.code)) throw fail("GIT_FAILED", result.stderr.trim().slice(0, 1000) || "Git failed. Check the repository and refresh Changes.");
