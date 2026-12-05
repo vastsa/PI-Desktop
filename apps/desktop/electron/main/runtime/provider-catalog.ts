@@ -51,6 +51,7 @@ export type RuntimeProvider = {
   headers?: Record<string, string>;
   enabled?: boolean;
   supportsVision?: boolean;
+  updatedAt?: string;
 };
 
 export type RuntimeSession = {

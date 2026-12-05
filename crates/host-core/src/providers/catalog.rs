@@ -289,7 +289,7 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
     let (sql, bind_provider) = match provider_id {
         Some(id) => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window, updated_at
          FROM models
          WHERE provider_id = ?1
          ORDER BY display_name COLLATE NOCASE, model_id",
@@ -297,26 +297,36 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
         ),
         None => (
             "SELECT provider_id, model_id, display_name, source,
-                capabilities_json, context_window, discovery_state
+                capabilities_json, context_window, discovery_state, reported_context_window, updated_at
          FROM models
          ORDER BY provider_id, display_name COLLATE NOCASE, model_id",
             None,
         ),
     };
     let mut stmt = db.conn().prepare_cached(sql)?;
+    let now = now_ms();
     let parse = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ModelCatalogItem> {
         let raw_capabilities: String = row.get(4)?;
         let capabilities = serde_json::from_str(&raw_capabilities).unwrap_or_default();
+        let source: String = row.get(3)?;
+        let discovery_state: Option<String> = row.get(6)?;
+        let reported_context_window =
+            if source == "discovered" && discovery_state.as_deref() == Some("published") {
+                fresh_context_window(row.get(7)?, row.get(8)?, now)
+            } else {
+                None
+            };
         Ok(ModelCatalogItem {
-            discovery_state: row.get(6)?,
+            discovery_state,
             provider_id: row.get(0)?,
             model_id: row.get(1)?,
             display_name: row.get(2)?,
-            source: row.get(3)?,
+            source,
             capabilities,
             context_window: row
                 .get::<_, Option<i64>>(5)?
                 .and_then(|value| u32::try_from(value).ok()),
+            reported_context_window,
         })
     };
     let rows = if let Some(id) = bind_provider {
@@ -325,6 +335,102 @@ pub fn list_models(db: &Database, provider_id: Option<&str>) -> Result<Vec<Model
         stmt.query_map([], parse)?
     };
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn fresh_context_window(window: Option<i64>, updated_at: i64, now: i64) -> Option<u32> {
+    const MAX_REPORT_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
+    let window = u32::try_from(window?).ok()?;
+    (window > 0 && (now - MAX_REPORT_AGE_MS..=now).contains(&updated_at)).then_some(window)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDiscoveryEndpoint {
+    base_url: String,
+    api_style: String,
+    updated_at: String,
+}
+
+impl ModelDiscoveryEndpoint {
+    fn matches(&self, db: &Database, provider_id: &str) -> Result<bool> {
+        let saved = db
+            .conn()
+            .query_row(
+                "SELECT updated_at FROM providers WHERE id = ?1
+             AND COALESCE(base_url, '') = ?2 AND COALESCE(api_style, '') = ?3",
+                params![provider_id, self.base_url, self.api_style],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(saved.is_some_and(|updated_at| self.updated_at == ms_to_ts(updated_at)))
+    }
+}
+
+/// Updates for a stale saved route are ignored. Failed discovery only clears
+/// capacity, even if the probe returned a model list from another deployment.
+pub fn cache_model_discovery(
+    db: &Database,
+    provider_id: &str,
+    endpoint: Option<&ModelDiscoveryEndpoint>,
+    models: &[DiscoveredModelInput],
+    complete: bool,
+    discovery_failed: bool,
+) -> Result<(usize, Vec<ModelCatalogItem>)> {
+    if let Some(endpoint) = endpoint {
+        if !endpoint.matches(db, provider_id)? {
+            return Ok((0, Vec::new()));
+        }
+    }
+    let cached = if discovery_failed {
+        clear_reported_context_windows(db, provider_id)?;
+        0
+    } else if models.is_empty() {
+        0
+    } else {
+        cache_discovered_models(db, provider_id, models, complete)?
+    };
+    Ok((cached, list_models(db, Some(provider_id))?))
+}
+
+pub fn saved_reported_context_window(
+    db: &Database,
+    provider_id: &str,
+    model_id: &str,
+    endpoint: &ModelDiscoveryEndpoint,
+) -> Result<Option<u32>> {
+    if !endpoint.matches(db, provider_id)? {
+        return Ok(None);
+    }
+    reported_context_window(db, provider_id, model_id)
+}
+
+pub fn reported_context_window(
+    db: &Database,
+    provider_id: &str,
+    model_id: &str,
+) -> Result<Option<u32>> {
+    let report = db
+        .conn()
+        .prepare_cached(
+            "SELECT reported_context_window, updated_at FROM models
+             WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
+               AND source = 'discovered' AND discovery_state = 'published' AND reported_context_window > 0
+             ORDER BY updated_at DESC LIMIT 1",
+        )?
+        .query_row(params![provider_id, model_id.trim()], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?))
+        })
+        .optional()?;
+    Ok(report.and_then(|(value, updated_at)| fresh_context_window(value, updated_at, now_ms())))
+}
+
+pub fn clear_reported_context_windows(db: &Database, provider_id: &str) -> Result<()> {
+    db.conn().execute(
+        "UPDATE models SET reported_context_window = NULL
+         WHERE provider_id = ?1 AND reported_context_window IS NOT NULL",
+        params![provider_id],
+    )?;
+    Ok(())
 }
 
 /// Merge discovery atomically. Only a complete, nonempty answer marks missing
@@ -355,14 +461,15 @@ pub fn cache_discovered_models(
         let mut stmt = tx.prepare_cached(
             "INSERT INTO models (
             provider_id, model_id, display_name, source,
-            capabilities_json, context_window, updated_at, discovery_state
-         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published')
+            capabilities_json, context_window, updated_at, discovery_state, reported_context_window
+         ) VALUES (?1, ?2, ?3, 'discovered', ?4, ?5, ?6, 'published', ?7)
          ON CONFLICT(provider_id, model_id) DO UPDATE SET
             display_name = excluded.display_name,
             capabilities_json = excluded.capabilities_json,
             context_window = excluded.context_window,
             updated_at = excluded.updated_at,
-            discovery_state = 'published'
+            discovery_state = 'published',
+            reported_context_window = excluded.reported_context_window
          WHERE models.source != 'user'",
         )?;
         for model in models {
@@ -378,11 +485,13 @@ pub fn cache_discovered_models(
             };
             // Bindings compare complete wire ids case-insensitively. A casing
             // change must not leave an older spelling marked as unlisted.
+            let reported = model.reported_context_window.filter(|window| *window > 0);
             tx.execute(
-                "UPDATE models SET discovery_state = 'published'
-                WHERE provider_id = ?1 AND lower(model_id) = lower(?2)
+                "UPDATE models SET discovery_state = 'published',
+                    reported_context_window = ?3, updated_at = ?4
+                WHERE provider_id = ?1 AND lower(model_id) = lower(?2) AND model_id != ?2
                 AND source = 'discovered'",
-                params![provider_id, model_id],
+                params![provider_id, model_id, reported, now],
             )?;
             changed += stmt.execute(params![
                 provider_id,
@@ -391,6 +500,7 @@ pub fn cache_discovered_models(
                 serde_json::to_string(&model.capabilities)?,
                 model.context_window,
                 now,
+                reported,
             ])?;
         }
     }

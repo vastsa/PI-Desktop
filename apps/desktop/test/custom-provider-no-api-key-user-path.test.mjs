@@ -17,6 +17,7 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
+import { Composer } from "../../apps/desktop/src/components/Composer";
 import { ProviderSetupDialog } from "../../apps/desktop/src/components/settings/ProviderSetupDialog";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
@@ -25,6 +26,7 @@ let createdProvider = null;
 let updatedProvider = null;
 let updateInput = null;
 let savedCallback = false;
+let catalogFixture;
 window.addEventListener("error", (event) => {
   console.error("CUSTOM_PROVIDER_NO_KEY_WINDOW_ERROR", event.error?.stack ?? event.message);
 });
@@ -41,7 +43,31 @@ window.piDesktop = {
     if (channel === "pi-desktop/plugin/providerCatalog") {
       return { ok: true, data: [] };
     }
+    if (channel === "pi-desktop/todos/get") {
+      return { ok: true, data: { sessionId: input.sessionId, todos: [], revision: 0, updatedAt: 0 } };
+    }
+    if (channel === "pi-desktop/backgroundTasks/list") {
+      return { ok: true, data: { tasks: [], version: 0 } };
+    }
+    if (channel === "pi-desktop/modes/run/get") {
+      return { ok: true, data: { run: null } };
+    }
     if (channel === "pi-desktop/providers/listModels") {
+      if (catalogFixture && input.providerId === catalogFixture.provider.id) {
+        const { provider, row } = catalogFixture;
+        if (input.source === "cache") {
+          return { ok: true, data: { models: [{ ...row, contextWindow: catalogFixture.cachedWindow }], source: "cache" } };
+        }
+        const window = catalogFixture.liveWindow;
+        if (input.baseUrl !== provider.baseUrl) {
+          return { ok: true, data: { models: [{ ...row, contextWindow: 96_000 }], source: "remote" } };
+        }
+        catalogFixture.cachedWindow = window ?? 200_000;
+        return { ok: true, data: {
+          models: [{ ...row, contextWindow: catalogFixture.cachedWindow }],
+          ...(window ? { source: "remote" } : { source: "cache", error: "model list request failed (503)" }),
+        } };
+      }
       return { ok: true, data: { models: [], source: "remote" } };
     }
     if (channel === "pi-desktop/providers/lookupModel") {
@@ -244,6 +270,41 @@ window.customProviderNoApiKeyProbe = async () => {
   check(createdProvider.authKind === "api_key_and_base_url" && createdProvider.secretValue === "new-api-key",
     "a new custom provider with an API key did not retain API-key authentication");
 
+  const model = { ...noAuthProvider.models[0], contextWindow: 200_000, contextWindowSource: "catalog" };
+  const provider = { ...noAuthProvider, models: [model], defaultModelId: model.id };
+  const catalogRow = { providerId: provider.id, modelId: model.id, displayName: model.id,
+    source: "discovered", discoveryState: "published", capabilities: ["text"] };
+  catalogFixture = { provider, row: catalogRow, cachedWindow: 200_000, liveWindow: 32_000 };
+  const session = { id: "saved-chat", title: "Saved chat", mode: "agent", providerId: provider.id, modelId: model.id };
+  useAppStore.setState({
+    providers: [provider], providerModels: { [provider.id]: [{ ...catalogRow, contextWindow: 200_000 }] },
+    sessions: [session], activeSessionId: session.id,
+    messages: [{ id: "answer", role: "assistant", status: "complete", content: "Done.",
+      createdAt: "2026-10-13T00:00:00.000Z", providerId: provider.id, modelId: model.id,
+      usage: { inputTokens: 25_000, outputTokens: 0, totalTokens: 25_000 } }],
+  });
+  const composer = React.createElement(Composer, { key: "composer" });
+  const hasRemaining = (percent) => document.querySelector('button[aria-label^="' + percent + '% context remaining"]');
+  mount([composer]);
+  await waitFor(() => hasRemaining(87), "Composer did not show its original 200,000-token window");
+  mount([composer, React.createElement(ProviderSetupDialog, {
+    key: "edit-saved-catalog", provider, onClose: () => mount([composer]), onSaved: () => {},
+  })]);
+  await waitFor(() => hasRemaining(22), "Saved Settings refresh did not update the open Composer to 32,000 tokens");
+  const fetchList = await waitFor(() => button("Fetch list"), "Settings did not offer a model refresh");
+  catalogFixture.liveWindow = null;
+  flushSync(() => fetchList.click());
+  await waitFor(() => hasRemaining(87), "Failed refresh did not restore Composer's fallback window");
+
+  const draftUrl = provider.baseUrl + "/draft";
+  const draftFetchStart = calls.length;
+  flushSync(() => setValue(document.querySelector('input[type="url"]'), draftUrl));
+  await waitFor(() => calls.slice(draftFetchStart).some(({ input }) => input?.baseUrl === draftUrl),
+    "the draft path was not probed");
+  await waitFor(() => button("Fetch list") && !button("Fetch list").disabled, "draft discovery did not finish");
+  check(hasRemaining(87), "an unsaved path changed the open Composer window");
+  check(useAppStore.getState().providers[0].models[0].contextWindow === 200_000, "discovery rewrote the binding");
+
   return {
     discoveryOmittedApiKey: !Object.hasOwn(discoveryCall.input, "apiKey"),
     savedAuthKind: noAuthProvider.authKind,
@@ -257,6 +318,7 @@ window.customProviderNoApiKeyProbe = async () => {
     clearThenSaveRemovesKey: true,
     missingKeyBecomesNoAuth: true,
     newKeyedProviderPreserved: true,
+    savedRefreshReachesOpenComposer: true,
   };
 };
 `;
@@ -291,6 +353,14 @@ test("a custom endpoint can be saved and selected without an API key", {
         "react-i18next": join(root, "apps/desktop/node_modules/react-i18next"),
       },
       nodePaths: [join(root, "apps/desktop/node_modules")],
+      plugins: [{ name: "worklet-url", setup(build) {
+        build.onResolve({ filter: /\.js\?url$/ }, ({ path, resolveDir }) => ({
+          path: join(resolveDir, path.replace(/\?url$/, "")), namespace: "worklet-url",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "worklet-url" }, async ({ path }) => ({
+          contents: await readFile(path), loader: "file",
+        }));
+      } }],
     });
     const styles = await Promise.all(
       ["tokens", "base", "ui-kit", "settings", "composer", "providers", "model-config"].map(
@@ -360,6 +430,7 @@ app.whenReady().then(async () => {
       clearThenSaveRemovesKey: true,
       missingKeyBecomesNoAuth: true,
       newKeyedProviderPreserved: true,
+      savedRefreshReachesOpenComposer: true,
     });
   } finally {
     await rm(temp, { recursive: true, force: true });

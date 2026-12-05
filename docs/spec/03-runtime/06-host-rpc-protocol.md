@@ -871,7 +871,17 @@ against a live host, and replaying one after the final row would be wrong.
   `complete` (default false). Model rows expose optional `discoveryState`
   (`published` / `unlisted`); omission is unknown. Only complete, nonempty
   snapshots reconcile missing discovered rows, without changing configuration.
+  Endpoint-attributed writes include `{ baseUrl, apiStyle, updatedAt }`, checked
+  against the saved provider under the Host lock. A stale revision is a no-op.
+  Legacy writes without `endpoint` are accepted only for model metadata; a
+  report or `discoveryFailed` without an endpoint is `INVALID_PARAMS`.
+  `discoveryFailed` ignores any model rows in the request and clears only
+  reported context windows, not model membership.
   See provider-config schema for the conservative refresh and consumer rules.
+- `providers.reportedContextWindow({ providerId, modelId, endpoint })` — a local
+  lookup for the exact saved endpoint and wire model ID. `endpoint` must
+  include `updatedAt`; stale revisions return `{ contextWindow: null }`.
+  Returns `{ contextWindow: number | null }`; no network request is made.
 - `providers.testConnection`
 
 ### Agent capabilities (skills, subagents, MCP servers)

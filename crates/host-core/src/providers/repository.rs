@@ -396,6 +396,17 @@ pub fn update_provider(
         )?),
         None => config_json,
     };
+    let headers_changed = input.headers.is_some()
+        && config_json.as_deref().and_then(config_headers) != current.headers;
+    let credential_changed = effective_auth_kind != current.auth_kind
+        || (!clear_api_key
+            && input
+                .secret_value
+                .as_ref()
+                .is_some_and(|value| !value.is_empty()));
+    if endpoint_changed || headers_changed || credential_changed {
+        clear_reported_context_windows(db, &input.id)?;
+    }
 
     if clear_api_key {
         secrets.delete(&api_key_ref)?;
@@ -418,7 +429,7 @@ pub fn update_provider(
                 enabled = COALESCE(?9, enabled),
                 secret_ref = CASE WHEN ?14 THEN NULL ELSE COALESCE(?10, secret_ref) END,
                 config_json = COALESCE(?11, config_json),
-                updated_at = ?12
+                updated_at = MAX(?12, updated_at + 1)
              WHERE id = ?13",
         )?
         .execute(params![
@@ -556,7 +567,8 @@ pub fn set_provider_secret(
             upsert_secret_meta(db, &api_key_ref, id, &backend)?;
             db.conn()
                 .prepare_cached(
-                    "UPDATE providers SET secret_ref = ?2, updated_at = ?3 WHERE id = ?1",
+                    "UPDATE providers SET secret_ref = ?2, updated_at = MAX(?3, updated_at + 1)
+                     WHERE id = ?1",
                 )?
                 .execute(params![id, api_key_ref, now_ms()])?;
         }
@@ -567,11 +579,13 @@ pub fn set_provider_secret(
                 .execute(params![api_key_ref])?;
             db.conn()
                 .prepare_cached(
-                    "UPDATE providers SET secret_ref = NULL, updated_at = ?2 WHERE id = ?1",
+                    "UPDATE providers SET secret_ref = NULL, updated_at = MAX(?2, updated_at + 1)
+                     WHERE id = ?1",
                 )?
                 .execute(params![id, now_ms()])?;
         }
     }
+    clear_reported_context_windows(db, id)?;
     get_provider(db, secrets, id)
 }
 pub fn get_provider(

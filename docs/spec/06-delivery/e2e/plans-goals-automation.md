@@ -752,10 +752,12 @@ not a claim of installed-client or live-provider acceptance.
   Host binary may also be selected from the extracted installed-layout payload.
 - **Steps**: Upgrade, select staged `goal-3` in a saved session, begin and end
   a turn, create another custom-mode session, inspect the backup, and restart.
-- **Expected**: Schema reaches 33; custom turns complete without the legacy
-  CHECK error; old ledger rows remain unchanged; only the obsolete trigger is
-  retired; foreign keys remain valid; the verified schema-32 backup retains the
-  original trigger and records and is not replaced on restart. RPC regression
+- **Expected**: The fixture reaches the same schema as a fresh database created
+  by this Host (at least 33, which introduced the Goal migration). Custom turns
+  complete without the legacy CHECK error; old ledger rows remain unchanged;
+  only the obsolete trigger is retired; foreign keys remain valid. The verified
+  schema-32 backup retains the original trigger and records and is not replaced
+  on restart. RPC regression
   tests also cover backup refusal, transactional rollback, unchanged sessions
   schema when no rebuild is needed, and unrelated trigger behavior.
 - **Specs linked**: [Data storage](../../03-runtime/04-data-storage.md).

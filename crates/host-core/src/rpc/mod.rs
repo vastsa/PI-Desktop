@@ -6,6 +6,7 @@ mod gen_ui;
 mod market_browse_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod provider_models_rpc;
 mod remote_tools;
 mod review_actions_rpc;
 mod scheduled_rpc;
@@ -57,7 +58,7 @@ use crate::permissions::{PermissionDecision, PermissionEvaluationParams, Permiss
 use crate::plans;
 use crate::plugin_sessions;
 use crate::plugin_usage;
-use crate::providers::{self, DiscoveredModelInput, ProviderCreateInput, ProviderUpdateInput};
+use crate::providers::{self, ProviderCreateInput, ProviderUpdateInput};
 use crate::review;
 use crate::scratch;
 use crate::sessions::{self, UiMessage};
@@ -98,15 +99,6 @@ struct JsonRpcNotification {
     jsonrpc: &'static str,
     method: String,
     params: Value,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CacheModelsParams {
-    #[serde(default)]
-    complete: bool,
-    provider_id: String,
-    models: Vec<DiscoveredModelInput>,
 }
 
 #[derive(Debug)]
@@ -2770,20 +2762,9 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "models": models }))
         }
-        "providers.cacheModels" => {
-            let input: CacheModelsParams = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let cached = providers::cache_discovered_models(
-                &st.db,
-                &input.provider_id,
-                &input.models,
-                input.complete,
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let models = providers::list_models(&st.db, Some(&input.provider_id))
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "cached": cached, "models": models }))
+        "providers.cacheModels" => provider_models_rpc::cache_models(&state, params).await,
+        "providers.reportedContextWindow" => {
+            provider_models_rpc::reported_context_window(&state, params).await
         }
         "providers.testConnection" => {
             let id = params
@@ -11321,6 +11302,163 @@ mod tests {
         assert_eq!(listed["models"].as_array().unwrap().len(), 2);
         assert_eq!(listed["models"][1]["modelId"], "model-b");
         assert_eq!(listed["models"][1]["capabilities"][1], "reasoning");
+    }
+
+    #[tokio::test]
+    async fn reported_context_requires_a_current_fresh_endpoint_and_full_model_id() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let state = Arc::new(Mutex::new(app_state));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let call = |method, params| handle_request(state.clone(), method, params, tx.clone());
+        let endpoint =
+            json!({ "baseUrl": "http://localhost:11434/v1", "apiStyle": "chat_completions" });
+        let created = call("providers.create", json!({
+            "name": "Local catalog", "baseUrl": endpoint["baseUrl"], "apiStyle": endpoint["apiStyle"], "authKind": "none"
+        })).await.unwrap();
+        let provider_id = created["provider"]["id"].as_str().unwrap();
+        let mut endpoint = endpoint;
+        endpoint["updatedAt"] = created["provider"]["updatedAt"].clone();
+        let snapshot = json!({
+            "providerId": provider_id, "endpoint": endpoint, "models": [
+                { "modelId": "relay/model", "displayName": "Model", "contextWindow": 32000, "reportedContextWindow": 32000 },
+                { "modelId": "catalog-only", "displayName": "Catalog", "contextWindow": 200000 }
+            ],
+        });
+        let read = |model_id: &str| {
+            call(
+                "providers.reportedContextWindow",
+                json!({ "providerId": provider_id, "endpoint": endpoint, "modelId": model_id }),
+            )
+        };
+        assert_eq!(
+            call("providers.cacheModels", snapshot.clone())
+                .await
+                .unwrap()["cached"],
+            2
+        );
+        assert_eq!(read("RELAY/model").await.unwrap()["contextWindow"], 32_000);
+        assert!(read("model").await.unwrap()["contextWindow"].is_null());
+        assert!(read("catalog-only").await.unwrap()["contextWindow"].is_null());
+
+        state
+            .lock()
+            .await
+            .db
+            .conn()
+            .execute(
+                "UPDATE models SET updated_at = 0 WHERE provider_id = ?1",
+                [provider_id],
+            )
+            .unwrap();
+        assert!(read("relay/model").await.unwrap()["contextWindow"].is_null());
+        call("providers.cacheModels", snapshot.clone())
+            .await
+            .unwrap();
+        let edited = call(
+            "providers.update",
+            json!({ "id": provider_id, "headers": { "x-tenant": "different" } }),
+        )
+        .await
+        .unwrap();
+        let current = json!({
+            "baseUrl": endpoint["baseUrl"], "apiStyle": endpoint["apiStyle"],
+            "updatedAt": edited["provider"]["updatedAt"]
+        });
+        assert!(call(
+            "providers.reportedContextWindow",
+            json!({ "providerId": provider_id, "endpoint": current, "modelId": "relay/model" }),
+        )
+        .await
+        .unwrap()["contextWindow"]
+            .is_null());
+        assert_eq!(
+            call("providers.cacheModels", snapshot.clone())
+                .await
+                .unwrap()["cached"],
+            0
+        );
+        let mut new_snapshot = snapshot.clone();
+        new_snapshot["endpoint"] = current;
+        call("providers.cacheModels", new_snapshot.clone())
+            .await
+            .unwrap();
+        call(
+            "providers.update",
+            json!({
+                "id": provider_id, "baseUrl": "http://localhost:11435/v1"
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(read("relay/model").await.unwrap()["contextWindow"].is_null());
+        assert_eq!(
+            call("providers.cacheModels", new_snapshot).await.unwrap()["cached"],
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_requires_the_saved_revision_and_failure_only_clears_capacity() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let state = Arc::new(Mutex::new(app_state));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let call = |method, params| handle_request(state.clone(), method, params, tx.clone());
+        let created = call(
+            "providers.create",
+            json!({ "name": "Local", "baseUrl": "http://localhost:11434/v1", "apiStyle": "chat_completions", "authKind": "none" }),
+        ).await.unwrap();
+        let provider_id = &created["provider"]["id"];
+        let route =
+            json!({ "baseUrl": "http://localhost:11434/v1", "apiStyle": "chat_completions" });
+        let mut endpoint = route.clone();
+        endpoint["updatedAt"] = created["provider"]["updatedAt"].clone();
+        let model = json!({ "modelId": "primary", "displayName": "Primary", "reportedContextWindow": 32_000 });
+        let read = |endpoint: &Value| {
+            call(
+                "providers.reportedContextWindow",
+                json!({
+                    "providerId": provider_id, "modelId": "primary", "endpoint": endpoint,
+                }),
+            )
+        };
+        call(
+            "providers.cacheModels",
+            json!({
+                "providerId": provider_id, "models": [model], "endpoint": endpoint,
+            }),
+        )
+        .await
+        .unwrap();
+
+        for params in [
+            json!({ "providerId": provider_id, "models": [model], "endpoint": route }),
+            json!({ "providerId": provider_id, "models": [], "endpoint": route, "discoveryFailed": true }),
+        ] {
+            assert_eq!(
+                call("providers.cacheModels", params)
+                    .await
+                    .unwrap_err()
+                    .code,
+                1002
+            );
+        }
+        assert_eq!(read(&route).await.unwrap_err().code, 1002);
+        assert_eq!(read(&endpoint).await.unwrap()["contextWindow"], 32_000);
+
+        let result = call("providers.cacheModels", json!({
+            "providerId": provider_id, "endpoint": endpoint, "discoveryFailed": true, "complete": true,
+            "models": [{ "modelId": "alternative", "displayName": "Alternative" }],
+        })).await.unwrap();
+        assert_eq!(result["cached"], 0);
+        let rows = result["models"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["modelId"], "primary");
+        assert_eq!(rows[0]["discoveryState"], "published");
+        assert!(read(&endpoint).await.unwrap()["contextWindow"].is_null());
     }
 
     #[tokio::test]

@@ -302,7 +302,11 @@ Pie Code keeps its bundled metadata. Its model picker reads cached and
 configured models without probing saved endpoints. Model settings can still
 discover from the configured service. Editing a saved provider keeps its
 address rather than adopting a named preset; a changed origin must be saved
-before discovery can use the provider's credentials.
+before discovery can use the provider's credentials. Results from a redirect
+or an alternate candidate can appear in Settings, but they cannot update the
+saved route's model membership or capacity. A Settings refresh reloads the
+saved cache for open conversations without making another network request;
+draft results are not used for this update.
 
 The bundled models.dev snapshot is the startup baseline. Startup reads no
 remote catalog and uses no ambient credentials. `providers.refreshModelCatalog`
@@ -429,6 +433,18 @@ Settings shows an em dash for an unpublished limit unless the user explicitly
 configured that value; the Advanced inputs retain the conservative runtime
 limits until the user edits them. Both markers are optional, so old configs
 remain readable and downgrade clients ignore them.
+
+A main session with a catalog-owned binding on a saved, non-OAuth endpoint
+prefers a positive context window explicitly reported in a direct response
+from the saved route for the complete wire model ID. The report sets the
+runtime and compaction budget, not the saved binding or output cap. Reports
+expire after 24 hours. An unsuccessful refresh (including one that finds only
+an alternate or redirected answer), a matching row with no valid report, a
+model no longer listed, or a saved address, wire format, header, or credential
+change returns launch to the existing catalog/binding rules. The offline
+picker retains model rows without using stale reports for a catalog-owned
+window. Launch does not probe models; profiles upgraded from v33 need a
+successful discovery refresh before an endpoint report can take precedence.
 
 The configured user value remains persisted and visible in Advanced settings, but
 provider safety does not trust an enlarged override beyond a known published

@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v33)
+# 04. Data Storage (Schema v34)
 
 ### Project path aliases (#2148)
 
@@ -710,6 +710,7 @@ CREATE TABLE models (
   deprecated        INTEGER NOT NULL DEFAULT 0,
   discovery_state   TEXT CHECK (discovery_state IN ('published', 'unlisted')),
   updated_at        INTEGER NOT NULL,
+  reported_context_window INTEGER,
   PRIMARY KEY (provider_id, model_id)
 ) WITHOUT ROWID;
 ```
@@ -725,6 +726,13 @@ unknown. No provider configuration, credentials, sessions, or turns are changed.
 Configured missing rows retain an `unlisted` marker across restart; an endpoint
 change clears it. Older apps refuse the newer schema rather than interpreting
 it incorrectly; rollback requires the pre-migration backup.
+
+Schema v34 adds nullable `reported_context_window`, separate from the enriched
+display limit in `context_window`. The Host verifies `pi.sqlite.v33.bak` before
+adding the column transactionally. Existing cache rows retain their display
+data and have no trusted report until refreshed. To roll back, restore the
+pre-upgrade profile, including transcripts and other files outside SQLite;
+the v33 database backup alone is not a full profile backup.
 
 ### 4.5 sessions
 

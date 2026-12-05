@@ -335,7 +335,8 @@ export function createSessionLaunchRuntime({
       thinkingLevel?: SessionThinkingLevel;
     } = {},
   ) {
-    if (!runtimeState.host) throw new Error("host unavailable");
+    const host = runtimeState.host;
+    if (!host) throw new Error("host unavailable");
     await modelsDevCatalog.ensureLoaded();
     const remoteWorkspace = session.remoteWorkspace as { hostKey: string; path: string } | undefined;
     const remoteBoot = remoteWorkspace ? getActiveRemoteHostsBoot() : null;
@@ -343,7 +344,7 @@ export function createSessionLaunchRuntime({
     const commandShell = remoteWorkspace
       ? await remoteBoot!.workspaceCommandShell(remoteWorkspace.hostKey)
       : (await resolveEffectiveCommandShell()).effective!;
-    const providers = await runtimeState.host!.call<{ providers: RuntimeProvider[] }>(
+    const providers = await host.call<{ providers: RuntimeProvider[] }>(
       "providers.list",
       { includeDisabled: false },
     );
@@ -380,7 +381,7 @@ export function createSessionLaunchRuntime({
     const isVendorAccount = !isExtensionAgent && provider.authKind === OAUTH_AUTH_KIND;
     const secret = isExtensionAgent || isVendorAccount
       ? { value: undefined }
-      : await runtimeState.host!.call<{ value?: string }>("providers.getSecret", {
+      : await host.call<{ value?: string }>("providers.getSecret", {
           id: provider.id,
         });
     if (!secret.value && !isExtensionAgent && !isVendorAccount && provider.authKind !== "none") {
@@ -435,9 +436,32 @@ export function createSessionLaunchRuntime({
     // row that would undo it (#2120). The subagent path and enrichProvider
     // already apply the binding; the main session was the one path that
     // dropped it. Without a stored binding the catalog answer stands.
-    const modelConfig = storedModel
+    let modelConfig = storedModel
       ? modelConfigWithBinding(catalogModelConfig, storedModel)
       : catalogModelConfig;
+    if (storedModel?.contextWindowSource === "catalog" && !isVendorAccount && baseUrl) {
+      try {
+        const { contextWindow } = await host.call<{ contextWindow: number | null }>(
+          "providers.reportedContextWindow",
+          {
+            providerId: provider.id, modelId,
+            endpoint: { baseUrl, apiStyle: apiStyle ?? "", updatedAt: provider.updatedAt },
+          },
+        );
+        if (contextWindow !== null && Number.isSafeInteger(contextWindow) && contextWindow > 0) {
+          modelConfig = {
+            ...modelConfig,
+            contextWindow,
+            catalogContextWindow: contextWindow,
+            limit: { ...modelConfig.limit, context: contextWindow },
+          };
+        }
+      } catch (error) {
+        if (!isHostUnavailable(error)) {
+          logger.app("provider", "warn", "reported context lookup failed", { data: String(error) });
+        }
+      }
+    }
     // Only a pure image-generation endpoint is rejected: a model the user
     // marked for image generation that also supports conversation keeps its
     // chat eligibility (#2253). The catalog row (or a catalog miss on a custom

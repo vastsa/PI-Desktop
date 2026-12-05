@@ -111,6 +111,35 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Component coverage:** `provider-model-list-refresh.test.mjs` also renders
   the actual settings panes and verifies saved bindings remain editable.
 
+## E2E-PROVIDER-saved-endpoint-context-window: Saved route capacity and upgrade
+
+- **Preconditions:** Built Host and JS packages, disposable profiles and
+  loopback-only HTTP. Run `pnpm test:e2e:model-discovery-state` with
+  `PI_DESKTOP_PREVIOUS_HOST_BIN` pointing to a v33 Host to verify real upgrade
+  and rollback. No real provider credentials or running user app are used.
+- **Steps:** Save a no-key Chat Completions provider with a catalog-owned
+  200,000-token binding and conversation history. Refresh Settings and
+  discover a 32,000-token window with a conversation open. Restart the Host
+  and resume the conversation. Try missing, invalid, unlisted, and offline
+  metadata, an alternate path, and a same-origin redirect. Restore the route,
+  try smaller and larger manual limits, and switch the saved endpoint.
+- **Expected:** The restarted session uses 32,000 and checkpoints before its
+  next Chat Completions request. The open Composer reflects the saved window
+  after Settings refresh, including fallback after a failed probe. Alternate
+  and redirected results cannot change saved model membership or provide a
+  saved-route report. Recovery restores 32,000 without re-saving. Manual and
+  unmarked limits retain precedence. Concurrent refreshes cannot revive a
+  stale report, and a routing edit clears it without hiding the configured
+  model. Launch sends no model-list requests. A v33 display-only cache does
+  not become trusted runtime metadata, and restoring the pre-upgrade files and
+  database backup opens the original conversation and binding in the old Host.
+- **Specs linked:** [Model catalog and selection](../../03-runtime/13-model-catalog-and-selection.md),
+  [provider config schema](../../03-runtime/12-provider-config-schema.md).
+- **Acceptance criterion:** B, C, F.
+- **Milestone:** M6+ compatibility maintenance.
+- **Status:** Automated in the isolated Host/IPC scenario and
+  `custom-provider-no-api-key-user-path.test.mjs` for Settings and Composer.
+
 ## E2E-PI-130-kernel-upgrade
 
 - **Preconditions:** Exact Pi 1.3.0 pins and migrated patches in a dedicated

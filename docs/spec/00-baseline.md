@@ -180,7 +180,10 @@
 32. Observability MVP: **local logs only**
 33. Error model: **shared AppError code registry**
 34. Provider coverage: **universal via pi-ai native + OpenAI-compatible + custom**
-35. Model policy: **no closed allowlist; models.dev chat metadata, live account IDs, generic unknown IDs, and free-form model IDs**
+35. Model policy: **no closed allowlist; models.dev chat metadata, live account IDs, generic unknown IDs, and free-form model IDs**.
+    A fresh, direct report from a saved non-OAuth route can override a
+    catalog-owned main-chat context window, not the published metadata or
+    output limit. See [model catalog and selection](03-runtime/13-model-catalog-and-selection.md).
 36. Provider storage: **Rust SQLite configs + OS secret store references**
 37. Secrets backend: **safeStorage primary + encrypted file fallback**
 38. Workspace ignore: **denylist + defaults + `.pi-desktopignore`**

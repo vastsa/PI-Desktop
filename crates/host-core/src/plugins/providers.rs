@@ -262,7 +262,8 @@ pub(crate) fn sync_plugin_providers(
             ),
             None => {}
         }
-        let (existing_config, existing_secret_ref, existing_base_url, existing_api_style): (
+        let (existing_config, existing_secret_ref, existing_base_url, existing_api_style, existing_auth_kind): (
+            Option<String>,
             Option<String>,
             Option<String>,
             Option<String>,
@@ -270,12 +271,12 @@ pub(crate) fn sync_plugin_providers(
         ) = db
             .conn()
             .query_row(
-                "SELECT config_json, secret_ref, base_url, api_style FROM providers WHERE id = ?1",
+                "SELECT config_json, secret_ref, base_url, api_style, auth_kind FROM providers WHERE id = ?1",
                 params![row_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()?
-            .unwrap_or((None, None, None, None));
+            .unwrap_or((None, None, None, None, None));
         let models = providers::normalize_model_bindings(&provider.models);
         // A declaration that moves the endpoint abandons the answer the previous
         // one produced: the cached rows carry no endpoint of their own, so the
@@ -284,6 +285,13 @@ pub(crate) fn sync_plugin_providers(
             && (existing_base_url.as_deref().unwrap_or("").trim()
                 != provider.base_url.as_deref().unwrap_or("").trim()
                 || existing_api_style.as_deref().unwrap_or("") != provider.api_style);
+        if endpoint_changed
+            || existing_auth_kind
+                .as_ref()
+                .is_some_and(|kind| *kind != provider.auth_kind)
+        {
+            providers::clear_reported_context_windows(db, &row_id)?;
+        }
         // A declaration that no longer names a model forgets that model's
         // cached row, exactly as a user save does: the row would otherwise keep
         // describing a model this provider stopped declaring. The row above is
@@ -353,7 +361,7 @@ pub(crate) fn sync_plugin_providers(
                     config_json = excluded.config_json,
                     owner_plugin_id = excluded.owner_plugin_id,
                     secret_ref = excluded.secret_ref,
-                    updated_at = excluded.updated_at
+                    updated_at = MAX(excluded.updated_at, providers.updated_at + 1)
                  WHERE providers.owner_plugin_id = excluded.owner_plugin_id",
             )?
             .execute(params![
