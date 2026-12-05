@@ -200,21 +200,32 @@ test("independent directory with a session on only one spelling keeps both entri
   );
 });
 
-test("Main confirms identities by native resolution plus the projects table", async () => {
+test("Main confirms identities by native resolution plus the projects table, bounded at the IPC boundary", async () => {
   const ipcSource = await readFile(
     new URL("../electron/main/ipc/project-identity-ipc.ts", import.meta.url),
     "utf8",
   );
-  const block = ipcSource.match(
-    /registrar\.handle\(IPC\.invoke\.projectIdentities, async \(input[\s\S]*?return \{ identities \};/,
-  )?.[0] ?? "";
-  assert.match(block, /host\.call\("projects\.list"\)/);
   // Native resolution of both the project rows and each requested spelling;
-  // confirmation is a realpath match against a Host row — never a case fold.
-  assert.match(block, /await realpath\(project\.path\)/);
-  assert.match(block, /await realpath\(raw\)/);
-  assert.match(block, /byReal\.get\(real\)/);
-  assert.doesNotMatch(block, /toLowerCase\(|toLocaleLowerCase\(/);
+  // confirmation is a realpath match against a Host row — never a fold.
+  assert.match(ipcSource, /host\.call\("projects\.list"\)/);
+  assert.match(ipcSource, /await realpath\(project\.path\)/);
+  assert.match(ipcSource, /await realpath\(raw\)/);
+  assert.match(ipcSource, /byReal\.get\(real\)/);
+  // Renderer-side files never fold spellings; the handler's admission key is
+  // a Main-side filesystem-work bound, not an identity (see handler test).
+  const rendererEntriesSource = await readFile(
+    new URL("../src/lib/sidebar-project-entries.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(rendererEntriesSource, /toLowerCase\(|toLocaleLowerCase\(/);
+  // The operation is bounded at the IPC boundary: batch cap, per-string cap,
+  // an approved-row admission precheck before any native lookup, and a row
+  // cache so repeated sidebar calls do not re-resolve every project row.
+  assert.match(ipcSource, /PROJECT_IDENTITY_MAX_BATCH = \d+/);
+  assert.match(ipcSource, /PROJECT_IDENTITY_MAX_PATH_LENGTH = \d+/);
+  assert.match(ipcSource, /admissions\.has\(admissionKey\(raw\)\)/);
+  assert.match(ipcSource, /REMOTE_IDENTITY_PREFIXES\.some/);
+  assert.match(ipcSource, /PROJECT_ROW_CACHE_TTL_MS/);
   const ipcModuleSource = await readFile(
     new URL("../src/lib/project-identities-ipc.ts", import.meta.url),
     "utf8",
