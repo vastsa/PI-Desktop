@@ -41,6 +41,17 @@ const MAX_CONSOLE_MESSAGES = 100;
 const SCREENSHOT_MAX_WIDTH = 1280;
 const SCREENSHOT_MAX_HEIGHT = 2048;
 
+/**
+ * CDP methods that only make sense with the interactive domain set enabled.
+ * Everything else (Page.reload, captureScreenshot, the accessibility tree)
+ * works on the passive domains alone.
+ */
+const INTERACTIVE_CDP_PREFIXES = ["Runtime.", "Console.", "DOM.", "Input.", "Emulation."];
+
+function methodIsInteractive(method: string): boolean {
+  return INTERACTIVE_CDP_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
 export type BrowserConsoleMessage = {
   type: string;
   text: string;
@@ -131,6 +142,10 @@ function consoleText(args: unknown): string {
  */
 export class BrowserCdp {
   private attachedId: number | null = null;
+  private interactive = false;
+  private passiveSetup: { id: number; done: Promise<void> } | null = null;
+  private interactiveSetup: { id: number; done: Promise<void> } | null = null;
+  private nextSetupId = 1;
   private uids = new Map<string, number>();
   private messages: BrowserConsoleMessage[] = [];
   private onDebuggerMessage?: (
@@ -143,11 +158,31 @@ export class BrowserCdp {
     return this.attachedId === wc.id && !wc.isDestroyed() && wc.debugger.isAttached();
   }
 
-  async attach(wc: WebContents): Promise<void> {
+  /**
+   * Attach with the passive domain set (Page + Accessibility) unless the
+   * caller needs interactivity. Snapshots and screenshots read those two
+   * alone, so a page the agent is merely observing is inspected with the
+   * smallest CDP surface that can do the job: no Runtime, Console, DOM, or
+   * input domain stays enabled while nobody is driving the page. Escalation
+   * is one-way: once the caller drives the page (click/fill/evaluate), the
+   * interactive domains stay on for the session.
+   *
+   * Each tier is set up once per attachment and shared by every caller on it.
+   * The attachment is published before the passive setup settles, so a
+   * concurrent same-guest caller joins that setup instead of returning while
+   * the domains it reads through are still disabled.
+   */
+  async attach(wc: WebContents, options: { interactive?: boolean } = {}): Promise<void> {
     if (wc.isDestroyed()) {
       throw new Error("browser guest is not available");
     }
-    if (this.isAttached(wc)) return;
+    const interactive = options.interactive === true;
+    const joined = this.isAttached(wc) ? this.passiveSetup?.done : undefined;
+    if (joined) {
+      await joined;
+      if (interactive && !this.interactive) await this.enableInteractiveDomains(wc);
+      return;
+    }
     this.detach();
     if (!wc.debugger.isAttached()) {
       wc.debugger.attach(BROWSER_CDP_PROTOCOL);
@@ -172,11 +207,58 @@ export class BrowserCdp {
       if (this.messages.length > MAX_CONSOLE_MESSAGES) this.messages.shift();
     };
     wc.debugger.on("message", this.onDebuggerMessage);
+    await this.startPassiveSetup(wc);
+    if (interactive) await this.enableInteractiveDomains(wc);
+  }
+
+  /**
+   * Enable the passive domains once per attachment. The attachment is
+   * already published, so callers that arrive while the commands are pending
+   * wait on this same setup and nobody reads through a half-enabled domain.
+   * A rejected command tears the attachment down, leaving nothing that a
+   * later caller could mistake for ready; the next call attaches again.
+   */
+  private startPassiveSetup(wc: WebContents): Promise<void> {
+    const id = this.nextSetupId++;
+    const current = () => this.passiveSetup?.id === id;
+    const done = this.runPassiveSetup(wc);
+    this.passiveSetup = { id, done };
+    done.catch(() => {
+      if (current()) this.detach(wc);
+    });
+    return done;
+  }
+
+  private async runPassiveSetup(wc: WebContents): Promise<void> {
+    await wc.debugger.sendCommand("Page.enable");
+    await wc.debugger.sendCommand("Accessibility.enable");
+  }
+
+  /**
+   * Enable the interactive domains once per attachment. Every caller waits on
+   * the same setup, so a second page-driving call cannot issue input before
+   * focus emulation is ready. The domains only count as ready once every
+   * enable command succeeded; a rejected one leaves the setup retryable.
+   */
+  private enableInteractiveDomains(wc: WebContents): Promise<void> {
+    if (this.interactiveSetup) return this.interactiveSetup.done;
+    const id = this.nextSetupId++;
+    const current = () => this.interactiveSetup?.id === id;
+    const done = this.runInteractiveSetup(wc).then(() => {
+      // A detach retired this setup; the next attachment sets its own readiness.
+      if (current()) this.interactive = true;
+    });
+    this.interactiveSetup = { id, done };
+    done.catch(() => {
+      if (current()) this.interactiveSetup = null;
+    });
+    return done;
+  }
+
+  private async runInteractiveSetup(wc: WebContents): Promise<void> {
     await wc.debugger.sendCommand("Runtime.enable");
     await wc.debugger.sendCommand("Console.enable");
-    await wc.debugger.sendCommand("Page.enable");
     await wc.debugger.sendCommand("DOM.enable");
-    await wc.debugger.sendCommand("Accessibility.enable");
     // Chromium ignores input on detached guests unless it emulates focus.
     // This does not focus or attach a native window, so background tools can
     // interact with their own page without disturbing the visible session.
@@ -197,6 +279,9 @@ export class BrowserCdp {
     }
     this.onDebuggerMessage = undefined;
     this.attachedId = null;
+    this.interactive = false;
+    this.passiveSetup = null;
+    this.interactiveSetup = null;
     this.uids.clear();
   }
 
@@ -206,7 +291,7 @@ export class BrowserCdp {
         code: "PERMISSION_DENIED",
       });
     }
-    await this.attach(wc);
+    await this.attach(wc, { interactive: methodIsInteractive(method) });
     return wc.debugger.sendCommand(
       method,
       (params && typeof params === "object" ? params : {}) as Record<string, unknown>,
@@ -261,7 +346,7 @@ export class BrowserCdp {
 
   async click(wc: WebContents, uid: string): Promise<void> {
     const backendNodeId = this.requireUid(uid);
-    await this.attach(wc);
+    await this.attach(wc, { interactive: true });
     await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false });
     await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
     const resolved = (await wc.debugger.sendCommand("DOM.resolveNode", { backendNodeId })) as {
@@ -317,7 +402,7 @@ export class BrowserCdp {
 
   async fill(wc: WebContents, uid: string, text: string): Promise<void> {
     const backendNodeId = this.requireUid(uid);
-    await this.attach(wc);
+    await this.attach(wc, { interactive: true });
     const resolved = (await wc.debugger.sendCommand("DOM.resolveNode", { backendNodeId })) as {
       object?: { objectId?: string };
     };
@@ -343,7 +428,7 @@ export class BrowserCdp {
   }
 
   async evaluate(wc: WebContents, expression: string): Promise<unknown> {
-    await this.attach(wc);
+    await this.attach(wc, { interactive: true });
     const result = (await wc.debugger.sendCommand("Runtime.evaluate", {
       expression,
       returnByValue: true,
