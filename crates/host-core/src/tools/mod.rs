@@ -4014,6 +4014,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bash_normal_exit_returns_the_command_result() {
+        // The user-facing normal-return path the review asked to cover: a
+        // foreground Bash command that exits 0 comes back as a successful
+        // result. The release-failure handling on this path (tracing::warn,
+        // c38a1999) must not change what the user sees for a normal command.
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let command = "Write-Output foreground-ok";
+        #[cfg(not(windows))]
+        let command = "echo foreground-ok";
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            15_000,
+        )
+        .await;
+
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(result.is_error, None);
+        assert_eq!(result.error_code, None);
+        assert_eq!(result.content["exitCode"].as_i64(), Some(0));
+        assert_eq!(result.content["stdout"].as_str(), Some("foreground-ok\n"));
+    }
+
+    #[tokio::test]
     async fn bash_over_budget_output_spills_to_scratch() {
         let ws = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
