@@ -72,12 +72,13 @@ handle(IPC.invoke.mcpList, async (query: Partial<AgentCapabilityQuery> = {}) => 
       "mcp.list",
       query,
     );
-    // Status belongs to the currently open project's active runtime, while the
-    // list itself must include disabled records for the settings page.
-    const current = currentWorkspacePath();
-    await refreshUserMcp(current);
+    // Status belongs to the project the query names, because the settings page
+    // can view a project other than the one open in the window; the list
+    // itself must include disabled records for the settings page.
+    const projectPath = query.projectPath ?? currentWorkspacePath();
+    await refreshUserMcp(projectPath);
     const statuses = await Promise.all(
-      (await userMcp.refreshStatuses(current)).map(async (status) => ({
+      (await userMcp.refreshStatuses(projectPath)).map(async (status) => ({
         ...status,
         hasOauth: oauth ? await oauth.hasOAuth(status.serverId) : false,
       })),

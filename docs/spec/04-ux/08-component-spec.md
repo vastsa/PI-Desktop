@@ -745,7 +745,6 @@ visually distinct from list content.
   non-Settings route
 - Click the local profile trigger: open or close the identity menu containing
   Settings, Logs, and Theme
-- Click the footer bell: open or close the durable notification inbox
 
 ### 3.6 Accessibility
 
@@ -868,7 +867,6 @@ account, subscription, or collaboration backend.
 | User glyph | `30px` circular local-user glyph; decorative when the text label names the control |
 | Identity copy | Primary `Custom`; secondary `Local profile` or localized `本地配置`; two lines truncate independently |
 | Chevron | Trailing disclosure indicator; reflects the menu's open state without motion when reduced motion is requested |
-| Notification shortcut | Separate `32px` square Bell target with unread badge; opens the durable inbox above and to the right of the footer |
 | Profile menu | `280px` wide, bottom anchored `8px` above the footer; opaque elevated surface |
 | Identity header | Repeats the glyph and two-line local identity; non-interactive |
 | Menu actions | Divider, then Settings, Logs, and Theme in that order; Theme retains its current-value metadata |
@@ -902,18 +900,29 @@ reading surface of the workstation.
 #### Session context
 
 The New / Search group in the conversation header has one **Session context**
-toggle for the visible local message pane. Conversation settings control its
-default on entry (`sessionContextDefaultOpen`, on when missing); manual toggles
-never rewrite that preference. Closed or ineligible panes do not issue reads.
-Reveal the first settled snapshot at once, without focusing on automatic open.
-Unchanged reopens reuse it; refresh without clearing valid content. Never reuse
-another owner's data or dispatch a superseded plugin grant. The overlay sits
+entry for the visible eligible local message pane. There is no open-on-entry
+setting. Load a bounded snapshot while closed, but hide the entry when there
+are no displayable groups; a branch alone is not content. Historical content
+and native subagents make the entry available without opening it. A new file
+snapshot or an explicitly refreshed plugin group with a new row can open once
+per visit, without moving focus. If the window is unfocused, an editor is
+focused, or a modal is open, indicate new content on the entry instead. Never
+replay a suppressed reveal. A manual collapse blocks more automatic reveals
+for that visit. Clearing all groups folds the surface. Keep manual retry on
+read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
+superseded plugin grant or reuse another owner's data. The overlay sits
 12px below the navigation, 340–410px wide subject to the available space.
 It does not move the transcript, composer or resize handles. Only the toolbar
 toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
 changes, and opening a detail or work panel view do not. Closing a detail dialog
 returns to its originating control. Switching sessions or leaving chat discards
 the old owner's context.
+
+The overlay is an opaque plate without backdrop blur, because it stays open
+over a streaming, scrolling transcript. Rows the card does not read (replies,
+prompts, a delegate reply's streamed text) neither re-render the entry nor
+re-read its sources; a tool row re-reads changes and the branch when it
+settles, not when it starts.
 
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
@@ -929,6 +938,12 @@ distinguish outcomes. Each row shows the model, elapsed time, cumulative tokens
 and average output tokens per elapsed second when recorded. Resumed work
 contributes to the same row; missing measurements are not estimated. Each row
 opens that delegate's transcript in the Work panel.
+
+Session Orchestrator's collaboration group shows all returned sessions in place,
+running first and in provider order within each status tier. It shows a count
+instead of All. The list grows to five and a half rows before scrolling, with
+session-branch icons, titles, relationship labels and status badges in place of
+delegate avatars and runtime metrics. Selecting a row opens the linked session.
 
 Nonempty groups are independently collapsible. Other groups preview three rows
 by default (or the plugin's declared count). More / All is independent of
@@ -1095,13 +1110,20 @@ disclosure, including a Bash row, whose detail stays closed until the user opens
 it. Groups stay open while their turn runs and fold once it settles, so a
 settled process reads as a list of headings that each state composition and
 count.
-With `Show thinking` on, Thinking rows expand by default in every display mode and
-collapse only on user action. An expanded Thinking row shows its full reasoning
-markdown; a collapsed one shows only the Thinking indicator, with no summary or
-excerpt. With `Show thinking` off, no completed reasoning row renders; only a live
-whole-run TextShimmer `Thinking` indicator remains while reasoning is actively
-streaming, and empty thinking-only containers are omitted. The stored reasoning is
-retained and reappears when the preference is turned back on.
+With `Show thinking` on, streaming Thinking rows start expanded and finished rows
+follow `Auto-fold finished thinking` in every display mode. Each header shows a
+single-line excerpt, and an expanded row also shows the full reasoning markdown.
+The live excerpt advances in blocks of 24 Unicode code points. The first full
+block starts a 100 ms merge window, and the newest full block in that window is
+the one shown. The excerpt rises once per commit and stays still between commits.
+When reasoning settles the header shows the final 24 code points, including any
+partial block, without motion.
+
+With `Show thinking` off, the current reasoning row is a compact status with the
+live excerpt and no disclosure control. Other reasoning rows stay mounted and
+hidden. Tool rows remain available under their normal disclosures. A process or
+activity group with no visible rows takes no space. Turning the preference back
+on restores the hidden reasoning and its disclosure choices.
 
 Group, run row and item are independent controls. Closing an ancestor keeps
 descendant choices and reopening restores them; closing the turn's disclosure hides
@@ -1350,6 +1372,15 @@ entirely inside the plugin's isolated page:
   schemes are rejected before loading. Relative paths remain rooted in the
   session workspace. BrowserPreview remains workspace-scoped.
 
+- The Browser toolbar has a per-tab mute toggle next to Open externally. It is
+  enabled while the tab has a live guest. A first load error without a guest
+  leaves it disabled. Its label switches between Mute tab and
+  Unmute tab with `aria-pressed` reflecting the state. The icon is emphasized
+  while the page is playing audio, including while muted. Mute belongs to that
+  tab only: switching tabs shows the destination tab's own state, a recreated
+  guest keeps the choice, and closing the tab discards it. Only the shipped
+  Browser toolbar can change this in-memory choice.
+
 - Browser address input accepts HTTP(S) URLs and scheme-less web hosts. A
   `localhost` or dotted hostname followed by a numeric port (for example,
   `localhost:3000/index.html` or `example.com:8080`) is treated as an HTTP
@@ -1369,6 +1400,8 @@ entirely inside the plugin's isolated page:
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
   runs immediately in the calling session's connected page. A blank tab stays empty.
+- When the Browser toolbar becomes visible, it receives the selected tab's
+  current state, including a preview that finished loading before attachment.
 - The browser stays in the side panel. Collapsing it, switching conversations,
   navigating to Settings, unmounting chrome or reloading the shell does not stop
   a retained page or its AI operations. Main detaches presentation on shell reload
@@ -1848,10 +1881,10 @@ storage but compose into one assistant turn until the next user message.
   spacing, including before the first assistant output. Opacity hides those
   buttons without removing their space, so hover does not shift content.
 - Toggle Thinking disclosure: expand/collapse reasoning independently from the
-  final answer. With `Show thinking` on, every visible reasoning row starts
-  expanded and stays so after the turn settles unless the user collapses it. The
-  expanded content's left rule is itself a pointer and keyboard-focusable
-  collapse control.
+  final answer. The header shows the excerpt in either state. Streaming rows
+  start expanded and finished rows follow `Auto-fold finished thinking`. The
+  expanded content's left rule is a pointer and keyboard-focusable collapse
+  control.
 - Hover code block: copy button appears
 - Click a transcript file reference with `:line[:column]`: resolve the file
   first, then open it in the host `file:` tab and scroll the requested line into
@@ -2089,8 +2122,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
    an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
    primary folder in the side browser. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
-   which is also how scratch and attachment files are addressed. A resolved
-   image chip resolves and opens the same way. A chip whose reference
+   which is also how scratch and attachment files are addressed. An image
+   attachment chip whose preview did not load resolves and opens the same
+   way; a loaded one opens the transcript image viewer, whose Preview in the
+   side panel action opens it as above. A chip whose reference
    matches nothing opens nothing and reports itself. The OS default application
    is no longer what this click does.
   HTTP(S) URLs remain inline text links. Bare URLs preserve balanced parentheses
@@ -2127,6 +2162,33 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Right-clicking a loaded inline image offers Copy image (PNG bytes on the
   system clipboard, reported by toast) and Download image (saved under the
   referenced file's name) before the file actions.
+- Transcript image viewer: clicking a loaded local Markdown image, a remote
+  `http(s)` Markdown image, or a loaded image attachment of a user message
+  opens the same modal zoom viewer the image-generation card uses
+  (`ImageViewer`, see `docs/spec/03-runtime/21-image-generation.md`). The
+  viewer is a lightbox: the image floats, fitted without upscaling, over the
+  dimmed and blurred conversation; its actions and close button float at the
+  top right, previous/next at the side edges, and the caption (name and
+  position) with the zoom controls at the bottom. A click anywhere outside
+  the image and the controls closes the viewer; a click on the image does
+  not. The image is a `role="button"` with its alt text (else its file name)
+  as the accessible name; Enter or Space opens the viewer, Escape closes it,
+  and focus returns to the image or attachment chip that opened it.
+  Previous/next and the arrow keys cover the images of the same message in
+  document order. A click on an image wrapped in a Markdown link opens the
+  viewer without following that link. The gallery includes the inline images
+  of one assistant message or the image attachments of one user message.
+  A local image keeps every
+  viewer action — Preview in the side panel (the previous click target),
+  Show in folder, Copy image, Download, and Cmd/Ctrl+C. A remote image is
+  displayed only: its toolbar offers Open in browser, which follows the
+  configured link target exactly as the old click did, and no copy,
+  download, or reveal, because the renderer CSP cannot fetch remote bytes
+  and the main process does not fetch them either. A remote image is
+  clickable only while the session may use local tools, as before. An
+  image that did not load keeps its file chip, which still opens the file.
+  Markdown outside a transcript message (file previews, plan history,
+  delegate answers) keeps the direct open behavior.
   Unprefixed relative paths
   resolve from the workspace root; `./` and `../` resolve from the workspace
   root in chat, and from the viewed file's directory when previewing a
@@ -2651,8 +2713,8 @@ seconds when non-zero) from one hour onward. Zero-value units are omitted, so
   thinking preference. A singleton has no group header.
 - Tool/search payloads stay collapsed until the user opens them; no tool/search
   row auto-opens, so a final thinking item never selects an earlier tool. With
-  `Show thinking` on, reasoning rows open by default in every display mode and
-  never open sibling payloads.
+  `Show thinking` on, streaming reasoning starts expanded in every display mode
+  and finished reasoning follows `Auto-fold finished thinking`.
 - `Bash` and run rows are revealed by the turn's process disclosure. In
   `fully-folded` they sit inside their group; in `command-first` they sit at its
   top level beside the groups with adjacent rows separate; in `flat` no groups
@@ -4567,6 +4629,10 @@ default nor provider configuration. OAuth accounts remain in their separate sect
 
 ## 20. NotificationInbox (D117)
 
+Issue #2431 retired the sidebar bell. The popover design below describes the
+former UI. Durable task outcomes feed session indicators and native task
+notifications. The Dock and taskbar show the standard application icon.
+
 ### 20.1 Purpose
 
 Expose the bounded, host-owned history of task completion and failure events
@@ -4630,9 +4696,8 @@ Sidebar footer                                        Popover (360px max)
   other sessions.
 - Mark all read is idempotent and preserves rows; it dismisses every outstanding
   task-native banner. Clear deletes every inbox row, dismisses all task-native
-  banners, and leaves sessions, transcripts, and turns intact. These actions
-  remain available for successful completions hidden from the failure-only
-  bell list, so the taskbar unread badge can be cleared from the popover.
+  banners, and leaves sessions, transcripts, and turns intact. Both actions
+  include successful completions hidden from the former failure-only bell list.
 - `notification.changed` updates the visible list and badge only for a new
   durable id. A duplicate id, or a delayed event for an acknowledged/cleared
   row, is ignored. Opening the
@@ -4860,9 +4925,8 @@ Conversation overflow                    Composer draft (unsent)
 15. Imported project paths materialize exactly once in the durable Projects index; path-less imports remain Temporary sessions and no filesystem directory is created
 15a. Model-configuration import scans the same local stores independently, never sends secrets to the renderer, skips only equivalent providers (normalized endpoint, API style, and credential), preserves different credentials at one endpoint, and does not copy OAuth/subscription logins per §18.5
 16. ProviderStudio shows compact defaults, vendor-account rows with edit/test/delete actions, add/edit dialogs, and AI service cards; secrets never render raw; every action remains keyboard reachable
-17. NotificationInbox exposes All/Unread views, exact unread badge semantics,
-    row activation, mark-all-read and clear actions; it is keyboard-operable
-    and never treats a visible-current or aborted turn as a notification
+17. Unread task outcomes appear on their session rows. A visible-current or
+    aborted turn creates no durable notification.
 18. The work panel opens and collapses as an in-flow right column without
     changing native window bounds; its inner divider resizes the panel target
     between 244px and the live budget, and cancelled divider gestures restore the prior

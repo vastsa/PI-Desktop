@@ -10,7 +10,6 @@ import type { SessionMeta } from "./sidebar-preferences";
 
 // The sidebar can only discover relationships included in the bounded host list.
 const MAX_SESSIONS = 100;
-const MAX_WORKERS = 8;
 
 export type SidebarCollaborationIndex = ReadonlyMap<string, SessionCollaborationListItem>;
 export type CollaborationAttention = "failed" | "permission";
@@ -59,7 +58,7 @@ export function projectSessionCollaborationSidebarRows(
     if (!parent || normalizeProjectPath(parent.projectPath) !== normalizeProjectPath(session.projectPath)) continue;
     const hostParent = index.get(parent.id);
     if (!hostParent || hostParent.createdBySession) continue;
-    const confirmed = hostParent.createdSessions?.slice(0, MAX_WORKERS).some((ref) =>
+    const confirmed = hostParent.createdSessions?.some((ref) =>
       ref.sessionId === session.id && ref.available !== false);
     if (!confirmed) continue;
     const siblings = children.get(parent.id) ?? [];

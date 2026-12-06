@@ -383,7 +383,9 @@ export const ptBR = {
       fit: "Ajustar",
       error: "Não foi possível carregar esta imagem",
       retry: "Tentar novamente",
-      position: "{{current}} de {{total}}"
+      position: "{{current}} de {{total}}",
+      open: "Ver imagem",
+      openInBrowser: "Abrir no navegador"
     },
     emptyTitle: "Como posso ajudar você a construir?",
     emptyTitleInProject: "O que podemos construir em {{project}}?",
@@ -1420,6 +1422,7 @@ export const ptBR = {
     mcpAdded: "Adicionado {{name}}",
     mcpSaved: "Salvo {{name}}",
     mcpDuplicate: "Já existe um servidor MCP com este ID ou nome neste nível.",
+    mcpSkippedOverCap: "Acima do limite de servidores ativos; excluído da sessão deste projeto.",
     mcpProjectSubtitle: "Ativo apenas em {{project}}.",
     mcpEmpty: "Nenhum servidor MCP nesta pasta",
     mcpMarket: {
@@ -1796,7 +1799,7 @@ export const ptBR = {
     thinkingDisplayDetailed: "Detalhado",
     thinkingDisplayCompact: "Compacto",
     showThinking: "Mostrar raciocínio",
-    showThinkingDesc: "Mostra o raciocínio do modelo. Quando desativado, o indicador de raciocínio ao vivo continua visível e as linhas e trechos de raciocínio concluídos ficam ocultos.",
+    showThinkingDesc: "Mostra o raciocínio completo e os trechos das etapas concluídas. O trecho ao vivo continua visível quando esta opção está desativada.",
     autoCollapseThinking: "Recolher raciocínio concluído",
     autoCollapseThinkingDesc: "Apenas o raciocínio em geração fica aberto. Desative para manter todas as linhas de raciocínio abertas.",
     autoCollapseSettledGroups: "Recolher grupos concluídos",

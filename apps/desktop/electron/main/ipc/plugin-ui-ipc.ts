@@ -106,7 +106,9 @@ export function registerPluginUiIpc({
   };
   let selectedSession: { id: string; projectPath: string | null; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
   const cards = createPluginContextCards({ plugins, selection: () => selectedSession?.live() ? selectedSession : null,
-    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale });
+    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale,
+    sendRefresh: (sessionId, cards) => selectedSession?.frame?.send(IPC.event.pluginContextCardsChanged, { sessionId, cards }) });
+  plugins.setServices?.({ refreshContextCard: cards.refresh });
   registrar.handleWithEvent(IPC.invoke.pluginContextCardsRead, async (event, sessionId: unknown) => {
     assertShell(event);
     const frame = event.senderFrame;
