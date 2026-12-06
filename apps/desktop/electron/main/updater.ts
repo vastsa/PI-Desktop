@@ -519,7 +519,10 @@ export class AppUpdaterController {
       const dismissed =
         this.dismissedVersion === info.version ||
         this.sessionDismissedVersion === info.version;
-      const automatic = this.state.mode === "in-app" && !dismissed;
+      // A session banner dismissal (#2725) only hides the notice; it must not
+      // stop automatic download or install-on-quit for a re-detected version.
+      const automatic =
+        this.state.mode === "in-app" && this.dismissedVersion !== info.version;
       this.autoUpdater.autoDownload = automatic;
       this.autoUpdater.autoInstallOnAppQuit = automatic;
       this.setState({

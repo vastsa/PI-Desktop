@@ -263,3 +263,31 @@ test("a manual check clears a session-only dismissal after the download finished
   assert.deepEqual(persisted, []);
   controller.dispose();
 });
+
+test("a session dismissal does not stop automatic updates when the same release is re-detected", async () => {
+  const updater = new FakeUpdater();
+  const persisted = [];
+  const { controller } = createController({
+    updater,
+    persist: async (version) => persisted.push(version),
+  });
+
+  await controller.check();
+  await controller.dismiss();
+  assert.equal(controller.getState().dismissed, true);
+
+  // The in-flight download fails; the next automatic check finds the same
+  // release again. The banner stays hidden, but updating must continue.
+  updater.emit("error", new Error("network reset"));
+  assert.equal(controller.getState().status, "error");
+  await controller.check();
+
+  const state = controller.getState();
+  assert.equal(state.status, "downloading");
+  assert.equal(state.dismissed, true);
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.deepEqual(updater.downloadStarts, ["0.16.1", "0.16.1"]);
+  assert.deepEqual(persisted, []);
+  controller.dispose();
+});
