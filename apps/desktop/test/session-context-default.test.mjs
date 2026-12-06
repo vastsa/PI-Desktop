@@ -19,7 +19,7 @@ const hostBinary = [
   join(root, '..', '..', 'target', 'debug', hostName),
 ].find((candidate) => candidate && existsSync(candidate));
 
-test('the context card defaults on and an explicit false round-trips through both settings boundaries', () => {
+test('legacy context card settings remain compatible across both settings boundaries', () => {
   const previous = globalThis.window;
   globalThis.window = { piDesktop: { platform: 'win32' } };
   try {
@@ -37,7 +37,7 @@ test('the context card defaults on and an explicit false round-trips through bot
   }
 });
 
-test('an explicit closed card preference survives a Host restart', { skip: !hostBinary && 'Host binary not built' }, async () => {
+test('a legacy context card value survives a Host restart', { skip: !hostBinary && 'Host binary not built' }, async () => {
   const directory = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), 'session-context-settings-'));
   const host = new Host(hostBinary, directory, { quiet: true });
   try {
@@ -52,13 +52,27 @@ test('an explicit closed card preference survives a Host restart', { skip: !host
   }
 });
 
+test('a manual context close survives the header remount', async () => {
+  const visibility = await import('../src/features/chat/context/context-visibility.ts');
+  visibility.rememberManualClose('session-a');
+  assert.equal(visibility.hasManualClose('session-a'), true);
+  visibility.forgetManualClose('session-a');
+  assert.equal(visibility.hasManualClose('session-a'), false);
+  // The toggle must honor the remembered close on remount and record closes.
+  const card = readFileSync(new URL('../src/features/chat/context/SessionContextCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /autoHandled = useRef\(hasManualClose\(session\.id\)\)/);
+  assert.match(card, /rememberManualClose\(session\.id\)/);
+  assert.match(card, /forgetManualClose\(session\.id\)/);
+});
+
 test('card collapse, Review All and the delegate list have explicit owner-driven behavior', () => {
   const surface = readFileSync(new URL('../src/features/chat/context/ContextCardSurface.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(surface, /addEventListener\("pointerdown"|addEventListener\("focusin"|addEventListener\("keydown"/);
   assert.match(surface, /onClick=\{\(\) => onClose\(true\)\}/);
   assert.match(surface, /chat\.contextCard\.collapse/);
   const card = readFileSync(new URL('../src/features/chat/context/SessionContextCard.tsx', import.meta.url), 'utf8');
-  assert.match(card, /manual \?\? entryDefaultOpen/);
+  assert.doesNotMatch(card, /sessionContextDefaultOpen/);
+  assert.match(card, /useState<"closed" \| "auto" \| "manual">\("closed"\)/);
   assert.ok(card.includes('hidden={!visible}'));
   assert.match(card, /total: files\.total, onMore: \(\) => openReview\(\)/);
   assert.match(card, /<DelegateGroup /);

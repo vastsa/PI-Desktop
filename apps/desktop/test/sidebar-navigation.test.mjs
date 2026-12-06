@@ -377,7 +377,7 @@ test("session title buttons use hover cards without native title tooltips", () =
   assert.match(sessionMain, /aria-describedby=/);
   assert.match(hoverHookSource, /\}, 500\)/);
   assert.match(hoverHookSource, /event\.key === "Escape"/);
-  assert.match(hoverHookSource, /addEventListener\("scroll", hide, true\)/);
+  assert.ok(hoverHookSource.includes('addEventListener("scroll", onScroll, true)'));
   assert.match(hoverHookSource, /addEventListener\("visibilitychange", onVisibility\)/);
 });
 
@@ -390,7 +390,7 @@ test("session hover cards expose readable models and keyboard-navigable session 
   assert.doesNotMatch(hoverSource, /sessionCollaboration\.provider/);
   assert.doesNotMatch(hoverSource, /nav\.hoverCardLocalTask/);
   assert.match(hoverSource, /data-session-link=\{summary\.createdBySession\.sessionId\}/);
-  assert.match(hoverSource, /summary\.createdSessions\.slice\(0, 8\)/);
+  assert.ok(hoverSource.includes("summary.createdSessions.map("));
   assert.match(hoverSource, /type="button"/);
   assert.match(hoverSource, /onClick=\{\(\) => openSessionReference/);
   assert.match(hoverSource, /useHoverCardSelection\(elementRef, keepVisible, scheduleHide, registerDismissGuard\)/);

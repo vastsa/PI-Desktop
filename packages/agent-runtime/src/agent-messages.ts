@@ -45,6 +45,16 @@ function isJsonObject(value: JsonValue): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function orderArgumentValue(value: JsonValue): JsonValue {
+  if (isJsonObject(value)) return orderToolArguments(value);
+  return Array.isArray(value) ? value.map(orderArgumentValue) : value;
+}
+
+/** Give replayed tool calls the same wire bytes before and after Host storage. */
+export function orderToolArguments(args: JsonObject): JsonObject {
+  return Object.fromEntries(Object.keys(args).sort().map(key => [key, orderArgumentValue(args[key]!)]));
+}
+
 export function toJsonObject(value: unknown): Record<string, JsonValue> {
   const normalized = toJsonValue(value);
   return normalized !== undefined && isJsonObject(normalized)

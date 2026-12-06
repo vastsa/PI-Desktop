@@ -22,7 +22,8 @@ type CardAction = (input: { id: string; sessionId: string; action: string; itemI
 
 The first hook returns the complete group, in display order, not a preview or
 an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
-(`running`, `completed`, `failed`, `idle`), and `onSelect`. Row IDs are unique
+(`running`, `completed`, `failed`, `idle`), `onSelect`, `additions`, `deletions`,
+and `value`. Counts are nonnegative safe integers; value is text ≤256 UTF-8 bytes. Row IDs are unique
 within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
 manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
 single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
@@ -41,13 +42,40 @@ shown above, never credentials, a project path, message bodies or other rows.
 For a nonempty group with manifest `onAction`, **All** invokes that action
 directly (no `itemId` and no host list dialog). Use it to open the plugin's
 full view. Omit `onAction` to retain the host's list dialog when rows overflow
-the preview. Only a click on the exact row from the last successful read sends
-its `onSelect` and `itemId`. These are plugin-local messages, not host commands.
+the preview.
+
+An `inlineList` displays every admitted row in one scroller without **All**.
+The host preserves source order within the running and non-running tiers and
+does not look up native session status from third-party row IDs. Set
+`maxVisibleRows` (3–8 in half-row steps; default 5.5) and `rowStyle`:
+
+- `compact` (default): title, detail, and status in a compact layout.
+- `collaboration`: relationship detail with a branch marker and status badge.
+- `fileChange`: file label, source detail, and optional additions/deletions.
+- `activity`: two-line activity with optional value (e.g. elapsed time).
+- `checklist`: a read-only status marker; row clicks are still plugin callbacks.
+- `keyValue`: a label and a literal value, with optional supporting detail.
+
+Inline groups with `onAction` retain a separate complete-destination button.
+Leave these fields out for older Desktop hosts; strict old validators reject
+unknown manifest keys. No layout grants access to session data or custom code.
+
+Only a click on the exact row from the last successful read sends its `onSelect`
+and `itemId`. These are plugin-local messages, not host commands.
 A callback still needs the existing permissions for any other work it performs.
 Refresh, scope changes, selection changes and plugin/window reload invalidate
 the grant. A hook that opens another session may finish normally; its reply
 cannot update that new session. An action timeout is not proof that no side
 effect occurred; do not retry automatically.
+
+After a durable write, a process plugin may call
+`pi.ui.refreshContextCard(cardId, sessionId)` with its own declared card and
+the affected local session. This is a refresh hint, not a push payload or a
+request to open the card. The host requires `ui.contextCards`, validates the
+selected session and both project scopes, coalesces bursts, and drops hints
+when the selection, registration, or scope no longer matches. The shell
+pulls a fresh bounded snapshot; only newly admitted item IDs can qualify for
+automatic reveal, which remains a shell decision.
 
 ## 1. Design principles
 

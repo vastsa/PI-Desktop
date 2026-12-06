@@ -235,6 +235,8 @@ import {
 } from "./context-budget.js";
 import { PathMutex } from "./path-lock.js";
 import { DelegationChainRegistry } from "./delegation-chain.js";
+import { retainedTailForContext } from "./checkpoint-retained-tail.js";
+import { readArchivedTaskRows } from "./session-history-archive.js";
 import {
   extractReadFiles,
   isReadOnlyToolName,
@@ -319,7 +321,6 @@ import {
 import {
   CHECKPOINT_TRUNCATION_MARKER,
   COMPACTION_RETAINED_TAIL_SHAPE,
-  replayRetainedTail,
   selectRecentTail,
 } from "./compaction-tail.js";
 import {
@@ -1168,8 +1169,12 @@ export type AgentRuntimeOptions = {
   /** Persisted transcript to seed the agent with (session isolation: each
    * session's agent carries only its own history). */
   history?: UiMessage[];
+  /** Restore overflow is explicit and must checkpoint before a model request. */
+  /** Older delegation history remains on disk until a task tool needs it. */
+  archivedHistory?: boolean;
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
+  checkpointAnchorIndex?: number;
   compactionSettings?: ContextCompactionSettings;
   /**
    * Which compaction family to use. Tests set it explicitly; production reads
@@ -1353,46 +1358,6 @@ type CheckpointBuildFailure = {
 
 type CheckpointBuild = CheckpointBuildSuccess | CheckpointBuildFailure;
 
-function compactionRetentionMode(details: unknown): CompactionRetentionMode {
-  // Checkpoints written before the task-boundary fix did not record whether
-  // their retained users belonged to an in-progress turn. Treat those
-  // records as active, but still reduce them to one latest user message so a
-  // restart cannot restore a sequence of executable-looking old requests.
-  return isRecord(details) && details.retainedTailMode === "completed_turn"
-    ? "completed_turn"
-    : "active_turn";
-}
-
-/**
- * The messages a stored checkpoint replays as real context after its summary.
- *
- * A checkpoint that recorded {@link COMPACTION_RETAINED_TAIL_SHAPE} keeps the
- * whole window it stored: it is a failed compaction's only record of the range
- * behind it, so narrowing the tail back to one user message would reinstate
- * exactly the amnesia the window fixes (#827). Records written before that
- * marker existed — and every successful checkpoint — keep the older
- * normalization: at most the latest user message, and none at all once the turn
- * is complete, so a restart cannot restore a sequence of executable-looking old
- * requests.
- */
-function retainedTailForContext(
-  value: unknown,
-  details?: unknown,
-): AgentMessage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  if (
-    isRecord(details) &&
-    details.retainedTailShape === COMPACTION_RETAINED_TAIL_SHAPE
-  ) {
-    return replayRetainedTail(value) ?? [];
-  }
-  const messages = value
-    .filter(isRecord)
-    .filter((message) => message.role === "user") as unknown as AgentMessage[];
-  if (compactionRetentionMode(details) === "completed_turn") return [];
-  const latestUser = messages.at(-1);
-  return latestUser ? [latestUser] : [];
-}
 
 function safeJson(value: unknown): string {
   try {
@@ -1956,6 +1921,8 @@ export class DesktopAgentRuntime {
   /** Transcript rows used to rebuild a resumed delegate's context (ADR 0279):
    * the seed history at launch plus every row this session's delegates emit. */
   private readonly transcriptHistory: UiMessage[];
+  private archivedHistory = false;
+  private archiveLoad?: Promise<void>;
   /** Row ids already in `transcriptHistory` from live delegate events, so a
    * retried stream appends once. */
   private readonly appendedDelegationRowIds = new Set<string>();
@@ -2119,6 +2086,7 @@ export class DesktopAgentRuntime {
   private readonly systemJournal = new SystemTranscriptJournal();
   private composedSections: Record<string, string> = {};
   private activeCompaction?: ContextCompactionRecord;
+  private readonly restoredCheckpointAnchor?: { checkpointId: string; entryId: string };
   private compactionEnabled: boolean;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
@@ -2224,7 +2192,19 @@ export class DesktopAgentRuntime {
     const runtimeApiKey = providerRequestKey(this.provider);
 
     this.transcriptHistory = [...(opts.history ?? [])];
-    this.fullEntries = this.historyToEntries(this.transcriptHistory, opts.compaction?.throughMessageId);
+    this.archivedHistory = opts.archivedHistory === true;
+    let entryHistory = this.transcriptHistory;
+    let boundaryId = opts.compaction?.throughMessageId;
+    if (opts.compaction && opts.checkpointAnchorIndex !== undefined) {
+      // Keep the real row ID available for the live prompt or completion.
+      boundaryId = randomUUID();
+      this.restoredCheckpointAnchor = { checkpointId: opts.compaction.id, entryId: boundaryId };
+      entryHistory = [...entryHistory];
+      entryHistory.splice(opts.checkpointAnchorIndex, 0, {
+        id: boundaryId, role: "assistant", content: "", createdAt: opts.compaction.createdAt, status: "complete",
+      });
+    }
+    this.fullEntries = this.historyToEntries(entryHistory, boundaryId);
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
     this.delegationChains.hydrate(
@@ -2239,7 +2219,7 @@ export class DesktopAgentRuntime {
       // Visibility rules.
       "Before each tool batch, briefly state its purpose. Keep the user informed during long work. The final response must state the outcome, verification, and remaining blockers. Never claim actions or checks you did not perform.",
       // File-reference formatting.
-      "File references: when citing a real local file, use a Markdown link with a short label and the exact absolute path as its target, e.g. [file.ts](/workspace/src/file.ts:42). Add only a starting line (:line or :line:column) when useful; do not use ranges or GitHub #L anchors. Wrap destinations containing spaces in angle brackets. Do not wrap links in backticks or use file://, vscode://, or https:// for local files. Link only to existing files in the accessible workspace; mention unavailable or other-repository files as code text.",
+      "File references: when citing a real local file, use a Markdown link with a short label and the exact absolute path as its target, e.g. [file.ts](/workspace/src/file.ts:42). Add only a starting line (:line or :line:column) when useful; do not use ranges or GitHub #L anchors. Wrap destinations containing spaces in angle brackets. Do not wrap links in backticks or use file://, vscode://, or https:// for local files. Link only to existing files in the accessible workspace; mention unavailable or other-repository files as code text. A link shows as a file chip; to display an image in the chat instead, put ! before the link and leave out the line, e.g. ![login page](/workspace/shots/login.png). Images display only as PNG, JPEG, GIF, WebP, SVG, BMP, ICO, or AVIF files of at most 5 MB in the workspace or the session scratch directory, so save or copy them there first; https image URLs display too. Show an image when the user asks about or to see one; otherwise only when seeing it helps, next to the text it illustrates.",
       // Delegation steering (ADR 0089).
       ...(this.subagents.length
         ? [
@@ -2319,8 +2299,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ...options,
               maxRetries: PROVIDER_REQUEST_MAX_RETRIES,
               sessionId: this.sessionId,
-              // pi-ai only exposes onResponse after a request succeeds. Capture the
-              // failed response separately so a 429 can honor Retry-After headers,
+              // Not every pi-ai adapter reports failed responses to onResponse. Capture
+              // them at fetch so a 429 can honor Retry-After headers on every API,
               // and capture the transport cause of a rejection while the original
               // Error still exists (issue #234).
               fetch: providerRequestFetch(
@@ -3400,6 +3380,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // have no issuing assistant call to attach to (ADR codemode-sandbox-boundary).
       if (m.nestedParentToolCallId) continue;
       const timestamp = Date.parse(m.createdAt) || Date.now();
+      if (m.id === this.restoredCheckpointAnchor?.entryId) {
+        append(m.id, {
+          role: "assistant", content: [], api, provider: this.model.provider, model: this.model.id,
+          usage: usageToPi(undefined), stopReason: "stop", timestamp,
+        });
+        continue;
+      }
       if (m.role === "system" && m.modelSystem) {
         // An update recorded while a tool ran sits between the call and its
         // result. It keeps the carrier: Pi holds the update until the results
@@ -3555,15 +3542,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (isRecord(checkpoint.details) && checkpoint.details.systemMessageJson) {
       this.systemJournal.rememberCheckpoint(checkpoint.details.systemMessageJson);
     }
+    const anchorId = this.restoredCheckpointAnchor?.checkpointId === checkpoint.id
+      ? this.restoredCheckpointAnchor.entryId
+      : checkpoint.throughMessageId;
     const throughIndex = entries.findIndex(
-      (entry) => entry.id === checkpoint.throughMessageId,
+      (entry) => entry.id === anchorId,
     );
     if (throughIndex < 0) return entries;
     const compactionEntry: CompactionEntry = {
       type: "compaction",
       id: checkpoint.id,
       seq: throughIndex + 1,
-      parentId: checkpoint.throughMessageId,
+      parentId: anchorId,
       timestamp: timestampMs(checkpoint.createdAt),
       summary: checkpoint.summary,
       tokensBefore: checkpoint.tokensBefore,
@@ -5364,6 +5354,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (resume && modelOverride) return fail("Resuming a subagent cannot change its model. Omit `model` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
+        if (resume || args.userRequest !== undefined) await this.loadArchivedTaskHistory();
+        if (cancelled()) return fail(parentEnded);
         const resumeLookup = resume ? this.resolveResumeChain(resume, definition.name) : undefined;
         if (resumeLookup && !resumeLookup.ok) return fail(resumeLookup.message);
         const resumedChain = resumeLookup?.chain;
@@ -6422,6 +6414,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
   }
 
+  private async loadArchivedTaskHistory(): Promise<void> {
+    if (!this.archivedHistory) return;
+    await (this.archiveLoad ??= (async () => {
+      const rows = await readArchivedTaskRows(this.host, this.sessionId);
+      if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
+      const liveIds = new Set(this.transcriptHistory.map(row => row.id));
+      const archived = rows.filter(row => !liveIds.has(row.id));
+      for (let end = archived.length; end > 0;) {
+        const start = Math.max(0, end - 1024);
+        this.transcriptHistory.unshift(...archived.slice(start, end));
+        end = start;
+      }
+      this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
+      this.archivedHistory = false;
+    })().catch(error => { this.archiveLoad = undefined; throw error; }));
+  }
+
   /** `TaskList`: report on the session's delegations (ADR 0089). */
   private buildSubagentListTool(): AgentTool {
     return {
@@ -6432,6 +6441,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
+        await this.loadArchivedTaskHistory();
         const delegations = [...this.delegations.values()].sort(
           (left, right) => left.startedAt - right.startedAt,
         );
@@ -8341,6 +8351,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
 
     this.activeCompaction = checkpoint;
+    const boundary = this.fullEntries.findIndex(entry => entry.id === checkpoint.throughMessageId);
+    if (boundary >= 0) this.fullEntries = this.fullEntries.slice(Math.max(0, boundary - 1)).map((entry, seq) => ({ ...entry, seq }));
+    const keptIds = new Set(this.fullEntries.map(entry => entry.id));
+    const keptRows = this.transcriptHistory.filter(row => keptIds.has(row.id));
+    this.transcriptHistory.splice(0, this.transcriptHistory.length, ...keptRows);
+    this.archivedHistory = true;
+    this.archiveLoad = undefined;
     // A new window means both reminders are available again, matching Codex
     // resetting its `claim_*` flags when the context window turns over.
     this.contextReminderClaimed = false;
@@ -10314,6 +10331,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const closingExtensions = runner?.dispose();
     this.streamSink.dispose();
     this.disposed = true;
+    this.archiveLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
     this.steeringWaitAbort?.abort();

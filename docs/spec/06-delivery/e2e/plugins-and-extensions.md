@@ -17,6 +17,9 @@ frames, forged or stale actions, revoked scopes, native and remote identities.
 Hold hooks across selection, startup, reload and unload, including an action
 that opens a new session. A malformed or stalled provider must not erase a
 healthy sibling. Production process round-trip: `apps/desktop/test/plugin-context-cards.test.mjs`.
+Register an inline card from an unrelated plugin with a declared preset and a
+6.5-row limit. Verify all admitted records are reachable in place, the last row
+dispatches its current grant, and arbitrary row IDs never read native status.
 
 ## E2E-BROWSER-CAPTURE-window-manager-readiness
 
@@ -1262,6 +1265,19 @@ window; opening a normal panel afterward must still work.
   grouping, isolation parity, scope filtering, lifecycle teardown),
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
   is Draft (run only in a capable environment when this surface changes)
+
+## E2E-PLUGIN-file-manager-ssh-agent
+
+- Launch a packaged desktop with an SSH agent containing a disposable key.
+  Add an already-trusted SSH Git remote whose test account accepts only that
+  agent identity. Use a clean local clone with an upstream and a pending
+  fast-forward.
+- Use the bundled File Manager to Fetch and Pull. Verify the tracking ref and
+  local branch move to the expected commits without an authentication prompt.
+- Relaunch without the agent and repeat against the same remote. Verify the
+  remote error is reported and does not change the local branch.
+- Start a development or installed replacement with the same plugin ID.
+  Verify the host does not pass its agent socket to that process.
 
 ## E2E-PLUGIN-file-view-collapse-persists
 

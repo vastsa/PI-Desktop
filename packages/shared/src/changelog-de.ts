@@ -2,6 +2,24 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-03",
+    highlights: [
+      "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
+      "Klicke auf ein Bild in einer Konversation, um es in einer Lightbox über dem Chat anzusehen: Blättere durch die Bilder dieser Nachricht, zoome per Zwei-Finger-Geste oder Zoom-Schaltflächen und verschiebe per Ziehen oder Scrollen.",
+      "Agenten können Screenshots und gespeicherte Bilder direkt in der Konversation anzeigen, statt nur auf die Datei zu verlinken.",
+      "Die Sitzungskontextkarte öffnet sich nur noch bei neuem Kontext von selbst, einmal pro Besuch, und Plugins können darin kompakte Listen anzeigen.",
+      "Kollaborationslisten halten alle Worker-Sitzungen in einem scrollbaren Bereich erreichbar, und die übergeordnete Sitzung zeigt an, wenn untergeordnete Arbeit läuft.",
+      "Benutzerdefinierte Modi mit Agent-Berechtigung können jetzt Kollaborationsnachrichten senden und empfangen.",
+      "LAN-WebUI-Browser folgen jetzt den Werkzeugberechtigungen der Desktop-Sitzung, und neu gekoppelte Geräte können standardmäßig über einzelne Tool-Anfragen entscheiden.",
+      "Die MCP-Einstellungen markieren Server, die übersprungen wurden, weil ein Arbeitsbereich bereits 16 aktive Server hat, und ein älterer Server, der beim Verbinden gestoppt wird, hinterlässt keine offene Verbindung mehr.",
+      "Sehr lange Konversationen öffnen schneller, weil zuerst der aktuelle Kontext und ältere Verläufe erst bei Bedarf geladen werden, und erholen sich sauber nach einem unterbrochenen Speichervorgang.",
+      "Der Arbeitsbereich-Browser zeigt den aktuellen Seitenzustand, sobald seine Symbolleiste erscheint.",
+      "Dock und Taskleiste zeigen keinen Ungelesen-Zähler mehr; Aufgabenergebnisse erscheinen in der Sitzungsseitenleiste und in Systembenachrichtigungen.",
+      "Die Pi-Laufzeit ist auf 1.8.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
+    ],
+  },
+  {
     version: "0.24.0",
     date: "2026-11-24",
     highlights: [

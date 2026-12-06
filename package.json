@@ -1,7 +1,7 @@
 {
   "name": "pi-desktop",
   "private": true,
-  "version": "0.24.0",
+  "version": "0.25.0-beta.2",
   "description": "Local-first AI coding agent desktop client",
   "packageManager": "pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45",
   "engines": {
@@ -32,6 +32,7 @@
     "test:e2e:keep-awake": "node scripts/e2e-keep-awake.mjs",
     "test:e2e:live-voice": "node scripts/e2e-live-voice.mjs",
     "test:e2e:rpc-unicode": "node scripts/e2e-rpc-unicode.mjs",
+    "test:e2e:large-session": "node scripts/e2e-large-session.mjs",
     "test:e2e:tool-result-persistence": "node --max-old-space-size=4096 scripts/e2e-tool-result-persistence.mjs",
     "test:e2e:transcript-cache": "node scripts/e2e-transcript-cache.mjs",
     "test:e2e:review-state": "node scripts/e2e-review-state-persistence.mjs",
@@ -80,6 +81,7 @@
     "test:e2e:browser-local-files": "node scripts/e2e-browser-local-file-access.mjs",
     "test:e2e:session-metadata-reads": "node scripts/e2e-session-metadata-reads.mjs",
     "test:e2e:browser-background": "node scripts/e2e-browser-background.mjs",
+    "test:e2e:browser-audio-mute": "node scripts/e2e-browser-audio-mute.mjs",
     "test:e2e:work-panel-drag": "node scripts/e2e-work-panel-drag.mjs",
     "test:e2e:work-panel-tab-close": "node scripts/e2e-work-panel-tab-close.mjs",
     "test:e2e:supervision": "node scripts/e2e-supervision.mjs",

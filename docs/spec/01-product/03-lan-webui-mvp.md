@@ -33,7 +33,9 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 ## 2. Enable, pair and leave (W01, W06)
 
 1. On Desktop, **Settings → System → LAN WebUI** shows the service off on a
-   fresh install. The user chooses a private IPv4 interface (or loopback) and a
+   fresh install. The user chooses an IPv4 interface address (or loopback)
+   from the candidates: RFC 1918 private ranges plus the RFC 6598 shared/CGNAT
+   range 100.64.0.0/10 (WireGuard tunnels such as Tailscale/Netbird), and
    port, and sees the exact origin after starting. Bind only the selected
    address; never fall back to a wildcard, another adapter, or public
    exposure. IPv6-only networks are outside this first release.
@@ -167,6 +169,11 @@ transcript store, remote provider copy, or browser-owned execution/queue.
 | Shared, authoritative state | Local to each view |
 |---|---|
 | Project/session IDs, membership, labels, pins, archives, transcripts, turns, queue, pending interactions and their resolutions | Selected project/session, route, filters, sidebar expansion, scroll, focus and unsent draft |
+
+When a turn the WebUI admitted ends, Desktop re-reads that session's open
+conversation once, so the phone's prompt appears there. Turns started on Desktop
+already hold their live rows: their end re-reads nothing, whether or not the
+WebUI service is enabled.
 
 The browser API is a small WebUI-specific HTTP surface with JSON responses and same-origin SSE
 change notices (`/v1/projects`, `/v1/sessions`, `/v1/sessions/:id[/history]`,
