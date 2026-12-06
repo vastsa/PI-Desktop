@@ -7,6 +7,17 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
+
 ## E2E-PROVIDER-foreground-cache-warming
 
 - Open two ordinary conversations backed by a synthetic provider that reports
