@@ -5,8 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { isRemoteSession } from "../lib/remote-session-safety";
-import { lookupProjectMeta } from "../lib/sidebar-preferences";
-import { projectPathKey } from "../lib/sidebar-session-groups";
+import { normalizeProjectPath } from "../lib/sidebar-session-groups";
 import {
   KEYBOARD_SHORTCUTS,
   MAX_SESSION_TITLE_LENGTH,
@@ -212,12 +211,12 @@ export function ConversationTopbar({
    */
   const sessionProjectPath = remoteSession ? null : activeSession?.projectPath;
   const projectKey = sessionProjectPath
-    ? projectPathKey(sessionProjectPath)
+    ? normalizeProjectPath(sessionProjectPath)
     : null;
   const project = remoteSession
     ? activeSession?.remoteWorkspaceLabel?.trim() || null
     : projectKey
-      ? lookupProjectMeta(projectMeta, sessionProjectPath)?.name?.trim() || projectName(sessionProjectPath)
+      ? projectMeta[projectKey]?.name?.trim() || projectName(sessionProjectPath)
       : activeSession
         ? null
         : projectName(workspace?.path, workspace?.name);

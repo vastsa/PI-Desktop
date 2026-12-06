@@ -11,14 +11,13 @@ import type {
 } from "@pi-desktop/shared";
 import { isRenderableAttachment, modeForProposalKind } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
-import { projectPathKey, sameProjectPath } from "../../lib/sidebar-session-groups.ts";
+import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
 import {
-  lookupProjectMeta,
   sessionIsArchived,
   sessionIsPinned,
   type ProjectMeta,
   type SessionMeta,
-} from "../../lib/sidebar-preferences.ts";
+} from "../../lib/sidebar-preferences";
 import { preferredFileWorkPanelTab } from "../../lib/work-panel-tabs";
 import type { AppState } from "../app-state";
 
@@ -150,24 +149,28 @@ export function decorateSessions(
 }
 
 export function promoteProjectPath(paths: string[], rawPath: string): string[] {
-  const key = projectPathKey(rawPath);
+  const key = normalizeProjectPath(rawPath);
   if (!key) return paths;
-  const withoutPath = paths.filter((path) => !sameProjectPath(path, rawPath));
+  const withoutPath = paths.filter(
+    (path) => normalizeProjectPath(path) !== key,
+  );
   return [...withoutPath, rawPath];
 }
 
 export function removeProjectPath(paths: string[], rawPath: string): string[] {
-  const key = projectPathKey(rawPath);
-  return key ? paths.filter((path) => !sameProjectPath(path, rawPath)) : paths;
+  const key = normalizeProjectPath(rawPath);
+  return key
+    ? paths.filter((path) => normalizeProjectPath(path) !== key)
+    : paths;
 }
 
 export function upsertWorkspace(
   projects: ProjectWorkspace[],
   workspace: ProjectWorkspace,
 ): ProjectWorkspace[] {
-  const key = projectPathKey(workspace.path);
+  const key = normalizeProjectPath(workspace.path);
   if (!key) return projects;
-  const index = projects.findIndex((item) => sameProjectPath(item.path, workspace.path));
+  const index = projects.findIndex((item) => normalizeProjectPath(item.path) === key);
   if (index < 0) return [...projects, workspace];
   const next = projects.slice();
   next[index] = { ...next[index], ...workspace };
@@ -178,7 +181,8 @@ export function withProjectDisplayName(
   workspace: ProjectWorkspace,
   projectMeta: Record<string, ProjectMeta>,
 ): ProjectWorkspace {
-  const name = lookupProjectMeta(projectMeta, workspace.path)?.name;
+  const key = normalizeProjectPath(workspace.path);
+  const name = key ? projectMeta[key]?.name : undefined;
   return name ? { ...workspace, name } : workspace;
 }
 

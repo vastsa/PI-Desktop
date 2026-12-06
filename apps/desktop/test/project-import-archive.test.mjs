@@ -12,7 +12,7 @@ const [appSource, projectSlice, sessionSlice, settingsImportSource] = await Prom
 
 test("plugin session imports retain project restoration without a Settings session importer", () => {
   assert.match(projectSlice, /restoreProjects: \(paths\) =>/);
-  assert.match(projectSlice, /projectIsArchived\(path, get\(\)\.projectMeta\)/);
+  assert.match(projectSlice, /projectIsArchived\(key, get\(\)\.projectMeta\)/);
   assert.match(sessionSlice, /refreshSessions: async \(options\) =>/);
   assert.match(sessionSlice, /projectPathsForNewSessions\(previousSessions, sessions\.sessions\)/);
   assert.match(sessionSlice, /get\(\)\.restoreProjects/);

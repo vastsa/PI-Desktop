@@ -5,7 +5,7 @@ import {
   type SessionSummary,
 } from "@pi-desktop/shared";
 import { isRemoteSession } from "./remote-session-safety.ts";
-import { normalizeProjectPath, sameProjectPath, sessionArchived, sessionPinned } from "./sidebar-session-groups.ts";
+import { normalizeProjectPath, sessionArchived, sessionPinned } from "./sidebar-session-groups.ts";
 import type { SessionMeta } from "./sidebar-preferences";
 
 // The sidebar can only discover relationships included in the bounded host list.
@@ -55,7 +55,7 @@ export function projectSessionCollaborationSidebarRows(
     const creator = index.get(session.id)?.createdBySession;
     if (!creator || creator.available === false) continue;
     const parent = visible.get(creator.sessionId);
-    if (!parent || !sameProjectPath(parent.projectPath, session.projectPath)) continue;
+    if (!parent || normalizeProjectPath(parent.projectPath) !== normalizeProjectPath(session.projectPath)) continue;
     const hostParent = index.get(parent.id);
     if (!hostParent || hostParent.createdBySession) continue;
     const confirmed = hostParent.createdSessions?.some((ref) =>

@@ -71,8 +71,8 @@ test("sidebar hover refreshes the active project branch without activating a pro
     /refreshProject: async[\s\S]*?\n    openProjectPath:/,
   )?.[0] ?? "";
   assert.match(refreshBlock, /api\.getProject\(\)/);
-  assert.match(refreshBlock, /projectPathKey\(workspace\.path\) !== requestedKey/);
-  assert.match(refreshBlock, /projectPathKey\(state\.activeProjectPath\) !== requestedKey/);
+  assert.match(refreshBlock, /normalizeProjectPath\(workspace\.path\) !== requestedKey/);
+  assert.match(refreshBlock, /normalizeProjectPath\(state\.activeProjectPath\) !== requestedKey/);
   assert.match(refreshBlock, /openProjects: upsertWorkspace\(state\.openProjects, workspace\)/);
 
   assert.match(hoverSource, /refreshProject\(session\.projectPath \?\? ""\)/);

@@ -19,7 +19,7 @@ import { sessionReadLooksEmpty } from "../../lib/session-transcript-read";
 import { isAutomationSession } from "../../lib/session-origin";
 import { sessionIsArchived, type SessionMeta } from "../../lib/sidebar-preferences";
 import {
-  projectPathKey,
+  normalizeProjectPath,
   sessionMatchesProject,
 } from "../../lib/sidebar-session-groups";
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
@@ -418,7 +418,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     beginNavigationIntent: () => navigationIntents.begin(),
     navigationIntentIsCurrent: (intent) => navigationIntents.isCurrent(intent),
     newSessionScopeKey: (projectPath) =>
-      projectPathKey(projectPath) ?? "<temporary>",
+      normalizeProjectPath(projectPath) ?? "<temporary>",
     latestSessionInScope: (sessions, projectPath, sessionMeta) =>
       sessions
         .filter(

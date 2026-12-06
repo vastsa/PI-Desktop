@@ -26,27 +26,6 @@ export function normalizeProjectPath(projectPath?: string | null): string | null
 }
 
 /**
- * Identity key for sidebar maps, preference records, and path equality.
- *
- * The key is the slash-normalized spelling with case preserved, so drive,
- * UNC, WSL, and case-sensitive NTFS paths stay independent until Host
- * resolution proves an alias. Persistence keys do not depend on locale.
- */
-export function projectPathKey(projectPath?: string | null): string | null {
-  return normalizeProjectPath(projectPath);
-}
-
-/** True when two sidebar/project paths share the same normalized spelling. */
-export function sameProjectPath(
-  left?: string | null,
-  right?: string | null,
-): boolean {
-  const a = normalizeProjectPath(left);
-  const b = normalizeProjectPath(right);
-  return a === b;
-}
-
-/**
  * A Host-confirmed project identity for one raw sidebar spelling, produced by
  * Main from native filesystem resolution plus the projects table
  * (`pi-desktop/project/identities`).

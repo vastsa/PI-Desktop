@@ -35,7 +35,7 @@ import {
   type ComposerFileReference,
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
-import { sameProjectPath } from "../../../../lib/sidebar-session-groups";
+import { normalizeProjectPath } from "../../../../lib/sidebar-session-groups";
 
 type UseComposerAttachmentsOptions = {
   inputBlocked: boolean;
@@ -100,7 +100,7 @@ export function useComposerAttachments({
   const addFileLineReference = (reference: FileLineReference, editor: HTMLDivElement) => {
     const state = useAppStore.getState();
     if (isInputBlocked || state.activeSessionId !== activeSessionId || !state.activeProjectPath ||
-        !sameProjectPath(reference.workspace, state.activeProjectPath)) return false;
+        normalizeProjectPath(reference.workspace) !== normalizeProjectPath(state.activeProjectPath)) return false;
     const owner = activeSessionId ?? "";
     const previous = snapshotReferences(owner);
     if (previous.some(item => item.path === reference.path && item.lineRange?.start === reference.start && item.lineRange.end === reference.end)) return true;

@@ -14,9 +14,9 @@ import {
   type ShortcutPlatform,
   type ThinkingLevel,
   type ProjectRecord,
+  normalizeProjectPath,
   type UiMessage,
 } from "@pi-desktop/shared";
-import { sameProjectPath } from "../../../src/lib/project-path.ts";
 import type {
   PluginNativeNotificationInput,
   PluginNativeNotificationResult,
@@ -545,7 +545,8 @@ export function createPluginServices({
     projectId: async (projectPath) => {
       try {
         const result = await getHost()?.call<{ projects: ProjectRecord[] }>("projects.list", undefined, 100);
-        const project = result?.projects.find((entry) => sameProjectPath(entry.path, projectPath));
+        const path = normalizeProjectPath(projectPath);
+        const project = result?.projects.find((entry) => normalizeProjectPath(entry.path) === path);
         return project ? String(project.id) : undefined;
       } catch {
         // Project identity is advisory; the independent scope gate still applies.

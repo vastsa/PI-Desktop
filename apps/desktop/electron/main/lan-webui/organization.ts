@@ -1,6 +1,5 @@
 import type { LanCatalogChangedEvent, LanOrganizationPatch } from "@pi-desktop/shared";
 import { readSidebarBackup, writeSidebarBackup } from "../sidebar-preferences";
-import { projectPathKey } from "../../../src/lib/project-path.ts";
 
 export type LanProjectMeta = { name?: string; pinned?: boolean; archived?: boolean };
 export type LanSessionMeta = { pinned?: boolean; archived?: boolean; manualTitle?: boolean };
@@ -13,9 +12,12 @@ type SidebarRecord = Record<string, unknown> & {
   sessionMeta: Record<string, Record<string, unknown>>;
 };
 
-/** Same identity key as the renderer's sidebar preferences. */
+/** Same normalization as the renderer's sidebar preferences, keyed by path. */
 export function normalizeProjectKey(path: string): string {
-  return projectPathKey(path) ?? "/";
+  let value = path.trim().replace(/\\/g, "/");
+  if (/^\/\/\?\/[A-Za-z]:\//.test(value)) value = value.slice(4);
+  value = value.replace(/(?<![A-Za-z]:)\/+$/, "");
+  return value || "/";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

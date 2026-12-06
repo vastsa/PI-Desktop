@@ -1,12 +1,8 @@
 import type { ProjectWorkspace, SessionSort } from "@pi-desktop/shared";
 export type { SessionSort } from "@pi-desktop/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@pi-desktop/shared";
-import {
-  normalizeProjectPath,
-  projectPathKey,
-  sameProjectPath,
-} from "./project-path.ts";
-export { normalizeProjectPath, projectPathKey, sameProjectPath };
+import { normalizeProjectPath } from "./project-path.ts";
+export { normalizeProjectPath };
 
 export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";
 export type SessionMeta = {
@@ -130,7 +126,7 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
   if (!object(value)) return {};
   const output: Record<string, ProjectMeta> = {};
   for (const [rawPath, raw] of Object.entries(value)) {
-    const key = projectPathKey(rawPath);
+    const key = normalizeProjectPath(rawPath);
     if (!key || !object(raw)) continue;
     const item: ProjectMeta = {};
     const name = normalizeProjectName(raw.name);
@@ -154,7 +150,7 @@ function cleanPaths(value: unknown): string[] {
   const output: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const key = projectPathKey(item);
+    const key = normalizeProjectPath(item);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     output.push(item.trim());
@@ -205,7 +201,7 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
     if (Array.isArray(oldProjectPins)) {
       for (const rawPath of oldProjectPins) {
         if (typeof rawPath !== "string") continue;
-        const path = projectPathKey(rawPath);
+        const path = normalizeProjectPath(rawPath);
         if (path) result.projectMeta[path] = { ...result.projectMeta[path], pinned: true };
       }
     }
@@ -298,41 +294,8 @@ export function lookupProjectMeta(
   meta: Record<string, ProjectMeta>,
   path: string | null | undefined,
 ): ProjectMeta | undefined {
-  const key = projectPathKey(path);
-  if (!key) return undefined;
-  if (Object.prototype.hasOwnProperty.call(meta, key)) return meta[key];
-  for (const [existing, value] of Object.entries(meta)) {
-    if (sameProjectPath(existing, path)) return value;
-  }
-  return undefined;
-}
-
-export function assignProjectMeta(
-  meta: Record<string, ProjectMeta>,
-  path: string,
-  update: ProjectMeta | ((current: ProjectMeta) => ProjectMeta),
-): Record<string, ProjectMeta> {
-  const key = projectPathKey(path);
-  if (!key) return meta;
-  const current = lookupProjectMeta(meta, path) ?? {};
-  const nextValue = typeof update === "function" ? update(current) : { ...current, ...update };
-  const next = { ...meta };
-  for (const existing of Object.keys(next)) {
-    if (sameProjectPath(existing, path)) delete next[existing];
-  }
-  next[key] = nextValue;
-  return next;
-}
-
-export function omitProjectMeta(
-  meta: Record<string, ProjectMeta>,
-  path: string,
-): Record<string, ProjectMeta> {
-  const next = { ...meta };
-  for (const existing of Object.keys(next)) {
-    if (sameProjectPath(existing, path)) delete next[existing];
-  }
-  return next;
+  const key = normalizeProjectPath(path);
+  return key ? meta[key] : undefined;
 }
 
 export function projectIsPinned(path: string, meta: Record<string, ProjectMeta>): boolean {
@@ -369,8 +332,8 @@ export function sortProjects<T extends SidebarProject>(
   return [...projects].sort((a, b) => {
     const pinned = Number(projectIsPinned(b.path, meta)) - Number(projectIsPinned(a.path, meta));
     if (pinned) return pinned;
-    const ak = projectPathKey(a.path) || a.path;
-    const bk = projectPathKey(b.path) || b.path;
+    const ak = normalizeProjectPath(a.path) || a.path;
+    const bk = normalizeProjectPath(b.path) || b.path;
     if (sort === "name") {
       const byName = (a.name || a.path).localeCompare(b.name || b.path, undefined, {
         sensitivity: "base",
@@ -434,7 +397,7 @@ export function listSwitcherProjects(input: {
     openedAt?: number,
   ) => {
     const trimmed = rawPath?.trim();
-    const key = projectPathKey(trimmed);
+    const key = normalizeProjectPath(trimmed);
     if (!trimmed || !key) return;
     if (projectIsArchived(trimmed, input.projectMeta)) return;
     const existing = byKey.get(key);
@@ -462,7 +425,7 @@ export function listSwitcherProjects(input: {
 
   for (const [index, path] of input.openProjectPaths.entries()) {
     const record = input.openProjects.find(
-      (project) => sameProjectPath(project.path, path),
+      (project) => normalizeProjectPath(project.path) === normalizeProjectPath(path),
     );
     add(path, record?.name, index + 1);
   }

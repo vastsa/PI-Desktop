@@ -1,9 +1,8 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { compareProjectGroups } from "./project-order";
 import {
-  projectPathKey,
+  normalizeProjectPath,
   resolveProjectIdentity,
-  sameProjectPath,
   type HostProjectIdentity,
 } from "./project-path";
 import { lookupProjectMeta, type ProjectMeta } from "./sidebar-preferences";
@@ -40,7 +39,7 @@ export function projectEntryKey(
   rawPath?: string | null,
 ): string | null {
   if (identity) return `host-project:${identity.id}`;
-  return projectPathKey(rawPath ?? null);
+  return normalizeProjectPath(rawPath ?? null);
 }
 
 /** Raw sidebar spellings whose Host identity the renderer needs resolved. */
@@ -121,7 +120,7 @@ export function buildProjectEntries(input: ProjectEntriesInput): ProjectEntry[] 
   const add = (rawPath: string, name?: string, branch?: string, open = false) => {
     const identity = identityOf(rawPath);
     const path = identity?.path ?? rawPath;
-    const normalized = projectPathKey(path);
+    const normalized = normalizeProjectPath(path);
     if (!normalized) return;
     const key = projectEntryKey(identity, rawPath)!;
     const existing = byKey.get(key);
@@ -135,8 +134,8 @@ export function buildProjectEntries(input: ProjectEntriesInput): ProjectEntry[] 
     byKey.set(key, {
       path,
       displayPath:
-        openProjects.find((project) => sameProjectPath(project.path, path))?.remote?.path
-        ?? (sameProjectPath(workspace?.path, path) ? workspace?.remote?.path : undefined),
+        openProjects.find((project) => normalizeProjectPath(project.path) === normalizeProjectPath(path))?.remote?.path
+        ?? (normalizeProjectPath(workspace?.path) === normalizeProjectPath(path) ? workspace?.remote?.path : undefined),
       key: normalized,
       name: projectName(path, meta.name ?? name),
       sessions: [],
@@ -147,7 +146,7 @@ export function buildProjectEntries(input: ProjectEntriesInput): ProjectEntry[] 
     });
   };
   for (const path of openProjectPaths) {
-    const record = openProjects.find((project) => sameProjectPath(project.path, path));
+    const record = openProjects.find((project) => normalizeProjectPath(project.path) === normalizeProjectPath(path));
     add(path, record?.name, record?.branch, true);
   }
   if (workspace?.path) add(workspace.path, workspace.name, workspace.branch, true);

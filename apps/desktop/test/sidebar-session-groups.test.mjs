@@ -6,8 +6,6 @@ import {
   normalizeProjectPath,
   projectPathsForNewSessions,
   sessionMatchesProject,
-  sameProjectPath,
-  projectPathKey,
 } from "../src/lib/sidebar-session-groups.ts";
 
 function session(overrides) {
@@ -167,16 +165,16 @@ test("does not treat remote sessions as members of a local project", () => {
 });
 
 test("keeps case-sensitive remote project identities distinct", () => {
-  assert.equal(sameProjectPath("remote-project:alpha", "remote-project:Alpha"), false);
-  assert.equal(projectPathKey("remote-project:Alpha"), "remote-project:Alpha");
-  assert.equal(sameProjectPath("remote::[\"Host\",\"p1\"]", "remote::[\"host\",\"p1\"]"), false);
-  assert.equal(projectPathKey("remote::[\"Host\",\"p1\"]"), "remote::[\"Host\",\"p1\"]");
+  assert.equal((normalizeProjectPath("remote-project:alpha") === normalizeProjectPath("remote-project:Alpha")), false);
+  assert.equal(normalizeProjectPath("remote-project:Alpha"), "remote-project:Alpha");
+  assert.equal((normalizeProjectPath("remote::[\"Host\",\"p1\"]") === normalizeProjectPath("remote::[\"host\",\"p1\"]")), false);
+  assert.equal(normalizeProjectPath("remote::[\"Host\",\"p1\"]"), "remote::[\"Host\",\"p1\"]");
 });
 
 test("keeps case-sensitive local paths independent", () => {
-  assert.equal(sameProjectPath("/srv/App", "/srv/app"), false);
-  assert.equal(projectPathKey("/srv/App"), "/srv/App");
-  assert.equal(projectPathKey("/srv/app"), "/srv/app");
+  assert.equal((normalizeProjectPath("/srv/App") === normalizeProjectPath("/srv/app")), false);
+  assert.equal(normalizeProjectPath("/srv/App"), "/srv/App");
+  assert.equal(normalizeProjectPath("/srv/app"), "/srv/app");
   assert.equal(sessionMatchesProject(session({ projectPath: "/srv/App" }), "/srv/app"), false);
 
   const groups = groupSidebarSessions(
@@ -191,25 +189,22 @@ test("keeps case-sensitive local paths independent", () => {
 
 test("does not fold WSL or case-sensitive NTFS identities by prefix", () => {
   assert.equal(
-    sameProjectPath(
-      "//wsl.localhost/Ubuntu/home/demo/App",
-      "//wsl.localhost/Ubuntu/home/demo/app",
-    ),
+    (normalizeProjectPath("//wsl.localhost/Ubuntu/home/demo/App") === normalizeProjectPath("//wsl.localhost/Ubuntu/home/demo/app",)),
     false,
   );
   assert.equal(
-    projectPathKey("//wsl.localhost/Ubuntu/home/demo/App"),
+    normalizeProjectPath("//wsl.localhost/Ubuntu/home/demo/App"),
     "//wsl.localhost/Ubuntu/home/demo/App",
   );
   assert.equal(
-    projectPathKey("//wsl.localhost/Ubuntu/home/demo/app"),
+    normalizeProjectPath("//wsl.localhost/Ubuntu/home/demo/app"),
     "//wsl.localhost/Ubuntu/home/demo/app",
   );
-  assert.equal(sameProjectPath("C:/Projects/App", "C:/Projects/app"), false);
-  assert.equal(projectPathKey("C:/Projects/App"), "C:/Projects/App");
-  assert.equal(projectPathKey("C:\\Software\\AI"), "C:/Software/AI");
-  assert.equal(sameProjectPath("C:\\Software\\AI", "C:/Software/AI/"), true);
+  assert.equal((normalizeProjectPath("C:/Projects/App") === normalizeProjectPath("C:/Projects/app")), false);
+  assert.equal(normalizeProjectPath("C:/Projects/App"), "C:/Projects/App");
+  assert.equal(normalizeProjectPath("C:\\Software\\AI"), "C:/Software/AI");
+  assert.equal((normalizeProjectPath("C:\\Software\\AI") === normalizeProjectPath("C:/Software/AI/")), true);
   // Persistence keys keep the original case and do not follow the locale.
   assert.equal("I".toLocaleLowerCase("tr"), "ı");
-  assert.equal(projectPathKey("C:/AI"), "C:/AI");
+  assert.equal(normalizeProjectPath("C:/AI"), "C:/AI");
 });

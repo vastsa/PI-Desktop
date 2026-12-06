@@ -4,7 +4,7 @@ import { register } from "node:module";
 import test from "node:test";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { projectPathKey, resolveProjectIdentity } = await import(
+const { normalizeProjectPath, resolveProjectIdentity } = await import(
   "../src/lib/project-path.ts"
 );
 const {
@@ -111,7 +111,7 @@ function sidebarProjectEntries({ labels, sessions, identities }) {
   const add = (rawPath) => {
     const identity = identityOf(rawPath);
     const path = identity?.path ?? rawPath;
-    const normalized = projectPathKey(path);
+    const normalized = normalizeProjectPath(path);
     if (!normalized) return;
     const key = identity ? `host-project:${identity.id}` : normalized;
     if (byKey.has(key)) {
@@ -125,7 +125,7 @@ function sidebarProjectEntries({ labels, sessions, identities }) {
     const identity = identityOf(session.projectPath);
     const key = identity
       ? `host-project:${identity.id}`
-      : projectPathKey(session.projectPath);
+      : normalizeProjectPath(session.projectPath);
     if (!key) continue;
     const entry = byKey.get(key);
     if (entry) entry.sessions += 1;
@@ -353,7 +353,7 @@ test("distinct NTFS/WSL directories stay separate and only the matching one is a
   assert.equal(entries.length, 2);
   const actives = entries.filter((entry) => entry.active);
   assert.equal(actives.length, 1);
-  assert.equal(actives[0].key, projectPathKey("//wsl.localhost/Ubuntu/home/demo/App"));
+  assert.equal(actives[0].key, normalizeProjectPath("//wsl.localhost/Ubuntu/home/demo/App"));
   assert.equal(entries[0].sessions.length, 1);
   assert.equal(entries[1].sessions.length, 1);
 });
