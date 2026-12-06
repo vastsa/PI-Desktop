@@ -562,6 +562,11 @@ Current enforcement:
    toolchain dirs, `HOME` / `USER` / `USERPROFILE`; no provider keys); all
    `pi.*` calls cross an allowlist + permission gateway in the host, and a
    plugin crash only tears down that plugin
+   The [packaged File Manager SSH agent decision](../../adr/bundled-file-manager-ssh-agent.md)
+   permits the built-in File Manager utility process to inherit
+   `SSH_AUTH_SOCK` for noninteractive Git sync. Electron main verifies the
+   resolved package path and plugin ID. Other plugins and MCP servers use
+   the shared allowlist without this variable.
 8. Contributed theme CSS is sanitized in the main process before it reaches the
    renderer (§3.1)
 9. Bus routing is host-owned with declared topics and hard caps (§5.1)
