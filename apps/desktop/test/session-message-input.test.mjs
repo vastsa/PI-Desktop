@@ -32,10 +32,11 @@ test("the dispatch key selects a Host claim, not caller-provided provenance", ()
 });
 
 /** Exercise the registered Desktop IPC handler; only the Host/sidecar and app services are fixtures. */
-function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, revision, pushQueued } = {}) {
+function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = () => response, revision, pushQueued, run = null } = {}) {
   const handlers = new Map();
   const calls = [], sidecarCalls = [], rows = [], events = [];
   const modeInputs = [], observed = [], started = [], finished = [];
+  const rewriteEffects = [];
   const activeTurns = new Map(), completionNoticeTurns = new Set();
   const coordination = createSessionCoordination({
     activeTurns, getMainWindow: () => null, getViewingSessionId: () => null,
@@ -44,7 +45,14 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: params.id, messages: [] } };
+    if (method === "session.getMetadata") return { session: { id: params.id, mode: "agent" } };
+    if (method === "session.get") {
+      if (params.messageLimit !== undefined && params.messageLimit <= 0) {
+        throw Object.assign(new Error("session read window requires positive messageLimit"), { errorCode: "INVALID_PARAMS" });
+      }
+      return { session: { id: params.id, mode: "agent", messages: [] } };
+    }
+    if (method === "modes.get") return { run };
     if (method === "session.beginTurn") return structuredClone(await beginTurn(params));
     if (method === "session.truncateFrom" && revision) return { revision };
     if (method === "session.appendMessage") {
@@ -62,14 +70,14 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
     getHost: () => host, getSidecar: () => sidecar,
     getAgentHostBridge: () => pushQueued ? { queue: { push: pushQueued } } : null,
     modeRuns: { ...builtinModeRuns, prepareTurn(input) { modeInputs.push(input.content); return builtinModeRuns.prepareTurn(input); } },
-    logger: { app() {} }, agentExtensions: { cancelPrompts() {} }, cancelSessionTools() {},
-    persistenceOutbox: { async flush() {} }, dataDir: "/unused-no-attachments",
+    logger: { app() {} }, agentExtensions: { cancelPrompts() {} }, cancelSessionTools() { rewriteEffects.push("cancelTools"); },
+    persistenceOutbox: { async flush() { rewriteEffects.push("flush"); } }, dataDir: "/unused-no-attachments",
     ...coordination, activeTurns, completionNoticeTurns, approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     resolveAgentRuntimeLaunch: async (sessionId) => ({ providerId: "provider", modelId: "model",
       sidecarParams: { sessionId, provider: { modelConfig: { input: ["text"] } } } }),
     finishTurn: async (...args) => { finished.push(args); },
     observePersistedUserMessage: (input) => observed.push(input),
-    emitAgentEvent: (event) => events.push(event), setNotificationViewingSessionId() {},
+    emitAgentEvent: (event) => events.push(event), setNotificationViewingSessionId() { rewriteEffects.push("viewingSession"); },
     optionalWorkspaceRoot: async () => null,
     composerCommandService: { buildComposerCommands: async () => [{ kind: "skill", name: "review", skillId: "review" }] },
     loadComposerTemplatesCached: async () => [],
@@ -77,7 +85,7 @@ function promptFixture({ beginTurn = () => ({ turnId: "turn-1" }), dispatch = ()
   return {
     prompt: handlers.get(IPC.invoke.agentPrompt), abort: handlers.get(IPC.invoke.agentAbort),
     enqueue: handlers.get(IPC.invoke.agentQueuePush),
-    calls, sidecarCalls, rows, events, modeInputs, observed, started, finished, completionNoticeTurns,
+    calls, sidecarCalls, rows, events, modeInputs, observed, started, finished, completionNoticeTurns, activeTurns, rewriteEffects,
   };
 }
 
@@ -121,6 +129,17 @@ test("a ledger task is literal input and cannot acquire a caller's completion id
   assert.deepEqual(f.sidecarCalls[0].params.sessionMessage, task.origin);
   assert.equal(f.sidecarCalls[0].params.content, task.content);
   assert.equal(f.completionNoticeTurns.size, 0);
+});
+
+test("a normal busy Composer message reaches the queue through a valid session read", async () => {
+  const entry = { id: "q-1", status: "queued" };
+  const pushed = [];
+  const f = promptFixture({ pushQueued: async (request) => { pushed.push(request); return entry; } });
+  const request = { sessionId: "target", content: "Send after this turn", userMessageId: "later" };
+  assert.deepEqual(await f.enqueue(request), entry);
+  assert.deepEqual(pushed, [request]);
+  assert.deepEqual(f.sidecarCalls, []);
+  assert.deepEqual(f.rows, []);
 });
 
 test("invalid direct or queued delivery requests never edit history, claim a turn, or fail the named delivery", async () => {
@@ -189,6 +208,24 @@ test("a sidecar error releases the completion notice for its durable turn", asyn
   await assert.rejects(f.prompt(queued), { errorCode: "MODEL_UNAVAILABLE" });
   assert.deepEqual(f.finished, [["target", "error", "MODEL_UNAVAILABLE", { turnId: "turn-1" }]]);
   assert.equal(f.completionNoticeTurns.size, 0);
+});
+
+test("edit and regenerate refuse a composed decision before disturbing the current turn", async () => {
+  for (const kind of ["approval", "start"]) {
+    const f = promptFixture({ run: { workflowDecision: { kind } } });
+    if (kind === "approval") f.activeTurns.set("target", "submitting-turn");
+    const requests = [{ truncateFromMessageId: "original" }, { truncateBefore: 0 }];
+    if (kind === "approval") requests.push({ truncateBefore: 0, startGoal: true });
+    for (const cut of requests) {
+      await assert.rejects(f.prompt({ sessionId: "target", content: "edited", ...cut }), { errorCode: "MODE_CLAIM_REJECTED" });
+    }
+    assert.deepEqual(f.rewriteEffects, []);
+    assert.deepEqual(f.sidecarCalls, []);
+    assert.deepEqual(f.started, []);
+    assert.deepEqual(f.finished, []);
+    assert.equal(f.activeTurns.get("target"), kind === "approval" ? "submitting-turn" : undefined);
+    assert.ok(f.calls.every(c => ["session.get", "settings.get", "modes.get"].includes(c.method)));
+  }
 });
 
 test("a human history replacement keeps the Host revision and the renderer's message ID", async () => {

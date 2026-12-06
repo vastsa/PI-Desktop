@@ -294,8 +294,8 @@ export function createHostQueueStore(
       );
       return result.removed === true;
     },
-    async prioritize(id) {
-      await requireHostRpc(getHost).call("session.queuePrioritize", { id });
+    async prioritize(id, plainInput) {
+      await requireHostRpc(getHost).call("session.queuePrioritize", plainInput ? { id, plainInput } : { id });
     },
     async reorder(id, direction) {
       const result = await requireHostRpc(getHost).call<{ moved?: boolean }>(

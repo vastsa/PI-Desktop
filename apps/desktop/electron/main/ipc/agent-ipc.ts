@@ -1,9 +1,9 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import { modePermissionFor } from "@pi-desktop/shared";
+import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
-import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
+import { isQueuedPlanInterlude, modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
@@ -60,12 +60,23 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
-  modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
+  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
   if (sessionId.startsWith("native-pi:")) {
     throw Object.assign(new Error("Operation is unsupported for native Pi sessions"), { errorCode: "NATIVE_PI_UNSUPPORTED" });
+  }
+}
+
+// This preflight protects the live turn; session.truncateFrom independently
+// checks the persisted decision under the Host lock before changing history.
+async function assertNoPendingWorkflowDecision(host: HostProcess, sessionId: string): Promise<void> {
+  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+  if (run?.workflowDecision) {
+    throw Object.assign(new Error("Resolve the pending workflow decision before editing or regenerating a message"), {
+      errorCode: "MODE_CLAIM_REJECTED",
+    });
   }
 }
 
@@ -138,6 +149,25 @@ export function registerAgentIpc({
       return fn(...args);
     });
   };
+  function canReplaceTurn(bridge: AgentHostBridge, sessionId: string, turnId: string): boolean {
+    return isTurnDispatchable(sessionId, turnId) && !scheduledRunsBySession?.has(sessionId) &&
+      bridge.canReplaceTurn(sessionId, turnId);
+  }
+
+  async function replaceTurn(bridge: AgentHostBridge, currentHost: HostProcess, sessionId: string, turnId: string, mode: string): Promise<boolean> {
+    const { run } = await currentHost.call<ModeRunResult>("modes.get", { sessionId });
+    if (!canReplaceTurn(bridge, sessionId, turnId) || getHost() !== currentHost) return false;
+    if (run?.activeTurnId === turnId) {
+      if (run.modeId !== mode || run.workflowDecision) return false;
+      await currentHost.call("modes.control", {
+        sessionId, runId: run.id, expectedRevision: run.revision, action: "replace",
+      });
+    }
+    const interrupted = await bridge.interruptSessionMessage(sessionId, turnId);
+    if (interrupted && mode === "goal") await modeRuns.resetGoalInput(sessionId);
+    return interrupted;
+  }
+
   handle(IPC.invoke.agentSteer, async (req: AgentSteerRequest) => {
     if (!host || !sidecar) throw new Error("backend unavailable");
     if (
@@ -156,9 +186,24 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
+    const context = await sidecar.call<{ mode: string; projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
       "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
     );
+    if (!voiceOrigin && !context.remoteWorkspace && req.composerMode === context.mode && agentHostBridge &&
+      canReplaceTurn(agentHostBridge, req.sessionId, req.expectedTurnId)) {
+      const bridge = agentHostBridge;
+      const currentHost = host;
+      await modeRuns.assertEnabled(context.mode);
+      await assertNoPendingWorkflowDecision(currentHost, req.sessionId);
+      if (context.mode === "goal") await modeRuns.definitionForPrompt("goal");
+      const entry = await bridge.queue.push({
+        sessionId: req.sessionId, content: req.content,
+        ...(req.messageId ? { userMessageId: req.messageId } : {}),
+        ...(req.attachments ? { attachments: req.attachments } : {}),
+        ...(context.mode === "goal" ? { startGoal: true } : {}),
+      }, async () => { await replaceTurn(bridge, currentHost, req.sessionId, req.expectedTurnId, context.mode); }, true);
+      return { accepted: true, turnId: entry.id, queued: true };
+    }
     const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
     const mcpExpansion = /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
@@ -192,6 +237,7 @@ export function registerAgentIpc({
     };
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
+    await modeRuns.assertEnabled(context.mode);
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
@@ -207,8 +253,10 @@ export function registerAgentIpc({
 
   async function queueGoal(request: AgentQueuePushRequest) {
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    await modeRuns.assertEnabled("goal");
     await modeRuns.definitionForPrompt("goal");
     return agentHostBridge.queue.push(request, async () => {
+      await modeRuns.assertEnabled("goal");
       await modeRuns.replaceGoal(request.sessionId);
       await modeRuns.resetGoalInput(request.sessionId);
     });
@@ -218,6 +266,7 @@ export function registerAgentIpc({
     // Set only on an in-process request built by the Agent Host bridge for a
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
+    const planInterlude = isQueuedPlanInterlude(req);
     const background = backgroundContinuationOrigin(req);
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
@@ -249,6 +298,7 @@ export function registerAgentIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
+      await modeRuns.assertEnabled("agent");
       setNotificationViewingSessionId(req.sessionId);
       return sidecar.call("agent.prompt", {
         sessionId: req.sessionId,
@@ -258,11 +308,23 @@ export function registerAgentIpc({
     }
     if (!host) throw new Error("host unavailable");
     if (background && background.host !== host) throw new Error("Background continuation belongs to an expired Host");
+    const truncateFromMessageId =
+      typeof req.truncateFromMessageId === "string"
+        ? req.truncateFromMessageId.trim()
+        : "";
+    const truncateBefore =
+      typeof req.truncateBefore === "number" &&
+      Number.isFinite(req.truncateBefore) &&
+      req.truncateBefore >= 0
+        ? Math.floor(req.truncateBefore)
+        : undefined;
+    const rewritesHistory = !!truncateFromMessageId || truncateBefore !== undefined;
     if (startGoal && activeTurns.has(req.sessionId)) {
       // Re-queueing under the Desktop principal would drop the ceiling.
       if (permissionCeiling) {
         throw Object.assign(new Error("Session already has an active turn"), { errorCode: ErrorCodes.AGENT_BUSY });
       }
+      if (rewritesHistory) await assertNoPendingWorkflowDecision(host, req.sessionId);
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
     }
@@ -277,7 +339,8 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.AGENT_BUSY,
       });
     }
-    // Install the renderer's prompt-time snapshot before any asynchronous
+    if (rewritesHistory) await assertNoPendingWorkflowDecision(host, req.sessionId);
+    // Install the renderer's prompt-time snapshot before asynchronous turn
     // setup. This closes the gap where a fast completion could beat the
     // effect that reports the active chat session. Missing or mismatched
     // context is deliberately fail-safe.
@@ -303,12 +366,17 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (planInterlude && (session.remoteWorkspace || startGoal || sessionMessageId || voiceOrigin || rewritesHistory)) {
+      throw Object.assign(new Error("Stage queue interlude is no longer available"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+    }
+    // Reject stale selections before regenerate can abort a turn or truncate its history.
+    if (!modeOrigin) await modeRuns.assertEnabled(goalPromptMode(session.mode ?? "agent", req.startGoal));
     if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
       throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
     }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const mcpExpansion = !sessionMessageId && /^\/mcp:\S/.test(req.content)
+    const mcpExpansion = !planInterlude && !sessionMessageId && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
@@ -319,18 +387,8 @@ export function registerAgentIpc({
         )
       : null;
 
-    const truncateFromMessageId =
-      typeof req.truncateFromMessageId === "string"
-        ? req.truncateFromMessageId.trim()
-        : "";
-    const truncateBefore =
-      typeof req.truncateBefore === "number" &&
-      Number.isFinite(req.truncateBefore) &&
-      req.truncateBefore >= 0
-        ? Math.floor(req.truncateBefore)
-        : undefined;
     let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
-    if (truncateFromMessageId || truncateBefore !== undefined) {
+    if (rewritesHistory) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
@@ -435,15 +493,21 @@ export function registerAgentIpc({
     let preparedMode: PreparedModeTurn | undefined;
     let modeDefinition: PreparedModeTurn["definition"] | undefined;
     try {
-      preparedMode = await modeRuns.prepareTurn({
-        sessionId: req.sessionId,
-        turnId: durableTurnId,
-        sessionMode: typeof session.mode === "string" ? session.mode : "agent",
-        content: sessionMessage?.content ?? req.content,
-        origin: modeOrigin ?? "user",
-        startGoal: req.startGoal,
-      });
-      modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+      if (!modeOrigin) await modeRuns.assertEnabled(promptMode);
+      if (planInterlude) {
+        await modeRuns.registerPlanInterlude(req.sessionId, durableTurnId);
+      } else {
+        preparedMode = await modeRuns.prepareTurn({
+          sessionId: req.sessionId,
+          turnId: durableTurnId,
+          sessionMode: typeof session.mode === "string" ? session.mode : "agent",
+          content: sessionMessage?.content ?? req.content,
+          origin: modeOrigin ?? "user",
+          startGoal: req.startGoal,
+          remoteWorkspace: Boolean(session.remoteWorkspace),
+        });
+        modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+      }
     } catch (error) {
       await finishTurn(req.sessionId, modeOrigin ? "aborted" : "error", (error as any)?.errorCode, {
         turnId: durableTurnId,
@@ -464,7 +528,7 @@ export function registerAgentIpc({
     let skillMentions: UiMessage["skillMentions"];
     let agentMentions: UiMessage["agentMentions"];
     const hasSlashToken = !sessionMessage && /(^|\s)\/\S/.test(req.content);
-    if (!sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
+    if (!planInterlude && !sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
@@ -680,7 +744,8 @@ export function registerAgentIpc({
           // The host-created durable turn is the approval identity used by
           // Rust. The runtime must not replace it with a provider-local UUID.
           turnId: durableTurnId,
-          cacheWarmingEligible: !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
+          ...(planInterlude ? { planInterlude: true } : {}),
+          cacheWarmingEligible: !planInterlude && !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
             !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req),
           content: background ? "" : modelContent,
           ...(completion ? { backgroundCompletion: completion } : {}),
@@ -914,6 +979,10 @@ export function registerAgentIpc({
     if (!agentHostBridge) throw new Error("agent host unavailable");
     const sessionMessageId = sessionMessageIdForPrompt(req);
     if (goalStartRequested(req)) return queueGoal(req);
+    if (!host) throw new Error("host unavailable");
+    const { session } = await host.call<{ session?: { mode: string } }>("session.getMetadata", { id: req.sessionId });
+    if (!session) throw Object.assign(new Error("Session not found"), { errorCode: ErrorCodes.NOT_FOUND });
+    await modeRuns.assertEnabled(goalPromptMode(session.mode, req.startGoal));
     return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
   handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
@@ -926,9 +995,25 @@ export function registerAgentIpc({
     await agentHostBridge.queue.remove(req.turnId);
     return { ok: true };
   });
-  handle(IPC.invoke.agentQueuePrioritize, async (req: { turnId: string }) => {
+  handle(IPC.invoke.agentQueuePrioritize, async (req: { turnId: string; sessionId?: string; expectedTurnId?: string; composerMode?: string }) => {
     if (!agentHostBridge) throw new Error("agent host unavailable");
-    await agentHostBridge.queue.prioritize(req.turnId);
+    const bridge = agentHostBridge;
+    const currentHost = host;
+    const currentSidecar = sidecar;
+    const { sessionId, expectedTurnId, composerMode } = req;
+    await bridge.queue.prioritize(req.turnId, currentHost && currentSidecar && sessionId && expectedTurnId && composerMode
+      ? async (entry) => {
+        if (entry.sessionId !== sessionId || !canReplaceTurn(bridge, sessionId, expectedTurnId)) return;
+        const context = await currentSidecar.call<{ mode: string; remoteWorkspace?: unknown }>("agent.steeringContext", { sessionId, expectedTurnId });
+        if (context.remoteWorkspace) return;
+        const mode = entry.startGoal ? "goal" : composerMode;
+        if (context.mode !== mode) return entry.startGoal ? { plainInput: true } : undefined;
+        // A row that was queued as ordinary input does not acquire a Goal intent on promotion.
+        if (mode === "goal" && !entry.startGoal) return;
+        await modeRuns.assertEnabled(mode);
+        await assertNoPendingWorkflowDecision(currentHost, sessionId);
+        return { replace: () => replaceTurn(bridge, currentHost, sessionId, expectedTurnId, mode) };
+      } : undefined);
     return { ok: true };
   });
 
@@ -1032,6 +1117,7 @@ export function registerAgentIpc({
         });
       }
       targetPermissionMode = resolution.targetPermissionMode;
+      await modeRuns.assertEnabled("agent");
     }
     const version =
       typeof resolution?.version === "number" &&

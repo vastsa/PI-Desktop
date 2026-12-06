@@ -40,8 +40,15 @@ export class RuntimeModeState {
   private currentModeId: Mode;
   private currentDefinition?: ModeDefinition;
   private turn?: ModeTurnContext;
+  private queueInterlude = false;
+
+  get isQueueInterlude(): boolean {
+    return this.queueInterlude;
+  }
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
+  private workflowReply?: string;
+  private acceptedWorkflowSummary?: string;
   private enterInjects: string[] = [];
   private compactionInjects: string[] = [];
   /** The context window was compacted at least once (restored or live). */
@@ -87,6 +94,10 @@ export class RuntimeModeState {
     return this.level() === "agent";
   }
 
+  isWorkflowInspect(): boolean {
+    return this.currentDefinition?.composition !== undefined && this.level() === "contract";
+  }
+
   offersAgentModeOnlyTools(): boolean {
     return offersAgentModeOnlyTools(this.currentModeId);
   }
@@ -111,8 +122,11 @@ export class RuntimeModeState {
    * the `on.compaction` injects when the context window was compacted.
    * Returns whether the prompt must be recomposed.
    */
-  async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader): Promise<boolean> {
-    const hadPromptState = Boolean(this.turn);
+  async beginTurn(turn: ModeTurnContext | undefined, read: ModeArtifactReader, queueInterlude = false): Promise<boolean> {
+    const hadPromptState = Boolean(this.turn) || this.queueInterlude;
+    this.queueInterlude = queueInterlude;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.epoch += 1;
     const epoch = this.epoch;
     this.turn = turn && this.currentDefinition ? turn : undefined;
@@ -133,13 +147,38 @@ export class RuntimeModeState {
       this.enterInjects = enter;
       this.compactionInjects = compaction;
     }
-    return hadPromptState || Boolean(this.turn);
+    return hadPromptState || Boolean(this.turn) || this.queueInterlude;
   }
 
   /** The prompt's turn settled; CompleteStage and injects no longer apply. */
   endTurn(): void {
     this.turnActive = false;
     this.closeoutRequests = undefined;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
+  }
+
+  recordWorkflowReply(text: string): void {
+    if (this.activeComposition() && text.trim()) this.workflowReply = Array.from(text).slice(-8192).join("");
+  }
+
+  workflowHandoff(): string | undefined {
+    return this.activeComposition()?.output.history ? this.workflowReply : undefined;
+  }
+
+  acceptWorkflowSummary(summary: string): void {
+    if (this.activeComposition()?.roundReplyFallback && !this.closingOut) this.acceptedWorkflowSummary = summary;
+  }
+
+  takeWorkflowReplyFallback(): string | undefined {
+    const summary = this.acceptedWorkflowSummary;
+    this.acceptedWorkflowSummary = undefined;
+    return this.activeTurn && !this.closingOut && !this.workflowReply ? summary : undefined;
+  }
+
+  private activeComposition() {
+    const turn = this.activeTurn;
+    return turn && this.currentDefinition ? modeStage(this.currentDefinition, turn.stageId)?.composition : undefined;
   }
 
   /**
@@ -194,6 +233,9 @@ export class RuntimeModeState {
 
   /** The mode part of the system prompt. */
   instructions(): string {
+    if (this.queueInterlude) {
+      return "Answer the queued user message from the conversation without tools. The existing Plan will continue separately. Do not implement, resubmit, or change its approval in this reply.";
+    }
     const instructions = composeModeInstructions({
       modeId: this.currentModeId,
       definition: this.currentDefinition,
@@ -214,6 +256,8 @@ export class RuntimeModeState {
     this.inputEdited = false;
     this.turn = undefined;
     this.turnActive = false;
+    this.workflowReply = undefined;
+    this.acceptedWorkflowSummary = undefined;
     this.enterInjects = [];
     this.compactionInjects = [];
   }

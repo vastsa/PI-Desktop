@@ -81,11 +81,15 @@ export type AgentSteerRequest = Pick<
   "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin"
 > & {
   expectedTurnId: string;
+  /** Local Composer selection, compared to the exact live turn before replacing it. */
+  composerMode?: string;
 };
 
 export type AgentPromptResponse = {
   accepted: boolean;
   turnId: string;
+  /** A local Composer replacement was accepted into the durable queue. */
+  queued?: true;
 };
 
 export type AgentExecuteApprovedPlanRequest = {
@@ -271,7 +275,7 @@ export function formatAskToolOutput(
 
 export type AgentEvent =
   | { type: "agent_start" }
-  | { type: "agent_end"; messageIds: string[] }
+  | { type: "agent_end"; messageIds: string[]; workflowHandoff?: string }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
   | { type: "turn_end"; subagentUsage?: MessageUsage }

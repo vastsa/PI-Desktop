@@ -132,6 +132,8 @@ test("sending a Goal returns only its input mode to Agent and keeps newer model 
 
 test("a queued second Goal is explicit and resets the input, while rejected and newer selections remain", async t => {
   const f = fixture(t);
+  const { modesApi } = await import("../src/features/modes/modes-api.ts");
+  t.mock.method(modesApi, "getRun", async () => null);
   f.set({ activeSessionId: "goal", sessions: [{ id: "goal", title: "Task", mode: "goal", thinkingLevel: "high" }], runningSessions: { goal: true } });
   const requests = [];
   t.mock.method(api, "queuePrompt", async request => { requests.push(request); return { id: "queued", ...request }; });
@@ -151,4 +153,34 @@ test("a queued second Goal is explicit and resets the input, while rejected and 
   t.mock.method(api, "queuePrompt", async () => { throw new Error("queue full"); });
   assert.equal(await f.get().sendPrompt("rejected"), false);
   assert.equal(f.get().sessions[0].mode, "goal");
+});
+
+for (const timing of ["pauseAfterTurn", "interrupt", "already-paused"]) test(`select Plan in the Goal session: ${timing}`, async t => {
+  const f = fixture(t);
+  const { modesApi } = await import("../src/features/modes/modes-api.ts");
+  const active = timing !== "already-paused";
+  const run = { sessionId: "same", modeId: "goal", id: "original", revision: 9, composition: {}, state: active ? "running" : "paused", activeTurnId: active ? "old" : undefined };
+  f.set({ activeSessionId: "same", sessions: [{ id: "same", mode: "agent" }], runningSessions: { same: active } });
+  const settled = Promise.withResolvers();
+  const actions = [];
+  t.mock.method(modesApi, "getRun", async () => run);
+  t.mock.method(modesApi, "controlRun", async request => { actions.push(request); await settled.promise; });
+  const config = t.mock.method(api, "configureSession", async (id, fields) => ({ session: { id, ...fields } }));
+  const switching = f.get().configureActiveSession({ mode: "plan", thinkingLevel: "high" }, timing === "interrupt" ? timing : undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  if (active) {
+    assert.equal(config.mock.callCount(), 0);
+    assert.equal(f.get().sessions[0].mode, "agent");
+    assert.deepEqual(actions, [{ sessionId: "same", runId: "original", expectedRevision: 9, action: timing }]);
+    f.set({ runningSessions: {} });
+    settled.resolve();
+  } else assert.deepEqual(actions, []);
+  await switching;
+  assert.equal(config.mock.callCount(), 1);
+  assert.equal(f.get().sessions[0].mode, "plan");
+  const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+  assert.equal(await f.get().sendPrompt("draft the plan"), true);
+  const [request] = prompts.mock.calls[0].arguments;
+  assert.equal(request.sessionId, "same");
+  assert.equal(request.startGoal, false);
 });

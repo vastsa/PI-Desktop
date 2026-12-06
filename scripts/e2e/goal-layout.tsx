@@ -3,7 +3,8 @@ import { flushSync } from "react-dom";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
-import { IPC, type ModeControlRequest, type ModeRun } from "@pi-desktop/shared";
+import { IPC, type ModeControlRequest, type ModeOverlay, type ModeRun } from "@pi-desktop/shared";
+import { ComposerDock } from "../../apps/desktop/src/components/ComposerDock";
 import { ModeRunStatusBar } from "../../apps/desktop/src/features/modes/ModeRunStatusBar";
 import { startModesSync } from "../../apps/desktop/src/features/modes/modes-sync";
 import { goalLayoutServices } from "./fixtures/goal-layout-store";
@@ -69,7 +70,15 @@ let run: ModeRun = {
   elapsedMs: longElapsed, createdAt: "2000-01-01T00:00:00Z", updatedAt: "2000-01-01T00:00:00Z",
 };
 const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+let siblingRun: ModeRun | undefined;
 const requests: ModeControlRequest[] = [];
+const unexpectedRequests: string[] = [];
+const otherSession = "another-layout-session";
+const tasks = [
+  { id: "task-one", sessionId: run.sessionId, command: "fixture background one", state: "running", commandShellId: "test", elapsedMs: 0 },
+  { id: "task-two", sessionId: otherSession, command: "fixture background two", state: "running", commandShellId: "test", elapsedMs: 0 },
+];
+const todos = [{ content: "Fixture checklist step", status: "in_progress", priority: "high" }];
 function emit() {
   for (const listener of listeners.get(IPC.event.modesChanged) ?? []) listener({ sessionId: run.sessionId, run });
 }
@@ -88,9 +97,20 @@ window.piDesktop = {
     let data: unknown;
     if (channel === IPC.invoke.modesCatalog) {
       data = { directory: "/isolated/modes", modes: [], diagnostics: [] };
+    } else if (channel === IPC.invoke.modesRunListOpen) {
+      data = { runs: args[0] === run.sessionId ? (siblingRun ? [siblingRun, run] : [run]) : [] };
     } else if (channel === IPC.invoke.modesRunGet) {
-      if (args[0] !== run.sessionId) throw new Error("Unexpected session read");
-      data = { run };
+      data = { run: args[0] === run.sessionId ? run : null };
+    } else if (channel === IPC.invoke.modesRunReviewArtifact) {
+      data = { artifact: { artifactId: "report", revision: 3, content: objective } };
+    } else if (channel === IPC.invoke.todosGet) {
+      const { sessionId } = args[0] as { sessionId: string };
+      data = { sessionId, todos: sessionId === run.sessionId ? todos : [], revision: 1, updatedAt: now };
+    } else if (channel === IPC.invoke.backgroundTasksList) {
+      data = { tasks, version: 1 };
+    } else if (channel === IPC.invoke.backgroundTasksOutput) {
+      const { id } = args[0] as { id: string };
+      data = { id, state: "running", stdout: id + " output", stderr: "", truncated: false };
     } else if (channel === IPC.invoke.modesRunControl) {
       const request = args[0] as ModeControlRequest;
       if (request.runId !== run.id || request.sessionId !== run.sessionId || request.expectedRevision !== run.revision) {
@@ -103,6 +123,7 @@ window.piDesktop = {
         activeSinceMs: request.action === "resume" ? now : undefined, revision: run.revision + 1 };
       data = { run, continue: false };
     } else {
+      unexpectedRequests.push(channel);
       throw new Error(`Unexpected fixture IPC: ${channel}`);
     }
     return { ok: true as const, data: data as T };
@@ -117,6 +138,106 @@ function Fixture() {
   return <main data-testid="goal-layout" style={{ width: "100%", height: "100%", padding: 8, overflow: "auto" }}>
     <ModeRunStatusBar sessionId={run.sessionId} />
   </main>;
+}
+
+function renderDock(sessionId: string) {
+  flushSync(() => root.render(<I18nextProvider i18n={i18n}>
+    <main style={{ position: "relative", height: "100dvh" }}>
+      <div className="thread-scroll" style={{ height: "100%" }}><div className="thread-content">Fixture transcript</div></div>
+      <ComposerDock variant="docked" sessionId={sessionId} localToolsAllowed>
+        <div className="composer-shell"><textarea className="composer-textarea" data-testid="test-input" aria-label="Fixture input" /></div>
+      </ComposerDock>
+    </main>
+  </I18nextProvider>));
+}
+
+async function dockGeometry(phase: string) {
+  await settle();
+  const dock = element('[data-composer-dock="docked"]');
+  const height = () => Math.round(box(dock).height);
+  const reserve = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--composer-dock-height"));
+  await until(() => height() === reserve(), phase + ": dock height not published");
+  const input = element('[data-testid="test-input"]');
+  const stack = element(".composer-stack");
+  const visible = [...document.querySelectorAll<HTMLElement>('.mode-run-bar, .dock, [data-testid="mode-decision-card"]')];
+  for (const overlay of visible) {
+    check(stack.contains(overlay), phase + ": overlay is outside the measured stack");
+    check(!overlaps(box(overlay), box(input)), phase + ": overlay covers the input");
+    bounded(overlay, phase + "/overlay");
+  }
+  for (let i = 0; i < visible.length; i++) for (let j = i + 1; j < visible.length; j++) {
+    check(!overlaps(box(visible[i]), box(visible[j])), phase + ": overlays overlap");
+  }
+  check(parseFloat(getComputedStyle(element(".thread-content")).paddingBottom) === reserve() + 16,
+    phase + ": transcript reserve was not updated");
+  target(input);
+  measurements.push({ phase, height: height(), reserve: reserve(), overlays: visible.length });
+  return height();
+}
+
+async function exerciseDualDock() {
+  const visibility = (overlays: ModeOverlay[]) => push({ composition: { entry: "work", objective: true, ui: { icon: "target", overlays } } });
+  visibility(["goal", "todo", "background"]);
+  renderDock(run.sessionId);
+  await until(() => Boolean(document.querySelector(".dock-tablist")), "Combined task tabs not loaded");
+  check(document.querySelectorAll(".mode-run-bar, .dock").length === 2, "Goal and task dock must be separate overlays");
+  const sibling: ModeRun = { ...run, id: "layout-plan", modeId: "plan", stageId: "draft", state: "running", revision: 1 };
+  const broadcast = (row: ModeRun) => flushSync(() => {
+    siblingRun = row.state === "stopped" ? undefined : row;
+    for (const listener of listeners.get(IPC.event.modesChanged) ?? []) listener({ sessionId: row.sessionId, run: row });
+  });
+  broadcast(sibling);
+  await until(() => document.querySelectorAll(".mode-run-bar").length === 2, "Second progress panel not visible");
+  check(Boolean(document.querySelector(".dock")), "Second progress panel hid task dock");
+  await dockGeometry("goal-plan-and-tasks");
+  broadcast({ ...sibling, state: "stopped", revision: 2 });
+  check(document.querySelectorAll(".mode-run-bar").length === 1, "Closing Plan hid its sibling Goal");
+  const click = (selector: string) => flushSync(() => element(selector).click());
+  click('.dock-tab[id$="-todo-tab"]');
+  check(element(".dock-panel").textContent?.includes(todos[0].content), "Todo tab lost the checklist");
+  await dockGeometry("todo-expanded");
+  visibility(["todo", "background"]);
+  push({ modeId: "custom-inspection", state: "running", waitReason: undefined });
+  const tray = '[data-testid="mode-decision-card"]';
+  check(!document.querySelector(tray + ", .mode-run-bar"), "Ordinary work must not show a decision or Goal bar");
+  push({ state: "waiting", waitReason: "approval", workflowDecision: { kind: "start" } });
+  await dockGeometry("custom-manual-start");
+  check(box(element(tray)).bottom <= box(element(".dock")).top, "Manual start must be above the task dock");
+  check(element(".dock-panel").textContent?.includes(todos[0].content), "Approval hid the existing todo list");
+  push({ workflowDecision: { kind: "approval", artifactId: "report", artifactRevision: 3, expiresAtMs: Date.now() + 60000 } });
+  await until(() => document.querySelector(".mode-artifact-content")?.textContent === objective, "Immutable report not visible");
+  await dockGeometry("custom-artifact-review");
+  check(box(element(tray)).bottom <= box(element(".dock")).top, "Artifact review must be above the task dock");
+  check(box(element(".dock")).bottom <= box(element('[data-testid="test-input"]')).top, "Task dock must remain above composer input");
+  push({ state: "running", waitReason: undefined, workflowDecision: undefined });
+  check(!document.querySelector(tray + ", .mode-run-bar"), "Decision tray did not disappear after settlement");
+  click('.dock-tab[id$="-tasks-tab"]');
+  await until(() => Boolean(document.querySelector(".task-main")), "Task panel did not open");
+  const taskHeight = await dockGeometry("tasks-expanded");
+  click(".task-main");
+  await until(() => document.querySelector(".task-output")?.textContent?.includes("task-one output") === true, "Task output did not load");
+  check(await dockGeometry("output-expanded") > taskHeight, "Expanded task log was not measured");
+  click(".dock-toggle");
+  await until(() => element(".dock-toggle").getAttribute("aria-expanded") === "false", "Task dock did not collapse");
+  await dockGeometry("tasks-collapsed");
+  renderDock(otherSession);
+  await until(() => document.querySelector(".dock-header .dock-live") !== null, "Other session task did not load");
+  check(!document.querySelector(".task-output, .mode-run-bar, .dock-tablist"), "Prior session overlays leaked after switching");
+  click(".dock-toggle");
+  check(element(".task-command").textContent === tasks[1].command, "Task dock rendered the wrong session");
+  await dockGeometry("other-session");
+  renderDock(run.sessionId);
+  await until(() => Boolean(document.querySelector(".dock-tablist")), "Original task dock did not restore");
+  visibility(["goal"]);
+  check(!document.querySelector(".dock") && document.querySelector(".mode-run-bar"), "Goal-only view retained the task overlay");
+  await dockGeometry("tasks-hidden");
+  visibility(["goal", "background"]);
+  await until(() => Boolean(document.querySelector(".dock-live")), "Task did not remain running when restored");
+  click(".dock-toggle");
+  check(element(".task-row").dataset.state === "running" && element(".task-command").textContent === tasks[0].command,
+    "Changing overlays or sessions changed the running task");
+  check(!document.querySelector(".dock-tablist"), "Hidden Todo still has a tab");
+  await dockGeometry("background-restored");
 }
 function label(key: string) { return i18n.t(`modes.run.${key}`); }
 function button(key: string): HTMLButtonElement {
@@ -207,7 +328,17 @@ const probe = {
       check(input.value === objective, "Long objective changed in the edit form");
       bounded(input, "Long objective editor"); bounded(element(".mode-run-edit"), "Run edit form");
       geometry("edit");
-    } else if (key === "stop" || key === "remove") {
+    } else if (key === "objective") {
+      const trigger = button(key);
+      const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+      check((trigger.getAttribute("aria-expanded") === "true") === Boolean(panel), "Disclosure state mismatch");
+      if (panel) {
+        check(panel.querySelector("p")?.textContent === objective, "Initial request text changed");
+        check(box(panel).top >= box(trigger).bottom && panel.scrollHeight > panel.clientHeight, "Long objective must scroll below the header");
+        bounded(panel, "Objective details");
+        geometry("details");
+      }
+    } else if (key === "remove") {
       check(Boolean(document.querySelector(".mode-run-confirm[role='alert']")), `${key}: confirmation missing`);
       geometry(`${key}-confirmation`);
     } else if (key === "cancelEdit") {
@@ -215,6 +346,14 @@ const probe = {
     } else if (key === "cancel") {
       check(!document.querySelector(".mode-run-confirm"), "Confirmation cancel failed");
     }
+  },
+  async previewDecision() {
+    push({ modeId: "document-review", state: "waiting", waitReason: "approval", activeTurnId: undefined,
+      composition: { entry: "work", objective: false, ui: { icon: "clipboard", overlays: ["todo", "background"] } },
+      workflowDecision: { kind: "approval", artifactId: "report", artifactRevision: 3, expiresAtMs: Date.now() + 60000 } });
+    renderDock(run.sessionId);
+    await until(() => Boolean(document.querySelector(".mode-artifact-content") && document.querySelector(".dock-tablist")), "Review preview did not mount");
+    await settle();
   },
   async clockStart() {
     push({ state: "running", elapsedMs: 5000, activeSinceMs: now }); await settle();
@@ -237,6 +376,8 @@ const probe = {
     check(elapsedText() === seconds(0) && intervals.size === 0, "Legacy replacement inferred time or leaked timer");
     push({ id: "active-replacement", state: "running", elapsedMs: 3000, activeSinceMs: now }); await settle();
     check(elapsedText() === seconds(3) && intervals.size === 1, "Replacement run did not initialize its timer");
+    await exerciseDualDock();
+    check(unexpectedRequests.length === 0, "Views sent unexpected or destructive IPC: " + unexpectedRequests.join(", "));
     flushSync(() => root.unmount()); disposeSync?.();
     check(intervals.size === 0, "Unmount leaked timer");
     const before = callbacks; await advance(5000);

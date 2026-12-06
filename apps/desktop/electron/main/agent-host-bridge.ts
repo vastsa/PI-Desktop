@@ -2,12 +2,14 @@ import {
   AgentHost,
   RacpError,
   TRUSTED_MODE_ORIGIN,
+  QUEUED_MODE_INTERLUDE,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
   type TrustedModeOrigin,
   type ApprovalPort,
   type Principal,
   type QueueEntryView,
+  type QueuePromotion,
   type RuntimePort,
   type SubscriptionSink,
   type TurnStartRequest,
@@ -33,7 +35,7 @@ import type {
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
-import { modeContinuationRequest } from "./runtime/mode-runs";
+import { modeContinuationRequest, queuedPlanInterludeRequest, type ModeRunCoordinator } from "./runtime/mode-runs";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -67,6 +69,7 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
+  queuedTurnDisposition?: ModeRunCoordinator["queuedTurnDisposition"];
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
   log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
@@ -110,6 +113,18 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
   };
 
   const runtime: RuntimePort = {
+    ...(options.queuedTurnDisposition ? {
+      async queuedTurnDisposition(record) {
+        try {
+          return await options.queuedTurnDisposition?.(record.sessionId,
+            record.principalSubject === DESKTOP_PRINCIPAL.subject && !record.startGoal &&
+            !record.sessionMessageId && !record.voiceOrigin) ?? "dispatch";
+        } catch (error) {
+          options.log("warn", "could not check the queued turn boundary", { sessionId: record.sessionId, error: String(error) });
+          return "hold";
+        }
+      },
+    } : {}),
     async prompt(request: TurnStartRequest) {
       const dispatchId = sessionMessageIdForPrompt(request);
       try {
@@ -149,6 +164,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const modeOrigin = request[TRUSTED_MODE_ORIGIN];
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
+        if (request[QUEUED_MODE_INTERLUDE]) queuedPlanInterludeRequest(promptRequest);
         const result = (await options.invoke(options.channels.agentPrompt, [
           modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin) : promptRequest,
         ])) as { accepted?: boolean; turnId: string };
@@ -279,7 +295,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   /** The desktop's queue operations, all under the owner principal. */
   const queue = {
-    async push(request: AgentQueuePushRequest, onGoalAccepted?: () => Promise<void>): Promise<QueuedTurnSummary> {
+    async push(request: AgentQueuePushRequest, onAccepted?: () => Promise<void>, prioritize = false): Promise<QueuedTurnSummary> {
       const params = {
         sessionId: request.sessionId,
         admission: "queue" as const,
@@ -294,17 +310,15 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         },
         context: { requestId: `desktop-queue-${Date.now().toString(36)}` },
       };
-      const result = await forIpc(() => request.startGoal
-        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, async () => {
-          try {
-            await onGoalAccepted?.();
-          } catch (error) {
-            // Acceptance is already durable. Keep the queued Goal available;
-            // dispatch rechecks replacement before starting its new run.
-            options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
-          }
-        })
-        : agentHost.startTurn(DESKTOP_PRINCIPAL, params));
+      const result = await forIpc(() => agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, onAccepted && (async (promote) => {
+        try {
+          if (prioritize) await promote();
+          await onAccepted();
+        } catch (error) {
+          // Acceptance is already durable. Keep the input queued on interruption failure.
+          options.log("warn", "accepted input could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
+        }
+      })));
       const entry = agentHost.queueEntries(request.sessionId).find((candidate) => candidate.turn.id === result.turn.id);
       return entry ? toQueueSummary(entry) : {
         id: result.turn.id,
@@ -329,8 +343,8 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async cancelSessionMessage(sessionId: string, messageId: string): Promise<boolean> {
       return forIpc(() => agentHost.cancelSessionMessage(DESKTOP_PRINCIPAL, sessionId, messageId));
     },
-    async prioritize(turnId: string): Promise<void> {
-      await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId));
+    async prioritize(turnId: string, prepare?: (entry: { sessionId: string; startGoal?: boolean }) => Promise<QueuePromotion | undefined>): Promise<void> {
+      await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId, prepare));
     },
     async reorder(
       turnId: string,
@@ -355,9 +369,10 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         context: { requestId: `background-continuation-${continuation.id}` },
       });
     },
-    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string) {
+    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string, afterQueuedInterlude = false) {
       return forIpc(() => agentHost.startTurn(DESKTOP_PRINCIPAL, {
         [TRUSTED_MODE_ORIGIN]: origin,
+        afterQueuedInterlude,
         sessionId,
         admission: "reject_if_busy",
         input: { text: content },
@@ -465,6 +480,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       const result = await options.invoke(channel, [{ sessionId: input.sessionId, turnId: input.expectedTurnId }]) as { requested?: boolean; aborted?: boolean; ok?: boolean } | undefined;
       const accepted = input.urgency === "graceful" ? result?.requested === true : result?.aborted === true || result?.ok === true;
       return accepted ? { status: "requested" } : { status: "stale-target" };
+    },
+    canReplaceTurn(sessionId: string, turnId: string): boolean {
+      return agentHost.canReplaceTurn(sessionId, turnId, DESKTOP_PRINCIPAL.subject);
     },
     /** A ledger stores the actual durable turn, which can differ from a queue ID. */
     async interruptSessionMessage(sessionId: string, turnId: string): Promise<boolean> {

@@ -80,7 +80,40 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut response = json!({ "run": run_value(run.as_ref()) });
+            if let Some(run) = &run {
+                if mode_runs::run_has_stage_transition(&st.db, run).map_err(error)? {
+                    response["hasStageTransition"] = json!(true);
+                }
+            }
+            return Ok(response);
+        }
+        "modes.listOpen" => {
+            let p: SessionParams = parse(params)?;
+            let runs = mode_runs::list_open(&st.db, &p.session_id).map_err(error)?;
+            return Ok(json!({"runs": runs.iter().map(ModeRun::wire).collect::<Vec<_>>() }));
+        }
+        "modes.enterPlan" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct EnterPlanParams {
+                session_id: String,
+                turn_id: String,
+                run_id: String,
+                objective: String,
+                mode_snapshot: Value,
+            }
+            let p: EnterPlanParams = parse(params)?;
+            let workspace = local_workspace(st, &p.session_id)?;
+            let start = mode_runs::StartParams {
+                session_id: p.session_id,
+                turn_id: p.turn_id,
+                input: p.objective.trim().into(),
+            };
+            let result =
+                mode_runs::enter_plan(&st.db, &workspace, start, &p.run_id, &p.mode_snapshot)
+                    .map_err(error)?;
+            (result.wire(), Some(result.run))
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;
@@ -90,6 +123,8 @@ pub(super) async fn handle(
                     .get("modeSnapshot")
                     .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;
                 mode_runs::start_goal(&st.db, &workspace, p, value)
+            } else if let Some(value) = params.get("modeSnapshot") {
+                mode_runs::start_builtin(&st.db, &workspace, p, value)
             } else {
                 mode_runs::start(&st.db, &workspace, p)
             }
@@ -134,6 +169,21 @@ pub(super) async fn handle(
         "modes.settleReturn" => {
             let result = mode_runs::settle_return(&st.db, parse(params)?).map_err(error)?;
             return Ok(result.wire());
+        }
+        "modes.reviewArtifact" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ReviewParams {
+                session_id: String,
+                run_id: String,
+                artifact_revision: i64,
+            }
+            let p: ReviewParams = parse(params)?;
+            local_workspace(st, &p.session_id)?;
+            let artifact =
+                mode_runs::review_artifact(&st.db, &p.session_id, &p.run_id, p.artifact_revision)
+                    .map_err(error)?;
+            return Ok(json!({ "artifact": artifact }));
         }
         "modes.resolve" => {
             let result = mode_runs::resolve(&st.db, parse(params)?).map_err(error)?;

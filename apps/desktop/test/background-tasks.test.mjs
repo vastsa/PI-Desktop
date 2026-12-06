@@ -100,16 +100,14 @@ test("the registry keeps output bounded and stops everything on shutdown", () =>
 test("the renderer container lists tasks, offers output and stop, and mounts above the composer input", () => {
   assert.match(controller, /api\.backgroundTasksList\(\)/);
   assert.match(controller, /api\.backgroundTasksStop\(id\)/);
-  // The shared container is the only composer surface for tasks now.
-  assert.match(composer, /import \{ TaskDock \} from "\.\/TaskDock";/);
-  assert.match(composer, /<TaskDock sessionId=\{activeSessionId\} \/>/);
-  assert.doesNotMatch(composer, /BackgroundTasksBar/);
-  // It renders before the composer shell (above the input, not inside it).
-  const dockIndex = composer.indexOf("<TaskDock sessionId={activeSessionId} />");
-  const shellIndex = composer.indexOf('className={`composer-shell');
-  assert.ok(dockIndex > 0 && shellIndex > dockIndex, "container must precede the composer shell");
-  // The todo side is gated exactly as the todo dock was.
-  assert.match(composer, /activeSessionId && localToolsAllowed \? <TaskDock/);
+  // The shell is a child of the gated stack. The dock render test exercises
+  // its ordering, with and without a session or local tools.
+  const stack = composer.match(/<ComposerDock\b([^>]*)>([\s\S]*?)<\/ComposerDock>/);
+  assert.ok(stack, "composer mounts the dock");
+  assert.match(stack[1], /sessionId=\{activeSessionId\}/);
+  assert.match(stack[1], /localToolsAllowed=\{localToolsAllowed\}/);
+  assert.match(stack[2], /className=\{`composer-shell/);
+  assert.doesNotMatch(composer, /<TaskDock\b|BackgroundTasksBar/);
 });
 
 test("the api layer names the wire channels for list, output, stop, and the change event", () => {

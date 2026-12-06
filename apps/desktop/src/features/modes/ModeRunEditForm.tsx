@@ -11,18 +11,23 @@ import { modeRunDraft, modeUpdateRequest, type ModeRunDraft } from "./mode-run-m
 export function ModeRunEditForm({
   run,
   busy,
+  budgetOnly = false,
   onSave,
   onCancel,
 }: {
   run: ModeRun;
   busy: boolean;
+  budgetOnly?: boolean;
   onSave: (request: ModeUpdateRequest) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const [draft, setDraft] = useState<ModeRunDraft>(() => modeRunDraft(run));
-  const request = modeUpdateRequest(run, draft);
+  const edit = modeUpdateRequest(run, draft);
+  const request = budgetOnly && edit && edit !== "invalid"
+    ? (edit.budget ? { sessionId: run.sessionId, runId: run.id, expectedRevision: run.revision, budget: edit.budget } : null)
+    : edit;
   const invalid = request === "invalid";
   const set = (field: keyof ModeRunDraft) => (value: string) => setDraft((current) => ({ ...current, [field]: value }));
 
@@ -50,7 +55,7 @@ export function ModeRunEditForm({
       onKeyDown={onKeyDown}
       data-testid="mode-run-edit"
     >
-      <label className="mode-run-edit-field mode-run-edit-objective" htmlFor={`${id}-input`}>
+      {!budgetOnly && <label className="mode-run-edit-field mode-run-edit-objective" htmlFor={`${id}-input`}>
         <span>{t("modes.run.objective")}</span>
         <Textarea
           id={`${id}-input`}
@@ -60,7 +65,7 @@ export function ModeRunEditForm({
           aria-invalid={!draft.input.trim()}
           onChange={(event) => set("input")(event.target.value)}
         />
-      </label>
+      </label>}
       <div className="mode-run-edit-budget">
         {(["maxTurns", "maxTokens"] as const).map((field) => (
           <label key={field} className="mode-run-edit-field" htmlFor={`${id}-${field}`}>

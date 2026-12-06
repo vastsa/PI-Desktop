@@ -1286,8 +1286,8 @@ export const api = {
     invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId }),
   removeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
-  prioritizeQueuedPrompt: (turnId: string) =>
-    invoke(IPC.invoke.agentQueuePrioritize, { turnId }),
+  prioritizeQueuedPrompt: (turnId: string, target?: { sessionId: string; expectedTurnId: string; composerMode: string }) =>
+    invoke(IPC.invoke.agentQueuePrioritize, { turnId, ...target }),
   reorderQueuedPrompt: (turnId: string, direction: "up" | "down") =>
     invoke<{ moved: boolean }>(IPC.invoke.agentQueueReorder, { turnId, direction }),
   getStatus: (sessionId: string) =>

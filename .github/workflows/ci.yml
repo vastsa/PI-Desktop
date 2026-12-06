@@ -180,6 +180,13 @@ jobs:
           node scripts/e2e-goal-run-repairs.mjs
           node scripts/e2e-goal-completion.mjs
 
+      - name: Run composed Plan entry and queued turns Electron E2E
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+          PI_DESKTOP_HOST_BIN: ${{ github.workspace }}/target/debug/pi-desktop-host-core
+          PI_DESKTOP_ELECTRON_BIN: ${{ github.workspace }}/apps/desktop/node_modules/electron/dist/electron
+        run: xvfb-run --auto-servernum node scripts/e2e-composed-plan-queue.mjs
+
       - name: Run background completion Host/process E2E
         run: pnpm test:e2e:background-continuation
 
@@ -220,6 +227,8 @@ jobs:
         env:
           DEBUG_E2E: "1"
         run: xvfb-run --auto-servernum pnpm test:e2e:trusted-extensions
+      - name: Run composer mode and permission menu interactions
+        run: xvfb-run --auto-servernum node --test apps/desktop/test/e2e/composer-mode-menu.test.mjs
       - name: Run editable context menu interaction test
         run: xvfb-run --auto-servernum sh -c 'openbox >/dev/null 2>&1 & exec node --test apps/desktop/test/editable-context-menu-user-path.test.mjs'
       - name: Run MCP market owner E2E

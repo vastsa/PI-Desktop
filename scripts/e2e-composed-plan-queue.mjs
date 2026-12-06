@@ -1,0 +1,428 @@
+#!/usr/bin/env node
+/** Exercise the composed workflows in an isolated Desktop with a loopback provider. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { APP_VERSION, PROTOCOL_VERSION, modeRecipeSource, parseComposedModeDefinition } from "@pi-desktop/shared";
+import { parse, stringify } from "yaml";
+import { HostProcess } from "../packages/host-runtime/dist/host-process.js";
+
+const scratch = realpathSync(process.env.PI_SCRATCH_DIR);
+const testRoot = mkdtempSync(join(scratch, "plan-queue-e2e-"));
+const dataDir = join(testRoot, "Host");
+const hostBinary = realpathSync(process.env.PI_DESKTOP_HOST_BIN);
+const desktopBinary = realpathSync(process.env.PI_DESKTOP_ELECTRON_BIN);
+const desktopEntry = fileURLToPath(new URL("../apps/desktop", import.meta.url));
+const osEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  ["path", "systemroot", "windir", "comspec", "pathext", "systemdrive", "username", "display", "xauthority", "chrome_devel_sandbox"].includes(key.toLowerCase())));
+const paths = { HOME: testRoot, USERPROFILE: testRoot, APPDATA: join(testRoot, "Roaming"),
+  LOCALAPPDATA: join(testRoot, "Local"), TEMP: join(testRoot, "Temp"), PI_DESKTOP_AGENTS_DIR: join(testRoot, "Agents"),
+  PI_CODING_AGENT_DIR: join(testRoot, "CodingAgent") };
+const work = join(testRoot, "workspace");
+for (const dir of [...Object.values(paths), work, dataDir]) mkdirSync(dir, { recursive: true });
+const env = { ...osEnv, ...paths, TMP: paths.TEMP, TMPDIR: paths.TEMP,
+  PI_DESKTOP_DATA_DIR: dataDir, PI_DESKTOP_HOST_BIN: hostBinary };
+const customSource = modeRecipeSource("plan", { id: "aaa", label: "Aaa" });
+const manualSource = modeRecipeSource("plan", { id: "aaa-manual", label: "Aaa manual" })
+  .replace("onPass: {stage: implement, approval: none}", "onPass: {stage: implement, approval: manual}");
+const terminalRecipe = parse(modeRecipeSource("plan", { id: "aaa-terminal", label: "Aaa terminal" }));
+terminalRecipe.stages.draft.next.onPass = "finish";
+delete terminalRecipe.stages.implement;
+const terminalSource = stringify(terminalRecipe);
+const queuedScenarios = ["agent", "approve", "reject", "custom-approve", "custom-reject", "manual", "terminal"];
+const immediateScenarios = ["replace-agent", "replace-plan-row", "replace-goal", "append-agent", "append-agent-row"];
+const scenarios = [...queuedScenarios, ...immediateScenarios, "enter", "disabled", "revoked"];
+const records = [];
+let failure;
+let flow;
+const server = createServer(async (req, res) => {
+  try {
+    assert.deepEqual([req.method, req.url], ["POST", "/v1/chat/completions"]);
+    let json = "";
+    for await (const chunk of req) json += chunk;
+    const body = JSON.parse(json);
+    const system = body.messages.filter(({ role }) => ["developer", "system"].includes(role)).map(({ content }) =>
+      typeof content === "string" ? content : content.map(({ text }) => text).join(" ")).join("\n");
+    const stage = system.includes("Answer the queued user message from the conversation without tools.") ? "interlude"
+      : system.includes("You are implementing an approved plan.") ? "implement"
+      : system.includes("You are drafting a plan.") ? "draft" : "agent";
+    const tools = (body.tools ?? []).map(({ function: tool }) => tool.name);
+    const lastUser = body.messages.findLast(({ role }) => role === "user");
+    const user = typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content);
+    const count = records.length - flow.start;
+    assert.equal(stage, flow.order[count], `${flow.name}: unexpected request ${count + 1}`);
+    let text = `${flow.name}: ${stage} reply`;
+    if (flow.name === "agent" && count === 0) text = "Agent initial reply";
+    let toolCalls;
+    if (flow.name === "enter" && count === 0) {
+      assert.ok(tools.includes("EnterPlanMode"));
+      const writes = ["before-entry.txt", "after-entry.txt"].map((path) => ({ name: "Write", arguments: JSON.stringify({ path, content: "must not be written" }) }));
+      text = undefined;
+      toolCalls = [writes[0], { name: "EnterPlanMode", arguments: JSON.stringify({ objective: "Draft the handoff objective" }) }, writes[1]]
+        .map((call, index) => ({ index, id: "entry-" + index, type: "function", function: call }));
+    } else if (flow.name === "revoked" && count === 0) {
+      assert.ok(tools.includes("EnterPlanMode"));
+      text = undefined;
+      toolCalls = [{ index: 0, id: "revoked-entry", type: "function", function: {
+        name: "EnterPlanMode", arguments: JSON.stringify({ objective: "Must not take over" }),
+      } }];
+    } else if (flow.name === "disabled" || flow.name === "revoked") {
+      assert.ok(!tools.includes("EnterPlanMode"));
+    } else if (stage === "draft") {
+      assert.ok(tools.includes("CompleteStage"));
+      assert.ok(!tools.includes("Write"));
+      const revision = flow.name.endsWith("reject") && count > 0 ? 2 : 1;
+      if (revision === 2) assert.match(system, /Revision fixture feedback/);
+      if (flow.name === "enter") {
+        assert.match(system, /Draft the handoff objective/);
+        assert.ok(!tools.includes("SubmitPlan"));
+      }
+      text = undefined;
+      toolCalls = [{ index: 0, id: `submit-${records.length}`, type: "function", function: {
+        name: "CompleteStage", arguments: JSON.stringify({ summary: `Draft ${revision}`, artifacts: { plan: `# Exact plan ${revision}\n\nReview the fixture.` } }),
+      } }];
+    } else if (stage === "implement") {
+      assert.ok(tools.includes("Write"));
+      assert.ok(system.includes(`Exact plan ${flow.approved}`), "Only the approved immutable revision authorizes work");
+      if (flow.name === "enter") assert.match(system, /enter initial user request/);
+    } else if (stage === "interlude") {
+      assert.deepEqual(tools, [], "An independent reply cannot execute or submit a Plan");
+      assert.ok(!system.includes("<workflow-inputs>"));
+      assert.ok(user.includes(`${flow.name} queued message`));
+    }
+    records.push({ stage, user });
+    if (count === 0 && flow.release) await flow.release.promise;
+    if (count === 1 && flow.releaseReplacement) await flow.releaseReplacement.promise;
+    if (stage === "interlude" && flow.releaseInterlude) await flow.releaseInterlude.promise;
+    if (stage === "draft" && flow.releaseDraft) await flow.releaseDraft.promise;
+    const response = { id: `fixture-${records.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
+      choices: [{ index: 0, delta: { role: "assistant", content: text, tool_calls: toolCalls }, finish_reason: toolCalls ? "tool_calls" : "stop" }],
+      usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 } };
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`);
+  } catch (error) {
+    failure ??= error;
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Invalid request for offline fixture" } }));
+  }
+});
+
+let seed;
+let child;
+let socket;
+let output = "";
+let seq = 0;
+let appClosed;
+async function until(label, attempt, ms = 25_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (failure) throw failure;
+    if (child?.exitCode !== null && child?.exitCode !== undefined) throw Error(`Desktop exited while waiting for ${label}`);
+    const result = await attempt();
+    if (result) return result;
+    await delay(50);
+  }
+  throw Error(`Timed out: ${label}`);
+}
+async function evaluate(expression) {
+  const id = ++seq;
+  const reply = once(socket, "message", { signal: AbortSignal.timeout(18_000) });
+  socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
+  const result = JSON.parse((await reply)[0].data);
+  assert.equal(result.id, id);
+  assert.ok(!result.error && !result.result.exceptionDetails, JSON.stringify(result));
+  return result.result.result.value;
+}
+function raw(method, ...args) {
+  return evaluate(`window.piDesktop.invoke(window.piDesktop.channels.invoke[${JSON.stringify(method)}], ...${JSON.stringify(args)})`);
+}
+async function ipc(method, ...args) {
+  const result = await raw(method, ...args);
+  assert.equal(result?.ok, true, `${method}: ${JSON.stringify(result)}`);
+  return result.data;
+}
+const readRun = async (id) => (await ipc("modesRunGet", id)).run;
+const readQueue = async (id) => (await ipc("agentQueueList", { sessionId: id })).entries;
+const readSession = async (id) => (await ipc("sessionGet", id)).session;
+function decide(sessionId, run, action, artifactRevision, feedback) {
+  return ipc("modesRunResolve", { sessionId, runId: run.id, expectedRevision: run.revision, action, artifactRevision, feedback });
+}
+async function nextDecision(id, revision) {
+  return until(`artifact decision ${revision}`, async () => {
+    const run = await readRun(id);
+    return !run?.activeTurnId && run?.workflowDecision?.kind === "approval" && run.workflowDecision.artifactRevision === revision && run;
+  });
+}
+
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  seed = new HostProcess({ binaryPath: hostBinary, dataDir, env, onStderr() {} });
+  await seed.handshake();
+  assert.equal(seed.isAvailable(), true);
+  await seed.call("workspace.set", { path: work });
+  const { provider } = await seed.call("providers.create", { name: "Offline fixture", vendorKey: "custom", type: "openai_compatible",
+    protocol: "openai_compatible", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, authKind: "api_key_and_base_url",
+    defaultModelId: "fixture", secretValue: "fixture-only", apiStyle: "chat_completions" });
+  const sessions = {};
+  const custom = parseComposedModeDefinition(parse(customSource), "", { source: "user" });
+  const manual = parseComposedModeDefinition(parse(manualSource), "", { source: "user" });
+  const terminal = parseComposedModeDefinition(parse(terminalSource), "", { source: "user" });
+  assert.ok(custom.ok && manual.ok && terminal.ok);
+  for (const name of scenarios) {
+    const recipe = name === "manual" ? manual : name === "terminal" ? terminal : name.startsWith("custom-") ? custom : undefined;
+    const agent = ["agent", "enter", "disabled", "revoked", ...immediateScenarios.filter((scenario) => scenario !== "replace-plan-row")].includes(name);
+    const mode = recipe?.definition.id ?? (agent ? "agent" : "plan");
+    const { session } = await seed.call("session.create", { title: name, projectPath: work, providerId: provider.id, modelId: "fixture", mode: "agent" });
+    sessions[name] = session.id;
+    await seed.call("session.configure", { id: session.id, mode, permissionMode: "ask", thinkingLevel: "off",
+      ...(recipe ? { modeSnapshot: recipe.definition } : {}) });
+  }
+  const { turnId } = await seed.call("session.beginTurn", { sessionId: sessions.manual });
+  const { run: seeded } = await seed.call("modes.start", { sessionId: sessions.manual, turnId, input: "Manual plan" });
+  const submission = await seed.call("modes.completeStage", { sessionId: sessions.manual, turnId, runId: seeded.id, input: seeded.input,
+    summary: "Draft awaiting Start", artifacts: { plan: "# Exact plan 1\n\nReview the fixture." } });
+  assert.equal(submission.status, "awaiting_approval");
+  await seed.call("session.endTurn", { turnId, status: "completed", createNotification: false });
+  await seed.call("modes.settleTurn", { sessionId: sessions.manual, runId: seeded.id, turnId, outcome: "completed" });
+  await seed.dispose();
+  seed = undefined;
+
+  child = spawn(desktopBinary, [desktopEntry, "--remote-debugging-port=0", "--disable-background-networking",
+    "--user-data-dir=" + join(testRoot, "Browser")],
+    { cwd: testRoot, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  appClosed = new Promise((resolve) => child.once("close", resolve));
+  child.once("error", error => { failure ??= error; });
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-4000); });
+  const page = await until("Desktop renderer", async () => {
+    const match = output.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-z-]+)/i);
+    if (!match) return undefined;
+    const targets = await fetch("http://" + new URL(match[1]).host + "/json/list", { signal: AbortSignal.timeout(2000) }).then(r => r.json());
+    return targets.find(p => p.type === "page" && p.url.includes("/out/renderer/index.html"));
+  }, 45_000);
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await once(socket, "open", { signal: AbortSignal.timeout(8000) });
+  await until("Desktop Host ready", async () => {
+    if (!(await evaluate("Boolean(window.piDesktop)"))) return false;
+    const v = (await raw("appGetVersion"))?.data;
+    if (!v?.hostVersion) return false;
+    assert.deepEqual([v.version, v.hostVersion, v.hostProtocolVersion], [APP_VERSION, APP_VERSION, PROTOCOL_VERSION]);
+    return true;
+  });
+  assert.equal((await ipc("updatesGetState")).mode, "disabled");
+
+  await ipc("modesBundleWrite", { id: "aaa", source: customSource, prompt: "" });
+  await ipc("modesBundleWrite", { id: "aaa-manual", source: manualSource, prompt: "" });
+  await ipc("modesBundleWrite", { id: "aaa-terminal", source: terminalSource, prompt: "" });
+
+  const enterSession = sessions.enter;
+  flow = { name: "enter", start: records.length, approved: 1, order: ["agent", "draft", "implement"],
+    release: Promise.withResolvers(), releaseDraft: Promise.withResolvers() };
+  await ipc("agentPrompt", { sessionId: enterSession, content: "enter initial user request", messageId: "enter-request" });
+  await until("live Agent request", () => records.length === flow.start + 1);
+  const original = await readRun(enterSession);
+  assert.equal(original.modeId, "agent");
+  assert.ok(original.activeTurnId);
+  flow.release.resolve();
+  try {
+    await until("Plan request in the same turn", () => records.length === flow.start + 2);
+    const plan = await readRun(enterSession);
+    assert.notEqual(plan.id, original.id);
+    assert.deepEqual([plan.modeId, plan.stageId, plan.activeTurnId, plan.input],
+      ["plan", "draft", original.activeTurnId, "Draft the handoff objective"]);
+    assert.equal((await readSession(enterSession)).mode, "plan");
+    assert.ok(!existsSync(join(work, "before-entry.txt")) && !existsSync(join(work, "after-entry.txt")));
+  } finally { flow.releaseDraft.resolve(); }
+  const entered = await nextDecision(enterSession, 1);
+  assert.equal(entered.roundsCompleted, 1);
+  const cancelled = await ipc("agentQueuePush", { sessionId: enterSession, content: "Cancel this queued message", userMessageId: "cancelled-plan-message" });
+  assert.equal((await readQueue(enterSession)).length, 1);
+  await ipc("sessionConfigure", enterSession, { mode: "agent" });
+  await ipc("agentQueueRemove", { turnId: cancelled.id });
+  assert.deepEqual(await readQueue(enterSession), []);
+  assert.equal((await readSession(enterSession)).mode, "agent");
+  assert.deepEqual((await readRun(enterSession)).workflowDecision, entered.workflowDecision);
+  await decide(enterSession, entered, "approve", 1);
+  await until("approved Plan implementation", async () => {
+    return (await readSession(enterSession)).messages?.some(({ role, content }) => role === "assistant" && content === "enter: implement reply");
+  });
+  assert.equal((await readSession(enterSession)).messages.filter(({ role }) => role === "user").length, 1);
+  assert.equal((await readSession(enterSession)).mode, "agent");
+  console.log("PASS EnterPlanMode: same durable turn, read-only draft, sibling writes skipped, approval after cancelling queued input");
+
+  await ipc("modesSetEnabled", "plan", false);
+  try {
+    flow = { name: "disabled", start: records.length, order: ["agent"] };
+    await ipc("agentPrompt", { sessionId: sessions.disabled, content: "Plan disabled", messageId: "disabled-request" });
+    await until("plain Agent reply with Plan disabled", async () => {
+      return (await readSession(sessions.disabled)).messages?.some(({ role, content }) => role === "assistant" && content === "disabled: agent reply");
+    });
+    console.log("PASS disabled Plan: Agent replies without exposing EnterPlanMode");
+  } finally { await ipc("modesSetEnabled", "plan", true); }
+
+  flow = { name: "revoked", start: records.length, order: ["agent", "agent"], release: Promise.withResolvers() };
+  await ipc("agentPrompt", { sessionId: sessions.revoked, content: "Revoke Plan while the model is generating", messageId: "revoked-request" });
+  await until("Agent request before revocation", () => records.length === flow.start + 1);
+  await ipc("modesSetEnabled", "plan", false);
+  try {
+    flow.release.resolve();
+    await until("Agent reply after mid-turn revocation", async () => {
+      return (await readSession(sessions.revoked)).messages?.some(({ role, content }) => role === "assistant" && content === "revoked: agent reply");
+    });
+    assert.equal((await readSession(sessions.revoked)).mode, "agent");
+    assert.deepEqual(records.slice(flow.start).map(({ stage }) => stage), flow.order);
+    console.log("PASS mid-turn revocation: stale entry denied and tool removed from the next model request");
+  } finally { await ipc("modesSetEnabled", "plan", true); }
+
+  for (const name of queuedScenarios) {
+    const id = sessions[name];
+    const queuedContent = name + " queued message";
+    const rejected = name.endsWith("reject");
+    const detached = ["approve", "custom-approve", "custom-reject", "manual", "terminal"].includes(name);
+    const order = name === "agent" ? ["agent", "agent"] : name === "manual" ? ["interlude", "implement"]
+      : name === "terminal" ? ["draft", "agent"]
+      : rejected ? ["draft", "interlude", "draft", "implement"] : ["draft", "interlude", "implement"];
+    flow = { name, start: records.length, approved: rejected ? 2 : 1, order };
+    if (name !== "manual") {
+      flow.release = Promise.withResolvers();
+      await ipc("agentPrompt", { sessionId: id, content: `${name} initial user request`, messageId: `${name}-request` });
+      await until("initial model request", () => records.length === flow.start + 1);
+    }
+    try {
+      const entry = await ipc("agentQueuePush", { sessionId: id, content: queuedContent, userMessageId: `${name}-queued` });
+      assert.equal(entry.content, queuedContent);
+      assert.deepEqual((await readQueue(id)).map(row => row.content), [queuedContent]);
+    } finally { flow.release?.resolve(); }
+    if (detached) {
+      const pending = await nextDecision(id, 1);
+      await ipc("sessionConfigure", id, { mode: "agent" });
+      assert.equal((await readSession(id)).mode, "agent");
+      assert.deepEqual((await readRun(id)).workflowDecision, pending.workflowDecision);
+    }
+    if (name === "terminal") {
+      const pending = await nextDecision(id, 1);
+      assert.deepEqual((await readQueue(id)).map(row => row.content), [queuedContent]);
+      assert.equal((await decide(id, pending, "approve", 1)).run.state, "finished");
+    } else if (name !== "agent") {
+      const pending = await nextDecision(id, 1);
+      assert.deepEqual((await readQueue(id)).map(row => row.content), [queuedContent]);
+      assert.equal(records.length, flow.start + (name === "manual" ? 0 : 1));
+      flow.releaseInterlude = Promise.withResolvers();
+      const chosen = await decide(id, pending, rejected ? "reject" : "approve", 1, rejected ? "Revision fixture feedback" : undefined);
+      if (name === "manual") {
+        assert.equal(chosen.run.workflowDecision.kind, "start");
+        const stale = await raw("modesRunResolve", { sessionId: id, runId: pending.id, expectedRevision: chosen.run.revision, action: "start", artifactRevision: 2 });
+        assert.equal(stale.ok, false);
+        assert.deepEqual((await readQueue(id)).map(row => row.content), [queuedContent]);
+        assert.equal(records.length, flow.start);
+        await decide(id, chosen.run, "start", 1);
+      }
+      try {
+        const expected = flow.start + (name === "manual" ? 1 : 2);
+        await until("independent queued reply", () => records.length === expected);
+        const held = await readRun(id);
+        assert.equal(held.id, pending.id);
+        assert.deepEqual([held.stageId, held.activeTurnId, held.roundsCompleted, held.tokensUsed],
+          [rejected ? "draft" : "implement", undefined, pending.roundsCompleted, pending.tokensUsed]);
+      } finally { flow.releaseInterlude.resolve(); }
+      if (rejected) {
+        const revised = await nextDecision(id, 2);
+        assert.equal(revised.id, pending.id);
+        assert.equal(revised.roundsCompleted, pending.roundsCompleted + 1);
+        await decide(id, revised, "approve", 2);
+      }
+    }
+    await until(`${name} final reply`, async () => {
+      const session = await readSession(id);
+      return session?.messages?.some(({ role, content }) => role === "assistant" && content === `${name}: ${flow.order.at(-1)} reply`);
+    });
+    const { messages, mode } = await readSession(id);
+    if (detached) assert.equal(mode, "agent", "resolving the frozen workflow must not change input mode");
+    assert.equal(messages.filter(({ role, content }) => role === "user" && content === queuedContent).length, 1);
+    assert.deepEqual(await readQueue(id), []);
+    assert.deepEqual(records.slice(flow.start).map(row => row.stage), flow.order);
+    console.log(`PASS ${name}: ${flow.order.join(" -> ")}, queued input persisted once`);
+  }
+  for (const name of immediateScenarios) {
+    const id = sessions[name];
+    const replace = name.startsWith("replace");
+    const mode = name === "replace-plan-row" ? "plan" : name === "replace-goal" ? "goal" : "agent";
+    const content = `${name} new request`;
+    flow = { name, start: records.length, order: Array(2).fill(mode === "plan" ? "draft" : "agent"),
+      release: Promise.withResolvers(), releaseReplacement: Promise.withResolvers() };
+    await ipc("agentPrompt", { sessionId: id, content: `${name} original request`, startGoal: mode === "goal" });
+    await until("original model request", () => records.length === flow.start + 1);
+    const original = await readRun(id);
+    assert.ok(original?.activeTurnId);
+    const target = { sessionId: id, expectedTurnId: original.activeTurnId, composerMode: replace ? mode : "goal" };
+    if (name.endsWith("-row")) {
+      const entry = await ipc("agentQueuePush", { sessionId: id, content, startGoal: !replace });
+      assert.deepEqual((await readQueue(id)).map((row) => row.id), [entry.id]);
+      await ipc("agentQueuePrioritize", { ...target, turnId: entry.id });
+    } else {
+      const result = await ipc("agentSteer", { ...target, content });
+      assert.equal(Boolean(result.queued), replace);
+    }
+    if (!replace) {
+      const running = await readRun(id);
+      assert.deepEqual([running.id, running.activeTurnId], [original.id, original.activeTurnId]);
+      flow.release.resolve();
+    }
+    try {
+      await until("model request with new input", () => records.length === flow.start + 2);
+      const running = await readRun(id);
+      assert.equal(running.modeId, mode);
+      assert.equal(running.id === original.id, !replace);
+      assert.equal(running.activeTurnId === original.activeTurnId, !replace);
+      assert.equal(running.workflowDecision, undefined);
+      assert.equal(records.at(-1).user, content);
+      const users = (await readSession(id)).messages.filter(({ role }) => role === "user");
+      assert.deepEqual(users.map(row => row.content), [`${name} original request`, content]);
+      assert.equal(Boolean(users.at(-1).steering), !replace);
+      if (replace) {
+        const stale = await raw("agentSteer", { ...target, content: "Do not interrupt the replacement" });
+        assert.equal(stale.ok, false);
+        assert.equal((await readRun(id)).activeTurnId, running.activeTurnId);
+      }
+      if (mode === "goal") {
+        assert.equal(running.input, content);
+        await ipc("modesRunControl", { sessionId: id, runId: running.id, expectedRevision: running.revision, action: "stop" });
+      }
+    } finally {
+      flow.release.resolve();
+      flow.releaseReplacement.resolve();
+    }
+    if (mode === "plan") await nextDecision(id, 1);
+    else await until("immediate input final reply", async () => !(await readRun(id))?.activeTurnId);
+    assert.deepEqual(await readQueue(id), []);
+    console.log(`PASS ${name}: ${replace ? "fresh run after interrupt" : "plain message in the original turn"}`);
+  }
+  console.log(`PASS ${APP_VERSION} Desktop, Host, and sidecar (${records.length} loopback requests)`);
+} catch (error) {
+  if (output) console.error(output);
+  throw error;
+} finally {
+  flow?.release?.resolve();
+  flow?.releaseReplacement?.resolve();
+  flow?.releaseInterlude?.resolve();
+  flow?.releaseDraft?.resolve();
+  await seed?.dispose();
+  if (socket?.readyState === WebSocket.OPEN) {
+    await raw("appQuit").catch(() => undefined);
+    socket.close();
+  }
+  if (child?.pid && child.exitCode === null) {
+    await Promise.race([appClosed, delay(5000, undefined, { ref: false })]);
+    if (child.exitCode === null) child.kill();
+  }
+  await appClosed;
+  if (server.listening) {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}

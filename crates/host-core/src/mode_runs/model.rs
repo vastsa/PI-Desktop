@@ -118,6 +118,8 @@ impl Origin {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModeRun {
+    pub workflow_decision: Option<super::workflow_store::Decision>,
+    pub composition: Option<Value>,
     pub id: String,
     pub session_id: String,
     pub mode_id: String,
@@ -165,6 +167,12 @@ impl ModeRun {
         if let Some(reason) = self.wait_reason {
             out.insert("waitReason".into(), json!(reason.as_str()));
         }
+        if let Some(decision) = &self.workflow_decision {
+            out.insert("workflowDecision".into(), json!(decision));
+        }
+        if let Some(composition) = &self.composition {
+            out.insert("composition".into(), composition.clone());
+        }
         if let Some(error) = &self.last_error {
             out.insert("lastError".into(), json!(error));
         }
@@ -205,6 +213,11 @@ impl ModeRun {
 
     pub fn claimed_by(&self, turn_id: &str) -> bool {
         self.active_turn_id.as_deref() == Some(turn_id)
+    }
+
+    pub(super) fn has_continuation_claim(&self) -> bool {
+        self.active_turn_id.is_some()
+            && matches!(self.active_origin, Some(Origin::Host | Origin::Approval))
     }
 
     pub fn clear_claim(&mut self) {
@@ -299,6 +312,7 @@ pub struct GateResultParams {
 pub enum ResolveAction {
     Approve,
     Reject,
+    Start,
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +322,8 @@ pub struct ResolveParams {
     pub run_id: String,
     pub expected_revision: i64,
     pub action: ResolveAction,
+    pub artifact_revision: Option<i64>,
+    pub feedback: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -329,15 +345,21 @@ pub struct SettleParams {
     pub outcome: TurnOutcome,
     #[serde(default)]
     pub error: Option<String>,
+    pub handoff: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ControlAction {
     Pause,
+    #[serde(rename = "pauseAfterTurn")]
+    PauseAfterTurn,
+    Interrupt,
     Resume,
     /// End the run and interrupt its active turn.
     Stop,
+    /// Retire the active run for new input without resetting the selected mode.
+    Replace,
     /// End the run without interrupting its active turn, which finishes as
     /// an ordinary turn of the mode the session returns to.
     Remove,
@@ -375,6 +397,7 @@ pub struct ClaimResult {
     pub run: ModeRun,
     pub entered_stage: bool,
     pub definition: Option<Value>,
+    pub workflow_inputs: Option<Value>,
     pub changed: bool,
 }
 
@@ -387,6 +410,9 @@ impl ClaimResult {
         });
         if let Some(definition) = &self.definition {
             out["definition"] = definition.clone();
+        }
+        if let Some(inputs) = &self.workflow_inputs {
+            out["workflowInputs"] = inputs.clone();
         }
         out
     }
@@ -416,6 +442,12 @@ pub enum StageStatus {
         message: String,
     },
     Finished,
+    FinishedUnmet {
+        message: String,
+    },
+    AwaitingStartUnmet {
+        message: String,
+    },
 }
 
 /// `ModeStageOutcome`.
@@ -458,6 +490,12 @@ impl StageOutcome {
             } => json!({ "status": "goto", "nextStageId": next_stage_id, "message": message }),
             StageStatus::Blocked { message } => json!({ "status": "blocked", "message": message }),
             StageStatus::Finished => json!({ "status": "finished" }),
+            StageStatus::FinishedUnmet { message } => {
+                json!({ "status": "finished", "unmetReason": message })
+            }
+            StageStatus::AwaitingStartUnmet { message } => {
+                json!({ "status": "awaiting_approval", "unmetReason": message })
+            }
         };
         out["run"] = self.run.wire();
         out
@@ -468,13 +506,21 @@ impl StageOutcome {
 #[derive(Debug, Clone)]
 pub struct ContinueResult {
     pub run: ModeRun,
+    pub interrupt_turn_id: Option<String>,
     pub continue_run: bool,
     pub changed: bool,
 }
 
 impl ContinueResult {
     pub fn wire(&self) -> Value {
-        json!({ "run": self.run.wire(), "continue": self.continue_run })
+        let mut result = json!({ "run": self.run.wire(), "continue": self.continue_run });
+        if self.continue_run && self.run.composition.is_some() && self.run.stage_entered {
+            result["stageTransition"] = json!(true);
+        }
+        if let Some(turn) = &self.interrupt_turn_id {
+            result["interruptTurnId"] = json!(turn);
+        }
+        result
     }
 }
 
