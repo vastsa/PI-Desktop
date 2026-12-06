@@ -2,7 +2,7 @@ import type { SessionSummary } from "@pi-desktop/shared";
 import { receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
 import { carryProjectPluginView } from "../../lib/project-plugin-view-carry";
 import { api } from "../../lib/api";
-import { isRemoteSession } from "../../lib/remote-session-safety";
+import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
   activateWorkPanelTabState,
   browserPluginTab,
@@ -16,11 +16,13 @@ import {
   newWorkPanelTab,
   openWorkPanelTabState,
   reorderWorkPanelTabsState,
+  remoteWorkPanelFileRequest,
   replaceWorkPanelTabState,
   sanitizeWorkPanelTabsState,
   subagentWorkPanelTab,
   switchWorkPanelContextState,
   type WorkPanelContext,
+  type WorkPanelFileRequest,
   type WorkPanelTab,
 } from "../../lib/work-panel-tabs";
 import {
@@ -128,6 +130,8 @@ export function createWorkPanelSlice({
   | "openNewWorkPanelTab"
   | "replaceWorkPanelTab"
   | "openWorkPanelTabForSession"
+  | "openRemoteFileInWorkPanel"
+  | "clearWorkPanelFileRequest"
   | "activateWorkPanelTab"
   | "reorderWorkPanelTabs"
   | "closeWorkPanelTab"
@@ -218,6 +222,64 @@ export function createWorkPanelSlice({
               workPanelTabs: next.tabs,
               activeWorkPanelTabId: next.activeTabId,
               workPanelFileRequest: fileRequest,
+            }
+          : {}),
+      };
+    });
+  },
+  openRemoteFileInWorkPanel: (sessionId, path) => {
+    if (!sessionId) return;
+    const session = get().sessions.find((item) => item.id === sessionId);
+    if (!isRemoteSession(session) || !sessionAllows(session, "canReadWorkspace")) return;
+    const fileRequest = remoteWorkPanelFileRequest(
+      sessionId,
+      path,
+      ++workPanelFileRequestSeq,
+    );
+    if (!fileRequest) return;
+    set((state) => {
+      const affectsVisibleSession =
+        state.activeSessionId === sessionId &&
+        !isSessionSelectionPending(sessionId);
+      const context = affectsVisibleSession
+        ? currentWorkPanelContext(state)
+        : state.workPanelContexts[sessionId] ?? emptyWorkPanelContext();
+      const nextContext: WorkPanelContext = {
+        ...context,
+        open: true,
+        fileRequest,
+      };
+      return {
+        workPanelContexts: {
+          ...state.workPanelContexts,
+          [sessionId]: nextContext,
+        },
+        ...(affectsVisibleSession
+          ? {
+              workPanelOpen: true,
+              workPanelFileRequest: fileRequest,
+            }
+          : {}),
+      };
+    });
+  },
+  clearWorkPanelFileRequest: (sessionId, seq) => {
+    if (!sessionId) return;
+    const matches = (request: WorkPanelFileRequest | null | undefined) =>
+      Boolean(request?.remote && request.sessionId === sessionId && request.seq === seq);
+    set((state) => {
+      const visible = matches(state.workPanelFileRequest);
+      const context = state.workPanelContexts[sessionId];
+      const contextual = context ? matches(context.fileRequest) : false;
+      if (!visible && !contextual) return {};
+      return {
+        ...(visible ? { workPanelFileRequest: null } : {}),
+        ...(contextual && context
+          ? {
+              workPanelContexts: {
+                ...state.workPanelContexts,
+                [sessionId]: { ...context, fileRequest: null },
+              },
             }
           : {}),
       };

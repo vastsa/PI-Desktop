@@ -3,12 +3,18 @@ import { useTranslation } from "react-i18next";
 import type { FsEntry, FsReadResult, SessionSummary, WorkspaceDiff } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { sessionAllows } from "../../lib/remote-session-safety";
+import type { WorkPanelFileRequest } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
 import { Button, SegmentedControl } from "../ui";
+import { Markdown } from "../Markdown";
 import "../../styles/remote-mvp.css";
 
-export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }: {
-  session: SessionSummary; width: number; exiting?: boolean; onExitAnimationEnd?: () => void;
+export function RemoteWorkspace({ session, fileRequest, width, exiting, onExitAnimationEnd }: {
+  session: SessionSummary;
+  fileRequest?: WorkPanelFileRequest | null;
+  width: number;
+  exiting?: boolean;
+  onExitAnimationEnd?: () => void;
 }) {
   const { t } = useTranslation("remote");
   const [tab, setTab] = useState<"files" | "review">("files");
@@ -24,7 +30,14 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; }; }, []);
   const current = (request: number) => alive.current && generation.current === request
     && useAppStore.getState().activeSessionId === session.id;
+  const requestedFile = fileRequest?.remote && fileRequest.sessionId === session.id
+    ? fileRequest
+    : null;
+  const requestedPath = requestedFile?.path;
+  const requestedDirectory = requestedPath?.split("/").slice(0, -1).join("/") ?? "";
+  const showingRequestedFile = Boolean(requestedFile || file);
   useEffect(() => {
+    if (requestedPath) return;
     const request = ++generation.current;
     if (!sessionAllows(session, "canReadWorkspace")) return;
     setBusy(true); setError(null); setFile(null); setEntries([]); setDiff(null);
@@ -42,12 +55,52 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
     };
     void read();
     return () => { generation.current++; };
-  }, [session.id, session.capabilities?.canReadWorkspace, directory, tab, revision]);
+  }, [session.id, session.capabilities?.canReadWorkspace, directory, tab, revision, requestedPath]);
+  useEffect(() => {
+    if (!requestedPath) return;
+    if (!sessionAllows(session, "canReadWorkspace")) {
+      // Capability lost (host downgraded): drop the request and its preview so
+      // neither can revive after a reconnect.
+      useAppStore.getState().clearWorkPanelFileRequest(session.id, requestedFile?.seq ?? -1);
+      setFile(null);
+      setError(null);
+      return;
+    }
+    const request = ++generation.current;
+    setTab("files");
+    setDirectory(requestedDirectory);
+    setEntries([]);
+    setDiff(null);
+    setBusy(true);
+    setError(null);
+    setFile(null);
+    const read = async () => {
+      try {
+        const result = await api.remoteWorkspaceRead(session.id, requestedPath);
+        if (current(request)) setFile({ path: requestedPath, read: result });
+      } catch (caught) {
+        if (current(request)) setError(caught instanceof Error ? caught.message : String(caught));
+      } finally {
+        if (current(request)) setBusy(false);
+      }
+    };
+    void read();
+    return () => { generation.current++; };
+  }, [session.id, session.capabilities?.canReadWorkspace, requestedPath, requestedDirectory, revision]);
+  const dismissRequestedFile = () => {
+    if (requestedFile) useAppStore.getState().clearWorkPanelFileRequest(session.id, requestedFile.seq);
+  };
   const open = async (entry: FsEntry) => {
     if (busy || !sessionAllows(session, "canReadWorkspace") || useAppStore.getState().activeSessionId !== session.id) return;
     if (!entry.name || /[/\\\0]/.test(entry.name) || entry.name === "." || entry.name === "..") return;
     const path = directory ? `${directory}/${entry.name}` : entry.name;
-    if (entry.kind === "dir") { setDirectory(path); return; }
+    if (entry.kind === "dir") {
+      dismissRequestedFile();
+      setFile(null);
+      setDirectory(path);
+      return;
+    }
+    dismissRequestedFile();
     const request = ++generation.current;
     setBusy(true); setError(null); setFile(null);
     try {
@@ -62,7 +115,11 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
       onAnimationEnd={(event) => { if (event.target === event.currentTarget && exiting) onExitAnimationEnd?.(); }}
       aria-label={t("workspace")}>
       <div className="remote-actions">
-        <SegmentedControl value={tab} onChange={setTab} label={t("workspace")}
+        <SegmentedControl value={tab} onChange={(next) => {
+          dismissRequestedFile();
+          setFile(null);
+          setTab(next);
+        }} label={t("workspace")}
           options={[{ value: "files", label: t("files") }, { value: "review", label: t("review") }]} />
         <Button variant="ghost" disabled={busy} onClick={() => setRevision((value) => value + 1)}>{t("refresh")}</Button>
         <Button variant="ghost" onClick={() => useAppStore.getState().collapseWorkPanel()}>{t("close")}</Button>
@@ -75,14 +132,27 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
         {tab === "files" && <>
           <div className="remote-actions">
             <code>{directory || "/"}</code>
-            <Button variant="ghost" disabled={busy || !directory} onClick={() => setDirectory(directory.split("/").slice(0, -1).join("/"))}>{t("parent")}</Button>
+            <Button variant="ghost" disabled={busy || (!directory && !showingRequestedFile)} onClick={() => {
+              if (showingRequestedFile) {
+                dismissRequestedFile();
+                setFile(null);
+                setError(null);
+                return;
+              }
+              setDirectory(directory.split("/").slice(0, -1).join("/"));
+            }}>{t(showingRequestedFile ? "back" : "parent")}</Button>
           </div>
-          {!busy && !error && entries.length === 0 && <p>{t("emptyFiles")}</p>}
+          {!busy && !error && !file && entries.length === 0 && <p>{t("emptyFiles")}</p>}
           <div className="settings-stack">{entries.map((entry) => <Button variant="ghost" key={entry.name} disabled={busy}
             onClick={() => void open(entry)}>{entry.name}{entry.kind === "dir" ? "/" : ""}</Button>)}</div>
-          {file && <section><h3>{file.path}</h3>{file.read.kind === "text"
-            ? <pre>{file.read.content}</pre>
-            : <p>{t(file.read.kind === "tooLarge" ? "truncated" : "binary")}</p>}</section>}
+          {file && <section className="remote-file-preview" data-remote-file-path={file.path}>
+            <h3>{file.path}</h3>
+            {file.read.kind === "text" ? (
+              /\.(?:md|markdown)$/i.test(file.path)
+                ? <div className="prose-chat"><Markdown source={file.read.content ?? ""} renderEmbeds={false} /></div>
+                : <pre>{file.read.content}</pre>
+            ) : <p>{t(file.read.kind === "tooLarge" ? "truncated" : "binary")}</p>}
+          </section>}
         </>}
         {tab === "review" && diff && <>
           {diff.files.length === 0 && <p>{t("noChanges")}</p>}

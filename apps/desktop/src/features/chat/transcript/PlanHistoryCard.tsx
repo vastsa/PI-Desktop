@@ -1,4 +1,4 @@
-import { useChatSessionCapability } from "../../../hooks/use-chat-session-capability";
+import { useChatFilePreviewAccess } from "../../../hooks/use-chat-session-capability";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { PlanProposal, UiMessage } from "@pi-desktop/shared";
@@ -16,14 +16,16 @@ export function PlanHistoryCard({ message, proposal, onUserInteraction }: {
   message: UiMessage; proposal: PlanProposal; onUserInteraction?: () => void;
 }) {
   const { t } = useTranslation();
-  const localToolsAllowed = useChatSessionCapability("canUseLocalTools");
+  const filePreviewAccess = useChatFilePreviewAccess();
   const bodyId = useId();
   const reveal = useMessageRevealRequest(message.id);
   const disclosure = useAutomaticDisclosure(false, reveal, disclosureKey("tool", message.id));
   const openTab = useAppStore(state => state.openWorkPanelTabForSession);
+  const openRemoteFile = useAppStore(state => state.openRemoteFileInWorkPanel);
   const views = useAppStore(state => state.pluginViews);
   const sessionId = useSlotSessionId() || proposal.sessionId;
   const path = proposal.artifact?.relativePath;
+  const artifactAllowed = filePreviewAccess !== "none";
   const status = message.planHistory?.proposal.status ?? "unknown";
   const statusKey = ["pending", "approved", "rejected", "expired", "interrupted"].includes(status) ? status : "unknown";
   const kind = proposal.kind === "goal" ? "goal" : "plan";
@@ -39,9 +41,17 @@ export function PlanHistoryCard({ message, proposal, onUserInteraction }: {
       </Badge>
       {message.planHistory?.superseded && <Badge>{t("planHistory.superseded")}</Badge>}
     </div>
-    {path && <Button variant="ghost" className="plan-history-artifact" disabled={!localToolsAllowed}
+    {path && <Button variant="ghost" className="plan-history-artifact" disabled={!artifactAllowed}
       aria-label={t(`${kind}.openArtifactLabel`, { path })}
-      onClick={() => { if (!localToolsAllowed) return; onUserInteraction?.(); openTab(sessionId, preferredFileWorkPanelTab(path, views)); }}>
+      onClick={() => {
+        if (!artifactAllowed) return;
+        onUserInteraction?.();
+        if (filePreviewAccess === "remote") {
+          openRemoteFile(sessionId, path);
+        } else {
+          openTab(sessionId, preferredFileWorkPanelTab(path, views));
+        }
+      }}>
       {path}
     </Button>}
     {disclosure.open && <div id={bodyId} className="plan-history-body">

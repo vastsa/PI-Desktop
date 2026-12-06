@@ -50,7 +50,11 @@ import type {
   ComposerPrefill,
 } from "../lib/composer-smart-stop";
 import type { SidebarSessionOutcome } from "../lib/sidebar-session-status";
-import type { WorkPanelContext, WorkPanelTab } from "../lib/work-panel-tabs";
+import type {
+  WorkPanelContext,
+  WorkPanelFileRequest,
+  WorkPanelTab,
+} from "../lib/work-panel-tabs";
 
 export type { WorkPanelTab } from "../lib/work-panel-tabs";
 
@@ -437,13 +441,7 @@ export type AppState = {
    */
   workPanelYieldedWidth: number | null;
   /** Chat-initiated "preview this file" request consumed by the files viewer. */
-  workPanelFileRequest: {
-    path: string;
-    seq: number;
-    mimeType?: string;
-    line?: number;
-    column?: number;
-  } | null;
+  workPanelFileRequest: WorkPanelFileRequest | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
   /** Abort one session's running turn, visible or not. */
@@ -456,6 +454,10 @@ export type AppState = {
   /** Open a tool from a blank launcher page, reusing an existing tool tab. */
   replaceWorkPanelTab: (sourceTabId: string, tab: WorkPanelTab) => void;
   openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab) => void;
+  /** Open one workspace-relative file in the remote read-only work panel. */
+  openRemoteFileInWorkPanel: (sessionId: string, path: string) => void;
+  /** Drop one remote read-only file request once its preview is dismissed. */
+  clearWorkPanelFileRequest: (sessionId: string, seq: number) => void;
   activateWorkPanelTab: (tabId: string) => void;
   reorderWorkPanelTabs: (
     sourceTabId: string,

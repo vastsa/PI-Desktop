@@ -28,22 +28,27 @@ export type WorkPanelTabsState = {
   activeTabId: string | null;
 };
 
+export type WorkPanelFileRequest = {
+  path: string;
+  seq: number;
+  /** Set for remote requests so local file viewers never consume them. */
+  sessionId?: string;
+  remote?: boolean;
+  mimeType?: string;
+  line?: number;
+  column?: number;
+};
+
 export type WorkPanelContext = WorkPanelTabsState & {
   open: boolean;
-  fileRequest: {
-    path: string;
-    seq: number;
-    mimeType?: string;
-    line?: number;
-    column?: number;
-  } | null;
+  fileRequest: WorkPanelFileRequest | null;
 };
 
 /** Build the file-view request represented by an active file tab. */
 export function createWorkPanelFileRequest(
   tab: WorkPanelTab,
   seq: number,
-): WorkPanelContext["fileRequest"] {
+): WorkPanelFileRequest | null {
   if (tab.kind !== "file" || !tab.resource) return null;
   return {
     path: tab.resource,
@@ -326,6 +331,30 @@ export function normalizeWorkPanelFilePath(path: string): string {
 
   const normalized = segments.join("/");
   return absolute ? `/${normalized}` : normalized;
+}
+
+/**
+ * A remote file request is a display-only workspace path. It intentionally
+ * never becomes a work-panel tab, so remote sessions cannot enter the local
+ * file/plugin launch paths.
+ */
+export function remoteWorkPanelFileRequest(
+  sessionId: string,
+  path: string,
+  seq: number,
+): WorkPanelFileRequest | null {
+  const trimmed = path.trim().replace(/\\/g, "/");
+  if (trimmed.split("/").includes("..")) return null;
+  const normalized = normalizeWorkPanelFilePath(trimmed);
+  if (
+    !sessionId ||
+    !normalized ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized)
+  ) {
+    return null;
+  }
+  return { path: normalized, sessionId, remote: true, seq };
 }
 
 export function fileWorkPanelTab(
