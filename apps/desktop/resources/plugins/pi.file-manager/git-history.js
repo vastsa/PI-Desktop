@@ -34,33 +34,20 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
   // path — including genuine root commits and details collected after
   // `git fetch --unshallow` removed the marker.
   // The marker itself remains a protected Git path like the rest: an ordinary
-  // in-repository regular file only, size-checked from its metadata and read
-  // bounded by the cap, and validated before any Git history command runs.
-  const readAll = async (handle, size) => {
-    const buffer = Buffer.alloc(Math.min(size, SHALLOW_LIMIT));
-    let read = 0;
-    while (read < buffer.length) {
-      const chunk = await handle.read(buffer, read, buffer.length - read, read);
-      if (!chunk.bytesRead) break;
-      read += chunk.bytesRead;
-    }
-    return buffer.subarray(0, read);
-  };
+  // in-repository regular file only, size-checked from its metadata, and
+  // validated before any Git history command runs — never opened or read.
+  // Presence-only (#2691 review): the adapter never consumes the marker's
+  // contents — the parsed OIDs were unused — so it must not open or read the
+  // file at all. A pathname check plus a descriptor check cannot prove the
+  // opened file is the validated repository entry; reading it would spend the
+  // protected-path budget on data nothing uses. Metadata (type, size) is
+  // still validated so an invalid marker fails closed before any Git command.
   const readShallow = async marker => {
     let info;
     try { info = await fs.lstat(marker); }
     catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
     if (info.isSymbolicLink() || !info.isFile() || info.size > SHALLOW_LIMIT) throw layout();
-    let handle;
-    try { handle = await fs.open(marker, "r"); }
-    catch (e) { if (e.code === "ENOENT") return null; throw layout(); }
-    try {
-      const opened = await handle.stat();
-      if (!opened.isFile() || opened.size > SHALLOW_LIMIT) throw layout();
-      const bytes = await readAll(handle, opened.size);
-      const oids = new Set(bytes.toString("utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean));
-      return { oids };
-    } finally { await handle.close(); }
+    return { oids: null };
   };
   const incomplete = () => fail("GIT_SHALLOW", "This repository has incomplete history. Run `git fetch --unshallow` to load the missing commits, then refresh.");
   const command = async (ctx, args, codes) => {
@@ -111,8 +98,9 @@ function createGitHistory({ gitContext, panelCommand, gitFileAllowed, fail, fs: 
       if ((await gitContext(payload)).key !== ctx.key || end.ref !== start.ref || end.head !== start.head) throw stale();
       return { ok: true, ...data };
     } finally {
-      // `ctx.shallow` is a validated value, not a pinned descriptor: it holds
-      // no fd, so there is nothing to close on the exit paths.
+      // `ctx.shallow` is a validated presence value, not a pinned descriptor:
+      // it holds no fd and the marker is never opened, so there is nothing to
+      // close on the exit paths.
     }
   }
   async function commits(ctx, head, limit, cmd = command) {

@@ -29,8 +29,9 @@ Desktop preserves an already-installed copy at the same or a newer version.
    local change for shallow clones (#2678): `git-history.js` no longer refuses
    a repository with a `.git/shallow` marker; the history list stays viewable.
    The `<git-dir>/shallow` metadata is a protected path: it is validated
-   (ordinary in-repository regular file, size checked on the opened file
-   descriptor, bounded read) before any Git history command runs. Commit
+   (ordinary in-repository regular file, size checked from its metadata,
+   presence only — never opened or read) before any Git history command runs.
+   Commit
    details are an explicit unavailable for shallow repositories (#2691): the
    production adapter runs Git with an ordinary repository context and cannot
    pin the subprocess to the validated marker snapshot — Git consults the
@@ -55,7 +56,7 @@ Desktop preserves an already-installed copy at the same or a newer version.
 | `LICENSE` | 1067 | `ebaec3ae096498a39f6b86e3ac8017e39818fb5aaff80b452349f94bc275ec0d` |
 | `README.md` | 42505 | `fc28350ebd0b11de3ba23c46fc75f687d2ff1c8876c93e5a91da40c9a4b65ba9` |
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
-| `git-history.js` | 12785 | `bea27e2b1dbd951d458982452a6692fbd0af103ef0314f5ab2eaaa71ec788ca5` |
+| `git-history.js` | 12482 | `c7c32629546c5d95aced29f1bde53852915d44d2ef3f5bcac8b7a70164e4759a` |
 | `git-sync.js` | 20845 | `5cd653e600a31b7186c4542d0a70c6a8434c45f342732233af587539dd95b0aa` |
 | `main.js` | 153538 | `af73cc4c4efe015d1637b611171a8bd3d3695cd2b8fdaa9bdc33a470e4e37c47` |
 | `manifest.json` | 3624 | `f91d4490a2d069ae36b72cd44d7ba10c5644199d8967a0aed53c2f4ba4019157` |

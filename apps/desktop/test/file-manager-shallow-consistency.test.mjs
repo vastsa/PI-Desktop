@@ -34,27 +34,18 @@ const fakeStat = props => ({
  * Filesystem stub: `.git` looks ordinary and the shallow marker is scripted.
  * `shallow: null` means a complete repository (no marker, post-unshallow).
  * `beyondRoot` marks a marker that is an out-of-repository symlink, which the
- * protected-path validation must reject from metadata alone.
+ * protected-path validation must reject from metadata alone. `open` and
+ * `read` are recording spies: the presence-only reader must never call them
+ * on the marker (#2691 review).
  */
 const stubFs = ({ shallow = null, symlink = false } = {}) => {
   const markerBytes = shallow === null ? null : Buffer.from(`${shallow}\n`, "utf8");
+  const opened = [];
   const open = async markerPath => {
-    if (!markerPath.endsWith("/.git/shallow") || markerBytes === null) {
-      const error = new Error("no marker");
-      error.code = "ENOENT";
-      throw error;
-    }
-    const bytes = markerBytes;
-    return {
-      stat: async () => fakeStat({ file: true, size: bytes.length, ino: 10 }),
-      read: async (buffer, offset, length, position) => {
-        const p = position ?? 0;
-        const n = Math.max(0, Math.min(length, bytes.length - p));
-        bytes.copy(buffer, offset, p, p + n);
-        return { bytesRead: n };
-      },
-      close: async () => {},
-    };
+    opened.push(markerPath);
+    const error = new Error("the adapter must never open the shallow marker");
+    error.code = "EACCES";
+    throw error;
   };
   const lstat = async p => {
     if (p.endsWith("/.git/shallow")) {
@@ -72,7 +63,7 @@ const stubFs = ({ shallow = null, symlink = false } = {}) => {
     return null;
   };
   const realpath = async p => p;
-  return { open, lstat, realpath };
+  return { open, lstat, realpath, opened };
 };
 
 /** Command boundary stub for the git invocations commitDetail performs. */
@@ -114,7 +105,7 @@ const makeHandler = ({ shallow = null, symlink = false, headOid = BOUNDARY, pare
     fail: (code, message) => { const err = new Error(message); err.code = code; throw err; },
     fs,
   });
-  return { history, calls };
+  return { history, calls, opened: fs.opened };
 };
 
 const HEAD = "c".repeat(40);
@@ -134,6 +125,26 @@ test("a shallow repository returns an explicit unavailable detail and collects n
   }
   for (const sub of ["log", "merge-base", "diff-tree", "cat-file", "diff"]) {
     assert.equal(calls.some(args => args[0] === sub), false, `no \`${sub}\` read runs for a shallow detail`);
+  }
+});
+
+test("the adapter never opens or reads the shallow marker itself", async () => {
+  // Presence-only (#2691 review): the pathname check and the metadata checks
+  // are all the adapter needs — the parsed marker contents were unused, so
+  // opening or reading the file would spend the protected-path budget on data
+  // nothing consumes and could not prove the opened file was the validated
+  // repository entry anyway. The stub's `open` throws, so any open attempt
+  // fails the request; the marker is validated from `lstat` metadata alone.
+  for (const shallow of [BOUNDARY, null]) {
+    const { history, opened } = makeHandler({ shallow });
+    const listed = await history["fm.git.history"]({});
+    assert.equal(listed.ok, true);
+    const detail = await history["fm.git.commitDetail"]({ oid: BOUNDARY, path: "file.txt" }).then(
+      () => null,
+      err => err,
+    );
+    assert.equal(detail === null || detail.code === "GIT_SHALLOW", true);
+    assert.deepEqual(opened, [], "the adapter must never open the shallow marker");
   }
 });
 
