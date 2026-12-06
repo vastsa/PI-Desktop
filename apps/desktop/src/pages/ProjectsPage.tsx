@@ -21,7 +21,7 @@ import {
 import { loadRecentProjects, type RecentProject } from "../lib/recent-projects";
 import { collectSessionProjects } from "../lib/session-projects";
 import { lookupProjectMeta } from "../lib/sidebar-preferences";
-import { projectPathKey, sameProjectPath } from "../lib/sidebar-session-groups";
+import { normalizeProjectPath, projectPathKey, sameProjectPath } from "../lib/sidebar-session-groups";
 import { ProjectInstructionsDialog } from "../components/ProjectInstructionsDialog";
 import { ProjectMemoryDialog } from "../components/ProjectMemoryDialog";
 import { ProjectEditDialog } from "../components/ProjectEditDialog";
