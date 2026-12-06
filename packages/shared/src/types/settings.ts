@@ -40,6 +40,25 @@ export type CloseBehavior = "ask" | "tray" | "quit";
 export type TranscriptDisplayMode = "flat" | "command-first" | "fully-folded";
 
 /**
+ * How subagents are presented in the transcript (issue #2549).
+ *
+ * - `transcript` (default, "Topology"): each fan-out is a main-agent card
+ *   linked to one node per delegate.
+ * - `rows` ("Single rows"): each delegation is its own card with the
+ *   delegate's avatar, live status, model and description. Selecting it
+ *   opens the delegate's Work panel record.
+ *
+ * The retired `bar` value (an avatar row above the composer) is still read
+ * as `rows`, its closest transcript presentation, without rewriting the
+ * stored value. Tool history, lifecycle rows and Work panel records are the
+ * same in both styles.
+ *
+ * Presentation only: neither value changes what a delegate does or what the
+ * host executes.
+ */
+export type SubagentStyle = "transcript" | "rows";
+
+/**
  * Preferences for the user-supplied boot animation (D679 / ADR 0338).
  *
  * The file itself is never named here — it is discovered in
@@ -91,6 +110,7 @@ export type AppSettings = {
   codemodeEnabled?: boolean;
   /** Prevent idle system sleep while this desktop app runs; off when absent. */
   keepAwakeWhileRunning?: boolean;
+  foregroundCacheWarmingEnabled?: boolean;
   /** Enable scheduled task UI, tools and new runs. Absent means enabled. */
   scheduledTasksEnabled?: boolean;
   /** Configured command shell for the agent Bash protocol tool. */
@@ -174,6 +194,8 @@ export type AppSettings = {
    * the row the live turn is still streaming.
    */
   autoCollapseThinking?: boolean;
+  /** Open the context card on entry to a local conversation. Missing means on. */
+  sessionContextDefaultOpen?: boolean;
   /**
    * @deprecated Replaced by `transcriptDisplayMode`. Retained for persisted
    * settings and older clients; current rendering no longer reads it.
@@ -257,6 +279,12 @@ export type AppSettings = {
    * it because their tools write on the remote machine.
    */
   inlineVisualizations?: boolean;
+  /**
+   * Subagent presentation; see `SubagentStyle`. An absent or unknown value
+   * reads as `transcript` and a stored legacy `bar` reads as `rows`; reading
+   * never persists either result.
+   */
+  subagentStyle?: SubagentStyle;
   /**
    * Prevent the display from sleeping while the app is running. Uses
    * Electron's `powerSaveBlocker` with `prevent-display-sleep` on all

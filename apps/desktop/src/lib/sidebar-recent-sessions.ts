@@ -1,7 +1,6 @@
-/** Rows the Recent sessions list shows before the first Load more. */
-export const RECENT_SESSIONS_INITIAL_COUNT = 7;
-/** Rows each Load more click appends to the Recent sessions list. */
+/** Page sizes count top-level sessions, regardless of disclosure state. */
 export const RECENT_SESSIONS_PAGE_SIZE = 10;
+export const RECENT_SESSIONS_INITIAL_COUNT = RECENT_SESSIONS_PAGE_SIZE;
 
 interface RecentSessionLike {
   id: string;
@@ -18,18 +17,30 @@ function recentTimestamp(value?: string | null): number {
  * Project sessions intentionally appear here as well as in their project
  * group so they stay reachable while the project is folded. Rows already
  * shown in the Pinned section are left out.
+ *
+ * `leadId` keeps the selected composing slot ahead of ordinary history while
+ * a background append makes another row newer (#2405). Only that one row
+ * moves: other empty sessions keep their updated-time order, so selecting a
+ * row never reorders the rest of the list.
  */
 export function selectRecentSessions<T extends RecentSessionLike>(
   sessions: readonly T[],
   excludedIds: ReadonlySet<string>,
+  leadId?: string | null,
 ): T[] {
-  return sessions
+  const ordered = sessions
     .filter((session) => !excludedIds.has(session.id))
     .sort((a, b) => {
       const byRecent = recentTimestamp(b.updatedAt) - recentTimestamp(a.updatedAt);
       if (byRecent !== 0 && !Number.isNaN(byRecent)) return byRecent;
       return a.id.localeCompare(b.id);
     });
+  if (!leadId) return ordered;
+  const leadIndex = ordered.findIndex((session) => session.id === leadId);
+  if (leadIndex <= 0) return ordered;
+  const [lead] = ordered.splice(leadIndex, 1);
+  ordered.unshift(lead);
+  return ordered;
 }
 
 export function getVisibleRecentSessions<T>(

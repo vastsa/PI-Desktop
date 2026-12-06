@@ -8,13 +8,13 @@ import {
   useState,
 } from "react";
 import type {
-  ContextCompactionMark,
   PlanningState,
   UiMessage,
 } from "@pi-desktop/shared";
 import type { PendingPermission } from "../../../../lib/pending-permissions";
 import { transcriptEntryMessages } from "../../../../lib/assistant-turns";
 import { getTranscriptProjection } from "../../../../lib/transcript-projection";
+import type { TranscriptCompactionMark } from "../../../../lib/transcript-compaction";
 import {
   createTranscriptSettleState,
   reduceTranscriptSettle,
@@ -53,7 +53,7 @@ import { useTranscriptLatestNavigation } from "./useTranscriptLatestNavigation";
 type UseTranscriptScrollOptions = {
   sessionId: string | undefined;
   messages: UiMessage[];
-  compactions?: ContextCompactionMark[];
+  compactions?: TranscriptCompactionMark[];
   hasMoreBefore: boolean;
   onLoadOlder?: () => Promise<void>;
   isRunning: boolean;

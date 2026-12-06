@@ -8,10 +8,15 @@ import type {
 import { isStandaloneRunActivity } from "./assistant-turns";
 import type { TranscriptDisplayMode } from "./transcript-display-mode";
 import { isDelegationStartTool } from "./tool-display";
-import { getAssistantTurnSummary } from "./transcript-summary";
+import { getAssistantTurnSummary, messageContentFacts } from "./transcript-summary";
 
 export function isThinkingActive(message: UiMessage, active: boolean): boolean {
-  return active && message.status === "streaming" && !message.content.trim();
+  return active && message.status === "streaming" && !messageContentFacts(message).hasContent;
+}
+
+export function activeThinkingItem(items: readonly AssistantActivityItem[], active: boolean) {
+  const last = items.at(-1);
+  return last?.kind === "thinking" && isThinkingActive(last.message, active) ? last : undefined;
 }
 
 export function isTurnThinking(
@@ -19,12 +24,7 @@ export function isTurnThinking(
   active: boolean,
 ): boolean {
   const latestPart = parts.at(-1);
-  const latestActivity =
-    latestPart?.kind === "activity" ? latestPart.items.at(-1) : undefined;
-  return (
-    latestActivity?.kind === "thinking" &&
-    isThinkingActive(latestActivity.message, active)
-  );
+  return latestPart?.kind === "activity" && activeThinkingItem(latestPart.items, active) !== undefined;
 }
 
 export function processContainsMessage(
@@ -224,12 +224,14 @@ export function turnProcessPhase({
   parts,
   isActive,
   failed,
+  stopped,
   activity,
 }: {
   parts: readonly AssistantTurnPart[];
   isActive: boolean;
   /** The turn recorded a failure of its own. */
   failed: boolean;
+  stopped?: boolean;
   /** Runtime phase while the turn is live, when the runtime reports one. */
   activity?: AgentActivity;
 }): TurnProcessPhase {
@@ -240,12 +242,12 @@ export function turnProcessPhase({
   // text or an activity item (a tool, thinking, or hosted search) that was in
   // flight. A denied tool is not a stop - the run continued without that call -
   // so it stays a recorded issue.
-  const stopped = parts.some((part) =>
+  const stoppedRow = parts.some((part) =>
     part.kind === "message"
       ? part.message.status === "aborted"
       : part.items.some((item) => item.message.status === "aborted"),
   );
-  if (stopped) return { kind: "stopped" };
+  if (stopped || stoppedRow) return { kind: "stopped" };
   if (isActive) return { kind: "running", phase: activity?.phase };
   if (turnHasStreamingRows(parts)) return { kind: "unsettled" };
   return { kind: "completed" };

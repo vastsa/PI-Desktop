@@ -1,14 +1,16 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
+import { modePermissionFor } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
+import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
 import { appendPromptFallbackPaths, durableUserMessageId, preparePromptAttachments, type PreparedPromptAttachment } from "../prompt-attachments";
 import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
-import { executionFromResponse, resolveSessionMessageInput } from "@pi-desktop/host-runtime";
+import { PERMISSION_CEILING_UNAVAILABLE, assertTurnCeilingRecorded, executionFromResponse, isPermissionCeiling, resolveSessionMessageInput, sessionMessageIdForPrompt, turnCeilingParams, type TurnClaim } from "@pi-desktop/host-runtime";
 import type { AgentExtensionBridge } from "../agent-extensions";
 import type { AgentHostBridge } from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
@@ -175,7 +177,7 @@ export function registerAgentIpc({
       context.supportsVision, steerContent,
     );
     const session = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
-      id: req.sessionId, messageLimit: 1,
+      id: req.sessionId, messageLimit: 1, contentLimit: 1,
     });
     const message: UiMessage = {
       id: durableUserMessageId(req.messageId, session.session?.messages ?? []),
@@ -217,19 +219,32 @@ export function registerAgentIpc({
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
+    const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
     if (!sidecar) throw new Error("sidecar unavailable");
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
+    // The per-turn ceiling (spec §7.3) only ever narrows, and only host-core
+    // can enforce it. A malformed one, or one on a path host-core does not
+    // authorize, refuses the prompt instead of running under the stored mode.
+    if (req.permissionMode !== undefined && !isPermissionCeiling(req.permissionMode)) {
+      throw Object.assign(new Error("Invalid per-turn permission ceiling"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    }
+    const permissionCeiling = req.permissionMode;
     if (req.sessionId.startsWith("native-pi:")) {
       if (startGoal) rejectNativeAgentOperation(req.sessionId);
+      if (permissionCeiling) {
+        throw Object.assign(new Error("Native Pi sessions cannot enforce a per-turn permission ceiling"), {
+          errorCode: PERMISSION_CEILING_UNAVAILABLE,
+        });
+      }
       // Desktop-managed MCP servers are not installed in native Pi sessions.
-      if (/^\/mcp:\S/.test(req.content)) expandMcpInvocation(req.content, []);
+      if (!sessionMessageId && /^\/mcp:\S/.test(req.content)) expandMcpInvocation(req.content, []);
       if (voiceOrigin) {
         throw Object.assign(new Error("Live Voice work is unsupported for native Pi sessions"), {
           errorCode: "NATIVE_PI_UNSUPPORTED",
         });
       }
-      if (req.sessionMessageId || req.truncateFromMessageId || req.truncateBefore !== undefined || req.attachments?.length) {
+      if (sessionMessageId || req.truncateFromMessageId || req.truncateBefore !== undefined || req.attachments?.length) {
         throw Object.assign(new Error("Native Pi continuation currently supports text prompts only"), {
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
@@ -244,6 +259,10 @@ export function registerAgentIpc({
     if (!host) throw new Error("host unavailable");
     if (background && background.host !== host) throw new Error("Background continuation belongs to an expired Host");
     if (startGoal && activeTurns.has(req.sessionId)) {
+      // Re-queueing under the Desktop principal would drop the ceiling.
+      if (permissionCeiling) {
+        throw Object.assign(new Error("Session already has an active turn"), { errorCode: ErrorCodes.AGENT_BUSY });
+      }
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
     }
@@ -258,7 +277,6 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.AGENT_BUSY,
       });
     }
-    const sessionMessage = await resolveSessionMessageInput(host, req);
     // Install the renderer's prompt-time snapshot before any asynchronous
     // setup. This closes the gap where a fast completion could beat the
     // effect that reports the active chat session. Missing or mismatched
@@ -277,7 +295,7 @@ export function registerAgentIpc({
     const settings = await host.call<any>("settings.get");
     const sessionResult = await host.call<{ session?: any }>("session.get", {
       id: req.sessionId,
-      messageLimit: 1,
+      messageLimit: 1, contentLimit: 1,
     });
     let session = sessionResult.session;
     if (!session) {
@@ -290,7 +308,7 @@ export function registerAgentIpc({
     }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const mcpExpansion = !sessionMessage && /^\/mcp:\S/.test(req.content)
+    const mcpExpansion = !sessionMessageId && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
@@ -311,6 +329,7 @@ export function registerAgentIpc({
       req.truncateBefore >= 0
         ? Math.floor(req.truncateBefore)
         : undefined;
+    let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
@@ -352,7 +371,7 @@ export function registerAgentIpc({
           typeof revision.revisionCount === "number" &&
           typeof revision.activeRevision === "number"
         ) {
-          (req as any).__revisionMeta = {
+          revisionMeta = {
             rootUserId: revision.rootUserId,
             revisionCount: revision.revisionCount,
             activeRevision: revision.activeRevision,
@@ -374,7 +393,7 @@ export function registerAgentIpc({
       }
       const refreshed = await host.call<{ session?: any }>("session.get", {
         id: req.sessionId,
-        messageLimit: 1,
+        messageLimit: 1, contentLimit: 1,
       });
       session = refreshed.session ?? session;
     }
@@ -386,12 +405,13 @@ export function registerAgentIpc({
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
-    // Open a durable turn row, then persist the user message under it.
-    const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
+    // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
+    const turn = await host.call<TurnClaim>("session.beginTurn", {
       sessionId: req.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
-      ...(sessionMessage ? { sessionMessageId: sessionMessage.origin.messageId } : {}),
+      ...(sessionMessageId ? { sessionMessageId } : {}),
+      ...turnCeilingParams(permissionCeiling),
     });
     const durableTurnId = String(turn?.turnId ?? "").trim();
     if (!durableTurnId) {
@@ -400,6 +420,14 @@ export function registerAgentIpc({
     activeTurns.set(req.sessionId, durableTurnId);
     recordTurnStart(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
+    let sessionMessage: TurnClaim["sessionMessage"];
+    try {
+      assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
+      sessionMessage = resolveSessionMessageInput(req.sessionId, sessionMessageId, turn);
+    } catch (error) {
+      await finishTurn(req.sessionId, "error", (error as { errorCode?: string })?.errorCode, { turnId: durableTurnId });
+      throw error;
+    }
 
     // A staged mode claims its run for this durable turn before anything runs;
     // the sidecar then executes the run's own definition snapshot.
@@ -411,7 +439,7 @@ export function registerAgentIpc({
         sessionId: req.sessionId,
         turnId: durableTurnId,
         sessionMode: typeof session.mode === "string" ? session.mode : "agent",
-        content: req.content,
+        content: sessionMessage?.content ?? req.content,
         origin: modeOrigin ?? "user",
         startGoal: req.startGoal,
       });
@@ -431,16 +459,18 @@ export function registerAgentIpc({
     // `@agent` mentions (ADR 0346) take the same shape with the `Task` tool.
     // Builtin/plugin slash aliases never reach this channel, and unknown
     // /names stay literal text.
-    let promptContent = mcpExpansion?.expanded ?? sessionMessage?.content ?? req.content;
+    let promptContent = sessionMessage?.content ?? mcpExpansion?.expanded ?? req.content;
     let slashCommand: string | undefined = mcpExpansion?.command;
     let skillMentions: UiMessage["skillMentions"];
     let agentMentions: UiMessage["agentMentions"];
-    const hasSlashToken = /(^|\s)\/\S/.test(req.content);
+    const hasSlashToken = !sessionMessage && /(^|\s)\/\S/.test(req.content);
     if (!sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
           mode: launch.sidecarParams?.mode,
+          bundleDelegation: !!modeDefinition?.bundle && modeDefinition.id === promptMode &&
+            modePermissionFor(modeDefinition, preparedMode?.modeTurn?.stageId) === "agent",
           subagentNames: Array.isArray(launch.sidecarParams?.subagents)
             ? launch.sidecarParams.subagents.map((definition: { name: string }) => definition.name)
             : [],
@@ -462,7 +492,9 @@ export function registerAgentIpc({
             : "";
           const commands = await composerCommandService.buildComposerCommands(
             session.remoteWorkspace ? null : launch.projectPath ?? root,
-            { remote: Boolean(session.remoteWorkspace) },
+            // The run's own definition wins over the session mode: a staged run
+            // keeps offering the skills of the mode it is executing.
+            { remote: Boolean(session.remoteWorkspace), mode: modeDefinition?.id ?? promptMode },
           );
           const command = commands.find((item) => item.name === commandName);
           const activeSkills = new Map(
@@ -503,7 +535,7 @@ export function registerAgentIpc({
     );
     let preparedAttachments: PreparedPromptAttachment[];
     try {
-      preparedAttachments = await preparePromptAttachments(
+      preparedAttachments = sessionMessage ? [] : await preparePromptAttachments(
         dataDir,
         req.sessionId,
         !session.remoteWorkspace && typeof session.projectPath === "string" && session.projectPath.trim()
@@ -524,7 +556,7 @@ export function registerAgentIpc({
     // A `pi-desktop://session/<id>` link in the draft becomes a bounded excerpt
     // that travels with this message from now on (issue #1324). A skipped link
     // stays plain text; nothing else about the prompt changes.
-    const sessionReferences = await resolveSessionReferences({
+    const sessionReferences = sessionMessage ? [] : await resolveSessionReferences({
       host,
       logger,
       sessionId: req.sessionId,
@@ -534,19 +566,8 @@ export function registerAgentIpc({
           : undefined,
       content: req.content,
     });
-    const modelContent = appendPromptFallbackPaths(
-      promptContent,
-      preparedAttachments,
-    );
+    const modelContent = sessionMessage?.content ?? appendPromptFallbackPaths(promptContent, preparedAttachments);
 
-    // Persist user message
-    const revisionMeta = (req as any).__revisionMeta as
-      | {
-          rootUserId?: string;
-          revisionCount?: number;
-          activeRevision?: number;
-        }
-      | undefined;
     // The renderer already shows this row under its own id (D288); persisting
     // and echoing under the same id lets the echo replace it in place.
     const userMessage = {
@@ -635,8 +656,7 @@ export function registerAgentIpc({
         sessionMessage.origin.messageId.trim() &&
         sessionMessage.origin.replyToMessageId?.trim(),
       );
-    // sessionMessage was resolved from the Host ledger above; keep this
-    // provenance Main-owned and tied to the durable turn, never the prompt text.
+    // Only the Host claim can enable a silent completion reply on this turn.
     if (isTrustedCompletionNotice) completionNoticeTurns.add(durableTurnId);
     try {
       let completion: UiMessage | undefined;
@@ -654,14 +674,14 @@ export function registerAgentIpc({
         "agent.prompt",
         {
           ...launch.sidecarParams,
-          mode: promptMode,
-          ...(modeDefinition ? { modeDefinition } : {}),
-          ...(preparedMode?.modeTurn
-            ? { mode: preparedMode.definition.id, modeDefinition: preparedMode.definition, modeTurn: preparedMode.modeTurn }
-            : {}),
+          mode: preparedMode?.modeTurn ? preparedMode.definition.id : promptMode,
+          ...(modeDefinition ? { modeDefinition: toSidecarModeDefinition(modeDefinition) } : {}),
+          ...(preparedMode?.modeTurn ? { modeTurn: preparedMode.modeTurn } : {}),
           // The host-created durable turn is the approval identity used by
           // Rust. The runtime must not replace it with a provider-local UUID.
           turnId: durableTurnId,
+          cacheWarmingEligible: !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
+            !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req),
           content: background ? "" : modelContent,
           ...(completion ? { backgroundCompletion: completion } : {}),
           ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
@@ -691,11 +711,6 @@ export function registerAgentIpc({
             })),
           ],
           ...(modeOrigin || background ? {} : { userMessageId: userMessage.id }),
-          // Per-turn permission ceiling override (R1 leftover; spec §7.3). The
-          // sidecar records it on the turn context; enforcement of a NARROWER
-          // ceiling still routes through the session's stored mode until
-          // host-core `session.beginTurn` accepts the scoped param.
-          ...(req.permissionMode ? { permissionMode: req.permissionMode } : {}),
         },
       );
     } catch (e) {
@@ -750,7 +765,7 @@ export function registerAgentIpc({
       }
       const settings = await host.call<any>("settings.get");
       detail = await host.call<{ session?: any }>("session.get", {
-        id: req.sessionId,
+        id: req.sessionId, messageLimit: 1, contentLimit: 1,
       });
       if (!detail.session) {
         throw Object.assign(new Error("Session not found"), {
@@ -782,7 +797,7 @@ export function registerAgentIpc({
       } catch (error) {
         if (!isRpcTimeoutError(error)) throw error;
         const settled = await host.call<{ session?: unknown }>("session.get", {
-          id: req.sessionId,
+          id: req.sessionId, messageLimit: 1, contentLimit: 1,
         });
         const landed = compactionRecordId(settled.session);
         if (landed === startedWith) throw error;
@@ -897,7 +912,9 @@ export function registerAgentIpc({
   handle(IPC.invoke.agentQueuePush, async (req: AgentQueuePushRequest) => {
     rejectNativeAgentOperation(req.sessionId);
     if (!agentHostBridge) throw new Error("agent host unavailable");
-    return goalStartRequested(req) ? queueGoal(req) : agentHostBridge.queue.push(req);
+    const sessionMessageId = sessionMessageIdForPrompt(req);
+    if (goalStartRequested(req)) return queueGoal(req);
+    return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
   handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
     rejectNativeAgentOperation(req.sessionId);

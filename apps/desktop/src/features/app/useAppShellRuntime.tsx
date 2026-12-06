@@ -1,6 +1,6 @@
 import {
   type AppMenuCommand,
-  isActiveInProject,
+  isActiveInProject, isSubagentStyle,
   isThemeColorScheme,
   KEYBOARD_SHORTCUTS,
   type KeyboardShortcutId,
@@ -41,10 +41,12 @@ import {
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
+import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
 import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
+import { usePluginPageGuard } from "../plugin-pages/use-plugin-page-guard";
 import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -63,6 +65,7 @@ export function useAppShellRuntime() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const ready = useAppStore((s) => s.ready);
   const page = useAppStore((s) => s.page);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const acknowledgeSessionOutcome = useAppStore(
     (s) => s.acknowledgeSessionOutcome,
@@ -77,6 +80,7 @@ export function useAppShellRuntime() {
       useAppStore.getState().setPage("chat", { record: false });
     }
   }, [page, settings?.scheduledTasksEnabled]);
+  usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
   const workPanelWidth = useAppStore((s) => s.workPanelWidth);
   const workPanelYieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
@@ -349,7 +353,8 @@ export function useAppShellRuntime() {
   }, []);
 
   useEffect(() => {
-    const pageHidesWorkPanel = page === "plugins" || page === "scheduled";
+    const pageHidesWorkPanel =
+      page === "plugins" || page === "scheduled" || page === "pluginView";
     const shouldPresent =
       ready && !pageHidesWorkPanel && workPanelOpen;
     const request = ++workPanelReservationRequest.current;
@@ -492,9 +497,9 @@ export function useAppShellRuntime() {
   useEffect(() => {
     const viewingSessionId = page === "chat" ? activeSessionId ?? null : null;
     void api
-      .setNotificationViewingSession(viewingSessionId)
+      .setNotificationViewingSession(viewingSessionId, !settingsOpen)
       .catch(() => undefined);
-  }, [activeSessionId, page]);
+  }, [activeSessionId, page, settingsOpen]);
 
   /**
    * The selected session is shell state, so the shell publishes it. Plugin
@@ -543,11 +548,17 @@ export function useAppShellRuntime() {
     // Host-originated settings writes (plugin `app.setTheme`) must reach the
     // renderer store or the shell keeps painting the previous preference.
     return api.onSettingsChanged((patch) => {
-      if (patch.theme === undefined) return;
+      const style = patch.subagentStyle;
+      const stylePatch = isSubagentStyle(style) ? { subagentStyle: style } : undefined;
+      if (patch.theme === undefined && !stylePatch) return;
       const current = useAppStore.getState().settings;
       if (!current) return;
       useAppStore.setState({
-        settings: { ...current, theme: String(patch.theme) as typeof current.theme },
+        settings: {
+          ...current,
+          ...(patch.theme === undefined ? {} : { theme: String(patch.theme) as typeof current.theme }),
+          ...stylePatch,
+        },
       });
     });
   }, [ready]);
@@ -812,6 +823,7 @@ export function useAppShellRuntime() {
         .catch(() => undefined);
     });
     const offRemoteInteractions = subscribeRemoteInteractions();
+    const offLanCatalog = subscribeLanCatalogSync();
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
       const revealImportedProjects =
@@ -946,7 +958,7 @@ export function useAppShellRuntime() {
             break;
           case "openWorkPanel": {
             const p = useAppStore.getState().page;
-            if (p !== "plugins" && p !== "scheduled") {
+            if (p !== "plugins" && p !== "scheduled" && p !== "pluginView") {
               useAppStore.getState().toggleWorkPanel();
             }
             break;
@@ -990,6 +1002,7 @@ export function useAppShellRuntime() {
       offComposerSuggestion();
       offSessionsChanged();
       offRemoteInteractions();
+      offLanCatalog();
       offNotificationActivated();
       window.removeEventListener("keydown", onKey);
     };

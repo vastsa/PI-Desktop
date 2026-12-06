@@ -344,6 +344,31 @@ async fn approved_remote_write_is_dispatched_only_after_local_permission_resolut
     );
 }
 
+#[tokio::test]
+async fn write_scope_is_not_dropped_by_either_remote_tool_entry_point() {
+    let (dir, state, tx, mut rx) = fixture();
+    let (_path, session_id) = create(&state, &tx).await;
+    let mut params = json!({
+        "sessionId":session_id,"toolCallId":"scoped-remote","toolName":"Write",
+        "mode":"agent","args":{"path":"forbidden.txt","content":"not written"},
+        "writeScope":["."],
+    });
+    for method in ["tools.execute", "tools.workspaceExecute"] {
+        params["path"] = json!(dir.path());
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            handle_request(state.clone(), method, params.clone(), tx.clone()),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "WRITE_SCOPE_UNAVAILABLE");
+    }
+    assert!(rx.try_recv().is_err());
+    assert!(state.lock().await.remote_execs.is_empty());
+    assert!(!dir.path().join("forbidden.txt").exists());
+}
+
 /// ADR 0329: a remote-host project cannot host an isolated session; the
 /// probe says why and creation is refused before a session exists.
 #[tokio::test]
@@ -385,4 +410,54 @@ async fn remote_projects_cannot_create_isolated_sessions() {
         .unwrap()
         .len();
     assert_eq!(before, after);
+}
+
+/// The remote root is a POSIX path on every Host platform. An in-root file
+/// call is relayed without the external-path card; only a path that leaves the
+/// root lexically asks for local approval first.
+#[test]
+fn remote_file_tools_are_judged_against_the_remote_root_on_every_platform() {
+    let root = Some("/srv/work");
+    for path in [
+        "README.md",
+        "notes/today.md",
+        "notes/../README.md",
+        "notes/../../work/src/main.rs",
+        "/srv/work/README.md",
+        "/srv/work",
+    ] {
+        assert!(
+            !requires_external_permission(root, "Read", &json!({ "path": path })),
+            "{path} is inside the remote root"
+        );
+    }
+    for path in [
+        "../etc/passwd",
+        "notes/../../../etc/passwd",
+        "/etc/passwd",
+        "/srv/workspace/README.md",
+    ] {
+        assert!(
+            requires_external_permission(root, "Read", &json!({ "path": path })),
+            "{path} leaves the remote root"
+        );
+    }
+    for tool in ["Read", "Glob", "Grep", "Write", "Edit"] {
+        assert!(!requires_external_permission(
+            root,
+            tool,
+            &json!({ "path": "src/main.rs" })
+        ));
+        assert!(requires_external_permission(
+            root,
+            tool,
+            &json!({ "path": "../outside.txt" })
+        ));
+    }
+    // Bash has no `path` argument to judge here.
+    assert!(!requires_external_permission(
+        root,
+        "Bash",
+        &json!({ "command": "ls ../" })
+    ));
 }

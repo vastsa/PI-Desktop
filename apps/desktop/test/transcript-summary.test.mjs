@@ -180,8 +180,8 @@ test("giant group summary/visibility updates never reread historical tool payloa
   reads = 0;
   const second = [...old, { kind: "thinking", message: message("tail", "", { thinking: "ab", status: "streaming" }) }];
   assert.equal(cachedActivitySummary(second).tools, 512);
-  assert.equal(cachedVisibleActivityItems(second, true, true).length, 1025);
-  assert.equal(cachedVisibleProcessSteps([{ kind: "activity", items: second }], true, true), 1025);
+  assert.equal(cachedVisibleActivityItems(second, true, true).length, 513);
+  assert.equal(cachedVisibleProcessSteps([{ kind: "activity", items: second }], true, true), 513);
   assert.equal(reads, 0);
 });
 
@@ -201,11 +201,15 @@ test("activity summary and compact visibility preserve error, search and thinkin
     assert.equal(cached.tools, legacy.tools);
     assert.equal(cached.thinking, legacy.thinking);
     for (const compact of [false, true]) for (const active of [false, true]) {
-      assert.deepEqual(cachedVisibleActivityItems(subset, compact, active), visibleActivityItems(subset, compact, active));
+      assert.deepEqual(cachedVisibleActivityItems(subset, compact, active),
+        visibleActivityItems(subset, compact, false).concat(
+          compact && active && visibleActivityItems(subset.slice(-1), true, true)[0]?.kind === "thinking"
+            ? subset.slice(-1) : [],
+        ));
       const parts = [{ kind: "activity", items: subset }, { kind: "message", message: message("progress", "progress") }];
       assert.equal(
         cachedVisibleProcessSteps(parts, compact, active),
-        1 + cachedVisibleActivityItems(subset, compact, active).length,
+        1 + cachedVisibleActivityItems(subset, compact, false).length,
       );
     }
   }
