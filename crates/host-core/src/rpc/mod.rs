@@ -565,7 +565,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
 }
 
 /// Wall-clock budget for ordinary non-tool RPC requests. The long-running
-/// `configSync.syncNow` is explicitly exempt below; other handlers stuck on the
+/// Host-owned operations can opt out below. Other handlers stuck on the
 /// global state lock must release their in-flight slot rather than accumulate.
 /// Keep this slightly beyond the shared 130s client deadline (issue #1071).
 const RPC_REQUEST_BUDGET_MS: u64 = 135_000;
@@ -585,13 +585,12 @@ const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
 const RPC_PERMISSION_WAIT_CAP_MS: u64 = 120_000;
 
 /// Budget for one request. `configSync.syncNow` has no aggregate wall-clock
-/// deadline because the Host owns a multi-step cloud operation. `tools.execute`
-/// follows its own effective tool timeout (plus permission cap and grace); all
-/// other methods use the fixed budget.
+/// deadline because the Host owns a multi-step cloud operation. A marketplace
+/// install bounds the time before its last safe point. `tools.execute` follows
+/// its own effective tool timeout (plus permission cap and grace).
 fn request_budget_ms(method: &str, params: &Value) -> Option<u64> {
-    if method == "configSync.syncNow" {
-        // One sync may contain arbitrarily many individually bounded S3
-        // requests. Keep the Host-owned workflow alive across renderer routes.
+    if matches!(method, "configSync.syncNow" | "market.install") {
+        // These Host-owned operations manage their own I/O and completion.
         return None;
     }
     if !matches!(method, "tools.execute" | "tools.workspaceExecute") {
@@ -654,13 +653,17 @@ where
                 budget_ms = budget,
                 "rpc request exceeded its wall-clock budget; slot released"
             );
-            Err(JsonRpcError {
-                code: -32030,
-                message: format!("host rpc budget of {budget}ms exceeded"),
-                data: Some(json!({ "errorCode": "HOST_RPC_TIMEOUT" })),
-            })
+            Err(request_timeout_error(budget))
         }
     }
+}
+
+fn request_timeout_error(budget_ms: u64) -> JsonRpcError {
+    rpc_err(
+        -32030,
+        format!("host rpc budget of {budget_ms}ms exceeded"),
+        "HOST_RPC_TIMEOUT",
+    )
 }
 
 fn rpc_err(code: i64, message: impl Into<String>, error_code: &str) -> JsonRpcError {
@@ -1959,7 +1962,9 @@ async fn handle_request(
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<Value, JsonRpcError> {
     match method {
-        "market.install" => return market_install_rpc::install(state, params, tx).await,
+        "market.install" => {
+            return market_install_rpc::install(state, params, tx, RPC_REQUEST_BUDGET_MS).await;
+        }
         "market.cancelInstall" => return market_install_rpc::cancel(&state, params).await,
         "app.handshake" => {}
         _ => {
@@ -5844,7 +5849,10 @@ mod tests {
             .unwrap();
             assert_eq!(reply, json!({ "id": id, "cancelled": expected }));
         }
-        assert!(token.is_cancelled());
+        assert_eq!(
+            token.stop_reason(),
+            Some(crate::plugins::InstallStop::Cancelled)
+        );
     }
 
     #[tokio::test]

@@ -515,3 +515,50 @@ async fn market_cancel_disconnects_a_stalled_http_download_for_the_matching_id()
         .all(|plugin| plugin["id"] != ID));
     assert!(!state.lock().await.plugins.installed_dir(ID).exists());
 }
+
+#[test]
+fn market_install_deadline_prevents_a_queued_worker_from_writing() {
+    const ID: &str = "demo.hello";
+    const BUDGET_MS: u64 = 50;
+    let env = MarketEnv::hold();
+    env.point_at(OFFLINE_MARKET_URL);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (_data, state, tx) = fixture_state();
+            let (occupied, worker_started) = oneshot::channel();
+            let (release, worker_gate) = oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                occupied.send(()).unwrap();
+                let _ = worker_gate.blocking_recv();
+            });
+            worker_started.await.unwrap();
+
+            let mut install = Box::pin(super::market_install_rpc::install(
+                state.clone(),
+                json!({ "id": ID }),
+                tx,
+                BUDGET_MS,
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(install.as_mut().poll(&mut cx).is_pending());
+            assert!(
+                state.try_lock().is_err(),
+                "install owns state before the deadline"
+            );
+
+            let error = timeout(Duration::from_secs(5), install)
+                .await
+                .expect("the deadline should reply even while the worker is blocked")
+                .unwrap_err();
+            assert_eq!(error.code, -32030);
+            assert_eq!(error.data, Some(json!({ "errorCode": "HOST_RPC_TIMEOUT" })));
+            release.send(()).unwrap();
+            let state = timeout(Duration::from_secs(5), state.lock()).await.unwrap();
+            assert!(state.plugins.list().iter().all(|plugin| plugin.id != ID));
+            assert!(!state.plugins.installed_dir(ID).exists());
+        });
+}

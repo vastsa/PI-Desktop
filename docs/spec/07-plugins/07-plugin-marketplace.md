@@ -164,6 +164,13 @@ or after a cancellation is accepted, a further cancel returns `false`. A
 cancelled install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019), and the
 dialog closes quietly instead of reporting an error.
 
+An accepted cancel takes precedence over any later package resolution or
+download error. The Host gives installation 135 seconds to reach the write
+phase, including admission and downloads across mirrors. If the deadline
+expires before writing, the Host returns `HOST_RPC_TIMEOUT` and prevents the
+worker from starting the write. The worker discards any partial download as
+it exits. Once writing starts, Desktop waits for the actual outcome.
+
 The dialog opens for a manual install or update, never for a background
 auto-update. It shows the current phase, `mirror n/N · name`, a determinate bar
 from `receivedBytes` / `totalBytes` with the transfer speed, and a cancel button

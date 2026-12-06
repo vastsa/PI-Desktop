@@ -3595,6 +3595,14 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   Cancel before releasing admission. The matching cancellation succeeds with
   the download worker still paused. Repeat with a different plugin id or Host
   and verify the cancellation is refused.
+- **During resolution**, release a publication refusal after a matching Cancel
+  has been accepted. The install returns `PLUGIN_CANCELLED`, and the dialog
+  closes quietly. On the raw HTTP fallback, Cancel also disconnects a stalled
+  response before it receives its first byte.
+- **At the deadline**, hold the worker until the Host replies with
+  `HOST_RPC_TIMEOUT`, then release it. Verify no installed row or directory
+  is created. If writing started before the deadline, wait for its actual
+  outcome.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md` §2, ADR 0276 §7
 - **Acceptance**: G (remote marketplace source) + Security
 - **Milestone**: M6+
