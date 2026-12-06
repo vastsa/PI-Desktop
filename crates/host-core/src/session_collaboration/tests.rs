@@ -136,6 +136,54 @@ fn projections_expose_readable_model_names_and_session_discovery_links() {
 }
 
 #[test]
+fn collaboration_projections_include_all_twenty_three_available_workers() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let parent = session(&db, "Parent");
+    let workers: Vec<_> = (0..24)
+        .map(|index| {
+            let worker = session(&db, &format!("Worker {index}"));
+            db.conn()
+                .execute(
+                    "INSERT INTO session_collaboration_links(session_id,created_by_session_id,plugin_id,created_at)
+                     VALUES(?1,?2,?3,?4)",
+                    params![worker, parent, "pi.session-orchestrator", index],
+                )
+                .unwrap();
+            worker
+        })
+        .collect();
+    db.conn()
+        .execute(
+            "UPDATE sessions SET deleted_at=1 WHERE id=?1",
+            [&workers[23]],
+        )
+        .unwrap();
+    let summary = handle(
+        &db,
+        "session.collaboration.status",
+        &json!({"sessionId":parent}),
+    )
+    .unwrap();
+    let list = handle(&db, "session.collaboration.list", &json!({})).unwrap();
+    let listed_parent = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["sessionId"] == parent)
+        .unwrap();
+    assert_eq!(listed_parent["createdSessions"], summary["createdSessions"]);
+    let ids: Vec<_> = summary["createdSessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["sessionId"].as_str().unwrap())
+        .collect();
+    let expected: Vec<_> = workers[..23].iter().rev().map(String::as_str).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
 fn turn_bound_result_and_callback_are_durable_and_exactly_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");

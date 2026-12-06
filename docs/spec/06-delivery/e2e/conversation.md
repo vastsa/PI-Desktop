@@ -1985,9 +1985,8 @@ this does not claim an installed full-app settings journey.
   reports `Running`, `Finished`, `Stopped`, or `Failed` with failure and stop
   outranking a normal finish, reads `Thinking` while the live step is reasoning,
   never repeats the current command, and omits the duration when none was
-  recorded. When `Show thinking` is off, no completed reasoning row renders; only
-  the live TextShimmer `Thinking` indicator remains while reasoning streams, and
-  turning it back on restores the completed rows. Parent, child and sibling
+  recorded. With `Show thinking` off, only the live `Thinking` status and its
+  excerpt appear. Turning it back on reveals the completed reasoning rows. Parent, child and sibling
   choices are independent; closing/reopening a parent preserves descendants, and
   streaming/completion does not override user-owned choices. Retained-pane
   remounts preserve choices; renderer restart reapplies defaults while tool names,
@@ -4686,11 +4685,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   disclosure lists tools, commands, thinking and progress in transcript order,
   and tool details stay collapsed. In every mode confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
-  rows under it. Turn `Show thinking` off and confirm no completed reasoning row
-  remains and only a live whole-run TextShimmer `Thinking` indicator appears
-  while reasoning streams, with no spinner, pulsing dot or per-character
-  animation and a static presentation under reduced motion; turn it back on and
-  confirm the completed rows return. Select each `Transcript display` value,
+  rows under it. Stream one partial reasoning block, then finish it and send
+  several more blocks inside the same 100 ms window. Inspect the header at the
+  first deadline. Toggle `Show thinking` off while the turn is still reasoning,
+  click the compact status, and verify that tools keep their controls. Let the
+  turn settle with a partial block remaining, then turn the preference back on
+  and expand the final Thinking row. Repeat with a reasoning-only turn to check
+  the empty process and with reduced motion to check the static excerpt.
+  Select each `Transcript display` value,
   restart, and confirm it persists; remove the saved value and confirm it
   defaults to Fully folded. Confirm the header reads running, finished, stopped,
   or failed for each case, names compaction and recovery while those stages are
@@ -4741,9 +4743,15 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   only status, duration and direct tool/search count, with the caret immediately
   after the tool count, a hairline under the row, text-colour-only hover, and no
   issue count. Nested group headers and run rows share the turn header's left
-  edge. When `Show thinking` is off, no completed reasoning row renders, and only
-  the live whole-run TextShimmer `Thinking` indicator remains while reasoning
-  streams; turning it back on restores the rows. No item payload opens itself
+  edge. The Thinking header changes only after a full 24-code-point block and
+  one 100 ms window, showing the latest full block with a leading ellipsis when
+  earlier reasoning was omitted. Each commit rises once, with a static pass
+  under reduced motion. Turning `Show thinking` off leaves the current excerpt
+  as a status with no caret or click action and hides the other reasoning rows in
+  place. Tool rows remain available. Settling hides all reasoning with the
+  preference off and an empty process takes no space. Turning it back on restores
+  the disclosures, the final static excerpt including the partial tail, and the
+  full reasoning body when opened. No item payload opens itself
   except the display mode's Thinking default: a tool/search row stays closed until
   the user opens it.
   Parent/child/sibling states remain independent, pane-owned user choices survive
@@ -4765,14 +4773,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Automation:** `pnpm test:e2e:transcript` covers the command-first and
   fully-folded layouts, group-to-group handoff while the turn continues,
   active-to-completed process disclosure, automatic folding and reading holds,
-  and the activity issue
+  batched reasoning excerpts and preference transitions, and the activity issue
   counter's inline layout at 320/800px and 100%/150% zoom in English and
   Simplified Chinese; `pnpm test:e2e:transcript-disclosure` verifies manual-open
   retention and viewport anchoring; `apps/desktop/test/turn-process.test.mjs`
   covers mode segmentation, `apps/desktop/test/activity-group-folding.test.mjs`
   covers the settled group defaults and the issue-counter contract,
   `apps/desktop/test/transcript-display-modes-ui.test.mjs` covers
-  the renderer's mode wiring, Thinking defaults and TextShimmer,
+  the renderer's mode wiring and Thinking defaults,
   `apps/desktop/test/turn-process-header.test.mjs` covers the top-level header's
   status/duration/tool-count composition and the absence of issue counts,
   `apps/desktop/test/turn-process-header-style.test.mjs` covers its hairline and
@@ -5186,3 +5194,31 @@ Build two actual runtimes with identical configuration and different scratch dir
 - **Specs linked**: `04-ux/08-component-spec.md`
 - **Status**: Renderer interactions and resize covered by
   `apps/desktop/test/subagent-conversation-user-path.test.mjs`.
+
+## E2E-CHAT-large-session-isolation
+
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page. Stop the Host and leave an interrupted
+  checkpoint append in the compacted session and an interrupted message
+  append in the uncheckpointed session. Restart the Host, append a prompt to
+  each session, and continue with a fresh sidecar. The provider receives the
+  preceding valid checkpoint summary, recent Unicode content, and a single
+  copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.

@@ -5,11 +5,12 @@
 
 ## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
 
-- Enter an isolated local conversation. Hold one source: no partial card, then
-  one complete default-open card without stealing focus. Close and reopen by
-  keyboard: no new source reads, loading frame or entry animation. Save the
-  default closed, restart, and verify no automatic reads. Measure the nav gap
-  and unchanged transcript/composer geometry at both widths.
+- Enter an empty local conversation: no entry or popup, even with Git metadata.
+  Enter one with historical groups: entry only. Add a new file snapshot or an
+  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
+  while editing or after manual collapse: indicate new content without showing
+  the overlay or replaying it later. Measure the nav gap and unchanged
+  transcript/composer geometry at both widths.
 - Toggle groups independently; More / All must not double as disclosure. The
   branch is a text label. No native commit history appears with extensions
   disabled. With a compatible File Manager in a supported local repository,
@@ -23,6 +24,9 @@
   Each row shows its model and recorded elapsed time, total tokens and output
   speed where available. Only five and a half rows fit before inline scrolling;
   the group has no All button. A row opens that delegate's recorded transcript.
+- Seed 23 collaboration sessions with a running session outside the preview.
+  Verify all 23 are in one group, the running session moves to the top, no All
+  button is present, and scrolling the 5.5-row list reaches a clickable last row.
 - A plugin group with `onAction` runs it directly via **All**; otherwise overflow
   opens the host list with source, count, rows and available details and status.
   A failing source/action leaves its peers usable. Closing a modal returns to
@@ -31,7 +35,11 @@
   and outside focus must not close it. Switch during reads/actions, change
   scope, leave chat or select a remote/imported session: no stale data.
 - In Recent and Projects, assert nine other roots plus one creator and all of
-  its workers. Check folded, expanded, load more, pin, orphan and disabled plugin.
+  its workers, including families larger than eight when in the discovery window.
+  Verify the expanded worker list scrolls after 6.5 rows and reveals a selected
+  worker below the fold. Start and settle multiple workers: the creator shows
+  running while any remain active, in both folded and expanded states. Check
+  load more, pin, orphan and disabled plugin.
 - Before opening any work panel, check eligible bundled Files and Browser chrome
   prewarm without attachment, a session, location or access to workspace data.
   Open two files and revisit one; preserve editor drafts and view identity.
@@ -1333,10 +1341,14 @@
   plugin is authorized.
 
 ## US-UI-11 Empty draft reuse
-- Click New task twice.
-- Expect only one empty "New task" draft in the current project or Temporary
-  group and the home hero remains visible. Empty drafts in another scope are
-  not reused.
+- With an empty task B selected, let another session A in the same group
+  receive a background update so A's updated time is newer.
+- Expect B to stay the first row under Recent while it is empty and composing;
+  A and the other empty rows keep their ordinary updated-time order.
+- Click New task (or the project row's `+` for B's project). Expect the same
+  empty B to be reused rather than a second draft; after B's first message is
+  sent, New task creates a new durable empty slot. Empty drafts in another
+  scope are not reused.
 
 ## US-UI-12 Composer without workspace rail
 - On empty home, project home, and in a thread, expect no project / Local /

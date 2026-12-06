@@ -1606,6 +1606,7 @@ sklm: {
     mcpAdded: "{{name}} 추가됨",
     mcpSaved: "{{name}} 저장됨",
     mcpDuplicate: "이 수준에 같은 ID 또는 이름의 MCP 서버가 이미 있습니다.",
+    mcpSkippedOverCap: "동시 서버 상한을 초과하여 이 프로젝트의 세션에 포함되지 않았습니다.",
     mcpProjectSubtitle: "{{project}}에서만 활성 상태입니다.",
     mcpEmpty: "이 폴더에 MCP 서버 없음",
     mcpMarket: {
@@ -1833,7 +1834,7 @@ sklm: {
     thinkingDisplayDetailed: "상세",
     thinkingDisplayCompact: "간결",
     showThinking: "사고 과정 표시",
-    showThinkingDesc: "모델의 사고 과정을 표시합니다. 끄면 실시간 사고 표시기는 계속 보이고 완료된 사고 행과 발췌는 숨겨집니다.",
+    showThinkingDesc: "전체 추론과 완료된 추론의 발췌를 표시합니다. 이 옵션을 꺼도 실시간 발췌는 표시됩니다.",
     autoCollapseThinking: "완료된 사고 접기",
     autoCollapseThinkingDesc: "생성 중인 사고만 펼쳐 둡니다. 끄면 모든 사고 행이 펼쳐진 채로 유지됩니다.",
     autoCollapseSettledGroups: "완료된 그룹 접기",

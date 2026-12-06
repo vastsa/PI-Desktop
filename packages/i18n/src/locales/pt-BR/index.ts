@@ -1422,6 +1422,7 @@ export const ptBR = {
     mcpAdded: "Adicionado {{name}}",
     mcpSaved: "Salvo {{name}}",
     mcpDuplicate: "Já existe um servidor MCP com este ID ou nome neste nível.",
+    mcpSkippedOverCap: "Acima do limite de servidores ativos; excluído da sessão deste projeto.",
     mcpProjectSubtitle: "Ativo apenas em {{project}}.",
     mcpEmpty: "Nenhum servidor MCP nesta pasta",
     mcpMarket: {
@@ -1798,7 +1799,7 @@ export const ptBR = {
     thinkingDisplayDetailed: "Detalhado",
     thinkingDisplayCompact: "Compacto",
     showThinking: "Mostrar raciocínio",
-    showThinkingDesc: "Mostra o raciocínio do modelo. Quando desativado, o indicador de raciocínio ao vivo continua visível e as linhas e trechos de raciocínio concluídos ficam ocultos.",
+    showThinkingDesc: "Mostra o raciocínio completo e os trechos das etapas concluídas. O trecho ao vivo continua visível quando esta opção está desativada.",
     autoCollapseThinking: "Recolher raciocínio concluído",
     autoCollapseThinkingDesc: "Apenas o raciocínio em geração fica aberto. Desative para manter todas as linhas de raciocínio abertas.",
     autoCollapseSettledGroups: "Recolher grupos concluídos",

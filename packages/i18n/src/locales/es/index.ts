@@ -1602,6 +1602,7 @@ sklm: {
     "mcpAdded": "Añadido {{name}}",
     "mcpSaved": "Guardado {{name}}",
     "mcpDuplicate": "Ya existe un servidor MCP con este ID o nombre en este nivel.",
+    "mcpSkippedOverCap": "Supera el límite de servidores activos; excluido de la sesión de este proyecto.",
     "mcpMarket": {
       browse: "Mercado",
       back: "Mis servidores",
@@ -1825,7 +1826,7 @@ sklm: {
     "thinkingDisplayDetailed": "Detallado",
     "thinkingDisplayCompact": "Compacto",
     "showThinking": "Mostrar razonamiento",
-    "showThinkingDesc": "Muestra el razonamiento del modelo. Desactivado, el indicador de razonamiento en vivo sigue visible y las filas y extractos de razonamiento completados quedan ocultos.",
+    "showThinkingDesc": "Muestra el razonamiento completo y los extractos de los pasos terminados. El extracto en vivo sigue visible al desactivar esta opción.",
     "autoCollapseThinking": "Plegar el razonamiento terminado",
     "autoCollapseThinkingDesc": "Solo el razonamiento en curso queda abierto. Desactívalo para dejar abiertas todas las filas de razonamiento.",
     "autoCollapseSettledGroups": "Plegar los grupos terminados",

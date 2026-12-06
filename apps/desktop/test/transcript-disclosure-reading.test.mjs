@@ -54,7 +54,7 @@ test("every manual title hands over the element the reader clicked", () => {
   );
   assert.match(transcript, /onClick=\{toggleDisclosure\}/);
   const toolHeaders = transcript.match(
-    /ref=\{titleRef\}\s*className="tool-row-header"/g,
+    /ref=\{(?:disclosure\.)?titleRef\}\s*className="tool-row-header"/g,
   );
   assert.equal(
     toolHeaders?.length,
@@ -63,7 +63,7 @@ test("every manual title hands over the element the reader clicked", () => {
   );
   assert.match(transcript, /onCollapse=\{collapseDisclosure\}/);
   const collapseWrappers = transcript.match(
-    /onUserInteraction\?\.\(\);\s*collapseDisclosure\(\);\s*\}, \[collapseDisclosure, onUserInteraction\]\);/g,
+    /onUserInteraction\?\.\(\);\s*(collapse(?:Disclosure)?)\(\);\s*\}, \[\1, onUserInteraction\]\);/g,
   );
   assert.equal(
     collapseWrappers?.length,

@@ -1590,6 +1590,7 @@ sklm: {
     mcpAdded: "已新增 {{name}}",
     mcpSaved: "已儲存 {{name}}",
     mcpDuplicate: "此級別已存在相同 ID 或名稱的 MCP 伺服器。",
+    mcpSkippedOverCap: "超出同時連線上限，未納入本專案的會話。",
     mcpProjectSubtitle: "僅在 {{project}} 中生效。",
     mcpEmpty: "此目錄中沒有 MCP 伺服器",
     mcpMarket: {
@@ -1816,7 +1817,7 @@ sklm: {
     thinkingDisplayDetailed: "詳細",
     thinkingDisplayCompact: "精簡",
     showThinking: "顯示思考",
-    showThinkingDesc: "顯示模型的推理內容。關閉後仍顯示即時思考指示器，並隱藏已完成的推理列與摘要。",
+    showThinkingDesc: "顯示完整推理和已完成思考的摘要。關閉後，思考時仍顯示即時摘要。",
     autoCollapseThinking: "已完成思考自動收合",
     autoCollapseThinkingDesc: "只有正在生成的思考保持展開；關閉後所有思考內容保持展開。",
     autoCollapseSettledGroups: "已完成群組自動收合",

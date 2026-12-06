@@ -1601,6 +1601,7 @@ sklm: {
     mcpAdded: "{{name}} eklendi",
     mcpSaved: "{{name}} kaydedildi",
     mcpDuplicate: "Bu düzeyde bu kimlik veya adla bir MCP sunucusu zaten var.",
+    mcpSkippedOverCap: "Etkin sunucu sınırının üzerinde; bu projenin oturumuna alınmadı.",
     mcpProjectSubtitle: "Yalnızca {{project}} içinde etkin.",
     mcpEmpty: "Bu klasörde MCP sunucusu yok",
     mcpMarket: {
@@ -1828,7 +1829,7 @@ sklm: {
     thinkingDisplayDetailed: "Ayrıntılı",
     thinkingDisplayCompact: "Sade",
     showThinking: "Düşünmeyi göster",
-    showThinkingDesc: "Modelin düşünmesini gösterir. Kapalıyken canlı düşünme göstergesi görünür kalır; tamamlanan düşünme satırları ve alıntılar gizlenir.",
+    showThinkingDesc: "Tam akıl yürütmeyi ve tamamlanan adımların özetlerini gösterir. Bu ayar kapalıyken de canlı özet görünür kalır.",
     autoCollapseThinking: "Tamamlanan düşünmeyi katla",
     autoCollapseThinkingDesc: "Yalnızca üretilmekte olan düşünme açık kalır. Kapatınca tüm düşünme satırları açık kalır.",
     autoCollapseSettledGroups: "Tamamlanan grupları katla",
