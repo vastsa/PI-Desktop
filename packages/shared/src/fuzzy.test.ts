@@ -133,4 +133,10 @@ describe("fuzzy highlight offsets", () => {
     const text = "İfoo-bar";
     expect(fuzzyMatchCommand("bar", text)?.ranges).toEqual([[5, 8]]);
   });
+
+  it("still folds case for characters whose lowercase form is longer", () => {
+    const match = fuzzyMatchPath("izmir", "İzmir/notes.md");
+    expect(match).not.toBeNull();
+    expect(match?.ranges).toEqual([[0, 5]]);
+  });
 });

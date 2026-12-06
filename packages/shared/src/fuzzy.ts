@@ -30,7 +30,8 @@ function lower(s: string): string {
   let out = "";
   for (const ch of s) {
     const c = ch.toLowerCase();
-    out += c.length === ch.length ? c : ch;
+    // Keep one-to-one offsets but still fold case: "İ" -> "i", not "İ".
+    out += c.length === ch.length ? c : c.slice(0, ch.length);
   }
   return out;
 }
