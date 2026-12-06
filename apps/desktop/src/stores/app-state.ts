@@ -444,6 +444,12 @@ export type AppState = {
     line?: number;
     column?: number;
   } | null;
+  /** Chat- or plan-initiated "preview this remote file" request consumed by the remote workspace view. */
+  remoteFileRequest: {
+    sessionId: string;
+    path: string;
+    seq: number;
+  } | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
   /** Abort one session's running turn, visible or not. */
