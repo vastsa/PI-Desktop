@@ -117,12 +117,14 @@ let child;
 let socket;
 let output = "";
 let seq = 0;
-let appClosed;
+let appExit;
 async function until(label, attempt, ms = 25_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (failure) throw failure;
-    if (child?.exitCode !== null && child?.exitCode !== undefined) throw Error(`Desktop exited while waiting for ${label}`);
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw Error(`Desktop exited while waiting for ${label}: ${child.exitCode ?? child.signalCode}`);
+    }
     const result = await attempt();
     if (result) return result;
     await delay(50);
@@ -160,6 +162,7 @@ async function nextDecision(id, revision) {
 }
 
 try {
+  console.log("Starting isolated Host and loopback provider");
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   seed = new HostProcess({ binaryPath: hostBinary, dataDir, env, onStderr() {} });
@@ -193,11 +196,14 @@ try {
   await seed.dispose();
   seed = undefined;
 
+  console.log("Starting isolated Desktop");
   child = spawn(desktopBinary, [desktopEntry, "--remote-debugging-port=0", "--disable-background-networking",
     "--user-data-dir=" + join(testRoot, "Browser")],
     { cwd: testRoot, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
-  appClosed = new Promise((resolve) => child.once("close", resolve));
-  child.once("error", error => { failure ??= error; });
+  appExit = new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", (error) => { failure ??= error; resolve(); });
+  });
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-4000); });
   const page = await until("Desktop renderer", async () => {
     const match = output.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-z-]+)/i);
@@ -404,6 +410,7 @@ try {
   }
   console.log(`PASS ${APP_VERSION} Desktop, Host, and sidecar (${records.length} loopback requests)`);
 } catch (error) {
+  console.error(error);
   if (output) console.error(output);
   throw error;
 } finally {
@@ -416,13 +423,26 @@ try {
     await raw("appQuit").catch(() => undefined);
     socket.close();
   }
-  if (child?.pid && child.exitCode === null) {
-    await Promise.race([appClosed, delay(5000, undefined, { ref: false })]);
-    if (child.exitCode === null) child.kill();
+  if (child?.pid && appExit) {
+    const exitedWithin = (ms) => Promise.race([appExit.then(() => true), delay(ms, false, { ref: false })]);
+    let exited = await exitedWithin(5000);
+    if (!exited) {
+      child.kill("SIGTERM");
+      exited = await exitedWithin(3000);
+    }
+    if (!exited) {
+      child.kill("SIGKILL");
+      exited = await exitedWithin(3000);
+    }
+    // Descendants can keep inherited pipes open after Electron itself exits.
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    if (!exited) throw Error("Isolated Desktop did not exit after termination");
   }
-  await appClosed;
   if (server.listening) {
+    const closed = new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    await closed;
   }
 }

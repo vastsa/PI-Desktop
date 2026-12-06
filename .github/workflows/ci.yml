@@ -181,6 +181,7 @@ jobs:
           node scripts/e2e-goal-completion.mjs
 
       - name: Run composed Plan entry and queued turns Electron E2E
+        timeout-minutes: 4
         env:
           PI_SCRATCH_DIR: ${{ runner.temp }}
           PI_DESKTOP_HOST_BIN: ${{ github.workspace }}/target/debug/pi-desktop-host-core
