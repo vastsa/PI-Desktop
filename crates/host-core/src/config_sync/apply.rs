@@ -611,6 +611,10 @@ fn acknowledged_manifest(
 #[cfg(test)]
 thread_local! {
     static APPLY_CAPTURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// One-shot hook run inside `capture_for_apply`, letting a test change
+    /// on-disk state between the batch capture and per-entity processing.
+    static APPLY_AFTER_CAPTURE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn capture_for_apply(
@@ -620,14 +624,75 @@ fn capture_for_apply(
 ) -> Result<LocalSnapshot> {
     #[cfg(test)]
     APPLY_CAPTURE_CALLS.with(|calls| calls.set(calls.get() + 1));
-    domains::capture(
+    let snapshot = domains::capture(
         st,
         key,
         &selection(config),
         config.include_secrets,
         &config.plugin_intents,
         &identity_overrides(config),
-    )
+    )?;
+    #[cfg(test)]
+    APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+    Ok(snapshot)
+}
+
+/// Revalidate the single on-disk target of a file-backed instruction entity
+/// (global or single-project scope) against the batch snapshot.
+///
+/// The batch capture in `apply_bundle_locked` cannot see edits made to that
+/// file after the capture: an editor or another tool does not take the
+/// AppState lock, and `write_instruction_file` / `remove_instruction_file`
+/// only check for symlinks. Re-reading just this one file right before it is
+/// written or removed restores the per-entity freshness the pre-optimization
+/// loop had, without rescanning unrelated domains. Returns `false` when the
+/// file changed since the snapshot, in which case the caller skips the
+/// entity and preserves the local edit. Non-file-backed entities (including
+/// project-group instructions, which live in SQLite) return `true`.
+fn instruction_target_unchanged(
+    config: &StoredConfig,
+    entity: &PortableEntity,
+    local_map: &BTreeMap<(String, String), PortableEntity>,
+    current_map: &BTreeMap<(String, String), PortableEntity>,
+    logical_key: &(String, String),
+) -> bool {
+    if entity.domain != domains::DOMAIN_INSTRUCTIONS {
+        return true;
+    }
+    let Some(scope) = entity.payload.get("scope").and_then(Value::as_str) else {
+        return true;
+    };
+    let path = match scope {
+        "global" => match domains::global_instruction_path_for_sync() {
+            Ok(path) => path,
+            Err(_) => return true,
+        },
+        "project" => match mapped_project_path(config, &entity.payload) {
+            // Mapping failures stay with `apply_entity`, which defers them.
+            Ok(Some(project)) => Path::new(&project).join("AGENTS.md"),
+            _ => return true,
+        },
+        _ => return true,
+    };
+    // The on-disk content the batch snapshot observed for this entity: the
+    // live capture if it is still present there, otherwise the snapshot the
+    // caller started from (a tombstone there means the file was absent).
+    let expected = current_map
+        .get(logical_key)
+        .or_else(|| local_map.get(logical_key))
+        .filter(|snapshot| !snapshot.deleted)
+        .and_then(|snapshot| snapshot.payload.get("content"))
+        .and_then(Value::as_str);
+    match domains::read_instruction_file(&path) {
+        Ok(on_disk) => on_disk.as_deref() == expected,
+        // An unreadable target (for example non-UTF-8 content written
+        // mid-batch) must not be overwritten blindly.
+        Err(_) => false,
+    }
 }
 
 fn apply_bundle_locked(
@@ -701,6 +766,12 @@ fn apply_bundle_locked(
                 continue;
             }
         } else if current_map.contains_key(&logical_key) {
+            continue;
+        }
+        if !instruction_target_unchanged(config, entity, &local_map, &current_map, &logical_key) {
+            // The target file was edited after the batch capture. Skip this
+            // entity so the local edit survives; it is not acknowledged, so
+            // the next sync re-evaluates it against the edited state.
             continue;
         }
         match apply_entity(st, config, &staged, entity) {
@@ -889,9 +960,10 @@ mod tests {
         .manifest;
 
         // Simulate a concurrent local edit made after `local_before` was captured.
-        config
-            .plugin_intents
-            .insert("concurrent.plugin".into(), json!({"id":"concurrent.plugin","version":"local-edit","enabled":true}));
+        config.plugin_intents.insert(
+            "concurrent.plugin".into(),
+            json!({"id":"concurrent.plugin","version":"local-edit","enabled":true}),
+        );
 
         let mut entities: Vec<PortableEntity> = (0..25)
             .map(|i| plugin_entity(&format!("plugin:p.{i}"), &format!("p.{i}"), "1.0.0"))
@@ -992,6 +1064,143 @@ mod tests {
         // 1 initial + 1 refresh on duplicate logical key (no mutation on second -> reused as after).
         assert_eq!(APPLY_CAPTURE_CALLS.with(|c| c.get()), 2);
         assert_eq!(config.plugin_intents["dup.plugin"]["version"], "v-local");
+        Ok(())
+    }
+
+    fn capture_manifest(
+        st: &mut AppState,
+        config: &StoredConfig,
+        key: &VaultKey,
+    ) -> Result<RevisionManifest> {
+        Ok(domains::capture(
+            st,
+            key,
+            &selection(config),
+            config.include_secrets,
+            &config.plugin_intents,
+            &identity_overrides(config),
+        )?
+        .manifest)
+    }
+
+    fn instruction_bundle(
+        local_before: RevisionManifest,
+        entity: PortableEntity,
+        revision_id: &str,
+    ) -> PendingBundle {
+        PendingBundle {
+            manifest: RevisionManifest {
+                format: REVISION_FORMAT.into(),
+                version: 1,
+                revision_id: revision_id.into(),
+                parents: Vec::new(),
+                created_at: Utc::now().to_rfc3339(),
+                entities: vec![entity],
+                resource_ids: Vec::new(),
+            },
+            local_before: Some(local_before),
+            resources: BTreeMap::new(),
+            approvals: Vec::new(),
+            conflicts: Vec::new(),
+            journal_state: "applying".into(),
+            remote_revision_id: revision_id.into(),
+        }
+    }
+
+    #[test]
+    fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut st = AppState::open(dir.path())?;
+        let (mut config, key) = test_config_and_key()?;
+        config
+            .categories
+            .insert(domains::DOMAIN_INSTRUCTIONS.to_string(), true);
+        save_config(&st, &config)?;
+
+        // A registered project with a local AGENTS.md, mapped like a
+        // receiving device that has bound the portable identity to a folder.
+        let project = tempfile::tempdir()?;
+        let project_path = project.path().to_string_lossy().to_string();
+        let agents_path = project.path().join("AGENTS.md");
+        std::fs::write(&agents_path, "local-before")?;
+        st.db.conn().execute(
+            "INSERT INTO projects(path,name,created_at,last_opened_at) VALUES(?1,'test-project',0,0)",
+            rusqlite::params![project_path],
+        )?;
+
+        let local_before = capture_manifest(&mut st, &config, &key)?;
+        let before_entity = local_before
+            .entities
+            .iter()
+            .find(|entity| {
+                entity.domain == domains::DOMAIN_INSTRUCTIONS
+                    && entity.payload.get("scope").and_then(Value::as_str) == Some("project")
+            })
+            .cloned()
+            .ok_or_else(|| anyhow!("project instruction entity was not captured"))?;
+        let logical_id = before_entity
+            .payload
+            .get("projectLogicalId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("project instruction entity has no logical id"))?
+            .to_string();
+        config
+            .project_mappings
+            .insert(logical_id, project_path.clone());
+        save_config(&st, &config)?;
+
+        let mut remote_entity = before_entity.clone();
+        remote_entity.payload["content"] = json!("remote-v1");
+        domains::refresh_digest(&mut remote_entity);
+
+        // Control: with no mid-batch edit the remote update applies.
+        let bundle = instruction_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-1");
+        apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+        assert_eq!(std::fs::read_to_string(&agents_path)?, "remote-v1");
+
+        // An edit made after the batch capture but before the entity is
+        // processed must survive the overwrite.
+        let local_before = capture_manifest(&mut st, &config, &key)?;
+        let before_entity = local_before
+            .entities
+            .iter()
+            .find(|entity| entity.entity_id == remote_entity.entity_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("project instruction entity was not recaptured"))?;
+        let mut remote_entity = before_entity.clone();
+        remote_entity.payload["content"] = json!("remote-v2");
+        domains::refresh_digest(&mut remote_entity);
+        let bundle = instruction_bundle(local_before.clone(), remote_entity.clone(), "rev-inst-2");
+        let hook_path = agents_path.clone();
+        APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(&hook_path, "local-edit").unwrap();
+            }));
+        });
+        apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+        assert_eq!(std::fs::read_to_string(&agents_path)?, "local-edit");
+
+        // The same protection covers deletion: a mid-batch edit must not be
+        // removed by a remote tombstone captured before the edit.
+        let local_before = capture_manifest(&mut st, &config, &key)?;
+        let before_entity = local_before
+            .entities
+            .iter()
+            .find(|entity| entity.entity_id == remote_entity.entity_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("project instruction entity was not recaptured"))?;
+        let mut delete_entity = before_entity;
+        delete_entity.deleted = true;
+        domains::refresh_digest(&mut delete_entity);
+        let bundle = instruction_bundle(local_before.clone(), delete_entity, "rev-inst-3");
+        let hook_path = agents_path.clone();
+        APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                std::fs::write(&hook_path, "local-edit-2").unwrap();
+            }));
+        });
+        apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+        assert_eq!(std::fs::read_to_string(&agents_path)?, "local-edit-2");
         Ok(())
     }
 }
