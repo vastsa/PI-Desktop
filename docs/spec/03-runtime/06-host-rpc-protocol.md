@@ -1388,6 +1388,7 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1024 | PLUGIN_MARKET_NO_SOURCE | no distribution target can serve the package |
 | 1025 | WORKTREE_* | every isolated-session worktree failure (`WORKTREE_NOT_GIT`, `WORKTREE_CONFLICT`, `WORKTREE_PROJECT_DIRTY`, `WORKTREE_MISSING`, …) shares this slot; the string code distinguishes them |
 | -32029 | HOST_OVERLOADED | RPC dispatcher capacity exhausted |
+| -32030 | HOST_RPC_TIMEOUT | host RPC deadline elapsed |
 | -32601 | — | unknown method |
 | -32700 | — | unparseable request line |
 | 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |
