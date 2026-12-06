@@ -116,13 +116,29 @@ test("an Intel build under Rosetta is a mismatch; native builds are not", () => 
 });
 
 test("a Windows spawn UNKNOWN block is recognised and named", () => {
-  // Candidate signal only: Node's own spawn failure message. Child stderr or
-  // generic unknown-error text must not count (#2744 review).
-  assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN"), true);
+  // Candidate signal only: the transport's own failure message
+  // (`host-core process error: ${error.message}` in host-process.ts, where
+  // Node's message itself is `spawn <path> UNKNOWN`). Child stderr or generic
+  // unknown-error text must not count (#2744 review).
+  const productionMessage =
+    "host-core process error: spawn C:\\Program Files\\PI-Desktop\\resources\\bin\\pi-desktop-host-core.exe UNKNOWN";
+  assert.equal(isWindowsSpawnBlocked("win32", productionMessage), true);
+  assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN"), false);
   assert.equal(isWindowsSpawnBlocked("win32", "spawn UNKNOWN ENOENT"), false);
   assert.equal(isWindowsSpawnBlocked("win32", "spawn ENOENT"), false);
-  assert.equal(isWindowsSpawnBlocked("linux", "spawn UNKNOWN"), false);
+  assert.equal(isWindowsSpawnBlocked("linux", productionMessage), false);
   assert.equal(isWindowsSpawnBlocked("win32", "host-core process error: spawn UNKNOWN"), false);
+  assert.equal(
+    isWindowsSpawnBlocked("win32", "host-core process error: spawn UNKNOWN: glibc not found"),
+    false,
+  );
+  assert.equal(
+    isWindowsSpawnBlocked(
+      "win32",
+      "host-core process error: spawn C:\\PI\\pi-desktop-host-core.exe UNKNOWN extra",
+    ),
+    false,
+  );
   assert.equal(isWindowsSpawnBlocked("win32", ""), false);
   assert.equal(isWindowsSpawnBlocked("win32", undefined), false);
 

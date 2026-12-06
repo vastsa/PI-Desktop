@@ -1,14 +1,14 @@
 /**
  * Windows "Application Control" policy blocks (Smart App Control, and some
  * endpoint-security products) can stop the unsigned `pi-desktop-host-core.exe`
- * from launching at all: Node reports `spawn UNKNOWN` and the child never
- * starts, so restarting can never fix it. A `spawn UNKNOWN` text alone is NOT
- * proof of a policy block, so the fatal branch is only taken once Windows' own
- * Code Integrity log shows a block event that can be reliably correlated with
- * THIS launch: a recent block event (EventID 3033/3077, not older than the
- * evidence window) naming THIS installation's executable path. Stale events
- * from an earlier session or same-named executables in other install
- * directories are not evidence; anything unreliable keeps the normal
+ * from launching at all: Node reports `spawn <path> UNKNOWN` and the child
+ * never starts, so restarting can never fix it. A `spawn UNKNOWN` text alone
+ * is NOT proof of a policy block, so the fatal branch is only taken once
+ * Windows' own Code Integrity log shows a block event that can be reliably
+ * correlated with THIS launch: a recent block event (EventID 3033/3077, not
+ * older than the evidence window) naming THIS installation's executable path.
+ * Stale events from an earlier session or same-named executables in other
+ * install directories are not evidence; anything unreliable keeps the normal
  * recovery path with a neutral diagnostic (#2744 review).
  */
 
@@ -16,8 +16,7 @@ import { execFile } from "node:child_process";
 
 export const WINDOWS_EXECUTABLE_BLOCKED_STATUS = "WINDOWS_EXECUTABLE_BLOCKED";
 
-/** Node's spawn-failure message shape (the transport's own error, never child stderr). */
-const SPAWN_FAILURE_RE = /^spawn UNKNOWN$/;
+/** Matches the host-core executable basename in Code Integrity events. */
 const HOST_CORE_EXE = /pi-desktop-host-core\.exe/i;
 
 /**
@@ -29,11 +28,16 @@ export const CODE_INTEGRITY_EVIDENCE_WINDOW_MS = 10 * 60 * 1000;
 /** Small future-skew tolerance for clock differences between writers. */
 const FUTURE_SKEW_MS = 60 * 1000;
 
+const SPAWN_FAILURE_RE =
+  /^host-core process error: spawn .+ UNKNOWN$/;
+
 /**
  * Candidate signal only: the host transport rejected with Node's own spawn
- * error. Child stderr that merely mentions the phrase never reaches this
- * (diagnosis reads the failure message, not `lastStderr`), and a generic
- * unknown-error text must not count as policy evidence.
+ * error wrapped as `host-core process error: ${error.message}`
+ * (packages/host-runtime/src/host-process.ts), where Node's message itself is
+ * `spawn <path> UNKNOWN`. Child stderr that merely mentions the phrase never
+ * reaches this (diagnosis reads the failure message, not `lastStderr`), and a
+ * generic unknown-error text must not count as policy evidence.
  */
 export function isWindowsSpawnBlocked(platform: string, message: string): boolean {
   return platform === "win32" && SPAWN_FAILURE_RE.test(String(message ?? ""));
