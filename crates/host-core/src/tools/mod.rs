@@ -3411,8 +3411,13 @@ async fn run_foreground_bash(
     // still-armed job (Drop would terminate the remaining members).
     if runner_exited_normally {
         // A failed release leaves the containment state unknown; the error is
-        // diagnosable but the drain must proceed (#2738 review).
-        let _ = ownership.release();
+        // diagnosable but the drain must proceed (#2738 review). Logging it
+        // mirrors the background path's cleanup-error report; mapping it to
+        // `LifecycleFailed` here would reroute the drain into the kill path
+        // after the containment is already gone.
+        if let Err(error) = ownership.release() {
+            tracing::warn!(pid, %error, "bash release after a normal exit failed; kill-on-close state unknown");
+        }
     }
     let drain_result = drain_output(
         &mut output_rx,

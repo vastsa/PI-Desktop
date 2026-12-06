@@ -142,6 +142,20 @@ async fn wait_for_exit(pid: u32) -> bool {
     false
 }
 
+/// A normal-exit test's stop is a no-op once the task is `Exited`, so nothing
+/// else reaps the detached fixture: the guard kills it on every return path,
+/// including an assertion failure, like `WriterGuard` does for its file.
+#[cfg(windows)]
+struct NestedPidGuard(u32);
+#[cfg(windows)]
+impl Drop for NestedPidGuard {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &self.0.to_string(), "/T", "/F"])
+            .status();
+    }
+}
+
 /// A normal launcher exit must keep intentionally detached descendants alive:
 /// the fail-closed guard (#2738 review) only releases the job's kill-on-close
 /// containment for a confirmed normal exit outside any stop/failure path, and
@@ -209,6 +223,9 @@ async fn normal_exit_keeps_intentionally_detached_descendants() {
     }
     let command_pid = command_pid.expect("the shell must launch the command");
     let nested_pid = nested_pid.expect("the command must launch its own child");
+    // taskkill /T takes the nested child's own tree down with it; the guard
+    // also covers the assertion-failure paths below.
+    let _nested_guard = NestedPidGuard(nested_pid);
 
     // The launcher exits normally on its own; wait for the task to settle.
     let mut st = state.lock().await;
@@ -234,9 +251,8 @@ async fn normal_exit_keeps_intentionally_detached_descendants() {
         "the intentionally detached descendant must survive a normal exit"
     );
 
-    // Cleanup: stop the task tree so the test leaves nothing behind.
+    // The NestedPidGuard reaps the detached fixture on every return path;
+    // a stop here would be a no-op because the task already settled as Exited.
     let mut st = state.lock().await;
-    let _ = stop_task(&st.background_tasks, &id).await;
-    let _ = wait_for_exit(nested_pid).await;
     st.shutdown();
 }
