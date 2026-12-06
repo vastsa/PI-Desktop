@@ -23,7 +23,6 @@ import { IconChevronRight } from "./icons";
 import { portalToBody } from "../lib/portal-visibility";
 import type {
   SidebarMenuActionItem,
-  SidebarMenuGroupItem,
   SidebarMenuItem,
   SidebarMenuPanelContent,
   SidebarMenuSubmenuItem,
@@ -37,6 +36,17 @@ function rowsIn(menu: HTMLElement): HTMLButtonElement[] {
     .filter((row) => row.closest('[role="menu"]') === menu);
 }
 
+/** Arrow, Home and End navigation for sidebar menus, including a portaled worker picker. */
+export function navigateSidebarMenuRows(event: ReactKeyboardEvent<HTMLDivElement>, menu: HTMLElement = event.currentTarget) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const rows = rowsIn(menu);
+  if (!rows.length) return;
+  event.preventDefault();
+  const current = rows.findIndex((row) => row === document.activeElement);
+  const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1
+    : (current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+  rows[next]?.focus();
+}
 
 export function SidebarMenuPanel({
   content,
@@ -185,20 +195,7 @@ export function SidebarMenuPanel({
         return;
       }
     }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !activeMenu) {
-      return;
-    }
-
-    const rows = rowsIn(activeMenu);
-    if (!rows.length) return;
-    event.preventDefault();
-    const current = rows.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? rows.length - 1
-        : (current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
-    rows[next]?.focus();
+    if (activeMenu) navigateSidebarMenuRows(event, activeMenu);
   };
 
   const renderAction = (

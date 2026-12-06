@@ -217,7 +217,7 @@ export async function turnProcessProbe() {
     };
     render([live], true, null, "phased");
     check(visible(firstProcess()) && firstProcess()?.querySelector(".message-bubble")?.textContent === progress &&
-      !container.querySelector(".message-col > .message-bubble, .thinking") && !copyButton(),
+      !container.querySelector(".message-col > .message-bubble, .thinking:not([hidden])") && !copyButton(),
       "live commentary is visible only as process prose with thinking hidden");
     const answered = append({ ...live,
       providerReplay: { version: 1, blocks: [marked, { ...unmarked, length: 0 }] },
@@ -270,12 +270,12 @@ export async function turnProcessProbe() {
         i18n.t("chat.processTools", { count: 5 }),
       "the process header counts every tool once",
     );
-    const activeGroupHeader = row("read")?.closest<HTMLElement>(
+    const previousGroupHeader = row("read")?.closest<HTMLElement>(
       ".process-activity-group.grouped",
     )?.querySelector<HTMLElement>(".tool-activity-header");
     check(
-      activeGroupHeader?.getAttribute("aria-expanded") === "true",
-      "the active small activity group starts open",
+      previousGroupHeader?.getAttribute("aria-expanded") === "false",
+      "the previous activity group folds once later steps take over",
     );
     render(mixed, false, null, "settling-activity-group");
     const completedGroupHeader = row("read")?.closest<HTMLElement>(
@@ -538,16 +538,137 @@ export async function turnProcessProbe() {
     );
     setSettings({ showThinking: false });
     render([supersededThought2, separateAnswer], true, null, "thinking-to-answer-hidden");
-    // The live reasoning indicator is still a visible step of the turn's one
-    // disclosure (that is what keeps the indicator), so the disclosure stays.
-    // What must not happen is the answer being swallowed or hidden reasoning
-    // leaving a row behind.
+    // The answer owns the live tail, so the superseded reasoning is hidden.
     check(
-      container.querySelectorAll(".turn-process").length <= 1 &&
-        !container.querySelector(".thinking") &&
+      !visible(container.querySelector(".turn-process")) &&
+        Boolean(container.querySelector(".thinking[hidden]")) &&
         Boolean(row("stream-answer")),
       "hidden thinking superseded by a separate answer stays out of the answer row",
     );
+    setSettings();
+
+    // Drive the excerpt merge clock explicitly while the real transcript receives deltas.
+    const browserSetTimeout = window.setTimeout;
+    const browserClearTimeout = window.clearTimeout;
+    const browserMatchMedia = window.matchMedia;
+    const originalTheme = document.documentElement.dataset.theme;
+    const originalWidth = container.style.width;
+    let reducedMotion = false;
+    window.matchMedia = (query) => {
+      const media = browserMatchMedia(query);
+      if (query === "(prefers-reduced-motion: reduce)") {
+        Object.defineProperty(media, "matches", { value: reducedMotion });
+      }
+      return media;
+    };
+    const excerptTimers = new Map<number, () => void>();
+    let timerId = 0;
+    window.setTimeout = (handler, delay, ...args) => {
+      if (delay !== 100 || typeof handler !== "function") {
+        return browserSetTimeout(handler, delay, ...args);
+      }
+      excerptTimers.set(--timerId, () => handler(...args));
+      return timerId;
+    };
+    window.clearTimeout = (id) => {
+      if (id !== undefined && id < 0) excerptTimers.delete(id);
+      else browserClearTimeout(id);
+    };
+    try {
+      const earlier = message("earlier-reasoning", "assistant", "", {
+        thinking: "Earlier reasoning stays stored", status: "streaming",
+      });
+      const readTool = tool("excerpt-read", "Read");
+      const thinking = (text: string, active = true) => render([
+        earlier, readTool,
+        message("excerpt-reasoning", "assistant", "", {
+          thinking: text, status: active ? "streaming" : "complete",
+        }),
+      ], active, null, "excerpt-stream");
+      const excerpts = () => [...container.querySelectorAll<HTMLElement>(".thinking-excerpt")];
+      const excerpt = () => excerpts().filter(visible).at(-1);
+      const flushExcerptTimers = () => {
+        const callbacks = [...excerptTimers.values()];
+        excerptTimers.clear();
+        flushSync(() => callbacks.forEach((callback) => callback()));
+      };
+      setSettings({ transcriptDisplayMode: "flat" });
+      const firstBlock = "想".repeat(23) + "🙂";
+      thinking(firstBlock.slice(0, 23));
+      const [earlierRow, liveRow] = container.querySelectorAll<HTMLElement>(".tool-row.thinking");
+      assert(liveRow && earlierRow, "both reasoning rows are mounted");
+      check(excerpts().length === 1 && excerptTimers.size === 0, "the live excerpt waits for a full block");
+      thinking(firstBlock);
+      const firstTimer = [...excerptTimers.keys()][0];
+      check(firstTimer !== undefined && !liveRow.querySelector(".thinking-excerpt"), "the first full block waits for the merge window");
+      let text = firstBlock;
+      for (const character of "一二三四五六七八九十") {
+        text += character.repeat(24);
+        thinking(text);
+      }
+      thinking(text + "尾部");
+      check(excerptTimers.size === 1 && excerptTimers.has(firstTimer), "ten more blocks share the original merge window");
+      flushExcerptTimers();
+      check(excerpt()?.textContent === `…${"十".repeat(24)}`, "only the newest completed block is painted");
+      const committedExcerpt = excerpt();
+      check(committedExcerpt?.getAnimations()[0]?.effect?.getComputedTiming().activeDuration === 300,
+        "the committed excerpt starts one 300ms rise");
+      thinking(text + "尾部内容");
+      check(excerpt() === committedExcerpt && excerptTimers.size === 0, "a partial block leaves the excerpt still");
+
+      setSettings({ transcriptDisplayMode: "flat", showThinking: false });
+      const indicator = liveRow.querySelector<HTMLElement>("[role=status]");
+      click(indicator);
+      check(earlierRow.hidden && visible(indicator) && visible(row("excerpt-read")) &&
+        excerpt()?.textContent === committedExcerpt?.textContent &&
+        !liveRow.querySelector(".tool-row-header, [aria-controls], .tool-row-caret") &&
+        !visible(liveRow.querySelector(".tool-row-body")) && excerpt()?.getAnimations().length === 0,
+        "Show thinking off leaves tools and a non-interactive live excerpt without replaying the rise");
+      click(processHeaders()[0] ?? null);
+      click(processHeaders()[0] ?? null); // Keep the process manually open after the turn settles.
+      reducedMotion = true;
+      text += "收".repeat(24);
+      thinking(text);
+      check(excerptTimers.size === 1, "a later block can start a new merge window");
+      flushExcerptTimers();
+      check(excerpt()?.textContent === `…${"收".repeat(24)}` && excerpt()?.getAnimations().length === 0,
+        "reduced motion keeps full-block commits static");
+      text += "束".repeat(24);
+      thinking(text);
+      const replacedTimer = [...excerptTimers.keys()][0];
+      const replacement = "新".repeat(24);
+      thinking(replacement);
+      check(replacedTimer !== undefined && excerptTimers.size === 1 && !excerptTimers.has(replacedTimer) && !excerpt(),
+        "replacing a stream clears its pending and committed excerpts");
+      thinking(replacement + "最终结果", false);
+      check(excerptTimers.size === 0 && liveRow.hidden && earlierRow.hidden && visible(row("excerpt-read")),
+        "settling cancels a pending commit and keeps the tool visible with thinking off");
+      setSettings({ transcriptDisplayMode: "flat" });
+      const settledHeader = liveRow.querySelector<HTMLButtonElement>(".tool-row-header");
+      check(visible(settledHeader) && excerpt()?.textContent === `…${"新".repeat(20)}最终结果` &&
+        excerpt()?.getAnimations().length === 0, "the restored settled excerpt includes the short tail and stays still");
+      assert(settledHeader, "missing restored disclosure");
+      container.style.width = "244px";
+      for (const theme of ["light", "dark"]) {
+        document.documentElement.dataset.theme = theme;
+        const snippet = excerpt();
+        check(snippet && getComputedStyle(snippet).whiteSpace === "nowrap" &&
+          settledHeader.scrollWidth === settledHeader.clientWidth &&
+          (settledHeader.querySelector(".tool-row-caret")?.getBoundingClientRect().right ?? Infinity) <=
+            settledHeader.getBoundingClientRect().right,
+          `${theme}: the narrow excerpt stays on one line and leaves room for the caret`);
+      }
+      click(settledHeader);
+      check(liveRow.querySelector(".thinking-prose")?.textContent?.includes(replacement + "最终结果"),
+        "the disclosure restores full reasoning");
+    } finally {
+      window.setTimeout = browserSetTimeout;
+      window.clearTimeout = browserClearTimeout;
+      window.matchMedia = browserMatchMedia;
+      if (originalTheme === undefined) delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = originalTheme;
+      container.style.width = originalWidth;
+    }
     setSettings();
 
     // Show thinking off: the live indicator stays, completed reasoning leaves
@@ -577,10 +698,11 @@ export async function turnProcessProbe() {
       allCollapsed() && liveLabel() === i18n.t("chat.thinking"),
       "the live thinking indicator stays visible with the process closed",
     );
-    render([{ ...liveThought, status: "complete" }], false, null, "thought-off-done");
+    const thoughtRow = container.querySelector<HTMLElement>(".thinking");
+    render([{ ...liveThought, status: "complete" }], false, null, "thought-off-live");
     check(
-      !container.querySelector(".turn-process") && !container.querySelector(".thinking"),
-      "completed hidden thinking leaves no empty container",
+      thoughtRow?.hidden && thoughtRow.isConnected && !visible(container.querySelector(".turn-process")),
+      "completed thinking stays mounted and the empty process leaves no gap",
     );
     check(
       liveThought.thinking === "Reasoning before the answer",
@@ -597,8 +719,8 @@ export async function turnProcessProbe() {
     );
     render([hiddenStreamingContent], true, null, "hidden-streaming-content");
     check(
-      !container.querySelector(".turn-process") &&
-        !container.querySelector(".thinking") &&
+      !visible(container.querySelector(".turn-process")) &&
+        Boolean(container.querySelector(".thinking[hidden]")) &&
         visible(row("hidden-streaming-content")),
       "hidden streaming reasoning with content leaves no empty process shell",
     );

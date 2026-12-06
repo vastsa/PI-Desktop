@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { PluginMcpServerContrib } from "@pi-desktop/plugin-sdk";
 import { minimalChildEnv } from "./child-process-env.ts";
+import { createHttpTransportWithLegacyFallback } from "./mcp-legacy-sse.ts";
 import {
   MCP_STDIO_HOST_ENV_KEYS,
   decodeMcpStderr,
@@ -62,7 +63,7 @@ export type McpTransportHandlers = {
   onClose: (reason: string) => void;
 };
 
-type McpError = Error & { code?: string };
+type McpError = Error & { code?: string; status?: number };
 
 function mcpError(code: string, message: string): McpError {
   const error = new Error(message) as McpError;
@@ -379,13 +380,20 @@ async function streamSseMessages(
   }
 }
 
+/** Header name whose user-supplied value replaces the built-in protocol version. */
+const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
+
 function headersForMcpRequest(
   headers: Record<string, string>,
   initialUrl: string,
   currentUrl: string,
 ): Record<string, string> {
-  if (new URL(initialUrl).origin === new URL(currentUrl).origin) return { ...headers };
-  return {};
+  if (new URL(initialUrl).origin !== new URL(currentUrl).origin) return {};
+  const stripped: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== PROTOCOL_VERSION_HEADER) stripped[name] = value;
+  }
+  return stripped;
 }
 
 function createHttpTransport(
@@ -405,6 +413,9 @@ function createHttpTransport(
   let closed = false;
   let sessionId: string | undefined;
   const activeControllers = new Set<AbortController>();
+  const overrideName = Object.keys(options.headers).find(
+    (name) => name.toLowerCase() === PROTOCOL_VERSION_HEADER,
+  );
 
   return {
     send: async (message, timeoutMs = options.timeoutMs, signal) => {
@@ -422,13 +433,21 @@ function createHttpTransport(
           const requestHeaders = headersForMcpRequest(options.headers, options.url, url);
           const currentOrigin = new URL(url).origin;
           const initialOrigin = new URL(options.url).origin;
+          // A server that only speaks a newer protocol revision rejects the
+          // built-in version outright (issue #2768), so on the configured
+          // origin a user-supplied header replaces it; a different origin,
+          // such as a redirect target, keeps the built-in version.
+          const protocolVersion =
+            overrideName && currentOrigin === initialOrigin
+              ? options.headers[overrideName]
+              : MCP_PROTOCOL_VERSION;
           const response = await fetchImpl(url, {
             method: "POST",
             headers: {
               ...requestHeaders,
               "content-type": "application/json",
               accept: "application/json, text/event-stream",
-              "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+              "mcp-protocol-version": protocolVersion,
               ...(currentOrigin === initialOrigin && sessionId
                 ? { "mcp-session-id": sessionId }
                 : {}),
@@ -469,7 +488,9 @@ function createHttpTransport(
             } catch {
               // The status is sufficient for the structured MCP error.
             }
-            throw mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);
+            const error = mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);
+            error.status = response.status;
+            throw error;
           }
           const nextSession = response.headers.get("mcp-session-id");
           if (nextSession && new URL(url).origin === initialOrigin) sessionId = nextSession;
@@ -700,15 +721,20 @@ export class McpServerClient {
         handlers,
       );
     }
-    return createHttpTransport(
-      {
-        url: String(this.opts.server.url ?? ""),
-        headers: this.opts.values,
-        timeoutMs,
-        fetchImpl: this.opts.fetchImpl,
-        assertUrlAllowed: this.opts.assertUrlAllowed,
-      },
+    const httpOptions = {
+      url: String(this.opts.server.url ?? ""),
+      headers: this.opts.values,
+      timeoutMs,
+      fetchImpl: this.opts.fetchImpl ?? globalThis.fetch,
+      assertUrlAllowed: this.opts.assertUrlAllowed,
+    };
+    // Servers still on the 2024-11-05 HTTP+SSE transport reject the
+    // streamable initialize POST (issue #2528); the spec's compatibility path
+    // retries over their event stream.
+    return createHttpTransportWithLegacyFallback(
+      httpOptions,
       handlers,
+      createHttpTransport(httpOptions, handlers),
     );
   }
 

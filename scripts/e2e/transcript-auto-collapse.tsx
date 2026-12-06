@@ -276,8 +276,8 @@ export async function transcriptAutoCollapseProbe() {
 
       configure({ transcriptDisplayMode: mode, showThinking: false });
       check(
-        container.querySelector(".tool-row.thinking") === null,
-        `${mode}: hidden completed reasoning leaves no empty row`,
+        container.querySelector<HTMLElement>(".tool-row.thinking")?.hidden === true,
+        `${mode}: completed reasoning stays mounted without taking space`,
       );
       configure({ transcriptDisplayMode: mode });
       check(
@@ -285,6 +285,42 @@ export async function transcriptAutoCollapseProbe() {
         `${mode}: re-enabling Show thinking restores the reasoning row`,
       );
       focusOutside();
+    }
+
+    const progress = message("handoff-progress", "assistant", "Now checking the next files.", {
+      status: "complete",
+    });
+    const beforeHandoff = reads.slice(0, 2);
+    const afterHandoff = [...beforeHandoff, progress, ...reads.slice(2, 4)];
+    const groupHeaders = () => [...container.querySelectorAll<HTMLButtonElement>(
+      ".process-activity-group > .tool-activity-header",
+    )];
+    for (const mode of ["command-first", "fully-folded"] as const) {
+      const id = `handoff-${mode}`;
+      configure({ transcriptDisplayMode: mode });
+      render(id, beforeHandoff, true);
+      check(expanded(groupHeader()), `${mode}: the first group opens while current`);
+      render(id, afterHandoff, true);
+      const [previous, current] = groupHeaders();
+      check(
+        expanded(header()) && groupHeaders().length === 2 && !expanded(previous) && expanded(current),
+        `${mode}: the previous group folds as the next group takes over in the same running turn`,
+      );
+
+      configure({ transcriptDisplayMode: mode, autoCollapseSettledGroups: false });
+      check(expanded(previous) && expanded(current), `${mode}: turning folding off reopens the previous group`);
+      configure({ transcriptDisplayMode: mode });
+      click(previous);
+      focusOutside();
+      render(id, [...afterHandoff, reads[4]], true);
+      check(expanded(previous), `${mode}: a manually reopened group stays open during later work`);
+
+      const runningRead = { ...reads[1], toolStatus: "running" } as const;
+      const parallel = [reads[0], runningRead, ...afterHandoff.slice(2)];
+      render(`${id}-parallel`, parallel, true);
+      check(expanded(groupHeader()), `${mode}: a previous group with a running tool stays open`);
+      render(`${id}-parallel`, afterHandoff, true);
+      check(!expanded(groupHeader()), `${mode}: a previous group folds when its last running tool finishes`);
     }
 
     configure();

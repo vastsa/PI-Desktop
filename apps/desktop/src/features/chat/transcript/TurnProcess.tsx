@@ -60,6 +60,7 @@ export function TurnProcess({
   visibleSteps,
   isActive,
   failed,
+  stopped,
   activity,
   children,
 }: {
@@ -71,6 +72,8 @@ export function TurnProcess({
   isActive: boolean;
   /** The turn recorded a failure of its own, so the header must not claim success. */
   failed: boolean;
+  /** A delegation can settle as stopped without a final assistant row. */
+  stopped?: boolean;
   /** Live runtime stage, when the runtime reports one. */
   activity?: AgentActivity;
   children: ReactNode;
@@ -101,14 +104,13 @@ export function TurnProcess({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isActive]);
+  // Keep the existing row nodes when the preference hides the entire process.
+  const hidden = visibleSteps === 0;
+  const open = disclosure.open && !hidden;
   const scope = useMemo<DisclosureScopeValue>(
-    () => ({ claim: disclosure.claim, reveal: disclosure.reveal, visible: disclosure.open }),
-    [disclosure.claim, disclosure.open, disclosure.reveal],
+    () => ({ claim: disclosure.claim, reveal: disclosure.reveal, visible: open }),
+    [disclosure.claim, disclosure.reveal, open],
   );
-  // With nothing to reveal there is no disclosure - but the rows still have to
-  // render. Hidden reasoning superseded by a separate answer is exactly this
-  // case: the reader gets the answer, and the process does not exist.
-  if (visibleSteps === 0) return <>{children}</>;
   const seconds = startedAt === undefined ? 0 : Math.max(
     0, Math.floor(((isActive ? now : (endedAt ?? startedAt)) - startedAt) / 1000),
   );
@@ -119,7 +121,7 @@ export function TurnProcess({
   // `startedAt` is absent for history that recorded no timing, and "0s" would be
   // a lie there, so the duration is dropped instead.
   const hasTiming = startedAt !== undefined && seconds > 0;
-  const phase = turnProcessPhase({ parts: turnParts, isActive, failed, activity });
+  const phase = turnProcessPhase({ parts: turnParts, isActive, failed, stopped, activity });
   // The header's label is the status alone. Duration and tool count are separate
   // values so each can be omitted independently, and the caret can follow the
   // last one instead of being pushed to the far edge of the band.
@@ -139,12 +141,12 @@ export function TurnProcess({
   // included, so the header must not add them again.
   const toolCount = summary.tools;
   return (
-    <section className={`turn-process${disclosure.open ? " open" : ""}${isActive ? " active" : ""}`}>
+    <section className={`turn-process${open ? " open" : ""}${isActive ? " active" : ""}`} hidden={hidden}>
       <button
         type="button"
         ref={disclosure.titleRef}
         className="tool-activity-header"
-        aria-expanded={disclosure.open}
+        aria-expanded={open}
         aria-controls={detailsId}
         onClick={disclosure.toggle}
       >
@@ -173,14 +175,14 @@ export function TurnProcess({
         ref={disclosure.bodyRef}
         id={detailsId}
         className="turn-process-body"
-        hidden={!disclosure.open}
-        inert={!disclosure.open}
-        aria-hidden={!disclosure.open}
+        hidden={!open}
+        inert={!open}
+        aria-hidden={!open}
         {...disclosure.bodyEvents}
       >
         <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
         <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
       </div>
-    </section>
+      </section>
   );
 }

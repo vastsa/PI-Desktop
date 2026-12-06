@@ -7,12 +7,17 @@ mod gen_ui;
 mod market_browse_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod project_remove_rpc;
 mod remote_tools;
+mod response_limits;
 mod review_actions_rpc;
 mod scheduled_rpc;
 mod scheduled_settings;
 mod scheduled_tools;
+mod session_configuration;
 mod session_display;
+mod session_restore;
+mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
 mod window_owner;
@@ -32,7 +37,11 @@ mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
 #[cfg(test)]
+mod turn_permission_tests;
+#[cfg(test)]
 mod visualization_tests;
+#[cfg(test)]
+mod write_scope_tests;
 
 use std::io::{self, BufRead, BufReader as StdBufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -61,6 +70,7 @@ use crate::sessions::{self, UiMessage};
 use crate::state::{AppState, HOST_VERSION, PROTOCOL_VERSION};
 use crate::tools::{self, ToolsExecuteParams};
 use crate::transcripts::{self, CompactionRecord};
+use crate::turn_permissions;
 use crate::turn_queue;
 use crate::visualizations;
 use crate::workspace::{self, ContainedRoots, ToolRoot};
@@ -428,9 +438,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "LIMIT_EXCEEDED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                     StdinEvent::Error(error) => {
@@ -457,7 +465,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 data: None,
                             }),
                         };
-                        let _ = tx.send(format!("{}\n", serde_json::to_string(&resp)?));
+                        response_limits::send_response(&tx, resp);
                         continue 'serve;
                     }
                 };
@@ -484,9 +492,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "HOST_OVERLOADED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                 };
@@ -505,10 +511,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                         ),
                     )
                     .await;
-                    let out = response_for(id, handled, committed);
-                    if let Ok(raw) = serde_json::to_string(&out) {
-                        let _ = tx.send(format!("{raw}\n"));
-                    }
+                    response_limits::send_response(&tx, response_for(id, handled, committed));
                 });
             }
             result = &mut writer_done_rx => {
@@ -863,7 +866,7 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
 fn drop_session_side_data(st: &AppState, id: &str) {
     st.background_tasks.stop_session_running(id);
-    scratch::remove_session_dir(&st.data_dir, id);
+    scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
     review::remove_session(&st.data_dir, id);
     st.hashline.drop_session(id);
@@ -1232,6 +1235,16 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "INVALID_PARAMS",
             ));
         }
+    }
+    if object
+        .get("foregroundCacheWarmingEnabled")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(rpc_err(
+            1002,
+            "foregroundCacheWarmingEnabled must be a boolean",
+            "INVALID_PARAMS",
+        ));
     }
     if let Some(threshold_value) = object.get("largePasteThreshold") {
         let Some(threshold) = threshold_value.as_i64() else {
@@ -2335,83 +2348,7 @@ async fn handle_request(
             Ok(json!({ "project": project }))
         }
 
-        "projects.remove" => {
-            let path = params
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let path = st
-                .db
-                .stored_project_path(path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
-            }
-            let session_ids = st
-                .db
-                .project_session_ids(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            // A running turn still owns its session's tools and working
-            // directory and is still writing to that session's transcript, so
-            // the bulk delete waits until every attached session is idle.
-            for id in &session_ids {
-                if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
-                }
-            }
-            // Check for a running session before changing group membership.
-            // A busy project must remain in its original group.
-            // Once the project is known to be idle, detach its root as part of
-            // this delete because the group editor keeps its primary root
-            // fixed and preserves chats on detached non-primary roots (#1358).
-            // If the primary is removed, the first remaining root becomes primary. A
-            // single-folder group is just a wrapper around one project, so
-            // deleting that project also removes the now-empty group record.
-            if let Some(group) = st
-                .db
-                .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
-                    st.db
-                        .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
-            }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut sessions_removed = 0;
-            for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    drop_session_side_data(&st, id);
-                    sessions_removed += 1;
-                }
-            }
-            let removed = st
-                .db
-                .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            st.db
-                .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
-        }
+        "projects.remove" => project_remove_rpc::handle(state, params).await,
         "project.memory.get" => {
             let path = params
                 .get("path")
@@ -2483,7 +2420,7 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
         }
-        "review.turns" | "review.changes" | "review.context" => {
+        "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             let request = review::query::Request::parse(method, params)
                 .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
@@ -2863,9 +2800,10 @@ async fn handle_request(
             if let Some(project) = isolated_project.as_deref() {
                 worktree_rpc::ensure_local_project(&st.db, project)?;
             }
+            // A child started during a ceiling-bound parent turn starts no broader.
             let permission_mode = if let Some(parent_id) = permission_parent {
                 Some(
-                    sessions::session_permission_mode(&st.db, &parent_id)
+                    turn_permissions::inherited_mode(&st.db, &parent_id)
                         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                         .ok_or_else(|| rpc_err(1007, "parent session not found", "NOT_FOUND"))?,
                 )
@@ -2941,7 +2879,7 @@ async fn handle_request(
                 };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
+                serde_json::to_value(*session)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
             )?;
             Ok(json!({ "session": session }))
@@ -2996,60 +2934,21 @@ async fn handle_request(
             )?;
             Ok(json!({ "session": session }))
         }
-        "session.get" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let message_before = params.get("messageBefore").and_then(|v| v.as_i64());
-            let message_around = params
-                .get("messageAround")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
-            let message_limit = params.get("messageLimit").and_then(|v| v.as_i64());
-            if message_before.is_some_and(|value| value < 0)
-                || message_limit.is_some_and(|value| value <= 0)
-                || (message_around.is_some()
-                    && (message_before.is_some() || message_limit.is_none()))
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session read window must use non-negative messageBefore and positive messageLimit",
-                    "INVALID_PARAMS",
-                ));
-            }
-            let content_limit = params
-                .get("contentLimit")
-                .and_then(|v| v.as_u64())
-                .map(|limit| limit.min(256 * 1024) as usize);
-            if params
-                .get("contentLimit")
-                .and_then(|value| value.as_u64())
-                .is_some_and(|value| value == 0)
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session contentLimit must be positive",
-                    "INVALID_PARAMS",
-                ));
-            }
+        "session.restoreContext" => {
             let st = state.lock().await;
-            let session = sessions::get_session_with_options(
-                &st.db,
-                id,
-                sessions::SessionReadOptions {
-                    message_around,
-                    message_before,
-                    message_limit,
-                    content_limit,
-                },
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let session = remote_tools::decorate_session(
-                &st.db,
-                session_display::serialize(&st.db, session)?,
-            )?;
-            Ok(json!({ "session": session }))
+            session_restore::restore_context(&st.db, &params)
+        }
+        "session.getMetadata" => {
+            let st = state.lock().await;
+            session_restore::get_metadata(&st.db, &params)
+        }
+        "session.get" => {
+            let st = state.lock().await;
+            session_restore::get_session(&st.db, &params)
+        }
+        "session.historyPage" => {
+            let st = state.lock().await;
+            session_restore::history_page(&st.db, &params)
         }
         "todos.get" => {
             let session_id = params
@@ -3060,51 +2959,7 @@ async fn handle_request(
             todos::get_from(&st, session_id)
         }
 
-        "session.configure" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let mode = params
-                .get("mode")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "mode required", "INVALID_PARAMS"))?;
-            let thinking_level = thinking_level_param(&params)?;
-            let fast_mode = fast_mode_param(&params)?;
-            let st = state.lock().await;
-            let prepared = modes_rpc::prepare_configure(&st, id, mode, &params)?;
-            let session = sessions::configure_session_with_mode_snapshot(
-                &st.db,
-                id,
-                mode,
-                params.get("providerId").and_then(|v| v.as_str()),
-                params.get("modelId").and_then(|v| v.as_str()),
-                thinking_level.as_deref(),
-                params.get("permissionMode").and_then(|v| v.as_str()),
-                fast_mode,
-                prepared.snapshot_hash(),
-            )
-            .map_err(|e| {
-                let message = e.to_string();
-                if message.starts_with("PLAN_") {
-                    plan_rpc_err(message)
-                } else {
-                    rpc_err(1002, message, "INVALID_PARAMS")
-                }
-            })?
-            .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
-            let paused_run = modes_rpc::finish_configure(&st, prepared)?;
-            let session = remote_tools::decorate_session(
-                &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
-            )?;
-            drop(st);
-            if let Some(run) = paused_run {
-                modes_rpc::notify(&tx, &run).await;
-            }
-            Ok(json!({ "session": session }))
-        }
+        "session.configure" => session_configuration::configure(&state, &tx, params).await,
         "session.delete" => {
             let id = params
                 .get("id")
@@ -3603,21 +3458,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let provider = params.get("providerId").and_then(Value::as_str);
-            let model = params.get("modelId").and_then(Value::as_str);
-            let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
-                ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
-            }
-            .map_err(session_collaboration_rpc_err)?;
-            Ok(json!({ "turnId": turn_id }))
+            session_turn_admission::begin(&st.db, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3688,7 +3530,7 @@ async fn handle_request(
                 } else if message.starts_with("session not found") {
                     rpc_err(1007, message, "SESSION_NOT_FOUND")
                 } else {
-                    rpc_err(1000, message, "INTERNAL")
+                    session_collaboration_rpc_err(e)
                 }
             })?;
             Ok(json!({ "entry": entry }))
@@ -4280,6 +4122,13 @@ async fn handle_request(
             let call_started = std::time::Instant::now();
             let p: ToolsExecuteParams = serde_json::from_value(params.clone())
                 .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            if p.write_scope.is_some() && !crate::file_resources::is_write(&p.tool_name) {
+                return Err(rpc_err(
+                    1002,
+                    "writeScope is only valid on Write and Edit",
+                    "INVALID_PARAMS",
+                ));
+            }
             let workspace_only = p.tool_name == "Read" && p.workspace_only;
             let _pending_file_call = if let Some(ticket) = p.file_batch_ticket.as_deref() {
                 Some(
@@ -4413,6 +4262,11 @@ async fn handle_request(
                 authorization
             };
             let durable_mode = authorization.mode.clone();
+            // The current relay does not negotiate scoped-write enforcement with
+            // the remote Host. Never forward the mutation without its boundary.
+            if p.write_scope.is_some() && remote_workspace.is_some() {
+                return Err(remote_tools::unsupported_write_scope());
+            }
 
             // Register before permission evaluation so tools.abort can cancel
             // an approval wait even when the tool does not own a process.
@@ -4465,54 +4319,19 @@ async fn handle_request(
                     if st.shutting_down {
                         return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
                     }
-                    // Effective permission mode (D115): per-session override
-                    // unless it is `inherit`, then the global settings default,
-                    // then `ask`. A subagent's tool call carries its own scope
-                    // (ADR 0089), which resolves the call under that mode
-                    // instead; external-path gating and the contract modes'
-                    // hard deny are untouched by the override.
-                    let session_pm = sessions::session_permission_mode(&st.db, &p.session_id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                        .filter(|m| m != "inherit");
-                    let effective_pm = match session_pm {
-                        Some(m) => m,
-                        None => st
-                            .db
-                            .get_setting("app")
-                            .ok()
-                            .flatten()
-                            .and_then(|s| {
-                                s.get("defaultPermissionMode")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_string)
-                            })
-                            .filter(|m| sessions::is_valid_permission_mode(m) && m != "inherit")
-                            .unwrap_or_else(|| "ask".to_string()),
-                    };
-                    let effective_pm = match p.permission_scope.as_deref() {
-                        Some(scope)
-                            if sessions::is_valid_permission_mode(scope) && scope != "inherit" =>
-                        {
-                            scope.to_string()
-                        }
-                        _ => effective_pm,
-                    };
-                    let effective_pm = authorization.cap_permission_mode(effective_pm);
-                    // Resolve the tool root from the persisted session instead of
-                    // the mutable global workspace. This keeps background turns
-                    // isolated when the renderer switches between project tabs.
-                    // The session's project remains the containment root for all
-                    // known sessions.
-                    let ws = match crate::session_worktrees::delegate::tool_root(
+                    // Effective permission mode (D115): the session mode, or a
+                    // subagent's own scope (ADR 0089), then the ceiling of the
+                    // turn the call belongs to. External-path gating and the
+                    // contract modes' hard deny are untouched by either.
+                    let effective_pm = turn_permissions::effective_tool_mode(
                         &st.db,
                         &p.session_id,
-                        p.delegation_id.as_deref(),
+                        p.turn_id.as_deref(),
+                        p.permission_scope.as_deref(),
+                        &authorization,
                     )
-                    .map_err(worktree_rpc::to_rpc)?
-                    {
-                        Some(root) => Some(root.to_string_lossy().into_owned()),
-                        None => resolve_tool_workspace_for_call(&st, &p.session_id, &p.args)?,
-                    };
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    let (ws, _) = file_batches::resolve_root(&st, &p)?;
                     let scratch = scratch::session_dir(&st.data_dir, &p.session_id);
                     let contained_roots = if workspace_only {
                         ContainedRoots::new()
@@ -4609,6 +4428,7 @@ async fn handle_request(
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
+                                turn_id: p.turn_id.as_deref(),
                                 tool_call_id: &p.tool_call_id,
                                 tool_name: &p.tool_name,
                                 args_preview: p.args.clone(),
@@ -4642,19 +4462,7 @@ async fn handle_request(
                 }
                 if !cancelled {
                     if let Some(req) = request_opt {
-                        let mut permission_params = json!({
-                            "requestId": req.request_id,
-                            "sessionId": req.session_id,
-                            "toolCallId": req.tool_call_id,
-                            "toolName": req.tool_name,
-                            "risk": req.risk,
-                            "argsPreview": req.args_preview,
-                            "reason": req.reason
-                        });
-                        if let Some(shell_id) = req.command_shell_id.as_deref() {
-                            permission_params["commandShellId"] = json!(shell_id);
-                        }
-                        emit_notification(&tx, "permissions.request", permission_params).await;
+                        emit_notification(&tx, "permissions.request", json!(req)).await;
                         tracing::info!(
                             request_id = %req.request_id,
                             tool = %req.tool_name,
@@ -4754,7 +4562,9 @@ async fn handle_request(
                     return Ok(denied_result);
                 }
 
-                if matches!(final_decision, PermissionDecision::AllowSession) {
+                if p.write_scope.is_none()
+                    && matches!(final_decision, PermissionDecision::AllowSession)
+                {
                     let mut st = state.lock().await;
                     st.session_grants
                         .entry(p.session_id.clone())
@@ -4869,6 +4679,18 @@ async fn handle_request(
                             &p,
                             ws_path.as_deref().and_then(Path::to_str),
                         )?;
+                        if p.write_scope.is_some()
+                            && crate::mode_runs::authorization(&st.db, &p.session_id)
+                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                                .as_ref()
+                                != Some(&authorization)
+                        {
+                            return Err(rpc_err(
+                                1002,
+                                "Session mode changed before the scoped write ran",
+                                "TOOL_CONTEXT_CHANGED",
+                            ));
+                        }
                         local_contained_roots(&st.data_dir, &p.session_id, false)
                     };
                     resources
@@ -4893,6 +4715,22 @@ async fn handle_request(
                         ),
                     )
                 };
+                let write_scope = p
+                    .write_scope
+                    .as_ref()
+                    .map(|scope| {
+                        ws_path
+                            .as_deref()
+                            .and_then(|root| scope.bind(root))
+                            .ok_or_else(|| {
+                                rpc_err(
+                                    1003,
+                                    "Cannot verify the local workspace for this write scope",
+                                    "WRITE_SCOPE_UNAVAILABLE",
+                                )
+                            })
+                    })
+                    .transpose()?;
                 let hashline_ctx = tools::HashlineContext {
                     session_id: p.session_id.as_str(),
                     store: &hashline_store,
@@ -4903,7 +4741,20 @@ async fn handle_request(
                 } else {
                     visualizations::session_dir(&data_dir, &p.session_id)
                 };
-                let pending_review = if remote_workspace.is_some() {
+                let review_roots = if write_scope.is_some() {
+                    ContainedRoots::new()
+                } else {
+                    local_contained_roots(&data_dir, &p.session_id, false)
+                };
+                let pending_review = if remote_workspace.is_some()
+                    || write_scope.as_ref().is_some_and(|scope| {
+                        !tools::can_review_scoped_write(
+                            ws_path.as_deref(),
+                            &review_roots,
+                            &p.args,
+                            scope,
+                        )
+                    }) {
                     None
                 } else {
                     review::prepare_change(
@@ -4911,10 +4762,10 @@ async fn handle_request(
                         &p.session_id,
                         &p.tool_call_id,
                         ws_path.as_deref(),
-                        &local_contained_roots(&data_dir, &p.session_id, false),
+                        &review_roots,
                         &p.tool_name,
                         &p.args,
-                        external_path_permission,
+                        write_scope.is_none() && external_path_permission,
                     )
                     .unwrap_or_else(|error| {
                         tracing::warn!(
@@ -4986,6 +4837,12 @@ async fn handle_request(
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
                         run_in_background: p.run_in_background,
+                        yield_after_initial_wait: p.yield_after_initial_wait
+                            && p.turn_id.is_some()
+                            && p.delegation_id.is_none()
+                            && p.permission_scope.is_none()
+                            && p.mode_gate.is_none()
+                            && remote_workspace.is_none(),
                         continuation_turn_id: if notify_on_exit {
                             p.turn_id.clone()
                         } else {
@@ -5037,6 +4894,7 @@ async fn handle_request(
                             visualization_root: visualization_path
                                 .as_deref()
                                 .filter(|_| !workspace_only),
+                            write_scope,
                         },
                         Some(tool_permit.clone()),
                         file_resources.clone(),
@@ -5097,7 +4955,19 @@ async fn handle_request(
                     .await;
                 }
 
-                let st = state.lock().await;
+                let mut st = state.lock().await;
+                // A request rejected by its one-shot boundary cannot leave
+                // behind a session-wide grant. Explicit approvals for writes
+                // that landed still follow the ordinary permission contract.
+                if p.write_scope.is_some()
+                    && result.ok
+                    && matches!(final_decision, PermissionDecision::AllowSession)
+                {
+                    st.session_grants
+                        .entry(p.session_id.clone())
+                        .or_default()
+                        .push(p.tool_name.clone());
+                }
                 // Scratch files are temp by definition: keep them out of the
                 // artifacts table so the work panel file list only shows
                 // workspace deliverables (D114).
@@ -5233,27 +5103,14 @@ async fn handle_request(
             else {
                 return Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND"));
             };
-            let session_pm = sessions::session_permission_mode(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .filter(|value| value != "inherit");
-            let effective_pm = session_pm
-                .or_else(|| {
-                    st.db
-                        .get_setting("app")
-                        .ok()
-                        .flatten()
-                        .and_then(|settings| {
-                            settings
-                                .get("defaultPermissionMode")
-                                .and_then(|value| value.as_str())
-                                .filter(|value| {
-                                    sessions::is_valid_permission_mode(value) && *value != "inherit"
-                                })
-                                .map(str::to_string)
-                        })
-                })
-                .unwrap_or_else(|| "ask".into());
-            let effective_pm = authorization.cap_permission_mode(effective_pm);
+            let effective_pm = turn_permissions::effective_tool_mode(
+                &st.db,
+                session_id,
+                params.get("turnId").and_then(Value::as_str),
+                None,
+                &authorization,
+            )
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let args = params.get("args").cloned().unwrap_or_else(|| json!({}));
             let workspace_path = resolve_tool_workspace_for_call(&st, session_id, &args)?;
             let external_path_permission =
@@ -8530,6 +8387,7 @@ mod tests {
                 allow_external_paths: false,
                 hashline: None,
                 visualization_root: None,
+                write_scope: None,
             },
         )
         .await;
@@ -8551,6 +8409,7 @@ mod tests {
                 allow_external_paths: false,
                 hashline: None,
                 visualization_root: None,
+                write_scope: None,
             },
         )
         .await;
@@ -11652,6 +11511,20 @@ mod image_generation_settings_tests {
 #[cfg(test)]
 mod update_settings_tests {
     use super::*;
+
+    #[test]
+    fn foreground_cache_warming_settings_require_boolean() {
+        for value in [json!(null), json!("true"), json!(1), json!([]), json!({})] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": value})).is_err()
+            );
+        }
+        for enabled in [true, false] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": enabled})).is_ok()
+            );
+        }
+    }
 
     #[test]
     fn validates_update_preference_and_reminder_version() {

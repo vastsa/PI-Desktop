@@ -25,7 +25,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.5.2";
+const targetVersion = "1.8.0";
 const entries = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -78,20 +78,9 @@ for (const entry of entries) {
   }
 }
 
+// pi-ai 1.8.0 ships the DeepSeek Flash mid-conversation system capability
+// itself; flash-transcript.test.ts asserts it against the installed catalog.
 const piAiPatch = readFileSync(join(root, entries[1].patch), "utf8");
-const patchedDeepseekCatalogLine = piAiPatch
-  .split("\n")
-  .find((line) => line.startsWith('+{"openai-completions":') && line.includes('"chat:deepseek-flash"'));
-if (!patchedDeepseekCatalogLine) {
-  throw new Error("Pi AI patch is missing its DeepSeek Flash transcript-capability record");
-}
-const patchedDeepseekCatalog = JSON.parse(patchedDeepseekCatalogLine.slice(1));
-if (
-  patchedDeepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.baseUrl !== "https://api.deepseek.com" ||
-  patchedDeepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.compat?.supportsMidConvoSystemMessages !== true
-) {
-  throw new Error("Pi AI patch must scope mid-conversation system support to the published DeepSeek Flash endpoint");
-}
 for (const declarationPath of [
   "dist/index.d.ts",
   "dist/types.d.ts",

@@ -709,6 +709,9 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
@@ -877,6 +880,26 @@ journeys cover successful reads, saves and directory browsing.
 - **Specs**: `04-ux/08-component-spec.md`, `07-plugins/03-plugin-api.md`,
   `05-security/01-security.md`, [background lifecycle ADR](../../../adr/browser-background-lifecycle.md).
 - **Status**: Automated native Chromium/service paths; isolated Desktop trial passed.
+
+## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile and localhost pages that play a quiet Web Audio tone.
+- **Steps**: Open two tabs in one session and wait until both report audible.
+  Mute the first tab through the toolbar action, then unmute it. Mute the
+  second tab, close it, and open a new page with the same tab id. In an empty
+  tab, open a missing local file and then navigate to a valid page.
+- **Expected**: Only the chosen guest is muted in Chromium and its published
+  state reports `audioMuted` while still reporting `audible`; the sibling tab is
+  unaffected. Unmute restores the tab. Closing a tab discards its mute choice.
+  The toolbar follows the selected tab's own mute state and ignores an action
+  addressed to a tab that is no longer selected. A load error without a guest
+  leaves the button disabled and the next page starts unmuted.
+- **Automation**: `node scripts/e2e-browser-audio-mute.mjs`,
+  `browser-pane-navigation.test.mjs`, `browser-mute-toolbar.test.mjs`, and
+  `plugin-tool-invocations.test.mjs` (the public plugin API rejects mute actions).
+- **Specs**: `04-ux/08-component-spec.md`, `07-plugins/03-plugin-api.md`.
+- **Status**: Automated native Chromium path.
 
 ## E2E-060: Files tab browsing stays inside the workspace
 
@@ -1271,8 +1294,14 @@ journeys cover successful reads, saves and directory browsing.
   The task header stays on one line. The expanded row shows the complete
   command above the output, preserving whitespace and wrapping to fit even
   before the task produces any output.
-  An ended task keeps its row only for a short grace window and can be closed
-  from the bar, so finished commands do not accumulate above the composer.
+  An ended task's row leaves the bar as soon as its end state arrives — only
+  the row whose output preview is open stays (the auto tab rule never switches
+  the panel away from an open read), and the pin ends when its preview leaves
+  the screen — collapse, or a switch to Todo — unless the task still runs: a
+  running task's preview survives the switch, while a task that ends while
+  hidden takes its row with it — and the tab badge falls with
+  the running count, so finished commands do not accumulate above the
+  composer (#2632, #2634).
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§5),
   `03-runtime/06-host-rpc-protocol.md` (§4)
 - **Acceptance criterion**: C, E, F
@@ -1285,9 +1314,9 @@ journeys cover successful reads, saves and directory browsing.
   and 390px widths. Host tests cover exit-before-drain and shutdown under output
   lock contention. The full agent-to-Desktop journey and an 83-minute paced
   100,000-line soak remain manual; the automated volume test is accelerated.
-  Renderer visibility (grace window, close action, pinned output preview) is
-  covered by `apps/desktop/test/background-tasks-bar-visibility.test.mjs` with a
-  controlled clock; the multi-second hand-off itself is not timed in Electron.)
+  Renderer visibility (live rows, close action, pinned output preview) is
+  covered by `apps/desktop/test/background-tasks-bar-visibility.test.mjs`; the
+  multi-second hand-off itself is not timed in Electron.)
 
 ## E2E-REVIEW-append-state: Rolling back a historical tool card does not rewrite its session
 
@@ -2188,10 +2217,10 @@ are withdrawn with ADR 0165.
 ## E2E-234: Workspace security denylist and ignore layers
 
 - **Preconditions**: A project containing `.env`, `.env.example`,
-  `server.pem`, `keys/id_rsa`, `notes.txt`, `node_modules/pkg/index.js`,
-  `generated/out.txt`, `debug.log`, and a root `.pi-desktopignore` with
-  `generated/`. Every file contains the word `needle`. The session is Agent
-  in `auto` permission mode.
+  `server.pem`, `.npmrc`, `keys/id_rsa`, `notes.txt`,
+  `node_modules/pkg/index.js`, `generated/out.txt`, `debug.log`, and a root
+  `.pi-desktopignore` with `generated/`. Every file contains the word `needle`.
+  The session is Agent in `auto` permission mode.
 - **Steps**: 1) Ask for `Read` of `.env`, then of `.env.example`. 2) Ask for
   `Write` to `keys/id_rsa`. 3) Run an unscoped `Grep` and `Glob` for `needle`.
   4) Run `Grep` with `path: node_modules/pkg` and with `path: generated`.
@@ -2200,9 +2229,9 @@ are withdrawn with ADR 0165.
 - **Expected**: Steps 1 and 2 fail with `WORKSPACE_PATH_DENIED`, the
   `.env.example` read succeeds, and no `keys/id_rsa` file is created. The
   unscoped search lists `notes.txt` and `.env.example` only: `.env`,
-  `server.pem`, `node_modules`, `generated`, and `debug.log` are absent. The
-  explicit-path searches return one hit each. The in-process walker and the
-  `rg` fast path produce the same file set.
+  `server.pem`, `.npmrc`, `node_modules`, `generated`, and `debug.log` are
+  absent. The explicit-path searches return one hit each. The in-process
+  walker and the `rg` fast path produce the same file set.
 - **Specs linked**: `03-runtime/15-workspace-ignore-rules.md`,
   `03-runtime/08-error-codes.md` §3.3, D032
 - **Acceptance**: B (workspace tools), Security

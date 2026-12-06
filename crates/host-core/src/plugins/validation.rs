@@ -1,5 +1,6 @@
 use super::*;
 mod composer_transforms;
+mod context_cards;
 mod contribution_ids;
 mod global_shortcuts;
 mod launcher_triggers;
@@ -124,9 +125,16 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
         }
     }
 
+    if map
+        .get("sessionCollaborationSidebar")
+        .is_some_and(|v| v.as_bool() != Some(true))
+    {
+        bail!("PLUGIN_INVALID: contributes.sessionCollaborationSidebar must be true when present");
+    }
     global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    context_cards::validate(map, manifest)?;
     model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {
         let entries = array_of(skills, "contributes.skills")?;
@@ -272,6 +280,11 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                         bail!(
                             "PLUGIN_INVALID: provider {id} model {model_id} defaultThinkingLevel must be a string"
                         );
+                    }
+                }
+                if let Some(allow_empty_signature) = model.get("allowEmptyThinkingSignature") {
+                    if !allow_empty_signature.is_boolean() {
+                        bail!("PLUGIN_INVALID: provider {id} model {model_id} allowEmptyThinkingSignature must be a boolean");
                     }
                 }
                 if seen_models.contains(&model_id) {
@@ -450,6 +463,27 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
             let accepts_selection = obj.get("acceptsTranscriptSelection");
             if accepts_selection.is_some_and(|value| !value.is_boolean()) {
                 bail!("PLUGIN_INVALID: view {id} acceptsTranscriptSelection must be a boolean");
+            }
+            let placement = obj.get("placement");
+            if placement
+                .is_some_and(|value| !matches!(value.as_str(), Some("workPanel") | Some("sidebar")))
+            {
+                bail!("PLUGIN_INVALID: view {id} placement must be workPanel or sidebar");
+            }
+            if placement.and_then(Value::as_str) == Some("sidebar")
+                && accepts_selection.and_then(Value::as_bool) == Some(true)
+            {
+                bail!(
+                    "PLUGIN_INVALID: view {id} cannot accept transcript selection in the sidebar"
+                );
+            }
+            if obj.get("scope").is_some_and(|value| {
+                !matches!(
+                    value.as_str(),
+                    Some("global") | Some("project") | Some("session")
+                )
+            }) {
+                bail!("PLUGIN_INVALID: view {id} scope must be global, project or session");
             }
             let entry_path = obj
                 .get("entry")

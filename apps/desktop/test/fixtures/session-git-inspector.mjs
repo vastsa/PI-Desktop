@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { execFile } from 'node:child_process';
+import { Host, resolveHostBinary } from '../../../../scripts/e2e/host.mjs';
+const exec=promisify(execFile), git=async(cwd,...args)=>exec('git',args,{cwd});
+test('host resolves branch/session checkout and follows only verified historical navigation',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'git-inspector-rpc-')), project=join(root,'project'), data=join(root,'data');await mkdir(project);
+ const host=new Host(resolveHostBinary(),data,{quiet:true}); t.after(async()=>{await host.stop();await rm(root,{recursive:true,force:true});});
+ await git(project,'init','-q','-b','main');await git(project,'config','user.name','Fixture');await git(project,'config','user.email','fixture@example.invalid');
+ await writeFile(join(project,'README.md'),'base\n');await git(project,'add','.');await git(project,'commit','-qm','Base fixture commit');
+ const base=(await git(project,'rev-parse','HEAD')).stdout.trim();
+ const {session}=await host.start().then(()=>host.call('session.create',{title:'Session checkout',projectPath:project,mode:'agent'}));
+ const rootPath=join(project,'notes');await mkdir(rootPath);await writeFile(join(rootPath,'square [1].md'),'before\n');await writeFile(join(rootPath,'removed.md'),'keep\n');await git(project,'add','.');await git(project,'commit','-qm','Add session fixtures');
+ await writeFile(join(rootPath,'square [1].md'),'after\n');await rm(join(rootPath,'removed.md'));await git(project,'add','-u');await git(project,'commit','-qm','Update session fixtures');
+ const head=(await git(project,'rev-parse','HEAD')).stdout.trim(), ctx=await host.call('worktree.sessionContext',{sessionId:session.id});
+ assert.equal(ctx.branch,'main');assert.equal(ctx.head,head);
+ const page=await host.call('worktree.sessionHistory',{sessionId:session.id,head,offset:1});assert.equal(page.commits[0].subject,'Add session fixtures');
+ const commit=await host.call('worktree.sessionCommit',{sessionId:session.id,head,hash:head});assert.equal(commit.files.length,2);
+ assert(commit.files.some(f=>f.path==='notes/removed.md'&&!f.canLocate));assert(commit.files.some(f=>f.path==='notes/square [1].md'&&f.canLocate));
+ const patch=await host.call('worktree.sessionDiff',{sessionId:session.id,head,hash:head,path:'notes/square [1].md'});assert.match(patch.text,/\+after/);
+ await assert.rejects(host.call('worktree.sessionDiff',{sessionId:session.id,head,hash:head,path:'../README.md'}));
+ await assert.rejects(host.call('worktree.sessionCommit',{sessionId:session.id,head:base,hash:base}));
+ console.log('PASS session Git Host RPC');
+});

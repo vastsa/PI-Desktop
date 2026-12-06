@@ -93,7 +93,9 @@ Examples:
 - `pi-desktop/session/getScratchPath`
 - `pi-desktop/session/openScratchPath`
 - `pi-desktop/session/collaboration`
+- `pi-desktop/session/collaboration/list()` — read-only, bounded discovery for the native sidebar, used only for registered collaboration hierarchies. Returns `SessionCollaborationList` (up to 100 local Agent sessions and 100 available creation links per parent); no transcript or mutation operation is exposed.
 - `pi-desktop/session/usageCost`
+- `pi-desktop/session/gitContext({ sessionId })` — the active local session's Git branch and tip only; no renderer-provided path, ref or executable. See `worktree.sessionContext` in the Host RPC protocol.
 
 ## 3.1 Logical project groups
 
@@ -697,6 +699,8 @@ type SessionCollaborationSummary = {
 };
 ```
 
+`createdSessions` contains up to 100 non-deleted children, newest creation first.
+
 `available` is `false` when the referenced session was deleted or is otherwise
 absent; the host then also falls back to the Session ID as the title. The
 renderer renders an unavailable reference as text rather than a
@@ -1002,6 +1006,10 @@ type SessionMessageOrigin = {
  targetSessionId: string;
  kind: "task" | "message" | "completion";
  replyToMessageId?: string;
+ /** Only on multi-receipt completions; immutable Host provenance in arrival order. */
+ completionSources?: Array<{
+  messageId: string; sourceSessionId: string; sourceTitle: string; replyToMessageId: string;
+ }>;
 };
 
 type UiMessage = {
@@ -1158,6 +1166,48 @@ Minimal interface:
   forwards to `search.context`. This read-only text window is separate from
   `session/get` and must never enter the renderer's live transcript cache.
   Both channels are explicitly included in the preload IPC allowlist.
+Large-session transport and restoration:
+
+- Host stdout accepts frames up to the JavaScript engine's native string
+  ceiling, measured in decoded UTF-16 code units. A response above that ceiling
+  rejects its matching request with `LIMIT_EXCEEDED` and `host-response` scope.
+  The reader discards through LF, then resumes processing later frames on the
+  connection. Diagnostic output excludes the payload. The stdin limit stays 64 MiB.
+- `session.restoreContext` pages over a single transcript generation. The
+  first page includes the latest valid checkpoint and starts at its boundary
+  carrier. A terminated partial write is skipped, so a torn checkpoint can
+  fall back to the preceding valid checkpoint. Complete encoded storage
+  corruption in a record being read still raises an error. If there is no
+  complete checkpoint, or its boundary row is absent, restore starts at the
+  beginning. `nextCursor` advances through the complete active range, and
+  `readBytes` counts decoded source reads.
+  The current prompt and background completion are excluded by durable ID. If
+  an excluded message is the checkpoint boundary carrier, the page returns
+  `excludedCheckpointAnchor` as a zero-based insertion index into that page's
+  `messages`, without the carrier payload. The runtime uses a separate entry
+  ID at that position so the live message can still use its durable ID.
+  Display `contentLimit` never applies. A changed generation invalidates restore.
+- A transport-sized read page can be retried with a smaller window. A single
+  record that cannot fit yields a scoped error. Restore never rewrites the
+  checkpoint because of transcript bytes or row count. Provider context budgets
+  still govern native model compaction.
+- TaskList and Task resume load archived task rows on demand, without an
+  aggregate byte budget. Restored chains preserve live runs and current grants.
+  RACP `session.historyPage` orders IDs by first position and uses the latest
+  payload of each ID.
+- Explicit full `session.get` and fork replies keep their complete projections.
+  There is no fixed transcript-size policy. Pages allow reading a transcript
+  larger than one frame. `session.getMetadata` returns decorated session summary
+  fields without opening the transcript and is used by context-free plugin completion.
+- Internal lossless consumers (`TaskList`, Task resume, and plugin context)
+  start a snapshot with Host `session.get({ id, messageLimit, messageRevision: null })`.
+  Each continuation passes the returned opaque `messageRevision` and the prior
+  page's `messageStart` as `messageBefore`. The revision freezes the original
+  transcript byte prefix and physical tail. Verified appends leave the snapshot
+  readable without adding new rows to it. A rewrite invalidates the continuation,
+  even when the byte length and row count stay the same. Ordinary display reads
+  omit `messageRevision`.
+
 - `session/delete`
 - `session/rename({ id, title }) -> { ok: boolean }` trims the title and
   accepts 1–80 Unicode code points. Blank or overlong titles are rejected as
@@ -1640,6 +1690,12 @@ share that child; sessions in different workspaces use separate children.
 A projectless session uses the user's home directory. Idle cached connections
 may be closed under the runtime's connection limit and are reconnected when
 the session needs them again.
+Session assembly connects at most 16 active servers per workspace. Servers
+beyond that cap are excluded from that workspace's session (a shared HTTP
+connection may still serve another workspace), and their status reports
+`skippedOverCap: true` so `mcp.list` and the Settings page show why they
+produced no tools instead of dropping them silently. `mcp.list` reports
+statuses for the project the query names, falling back to the open workspace.
 Stopping a session aborts its in-flight user MCP tool calls. The client sends
 `notifications/cancelled` for each active request without closing a connection
 used by other sessions; a completed or canceled tool call is never replayed.
@@ -1676,6 +1732,7 @@ type McpServerStatus = {
  toolNames?: string[]
  message?: string
  updatedAt: number
+ skippedOverCap?: boolean
 }
 ```
 
@@ -1832,6 +1889,7 @@ When authorization-server metadata has no `registration_endpoint` and no reusabl
 - `McpServerStatus` includes:
   - `hasOauth: boolean` — whether the server has an encrypted OAuth secret stored in host-core (`secret:mcp:<serverId>:oauth`).
   - `authRequired: boolean` — flags that a connection attempt or `tools/call` returned HTTP 401 Unauthorized and user re-authentication is required.
+  - `skippedOverCap: boolean` — the server stayed above the per-workspace active-server cap at the last session assembly and was excluded from that workspace's session; its configuration is intact and it may still be connected for another workspace.
 - OAuth tokens (`accessToken`, `refreshToken`, `expiresAt`, `resource`, `clientId`, `redirectUris`) are persisted exclusively in host-core encrypted secrets under `secret:mcp:<serverId>:oauth` and never exposed to the renderer. Authorization-server endpoints must be HTTPS (loopback HTTP is the only exception). Token-endpoint error bodies stay in main-process logs and are not copied into renderer events.
 
 ## 12c. Subagent API (D202)
@@ -2380,20 +2438,26 @@ cannot be replayed. The returned `ComposerPastedFile` records are the only
 paths the renderer stores or dispatches, so a picker selection cannot leave an
 external source path in the prompt or bypass the attachment-root boundary.
 
-For native clipboard files, `reference: true` consumes the same one-shot token
-but registers metadata instead of copying bytes. Main requires a local project,
-stores a durable UUID selection record, and returns the canonical original path,
-name, MIME, exact byte size and additive `localReference` id. Only the main window
-may invoke this flow. Ordinary file-only and mixed file/folder clipboard lists
-both use it; no `File.arrayBuffer()` is needed and transfer byte limits do not
-apply. The 20-item clipboard limit remains. Screenshots/generated payloads use
-`pasteFiles`; picker imports without `reference` retain the copy behavior above.
+For native clipboard files, `reference: true` consumes the same one-shot token.
+Raster image files (not SVG) that fit the import bounds above (64 MiB per file,
+128 MiB and 20 files per batch, counted in paste order) are copied into session
+scratch exactly like picker imports and returned as `kind: "image"` without
+`localReference`; they do not require a local project. Every other file,
+including images beyond those bounds, registers metadata instead of copying
+bytes: main requires a local project, stores a durable UUID selection record,
+and returns the canonical original path, name, MIME, exact byte size and
+additive `localReference` id. Results keep the clipboard order. Only the main
+window may invoke this flow. Ordinary file-only and mixed file/folder clipboard
+lists both use it; no `File.arrayBuffer()` is needed and transfer byte limits do
+not apply to references. The 20-item clipboard limit remains.
+Screenshots/generated payloads use `pasteFiles`; picker imports without
+`reference` retain the copy behavior above.
 
 Drafts, queue entries and message attachments retain `localReference` and `size`.
 On dispatch, main matches the id/path to the selection record and current local
 project, rejects missing files or canonical-target changes, and refreshes size.
 The Agent receives path and byte size as reference context. No referenced file
-or image contents are read, hashed, snapshotted or uploaded by dispatch; normal
+contents are read, hashed, snapshotted or uploaded by dispatch; normal
 tool access policy governs subsequent reads, including outside-project approval.
 Input history can restore the live reference into another session in the same
 project. Original contents can change and the reference can become unavailable.

@@ -185,7 +185,7 @@ export function SessionHoverCard({
         <div className="sidebar-session-hover-card-section">
           <span className="sidebar-session-hover-card-section-label">{t("sessionCollaboration.createdSessions")}</span>
           <ul className="sidebar-session-hover-card-session-links">
-            {summary.createdSessions.slice(0, 8).map((reference) => (
+            {summary.createdSessions.map((reference) => (
               <li key={reference.sessionId}>
                 {sessionReferenceAvailable(reference) ? (
                   <button
