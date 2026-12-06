@@ -141,7 +141,18 @@ test("rejected inputs never reach the filesystem", async () => {
     });
     try {
       const { identities } = await handler({ rawPaths: rejected });
-      for (const raw of rejected) assert.equal(identities[raw], null);
+      // In-budget refusals are echoed as explicit nulls…
+      rejected.forEach((raw, index) => {
+        if (index !== 4) assert.equal(identities[raw], null);
+      });
+      // …but the over-limit string (index 4, > 4096 chars) is omitted
+      // entirely (#2664 review, ipc-response-path-budget): the response never
+      // scales with the length of rejected input, and the renderer treats an
+      // absent identity as unconfirmed.
+      const oversized = rejected[4];
+      assert.ok(oversized.length > 4096);
+      assert.equal(Object.hasOwn(identities, oversized), false);
+      assert.equal(Object.keys(identities).includes(oversized), false);
     } finally {
       spy.mock.restore();
     }
@@ -271,6 +282,41 @@ test("a request at exactly the budget resolves every input", async (t) => {
     assert.deepEqual(identities[dir], { id: 21, path: dir });
     // The accepted request did reach the projects table exactly once.
     assert.equal(listCalls(), 1);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("the response never scales with the length of rejected input", async () => {
+  // #2664 review (ipc-response-path-budget): the item count is bounded, but
+  // echoing rejected strings as response keys would still let the response
+  // grow with their LENGTH. Over-limit spellings are omitted from the
+  // response entirely, so two requests that differ only in how long their
+  // rejected inputs are serialize to the same size.
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "Sized");
+    await mkdir(dir, { recursive: true });
+    const { handler } = makeHarness([{ id: 41, path: dir }]);
+    // Both inputs are over-limit refusals; only their LENGTH differs.
+    const shorterOverLimit = `C:/toolong/${"x".repeat(4097)}`;
+    const longerOverLimit = `C:/toolong/${"x".repeat(8192)}`;
+    assert.ok(shorterOverLimit.length > 4096);
+    assert.ok(longerOverLimit.length > 4096);
+    const shortResponse = await handler({ rawPaths: [shorterOverLimit] });
+    const longResponse = await handler({ rawPaths: [longerOverLimit] });
+    // The over-limit spellings are absent from the responses…
+    assert.equal(Object.hasOwn(shortResponse.identities, shorterOverLimit), false);
+    assert.equal(Object.hasOwn(longResponse.identities, longerOverLimit), false);
+    // …so both responses serialize identically despite the ~4 KiB difference
+    // in rejected input length.
+    assert.equal(
+      JSON.stringify(longResponse).length,
+      JSON.stringify(shortResponse).length,
+    );
+    // An in-budget refusal is still an explicit null for its spelling.
+    const inBudget = await handler({ rawPaths: [join(base, "NotApproved")] });
+    assert.deepEqual(inBudget.identities[join(base, "NotApproved")], null);
   } finally {
     await rm(base, { recursive: true, force: true });
   }

@@ -125,7 +125,17 @@ export function registerProjectIdentityIpc(
         REMOTE_IDENTITY_PREFIXES.some((prefix) => raw.startsWith(prefix)) ||
         seen.has(raw)
       ) {
-        if (typeof raw === "string") rejected.add(raw);
+        // Over-limit strings are omitted from the response entirely (#2664
+        // review, ipc-response-path-budget): echoing them as keys would let
+        // the response scale with the length of rejected input. The renderer
+        // treats an absent identity as unconfirmed, so omission is the
+        // fixed-size refusal for these spellings.
+        if (
+          typeof raw === "string" &&
+          raw.length <= PROJECT_IDENTITY_MAX_PATH_LENGTH
+        ) {
+          rejected.add(raw);
+        }
         continue;
       }
       seen.add(raw);
@@ -134,9 +144,11 @@ export function registerProjectIdentityIpc(
     const { byReal, admissions } = await approvedRows(host);
     const identities: Record<string, { id: number; path: string } | null> = {};
     // The response carries only in-budget spellings: per-input refusals
-    // (relative, remote, oversized, control characters, duplicates, no
-    // approved-row match) plus every accepted candidate. There is no
-    // beyond-budget bucket — an oversized request never reaches this point.
+    // (relative, remote, control characters, duplicates, no approved-row
+    // match) plus every accepted candidate. Over-limit strings are omitted
+    // entirely — the response never scales with rejected input's length —
+    // and there is no beyond-budget bucket: an oversized request never
+    // reaches this point.
     for (const raw of Array.from(rejected)) identities[raw] = null;
     // Every accepted spelling is resolved; the chunk cap bounds the native
     // lookup fan-out per chunk, while PROJECT_IDENTITY_MAX_INPUTS bounds the
