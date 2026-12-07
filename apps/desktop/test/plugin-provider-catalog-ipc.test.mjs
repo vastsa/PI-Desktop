@@ -378,3 +378,36 @@ test("view open addresses the page the view's scope names and keeps sidebar page
     /INVALID_ARGUMENT/,
   );
 });
+
+
+test("view open identities cross the actual handler without weakening authority checks", async () => {
+  const handlers = new Map(), opened = [];
+  const plugin = { path: "/plugin", permissions: new Set(["ui.view"]), manifest: {
+    contributes: { views: [{ id: "manager", entry: "view.html" }] },
+  } };
+  let active = true;
+  loadPluginUiIpc()({
+    registrar: shellRegistrar(handlers), plugins: { getLoaded: () => plugin },
+    pluginViews: { open: request => opened.push(request) },
+    pluginActiveInProject: () => active, currentWorkspacePath: () => "/work/a",
+    getUpdaterLocale: () => "en", getPluginPanelTheme: () => "dark",
+  });
+  const open = handlers.get(IPC.invoke.pluginViewOpen);
+  const request = { pluginId: "pi.file-manager", viewId: "manager", location: "计划 #?&.md" };
+  await open(request);
+  assert.equal(opened.at(-1).requestId, undefined);
+  await open({ ...request, requestId: "a".repeat(256), restoreOnly: true });
+  assert.equal(opened.at(-1).requestId.length, 256);
+  assert.equal(opened.at(-1).restoreOnly, true);
+  assert.equal(opened.at(-1).location, request.location);
+  for (const requestId of [null, 1, {}, [], "", "  ", "a".repeat(257)]) {
+    await assert.rejects(open({ ...request, requestId }), /INVALID_ARGUMENT/);
+  }
+  await assert.rejects(open({ ...request, restoreOnly: "true" }), /INVALID_ARGUMENT/);
+  assert.equal(opened.length, 2);
+  plugin.permissions.delete("ui.view");
+  await assert.rejects(open({ ...request, requestId: "valid" }), /PERMISSION_DENIED/);
+  plugin.permissions.add("ui.view"); active = false;
+  await assert.rejects(open({ ...request, requestId: "valid" }), /not active/);
+  assert.equal(opened.length, 2);
+});

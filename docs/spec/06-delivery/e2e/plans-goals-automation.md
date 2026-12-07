@@ -817,3 +817,16 @@ not a claim of installed-client or live-provider acceptance.
   without changing frozen objectives or gates.
 - **Scope**: Host validates authorization, report structure and state; it does
   not independently prove model-reported acceptance evidence true.
+
+## E2E-PLAN-artifact-reopen
+
+Run `pnpm test:e2e:plan-artifact-reopen` in an isolated Desktop profile. Seed a
+real host-owned artifact, click the production history card and assert the
+bundled File Manager displays its body. Close the inner document and click the
+same card again; select another document and click again. Both must display
+the plan. Extended coverage edits a draft, repeats the click and switches
+A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
+`scripts/e2e-plan-artifact-reopen.mjs` proves document content; the existing
+plan-history fixture proves renderer routing and fallback only. Request/store
+and IPC contract tests additionally cover proposal restoration, late receipts,
+invalid identity metadata and absent-plugin fallback.
