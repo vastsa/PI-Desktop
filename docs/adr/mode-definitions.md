@@ -9,6 +9,25 @@
 - Date: 2026-11-07
 - Related: D198, D202, ADR 0053, ADR 0211
 
+Local Desktop turns use shipped composed recipes for the same three builtin
+IDs. The existing settings and picker IDs
+are not aliases. Main passes the shipped Agent or Plan snapshot into the
+existing claim path; Host verifies the selected ID and enforces that Plan work
+depends on an approved snapshot. The shipped Plan advances on artifact approval
+without a separate Start decision; recipes that explicitly set `approval: manual`
+and previously frozen snapshots keep their authored behavior. A decision for
+the foreground composed run and the Host continuation it authorizes are
+independent of the Composer's input preference. Ordinary user claims still
+require the selected mode, and the exact active claim determines tool policy.
+User bundles cannot declare a builtin ID. The three shipped definitions are
+read-only: Settings may toggle availability, not workflow fields, prompts,
+subagents, or private skills. Main rejects edits and ignores prior builtin
+overrides without rewriting or deleting them. Users can start a separate
+workflow from one of the English-language recipes. Existing runs retain their
+frozen snapshots and their authority.
+Keeping the legacy path available covers remote sessions and existing runs
+without making either a second execution path for the same claimed turn.
+
 ## Context
 
 Plan, Goal and Agent are closed, hard-coded modes whose behavior is spread over the
@@ -124,6 +143,15 @@ run) and `{{artifacts.<id>.path}}`, substituted as text only.
   a run is active asks the user to stop it first, and selecting a simple mode leaves the
   run paused.
 
+**Local preview decision: park the Goal, not a second executor.** An explicitly
+requested composed Plan may share a session with its settled, paused composed
+builtin Goal. Keep the two immutable run identities, budgets and controls;
+only one can execute. Closing the Goal and recreating it later loses accounting
+and frozen input, while running both would make turn ownership ambiguous.
+Schema 38 preserves existing rows and backs up the old database; return to a
+schema-37 Host using the pre-upgrade backup, not by lowering the version marker.
+The Goal overlay is presentation and is never an eligibility or authority check.
+
 ### 4. Actions
 
 | Action | Where | Effect | Authority |
@@ -204,6 +232,37 @@ stage, gate index, action, result, evidence and timestamp, and existing
   Agent without changing the run, its snapshot or its claim.
 - IPC / RACP `mode` stays a string, so old clients sending `plan`, `goal` or `agent`
   keep working; builtin labels are localized and user labels are shown as written.
+
+### 10. Composition boundary (#2701)
+
+Versioned YAML uses the same staged engine, not a second Agent, Plan or Goal
+implementation. An explicit manifest version is independent of the persisted
+snapshot version: composed manifest v1 compiles to snapshot v2. Existing
+Markdown and unversioned directory manifests still compile to snapshot v1.
+A present invalid manifest activates no resources and does not fall back to
+a neighboring Markdown definition. Existing run snapshots are not rewritten.
+
+Versioned approval is a decision on one immutable Host-owned submission, not
+permission to run a tool. A separately declared manual start is a second
+decision even if a previous submission was approved. The database keeps the
+original request, workflow decisions and per-turn handoffs separate from the
+editable run input. Tool permissions and dispatch still belong to the existing
+Host authorization and claim paths; UI icon and overlays are presentation only.
+
+Schema 37 adds workflow rows keyed to the existing run and extends the gate
+audit action vocabulary. Upgrading from schema 36 backs up the database and
+preserves existing runs and gate records. Older Hosts reject the newer schema;
+the pre-upgrade backup remains the downgrade boundary. No definition files
+or legacy approvals are converted by the database migration.
+The desktop previews legacy compatibility without changing the compiler result
+or the directory. Workflow authoring uses a separate ID instead of guessing
+equivalence for shell gates, generic asks, or legacy retry cycles.
+
+Workflow turns have durable ownership separate from the bounded settlement
+cache, so a closed workflow's turn cannot inherit the next mode's tool policy.
+The approved text travels only with a live claim or an explicit review; change
+notifications expose revision/decision metadata and frozen presentation only.
+The sidecar completion channel cannot approve revisions or start work.
 
 ## Consequences
 

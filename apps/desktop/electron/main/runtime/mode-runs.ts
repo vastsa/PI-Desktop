@@ -13,8 +13,13 @@ import type {
   MessageUsage,
   ModeClaimResult,
   ModeControlRequest,
+  ModeControlResult,
+  ModeOpenRunsResult,
   ModeDefinition,
   ModeResolveRequest,
+  ModeReviewArtifactRequest,
+  ModeReviewArtifactResult,
+  ModeRun,
   ModeRunResult,
   ModeSettleResult,
   ModeTurnContext,
@@ -41,6 +46,18 @@ export const MODE_CONTINUATION_CONTENT =
   "Continue the current stage of the active mode run. Follow the stage brief in the system instructions.";
 
 const continuationOrigins = new WeakMap<object, Exclude<ModeTurnOrigin, "user">>();
+const queuedPlanInterludes = new WeakSet<object>();
+
+export function queuedPlanInterludeRequest<T extends object>(request: T): T {
+  queuedPlanInterludes.add(request);
+  return request;
+}
+
+export function isQueuedPlanInterlude(request: object): boolean {
+  return queuedPlanInterludes.has(request);
+}
+
+type StageBoundary = Pick<ModeRun, "id" | "stageId" | "roundsCompleted"> & { origin: Exclude<ModeTurnOrigin, "user"> };
 
 export function modeContinuationRequest<T extends object>(request: T, origin: Exclude<ModeTurnOrigin, "user">): T {
   continuationOrigins.set(request, origin);
@@ -53,7 +70,7 @@ export function modeContinuationOrigin(request: object): Exclude<ModeTurnOrigin,
 
 export type PreparedModeTurn = { modeTurn?: ModeTurnContext; definition: ModeDefinition };
 
-export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string };
+export type ModeTurnEnd = { reason: "completed" | "aborted" | "error"; usage?: MessageUsage; errorCode?: string; workflowHandoff?: string };
 
 function totalTokens(usage: MessageUsage | undefined): number {
   if (!usage) return 0;
@@ -72,9 +89,11 @@ export function createModeRunCoordinator(deps: {
   getHost: () => HostCaller | null;
   catalog: ModeCatalogService;
   /** Starts a Host-origin turn through the Agent Host admission. */
-  startContinuation: (sessionId: string, origin: Exclude<ModeTurnOrigin, "user">, content: string) => Promise<unknown>;
+  startContinuation: (sessionId: string, origin: Exclude<ModeTurnOrigin, "user">, content: string, afterQueuedInterlude?: boolean) => Promise<unknown>;
+  wakeQueue?: (sessionId: string) => void;
   /** Interrupts the session's active turn (run Stop). */
-  abortTurn: (sessionId: string) => Promise<void>;
+  abortTurn: (sessionId: string, turnId: string) => Promise<void>;
+  waitForTurnSettlement: (sessionId: string, turnId: string) => Promise<void>;
   /**
    * Tells the runtime running `turnId` that its run changed under it: `closeout`
    * after Pause (wrap up within a few model requests), `release` after Remove
@@ -87,6 +106,17 @@ export function createModeRunCoordinator(deps: {
   /** Durable turn id → the run it holds a claim on. */
   const turnRuns = new Map<string, { sessionId: string; runId: string }>();
   const pendingContinuations = new Set<string>();
+  const transitionsInFlight = new Map<string, number>();
+  const stageBoundaries = new Map<string, StageBoundary>();
+  const interludeTurns = new Map<string, string>();
+
+  function stageBoundary(sessionId: string, run: ModeRun | null): StageBoundary | undefined {
+    const boundary = stageBoundaries.get(sessionId);
+    if (boundary && run?.id === boundary.id && run.stageId === boundary.stageId && run.roundsCompleted === boundary.roundsCompleted
+      && run.state === "running" && !run.activeTurnId && !run.workflowDecision) return boundary;
+    stageBoundaries.delete(sessionId);
+    return undefined;
+  }
 
   function host(): HostCaller {
     const current = deps.getHost();
@@ -100,7 +130,11 @@ export function createModeRunCoordinator(deps: {
     setTimeout(() => {
       pendingContinuations.delete(sessionId);
       if (deps.isQuitting()) return;
-      void deps.startContinuation(sessionId, origin, MODE_CONTINUATION_CONTENT).catch((error: unknown) => {
+      const afterQueuedInterlude = stageBoundaries.get(sessionId)?.origin === origin;
+      const launch = afterQueuedInterlude
+        ? deps.startContinuation(sessionId, origin, MODE_CONTINUATION_CONTENT, true)
+        : deps.startContinuation(sessionId, origin, MODE_CONTINUATION_CONTENT);
+      void launch.catch((error: unknown) => {
         // A user turn that started first owns the session; the run continues
         // from that turn's settlement instead.
         deps.logger.app("session", "warn", "mode continuation was not started", {
@@ -111,7 +145,35 @@ export function createModeRunCoordinator(deps: {
     }, 0);
   }
 
+  function continueRun(sessionId: string, result: ModeSettleResult, origin: StageBoundary["origin"]): void {
+    if (!result.continue) return;
+    const run = result.run;
+    if (run && result.stageTransition) {
+      stageBoundaries.set(sessionId, { id: run.id, stageId: run.stageId, roundsCompleted: run.roundsCompleted, origin });
+    }
+    scheduleContinuation(sessionId, origin);
+  }
+
+  async function transition(sessionId: string, origin: StageBoundary["origin"], mutate: () => Promise<ModeSettleResult>): Promise<ModeSettleResult> {
+    // Host commits before the RPC response reaches Main. A drain in that gap
+    // must not consume the queue head before its boundary has been recorded.
+    transitionsInFlight.set(sessionId, (transitionsInFlight.get(sessionId) ?? 0) + 1);
+    try {
+      const result = await mutate();
+      continueRun(sessionId, result, origin);
+      return result;
+    } finally {
+      const remaining = (transitionsInFlight.get(sessionId) ?? 1) - 1;
+      if (remaining) transitionsInFlight.set(sessionId, remaining);
+      else transitionsInFlight.delete(sessionId);
+    }
+  }
+
   return {
+    observeClaimTransfer(sessionId: string, turnId: string, runId: string): void {
+      if (turnRuns.get(turnId)?.sessionId === sessionId) turnRuns.set(turnId, { sessionId, runId });
+    },
+    assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
       const definition = await deps.catalog.definition(modeId);
       // Agent and Plan use the runtime's builtin instructions unless the user
@@ -122,6 +184,23 @@ export function createModeRunCoordinator(deps: {
       }
       return definition;
     },
+    async queuedTurnDisposition(sessionId: string, ordinaryDesktopInput: boolean): Promise<"dispatch" | "hold" | "interlude"> {
+      const { run, hasStageTransition } = await this.get(sessionId);
+      if (transitionsInFlight.has(sessionId)) return "hold";
+      const boundary = stageBoundary(sessionId, run);
+      if (hasStageTransition && run?.workflowDecision) return "hold";
+      if (boundary) return ordinaryDesktopInput ? "interlude" : "hold";
+      return "dispatch";
+    },
+
+    async registerPlanInterlude(sessionId: string, turnId: string): Promise<void> {
+      const { run } = await this.get(sessionId);
+      if (!stageBoundary(sessionId, run)) {
+        throw Object.assign(new Error("The stage continuation changed"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+      }
+      interludeTurns.set(turnId, sessionId);
+    },
+
     /** A Host-started turn may only open while the run waits for one. */
     async canContinue(sessionId: string): Promise<boolean> {
       const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
@@ -140,12 +219,24 @@ export function createModeRunCoordinator(deps: {
       content: string;
       origin: ModeTurnOrigin;
       startGoal?: boolean;
+      remoteWorkspace?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
+      // Host-origin continuations own an existing snapshot. Only new user input is gated.
+      if (input.origin === "user") await deps.catalog.assertEnabled(sessionMode);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      const plain = isPlainMode(sessionMode);
+      const shipped = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
+      const composedBuiltin = shipped?.source === "builtin" && shipped.composition !== undefined;
+      if (plain && input.origin === "user" && !newGoal && !composedBuiltin) return undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      const boundary = stageBoundary(input.sessionId, run);
+      if (boundary && input.origin !== boundary.origin) {
+        throw Object.assign(new Error("The stage continuation is reserved"), { errorCode: "AGENT_BUSY" });
+      }
+      const continuesFrozenRun = input.origin !== "user"
+        && Boolean(run?.composition || (run?.modeId === "goal" && sessionMode === "agent"));
       let selected: ModeDefinition | undefined;
       let claim: ModeClaimResult;
       if (newGoal) {
@@ -156,9 +247,10 @@ export function createModeRunCoordinator(deps: {
         claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
-      } else if (!run) {
-        if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
-        selected = await this.definitionForPrompt(sessionMode);
+      } else if (!run || (composedBuiltin && sessionMode === "plan" && input.origin === "user" &&
+        run.modeId === "goal" && run.state === "paused" && !run.activeTurnId)) {
+        selected = composedBuiltin ? shipped : await this.definitionForPrompt(sessionMode);
+        if (plain && !composedBuiltin) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });
           return selected ? { definition: selected } : undefined;
@@ -168,9 +260,12 @@ export function createModeRunCoordinator(deps: {
           sessionId: input.sessionId,
           input: input.content,
           turnId: input.turnId,
+          ...(composedBuiltin ? { modeSnapshot: selected } : {}),
         });
-      } else if (run.modeId !== sessionMode && !(run.modeId === "goal" && sessionMode === "agent" && input.origin !== "user")) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+      } else if (run.modeId !== sessionMode && !continuesFrozenRun) {
+        if (input.origin !== "user" || (composedBuiltin && sessionMode === "plan")) {
+          throw Object.assign(new Error("mode run belongs to another mode"), { errorCode: "MODE_RUN_ACTIVE" });
+        }
         return undefined;
       } else {
         claim = await hostCaller.call<ModeClaimResult>("modes.claimTurn", {
@@ -182,9 +277,12 @@ export function createModeRunCoordinator(deps: {
         });
       }
       if (!claim.claimed || !claim.run) {
-        if (input.origin !== "user") throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        if (input.origin !== "user" || composedBuiltin || selected?.composition || run?.composition || claim.run?.composition) {
+          throw Object.assign(new Error("mode run claim rejected"), { errorCode: "MODE_CLAIM_REJECTED" });
+        }
         return undefined;
       }
+      if (boundary) stageBoundaries.delete(input.sessionId);
       turnRuns.set(input.turnId, { sessionId: input.sessionId, runId: claim.run.id });
       const definition = claim.definition ?? selected;
       if (!definition) {
@@ -202,6 +300,13 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.workflowInputs ? {
+            workflowInputs: claim.workflowInputs,
+            workflowBudget: {
+              roundsCompleted: claim.run.roundsCompleted, tokensUsed: claim.run.tokensUsed,
+              maxTurns: claim.run.maxTurns, maxTokens: claim.run.maxTokens,
+            },
+          } : {}),
         },
       };
     },
@@ -233,6 +338,13 @@ export function createModeRunCoordinator(deps: {
     },
 
     async settleTurn(sessionId: string, turnId: string, end: ModeTurnEnd): Promise<void> {
+      if (interludeTurns.get(turnId) === sessionId) {
+        interludeTurns.delete(turnId);
+        const { run } = await this.get(sessionId);
+        const boundary = stageBoundary(sessionId, run);
+        if (boundary) scheduleContinuation(sessionId, boundary.origin);
+        return;
+      }
       const entry = turnRuns.get(turnId);
       if (!entry || entry.sessionId !== sessionId) {
         const { run } = await this.get(sessionId);
@@ -240,31 +352,42 @@ export function createModeRunCoordinator(deps: {
         return;
       }
       turnRuns.delete(turnId);
-      const result = await host().call<ModeSettleResult>("modes.settleTurn", {
+      await transition(sessionId, "host", () => host().call<ModeSettleResult>("modes.settleTurn", {
         sessionId,
         runId: entry.runId,
         turnId,
         tokens: totalTokens(end.usage),
         outcome: end.reason,
         ...(end.reason === "error" && end.errorCode ? { error: end.errorCode } : {}),
-      });
-      if (result.continue) scheduleContinuation(sessionId, "host");
+        ...(end.reason === "completed" && end.workflowHandoff ? { handoff: end.workflowHandoff } : {}),
+      }));
     },
 
     async get(sessionId: string): Promise<ModeRunResult> {
       return host().call<ModeRunResult>("modes.get", { sessionId });
     },
 
+    async listOpen(sessionId: string): Promise<ModeOpenRunsResult> {
+      return host().call<ModeOpenRunsResult>("modes.listOpen", { sessionId });
+    },
+
     async control(request: ModeControlRequest): Promise<ModeSettleResult> {
       const active = [...turnRuns.entries()].find(([, entry]) => entry.sessionId === request.sessionId && entry.runId === request.runId);
-      const result = await host().call<ModeSettleResult>("modes.control", request);
+      const result = await host().call<ModeControlResult>("modes.control", request);
+      if (request.action === "pauseAfterTurn" || request.action === "interrupt" || result.interruptTurnId) {
+        const turnId = result.interruptTurnId ?? result.run?.activeTurnId;
+        if (turnId) {
+          if (result.interruptTurnId) await deps.abortTurn(request.sessionId, turnId);
+          await deps.waitForTurnSettlement(request.sessionId, turnId);
+        }
+      }
       const warn = (message: string) => (error: unknown) => {
         deps.logger.app("session", "warn", message, { sessionId: request.sessionId, data: String(error) });
       };
       if (active) {
         const [turnId] = active;
         if (request.action === "stop") {
-          await deps.abortTurn(request.sessionId).catch(warn("mode run stop could not abort the turn"));
+          await deps.abortTurn(request.sessionId, turnId).catch(warn("mode run stop could not abort the turn"));
         } else if (request.action === "pause" && result.run?.state === "paused" && result.run.revision !== request.expectedRevision) {
           // Pause takes effect now: the turn wraps up instead of working on.
           await deps.notifyTurn(request.sessionId, turnId, { runId: request.runId, action: "closeout" })
@@ -287,7 +410,7 @@ export function createModeRunCoordinator(deps: {
           })().catch(warn("mode run remove could not release the turn"));
         }
       }
-      if (result.continue) scheduleContinuation(request.sessionId, "approval");
+      continueRun(request.sessionId, result, "approval");
       return result;
     },
 
@@ -296,9 +419,15 @@ export function createModeRunCoordinator(deps: {
       return host().call<ModeSettleResult>("modes.update", request);
     },
 
+    async reviewArtifact(request: ModeReviewArtifactRequest): Promise<ModeReviewArtifactResult> {
+      return host().call<ModeReviewArtifactResult>("modes.reviewArtifact", request);
+    },
+
     async resolve(request: ModeResolveRequest): Promise<ModeSettleResult> {
-      const result = await host().call<ModeSettleResult>("modes.resolve", request);
-      if (result.continue) scheduleContinuation(request.sessionId, "approval");
+      const result = await transition(request.sessionId, "approval", () => host().call<ModeSettleResult>("modes.resolve", request));
+      if (result.run?.composition && result.run.state === "finished" && !deps.isQuitting()) {
+        deps.wakeQueue?.(request.sessionId);
+      }
       return result;
     },
 

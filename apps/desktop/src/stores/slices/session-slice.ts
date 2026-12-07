@@ -35,6 +35,7 @@ import {
   type SessionMeta,
 } from "../../lib/sidebar-preferences";
 import { api } from "../../lib/api";
+import { selectPlanAfterGoal, usePlanHandoffs } from "../../features/modes/plan-handoff";
 import { dropAskDraft } from "../../lib/pending-asks";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../../lib/remote-session-safety";
 import { isAutomationSession } from "../../lib/session-origin";
@@ -888,7 +889,7 @@ export function createSessionSlice({
       }
     },
 
-    configureActiveSession: async (config) => {
+    configureActiveSession: async (config, planTiming = "pauseAfterTurn") => {
       const sessionId = get().activeSessionId;
       if (!sessionId) {
         set((state) => ({
@@ -907,58 +908,44 @@ export function createSessionSlice({
       }
       if (!sessionAllows(get().sessions.find((session) => session.id === sessionId), "canConfigureModel")) return;
       if (get().pendingPlans[sessionId]?.status === "pending") return;
-      if (config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
+      if (usePlanHandoffs.getState()[sessionId] || config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
-      if (
-        get().runningSessions[sessionId] ||
-        runtime.sessionConfigurationFlushes.has(sessionId)
-      ) {
-        runtime.pendingSessionConfigurations.set(
-          sessionId,
-          runtime.mergeSessionConfiguration(
-            runtime.pendingSessionConfigurations.get(sessionId),
-            config,
-          ),
-        );
-        set((state) => ({
-          sessions: state.sessions.map((session) =>
-            session.id === sessionId
-              ? applyOptimisticSessionConfiguration(session, config)
-              : session,
-          ),
-        }));
-        return;
-      }
-      const payload = runtime.mergeSessionConfiguration(
-        runtime.pendingSessionConfigurations.get(sessionId),
-        config,
-      );
-      runtime.pendingSessionConfigurations.delete(sessionId);
-      const write = api.configureSession(sessionId, payload).then((result) => set((state) => ({
-        sessions: state.sessions.map((session) =>
-          session.id === sessionId
-            ? {
-                ...result.session,
-                pinned: sessionIsPinned(sessionId, state.sessionMeta),
-                archived: sessionIsArchived(sessionId, state.sessionMeta),
-              }
-            : session,
-        ),
-        planningStates: {
-          ...state.planningStates,
-          [sessionId]: result.session.mode === "plan" ? "planning" : "inactive",
-        },
-      })));
-      runtime.sessionConfigurationFlushes.set(sessionId, write);
-      try {
-        await write;
-      } finally {
-        if (runtime.sessionConfigurationFlushes.get(sessionId) === write) {
-          runtime.sessionConfigurationFlushes.delete(sessionId);
+      const configure = async (settledGoal: boolean) => {
+        if ((!settledGoal && get().runningSessions[sessionId]) || runtime.sessionConfigurationFlushes.has(sessionId)) {
+          runtime.pendingSessionConfigurations.set(sessionId, runtime.mergeSessionConfiguration(
+            runtime.pendingSessionConfigurations.get(sessionId), config,
+          ));
+          set((state) => ({
+            sessions: state.sessions.map((session) => session.id === sessionId
+              ? applyOptimisticSessionConfiguration(session, config) : session),
+          }));
+          return;
         }
-        await flushPendingSessionConfiguration(sessionId);
+        const payload = runtime.mergeSessionConfiguration(runtime.pendingSessionConfigurations.get(sessionId), config);
+        runtime.pendingSessionConfigurations.delete(sessionId);
+        const write = api.configureSession(sessionId, payload).then((result) => set((state) => ({
+          sessions: state.sessions.map((session) => session.id === sessionId ? {
+            ...result.session,
+            pinned: sessionIsPinned(sessionId, state.sessionMeta),
+            archived: sessionIsArchived(sessionId, state.sessionMeta),
+          } : session),
+          planningStates: { ...state.planningStates, [sessionId]: result.session.mode === "plan" ? "planning" : "inactive" },
+        })));
+        runtime.sessionConfigurationFlushes.set(sessionId, write);
+        try {
+          await write;
+        } finally {
+          if (runtime.sessionConfigurationFlushes.get(sessionId) === write) runtime.sessionConfigurationFlushes.delete(sessionId);
+          await flushPendingSessionConfiguration(sessionId);
+        }
+      };
+      const target = get().sessions.find((session) => session.id === sessionId);
+      if (config.mode === "plan" && target?.mode !== "plan" && !isRemoteSession(target)) {
+        const selection = runtime.sessionModeSelections.get(sessionId);
+        return selectPlanAfterGoal(sessionId, planTiming, () => selection === runtime.sessionModeSelections.get(sessionId), configure);
       }
+      return configure(false);
     },
 
     /** Abort one session's running turn, whether or not it is the visible one. */

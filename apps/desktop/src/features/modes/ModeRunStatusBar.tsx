@@ -1,5 +1,5 @@
-import { Pause, Pencil, Play, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Ellipsis, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   isModeRunOpen,
@@ -8,7 +8,7 @@ import {
   type ModeRun,
   type ModeUpdateRequest,
 } from "@pi-desktop/shared";
-import { Badge, Button, TooltipButton } from "../../components/ui";
+import { Badge, Button, Panel, TooltipButton } from "../../components/ui";
 import { useAppStore } from "../../stores/app-store";
 import { modesApi, type ModeRunControlResult } from "./modes-api";
 import { useModesStore } from "./modes-store";
@@ -16,11 +16,14 @@ import { applyRunUpdate, refreshModeRun } from "./modes-sync";
 import { modeDisplayLabel } from "./mode-picker-model";
 import { ModeRunEditForm } from "./ModeRunEditForm";
 import { ModeRunElapsed } from "./ModeRunElapsed";
+import { ModeArtifactReview } from "./ModeArtifactReview";
 import {
   MODE_RUN_STATE_LABEL_KEYS,
   modeControlRequest,
   modeErrorMessage,
   modeResolveRequest,
+  modeMeterRound,
+  modeOverlayVisibility,
   modeRunControls,
   modeRunRounds,
   modeRunStateKey,
@@ -37,23 +40,16 @@ const STATE_TONES = {
   budgetExhausted: "warning",
 } as const;
 
-/** Reads the session's run when the session opens; pushes keep it current. */
-export function useSessionModeRun(sessionId: string | null | undefined): ModeRun | null {
-  const run = useModesStore((state) => (sessionId ? state.runs[sessionId] ?? null : null));
+/** Load every open run when the session opens; each panel owns its controls. */
+export function ModeRunStatusBar({ sessionId }: { sessionId: string }) {
+  const runs = useModesStore((state) => state.runs[sessionId]);
   useEffect(() => {
     if (!sessionId) return;
     void refreshModeRun(sessionId).catch((error: unknown) => {
       console.warn("[modes] run load failed", error);
     });
   }, [sessionId]);
-  return run && isModeRunOpen(run.state) ? run : null;
-}
-
-/** Status and controls of the session's open staged run, above the composer. */
-export function ModeRunStatusBar({ sessionId }: { sessionId: string }) {
-  const run = useSessionModeRun(sessionId);
-  if (!run) return null;
-  return <ModeRunStatusPanel key={run.id} run={run} />;
+  return <>{runs?.map((run) => <ModeRunStatusPanel key={run.id} run={run} />)}</>;
 }
 
 export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
@@ -62,16 +58,25 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
   const showToast = useAppStore((state) => state.showToast);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  /** The ending action waiting for confirmation, if any. */
-  const [confirm, setConfirm] = useState<"stop" | "remove" | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [editing, setEditing] = useState(false);
+  const detailsLabel = t(run.composition?.objective === false ? "modes.run.request" : "modes.run.objective");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = useId();
   const stateKey = modeRunStateKey(run);
   const controls = modeRunControls(run);
   const rounds = modeRunRounds(run);
+  const current = modeMeterRound(run);
+  const useCurrentRound = run.modeId === "goal" || run.composition !== undefined;
+  const decision = stateKey === "waitingApproval" || (stateKey === "budgetExhausted" && run.workflowDecision?.kind === "start")
+    ? run.workflowDecision : undefined;
+  const needsBudget = decision?.kind === "start" && (stateKey === "budgetExhausted" ||
+    (run.maxTurns != null && run.roundsCompleted >= run.maxTurns) || (run.maxTokens != null && run.tokensUsed >= run.maxTokens));
+  const showStatus = isModeRunOpen(run.state) && modeOverlayVisibility(run).goal;
+  const headingId = useId();
   const label = modeDisplayLabel(t, run.modeId, catalog);
 
-  // A new revision is a new decision point: an armed Stop does not carry over.
-  useEffect(() => setConfirm(null), [run.revision]);
+  useEffect(() => setConfirmRemove(false), [run.revision]);
 
   const act = async (request: () => Promise<ModeRunControlResult>, after?: () => void) => {
     // One request per decision: a double click must not send a second one.
@@ -88,15 +93,23 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
     } finally {
       inFlight.current = false;
       setBusy(false);
-      setConfirm(null);
+      setConfirmRemove(false);
     }
   };
-  const control = (action: ModeControlAction) => act(() => modesApi.controlRun(modeControlRequest(run, action)));
-  const resolve = (action: ModeResolveAction) => act(() => modesApi.resolveRun(modeResolveRequest(run, action)));
+  const control = (action: ModeControlAction) => act(() => modesApi.controlRun(modeControlRequest(run, action)), () => {
+    if (action === "resume" && run.modeId === "goal") {
+      // Host can close a sibling Plan and reset the session selection atomically.
+      void Promise.all([refreshModeRun(run.sessionId), useAppStore.getState().refreshSessions()])
+        .catch((error) => showToast(modeErrorMessage(t, error), { variant: "error" }));
+    }
+  });
+  const resolve = (action: ModeResolveAction, feedback?: string) => act(() => modesApi.resolveRun({
+    ...modeResolveRequest(run, action), ...(feedback === undefined ? {} : { feedback }),
+  }));
   const update = (request: ModeUpdateRequest) => act(() => modesApi.updateRun(request), () => setEditing(false));
 
-  return (
-    <section
+  return <>
+    {showStatus ? <section
       className="mode-run-bar"
       role="region"
       aria-label={t("modes.run.region")}
@@ -111,11 +124,14 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
           {run.stageId}
         </span>
         <Badge tone={STATE_TONES[stateKey]} className="mode-run-state">
-          {t(MODE_RUN_STATE_LABEL_KEYS[stateKey])}
+          {t(decision?.kind === "start" ? "modes.run.waitingStart" : MODE_RUN_STATE_LABEL_KEYS[stateKey])}
         </Badge>
         <span className="mode-run-metrics">
           <span className="mode-run-rounds">
-            {t("modes.run.rounds", { completed: rounds.completed, max: rounds.max })}
+            {useCurrentRound ? run.maxTurns == null
+              ? t("modes.run.roundCurrent", { current })
+              : t("modes.run.roundCurrentLimited", { current, max: run.maxTurns })
+            : t("modes.run.rounds", { completed: rounds.completed, max: rounds.max })}
           </span>
           <ModeRunElapsed run={run} />
         </span>
@@ -126,26 +142,26 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
         ) : null}
       </div>
       <div className="mode-run-actions">
-        {confirm ? (
+        {confirmRemove ? (
           <>
             <span className="mode-run-confirm" role="alert">
-              {t(confirm === "stop" ? "modes.run.stopConfirm" : "modes.run.removeConfirm")}
+              {t("modes.run.removeConfirm")}
             </span>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(null)}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRemove(false)}>
               {t("modes.run.cancel")}
             </Button>
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void control(confirm)}>
-              {t(confirm === "stop" ? "modes.run.stopConfirmAction" : "modes.run.removeConfirmAction")}
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void control("remove")}>
+              {t("modes.run.removeConfirmAction")}
             </Button>
           </>
         ) : (
           <>
-            {controls.approve ? (
+            {controls.approve && !run.workflowDecision ? (
               <Button size="sm" variant="primary" disabled={busy} onClick={() => void resolve("approve")}>
                 {t("modes.run.approve")}
               </Button>
             ) : null}
-            {controls.reject ? (
+            {controls.reject && !run.workflowDecision ? (
               <Button size="sm" disabled={busy} onClick={() => void resolve("reject")}>
                 {t("modes.run.reject")}
               </Button>
@@ -160,27 +176,57 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
                 <Play size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
-            {controls.edit && !editing ? (
+            {controls.edit && !editing && !needsBudget ? (
               <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.edit")} disabled={busy} onClick={() => setEditing(true)}>
                 <Pencil size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
             {controls.remove ? (
-              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.remove")} disabled={busy} onClick={() => setConfirm("remove")}>
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.remove")} disabled={busy} onClick={() => setConfirmRemove(true)}>
                 <Trash2 size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
-            {controls.stop ? (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm("stop")}>
-                {t("modes.run.stop")}
-              </Button>
-            ) : null}
+            <TooltipButton className="icon-btn icon-btn-square mode-details-toggle" tooltip={detailsLabel}
+              aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>
+              <Ellipsis size={16} aria-hidden="true" />
+            </TooltipButton>
           </>
         )}
       </div>
-      {editing ? (
+      {!confirmRemove && detailsOpen ? (
+        <div className="mode-run-details" id={detailsId} role="region" aria-label={detailsLabel} tabIndex={0}>
+          <strong>{detailsLabel}</strong>
+          <p>{run.input}</p>
+        </div>
+      ) : null}
+      {editing && !needsBudget ? (
         <ModeRunEditForm run={run} busy={busy} onSave={(request) => void update(request)} onCancel={() => setEditing(false)} />
       ) : null}
-    </section>
-  );
+    </section> : null}
+    {decision ? <section data-testid="mode-decision-card" data-kind={decision.kind} aria-labelledby={headingId} aria-busy={busy}>
+      <Panel className="mode-decision-panel">
+        <header className="mode-decision-header">
+          <h3 id={headingId}>{decision.kind === "approval"
+            ? t("modes.run.reviewArtifact", { revision: decision.artifactRevision })
+            : t("modes.run.waitingStart")}</h3>
+          <span className="mode-run-stage">{t("modes.run.stage")}: {run.stageId}</span>
+        </header>
+        {decision.kind === "approval" ? (
+          <ModeArtifactReview key={JSON.stringify([run.sessionId, run.id, decision.artifactId, decision.artifactRevision])}
+            run={run} approval={decision} busy={busy} onApprove={() => void resolve("approve")}
+            onReject={(feedback) => void resolve("reject", feedback)} />
+        ) : needsBudget ? <>
+          <p role="status">{t("modes.run.startBudgetExhausted")}</p>
+          <Button size="sm" disabled={busy || editing} onClick={() => setEditing(true)}>{t("modes.run.adjustBudget")}</Button>
+          <Button size="sm" disabled={busy} onClick={() => void control("stop")}>{t("modes.run.abandon")}</Button>
+          {editing && <ModeRunEditForm budgetOnly run={run} busy={busy} onSave={(request) => void update(request)} onCancel={() => setEditing(false)} />}
+        </> : (
+          <Button size="sm" variant="primary" disabled={busy || Boolean(run.activeTurnId)} onClick={() => void resolve("start")}>
+            {decision.artifactRevision === undefined ? t("modes.run.startWork")
+              : t("modes.run.startRevision", { revision: decision.artifactRevision })}
+          </Button>
+        )}
+      </Panel>
+    </section> : null}
+  </>;
 }

@@ -511,7 +511,12 @@ async function handle(method: string, params: any): Promise<unknown> {
         : undefined;
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
-      const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
+      const launch = parseModeLaunchParams(params);
+      const modeTurn = parseModePromptTurn(params.modeTurn, launch);
+      const planInterlude = params.planInterlude === true;
+      if (planInterlude && (launch.modeDefinition || modeTurn || params.backgroundCompletion || params.sessionMessage || params.remoteWorkspace)) {
+        throw Object.assign(new Error("invalid stage queue interlude"), { errorCode: "MODE_TURN_INVALID" });
+      }
       const runtime = await runtimeFor(params, content, modeTurn);
       const userMessageId =
         typeof params.userMessageId === "string" && params.userMessageId
@@ -522,7 +527,8 @@ async function handle(method: string, params: any): Promise<unknown> {
       // runtime carries no copy of it.
       const prompt: RuntimePrompt = {
         text: content,
-        cacheWarmingEligible: params.cacheWarmingEligible === true,
+        cacheWarmingEligible: !planInterlude && params.cacheWarmingEligible === true,
+        ...(planInterlude ? { planInterlude } : {}),
         ...(params.backgroundCompletion ? { backgroundCompletion: params.backgroundCompletion } : {}),
         mcpServerIds: parseMcpServerIds(params.mcpServerIds),
         mcpToolNames: parseMcpToolNames(params.mcpToolNames),

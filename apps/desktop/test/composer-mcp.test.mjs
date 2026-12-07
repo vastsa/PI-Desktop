@@ -50,7 +50,7 @@ test("selection uses stable encoded IDs even when labels match", async () => {
   assert.equal(expandMcpInvocation("/mcp:docs template text", [{ name: "mcp:docs", kind: "template" }]), null);
 });
 
-function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
+function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, immediate) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -58,25 +58,27 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
+    if (method === "session.getMetadata") return { session: { mode: immediate?.mode ?? "agent" } };
+    if (method === "modes.get") return { run: null };
     if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
   } };
   registerAgentIpc({
-    modeRuns: builtinModeRuns,
+    modeRuns: immediate?.modeRuns ?? builtinModeRuns,
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => ({ setProjectInstructionRoot() {}, async call(method, params) {
       sidecarCalls.push({ method, params });
-      if (method === "agent.steeringContext") return { projectPath, remoteWorkspace, supportsVision: false };
+      if (method === "agent.steeringContext") return { mode: immediate?.mode ?? "agent", projectPath, remoteWorkspace, supportsVision: false };
       return { accepted: true, turnId: "turn-1" };
     } }),
-    getAgentHostBridge: () => null,
+    getAgentHostBridge: () => immediate?.bridge ?? null,
     isTurnDispatchable: () => true,
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
     persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
-    activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
+    activeTurns: new Map(immediate ? [["target", "turn-1"]] : []), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {},
     resolveAgentRuntimeLaunch: async () => ({
       projectPath, providerId: "provider", modelId: "model",
@@ -94,6 +96,42 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     steer: (content, extra = {}) => handlers.get(IPC.invoke.agentSteer)({ sessionId: "target", content, expectedTurnId: "turn-1", ...extra }),
   };
 }
+
+test("same-mode immediate input is queued before stopping the exact turn", async () => {
+  const actions = [];
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    mode: "agent",
+    bridge: {
+      canReplaceTurn: () => true,
+      queue: { async push(request, onAccepted) {
+        actions.push(["queue", request.content]);
+        await onAccepted();
+        return { id: "replacement" };
+      } },
+      async interruptSessionMessage(sessionId, turnId) {
+        actions.push(["interrupt", sessionId, turnId]);
+        return true;
+      },
+    },
+  });
+  const result = await fixture.steer("Use this instead", { composerMode: "agent" });
+  assert.deepEqual(actions, [["queue", "Use this instead"], ["interrupt", "target", "turn-1"]]);
+  assert.equal(result.turnId, "replacement");
+  assert.ok(!fixture.sidecarCalls.some(({ method }) => method === "agent.steer"));
+});
+
+test("different-mode immediate input is only appended to the original turn", async () => {
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    mode: "agent",
+    bridge: { get queue() { assert.fail("steering must not enqueue a new mode"); } },
+  });
+  await fixture.steer("An ordinary follow-up", { composerMode: "goal" });
+  const { params } = fixture.sidecarCalls.find(({ method }) => method === "agent.steer");
+  assert.equal(params.expectedTurnId, "turn-1");
+  assert.equal(params.message.content, "An ordinary follow-up");
+  assert.equal(params.message.steering, true);
+  assert.ok(!("composerMode" in params || "mode" in params || "startGoal" in params));
+});
 
 test("menu selection reaches runtime with MCP instructions and preserves the visible command", async () => {
   const catalog = service([record("docs")], [ready("docs")]);

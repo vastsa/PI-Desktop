@@ -64,6 +64,13 @@ Session collaboration completion receipts are promoted automatically, so a
 worker's report runs at the next turn boundary rather than behind the plain queue,
 under the same promotion and steering rules.
 
+The local MOD's composed-mode Composer is an exception to the Desktop
+delivery policy in item 6. A same-mode submission retires the identified
+run and interrupts only its live turn after the replacement is queued.
+An incompatible queued Goal is promoted as ordinary input: the Host clears
+its Goal marker in the priority transaction, not in the renderer or the
+delivery retry. Remote and non-Composer promotions retain item 6.
+
 ## Consequences
 
 - Existing channels keep their names: `agentQueuePrioritize` /

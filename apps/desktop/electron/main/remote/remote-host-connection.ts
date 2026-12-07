@@ -5,6 +5,8 @@ import { makeRemoteSessionId } from "./backend-router.js";
 import { createRemoteBackend, type RemoteRacpClient } from "./remote-backend.js";
 import { createRemoteEventBridge } from "./remote-event-bridge.js";
 import { createRemoteSubscriptions } from "./remote-subscriptions.js";
+import { modeEnablement } from "../runtime/mode-enablement";
+import { modeDefinitionsDir } from "../runtime/mode-catalog";
 
 export type RemoteHostClientState = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 export type RemoteSubscriptionClosed = { subscriptionId: string; error: { code: string }; lastSafeCursor: RacpCursor };
@@ -75,6 +77,7 @@ export function createRemoteHostConnection(options: RemoteHostConnectionOptions)
     } });
     const backend = createRemoteBackend({
       hostKey,
+      assertModeEnabled: modeEnablement(modeDefinitionsDir()).assertEnabled,
       client: { async request<T>(method: string, params?: unknown): Promise<T> {
         const epoch = transportGeneration;
         check(epoch);

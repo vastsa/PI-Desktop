@@ -152,6 +152,8 @@ impl Database {
                 super::completion_report_migration::initialize(&tx)?;
                 super::turn_permission_ceiling_migration::initialize(&tx)?;
                 super::session_collaboration_migration::initialize_batches(&tx)?;
+                super::mode_composition_migration::initialize(&tx)?;
+                super::mode_handoff_migration::initialize(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -228,7 +230,7 @@ impl Database {
             31 => {}
             32 => {}
             33 => {}
-            34 | 35 => {}
+            34..=37 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -327,6 +329,14 @@ impl Database {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version == 35 {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
+        }
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 36 {
+            super::mode_composition_migration::migrate(&conn, path)?;
+        }
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 37 {
+            super::mode_handoff_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

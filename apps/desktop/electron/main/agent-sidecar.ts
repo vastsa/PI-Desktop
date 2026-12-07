@@ -6,6 +6,8 @@ import {
 } from "@pi-desktop/host-runtime";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
+import { modeDefinitionsDir } from "./runtime/mode-catalog";
+import { modeEnablement } from "./runtime/mode-enablement";
 
 export type {
   LocalToolHandler,
@@ -81,6 +83,7 @@ export class AgentSidecar extends RuntimeAgentSidecar {
         },
       },
       onStderr: onStderr ?? fallbackStderrLogger,
+      assertModeEnabled: modeEnablement(modeDefinitionsDir()).assertEnabled,
     });
   }
 }

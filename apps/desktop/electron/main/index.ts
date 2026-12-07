@@ -733,6 +733,7 @@ const backgroundContinuations = createBackgroundContinuationCoordinator({
 
 const modeServices = createModeServices({
   getHost,
+  waitForTurnSettlement: sessionCoordination.waitForTurnSettlement,
   getAgentHostBridge: () => mainState.agentHostBridge,
   getSidecar,
   sendToRenderer,
@@ -774,6 +775,7 @@ const planRuntime = createPlanRuntime({
     eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
+  assertModeEnabled: modeServices.catalog.assertEnabled,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
     try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
@@ -884,6 +886,7 @@ const { startHost } = createHostRuntime({
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn: (sessionId, run) => modeServices.runs.settleReturn(sessionId, run),
+  observeModeClaimTransfer: (sessionId, turnId, runId) => modeServices.runs.observeClaimTransfer(sessionId, turnId, runId),
   emitAgentEvent,
   togglePluginLauncher,
   finishTurn,
@@ -1167,6 +1170,7 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  queuedTurnDisposition: (sessionId, ordinary) => modeServices.runs.queuedTurnDisposition(sessionId, ordinary),
   getHost,
   getMainWindow,
   sendToRenderer,

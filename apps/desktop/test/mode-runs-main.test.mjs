@@ -15,6 +15,7 @@ const { createModeCatalogService } = await import("../electron/main/runtime/mode
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
 const { parseModeTurnNotice } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { MODE_STARTERS, workflowStarterDraft } = await import("../src/features/modes/mode-creation-templates.ts");
 
 const staged = {
   version: 1,
@@ -75,6 +76,7 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
     },
   };
   const catalog = {
+    async assertEnabled() {},
     async definition(id) {
       if (catalogModes && !catalogModes.includes(id)) return undefined;
       if (id === "feature") return { ...staged, returnTo: featureReturnTo };
@@ -504,4 +506,259 @@ test("Goal startup validates user intent without granting runtime origin", async
   for (const input of [{ content: "x", startGoal: "true" }, { content: " ", startGoal: true }, { content: "中".repeat(40_000), startGoal: true }, { content: "x", startGoal: true, sessionMessageId: "delegated" }]) {
     assert.throws(() => goalStartRequested(input), { errorCode: "INVALID_ARGUMENT" });
   }
+});
+
+test("composed refused claims do not fall back and successful claims forward frozen inputs", async () => {
+  const composition = { entry: "build", objective: true, ui: { icon: "terminal", overlays: [] } };
+  const blocked = run({ composition, state: "waiting", workflowDecision: { kind: "start" } });
+  const input = { sessionId: "s1", turnId: "next", sessionMode: "feature", content: "start anyway", origin: "user" };
+  const denied = fixture({ open: blocked, claim: { claimed: false, run: blocked } });
+  await assert.rejects(denied.coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
+  assert.equal(denied.coordinator.claimedTurns().size, 0);
+  const ready = run({ composition, roundsCompleted: 2, tokensUsed: 100 });
+  const workflowInputs = { objective: "frozen", approved: { plan: { artifactId: "plan", revision: 2, content: "immutable" } } };
+  const issued = fixture({ open: ready, claim: { claimed: true, definition: { ...staged, version: 2, composition }, run: ready, enteredStage: true, workflowInputs } });
+  const value = await issued.coordinator.prepareTurn({ ...input, origin: "approval" });
+  assert.deepEqual(value.modeTurn.workflowInputs, workflowInputs);
+  assert.deepEqual(value.modeTurn.workflowBudget, { roundsCompleted: 2, tokensUsed: 100, maxTurns: 20, maxTokens: null });
+});
+
+test("workflow IPC preserves approval revision, validates review identity and separates start", async () => {
+  const handlers = new Map();
+  const seen = [];
+  registerModesIpc({
+    registrar: { handle: (channel, fn) => handlers.set(channel, fn) }, catalog: {},
+    runs: {
+      resolve: async (request) => { seen.push(request); return { continue: request.action === "start" }; },
+      reviewArtifact: async (request) => { seen.push(request); return { artifact: { artifactId: "plan", revision: request.artifactRevision, content: "exact" } }; },
+    },
+  });
+  const identity = { sessionId: "s1", runId: "run1" };
+  const decide = handlers.get(IPC.invoke.modesRunResolve);
+  const review = handlers.get(IPC.invoke.modesRunReviewArtifact);
+  assert.equal((await review({ ...identity, artifactRevision: 2 })).artifact.content, "exact");
+  assert.equal((await decide({ ...identity, expectedRevision: 4, action: "approve", artifactRevision: 2 })).continue, false);
+  assert.equal((await decide({ ...identity, expectedRevision: 5, action: "start" })).continue, true);
+  assert.equal((await decide({ ...identity, expectedRevision: 5, action: "start", artifactRevision: 2 })).continue, true);
+  await assert.rejects(decide({ ...identity, expectedRevision: 5, action: "start", artifactRevision: 0 }), { errorCode: "INVALID_ARGUMENT" });
+  assert.deepEqual(seen.map((request) => request.artifactRevision), [2, 2, undefined, 2]);
+  const rejection = { ...identity, expectedRevision: 4, action: "reject", artifactRevision: 2, feedback: "Narrow scope" };
+  assert.equal((await decide(rejection)).continue, false);
+  assert.deepEqual(seen.at(-1), rejection);
+  for (const invalid of [
+    { ...rejection, action: "approve" }, { ...rejection, artifactRevision: undefined },
+    { ...rejection, feedback: 7 }, { ...rejection, feedback: "界".repeat(1366) },
+  ]) await assert.rejects(decide(invalid), { errorCode: "INVALID_ARGUMENT" });
+});
+
+test("settlement forwards the visible handoff only for normal completion", async () => {
+  const input = { sessionId: "s1", turnId: "next", sessionMode: "feature", content: "request", origin: "user" };
+  for (const reason of ["completed", "aborted"]) {
+    const { coordinator, calls } = fixture();
+    await coordinator.prepareTurn(input);
+    await coordinator.settleTurn("s1", "next", { reason, workflowHandoff: "visible reply" });
+    const settle = calls.find((entry) => entry.method === "modes.settleTurn");
+    assert.equal(settle.params.handoff, reason === "completed" ? "visible reply" : undefined);
+  }
+});
+
+test("all workflow starters save as versioned bundles and reopen without rewriting the source", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "workflow-starters-"));
+  const catalog = createModeCatalogService({ dir });
+  try {
+    for (const starter of MODE_STARTERS) {
+      const id = "starter-" + starter;
+      const draft = workflowStarterDraft(starter, { id, label: "Label " + starter, description: "A starter", prompt: "Keep task boundaries." });
+      const saved = await catalog.writeBundle(id, draft);
+      const entry = saved.modes.find((mode) => mode.id === id);
+      assert.equal(entry.available, true, JSON.stringify(saved.diagnostics));
+      const definition = await catalog.definition(id);
+      assert.equal(definition.version, 2);
+      assert.equal(entry.icon, definition.composition.ui.icon);
+      assert.equal((await catalog.readBundle(id)).source, draft.source);
+    }
+    await catalog.copy("starter-plan", "copy-plan");
+    const original = await catalog.definition("starter-plan");
+    const copied = await catalog.definition("copy-plan");
+    assert.equal(copied.id, "copy-plan");
+    assert.deepEqual(copied.stages, original.stages);
+    assert.equal(await readFile(join(dir, "starter-plan", "mode.yaml"), "utf8"), (await catalog.readBundle("starter-plan")).source);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy compatibility preview is read-only, and versioned saves cannot replace either legacy format", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-mode-compat-"));
+  const catalog = createModeCatalogService({ dir });
+  const stages = [
+    "stages:", "  review:", "    loop: true", "    exit:",
+    "      - run: echo check", "        onFail: {retries: 2, goto: review}", "      - ask: user",
+  ].join("\n");
+  try {
+    const md = "---\nname: legacy-md\n" + stages + "\n---\nReview first.\n";
+    const yaml = "name: previous-yaml\npromptFile: prompt.md\n" + stages + "\n";
+    await catalog.write("legacy-md", md);
+    await catalog.writeBundle("previous-yaml", { source: yaml, prompt: "Original prompt.\n", agents: {} });
+    for (const [id, source, filename] of [["legacy-md", md, "mode.md"], ["previous-yaml", yaml, "mode.yaml"]]) {
+      const preview = await catalog.validate(id, source);
+      assert.equal(preview.ok, true, JSON.stringify(preview));
+      assert.deepEqual(preview.legacyCompatibility, [
+        { path: "stages.review.loop", issue: "loop" },
+        { path: "stages.review.exit[0].run", issue: "run" },
+        { path: "stages.review.exit[0].onFail", issue: "retry" },
+        { path: "stages.review.exit[1].ask", issue: "ask" },
+      ]);
+      const replacement = workflowStarterDraft("agent", { id, label: id, description: "", prompt: "New work." });
+      await assert.rejects(catalog.writeBundle(id, replacement), /separate mode/);
+      assert.equal(await readFile(join(dir, id, filename), "utf8"), source);
+      assert.equal((await catalog.definition(id)).version, 1);
+    }
+    assert.equal(await readFile(join(dir, "previous-yaml", "prompt.md"), "utf8"), "Original prompt.\n");
+    const id = "independent-copy";
+    const versioned = workflowStarterDraft("agent", { id, label: id, description: "", prompt: "New work." });
+    await catalog.writeBundle(id, versioned);
+    assert.equal((await catalog.definition(id)).version, 2);
+    assert.equal((await catalog.validate(id, versioned.source)).legacyCompatibility, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a workflow without promptFile saves and copies its first private subagent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-mode-no-prompt-"));
+  const catalog = createModeCatalogService({ dir });
+  try {
+    const path = "agents/reader.agent.md";
+    const agent = "---\nname: reader\ndescription: Review files.\ntools: [Read]\n---\nRead the request.\n";
+    const source = "version: 1\nid: promptless\nui: {icon: search}\nentry: review\n"
+      + "subagents: [agents/reader.agent.md]\nstages:\n  review:\n    permission: inspect\n    prompt: Review the evidence.\n";
+    await catalog.writeBundle("promptless", { source, prompt: "", agents: { [path]: agent } });
+    await catalog.copy("promptless", "promptless-copy");
+    assert.deepEqual((await catalog.readBundle("promptless-copy")).agents, { [path]: agent });
+    const original = (await catalog.definition("promptless")).bundle;
+    const copied = (await catalog.definition("promptless-copy")).bundle;
+    assert.deepEqual(copied, { ...original, subagents: original.subagents.map((entry) => ({
+      ...entry, filePath: join(dir, "promptless-copy", path),
+    })) });
+    assert.equal(await readFile(join(dir, "promptless", "mode.yaml"), "utf8"), source);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Plan input beside a parked Goal must start a new composed claim, never an ordinary turn", async () => {
+  const plan = { ...staged, id: "plan", source: "builtin", composition: {}, budget: { maxTurns: 2, maxTokens: null } };
+  const goal = run({ id: "goal-id", modeId: "goal", state: "paused", roundsCompleted: 7, maxTurns: 12 });
+  let open = goal;
+  let claimed = true;
+  const coordinator = createModeRunCoordinator({ catalog: { definition: async () => plan, assertEnabled: async () => {} },
+    getHost: () => ({ call: async (method, params) => {
+      if (method === "modes.get") return { run: open };
+      assert.equal(method, "modes.start");
+      assert.equal(params.input, "draft");
+      assert.equal(params.modeSnapshot, plan);
+      return { claimed, run: run({ id: "plan-id", modeId: "plan", roundsCompleted: 0, maxTurns: 2 }), workflowInputs: {} };
+    } }) });
+  const input = { sessionId: "s1", turnId: "new", sessionMode: "plan", content: "draft", origin: "user" };
+  const prepared = await coordinator.prepareTurn(input);
+  assert.equal(prepared.modeTurn.runId, "plan-id");
+  assert.deepEqual(prepared.modeTurn.workflowBudget, { roundsCompleted: 0, maxTurns: 2, tokensUsed: 0, maxTokens: null });
+  claimed = false;
+  await assert.rejects(coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
+  open = { ...goal, activeTurnId: "old" };
+  await assert.rejects(coordinator.prepareTurn(input), { errorCode: "MODE_RUN_ACTIVE" });
+});
+
+test("resuming the parked Goal waits beyond abort acknowledgement for the displaced Plan's settlement", async () => {
+  const settled = Promise.withResolvers();
+  const calls = [];
+  const goal = run({ id: "kept-goal", modeId: "goal", roundsCompleted: 7 });
+  const coordinator = createModeRunCoordinator({ getHost: () => ({ call: async (method, request) => {
+    assert.equal(method, "modes.control");
+    assert.equal(request.runId, goal.id);
+    return { run: goal, continue: true, interruptTurnId: "durable-plan" };
+  } }), isQuitting: () => false, abortTurn: async (...args) => calls.push(["abort", ...args]),
+  waitForTurnSettlement: async (...args) => { calls.push(["settle", ...args]); await settled.promise; },
+  startContinuation: async (...args) => calls.push(["continue", ...args]) });
+  const resuming = coordinator.control({ sessionId: "s1", runId: goal.id, expectedRevision: 9, action: "resume" });
+  await tick();
+  assert.deepEqual(calls, [["abort", "s1", "durable-plan"], ["settle", "s1", "durable-plan"]]);
+  settled.resolve();
+  assert.equal((await resuming).run.roundsCompleted, 7);
+  await tick();
+  assert.deepEqual(calls.slice(2), [["continue", "s1", "approval", MODE_CONTINUATION_CONTENT]]);
+});
+
+for (const modeId of ["plan", "aaa"]) test(`a decided ${modeId} offers queued dialogue before claiming the exact destination`, async () => {
+  for (const branch of ["approve", "reject", "start"]) {
+    const stageId = branch === "reject" ? "draft" : "implement";
+    const resolved = run({ modeId, stageId, composition: {}, revision: 4 });
+    const decision = branch === "start" ? "start" : "approval";
+    let current = run({ modeId, stageId: "draft", composition: {}, state: "waiting", workflowDecision: { kind: decision } });
+    let scheduled = Promise.withResolvers();
+    const calls = [];
+    const coordinator = createModeRunCoordinator({
+      getHost: () => ({ async call(method, params) {
+        calls.push([method, params]);
+        if (method === "modes.get") return { run: current, hasStageTransition: true };
+        if (method === "modes.resolve") return { run: current = resolved, continue: true, stageTransition: true };
+        assert.fail(`unexpected ${method}`);
+      } }),
+      startContinuation: async (...args) => scheduled.resolve(args),
+      isQuitting: () => false,
+    });
+    assert.equal(await coordinator.queuedTurnDisposition("s1", true), "hold");
+    await coordinator.resolve({ sessionId: "s1", runId: current.id, expectedRevision: 3, action: branch, artifactRevision: 1 });
+    assert.deepEqual(await scheduled.promise, ["s1", "approval", MODE_CONTINUATION_CONTENT, true]);
+    assert.equal(await coordinator.queuedTurnDisposition("s1", false), "hold");
+    assert.equal(await coordinator.queuedTurnDisposition("s1", true), "interlude");
+    await coordinator.registerPlanInterlude("s1", "queued-dialogue");
+    assert.equal(await coordinator.queuedTurnDisposition("s1", true), "interlude");
+    current = { ...current, revision: current.revision + 1, maxTurns: 50 };
+    assert.equal(await coordinator.queuedTurnDisposition("s1", true), "interlude", "a budget edit must not lose the stage boundary");
+    scheduled = Promise.withResolvers();
+    await coordinator.settleTurn("s1", "queued-dialogue", { reason: "completed", usage: { inputTokens: 20, outputTokens: 10 } });
+    assert.deepEqual(await scheduled.promise, ["s1", "approval", MODE_CONTINUATION_CONTENT, true]);
+    assert.equal(calls.filter(([method]) => method === "modes.resolve").length, 1);
+    assert.deepEqual([current.id, current.stageId, current.roundsCompleted, current.tokensUsed], ["run1", stageId, 0, 0]);
+    current = { ...current, revision: 5, state: "paused" };
+    await assert.rejects(coordinator.registerPlanInterlude("s1", "stale-dialogue"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+  }
+});
+
+test("an approval without a stage destination does not acquire a queue interlude", async () => {
+  const current = run({ modeId: "single", composition: {}, state: "waiting", workflowDecision: { kind: "approval" } });
+  const coordinator = createModeRunCoordinator({
+    getHost: () => ({ call: async () => ({ run: current }) }),
+  });
+  assert.equal(await coordinator.queuedTurnDisposition("s1", true), "dispatch");
+});
+
+test("an authorized stage holds the queue before Main receives the decision result", async () => {
+  const ready = run({ modeId: "aaa", stageId: "implement", composition: {} });
+  const decisionReply = Promise.withResolvers();
+  const coordinator = createModeRunCoordinator({
+    getHost: () => ({ call: async (method) => method === "modes.resolve" ? decisionReply.promise : { run: ready, hasStageTransition: true } }),
+    startContinuation: async () => {}, isQuitting: () => false,
+  });
+  const resolving = coordinator.resolve({ sessionId: "s1", runId: ready.id, expectedRevision: 2, action: "approve", artifactRevision: 1 });
+  const disposition = await coordinator.queuedTurnDisposition("s1", true);
+  decisionReply.resolve({ run: ready, continue: true, stageTransition: true });
+  await resolving;
+  assert.equal(disposition, "hold");
+  assert.equal(await coordinator.queuedTurnDisposition("s1", true), "interlude");
+});
+
+test("a terminal decision releases the held queue without starting a stage", async () => {
+  const finished = run({ modeId: "aaa", composition: {}, state: "finished" });
+  const woke = [];
+  const coordinator = createModeRunCoordinator({
+    getHost: () => ({ call: async () => ({ run: finished, continue: false }) }),
+    wakeQueue: (sessionId) => woke.push(sessionId),
+    startContinuation: async () => assert.fail("terminal decision must not launch a stage"),
+    isQuitting: () => false,
+  });
+  await coordinator.resolve({ sessionId: "s1", runId: finished.id, expectedRevision: 3, action: "approve", artifactRevision: 1 });
+  assert.deepEqual(woke, ["s1"]);
 });

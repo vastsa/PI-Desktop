@@ -49,10 +49,12 @@ const SCOPED_SKILL_ID_RE = /^mode:([a-z][a-z0-9-]{0,39})\/([a-z0-9][a-z0-9-]{0,6
  * skill switched off a moment ago would still be advertised.
  */
 export type ModeSkillCatalog = {
+  isShippedBuiltin?: (mode: string) => boolean;
   skillsDirectory: (mode: string, create?: boolean) => Promise<string>;
   definition: (mode: string) => Promise<{
     bundle?: { disabledSkills?: readonly string[] };
   } | undefined>;
+  assertEnabled?: (mode: string) => Promise<void>;
 };
 
 /** A skill document found in one mode's `skills/` folder. */
@@ -283,6 +285,7 @@ async function modeSkillPolicy(
   catalog: ModeSkillCatalog,
   mode: string,
 ): Promise<{ modeDir: string; disabled: ReadonlySet<string> } | undefined> {
+  if (catalog.isShippedBuiltin?.(mode)) return undefined;
   if (typeof catalog.skillsDirectory !== "function") {
     throw modeSkillError(
       "MODE_SKILLS_UNAVAILABLE",
@@ -347,6 +350,7 @@ export async function enabledModeSkills(
   catalog: ModeSkillCatalog,
   mode: string,
 ): Promise<Array<{ id: string; name: string; description?: string }>> {
+  await catalog.assertEnabled?.(mode);
   const policy = await modeSkillPolicy(catalog, mode);
   if (!policy) return [];
   const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
@@ -385,13 +389,12 @@ export async function loadModeSkillDocument(
   // Policy first, and in the fresh order: the switch state decides before any
   // document is touched, so a skill turned off a moment ago cannot be loaded
   // through a stale catalog read.
+  await catalog.assertEnabled?.(scoped.mode);
   const policy = await modeSkillPolicy(catalog, scoped.mode);
   if (!policy) {
-    // A legacy `mode.md` mode owns no private skills, so this id names nothing
-    // it could legitimately have advertised.
     throw modeSkillError(
       "MODE_SKILL_NOT_FOUND",
-      `Mode "${scoped.mode}" has no private skills; its definition is a legacy mode.md`,
+      `Mode "${scoped.mode}" has no private skills`,
     );
   }
   if (policy.disabled.has(scoped.localId)) {

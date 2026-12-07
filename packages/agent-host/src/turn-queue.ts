@@ -192,12 +192,13 @@ export class TurnQueue {
    * `false` when the entry is not queued or already promoted: promotion is
    * one-way, so the mirror never moves a promoted entry again.
    */
-  async promote(sessionId: string, id: string): Promise<boolean> {
+  async promote(sessionId: string, id: string, plainInput?: true): Promise<boolean> {
     const queue = this.bySession.get(sessionId);
     if (!queue) return false;
     const record = queue.find((candidate) => candidate.id === id);
     if (!record || record.priority !== undefined) return false;
-    if (this.store.prioritize) await this.store.prioritize(id);
+    if (this.store.prioritize) await this.store.prioritize(id, plainInput);
+    if (plainInput) delete record.startGoal;
     record.priority = nextPriority(queue);
     this.bySession.set(sessionId, orderQueue(queue));
     return true;

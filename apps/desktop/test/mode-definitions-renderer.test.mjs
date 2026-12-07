@@ -31,6 +31,7 @@ function entry(id, overrides = {}) {
     source: "user",
     staged: false,
     available: true,
+    enabled: true,
     ...overrides,
   };
 }
@@ -94,7 +95,8 @@ test("cycling covers the builtins and the available user modes only", () => {
   assert.equal(picker.nextPickerMode("drafting", cycle), "agent");
   // A mode that left the catalog starts the cycle over.
   assert.equal(picker.nextPickerMode("broken", cycle), "agent");
-  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "plan", "goal"]);
+  assert.deepEqual(picker.pickerModeCycle(null), []);
+  assert.equal(picker.nextPickerMode("agent", []), undefined);
 });
 
 test("labels are localized for builtins and written as-is for custom ids", () => {
@@ -124,9 +126,19 @@ test("a pushed catalog is normalized and a malformed one is dropped", () => {
   });
   assert.deepEqual(parsed, {
     directory: "/m",
-    modes: [{ id: "x", label: "X", description: "", source: "user", staged: false, available: true }],
+    modes: [{ id: "x", label: "X", description: "", source: "user", staged: false, available: true, enabled: false }],
     diagnostics: [{ modeId: "x", errors: ["e"], warnings: [] }],
   });
+  const stageCounts = modesApi.parseModeCatalog({
+    ...parsed,
+    modes: [0, 1, 2, -1, 2.5, "2", undefined].map((stageCount) => ({ ...parsed.modes[0], stageCount })),
+  });
+  assert.deepEqual(stageCounts.modes.map((mode) => mode.stageCount), [0, 1, 2, undefined, undefined, undefined, undefined]);
+  const stageTransitions = modesApi.parseModeCatalog({
+    ...parsed,
+    modes: [true, false, "true", undefined].map((hasStageTransition, stageCount) => ({ ...parsed.modes[0], stageCount, hasStageTransition })),
+  });
+  assert.deepEqual(stageTransitions.modes.map((mode) => mode.hasStageTransition), [true, undefined, undefined, undefined]);
   assert.equal(modesApi.parseModeCatalog({ modes: [] }), null);
   assert.equal(modesApi.parseModesChangedEvent({ sessionId: "s", run: { id: "r" } }), null);
   assert.deepEqual(modesApi.parseModesChangedEvent({ sessionId: "s", run: null }), { sessionId: "s", run: null });
@@ -220,15 +232,17 @@ test("a run read that a push overtakes is dropped, and a closing push is reporte
   const pending = store.loadModeRun(sessionId, () => new Promise((resolve) => { release = resolve; }));
   const pushed = { ...RUN, sessionId, revision: 8, state: "paused" };
   assert.deepEqual(store.applyModeRun(sessionId, pushed), { closed: false });
-  release({ ...RUN, sessionId, revision: 7 });
+  const plan = { ...RUN, sessionId, id: "plan", revision: 1, modeId: "plan" };
+  release([{ ...RUN, sessionId, revision: 7 }, plan]);
   await pending;
-  assert.equal(store.useModesStore.getState().runs[sessionId].revision, 8);
-  assert.equal(store.openModeRun(sessionId).state, "paused");
+  const rows = () => store.useModesStore.getState().runs[sessionId];
+  assert.deepEqual(rows(), [pushed, plan]);
   // An older revision of the same run never replaces a newer one.
   store.applyModeRun(sessionId, { ...pushed, revision: 5, state: "running" });
-  assert.equal(store.useModesStore.getState().runs[sessionId].state, "paused");
+  assert.equal(rows()[0].state, "paused");
   assert.deepEqual(store.applyModeRun(sessionId, { ...pushed, revision: 9, state: "stopped" }), { closed: true });
-  assert.equal(store.openModeRun(sessionId), null);
+  store.applyModeRun(sessionId, pushed);
+  assert.deepEqual(rows(), [plan]);
 });
 
 test("a catalog push during the startup read wins", async () => {
@@ -341,4 +355,32 @@ test("a custom mode id survives the session list and detail reads; the default m
   // Settings keep a builtin default mode; user modes are chosen per session.
   assert.equal(normalizeSettings({ defaultMode: "review-flow" }).defaultMode, "agent");
   assert.equal(normalizeSettings({ defaultMode: "chat" }).defaultMode, "plan");
+});
+
+test("workflow decisions carry an exact artifact revision and never offer generic resume", () => {
+  const run = { ...RUN, revision: 12, state: "waiting", waitReason: "approval",
+    workflowDecision: { kind: "approval", artifactId: "plan", artifactRevision: 2, expiresAtMs: 1 },
+  };
+  const request = runModel.modeResolveRequest(run, "approve");
+  assert.equal(request.expectedRevision, 12);
+  assert.equal(request.artifactRevision, 2);
+  assert.equal(runModel.modeRunControls(run).pause, false);
+  assert.equal(runModel.modeRunControls(run).resume, false);
+  const start = runModel.modeResolveRequest({ ...run, revision: 13, workflowDecision: { kind: "start" } }, "start");
+  assert.equal(start.action, "start");
+  assert.equal(start.expectedRevision, 13);
+  assert.equal(Object.hasOwn(start, "artifactRevision"), false);
+});
+
+test("workflow overlays are independent view flags and rounds distinguish an active turn", () => {
+  const overlay = (items, state = "running") => runModel.modeOverlayVisibility({ state,
+    composition: { entry: "work", objective: true, ui: { icon: "target", overlays: items } },
+  });
+  assert.deepEqual(overlay([]), { goal: false, todo: false, background: false });
+  assert.deepEqual(overlay(["todo"]), { goal: false, todo: true, background: false });
+  assert.deepEqual(overlay(["goal", "background"]), { goal: true, todo: false, background: true });
+  assert.deepEqual(overlay([], "finished"), { goal: true, todo: true, background: true });
+  assert.deepEqual(runModel.modeOverlayVisibility({ state: "running" }), { goal: true, todo: true, background: true });
+  assert.equal(runModel.modeMeterRound({ state: "running", roundsCompleted: 2, activeTurnId: "t3" }), 3);
+  assert.equal(runModel.modeMeterRound({ state: "waiting", roundsCompleted: 3, activeTurnId: "t3" }), 3);
 });
