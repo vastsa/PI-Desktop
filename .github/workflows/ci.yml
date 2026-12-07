@@ -213,6 +213,9 @@ jobs:
           node --test scripts/e2e/with-openbox.test.mjs
           xvfb-run --auto-servernum sh scripts/e2e/with-openbox.sh node scripts/e2e-browser-capture-resize.mjs
 
+      - name: Run browser console read E2E
+        run: xvfb-run --auto-servernum node scripts/e2e-browser-console-read.mjs
+
       - name: Run transcript rendering and disclosure E2E
         run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs'
 

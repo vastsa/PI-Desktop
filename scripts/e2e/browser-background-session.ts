@@ -181,7 +181,7 @@ async function probe(output: string) {
     assert(guardedInput && guardedButton, guardedSnapshot.tree);
     await host.fill(guardedInput, "Guarded draft", "G");
     await host.click(guardedButton, "G");
-    host.console(10, "G");
+    await host.console(10, "G");
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     assert.equal((await host.snapshot("G")).title, "Guarded page");
     const guardedState = await host.evaluate("({ probes: window.probes, saved: window.saved })", "G") as { probes: number; saved: string };
