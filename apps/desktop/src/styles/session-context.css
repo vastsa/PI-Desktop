@@ -21,11 +21,11 @@
   max-height: calc(100% - var(--context-top) - 8px - min(var(--composer-dock-height, 168px), 42%));
   display: flex;
   flex-direction: column;
-  /* A frosted layer over the transcript, edged by a hairline lift rather than
-     a drawn border, so the card floats with the chrome instead of boxing it. */
-  background: color-mix(in oklab, var(--ds-bg-elevated-opaque) 78%, transparent);
-  backdrop-filter: saturate(1.6) blur(40px);
-  -webkit-backdrop-filter: saturate(1.6) blur(40px);
+  /* An opaque plate edged by a hairline lift rather than a drawn border, so the
+     card floats with the chrome instead of boxing it. No backdrop blur: the
+     card stays open over a streaming, scrolling transcript, and a blur layer
+     there re-filters every frame (UI design system, motion rules). */
+  background: var(--ds-bg-elevated-opaque);
   border: 0;
   border-radius: var(--radius-lg);
   box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-dialog);
@@ -37,12 +37,8 @@
   from { opacity: 0; transform: translateY(-4px) scale(.98); }
   to { opacity: 1; transform: none; }
 }
-/* 78% white over white is invisible: light keeps an opaque plate and the
-   model menu's stroke-and-lift shadow, as the composer menus do. */
+/* Light keeps the model menu's stroke-and-lift shadow, as the composer menus do. */
 :root[data-theme="light"] .session-context-surface {
-  background: var(--ds-bg-elevated-opaque);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   box-shadow: var(--ds-shadow-model-menu);
 }
 .session-context-card.panel-card {

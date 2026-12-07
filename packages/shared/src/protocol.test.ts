@@ -324,4 +324,9 @@ describe("Plan protocol contracts", () => {
     expect(rpcTimeoutMs("configSync.syncNow", {})).toBeUndefined();
     expect(rpcTimeoutMs("configSync.getState", {})).toBe(130_000);
   });
+
+  it("waits for the Host to finish a marketplace install after the write begins", () => {
+    expect(rpcTimeoutMs("market.install", { id: "demo.hello" })).toBeUndefined();
+    expect(rpcTimeoutMs("market.cancelInstall", { id: "demo.hello" })).toBe(130_000);
+  });
 });

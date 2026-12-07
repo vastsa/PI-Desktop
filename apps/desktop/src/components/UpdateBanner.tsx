@@ -40,6 +40,14 @@ export function UpdateBanner() {
     shownManualReminderVersions.add(manualReminderVersion);
   }, [manualReminderVersion]);
   const [dismissedState, setDismissedState] = useState<string | null>(null);
+  const hostDismissed = update?.dismissed === true;
+  const [prevHostDismissed, setPrevHostDismissed] = useState(hostDismissed);
+  if (prevHostDismissed !== hostDismissed) {
+    setPrevHostDismissed(hostDismissed);
+    // Main cleared the dismissal (explicit check/download, #2725): drop the
+    // local close so the banner can re-surface for the same version/status.
+    if (!hostDismissed) setDismissedState(null);
+  }
 
   if (!update?.availableVersion) return null;
   const stateKey = `${update.availableVersion}:${update.status}`;

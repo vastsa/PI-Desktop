@@ -54,6 +54,7 @@ export function createInitialState(): AppStateData {
     workPanelWidth: initialWorkPanelWidth,
     workPanelYieldedWidth: null,
     workPanelFileRequest: null,
+    remoteFileRequest: null,
     projectSort: initialSidebarPreferences.projectSort,
     messages: [],
     retainedSessionIds: [],

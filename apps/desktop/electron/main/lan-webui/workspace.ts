@@ -100,8 +100,21 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
   /** Sends past their archive check whose turn the Agent Host has not yet admitted. */
   const admitting = new Map<string, number>();
+  /**
+   * Sessions with a turn the WebUI admitted. Desktop never held that prompt as
+   * an optimistic row, so the turn's end re-reads Desktop's open transcript.
+   * Desktop's own turns already hold their live rows; re-reading those would
+   * reload the open conversation after every turn. A session stays marked while
+   * a queued turn, possibly the WebUI's, can still end.
+   */
+  const webTurnSessions = new Set<string>();
   const listeners = new Set<(change: LanChange) => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const hasQueuedTurns = (sessionId: string) => {
+    const runtime = deps.getBridge();
+    return !runtime || runtime.queue.list(sessionId).length > 0;
+  };
 
   const emit = (change: LanChange) => {
     for (const listener of listeners) listener(change);
@@ -558,6 +571,9 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       }
       request.requireActive();
       dispatched = true;
+      // Marked before admission: a turn can end before its start call returns.
+      // A refused send at most re-reads once more at the session's next end.
+      webTurnSessions.add(sessionId);
       const result = await runtime.agentHost.startTurn(principal, {
         ...(restriction ? {} : { [TRUSTED_LAN_WEBUI_TURN]: true }),
         sessionId,
@@ -688,7 +704,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
           break;
         case "agent_end":
           live.delete(sessionId);
-          deps.notifyDesktop(sessionId);
+          if (webTurnSessions.has(sessionId)) {
+            if (!hasQueuedTurns(sessionId)) webTurnSessions.delete(sessionId);
+            deps.notifyDesktop(sessionId);
+          }
           break;
         case "tool_start":
         case "tool_end":
@@ -709,6 +728,7 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
       timers.clear();
       listeners.clear();
       live.clear();
+      webTurnSessions.clear();
     },
   };
 }

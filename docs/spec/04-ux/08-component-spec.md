@@ -918,6 +918,12 @@ changes, and opening a detail or work panel view do not. Closing a detail dialog
 returns to its originating control. Switching sessions or leaving chat discards
 the old owner's context.
 
+The overlay is an opaque plate without backdrop blur, because it stays open
+over a streaming, scrolling transcript. Rows the card does not read (replies,
+prompts, a delegate reply's streamed text) neither re-render the entry nor
+re-read its sources; a tool row re-reads changes and the branch when it
+settles, not when it starts.
+
 The header labels the session checkout's branch without a click action. The
 host does not list commits; a compatible File Manager may contribute a history
 preview. Its **All** opens Source Control → History, and a row opens the
@@ -1366,6 +1372,15 @@ entirely inside the plugin's isolated page:
   schemes are rejected before loading. Relative paths remain rooted in the
   session workspace. BrowserPreview remains workspace-scoped.
 
+- The Browser toolbar has a per-tab mute toggle next to Open externally. It is
+  enabled while the tab has a live guest. A first load error without a guest
+  leaves it disabled. Its label switches between Mute tab and
+  Unmute tab with `aria-pressed` reflecting the state. The icon is emphasized
+  while the page is playing audio, including while muted. Mute belongs to that
+  tab only: switching tabs shows the destination tab's own state, a recreated
+  guest keeps the choice, and closing the tab discards it. Only the shipped
+  Browser toolbar can change this in-memory choice.
+
 - Browser address input accepts HTTP(S) URLs and scheme-less web hosts. A
   `localhost` or dotted hostname followed by a numeric port (for example,
   `localhost:3000/index.html` or `example.com:8080`) is treated as an HTTP
@@ -1435,7 +1450,10 @@ entirely inside the plugin's isolated page:
   session.
   The plan/goal approval artifact still creates or activates a tab in its
   originating session, but the host picks its surface: the bundled file view when
-  that view is launchable, otherwise the host file tab (D452).
+  that view is launchable, otherwise the host file tab (D452). A remote session
+  has no tab strip: the artifact routes to the remote workspace view's read-only
+  file preview instead, gated by that session's `canReadWorkspace`
+  capability (#2789).
   The viewport-fixed toggle and `Cmd/Ctrl + J` both toggle the active session's
   retained panel context: they reveal the panel without creating a resource and
   collapse the visible panel without deleting one. With no active session the
@@ -5057,6 +5075,10 @@ Activating a completed session fork clears the previous selectingSessionId toget
 ### File Manager mutation validation (#2184)
 
 The bundled File Manager validates each create/rename name before filesystem writes. Valid names return canonical entry metadata after create, rename or move. Empty names, dot segments, separators, control characters, Windows-reserved names and trailing dots fail with INVALID_NAME. Existing destinations fail with EXISTS; containment and protected-path gates remain enforced.
+
+### Remote plan artifact preview (#2789)
+
+A remote session's plan/goal approval artifact and history-card artifact path open the remote workspace view's read-only file preview through the same `fsRead` channel the view already uses; the file-manager preference a local session would pick is downgraded to that preview, and tool, browser, subagent, and other plugin tabs stay closed. The history card's artifact button enables when the session has `canReadWorkspace` even though local tools are unavailable. Each request fires once; the preview is not restored after the panel closes or the session switches. Verify routing, background-session behavior, and the closed non-file tabs with `remote-plan-artifact.test.mjs`.
 
 ### Native Pi file references (#1853)
 

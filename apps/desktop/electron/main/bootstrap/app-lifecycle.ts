@@ -120,6 +120,7 @@ export function createApplicationLifecycle({
     logger,
   });
   let trayActivationGeneration = 0;
+  let trayIconSizePx = 0;
 
   function applyDevelopmentBranding() {
     if (process.platform !== "darwin" || !isDevelopmentBuild || !app.dock) return;
@@ -148,6 +149,21 @@ export function createApplicationLifecycle({
           ]
         : [join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png")];
     return candidates.find((candidate) => existsSync(candidate)) ?? null;
+  }
+
+  /**
+   * Tray icon size in physical pixels. Windows renders the tray at the
+   * primary display's DPI, so a fixed 16px bitmap gets stretched blurry at
+   * high display scaling; resize the source to the physical size instead
+   * (issue #2784). macOS status items and Linux status notifiers take a
+   * logical size, so they keep the fixed px below.
+   */
+  function trayIconSize() {
+    if (process.platform === "darwin") return { width: 18, height: 18 };
+    if (process.platform !== "win32") return { width: 16, height: 16 };
+    const factor = screen.getPrimaryDisplay().scaleFactor;
+    const size = Math.max(16, Math.round(16 * factor));
+    return { width: size, height: size };
   }
 
   function hasVisibleWindow(): boolean {
@@ -243,30 +259,51 @@ export function createApplicationLifecycle({
     );
   }
 
-  function createTray() {
-    if (state.tray) return;
+  function loadTraySource() {
     const iconPath = trayIconPath();
     if (!iconPath) {
-    logger.app("lifecycle", "warn", "tray icon missing", {
+      logger.app("lifecycle", "warn", "tray icon missing", {
         data: { packaged: app.isPackaged, resourcesPath: process.resourcesPath },
       });
-      return;
+      return null;
     }
 
     const source = nativeImage.createFromPath(iconPath);
     if (source.isEmpty()) {
-    logger.app("lifecycle", "warn", "tray icon could not be loaded", {
+      logger.app("lifecycle", "warn", "tray icon could not be loaded", {
         data: { iconPath },
       });
-      return;
+      return null;
     }
-    const icon = source.resize({
-      width: process.platform === "darwin" ? 18 : 16,
-      height: process.platform === "darwin" ? 18 : 16,
-    });
+    return source;
+  }
+
+  /**
+   * Rebuild the tray bitmap when the primary display's scale changes at
+   * runtime (user changes Windows display scaling, or the primary display
+   * itself changes). Without this the shell keeps stretching the icon created
+   * at startup scale (issue #2784). The size check makes repeated topology
+   * events cheap no-ops while the effective size is unchanged.
+   */
+  function refreshTrayIconOnDpiChange() {
+    const size = trayIconSize();
+    if (!state.tray || size.width === trayIconSizePx) return;
+    const source = loadTraySource();
+    if (!source) return;
+    state.tray.setImage(source.resize(size));
+    trayIconSizePx = size.width;
+  }
+
+  function createTray() {
+    if (state.tray) return;
+    const source = loadTraySource();
+    if (!source) return;
+    const size = trayIconSize();
+    const icon = source.resize(size);
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);
+    trayIconSizePx = size.width;
     state.tray.setToolTip(APP_NAME);
     // macOS single-click opens its attached menu without focusing/reading a conversation.
     // mouse-enter/move/leave replace the native NSStatusItem with a custom view,
@@ -279,6 +316,15 @@ export function createApplicationLifecycle({
     state.tray.on("double-click", restoreMainWindow);
     updateTrayMenu();
     void traySessions.refresh();
+    if (process.platform === "win32") {
+      // Same topology events as the window minimum-size reconciliation: a
+      // scale change fires display-metrics-changed, a primary-display switch
+      // fires display-added/removed. The refresh no-ops when the size is
+      // unchanged. The tray lives for the app lifetime, so no removal.
+      screen.on("display-metrics-changed", refreshTrayIconOnDpiChange);
+      screen.on("display-added", refreshTrayIconOnDpiChange);
+      screen.on("display-removed", refreshTrayIconOnDpiChange);
+    }
   }
 
 
