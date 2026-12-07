@@ -77,6 +77,17 @@ export function isAllowedCdpMethod(method: string): boolean {
   return BROWSER_CDP_ALLOWLIST.has(method.trim());
 }
 
+/** One in-flight tier setup of an attachment, shared by every caller on it. */
+type Setup = { id: number; done: Promise<void> };
+
+/**
+ * Thrown to the callers of a setup that `detach` retired: the attachment they
+ * waited for is gone, so they must not report readiness for its replacement.
+ */
+function attachmentReplaced(): Error {
+  return new Error("browser guest attachment was replaced");
+}
+
 /**
  * Flatten an accessibility tree into indented text with stable `eN` uids.
  * Ignored nodes are skipped; uids map to backend DOM node ids for click/fill.
@@ -143,8 +154,8 @@ function consoleText(args: unknown): string {
 export class BrowserCdp {
   private attachedId: number | null = null;
   private interactive = false;
-  private passiveSetup: { id: number; done: Promise<void> } | null = null;
-  private interactiveSetup: { id: number; done: Promise<void> } | null = null;
+  private passiveSetup: Setup | null = null;
+  private interactiveSetup: Setup | null = null;
   private nextSetupId = 1;
   private uids = new Map<string, number>();
   private messages: BrowserConsoleMessage[] = [];
@@ -170,17 +181,19 @@ export class BrowserCdp {
    * Each tier is set up once per attachment and shared by every caller on it.
    * The attachment is published before the passive setup settles, so a
    * concurrent same-guest caller joins that setup instead of returning while
-   * the domains it reads through are still disabled.
+   * the domains it reads through are still disabled. A caller only resumes on
+   * the attachment it waited for: `detach` retires the pending setups, and a
+   * retired one sends nothing further and rejects its callers.
    */
   async attach(wc: WebContents, options: { interactive?: boolean } = {}): Promise<void> {
     if (wc.isDestroyed()) {
       throw new Error("browser guest is not available");
     }
     const interactive = options.interactive === true;
-    const joined = this.isAttached(wc) ? this.passiveSetup?.done : undefined;
+    const joined = this.isAttached(wc) ? this.passiveSetup : undefined;
     if (joined) {
-      await joined;
-      if (interactive && !this.interactive) await this.enableInteractiveDomains(wc);
+      await this.settle(joined, () => this.passiveSetup === joined);
+      if (interactive && !this.interactive) await this.escalate(wc);
       return;
     }
     this.detach();
@@ -207,8 +220,9 @@ export class BrowserCdp {
       if (this.messages.length > MAX_CONSOLE_MESSAGES) this.messages.shift();
     };
     wc.debugger.on("message", this.onDebuggerMessage);
-    await this.startPassiveSetup(wc);
-    if (interactive) await this.enableInteractiveDomains(wc);
+    const passive = this.startPassiveSetup(wc);
+    await this.settle(passive, () => this.passiveSetup === passive);
+    if (interactive) await this.escalate(wc);
   }
 
   /**
@@ -218,20 +232,22 @@ export class BrowserCdp {
    * A rejected command tears the attachment down, leaving nothing that a
    * later caller could mistake for ready; the next call attaches again.
    */
-  private startPassiveSetup(wc: WebContents): Promise<void> {
+  private startPassiveSetup(wc: WebContents): Setup {
     const id = this.nextSetupId++;
     const current = () => this.passiveSetup?.id === id;
-    const done = this.runPassiveSetup(wc);
-    this.passiveSetup = { id, done };
+    const done = this.runPassiveSetup(wc, current);
+    const setup = { id, done };
+    this.passiveSetup = setup;
     done.catch(() => {
+      // A retired setup has no attachment left to tear down.
       if (current()) this.detach(wc);
     });
-    return done;
+    return setup;
   }
 
-  private async runPassiveSetup(wc: WebContents): Promise<void> {
-    await wc.debugger.sendCommand("Page.enable");
-    await wc.debugger.sendCommand("Accessibility.enable");
+  private async runPassiveSetup(wc: WebContents, current: () => boolean): Promise<void> {
+    await this.ownedCommand(wc, current, "Page.enable");
+    await this.ownedCommand(wc, current, "Accessibility.enable");
   }
 
   /**
@@ -240,29 +256,59 @@ export class BrowserCdp {
    * focus emulation is ready. The domains only count as ready once every
    * enable command succeeded; a rejected one leaves the setup retryable.
    */
-  private enableInteractiveDomains(wc: WebContents): Promise<void> {
-    if (this.interactiveSetup) return this.interactiveSetup.done;
-    const id = this.nextSetupId++;
-    const current = () => this.interactiveSetup?.id === id;
-    const done = this.runInteractiveSetup(wc).then(() => {
-      // A detach retired this setup; the next attachment sets its own readiness.
-      if (current()) this.interactive = true;
-    });
-    this.interactiveSetup = { id, done };
-    done.catch(() => {
-      if (current()) this.interactiveSetup = null;
-    });
-    return done;
+  private async escalate(wc: WebContents): Promise<void> {
+    if (this.interactive) return;
+    const setup = this.interactiveSetup ?? this.startInteractiveSetup(wc);
+    await this.settle(setup, () => this.interactiveSetup === setup);
   }
 
-  private async runInteractiveSetup(wc: WebContents): Promise<void> {
-    await wc.debugger.sendCommand("Runtime.enable");
-    await wc.debugger.sendCommand("Console.enable");
-    await wc.debugger.sendCommand("DOM.enable");
+  private startInteractiveSetup(wc: WebContents): Setup {
+    const id = this.nextSetupId++;
+    const current = () => this.interactiveSetup?.id === id;
+    const done = this.runInteractiveSetup(wc, current).then(() => {
+      if (current()) this.interactive = true;
+    });
+    const setup = { id, done };
+    this.interactiveSetup = setup;
+    done.catch(() => {
+      // A rejected enable leaves the setup retryable; a retired one is already gone.
+      if (current()) this.interactiveSetup = null;
+    });
+    return setup;
+  }
+
+  private async runInteractiveSetup(wc: WebContents, current: () => boolean): Promise<void> {
+    await this.ownedCommand(wc, current, "Runtime.enable");
+    await this.ownedCommand(wc, current, "Console.enable");
+    await this.ownedCommand(wc, current, "DOM.enable");
     // Chromium ignores input on detached guests unless it emulates focus.
     // This does not focus or attach a native window, so background tools can
     // interact with their own page without disturbing the visible session.
-    await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await this.ownedCommand(wc, current, "Emulation.setFocusEmulationEnabled", { enabled: true });
+  }
+
+  /**
+   * Wait for a setup, and reject if the attachment it belongs to was retired
+   * meanwhile, so no caller resumes onto an attachment it does not own.
+   */
+  private async settle(setup: Setup, owns: () => boolean): Promise<void> {
+    await setup.done;
+    if (!owns()) throw attachmentReplaced();
+  }
+
+  /**
+   * One enable command of a setup. If `detach` retired the setup while the
+   * command was in flight, the setup stops here and rejects: it sends nothing
+   * further on the attachment that replaced it.
+   */
+  private async ownedCommand(
+    wc: WebContents,
+    current: () => boolean,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<void> {
+    await wc.debugger.sendCommand(method, params);
+    if (!current()) throw attachmentReplaced();
   }
 
   detach(wc?: WebContents): void {

@@ -150,45 +150,45 @@ test("passive attach keeps the interactive domains off until escalation", () => 
   )?.[0] ?? "";
   assert.ok(attachBlock.length > 0, "tiered attach not found");
   // The attachment is shared: a later same-guest caller joins the passive
-  // setup instead of returning while it is pending.
-  assert.match(attachBlock, /const joined = this\.isAttached\(wc\) \? this\.passiveSetup\?\.done : undefined/);
-  assert.match(attachBlock, /if \(joined\) \{[\s\S]*await joined;/);
-  assert.match(attachBlock, /await this\.startPassiveSetup\(wc\)/);
+  // setup instead of returning while it is pending, and a caller only resumes
+  // on the attachment it waited for.
+  assert.match(attachBlock, /const joined = this\.isAttached\(wc\) \? this\.passiveSetup : undefined/);
+  assert.match(attachBlock, /if \(joined\) \{[\s\S]*?await this\.settle\(joined, \(\) => this\.passiveSetup === joined\)/);
+  assert.match(attachBlock, /await this\.settle\(passive, \(\) => this\.passiveSetup === passive\)/);
   // The unconditional (passive) tier enables only Page + Accessibility.
   const passive = cdpSource.match(
-    /private async runPassiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+    /private async runPassiveSetup\(wc: WebContents, current: \(\) => boolean\): Promise<void> \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
   assert.ok(passive.length > 0, "passive setup not found");
-  assert.match(passive, /sendCommand\("Page\.enable"\)/);
-  assert.match(passive, /sendCommand\("Accessibility\.enable"\)/);
+  assert.match(passive, /ownedCommand\(wc, current, "Page\.enable"\)/);
+  assert.match(passive, /ownedCommand\(wc, current, "Accessibility\.enable"\)/);
   assert.doesNotMatch(passive, /Runtime\.|Console\.|DOM\.|setFocusEmulationEnabled/);
-  assert.doesNotMatch(attachBlock, /sendCommand\("Runtime\.enable"\)/);
-  assert.doesNotMatch(attachBlock, /sendCommand\("Console\.enable"\)/);
-  assert.doesNotMatch(attachBlock, /sendCommand\("DOM\.enable"\)/);
-  assert.doesNotMatch(attachBlock, /setFocusEmulationEnabled/);
-  // A rejected passive command tears the attachment down so nothing half-
-  // enabled is left behind, and a detach retires the pending setup.
-  const start = cdpSource.match(
-    /private startPassiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
+  assert.doesNotMatch(attachBlock, /Runtime\.enable|Console\.enable|DOM\.enable|setFocusEmulationEnabled/);
+  // The interactive domains live behind the escalation, one-way.
+  const escalation = cdpSource.match(
+    /private async escalate\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
-  assert.match(start, /done\.catch\(\(\) => \{\s*if \(current\(\)\) this\.detach\(wc\);\s*\}\)/);
+  assert.ok(escalation.length > 0, "interactive escalation not found");
+  assert.match(escalation, /if \(this\.interactive\) return;/);
+  assert.match(escalation, /await this\.settle\(setup, \(\) => this\.interactiveSetup === setup\)/);
+  const setup = cdpSource.match(
+    /private async runInteractiveSetup\(wc: WebContents, current: \(\) => boolean\): Promise<void> \{[\s\S]*?\n  \}/,
+  )?.[0] ?? "";
+  assert.match(setup, /ownedCommand\(wc, current, "Runtime\.enable"\)/);
+  assert.match(setup, /ownedCommand\(wc, current, "Console\.enable"\)/);
+  assert.match(setup, /ownedCommand\(wc, current, "DOM\.enable"\)/);
+  assert.match(setup, /ownedCommand\(wc, current, "Emulation\.setFocusEmulationEnabled", \{ enabled: true \}\)/);
+  // A setup checks after every command that it still owns the attachment: a
+  // retired one sends nothing further and rejects its callers.
+  const owned = cdpSource.match(/private async ownedCommand\([\s\S]*?\n  \}/)?.[0] ?? "";
+  assert.match(owned, /await wc\.debugger\.sendCommand\(method, params\);\s*if \(!current\(\)\) throw attachmentReplaced\(\);/);
+  assert.match(cdpSource, /await setup\.done;\s*if \(!owns\(\)\) throw attachmentReplaced\(\);/);
+  // A rejected passive command tears the attachment down so nothing half-
+  // enabled is left behind, and a detach retires the pending setups.
+  assert.match(cdpSource, /done\.catch\(\(\) => \{[^}]*if \(current\(\)\) this\.detach\(wc\);/);
   const detachBlock = cdpSource.match(/  detach\(wc\?: WebContents\): void \{[\s\S]*?\n  \}/)?.[0] ?? "";
   assert.match(detachBlock, /this\.passiveSetup = null/);
   assert.match(detachBlock, /this\.interactiveSetup = null/);
-  // The interactive domains live behind the escalation, one-way.
-  const escalation = cdpSource.match(
-    /private enableInteractiveDomains\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
-  )?.[0] ?? "";
-  assert.ok(escalation.length > 0, "interactive escalation not found");
-  assert.match(escalation, /this\.runInteractiveSetup\(wc\)/);
-  const setup = cdpSource.match(
-    /private async runInteractiveSetup\(wc: WebContents\): Promise<void> \{[\s\S]*?\n  \}/,
-  )?.[0] ?? "";
-  assert.match(setup, /Runtime\.enable/);
-  assert.match(setup, /Console\.enable/);
-  assert.match(setup, /DOM\.enable/);
-  assert.match(setup, /setFocusEmulationEnabled/);
-  assert.match(cdpSource, /if \(interactive && !this\.interactive\) await this\.enableInteractiveDomains\(wc\)/);
 });
 
 test("read-only operations attach passively; page-driving operations escalate", () => {
@@ -358,7 +358,8 @@ test("a passive setup that settles after detach does not ready the next attachme
     });
   }
   retiredAccessibility.resolve({});
-  await retired;
+  const error = await retired;
+  assert.match(error.message, /attachment was replaced/);
   await new Promise((settle) => setTimeout(settle, 25));
   assert.equal(settled, 0, "the retired setup does not ready this attachment");
   assert.equal(guest.sent("Accessibility.getFullAXTree"), 0);
@@ -366,6 +367,58 @@ test("a passive setup that settles after detach does not ready the next attachme
   ownAccessibility.resolve({});
   await Promise.all([own, read]);
   assert.equal(guest.sent("Accessibility.getFullAXTree"), 1);
+});
+
+test("a retired passive setup sends nothing further and rejects its caller", async () => {
+  const guest = mockedGuest();
+  const retiredPage = deferred();
+  const ownPage = deferred();
+  let pageEnables = 0;
+  guest.onCommand("Page.enable", () => {
+    pageEnables += 1;
+    return pageEnables === 1 ? retiredPage.promise : ownPage.promise;
+  });
+  const cdp = new BrowserCdp();
+  const retired = cdp.attach(guest.wc).catch((error) => error);
+  await until(() => guest.sent("Page.enable") === 1);
+  cdp.detach(guest.wc);
+  const own = cdp.attach(guest.wc);
+  await until(() => guest.sent("Page.enable") === 2);
+
+  // The retired setup's first command comes back while the replacement is
+  // still waiting for its own.
+  retiredPage.resolve({});
+  const error = await retired;
+  assert.match(error.message, /attachment was replaced/);
+  assert.equal(guest.sent("Accessibility.enable"), 0, "a retired setup sends nothing further");
+  assert.equal(cdp.isAttached(guest.wc), true, "the replacement keeps the attachment");
+
+  ownPage.resolve({});
+  await own;
+  assert.deepEqual(
+    guest.commands.map((command) => command.method),
+    ["Page.enable", "Page.enable", "Accessibility.enable"],
+    "the only accessibility enable belongs to the replacement",
+  );
+});
+
+test("a caller that resumes after its setup was retired rejects", async () => {
+  const guest = mockedGuest();
+  const accessibility = deferred();
+  guest.onCommand("Accessibility.enable", () => accessibility.promise);
+  const cdp = new BrowserCdp();
+  const first = cdp.attach(guest.wc).catch((error) => error);
+  const joined = cdp.attach(guest.wc).catch((error) => error);
+  await until(() => guest.sent("Accessibility.enable") === 1);
+  // The last enable comes back, and the attachment is retired in the same
+  // turn, before either caller resumes on it.
+  const retire = accessibility.promise.then(() => cdp.detach(guest.wc));
+  accessibility.resolve({});
+  await retire;
+  for (const error of await Promise.all([first, joined])) {
+    assert.match(error.message, /attachment was replaced/);
+  }
+  assert.equal(cdp.isAttached(guest.wc), false);
 });
 
 test("interactive callers share one in-flight setup and wait for focus emulation", async () => {
@@ -436,12 +489,13 @@ test("a setup that settles after detach does not mark the next attachment ready"
     return focusSetups === 1 ? retiredFocus.promise : ownFocus.promise;
   });
   const cdp = new BrowserCdp();
-  const retired = cdp.attach(guest.wc, { interactive: true });
+  const retired = cdp.attach(guest.wc, { interactive: true }).catch((error) => error);
   await until(() => guest.sent("Emulation.setFocusEmulationEnabled") === 1);
   cdp.detach(guest.wc);
   await cdp.attach(guest.wc);
   retiredFocus.resolve({});
-  await retired;
+  const error = await retired;
+  assert.match(error.message, /attachment was replaced/);
 
   // The late setup belonged to the retired attachment: this one is passive
   // until an interactive call runs a setup of its own, which input waits for.
@@ -452,4 +506,40 @@ test("a setup that settles after detach does not mark the next attachment ready"
   await input;
   assert.equal(guest.sent("Runtime.enable"), 2);
   assert.ok(guest.at("Input.insertText") > guest.at("Emulation.setFocusEmulationEnabled"));
+});
+
+test("a retired interactive setup sends nothing further and rejects its caller", async () => {
+  const guest = mockedGuest();
+  const retiredRuntime = deferred();
+  const ownRuntime = deferred();
+  let runtimeEnables = 0;
+  guest.onCommand("Runtime.enable", () => {
+    runtimeEnables += 1;
+    return runtimeEnables === 1 ? retiredRuntime.promise : ownRuntime.promise;
+  });
+  const cdp = new BrowserCdp();
+  const retired = cdp.attach(guest.wc, { interactive: true }).catch((error) => error);
+  await until(() => guest.sent("Runtime.enable") === 1);
+  cdp.detach(guest.wc);
+  const own = cdp.attach(guest.wc, { interactive: true });
+  await until(() => guest.sent("Runtime.enable") === 2);
+
+  retiredRuntime.resolve({});
+  const error = await retired;
+  assert.match(error.message, /attachment was replaced/);
+  const interactive = ["Console.enable", "DOM.enable", "Emulation.setFocusEmulationEnabled"];
+  for (const method of interactive) {
+    assert.equal(guest.sent(method), 0, `a retired setup sends no ${method}`);
+  }
+
+  ownRuntime.resolve({});
+  await own;
+  assert.deepEqual(
+    guest.commands.map((command) => command.method).slice(-4),
+    ["Runtime.enable", ...interactive],
+    "the replacement runs its own setup once",
+  );
+  // The replacement is ready now: a later interactive call skips the setup.
+  await cdp.attach(guest.wc, { interactive: true });
+  assert.equal(guest.sent("Runtime.enable"), 2);
 });
