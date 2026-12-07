@@ -11,8 +11,11 @@
 //! that emits an event is the RPC layer, and the tests use a recorder.
 
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
+use tokio::sync::Notify;
 
 /// What an install is doing right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,10 +97,21 @@ pub(crate) trait InstallObserver {
     /// that talks to an interface has to throttle.
     fn progress(&mut self, event: InstallProgress);
 
-    /// Whether the user asked to cancel. Checked between chunks, before every
-    /// mirror, and before anything is written to disk.
-    fn cancelled(&self) -> bool {
-        false
+    fn stop_reason(&self) -> Option<InstallStop> {
+        None
+    }
+
+    fn check_stopped(&self) -> Result<()> {
+        self.stop_reason()
+            .map_or(Ok(()), |reason| Err(reason.into()))
+    }
+
+    fn finish(&self) -> Option<InstallStop> {
+        self.stop_reason()
+    }
+
+    fn begin_install(&self) -> Result<()> {
+        self.finish().map_or(Ok(()), |reason| Err(reason.into()))
     }
 }
 
@@ -108,66 +122,141 @@ impl InstallObserver for NoProgress {
     fn progress(&mut self, _event: InstallProgress) {}
 }
 
-/// A one-way flag the cancel action flips and the download loop reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum InstallStop {
+    #[error("PLUGIN_CANCELLED: the install was cancelled")]
+    Cancelled,
+    #[error("HOST_RPC_TIMEOUT: the plugin install deadline expired")]
+    Deadline,
+}
+
+#[derive(Debug, Default)]
+enum InstallState {
+    #[default]
+    Pending,
+    Stopped(InstallStop),
+    Replied(InstallStop),
+    Closed,
+}
+
+/// Cancellation, expiry, and the last safe point share one transition.
 #[derive(Clone, Default, Debug)]
-pub(crate) struct CancelToken(Arc<AtomicBool>);
+pub(crate) struct CancelToken {
+    state: Arc<Mutex<InstallState>>,
+    deadline: Option<Instant>,
+}
 
 impl CancelToken {
-    pub(crate) fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-}
-
-/// Slot the cancel RPC flips without taking the AppState lock.
-///
-/// `market.install` holds that lock for the whole download, so a cancel that
-/// waited on it would only run after the install finished. The token is an
-/// `Arc`, so this is a second handle to the same flag.
-static ACTIVE_CANCEL: OnceLock<Mutex<Option<CancelToken>>> = OnceLock::new();
-
-fn active_cancel_slot() -> &'static Mutex<Option<CancelToken>> {
-    ACTIVE_CANCEL.get_or_init(|| Mutex::new(None))
-}
-
-pub(crate) fn arm_active_cancel(token: &CancelToken) {
-    *active_cancel_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
-}
-
-pub(crate) fn disarm_active_cancel() {
-    *active_cancel_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
-}
-
-/// Flip the running install's cancel flag. Does not take AppState.
-pub(crate) fn cancel_active_install() -> bool {
-    let guard = active_cancel_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    match guard.as_ref() {
-        Some(token) => {
-            token.cancel();
-            true
+    pub(crate) fn with_deadline(deadline: Instant) -> Self {
+        Self {
+            deadline: Some(deadline),
+            ..Self::default()
         }
-        None => false,
+    }
+
+    fn state(&self) -> MutexGuard<'_, InstallState> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if matches!(*state, InstallState::Pending)
+            && self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            *state = InstallState::Stopped(InstallStop::Deadline);
+        }
+        state
+    }
+
+    pub(crate) fn cancel(&self) -> bool {
+        let mut state = self.state();
+        if !matches!(*state, InstallState::Pending) {
+            return false;
+        }
+        *state = InstallState::Stopped(InstallStop::Cancelled);
+        true
+    }
+
+    pub(crate) fn stop_reason(&self) -> Option<InstallStop> {
+        match *self.state() {
+            InstallState::Stopped(reason) | InstallState::Replied(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn close(&self) -> Option<InstallStop> {
+        let mut state = self.state();
+        if let InstallState::Stopped(reason) | InstallState::Replied(reason) = *state {
+            return Some(reason);
+        }
+        *state = InstallState::Closed;
+        None
+    }
+
+    /// Detach progress before replying while the worker still unwinds.
+    pub(crate) fn reply_if_stopped(&self) -> Option<InstallStop> {
+        let mut state = self.state();
+        if let InstallState::Stopped(reason) = *state {
+            *state = InstallState::Replied(reason);
+            return Some(reason);
+        }
+        None
+    }
+
+    pub(crate) fn report_if_attached(&self, emit: impl FnOnce()) {
+        let state = self.state();
+        if !matches!(*state, InstallState::Replied(_)) {
+            emit();
+        }
     }
 }
 
-/// The error a cancelled install ends with.
-///
-/// Its own marker, so the RPC layer can answer "you cancelled this" instead of
-/// an integrity or network failure, and the surface can close quietly.
-pub(crate) const CANCELLED: &str = "PLUGIN_CANCELLED: the install was cancelled";
+type ActiveInstalls = HashMap<usize, (String, CancelToken)>;
+static INSTALL_REGISTERED: Notify = Notify::const_new();
 
-/// Whether an error is the user's own cancellation.
-pub(crate) fn is_cancelled(error: &anyhow::Error) -> bool {
-    error.to_string().starts_with("PLUGIN_CANCELLED")
+fn active_installs() -> std::sync::MutexGuard<'static, ActiveInstalls> {
+    static ACTIVE: OnceLock<Mutex<ActiveInstalls>> = OnceLock::new();
+    ACTIVE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+pub(crate) struct ActiveInstall {
+    owner: usize,
+    token: CancelToken,
+}
+
+impl Drop for ActiveInstall {
+    fn drop(&mut self) {
+        let mut installs = active_installs();
+        // Aborting an unstarted worker can release AppState before this guard.
+        if installs
+            .get(&self.owner)
+            .is_some_and(|(_, token)| Arc::ptr_eq(&token.state, &self.token.state))
+        {
+            installs.remove(&self.owner);
+        }
+    }
+}
+
+/// Call only while holding the authenticated owner's AppState lock.
+pub(crate) fn arm_active_cancel(owner: usize, id: &str, token: &CancelToken) -> ActiveInstall {
+    active_installs().insert(owner, (id.to_owned(), token.clone()));
+    INSTALL_REGISTERED.notify_waiters();
+    ActiveInstall {
+        owner,
+        token: token.clone(),
+    }
+}
+
+pub(crate) fn install_registered() -> impl Future<Output = ()> {
+    INSTALL_REGISTERED.notified()
+}
+
+/// An active slot proves Host authorization. Flip only a matching token.
+pub(crate) fn cancel_active_install(owner: usize, id: Option<&str>) -> Option<bool> {
+    active_installs()
+        .get(&owner)
+        .map(|(active_id, token)| Some(active_id.as_str()) == id && token.cancel())
 }
 
 /// Everything one download reports against.
@@ -236,6 +325,7 @@ impl<'a> DownloadReport<'a> {
         tried: Vec<TriedMirror>,
         error: anyhow::Error,
     ) -> anyhow::Error {
+        let error = self.observer.finish().map_or(error, anyhow::Error::new);
         let mut event =
             InstallProgress::phase(&self.plugin_id, &self.version, InstallPhase::Download);
         event.source = self.source.clone();
@@ -247,8 +337,8 @@ impl<'a> DownloadReport<'a> {
         error
     }
 
-    pub(crate) fn cancelled(&self) -> bool {
-        self.observer.cancelled()
+    pub(crate) fn check_stopped(&self) -> Result<()> {
+        self.observer.check_stopped()
     }
 }
 
@@ -267,9 +357,10 @@ mod tests {
             self.events.push(event);
         }
 
-        fn cancelled(&self) -> bool {
+        fn stop_reason(&self) -> Option<InstallStop> {
             self.cancel_after
                 .is_some_and(|after| self.events.len() >= after)
+                .then_some(InstallStop::Cancelled)
         }
     }
 
@@ -300,33 +391,69 @@ mod tests {
         };
         {
             let mut report = DownloadReport::new(&mut recorder, "acme.todo", "1.2.0");
-            assert!(!report.cancelled(), "nothing reported yet");
+            assert!(report.check_stopped().is_ok(), "nothing reported yet");
             report.bytes(1, 10);
             assert!(
-                report.cancelled(),
+                report.check_stopped().is_err(),
                 "the user asked to stop after one report"
             );
         }
     }
 
     #[test]
-    fn only_a_cancellation_reads_as_one() {
-        let cancelled = anyhow!(CANCELLED);
-        assert!(is_cancelled(&cancelled));
-        assert!(!is_cancelled(&anyhow!(
-            "PLUGIN_INTEGRITY: checksum mismatch"
-        )));
+    fn cancel_active_install_flips_the_armed_token() {
+        let owner = 0;
+        let id = "demo.hello";
+        assert_eq!(cancel_active_install(owner, Some(id)), None);
+        let token = CancelToken::default();
+        let active = arm_active_cancel(owner, id, &token);
+        assert_eq!(cancel_active_install(owner + 1, Some(id)), None);
+        assert_eq!(
+            cancel_active_install(owner, Some("demo.other")),
+            Some(false)
+        );
+        assert_eq!(cancel_active_install(owner, None), Some(false));
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(true));
+        assert_eq!(token.close(), Some(InstallStop::Cancelled));
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(false));
+        drop(active);
+        assert_eq!(cancel_active_install(owner, Some(id)), None);
+        let committed = CancelToken::default();
+        let _active = arm_active_cancel(owner, id, &committed);
+        assert_eq!(committed.close(), None);
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(false));
     }
 
     #[test]
-    fn cancel_active_install_flips_the_armed_token() {
-        disarm_active_cancel();
-        assert!(!cancel_active_install(), "nothing is running");
+    fn an_expired_deadline_cannot_override_a_closed_install() {
+        let mut committed = CancelToken::default();
+        assert_eq!(committed.close(), None);
+        let deadline = Instant::now();
+        committed.deadline = Some(deadline);
+        assert_eq!(committed.close(), None);
+        assert_eq!(
+            CancelToken::with_deadline(deadline).close(),
+            Some(InstallStop::Deadline)
+        );
+    }
+
+    #[test]
+    fn a_timeout_reply_detaches_progress_without_reopening_the_write() {
+        let token = CancelToken::with_deadline(Instant::now());
+        assert_eq!(token.reply_if_stopped(), Some(InstallStop::Deadline));
+        token.report_if_attached(|| panic!("late progress after reply"));
+        assert_eq!(token.close(), Some(InstallStop::Deadline));
+    }
+
+    #[test]
+    fn an_old_guard_cannot_remove_the_next_install() {
+        let owner = 1;
+        let id = "demo.hello";
+        let old = arm_active_cancel(owner, id, &CancelToken::default());
         let token = CancelToken::default();
-        arm_active_cancel(&token);
-        assert!(cancel_active_install());
-        assert!(token.is_cancelled());
-        disarm_active_cancel();
-        assert!(!cancel_active_install());
+        let _new = arm_active_cancel(owner, id, &token);
+        drop(old);
+        assert_eq!(cancel_active_install(owner, Some(id)), Some(true));
+        assert_eq!(token.stop_reason(), Some(InstallStop::Cancelled));
     }
 }

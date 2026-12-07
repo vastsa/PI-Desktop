@@ -220,6 +220,7 @@ export const zhTW = {
     versionLabel: "版本 {{version}}",
     currentBadge: "當前版本",
     availableBadge: "可用更新",
+    download: "下載更新",
     manualHint: "請前往釋出頁下載新版本。",
     error: "檢查更新失敗：{{message}}",
     dismiss: "忽略",
