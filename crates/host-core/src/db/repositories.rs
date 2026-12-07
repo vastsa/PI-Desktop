@@ -489,6 +489,33 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Live (non-deleted) session ids attached to a project row. Soft-deleted
+    /// sessions are invisible in the UI and cannot be stopped by the user, so
+    /// only live sessions may block project deletion with CONFLICT.
+    pub fn active_project_session_ids(&self, path: &str) -> Result<Vec<String>> {
+        let path = self
+            .stored_project_path(path)?
+            .ok_or_else(|| anyhow!("project path must not be blank"))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id FROM sessions s
+             JOIN projects p ON p.id = s.project_id
+             WHERE p.path = ?1 AND s.deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![path], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Delete only the durable session row without touching transcript files.
+    /// Callers wrapping multiple deletions in one transaction defer file removal
+    /// until after `commit()` succeeds.
+    pub fn delete_session_row(&self, id: &str) -> Result<bool> {
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+            .execute(params![id])?;
+        Ok(deleted > 0)
+    }
+
     /// Delete a project row by canonical path. Returns whether a row existed so
     /// callers can report an idempotent removal.
     pub fn delete_project(&self, path: &str) -> Result<bool> {

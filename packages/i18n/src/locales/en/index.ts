@@ -225,6 +225,7 @@ export const en = {
     versionLabel: "Version {{version}}",
     currentBadge: "Current",
     availableBadge: "Available update",
+    download: "Download update",
     manualHint: "Download the new version from the releases page.",
     error: "Couldn't check for updates: {{message}}",
     dismiss: "Dismiss",

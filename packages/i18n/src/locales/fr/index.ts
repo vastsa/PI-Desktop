@@ -218,6 +218,7 @@ export const fr = {
     "versionLabel": "Version {{version}}",
     "currentBadge": "Actuel",
     "availableBadge": "Mise à jour disponible actuelle",
+    download: "Télécharger la mise à jour",
     "manualHint": "Téléchargez la nouvelle version à partir de la page des versions.",
     "error": "Impossible de vérifier les mises à jour : {{message}}",
     "dismiss": "Ignorer",

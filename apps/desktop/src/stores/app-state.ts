@@ -329,7 +329,10 @@ export type AppState = {
    * (such as a path that belongs to a multi-folder project group) propagate to
    * the caller.
    */
-  deleteProject: (path: string) => Promise<void>;
+  deleteProject: (
+    path: string,
+    options?: { paths?: readonly string[]; deleteGroup?: boolean },
+  ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
   archiveSession: (id: string) => void;
@@ -440,6 +443,12 @@ export type AppState = {
     mimeType?: string;
     line?: number;
     column?: number;
+  } | null;
+  /** Chat- or plan-initiated "preview this remote file" request consumed by the remote workspace view. */
+  remoteFileRequest: {
+    sessionId: string;
+    path: string;
+    seq: number;
   } | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
