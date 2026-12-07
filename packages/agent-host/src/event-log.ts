@@ -20,6 +20,9 @@ export type EventDraft = {
 
 export type Retention = { maxEvents: number; maxAgeMs: number };
 
+/** How often a started hub expires aged-out events (at most the window). */
+const EXPIRY_SWEEP_MS = 10 * 60 * 1000;
+
 export type ReplayDecision =
   | { status: "live" }
   | { status: "replay"; events: RacpEventEnvelope[] }
@@ -74,6 +77,11 @@ export class EventStream {
       this.evict(now);
     }
     return envelope;
+  }
+
+  /** Drop retained events that left the replay window; the sequence continues. */
+  expire(): void {
+    this.evict(this.clock.now());
   }
 
   private evict(now: number): void {
@@ -149,6 +157,7 @@ export class EventHub {
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly retention: Retention;
   private readonly defaultMaxOutstanding: number;
+  private expiry: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly deps: { clock: Clock; ids: IdSource; limits?: Partial<RacpLimits> },
@@ -170,6 +179,35 @@ export class EventHub {
 
   hostStream(): EventStream {
     return this.host;
+  }
+
+  /**
+   * Drop a deleted session's stream and every event it retained. A later
+   * stream for the same id starts a new epoch, so an old cursor resyncs.
+   */
+  forget(sessionId: string): void {
+    this.streams.delete(sessionId);
+  }
+
+  /**
+   * Also expire retained events on a timer. Appending is otherwise the only
+   * trigger, so an idle session would keep its whole window indefinitely.
+   */
+  startExpiring(): void {
+    if (this.expiry) return;
+    this.expiry = setInterval(() => this.expire(), Math.min(EXPIRY_SWEEP_MS, this.retention.maxAgeMs));
+    this.expiry.unref?.();
+  }
+
+  /** Drop every retained durable event that is older than the replay window. */
+  expire(): void {
+    this.host.expire();
+    for (const stream of this.streams.values()) stream.expire();
+  }
+
+  dispose(): void {
+    if (this.expiry) clearInterval(this.expiry);
+    this.expiry = null;
   }
 
   /** Append to the right stream and fan out. Returns the allocated envelope. */

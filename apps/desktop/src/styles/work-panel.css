@@ -898,8 +898,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs-plus);
   line-height: var(--leading-relaxed);
-  white-space: pre;
-  min-width: max-content;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .file-viewer-line {

@@ -3427,6 +3427,12 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   lack the `onProviderOAuth` module export. 10) Load manifests whose model uses a
   non-array `thinkingLevels`, a non-string entry, or a non-string
   `defaultThinkingLevel`.
+- **Reasoning-effort variant**: Use a DeepSeek model at a local Chat Completions
+  fixture, declare `supportsReasoningEffort: true`, and select `high`. The stored
+  binding retains the flag and the request includes `reasoning_effort: "high"`.
+  Reload with `false`: the request omits `reasoning_effort`. With the field
+  omitted, the host compatibility default applies. A string value is rejected
+  by manifest validation.
 - **Expected**: Step 1 shows one row in the native provider list with
   `ownerPluginId` set to the plugin and the row id
   `plugin:<pluginId>:<declaredId>`. Its model binding contains the normalized
@@ -3695,6 +3701,39 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Milestone**: Maintenance.
 - **Status**: Covered by the existing HTTP client integration fixture and a
   focused component-render validation; no live IDA process required.
+
+## E2E-MCP-HTTP-session-expiry — An expired HTTP session recovers without Test connection
+
+- **Preconditions**: An isolated real host-core registry and a loopback Streamable
+  HTTP server with an explicitly controlled session registry. No provider or IDE
+  credentials are needed; the user's home and running Desktop are not used.
+- **Steps**:
+  1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
+     tools with the real user MCP runtime, and call the discovered tool.
+  2. Delete the server-side session while keeping its endpoint available; call
+     the tool, observe its failure and automatic session repair, then make a
+     separate explicit call without searching or testing the connection.
+  3. Reject another call, verify bounded repair without tool replay, restore the
+     server and call again. Also execute an echo but replace its HTTP response
+     with a generic `404`; verify one execution and a preserved failure. Disable
+     the server through the real registry and try once more.
+  4. In focused integration coverage, hold old replies and recovery initialization
+     to exercise concurrency, cancellation, close, configuration/scope changes,
+     both orderings of an expired settings probe and pending call, completed
+     background recovery after caller cancellation/timeout, removed tools, and
+     the original call deadline.
+- **Expected**: One fresh initialization without the stale id, refreshed tool
+  catalog and ready status. The failed call remains failed and is never resent,
+  whether the `404` was genuine session expiry or a generic post-execution
+  failure. Separate explicit calls reuse the new session; concurrent failures
+  share recovery. No retry loop, stale connection resurrection, dispatch after
+  disablement, or replay of an accepted execution.
+- **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038; ADR 0056.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle; Quality.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `pnpm test:e2e:mcp-session-expiry` using real registry
+  RPC, the production user MCP runtime/client, and loopback HTTP. Boundary
+  coverage: `mcp-http-session-expiry.test.mjs` and `user-mcp.test.mjs`.
 
 ## E2E-MCP-HTTP-SSE-held-open — A streamable HTTP reply lands before the server ends the stream (issue #1188)
 
