@@ -66,6 +66,17 @@ export function isAllowedCdpMethod(method: string): boolean {
   return BROWSER_CDP_ALLOWLIST.has(method.trim());
 }
 
+/** The in-flight domain setup of one attachment, shared by every caller on it. */
+type Setup = { id: number; done: Promise<void> };
+
+/**
+ * Thrown to the callers of a setup that `detach` retired: the attachment they
+ * waited for is gone, so they must not use the one that replaced it.
+ */
+function attachmentReplaced(): Error {
+  return new Error("browser guest attachment was replaced");
+}
+
 /**
  * Flatten an accessibility tree into indented text with stable `eN` uids.
  * Ignored nodes are skipped; uids map to backend DOM node ids for click/fill.
@@ -131,6 +142,8 @@ function consoleText(args: unknown): string {
  */
 export class BrowserCdp {
   private attachedId: number | null = null;
+  private setup: Setup | null = null;
+  private nextSetupId = 1;
   private uids = new Map<string, number>();
   private messages: BrowserConsoleMessage[] = [];
   private onDebuggerMessage?: (
@@ -143,11 +156,22 @@ export class BrowserCdp {
     return this.attachedId === wc.id && !wc.isDestroyed() && wc.debugger.isAttached();
   }
 
+  /**
+   * Attach and enable the domain set, once per attachment. Callers that arrive
+   * while the enable commands are pending wait on the same setup, so none of
+   * them uses the attachment before it is ready. A rejected command tears the
+   * attachment down and the next call attaches again; `detach` retires a
+   * pending setup, which then sends nothing further and rejects its callers.
+   */
   async attach(wc: WebContents): Promise<void> {
     if (wc.isDestroyed()) {
       throw new Error("browser guest is not available");
     }
-    if (this.isAttached(wc)) return;
+    const joined = this.isAttached(wc) ? this.setup : undefined;
+    if (joined) {
+      await this.settle(joined, () => this.setup === joined);
+      return;
+    }
     this.detach();
     if (!wc.debugger.isAttached()) {
       wc.debugger.attach(BROWSER_CDP_PROTOCOL);
@@ -172,15 +196,57 @@ export class BrowserCdp {
       if (this.messages.length > MAX_CONSOLE_MESSAGES) this.messages.shift();
     };
     wc.debugger.on("message", this.onDebuggerMessage);
-    await wc.debugger.sendCommand("Runtime.enable");
-    await wc.debugger.sendCommand("Console.enable");
-    await wc.debugger.sendCommand("Page.enable");
-    await wc.debugger.sendCommand("DOM.enable");
-    await wc.debugger.sendCommand("Accessibility.enable");
+    const setup = this.startSetup(wc);
+    await this.settle(setup, () => this.setup === setup);
+  }
+
+  private startSetup(wc: WebContents): Setup {
+    const id = this.nextSetupId++;
+    const current = () => this.setup?.id === id;
+    const done = this.enableDomains(wc, current);
+    const setup = { id, done };
+    this.setup = setup;
+    done.catch(() => {
+      // A retired setup has no attachment left to tear down.
+      if (current()) this.detach(wc);
+    });
+    return setup;
+  }
+
+  private async enableDomains(wc: WebContents, current: () => boolean): Promise<void> {
+    await this.ownedCommand(wc, current, "Runtime.enable");
+    await this.ownedCommand(wc, current, "Console.enable");
+    await this.ownedCommand(wc, current, "Page.enable");
+    await this.ownedCommand(wc, current, "DOM.enable");
+    await this.ownedCommand(wc, current, "Accessibility.enable");
     // Chromium ignores input on detached guests unless it emulates focus.
     // This does not focus or attach a native window, so background tools can
     // interact with their own page without disturbing the visible session.
-    await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await this.ownedCommand(wc, current, "Emulation.setFocusEmulationEnabled", { enabled: true });
+  }
+
+  /**
+   * Wait for a setup, and reject if the attachment it belongs to was retired
+   * meanwhile, so no caller resumes onto an attachment it does not own.
+   */
+  private async settle(setup: Setup, owns: () => boolean): Promise<void> {
+    await setup.done;
+    if (!owns()) throw attachmentReplaced();
+  }
+
+  /**
+   * One enable command of a setup. If `detach` retired the setup while the
+   * command was in flight, the setup stops here and rejects: it sends nothing
+   * further on the attachment that replaced it.
+   */
+  private async ownedCommand(
+    wc: WebContents,
+    current: () => boolean,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<void> {
+    await wc.debugger.sendCommand(method, params);
+    if (!current()) throw attachmentReplaced();
   }
 
   detach(wc?: WebContents): void {
@@ -197,6 +263,7 @@ export class BrowserCdp {
     }
     this.onDebuggerMessage = undefined;
     this.attachedId = null;
+    this.setup = null;
     this.uids.clear();
   }
 
