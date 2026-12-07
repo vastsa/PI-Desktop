@@ -442,3 +442,4 @@ git history.
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
 
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
+| project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |

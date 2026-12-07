@@ -1105,10 +1105,13 @@ journeys cover successful reads, saves and directory browsing.
   is outside the project root, or targets the root itself, keeps the root chain
   rather than clearing the project instructions; instruction files are still
   read only from inside the root. A fixture-backed sidecar run verifies that a
-  nested read applies nested rules and a following attachment read restores the
-  root rules without loading an outside `AGENTS.md`. If path-specific resolution exceeds its
+  nested read delivers the nested rules with its result, the system prompt keeps
+  the root rules, and a following attachment read adds nothing and never loads
+  an outside `AGENTS.md`. Within one turn, reads in different directories and a
+  root `AGENTS.md` edited mid-turn leave the provider-bound system messages
+  unchanged; each new or edited entry arrives once in a tool result (#2795). If path-specific resolution exceeds its
   two-second deadline or the host is unavailable, the
-  file tool continues with the base chain and does not retain a sibling
+  file tool continues with the base chain and delivers no sibling
   directory's rules. Repeated file tools in the same directory during one
   prompt reuse one path-resolution claim; the next prompt resolves again so
   changed instruction files are observed. The resolver uses the session-bound

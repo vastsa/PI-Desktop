@@ -67,7 +67,7 @@ is selected can qualify if the user selects it before the turn ends.
 Before resuming, the sidecar rebuilds the
 original input locally and checks the route, system instructions, and ordered
 messages and tool declarations. The check excludes the appended answer and
-rechecks the most recent path-scoped instruction chain before sending. It does not invoke a provider
+rechecks the instruction chain in the system prompt before sending. It does not invoke a provider
 or run plugin hooks. If the prefix changed or depends on a
 plugin hook the local check cannot evaluate, a new normal request is required.
 Plugin settings, transcript edits, and session deletion through the SDK
