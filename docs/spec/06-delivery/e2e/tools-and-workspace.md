@@ -2465,6 +2465,27 @@ are withdrawn with ADR 0165.
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
 
+## E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix: Idle runtimes are released and rebuild without a cache reset (#2798)
+
+- Fixture: production AgentSidecar and isolated Host, official Pi Flash binding
+  with thinking, and a child-process fetch boundary redirected to local HTTP/SSE.
+  The harness persists assistant and tool rows by Electron main's rules.
+- Run a two-turn session whose first turn reads a workspace file, so its history
+  holds thinking, a tool call, and a tool result; its runtime is kept.
+- Run the same first turn in a second session. While the first session has a
+  turn in flight, release idle runtimes: only the second session is released,
+  stderr records the release, and the sidecar reports one live runtime.
+- Send the second session its next prompt. The sidecar rebuilds its runtime from
+  the transcript, and the first request of the new turn extends the last request
+  of the earlier turn byte for byte with the same tool declarations, as the kept
+  session's does.
+- Automated: `pnpm test:e2e:sidecar-idle-release` with built
+  shared/host-runtime/agent-runtime and the candidate Host binary;
+  `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
+  races; `pi-anthropic-message-threads.test.ts` covers the message thread a
+  rebuilt runtime continues. The release RPC used by the fixture exists only
+  under `PI_DESKTOP_PLAN_UI_PROBE=1`.
+
 ## E2E-262: Transcript positioned file references open and scroll the host file viewer
 
 - **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
