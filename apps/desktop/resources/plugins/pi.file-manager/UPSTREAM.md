@@ -25,7 +25,9 @@ Desktop preserves an already-installed copy at the same or a newer version.
    rejection (#2184) and immediate Git deadlines (#1731). Upstream already
    returns canonical mutation metadata. Replay
    `patches/file-manager-directory-location.patch` on the view source for
-   directory locations sent by Desktop (#2113).
+   directory locations sent by Desktop (#2113) and
+   `patches/file-manager-csv-scroll.patch` to allow CSV and TSV previews to
+   scroll through long fields.
 3. Run `pnpm typecheck`, `pnpm build` and `pnpm verify` in `views-src`.
    Copy `views/` from the build, never edit generated JavaScript by hand.
 4. Run upstream's `node scripts/prepare-package.mjs`. Copy the runtime files,
@@ -48,6 +50,6 @@ Desktop preserves an already-installed copy at the same or a newer version.
 | `manifest.json` | 3526 | `b71b52c8f9cf201df4e4dc51cf60b7f5b4b8903825024fed044788158f8e95db` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4150 | `aa8526fcf30220f58f21b278fc2736de9a1d2abedab9d320462a936add77b79c` |
-| `views/assets/index.js` | 6666887 | `4db75965d643b1b450d9af1a536f358197b81bce6a272069e38f7deef8dfe8b1` |
+| `views/assets/index.js` | 6667075 | `1af146c9edb7b0408d513d0b61385b6034a49782c606c4aa4a33f4ca6ede952f` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |

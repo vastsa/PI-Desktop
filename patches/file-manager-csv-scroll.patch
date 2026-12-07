@@ -1,0 +1,44 @@
+diff --git a/views-src/src/components/EditorPane.tsx b/views-src/src/components/EditorPane.tsx
+index 9fcbc65..e229c88 100644
+--- a/views-src/src/components/EditorPane.tsx
++++ b/views-src/src/components/EditorPane.tsx
+@@ -5,7 +5,7 @@ import type { CopyKey, T } from "../i18n";
+ import { baseNameOf, formatSize, formatTime } from "../lib/format";
+ import { FileIcon } from "../lib/fileIcons";
+ import { MarkdownPreview } from "../lib/markdown";
+-import { MODE_LABEL, csvDelimiterOf, type ViewerMode, type ViewerView } from "../lib/viewers";
++import { MODE_LABEL, csvDelimiterOf, isWorkbook, type ViewerMode, type ViewerView } from "../lib/viewers";
+ import { activeTabKey, contentKind, tabs as paneTabs } from "../lib/pane";
+ import { isDocumentLoaded, type OpenFile } from "../lib/openFile";
+  import { invoke } from "../lib/bridge";
+@@ -447,7 +447,10 @@ export function EditorPane({
+           {t("saveForLineReference")}
+         </p>
+       ) : null}
+-      <div className="relative min-h-0 flex-1 overflow-hidden">
++      <div
++        className="relative min-h-0 flex-1 overflow-hidden"
++        data-delimited-table={content === "table" && file && !isWorkbook(file.path) ? "" : undefined}
++      >
+         <div
+           ref={hostRef}
+           className="h-full"
+diff --git a/views-src/src/styles/index.css b/views-src/src/styles/index.css
+index 6b1f9d4..519e63a 100644
+--- a/views-src/src/styles/index.css
++++ b/views-src/src/styles/index.css
+@@ -912,6 +912,14 @@ input:focus-visible {
+   color: var(--secondary);
+ }
+
++[data-delimited-table] .dt-table :is(th, td):not(.dt-index) {
++  max-width: none;
++}
++
++[data-delimited-table] .dt-table .dt-index {
++  width: 1px;
++}
++
+ /* 数字列右对齐：小数点对得齐，量级才一眼看得出来 */
+ .dt-table td[data-numeric="true"] {
+   text-align: right;

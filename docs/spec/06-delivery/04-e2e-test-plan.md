@@ -410,6 +410,14 @@ project directories, unchanged file targets, and rejected external directories;
 through the Desktop bridge. The pinned source and its document-tab, Git and
 loading checks are recorded in the bundled plugin’s `UPSTREAM.md`.
 
+### E2E-FILE-MANAGER-CSV-SCROLL — Wide CSV and TSV previews
+
+- Open a CSV with a 200-character field and a CSV with many short columns in a
+  narrow Work panel. Drag the horizontal scrollbar to reach the end of the
+  long field and the last column, respectively. Verify row numbers stay pinned
+  and paging controls stay visible. Repeat with a TSV and check that a short
+  CSV fits without horizontal scrolling.
+
 ## 9. How AI Must Update This Doc
 
 When adding or changing a feature that affects user-visible or protocol-visible behavior:

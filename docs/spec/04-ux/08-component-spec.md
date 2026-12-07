@@ -1319,8 +1319,9 @@ entirely inside the plugin's isolated page:
   drafts and reuse an existing tab for the same document. Save acts on that
   document, and closing a dirty tab asks whether to save, discard, or cancel.
   Viewers include syntax-highlighted editing, Markdown, image and media viewing,
-  CSV/TSV tables with paging and sorting, a JSON tree, and read-only SQLite
-  browsing with a SQL query box. The editor's CodeMirror find/replace fields
+  CSV/TSV tables with paging, sorting, and horizontal scrolling through long
+  values, a JSON tree, and read-only SQLite browsing with a SQL query box.
+  The editor's CodeMirror find/replace fields
   and buttons use the plugin theme surfaces and foreground in both light and
   dark appearances. Binaries report that they cannot be previewed rather than
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
