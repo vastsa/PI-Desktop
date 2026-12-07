@@ -1737,6 +1737,9 @@ journeys cover successful reads, saves and directory browsing.
      `file:` tab.
   7. Click a conversation reference to `src/example.ts:42`. Confirm the host
      `file:` tab opens at line 42 even though the File Manager plugin is enabled.
+     Repeat with `sample.txt:2` containing a long sentence and an unbroken token
+     on line 2. Narrow the Work panel. Verify the preview lands on source line 2,
+     wraps both kinds of text without horizontal scrolling, and preserves indentation.
   8. Disable the File Manager plugin. Confirm the view disappears from the menu
      and the panel. Click a project file path in the conversation; the host
      should enable the bundled plugin and open that file in its view.
