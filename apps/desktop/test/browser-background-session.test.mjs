@@ -40,7 +40,9 @@ function harness() {
             commands.push({ method, input });
             if (method === "Runtime.enable") {
               // Electron replays the page's stored console messages once the
-              // domain is enabled.
+              // domain is enabled, as events that reach the client after the
+              // call rather than inside it.
+              await new Promise((resolve) => setImmediate(resolve));
               for (const text of wc.logged) {
                 wc.debugger.emit("message", {}, "Runtime.consoleAPICalled", { type: "log", args: [{ value: text }] });
               }
