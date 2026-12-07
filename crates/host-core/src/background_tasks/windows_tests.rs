@@ -256,3 +256,62 @@ async fn normal_exit_keeps_intentionally_detached_descendants() {
     let mut st = state.lock().await;
     st.shutdown();
 }
+
+/// The foreground path #2731 reports: a Bash command that starts a detached
+/// helper and then returns normally must not take the helper down with it.
+#[cfg(windows)]
+#[tokio::test]
+async fn foreground_bash_normal_exit_keeps_detached_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested_pid_file = dir.path().join("nested-pid.txt");
+    let ps_path = |path: &std::path::Path| path.display().to_string().replace('\\', "/");
+
+    let nested_script = dir.path().join("nested.ps1");
+    std::fs::write(
+        &nested_script,
+        format!(
+            "[System.IO.File]::WriteAllText('{}', $PID); Start-Sleep -Seconds 120",
+            ps_path(&nested_pid_file)
+        ),
+    )
+    .unwrap();
+    let command_script = dir.path().join("command.ps1");
+    std::fs::write(
+        &command_script,
+        format!(
+            "Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{}'; \
+             Start-Sleep -Seconds 1",
+            ps_path(&nested_script),
+        ),
+    )
+    .unwrap();
+    let command = format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -File '{}'",
+        command_script.display()
+    );
+
+    let result = crate::tools::execute_tool(
+        Some(dir.path()),
+        None,
+        "Bash",
+        &serde_json::json!({ "command": command }),
+        60_000,
+    )
+    .await;
+
+    let mut nested_pid = None;
+    for _ in 0..200 {
+        nested_pid = read_pid(&nested_pid_file);
+        if nested_pid.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let nested_pid = nested_pid.expect("the command must launch its detached helper");
+    let _nested_guard = NestedPidGuard(nested_pid);
+    assert!(result.ok, "bash failed: {:?}", result.content);
+    assert!(
+        process_running(nested_pid),
+        "the detached helper must survive a normal foreground Bash exit"
+    );
+}
