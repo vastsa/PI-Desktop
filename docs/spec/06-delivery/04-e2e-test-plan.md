@@ -381,10 +381,12 @@ identify the platform validation still needed.
 | C — Conversation & stream (loop context ownership) | E2E-RUNTIME-loop-context-ownership |
 | C / F / Quality — Transcript invalid UTF-8 recovery | E2E-TRANSCRIPT-invalid-utf8-window-remains-readable |
 | Quality (loop context ownership) | E2E-RUNTIME-loop-context-ownership |
+| E / G / Quality — Stateful HTTP MCP session recovery (Maintenance) | E2E-MCP-HTTP-session-expiry |
 | G — Plugin host lifecycle (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the
 Codex parity decisions in [decisions-log §D](../08-meta/decisions-log.md)

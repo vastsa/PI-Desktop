@@ -866,12 +866,18 @@ journeys cover successful reads, saves and directory browsing.
   before UI mounting. Close C and try unknown/closed targets. Exercise every
   Browser API through real concurrent plugin invocations with spoofed argument
   identities. Restore missing renderer tabs while the panel is collapsed.
+  Open a guarded page that closes itself when console timing reveals an enabled
+  `Runtime` domain; snapshot, fill, click, evaluate and read its console, then
+  enable `Runtime` through raw CDP.
 - **Expected**: A's actions, pixels and screenshot path belong to A; B is
   unchanged and remains the only visible guest. No background action reveals
   a page. Renderer reload retains native identity and inputs. C executes before
   mounting. Unknown/closed targets fail without fallback. Restored tabs are
   scoped, duplicate-free and do not reopen or replace a user's selected resource.
   Hidden backing hosts remain invisible and release with the last parked page.
+  The guarded page stays open through every host operation and closes only
+  after the explicit `Runtime.enable`; later operations on it fail with
+  `UNAVAILABLE`.
 - **Automation**: `node scripts/e2e-browser-background.mjs`,
   `browser-background-session.test.mjs`, `browser-tab-restore.test.mjs`,
   `browser-capture-resize.test.mjs`, and `plugin-tool-invocations.test.mjs`.
@@ -1099,10 +1105,13 @@ journeys cover successful reads, saves and directory browsing.
   is outside the project root, or targets the root itself, keeps the root chain
   rather than clearing the project instructions; instruction files are still
   read only from inside the root. A fixture-backed sidecar run verifies that a
-  nested read applies nested rules and a following attachment read restores the
-  root rules without loading an outside `AGENTS.md`. If path-specific resolution exceeds its
+  nested read delivers the nested rules with its result, the system prompt keeps
+  the root rules, and a following attachment read adds nothing and never loads
+  an outside `AGENTS.md`. Within one turn, reads in different directories and a
+  root `AGENTS.md` edited mid-turn leave the provider-bound system messages
+  unchanged; each new or edited entry arrives once in a tool result (#2795). If path-specific resolution exceeds its
   two-second deadline or the host is unavailable, the
-  file tool continues with the base chain and does not retain a sibling
+  file tool continues with the base chain and delivers no sibling
   directory's rules. Repeated file tools in the same directory during one
   prompt reuse one path-resolution claim; the next prompt resolves again so
   changed instruction files are observed. The resolver uses the session-bound
@@ -1728,6 +1737,9 @@ journeys cover successful reads, saves and directory browsing.
      `file:` tab.
   7. Click a conversation reference to `src/example.ts:42`. Confirm the host
      `file:` tab opens at line 42 even though the File Manager plugin is enabled.
+     Repeat with `sample.txt:2` containing a long sentence and an unbroken token
+     on line 2. Narrow the Work panel. Verify the preview lands on source line 2,
+     wraps both kinds of text without horizontal scrolling, and preserves indentation.
   8. Disable the File Manager plugin. Confirm the view disappears from the menu
      and the panel. Click a project file path in the conversation; the host
      should enable the bundled plugin and open that file in its view.
@@ -2455,6 +2467,27 @@ are withdrawn with ADR 0165.
   failed assistant before compaction, and reuse one visible assistant message
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
+
+## E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix: Idle runtimes are released and rebuild without a cache reset (#2798)
+
+- Fixture: production AgentSidecar and isolated Host, official Pi Flash binding
+  with thinking, and a child-process fetch boundary redirected to local HTTP/SSE.
+  The harness persists assistant and tool rows by Electron main's rules.
+- Run a two-turn session whose first turn reads a workspace file, so its history
+  holds thinking, a tool call, and a tool result; its runtime is kept.
+- Run the same first turn in a second session. While the first session has a
+  turn in flight, release idle runtimes: only the second session is released,
+  stderr records the release, and the sidecar reports one live runtime.
+- Send the second session its next prompt. The sidecar rebuilds its runtime from
+  the transcript, and the first request of the new turn extends the last request
+  of the earlier turn byte for byte with the same tool declarations, as the kept
+  session's does.
+- Automated: `pnpm test:e2e:sidecar-idle-release` with built
+  shared/host-runtime/agent-runtime and the candidate Host binary;
+  `idle-runtimes.test.ts` covers the TTL, in-flight requests, pins, and release
+  races; `pi-anthropic-message-threads.test.ts` covers the message thread a
+  rebuilt runtime continues. The release RPC used by the fixture exists only
+  under `PI_DESKTOP_PLAN_UI_PROBE=1`.
 
 ## E2E-262: Transcript positioned file references open and scroll the host file viewer
 

@@ -1269,6 +1269,10 @@ overflows, even before hover; short lists have no scrollbar. Long labels stay
 ellipsized without horizontal scrolling, and wheel input at either end does
 not chain into the surrounding shell.
 
+The Work panel's read-only file viewer wraps source text to the available
+width, including long tokens without spaces. Original line breaks,
+indentation, and line-link targets are preserved.
+
 ### 5.2.1 Light-theme surface
 
 - Panel body uses quiet inset paper (`#fafafa`); the 46px header band and tool
