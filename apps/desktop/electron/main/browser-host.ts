@@ -571,14 +571,22 @@ export class BrowserHost {
     const wc = this.requireWebContents(page);
     return withCdpDeadline(page, wc, () => page.cdp.evaluate(wc, expression), "evaluate");
   }
-  console(limit?: number, sessionId?: string, tabId?: string): { messages: ReturnType<BrowserCdp["console"]> } {
+  async console(
+    limit?: number,
+    sessionId?: string,
+    tabId?: string,
+  ): Promise<{ messages: ReturnType<BrowserCdp["console"]> }> {
     const page = this.operationPage(sessionId, tabId);
     if (!page.started) return { messages: [] };
     const wc = this.requireWebContents(page);
-    // Capturing console messages requires the interactive domains; reading
-    // the console is an explicit user intent, so the escalation is fine.
-    void page.cdp.attach(wc, { interactive: true });
-    return { messages: page.cdp.console(limit) };
+    // Capturing console messages requires the interactive domains, and a
+    // passive attachment has not enabled them yet. Enabling them replays what
+    // the page logged meanwhile, so the read waits for the escalation instead
+    // of answering an empty buffer.
+    return withCdpDeadline(page, wc, async () => {
+      await page.cdp.attach(wc, { interactive: true });
+      return { messages: page.cdp.console(limit) };
+    }, "console");
   }
   async cdpCommand(method: string, params?: unknown, sessionId?: string, tabId?: string): Promise<unknown> {
     const page = this.currentPage(sessionId, tabId);

@@ -27,6 +27,8 @@ function harness() {
         id: panes.length + 1,
         clicks: 0,
         value: "",
+        // What the page printed to its console so far.
+        logged: [],
         isDestroyed: () => pane.disposed,
         getURL: () => state?.url ?? "",
         getTitle: () => state?.title ?? "",
@@ -36,6 +38,13 @@ function harness() {
           detach() { attached = false; },
           async sendCommand(method, input = {}) {
             commands.push({ method, input });
+            if (method === "Runtime.enable") {
+              // Electron replays the page's stored console messages once the
+              // domain is enabled.
+              for (const text of wc.logged) {
+                wc.debugger.emit("message", {}, "Runtime.consoleAPICalled", { type: "log", args: [{ value: text }] });
+              }
+            }
             if (method === "Accessibility.getFullAXTree") return {
               nodes: [{ nodeId: "1", role: { value: "button" }, name: { value: wc.getTitle() }, backendDOMNodeId: wc.id }],
             };
@@ -118,7 +127,7 @@ test("background Browser actions stay on the invoking session while another page
   const shot = await h.host.screenshot({}, "A");
   assert.equal(Buffer.from(shot.data, "base64").toString(), "https://fixture.invalid/a");
   await h.host.cdpCommand("Page.enable", {}, "A");
-  assert.deepEqual(h.host.console(10, "A"), { messages: [] });
+  assert.deepEqual(await h.host.console(10, "A"), { messages: [] });
   assert.equal(a.wc.clicks, 1);
   assert.equal(a.wc.value, "A's draft");
   assert.equal(b.wc.clicks, 0);
@@ -290,4 +299,26 @@ test("hidden native-view offsets cannot send a Browser click outside the page", 
   a.wc.hiddenBoxOffset = true;
   await h.host.click("e1", "A");
   assert.equal(a.wc.clicks, 1, "click must use the target element's page-relative point");
+});
+
+test("a console read after a passive snapshot returns what the page logged meanwhile", async (t) => {
+  const h = harness();
+  t.after(() => h.host.dispose());
+  const a = await open(h, "A", "a", "https://fixture.invalid/a");
+  a.wc.logged.push("before the first attach");
+  await h.host.snapshot("A");
+  const enabled = (method) => a.commands.filter((command) => command.method === method).length;
+  assert.equal(enabled("Runtime.enable"), 0, "a snapshot attaches without the console domains");
+  a.wc.logged.push("while the attachment was passive");
+
+  // The read escalates and waits: enabling Runtime replays both lines.
+  const read = await h.host.console(10, "A");
+  assert.equal(enabled("Runtime.enable"), 1, "the read escalates the attachment");
+  assert.deepEqual(read.messages.map((message) => message.text), [
+    "before the first attach",
+    "while the attachment was passive",
+  ]);
+  // A later read answers from the buffer without escalating again.
+  assert.deepEqual((await h.host.console(10, "A")).messages.length, 2);
+  assert.equal(enabled("Runtime.enable"), 1);
 });

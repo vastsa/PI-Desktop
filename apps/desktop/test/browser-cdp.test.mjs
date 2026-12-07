@@ -204,8 +204,9 @@ test("read-only operations attach passively; page-driving operations escalate", 
   // The generic passthrough infers the tier from the method prefix.
   assert.match(cdpSource, /interactive: methodIsInteractive\(method\)/);
   assert.match(cdpSource, /const INTERACTIVE_CDP_PREFIXES = \["Runtime\.", "Console\.", "DOM\.", "Input\.", "Emulation\."\]/);
-  // Reading the console needs message capture, so it escalates too.
-  assert.match(hostSource, /page\.cdp\.attach\(wc, \{ interactive: true \}\)/);
+  // Reading the console needs message capture, so it escalates too, and it
+  // waits for the escalation instead of answering an empty buffer.
+  assert.match(hostSource, /await page\.cdp\.attach\(wc, \{ interactive: true \}\);\s*return \{ messages: page\.cdp\.console\(limit\) \}/);
 });
 
 /** A guest whose debugger records every command; a test can hold or reject one. */
