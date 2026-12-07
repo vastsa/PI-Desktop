@@ -115,6 +115,9 @@ jobs:
       - name: Test visualization paths and lifecycle on Windows
         run: cargo test -p host-core --locked visualization
 
+      - name: Test background task detach behavior on Windows
+        run: cargo test -p host-core --locked background_tasks::windows_tests
+
       - name: Build host-core
         run: cargo build -p host-core --locked
 
