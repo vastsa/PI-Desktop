@@ -1909,10 +1909,11 @@ uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`
 root to the target directory, so the closest file appears last and takes
 precedence. The initial chain targets the project root. Before a `Read`,
 `Write`, `Edit`, or `BrowserPreview` call, the sidecar asks Electron main to
-resolve the target path and replaces the active instruction section with that
-path's complete chain before the tool executes. This keeps rules lazy and
-prevents sibling-directory rules from persisting after the agent moves to a
-different file tree.
+resolve the target path's complete chain before the tool executes. This keeps
+rules lazy. A delegate replaces its instruction section with that chain. The
+parent keeps its system prompt, so the cached request prefix survives, and
+receives the chain's new or changed entries with the next tool result; the
+block names the directories they apply to.
 
 The session-bound project root is passed with the runtime launch metadata and
 registered by Electron main before each prompt or compaction request. The
@@ -1925,8 +1926,8 @@ effect without a stale cross-message cache.
 Path-specific resolution is best-effort and has a 2-second deadline. If the
 resolver or its host RPC is unavailable or exceeds that deadline, the file
 tool continues with the runtime's base/root chain rather than waiting for the
-general host RPC timeout. A failed resolution never leaves a previously
-resolved sibling-directory chain active.
+general host RPC timeout. A failed resolution delivers nothing new, and a
+delegate never keeps a previously resolved sibling-directory chain active.
 
 All discovery stays within the session project root. A target path outside the
 project root, or the root path itself, resolves to the root's own chain instead
@@ -1941,7 +1942,12 @@ notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
 The sidecar never reads workspace instructions directly. A changed root chain
 recreates an idle runtime on its next prompt; nested instructions are resolved
-again when a relevant file tool runs. The resolver's timeout and fallback
+again when a relevant file tool runs. The parent's system prompt keeps the chain
+it started with: entries of a resolved chain that are new or changed reach the
+model once, in a `<project-instructions>` block appended to the next tool
+result, and compaction makes them eligible again (ADR
+project-instruction-updates, #2795). Delegates still switch their own prompt to
+the chain of the path they touch. The resolver's timeout and fallback
 are operational safeguards; they do not emit a separate timing log record.
 
 Settings provides dedicated management for the fixed global path. The Projects
