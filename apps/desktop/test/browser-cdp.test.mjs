@@ -219,7 +219,7 @@ test("a caller waits for the attach to finish before it uses the guest", async (
   }
   await new Promise((settle) => setTimeout(settle, 25));
   assert.equal(settled, 0, "every caller waits for the attach");
-  assert.equal(guest.sent("Runtime.enable"), 1, "one attach is shared");
+  assert.equal(guest.sent("Console.enable"), 1, "one attach is shared");
   assert.equal(guest.sent("Input.insertText"), 0, "no input is issued before focus emulation is ready");
 
   focus.resolve({});
@@ -250,40 +250,40 @@ test("a rejected enable rejects the caller and the next call attaches again", as
   assert.equal(attempts, 2);
   const methods = guest.commands.map((command) => command.method);
   assert.deepEqual(methods, [
-    "Runtime.enable", "Console.enable",
-    "Runtime.enable", "Console.enable", "Page.enable", "DOM.enable", "Accessibility.enable",
+    "Console.enable",
+    "Console.enable", "Page.enable", "DOM.enable", "Accessibility.enable",
     "Emulation.setFocusEmulationEnabled", "Input.insertText",
   ]);
 });
 
 test("a retired attach sends nothing further and rejects its caller", async () => {
   const guest = mockedGuest();
-  const retiredRuntime = deferred();
-  const ownRuntime = deferred();
-  let runtimeEnables = 0;
-  guest.onCommand("Runtime.enable", () => {
-    runtimeEnables += 1;
-    return runtimeEnables === 1 ? retiredRuntime.promise : ownRuntime.promise;
+  const retiredConsole = deferred();
+  const ownConsole = deferred();
+  let consoleEnables = 0;
+  guest.onCommand("Console.enable", () => {
+    consoleEnables += 1;
+    return consoleEnables === 1 ? retiredConsole.promise : ownConsole.promise;
   });
   const cdp = new BrowserCdp();
   const retired = cdp.attach(guest.wc).catch((error) => error);
-  await until(() => guest.sent("Runtime.enable") === 1);
+  await until(() => guest.sent("Console.enable") === 1);
   cdp.detach(guest.wc);
   const own = cdp.attach(guest.wc);
-  await until(() => guest.sent("Runtime.enable") === 2);
+  await until(() => guest.sent("Console.enable") === 2);
 
   // The retired attach's first command comes back while the replacement is
   // still waiting for its own.
-  retiredRuntime.resolve({});
+  retiredConsole.resolve({});
   const error = await retired;
   assert.match(error.message, /attachment was replaced/);
   assert.deepEqual(
     guest.commands.map((command) => command.method),
-    ["Runtime.enable", "Runtime.enable"],
+    ["Console.enable", "Console.enable"],
     "a retired attach sends nothing to the replacement",
   );
 
-  ownRuntime.resolve({});
+  ownConsole.resolve({});
   await own;
   assert.equal(cdp.isAttached(guest.wc), true);
   assert.equal(guest.sent("Emulation.setFocusEmulationEnabled"), 1);

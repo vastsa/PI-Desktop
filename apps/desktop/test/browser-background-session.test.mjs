@@ -38,13 +38,13 @@ function harness() {
           detach() { attached = false; },
           async sendCommand(method, input = {}) {
             commands.push({ method, input });
-            if (method === "Runtime.enable") {
+            if (method === "Console.enable") {
               // Electron replays the page's stored console messages once the
               // domain is enabled, as events that reach the client after the
               // call rather than inside it.
               await new Promise((resolve) => setImmediate(resolve));
               for (const text of wc.logged) {
-                wc.debugger.emit("message", {}, "Runtime.consoleAPICalled", { type: "log", args: [{ value: text }] });
+                wc.debugger.emit("message", {}, "Console.messageAdded", { message: { level: "log", text } });
               }
             }
             if (method === "Accessibility.getFullAXTree") return {
@@ -154,7 +154,7 @@ test("host Browser operations do not enable the page-observable Runtime domain",
   assert.equal(await h.host.evaluate("document.title", "A"), "https://fixture.invalid/a");
   await h.host.screenshot({}, "A");
   await h.host.screenshot({ fullPage: true }, "A");
-  h.host.console(10, "A");
+  await h.host.console(10, "A");
   await settled();
   const methods = a.commands.map(({ method }) => method);
   assert.equal(methods.includes("Runtime.enable"), false, methods.join(", "));
@@ -164,7 +164,7 @@ test("host Browser operations do not enable the page-observable Runtime domain",
 
   a.wc.debugger.emit("message", {}, "Console.messageAdded", { message: { level: "warning", text: "kept" } });
   assert.deepEqual(
-    h.host.console(10, "A").messages.map(({ type, text }) => ({ type, text })),
+    (await h.host.console(10, "A")).messages.map(({ type, text }) => ({ type, text })),
     [{ type: "warning", text: "kept" }],
   );
 });
@@ -346,5 +346,5 @@ test("a console read answers what the page logged before the guest was attached"
   ]);
   // A later read answers from the buffer without attaching again.
   assert.equal((await h.host.console(10, "A")).messages.length, 2);
-  assert.equal(a.commands.filter((command) => command.method === "Runtime.enable").length, 1);
+  assert.equal(a.commands.filter((command) => command.method === "Console.enable").length, 1);
 });
