@@ -5,7 +5,7 @@ import {
   type BrowserWindow,
   type WebContents,
 } from "electron";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { builtinWindowBackground } from "@pi-desktop/shared";
 import { PLUGIN_VIEW_ACTIVATE, PLUGIN_VIEW_STANDBY_QUERY } from "../shared/plugin-view-standby";
 import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
@@ -249,8 +249,11 @@ export class PluginViewHost {
     return this.views.has(liveViewKey(pluginId, viewId, instance));
   }
 
-  isVisibleViewSender(senderId: number | undefined, key: string): boolean {
-    return senderId !== undefined && this.visibleKey === key && this.views.get(key)?.view.webContents.id === senderId;
+  isVisibleViewSender(senderId: number | undefined, key: string, htmlPath?: string): boolean {
+    const entry = this.views.get(key);
+    return senderId !== undefined && this.visibleKey === key &&
+      entry?.view.webContents.id === senderId &&
+      (htmlPath === undefined || resolve(entry.htmlPath) === resolve(htmlPath));
   }
 
   /**

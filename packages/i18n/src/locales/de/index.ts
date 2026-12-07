@@ -218,6 +218,7 @@ export const de = {
     "versionLabel": "Version {{version}}",
     "currentBadge": "Aktuelles",
     "availableBadge": "Verfügbares Update",
+    download: "Update herunterladen",
     "manualHint": "Laden Sie die neue Version von der Release-Seite herunter.",
     "error": "Konnte nicht nach Updates suchen: {{message}}",
     "dismiss": "Verwerfen",

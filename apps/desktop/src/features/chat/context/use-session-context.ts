@@ -5,8 +5,14 @@ import { readSessionGitContext, readSessionContextFiles } from "../../../lib/ses
 import { isRemoteSession, sessionAllows } from "../../../lib/remote-session-safety";
 import { readContextCards } from "../../../plugins/context-cards/api";
 import { useAppStore } from "../../../stores/app-store";
+import { stableContextRows } from "./context-rows";
 import { contextDelegates } from "./session-delegates";
 import { useWorktreeUi } from "../../worktree/worktree-ui-store";
+
+type AppStoreState = ReturnType<typeof useAppStore.getState>;
+
+/** A running tool has not changed files or the checkout yet; its end does. */
+const settledTool = (row: UiMessage) => row.role === "tool" && row.toolStatus !== "running";
 
 export function supportsSessionContext(session?: SessionSummary): session is SessionSummary {
   return !!session && !isRemoteSession(session) && session.source !== "pi-native" && !session.id.startsWith("native-pi:")
@@ -26,7 +32,9 @@ function source<T>(name: string, read: () => Promise<T>) {
 
 export function useSessionContext(session: SessionSummary, messages: readonly UiMessage[], running: boolean) {
   const id = session.id;
-  const live = useAppStore(state => state.messages);
+  // Streaming replies replace the transcript every frame without touching a
+  // context row; keep the previous reference so they cost no render or rescan.
+  const live = useAppStore(useMemo(() => stableContextRows((state: AppStoreState) => state.messages), []));
   const [focus, setFocus] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const plugins = useAppStore(state => state.plugins);
@@ -42,8 +50,9 @@ export function useSessionContext(session: SessionSummary, messages: readonly Ui
     if (changed?.sessionId === id && Array.isArray(changed.cards)) setHints(changed.cards);
   }), [id]);
   const revisionOf = useMemo(createReviewHistoryRevision, []);
-  const reviewRevision = useMemo(() => revisionOf(live.filter(row => row.toolName === "Write" || row.toolName === "Edit" || row.toolName === "Bash")), [live, revisionOf]);
-  const shellRevision = useMemo(() => live.filter(row => row.role === "tool" && row.toolName === "Bash")
+  const reviewRevision = useMemo(() => revisionOf(live.filter(row => settledTool(row) &&
+    (row.toolName === "Write" || row.toolName === "Edit" || row.toolName === "Bash"))), [live, revisionOf]);
+  const shellRevision = useMemo(() => live.filter(row => settledTool(row) && row.toolName === "Bash")
     .map(row => `${row.id}:${row.toolStatus}`).join("|"), [live]);
   const git = useMemo(() => source("git", () => readSessionGitContext(id)), [id, attempt, focus, running, shellRevision, worktreeRevision, session.worktree?.status, session.worktree?.branch]);
   const files = useMemo(() => source("review", () => readSessionContextFiles(id)), [id, attempt, reviewRevision, running]);

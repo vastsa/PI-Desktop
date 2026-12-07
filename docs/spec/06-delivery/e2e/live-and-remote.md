@@ -547,9 +547,10 @@ browser milestones are scheduled.
   Opening a listed remote session keeps it inside its host project group,
   because the attach snapshot reports the same `projectId` as the session list;
   that group's disclosure collapses and restores its rows exactly like a local
-  project group. Host groups appear below the local ones under their own
-  `Remote` heading, hide it when the host has no group left, and keep their
-  order when a conversation in another host project is opened.
+  project group, and its header sits on the same title rail as a local one.
+  Host groups appear below the local ones under their own `Remote` heading, hide
+  it when the host has no group left, and keep their order when a conversation
+  in another host project is opened.
   The local session is untouched throughout.
 - **Specs linked**: `02-architecture/05-remote-agent-control.md` §§5.2 and
   6.3, `03-runtime/19-remote-agent-control-protocol.md` §§6.2, 9.4, and
@@ -828,6 +829,8 @@ fixtures; do not use a user's running instance.
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
   message. Work runs in B, not A; the other client continues the same ID/history.
+  When the phone's turn ends, Desktop's open B shows the phone prompt; a turn
+  started on Desktop ends without reloading Desktop's open conversation.
   Concurrent sends never start two active turns in a session. A losing send is
   queued only by request; otherwise its client sees busy and keeps the draft.
   Canceled work never runs and stop preserves partial output. Paging older
