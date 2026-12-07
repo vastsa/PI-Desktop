@@ -140,6 +140,35 @@ test("background Browser actions stay on the invoking session while another page
   assert.deepEqual(h.reveals, []);
 });
 
+// An enabled Runtime domain is observable from the page: console arguments get
+// inspector previews, so a large console.table becomes measurably slower, and
+// anti-debugging scripts close the tab in response (#2599). Host operations use
+// Runtime methods directly and read the console through the Console domain.
+test("host Browser operations do not enable the page-observable Runtime domain", async (t) => {
+  const h = harness();
+  t.after(() => h.host.dispose());
+  const a = await open(h, "A", "a", "https://fixture.invalid/a");
+  await h.host.snapshot("A");
+  await h.host.click("e1", "A");
+  await h.host.fill("e1", "A's draft", "A");
+  assert.equal(await h.host.evaluate("document.title", "A"), "https://fixture.invalid/a");
+  await h.host.screenshot({}, "A");
+  await h.host.screenshot({ fullPage: true }, "A");
+  h.host.console(10, "A");
+  await settled();
+  const methods = a.commands.map(({ method }) => method);
+  assert.equal(methods.includes("Runtime.enable"), false, methods.join(", "));
+  assert.equal(methods.includes("Console.enable"), true, methods.join(", "));
+  assert.equal(a.wc.clicks, 1);
+  assert.equal(a.wc.value, "A's draft");
+
+  a.wc.debugger.emit("message", {}, "Console.messageAdded", { message: { level: "warning", text: "kept" } });
+  assert.deepEqual(
+    h.host.console(10, "A").messages.map(({ type, text }) => ({ type, text })),
+    [{ type: "warning", text: "kept" }],
+  );
+});
+
 test("hiding or unmounting browser chrome does not interrupt an owned page", async (t) => {
   const h = harness();
   t.after(() => h.host.dispose());

@@ -214,7 +214,12 @@ export class BrowserCdp {
   }
 
   private async enableDomains(wc: WebContents, current: () => boolean): Promise<void> {
-    await this.ownedCommand(wc, current, "Runtime.enable");
+    // Runtime.enable stays off: it makes the page observable (console
+    // arguments gain inspector previews, so a large console.table becomes
+    // measurably slower) and anti-debugging pages close their own tab in
+    // response. Runtime.evaluate/callFunctionOn work without it, and
+    // Console.enable delivers the console, including messages logged before
+    // this attach.
     await this.ownedCommand(wc, current, "Console.enable");
     await this.ownedCommand(wc, current, "Page.enable");
     await this.ownedCommand(wc, current, "DOM.enable");
