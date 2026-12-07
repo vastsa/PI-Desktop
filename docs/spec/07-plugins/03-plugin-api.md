@@ -1247,6 +1247,12 @@ The same view moves back to the side panel on show; closing the last parked page
 releases the backing window. Host-only focus emulation and page-relative target
 coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
+Host Browser operations never enable the page-observable `Runtime` domain:
+`evaluate`, `click` and `fill` call `Runtime` methods directly, and `console`
+reads the `Console` domain, which also replays messages the current document
+logged before the first attach. The console-timing check that anti-debugging
+pages use to close their own tab therefore does not see the host (#2599). A plugin that
+sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
