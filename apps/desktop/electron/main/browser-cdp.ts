@@ -172,7 +172,12 @@ export class BrowserCdp {
       if (this.messages.length > MAX_CONSOLE_MESSAGES) this.messages.shift();
     };
     wc.debugger.on("message", this.onDebuggerMessage);
-    await wc.debugger.sendCommand("Runtime.enable");
+    // Runtime.enable stays off: it makes the page observable (console
+    // arguments gain inspector previews, so a large console.table becomes
+    // measurably slower) and anti-debugging pages close their own tab in
+    // response. Runtime.evaluate/callFunctionOn work without it, and
+    // Console.enable delivers the console, including messages logged before
+    // this attach.
     await wc.debugger.sendCommand("Console.enable");
     await wc.debugger.sendCommand("Page.enable");
     await wc.debugger.sendCommand("DOM.enable");
