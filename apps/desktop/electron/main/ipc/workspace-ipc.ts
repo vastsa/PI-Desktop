@@ -262,10 +262,9 @@ export function registerWorkspaceIpc({
   });
   registerProjectIdentityIpc(
     { handle },
-    host ? async () => {
-      if (!host) throw new Error("host unavailable");
-      return host.call("projects.list");
-    } : null,
+    // #2664 review (TS2345): pass a getter for the current Host. `host` is
+    // reassigned on every handle call, so resolve it at call time.
+    () => host,
   );
   handle(IPC.invoke.projectGroupList, async () => {
     if (!host) throw new Error("host unavailable");
