@@ -5,10 +5,11 @@ import { parseMcpServerIds, parseMcpToolNames } from "./mcp-tool-selection.js";
  * Host access is proxied through main (single host-core process).
  */
 import { randomUUID } from "node:crypto";
-import type { ModelAuth } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, type ModelAuth } from "@earendil-works/pi-ai";
 import { ParentHostProxy } from "./parent-host-proxy.js";
 import { visionFromModelConfig } from "./model-capabilities.js";
 import { restoreSessionHistory } from "./session-history-restore.js";
+import { IDLE_RUNTIME_SWEEP_MS, IdleRuntimes } from "./idle-runtimes.js";
 import { classifyAgentError } from "./agent-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
 import {
@@ -74,6 +75,13 @@ const runtimes: RuntimeMap = new Map();
 let cacheWarmingSessionId: string | undefined;
 let cacheWarmingEnabled = false;
 let cacheWarmingWaitAllowed = false;
+/** Runtimes that hold trusted-extension state and commands, which a rebuild would lose. */
+const extensionRuntimes = new WeakSet<DesktopAgentRuntime>();
+const idleRuntimes = new IdleRuntimes(runtimes, {
+  isPinned: (sessionId, runtime) => sessionId === cacheWarmingSessionId || extensionRuntimes.has(runtime),
+  log: (message) => console.error(message),
+});
+setInterval(() => void idleRuntimes.release(), IDLE_RUNTIME_SWEEP_MS).unref();
 const hostProxy = new ParentHostProxy();
 const testRuntimeIds = new WeakMap<DesktopAgentRuntime, string>();
 function testRuntimeIdentity(sessionId: string) {
@@ -353,6 +361,7 @@ async function runtimeFor(
     onDiagnostic: (diagnostic) => notify("agent.diagnostic", diagnostic),
   });
   runtimes.set(sessionId, runtime);
+  if (trustedExtensions.length > 0 || provider.extensionAgentKey) extensionRuntimes.add(runtime);
   runtime.setCacheWarmingForeground(sessionId === cacheWarmingSessionId);
   runtime.setCacheWarmingEnabled(cacheWarmingEnabled);
   runtime.setCacheWarmingWaitAllowed(cacheWarmingWaitAllowed);
@@ -460,6 +469,12 @@ async function handle(method: string, params: any): Promise<unknown> {
     case "agent.testRuntimeIdentity": {
       return testRuntimeIdentity(String(params.sessionId ?? ""));
     }
+    case "agent.testReleaseIdleRuntimes": {
+      if (process.env.PI_DESKTOP_PLAN_UI_PROBE !== "1") {
+        throw Object.assign(new Error("test runtime release RPC is unavailable"), { rpcCode: -32601 });
+      }
+      return { released: await idleRuntimes.release(0) };
+    }
     case "agent.setCacheWarmingSession": {
       const sessionId = typeof params?.sessionId === "string" ? params.sessionId : undefined;
       const wantsWait = params?.waitAllowed === true;
@@ -512,7 +527,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
-      const runtime = await runtimeFor(params, content, modeTurn);
+      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn));
       const userMessageId =
         typeof params.userMessageId === "string" && params.userMessageId
           ? params.userMessageId
@@ -530,7 +545,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         ...(params.sessionMessage ? { sessionMessage: params.sessionMessage as SessionMessageOrigin } : {}),
         ...(modeTurn ? { modeTurn } : {}),
       };
-      void runtime.prompt(prompt, userMessageId, turnId).catch((err) => {
+      void idleRuntimes.during(sessionId, () => runtime.prompt(prompt, userMessageId, turnId)).catch((err) => {
         // Rejected-prompt path (pre-flight/transport failures). Streamed
         // provider errors surface via stopReason "error" and are classified
         // and emitted by the runtime itself.
@@ -579,15 +594,15 @@ async function handle(method: string, params: any): Promise<unknown> {
           errorCode: "PLAN_EXECUTION_NOT_FOUND",
         });
       }
-      const runtime = await runtimeFor({
+      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor({
         ...params,
         sessionId,
         mode: "agent",
         // Approved plans always execute as the builtin Agent.
         modeDefinition: undefined,
         turnId,
-      });
-      void runtime.executeApprovedPlan(execution, turnId).catch((err) => {
+      }));
+      void idleRuntimes.during(sessionId, () => runtime.executeApprovedPlan(execution, turnId)).catch((err) => {
         notify("agent.event", {
           sessionId,
           turnId,
@@ -601,8 +616,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       return { accepted: true, turnId };
     }
     case "agent.compact": {
-      const runtime = await runtimeFor(params);
-      await runtime.compactManually();
+      await idleRuntimes.during(String(params.sessionId), async () => (await runtimeFor(params)).compactManually());
       return { accepted: true };
     }
     case "agent.abort": {
@@ -693,7 +707,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       if (runtime) {
         await runtime.dispose();
         runtimes.delete(sessionId);
-      }
+      } else cleanupSessionResources(sessionId); // An idle release kept the provider state.
       return { ok: true };
     }
     default:
