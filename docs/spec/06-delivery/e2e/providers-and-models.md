@@ -50,8 +50,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned
