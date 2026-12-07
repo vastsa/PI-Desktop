@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import fsp from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
   ErrorCodes,
@@ -6,10 +6,9 @@ import {
   PROJECT_IDENTITY_MAX_INPUTS,
   type ProjectRecord,
 } from "@pi-desktop/shared";
+import type { IpcRegistrar } from "./types";
 
-type IdentityRegistrar = {
-  handle: (channel: string, fn: (...args: any[]) => Promise<any>) => void;
-};
+type IdentityRegistrar = Pick<IpcRegistrar, "handle">;
 
 type IdentityHostGetter = () => { call: (method: string) => Promise<unknown> } | null;
 
@@ -40,9 +39,43 @@ function admissionKey(path: string): string {
 
 type ProjectRowCache = {
   signature: string;
-  byReal: Map<string, ProjectRecord>;
+  /** Approved rows, in `projects.list` order. */
+  rows: ProjectRecord[];
+  /** Case-folded admission key of every approved row (no filesystem work). */
   admissions: Set<string>;
+  /** Rows already probed natively: row index → realpath. */
+  realByIndex: Map<number, string>;
 };
+
+/**
+ * Natively probe only the approved rows whose case-folded path matches one of
+ * the requested spellings' folded keys (#2664 review): offline UNC / network
+ * roots the sidebar never asked about are never touched, so Main's libuv pool
+ * cannot be stalled by unrelated rows. `realpath` results are cached for the
+ * row-cache TTL, and the first approved row in `projects.list` order to claim
+ * a realpath wins deterministically (never `Promise.all` completion order).
+ */
+async function probeRows(
+  cache: ProjectRowCache,
+  requestedKeys: Set<string>,
+): Promise<Map<string, ProjectRecord>> {
+  await Promise.all(cache.rows.map(async (row, index) => {
+    // Probe only rows whose folded path matches a requested folded key;
+    // cache the realpath per row index (distinct case-sensitive directories
+    // can fold onto one key and must be probed independently).
+    if (!requestedKeys.has(admissionKey(row.path)) || cache.realByIndex.has(index)) return;
+    const real = await fsp.realpath(row.path).catch(() => null);
+    if (real && !cache.realByIndex.has(index)) cache.realByIndex.set(index, real);
+  }));
+  const byReal = new Map<string, ProjectRecord>();
+  // Deterministic: rows iterate in projects.list order, so two rows sharing
+  // a realpath always resolve to the first one, not a race winner.
+  cache.rows.forEach((row, index) => {
+    const real = cache.realByIndex.get(index);
+    if (real && !byReal.has(real)) byReal.set(real, row);
+  });
+  return byReal;
+}
 
 /**
  * Resolve raw persisted spellings onto Host-confirmed project identities.
@@ -68,7 +101,8 @@ export function registerProjectIdentityIpc(
 
   async function approvedRows(
     host: NonNullable<ReturnType<IdentityHostGetter>>,
-  ): Promise<ProjectRowCache> {
+    requestedKeys: Set<string>,
+  ): Promise<{ cache: ProjectRowCache; byReal: Map<string, ProjectRecord> }> {
     const { projects } = (await host.call("projects.list")) as {
       projects?: ProjectRecord[];
     };
@@ -76,24 +110,29 @@ export function registerProjectIdentityIpc(
       (project) => typeof project?.path === "string" && isAbsolute(project.path),
     );
     const signature = JSON.stringify(rows.map((project) => [project.id, project.path]));
+    let cache: ProjectRowCache;
     if (
       rowCache &&
       rowCache.signature === signature &&
       Date.now() - rowCacheAt < PROJECT_ROW_CACHE_TTL_MS
     ) {
-      return rowCache;
+      cache = rowCache;
+    } else {
+      // Admission membership is computed from the approved rows' own folded
+      // paths — no filesystem work. Only rows a request actually asks about
+      // are natively probed below (#2664 review), so an offline UNC root that
+      // the sidebar never mentions never reaches the filesystem.
+      cache = {
+        signature,
+        rows,
+        admissions: new Set(rows.map((project) => admissionKey(project.path))),
+        realByIndex: new Map(),
+      };
+      rowCache = cache;
+      rowCacheAt = Date.now();
     }
-    const byReal = new Map<string, ProjectRecord>();
-    const admissions = new Set<string>();
-    await Promise.all(rows.map(async (project) => {
-      const real = await realpath(project.path).catch(() => null);
-      if (!real) return;
-      if (!byReal.has(real)) byReal.set(real, project);
-      admissions.add(admissionKey(real));
-    }));
-    rowCache = { signature, byReal, admissions };
-    rowCacheAt = Date.now();
-    return rowCache;
+    const byReal = await probeRows(cache, requestedKeys);
+    return { cache, byReal };
   }
 
   registrar.handle(IPC.invoke.projectIdentities, async (input: { rawPaths?: unknown } = {}) => {
@@ -141,7 +180,12 @@ export function registerProjectIdentityIpc(
       seen.add(raw);
       candidates.push(raw);
     }
-    const { byReal, admissions } = await approvedRows(host);
+    // Admission precheck is computed from the folded request keys BEFORE any
+    // row probing: only approved rows a request actually names are resolved
+    // natively (#2664 review).
+    const requestedKeys = new Set(candidates.map((raw) => admissionKey(raw)));
+    const { cache, byReal } = await approvedRows(host, requestedKeys);
+    const { admissions } = cache;
     const identities: Record<string, { id: number; path: string } | null> = {};
     // The response carries only in-budget spellings: per-input refusals
     // (relative, remote, control characters, duplicates, no approved-row
@@ -163,7 +207,7 @@ export function registerProjectIdentityIpc(
         identities[raw] = null;
         return;
       }
-      const real = await realpath(raw).catch(() => null);
+      const real = await fsp.realpath(raw).catch(() => null);
       const hit = real ? byReal.get(real) : undefined;
       identities[raw] = hit ? { id: hit.id, path: hit.path } : null;
       }));

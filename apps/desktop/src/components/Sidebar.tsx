@@ -735,23 +735,31 @@ export function Sidebar({
       collectProjectIdentityInputs(openProjectPaths, workspace?.path, filtered),
     [openProjectPaths, workspace?.path, filtered],
   );
+  // The identity request is keyed on a stable string of deduplicated,
+  // Windows-shaped spellings (#2664 review): session-store updates that keep
+  // the same spelling set no longer re-issue ceil(N/256) sequential requests,
+  // and POSIX paths (whose results Main discards) never leave the renderer.
+  const identityInputKey = useMemo(() => identityInputs.join("\n"), [identityInputs]);
   useEffect(() => {
-    if (identityInputs.length === 0) {
+    if (!identityInputKey) {
       setHostIdentities([]);
       return;
     }
+    const inputs = identityInputKey.split("\n");
     let cancelled = false;
-    void resolveProjectIdentities(identityInputs).then(
+    void resolveProjectIdentities(inputs).then(
       (resolved) => {
         if (cancelled) return;
         setHostIdentities(parseHostProjectIdentities(resolved.identities));
       },
-      () => {
+      (error: unknown) => {
+        // Never silently swallow a failed identity request (#2664 review).
+        console.warn("[sidebar] project identity resolution failed", error);
         if (!cancelled) setHostIdentities([]);
       },
     );
     return () => { cancelled = true; };
-  }, [identityInputs]);
+  }, [identityInputKey]);
 
   // Raw active-project spelling; the entry key below resolves it through the
   // same Host identity the entries merge on, so an alias-restored project
@@ -1277,11 +1285,17 @@ export function Sidebar({
   const archiveSession = async (session: SessionSummary) => {
     const archived = sessionArchived(session, sessionMeta[session.id]);
     const wasActive = activeSessionId === session.id;
+    // The scope lookup goes through the Host identity key (#2664 review), so
+    // a session restored under an alias spelling finds its merged entry even
+    // though the raw spelling differs from the canonical entry key.
+    const sessionProjectKey = session.projectPath
+      ? projectEntryKey(resolveProjectIdentity(session.projectPath, hostIdentities), session.projectPath)
+      : null;
     const next =
       !archived && wasActive
-        ? session.projectPath
+        ? sessionProjectKey
           ? projectEntries
-              .find((entry) => entry.key === normalizeProjectPath(session.projectPath))
+              .find((entry) => entry.key === sessionProjectKey)
               ?.sessions.find(
                 (item) =>
                   item.id !== session.id &&
@@ -1331,7 +1345,9 @@ export function Sidebar({
     const wasActive = activeSessionId === session.id;
     const sameScope = session.projectPath
       ? projectEntries.find(
-          (entry) => entry.key === normalizeProjectPath(session.projectPath),
+          (entry) =>
+            entry.key ===
+            projectEntryKey(resolveProjectIdentity(session.projectPath, hostIdentities), session.projectPath),
         )?.sessions ?? []
       : temporarySessions;
     const next = wasActive
@@ -2025,7 +2041,7 @@ export function Sidebar({
     const sessionId = sessionIdForDragOver(event.dataTransfer, draggingSessionId);
     if (!sessionId) return;
     const dragged = sessions.find((item) => item.id === sessionId);
-    if (!dragged || normalizeProjectPath(dragged.projectPath) === entry.key) return;
+    if (!dragged || projectEntryKey(resolveProjectIdentity(dragged.projectPath, hostIdentities), dragged.projectPath) === entry.key) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     setDropProjectKey(entry.key);

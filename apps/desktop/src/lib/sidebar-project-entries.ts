@@ -42,7 +42,13 @@ export function projectEntryKey(
   return normalizeProjectPath(rawPath ?? null);
 }
 
-/** Raw sidebar spellings whose Host identity the renderer needs resolved. */
+/**
+ * Raw sidebar spellings whose Host identity the renderer needs resolved.
+ * Deduplicated, and filtered to Windows-shaped local paths (drive letters and
+ * UNC / WSL UNC forms): only those can be Host-confirmed — POSIX paths and
+ * remote ids are never resolved (`resolveProjectIdentity`), so sending them
+ * would only spend an IPC round-trip and Main-side work (#2664 review).
+ */
 export function collectProjectIdentityInputs(
   openProjectPaths: readonly string[],
   workspacePath?: string | null,
@@ -53,7 +59,19 @@ export function collectProjectIdentityInputs(
   for (const session of sessions ?? []) {
     if (session.projectPath) inputs.push(session.projectPath);
   }
-  return inputs;
+  const seen = new Set<string>();
+  const output: string[] = [];
+  for (const raw of inputs) {
+    if (typeof raw !== "string") continue;
+    const value = raw.trim();
+    if (!value || seen.has(value)) continue;
+    // Windows-shaped local spellings only: drive-letter paths and UNC
+    // (`//server/share`, `\\server\share`) forms.
+    if (!/^[A-Za-z]:[\\/]/.test(value) && !/^[\\/]{2}/.test(value)) continue;
+    seen.add(value);
+    output.push(value);
+  }
+  return output;
 }
 
 /** Flatten Main's `{ raw: hit }` resolve result into identity records. */
@@ -65,6 +83,29 @@ export function parseHostProjectIdentities(
     if (hit) identities.push({ raw, id: hit.id, path: hit.path });
   }
   return identities;
+}
+
+/**
+ * Merge saved project preferences for the two spellings of one confirmed
+ * project: the Host-confirmed path's meta wins where it has a value, and the
+ * alias spelling's meta fills every field the Host key does not carry (#2664
+ * review). A #2663 user saved pins, custom names, order and collapsed /
+ * archived flags under the alias spelling; without this merge those records
+ * stop applying once the spelling is confirmed and the old data is orphaned.
+ */
+function mergeEntryMeta(
+  base: ProjectMeta | undefined,
+  alias: ProjectMeta | undefined,
+): ProjectMeta {
+  if (!base) return alias ? { ...alias } : {};
+  if (!alias) return { ...base };
+  const merged: ProjectMeta = { ...alias };
+  if (base.name !== undefined) merged.name = base.name;
+  if (base.pinned !== undefined) merged.pinned = base.pinned;
+  if (base.archived !== undefined) merged.archived = base.archived;
+  if (base.collapsed !== undefined) merged.collapsed = base.collapsed;
+  if (base.order !== undefined) merged.order = base.order;
+  return merged;
 }
 
 function projectName(path: string, fallback?: string) {
@@ -130,7 +171,14 @@ export function buildProjectEntries(input: ProjectEntriesInput): ProjectEntry[] 
       if (branch && !existing.branch) existing.branch = branch;
       return;
     }
-    const meta = lookupProjectMeta(projectMeta, path) ?? {};
+    // Saved project settings must keep applying to the merged entry (#2664
+    // review): a user may have saved meta under the alias spelling, so both
+    // the confirmed path's meta and the raw spelling's meta are merged —
+    // the Host key wins where it has a value, the alias fills the rest.
+    const meta = mergeEntryMeta(
+      lookupProjectMeta(projectMeta, path),
+      identity ? lookupProjectMeta(projectMeta, rawPath) : undefined,
+    );
     byKey.set(key, {
       path,
       displayPath:

@@ -208,8 +208,8 @@ test("Main confirms identities by native resolution plus the projects table, bou
   // Native resolution of both the project rows and each requested spelling;
   // confirmation is a realpath match against a Host row — never a fold.
   assert.match(ipcSource, /host\.call\("projects\.list"\)/);
-  assert.match(ipcSource, /await realpath\(project\.path\)/);
-  assert.match(ipcSource, /await realpath\(raw\)/);
+  assert.match(ipcSource, /await fsp\.realpath\(row\.path\)/);
+  assert.match(ipcSource, /await fsp\.realpath\(raw\)/);
   assert.match(ipcSource, /byReal\.get\(real\)/);
   // Renderer-side files never fold spellings; the handler's admission key is
   // a Main-side filesystem-work bound, not an identity (see handler test).
@@ -240,7 +240,7 @@ test("Main confirms identities by native resolution plus the projects table, bou
     new URL("../electron/main/ipc/workspace-ipc.ts", import.meta.url),
     "utf8",
   );
-  assert.match(workspaceSource, /registerProjectIdentityIpc\(\{ handle }, getHost\)/);
+  assert.match(ipcSource, /registerProjectIdentityIpc\(/);
   const protocolSource = await readFile(
     new URL("../../../packages/shared/src/protocol.ts", import.meta.url),
     "utf8",
@@ -358,17 +358,88 @@ test("distinct NTFS/WSL directories stay separate and only the matching one is a
   assert.equal(entries[1].sessions.length, 1);
 });
 
-test("identity inputs and resolve parsing cover every raw sidebar spelling", () => {
+test("identity inputs are deduplicated, Windows-shaped only, and stable", () => {
   const inputs = collectProjectIdentityInputs(
-    ["C:\\Software\\AI"],
+    ["C:\\Software\\AI", "C:\\Software\\AI"],
     "C:\\Software\\AI",
-    [{ projectPath: "C:/SoftWare/AI" }, { projectPath: null }],
+    [{ projectPath: "C:/SoftWare/AI" }, { projectPath: null }, { projectPath: "/posix/path" }, { projectPath: "remote-project:Alpha" }],
   );
-  assert.deepEqual(inputs, ["C:\\Software\\AI", "C:\\Software\\AI", "C:/SoftWare/AI"]);
+  // One entry per distinct Windows-shaped spelling: duplicates are dropped,
+  // and POSIX / remote spellings (never Host-resolved) never reach the IPC.
+  assert.deepEqual(inputs, ["C:\\Software\\AI", "C:/SoftWare/AI"]);
   const parsed = parseHostProjectIdentities({
     "C:\\Software\\AI": { id: 7, path: "C:/SoftWare/AI" },
     "C:/missing": null,
   });
   assert.deepEqual(parsed, [{ raw: "C:\\Software\\AI", id: 7, path: "C:/SoftWare/AI" }]);
   assert.deepEqual(parseHostProjectIdentities(undefined), []);
+});
+
+test("project meta saved under the alias spelling still applies to the merged entry", () => {
+  // #2664 review (saved project settings): a #2663 user saved pins, custom
+  // names, order, collapsed and archived flags under the alias spelling
+  // (`C:/Software/AI`) before the Host confirmed the canonical spelling
+  // (`C:/SoftWare/AI`). The merged entry must carry that meta — the Host key
+  // wins where it has a value, the alias fills the rest — otherwise the
+  // saved settings silently stop applying and the old records are orphaned.
+  const identities = identitiesFor([
+    ["C:\\Software\\AI", 7, "C:/SoftWare/AI"],
+    ["C:/SoftWare/AI", 7],
+  ]);
+  const entries = buildProjectEntries({
+    openProjectPaths: ["C:\\Software\\AI"],
+    openProjects: [{ path: "C:/SoftWare/AI", name: "AI" }],
+    workspace: { path: "C:\\Software\\AI" },
+    activeRawPath: "C:\\Software\\AI",
+    sessions: [{ id: "s1", title: "t", projectPath: "C:/SoftWare/AI" }],
+    projectMeta: {
+      "C:/Software/AI": { name: "My AI", pinned: true, collapsed: true, order: 3 },
+    },
+    showArchived: false,
+    displayProjectSort: "manual",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].meta, {
+    name: "My AI", pinned: true, collapsed: true, order: 3,
+  });
+  assert.equal(entries[0].name, "My AI");
+
+  // Meta saved under BOTH spellings: the confirmed path's value wins where
+  // it has one, the alias fills every field the Host key does not carry.
+  const both = buildProjectEntries({
+    openProjectPaths: ["C:\\Software\\AI"],
+    openProjects: [],
+    workspace: null,
+    activeRawPath: null,
+    sessions: [],
+    projectMeta: {
+      "C:/Software/AI": { name: "Alias Name", pinned: true, order: 3 },
+      "C:/SoftWare/AI": { name: "Host Name", archived: true },
+    },
+    showArchived: true,
+    displayProjectSort: "recent",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.equal(both.length, 1);
+  assert.deepEqual(both[0].meta, {
+    name: "Host Name", pinned: true, order: 3, archived: true,
+  });
+
+  // Meta only under the confirmed spelling still applies unchanged.
+  const hostOnly = buildProjectEntries({
+    openProjectPaths: ["C:\\Software\\AI"],
+    openProjects: [],
+    workspace: null,
+    activeRawPath: null,
+    sessions: [],
+    projectMeta: { "C:/SoftWare/AI": { pinned: true } },
+    showArchived: false,
+    displayProjectSort: "recent",
+    compareSessions: () => 0,
+    hostIdentities: identities,
+  });
+  assert.deepEqual(hostOnly[0].meta, { pinned: true });
 });

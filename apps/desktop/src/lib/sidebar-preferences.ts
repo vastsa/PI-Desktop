@@ -110,18 +110,6 @@ function cleanSessionMeta(value: unknown): Record<string, SessionMeta> {
   }
   return output;
 }
-function mergeProjectMeta(base: ProjectMeta, extra: ProjectMeta): ProjectMeta {
-  return {
-    ...extra,
-    ...base,
-    name: base.name ?? extra.name,
-    pinned: base.pinned ?? extra.pinned,
-    archived: base.archived ?? extra.archived,
-    collapsed: base.collapsed ?? extra.collapsed,
-    order: base.order ?? extra.order,
-  };
-}
-
 function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
   if (!object(value)) return {};
   const output: Record<string, ProjectMeta> = {};
@@ -139,8 +127,7 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
     if (archived !== undefined) item.archived = archived;
     if (collapsed !== undefined) item.collapsed = collapsed;
     if (order !== undefined) item.order = order;
-    if (!Object.keys(item).length) continue;
-    output[key] = output[key] ? mergeProjectMeta(output[key], item) : item;
+    if (Object.keys(item).length) output[key] = item;
   }
   return output;
 }
@@ -273,7 +260,7 @@ export function sidebarPreferencesState(preferences: SidebarPreferences) {
     sessionView: { ...preferences.sessionView, sortBy: preferences.sessionView.sort, showArchived: preferences.sessionView.archived },
     openProjects: preferences.openProjectPaths.map(path => {
       const project = projectWorkspaceFromPath(path);
-      const name = lookupProjectMeta(preferences.projectMeta, path)?.name;
+      const name = preferences.projectMeta[normalizeProjectPath(path) ?? ""]?.name;
       return name ? { ...project, name } : project;
     }),
     projectCollapsed: Object.fromEntries(Object.entries(preferences.projectMeta)
@@ -299,13 +286,16 @@ export function lookupProjectMeta(
 }
 
 export function projectIsPinned(path: string, meta: Record<string, ProjectMeta>): boolean {
-  return lookupProjectMeta(meta, path)?.pinned === true;
+  const key = normalizeProjectPath(path);
+  return !!key && meta[key]?.pinned === true;
 }
 export function projectIsArchived(path: string, meta: Record<string, ProjectMeta>): boolean {
-  return lookupProjectMeta(meta, path)?.archived === true;
+  const key = normalizeProjectPath(path);
+  return !!key && meta[key]?.archived === true;
 }
 export function projectIsCollapsed(path: string, meta: Record<string, ProjectMeta>): boolean {
-  return lookupProjectMeta(meta, path)?.collapsed === true;
+  const key = normalizeProjectPath(path);
+  return !!key && meta[key]?.collapsed === true;
 }
 
 export type SidebarProject = Pick<ProjectWorkspace, "path" | "name" | "branch"> & {
@@ -401,7 +391,7 @@ export function listSwitcherProjects(input: {
     if (!trimmed || !key) return;
     if (projectIsArchived(trimmed, input.projectMeta)) return;
     const existing = byKey.get(key);
-    const metaName = lookupProjectMeta(input.projectMeta, trimmed)?.name;
+    const metaName = input.projectMeta[key]?.name;
     const display = switcherProjectName(
       trimmed,
       metaName ?? name ?? existing?.name,

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { register } from "node:module";
+import { register, syncBuiltinESMExports } from "node:module";
 import { mock } from "node:test";
 import test from "node:test";
 
@@ -23,6 +23,28 @@ const { IPC } = await import("@pi-desktop/shared");
  * / unconfirmed paths, and the IPC-boundary work limits are exercised end to
  * end — including that rejected inputs never reach the filesystem.
  */
+
+/**
+ * Installs an effective `node:fs/promises` realpath spy. The handler imports
+ * the module's bindings, so patching `fsp.realpath` alone is not enough: the
+ * builtin ESM exports must be re-synced for the spy to observe the calls
+ * (#2664 review). Returns the spy; restore it and re-sync in `finally`.
+ */
+function spyOnRealpath(onCall) {
+  const origRealpath = fsp.realpath.bind(fsp);
+  const spy = mock.method(fsp, "realpath", async (...args) => {
+    onCall();
+    return origRealpath(...args);
+  });
+  syncBuiltinESMExports();
+  return {
+    spy,
+    restore() {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    },
+  };
+}
 
 function makeHarness(rows) {
   const handlers = new Map();
@@ -134,11 +156,7 @@ test("rejected inputs never reach the filesystem", async () => {
       join(base, "NotApproved"), // absolute, local, but matches no approved row
     ];
     let realpathCalls = 0;
-    const origRealpath = fsp.realpath.bind(fsp);
-    const spy = mock.method(fsp, "realpath", async (...args) => {
-      realpathCalls += 1;
-      return origRealpath(...args);
-    });
+    const instrument = spyOnRealpath(() => { realpathCalls += 1; });
     try {
       const { identities } = await handler({ rawPaths: rejected });
       // In-budget refusals are echoed as explicit nulls…
@@ -154,7 +172,7 @@ test("rejected inputs never reach the filesystem", async () => {
       assert.equal(Object.hasOwn(identities, oversized), false);
       assert.equal(Object.keys(identities).includes(oversized), false);
     } finally {
-      spy.mock.restore();
+      instrument.restore();
     }
     // The handler made zero native lookups for these inputs, and the spy
     // itself was live during the call (sanity check on the instrumentation).
@@ -230,18 +248,14 @@ test("a request above PROJECT_IDENTITY_MAX_INPUTS is refused whole before any wo
       raws.push(spelling);
     }
     let realpathCalls = 0;
-    const origRealpath = fsp.realpath.bind(fsp);
-    const spy = mock.method(fsp, "realpath", async (...args) => {
-      realpathCalls += 1;
-      return origRealpath(...args);
-    });
+    const instrument = spyOnRealpath(() => { realpathCalls += 1; });
     let error = null;
     try {
       await handler({ rawPaths: raws });
     } catch (caught) {
       error = caught;
     } finally {
-      spy.mock.restore();
+      instrument.restore();
     }
     // Fixed-size refusal: LIMIT_EXCEEDED with a message naming the limit and
     // the actual count — never a per-path response that scales with the batch.
@@ -363,6 +377,73 @@ test("an approved alias past the first renderer batch resolves in a later reques
     // Both requests hit the projects table (row cache TTL may serve the
     // second, but the harness counts the calls the handler actually made).
     assert.ok(listCalls() >= 2);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("the realpath spy is effective: approved spellings do reach realpath", async (t) => {
+  // Positive control for the "never reaches the filesystem" assertions (#2664
+  // review): the spy (patched through syncBuiltinESMExports) must observe the
+  // native lookups an approved, admitted spelling legitimately makes — both
+  // for the project row itself and for the requested spelling.
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "Controlled");
+    await mkdir(dir, { recursive: true });
+    const { handler } = makeHarness([{ id: 51, path: dir }]);
+    const caseOnly = await fsSupportsCaseOnlyPaths(base);
+    const alias = join(base, "controlled");
+    if (caseOnly) await symlink(dir, alias);
+    let realpathCalls = 0;
+    const instrument = spyOnRealpath(() => { realpathCalls += 1; });
+    try {
+      const { identities } = await handler({ rawPaths: caseOnly ? [dir, alias] : [dir] });
+      assert.deepEqual(identities[dir], { id: 51, path: dir });
+      if (caseOnly) assert.deepEqual(identities[alias], { id: 51, path: dir });
+    } finally {
+      instrument.restore();
+    }
+    assert.ok(realpathCalls >= 1, `spy observed the native lookups (got ${realpathCalls})`);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("approved rows the request never names are not probed natively", async () => {
+  // #2664 review (selective row probing): an offline / network root in the
+  // projects table must not be realpathed when the request only names other
+  // rows — Main's libuv pool must never stall on unrelated roots.
+  const base = await fsp.realpath(await mkdtemp(join(tmpdir(), "pid-identity-")));
+  try {
+    const dir = join(base, "Live");
+    await mkdir(dir, { recursive: true });
+    // An absolute, approved row that this machine cannot resolve (it does not
+    // exist and is not creatable here) — the shape of an offline UNC root.
+    const offline = "\\\\offline-host\\share\\Project";
+    const { handler } = makeHarness([
+      { id: 61, path: dir },
+      { id: 62, path: offline },
+    ]);
+    const probed = [];
+    const origRealpath = fsp.realpath.bind(fsp);
+    const spy = mock.method(fsp, "realpath", async (...args) => {
+      probed.push(args[0]);
+      return origRealpath(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const { identities } = await handler({ rawPaths: [dir] });
+      assert.deepEqual(identities[dir], { id: 61, path: dir });
+      // The offline row was never touched, and the live row was probed once.
+      assert.equal(probed.filter((path) => path === offline).length, 0);
+      // The live row and the requested spelling are probed (same spelling on
+      // disk here, so at least one native lookup happened for it).
+      assert.ok(probed.filter((path) => path === dir).length >= 1);
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
   } finally {
     await rm(base, { recursive: true, force: true });
   }

@@ -1,38 +1,32 @@
+import { clipboard } from "electron";
+import { registerProjectIdentityIpc } from "./project-identity-ipc";
+import { registerSidebarPreferencesIpc } from "./sidebar-preferences-ipc";
+import { readComposerClipboardDirectories } from "../composer-clipboard-directories";
+import { pasteComposerClipboardFiles } from "../composer-file-references";
+import { BrowserWindow, dialog, shell, type OpenDialogOptions } from "electron";
+import { dirname } from "node:path";
+import { homedir } from "node:os";
 import { existsSync, statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import {
-  type ComposerTemplate,
-  loadComposerTemplates,
-} from "@pi-desktop/agent-runtime";
-import { collectWorkspaceDiff,
-  isAttachmentBlobRef,
-  listDir,
-  readOpenableFile,
-  readOpenableImage,
-  readUserOpenableFile,
-  resolveRealOpenablePath,
-  resolveUserOpenablePath,} from "@pi-desktop/host-runtime";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   ErrorCodes,
+  IPC,
+  isBrowserAction,
   type ComposerPasteFile,
   type FsChatRefProjectRoot,
   type FsChatRefResolveResult,
-  IPC,
-  isBrowserAction,
   type ProjectGroupRecord,
   type RemoteWorkspace,
   type WorkspaceFilesRequest,
 } from "@pi-desktop/shared";
-import { BrowserWindow, clipboard, dialog, type OpenDialogOptions, shell } from "electron";
-import type { AgentSidecar } from "../agent-sidecar";
+import {
+  loadComposerTemplates,
+  type ComposerTemplate,
+} from "@pi-desktop/agent-runtime";
+import { remoteWorkspaceForFiles, sessionForFiles } from "../remote/workspace-file-scope";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
-import { BROWSER_PLUGIN_ID, type BrowserHost } from "../browser-host";
-import { isChatRefOutsideRoots, resolveChatFileRef, resolveExternalChatRef } from "../chat-ref-resolve";
-import type { ClipboardHistory } from "../clipboard-history";
-import { readComposerClipboardDirectories } from "../composer-clipboard-directories";
-import { pasteComposerClipboardFiles } from "../composer-file-references";
+import { cloneGitRepository } from "../git-clone";
 import {
   importComposerFiles,
   saveComposerPasteFiles,
@@ -41,25 +35,35 @@ import {
   consumeComposerPickerSelection,
   rememberComposerPickerSelection,
 } from "../composer-picker";
-import { getWorkspaceFileIndex, searchWorkspaceFiles } from "../fs-index";
-import { cloneGitRepository } from "../git-clone";
-import type { HostProcess } from "../host-process";
-import type { Logger } from "../logger";
-import { getModuleDirectory } from "../module-path";
-import { openableMp4Path } from "../open-attachment-video";
-import type { PluginRuntime } from "../plugin-runtime";
-import { remoteWorkspaceForFiles, sessionForFiles } from "../remote/workspace-file-scope";
-import { openReviewedFile } from "../reviewed-file-open";
+import { collectWorkspaceDiff } from "@pi-desktop/host-runtime";
 import { parseAllowedExternalUrl } from "../safe-open-external";
+import {
+  isAttachmentBlobRef,
+  listDir,
+  readOpenableFile,
+  readOpenableImage,
+  readUserOpenableFile,
+  resolveRealOpenablePath,
+  resolveUserOpenablePath,
+} from "@pi-desktop/host-runtime";
+import { openReviewedFile } from "../reviewed-file-open";
+import { openableMp4Path } from "../open-attachment-video";
+import { isChatRefOutsideRoots, resolveChatFileRef, resolveExternalChatRef } from "../chat-ref-resolve";
+import { rebaseWorktreeRef, type WorktreeRefContext } from "../worktree-ref";
+import { getWorkspaceFileIndex, searchWorkspaceFiles } from "../fs-index";
 import {
   projectFolderPaths,
   refreshProjectGroups,
   rememberProjectGroups,
   workspaceRootsFor,
 } from "../workspace-roots";
-import { rebaseWorktreeRef, type WorktreeRefContext } from "../worktree-ref";
-import { registerProjectIdentityIpc } from "./project-identity-ipc";
-import { registerSidebarPreferencesIpc } from "./sidebar-preferences-ipc";
+import { BROWSER_PLUGIN_ID, type BrowserHost } from "../browser-host";
+import type { AgentSidecar } from "../agent-sidecar";
+import type { HostProcess } from "../host-process";
+import type { Logger } from "../logger";
+import type { ClipboardHistory } from "../clipboard-history";
+import { getModuleDirectory } from "../module-path";
+import type { PluginRuntime } from "../plugin-runtime";
 import type { IpcRegistrar } from "./types";
 
 type WorkspaceRecord = { path: string; name: string };
@@ -256,7 +260,13 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("projects.list");
   });
-  registerProjectIdentityIpc({ handle }, getHost);
+  registerProjectIdentityIpc(
+    { handle },
+    host ? async () => {
+      if (!host) throw new Error("host unavailable");
+      return host.call("projects.list");
+    } : null,
+  );
   handle(IPC.invoke.projectGroupList, async () => {
     if (!host) throw new Error("host unavailable");
     const result = (await host.call("project.groups.list")) as {
