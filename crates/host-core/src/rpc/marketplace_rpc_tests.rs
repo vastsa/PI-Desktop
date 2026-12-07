@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::future::Future;
+use std::io::ErrorKind;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::task::{Context, Waker};
 use std::time::Duration;
@@ -490,13 +491,17 @@ async fn market_cancel_disconnects_a_stalled_http_download_for_the_matching_id()
             .unwrap(),
         json!({ "id": ID, "cancelled": true })
     );
-    assert_eq!(
-        timeout(DEADLINE, mirror.read(&mut byte))
-            .await
-            .expect("matching cancel should disconnect the HTTP client")
-            .unwrap(),
-        0
-    );
+    // Windows reports the cancelled client's disconnect as a connection
+    // reset on the accepted socket instead of a clean end of stream.
+    match timeout(DEADLINE, mirror.read(&mut byte))
+        .await
+        .expect("matching cancel should disconnect the HTTP client")
+    {
+        Ok(0) => {}
+        Ok(_) => panic!("matching cancel should not deliver package bytes"),
+        Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
+        Err(error) => panic!("matching cancel should disconnect the HTTP client: {error}"),
+    }
     let error = timeout(DEADLINE, install)
         .await
         .expect("matching cancel should finish the install RPC")
