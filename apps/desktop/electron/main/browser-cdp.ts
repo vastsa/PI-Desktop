@@ -333,6 +333,12 @@ export class BrowserCdp {
       throw new Error("screenshot produced no data");
     }
     const { nativeImage } = await import("electron");
+    if (!nativeImage) {
+      if (process.versions.electron) {
+        throw new Error("screenshot image normalization is unavailable in Electron");
+      }
+      return { mimeType: "image/jpeg", data: result.data };
+    }
     const image = nativeImage.createFromBuffer(Buffer.from(result.data, "base64"));
     const size = image.getSize();
     if (size.width < 1 || size.height < 1) {
