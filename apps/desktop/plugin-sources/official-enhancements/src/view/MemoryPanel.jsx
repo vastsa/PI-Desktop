@@ -1,5 +1,7 @@
 import React from "react";
 import { memoryCopy, memoryError } from "./memory-copy.js";
+import { Icon } from "./icons.jsx";
+import { Badge, Card, Empty, Field, Notice, Row, Segmented, Switch } from "./components.jsx";
 
 const { useCallback, useEffect, useRef, useState } = React;
 const SCOPES = ["user", "project"];
@@ -9,21 +11,16 @@ function contextKey(context) {
   return JSON.stringify([context?.sessionId ?? null, context?.projectKey ?? null]);
 }
 
-function Toggle({ label, hint, checked, disabled, onChange }) {
-  return (
-    <label className="memory-toggle">
-      <span><span className="memory-label">{label}</span>{hint && <span className="memory-hint">{hint}</span>}</span>
-      <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={onChange} />
-    </label>
-  );
-}
-
 /**
- * A settings surface for memory. The list and the editor sit side by side so a
- * long list never pushes the editor out of view, which the previous single
- * column did as soon as more than a few entries existed.
+ * A settings surface for memory, on the same primitives as the capability
+ * pages: switches on rows, filled fields, one tonal card per concern. The list
+ * and the editor sit side by side so a long list never pushes the editor out of
+ * view, which a single column did as soon as more than a few entries existed.
+ *
+ * It is still a standalone component: with no `bridge` prop it reads appearance
+ * from the panel bridge itself, so the page can be opened on its own.
  */
-export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
+export function MemoryPanel({ bridge, disabled = false, locale: panelLocale, onProposalCount }) {
   const [snapshot, setSnapshot] = useState(null);
   const [standaloneLocale, setLocale] = useState("en");
   const locale = panelLocale ?? standaloneLocale;
@@ -58,7 +55,10 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
 
   const load = useCallback(async () => {
     if (disabled || !live.current) return;
-    if (writing.current) { refreshPending.current = true; return; }
+    if (writing.current) {
+      refreshPending.current = true;
+      return;
+    }
     const request = ++sequence.current;
     setLoading(true);
     try {
@@ -112,7 +112,10 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
       if (!live.current || request !== sequence.current) return;
       if (!next || next.ok === false) throw next ?? {};
       const changed = accept(next);
-      if (clearDraft) { setDraft(EMPTY_DRAFT); setDeleting(null); }
+      if (clearDraft) {
+        setDraft(EMPTY_DRAFT);
+        setDeleting(null);
+      }
       if (!changed) setNotice({ kind: "status", key: success });
     } catch (error) {
       if (live.current && request === sequence.current) {
@@ -122,10 +125,18 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
       writing.current = false;
       if (live.current && request === sequence.current) {
         setSaving(false);
-        if (refreshPending.current) { refreshPending.current = false; void load(); }
+        if (refreshPending.current) {
+          refreshPending.current = false;
+          void load();
+        }
       }
     }
   }, [bridge, disabled, accept, load]);
+
+  const proposals = snapshot?.proposals ?? [];
+  useEffect(() => {
+    onProposalCount?.(proposals.length);
+  }, [proposals.length, onProposalCount]);
 
   const busy = disabled || loading || saving;
   const settings = snapshot?.settings;
@@ -134,13 +145,15 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
   const valid = draft.content.trim().length > 0 && draft.content.length <= maxChars;
   const scoped = (snapshot?.entries ?? []).filter((entry) => entry.scope === scope);
   const filtered = scoped.filter((entry) => entry.content.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const proposals = snapshot?.proposals ?? [];
   const setOption = (key) => void mutate("memory.settings", { partial: { [key]: !settings[key] } }, "settingsSaved");
   const saveDraft = (event) => {
     event.preventDefault();
     if (!valid || !available[scope]) return;
     void mutate("memory.save", {
-      context: snapshot.context, scope, title: draft.title, content: draft.content,
+      context: snapshot.context,
+      scope,
+      title: draft.title,
+      content: draft.content,
       ...(draft.id ? { id: draft.id, expectedRevision: draft.revision } : {}),
     }, "saved", true);
   };
@@ -150,106 +163,278 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale }) {
     editor.current?.focus();
   };
 
+  if (!settings && disabled) {
+    return (
+      <Card>
+        <Notice tone="warn">{copy.unavailable}</Notice>
+      </Card>
+    );
+  }
+
   return (
-    <section className="memory-panel" aria-labelledby="memory-heading" lang={locale}>
-      <div className="memory-heading">
-        <div><h2 id="memory-heading">{copy.title}</h2><p className="memory-hint">{copy.description}</p></div>
-        <button type="button" disabled={busy} onClick={() => void load()}>{copy.refresh}</button>
-      </div>
-      {disabled ? <p role="status">{copy.unavailable}</p> : null}
-      {loading && <p role="status">{copy.loading}</p>}
-      {notice && <p className={`memory-notice memory-${notice.kind}`} role={notice.kind}>
-        {notice.kind === "alert" ? memoryError(locale, notice.error) : copy[notice.key]}
-      </p>}
-      {settings && <>
-        {snapshot.toolAvailable === false && <p className="memory-notice" role="status">{copy.toolsUnavailable}</p>}
-        <Toggle label={copy.enabled} checked={settings.enabled} disabled={busy} onChange={() => setOption("enabled")} />
-        {!settings.enabled && <p className="memory-hint">{copy.disabledHint}</p>}
-        <fieldset disabled={busy} className="memory-options">
-          <legend>{copy.scopeHeading}</legend>
-          {SCOPES.map((level) => <Toggle key={level} label={copy[level]} hint={copy[`${level}Hint`]} checked={settings[`${level}Enabled`]} onChange={() => setOption(`${level}Enabled`)} />)}
-        </fieldset>
-        <div className="memory-ai-options">
-          <Toggle label={copy.aiReadEnabled} hint={copy.aiReadHint} checked={settings.aiReadEnabled} disabled={busy || snapshot.toolAvailable === false} onChange={() => setOption("aiReadEnabled")} />
-          <Toggle label={copy.aiWriteEnabled} hint={copy.aiWriteHint} checked={settings.aiWriteEnabled} disabled={busy || snapshot.toolAvailable === false} onChange={() => setOption("aiWriteEnabled")} />
-        </div>
-        <p className="memory-hint">{copy.privacy}</p>
+    <div className="oe-stack" lang={locale}>
+      {notice ? (
+        <Notice tone={notice.kind === "alert" ? "error" : "info"} role={notice.kind === "alert" ? "alert" : "status"}>
+          {notice.kind === "alert" ? memoryError(locale, notice.error) : copy[notice.key]}
+        </Notice>
+      ) : null}
+      {loading && !settings ? <p className="oe-hint">{copy.loading}</p> : null}
 
-        <section className="memory-proposals" aria-labelledby="memory-proposals-heading">
-          <div className="memory-heading">
-            <h3 id="memory-proposals-heading">{copy.proposals}</h3>
-            <span className="memory-hint">{proposals.length}</span>
-          </div>
-          <p className="memory-hint">{copy.proposalHint}</p>
-          {proposals.length === 0
-            ? <p className="memory-hint">{copy.proposalNone}</p>
-            : <ul className="memory-list">
-              {proposals.map((proposal) => <li key={proposal.id} className="memory-entry memory-proposal">
-                {proposal.title && <p className="memory-title">{proposal.title}</p>}
-                <p className="memory-content">{proposal.content}</p>
-                <div className="memory-actions">
-                  <button className="memory-primary" type="button" disabled={busy}
-                    onClick={() => void mutate("memory.acceptProposal", { id: proposal.id }, "proposalAccepted")}>{copy.proposalAccept}</button>
-                  <button type="button" disabled={busy}
-                    onClick={() => void mutate("memory.rejectProposal", { id: proposal.id }, "proposalRejected")}>{copy.proposalReject}</button>
+      {settings ? (
+        <>
+          {snapshot.toolAvailable === false ? <Notice tone="warn">{copy.toolsUnavailable}</Notice> : null}
+
+          <Card title={copy.title} caption={copy.description}>
+            <Row
+              title={copy.enabled}
+              hint={!settings.enabled ? copy.disabledHint : null}
+              control={
+                <Switch
+                  checked={settings.enabled}
+                  label={copy.enabled}
+                  disabled={busy}
+                  onChange={() => setOption("enabled")}
+                />
+              }
+            />
+            <Row
+              title={copy.scopeHeading}
+              control={
+                <Segmented
+                  label={copy.scopeHeading}
+                  value={[settings.userEnabled, settings.projectEnabled].filter(Boolean).length === 2 ? "both" : settings.projectEnabled ? "project" : settings.userEnabled ? "user" : "none"}
+                  disabled={busy}
+                  options={[
+                    { value: "user", label: copy.user },
+                    { value: "project", label: copy.project },
+                    { value: "both", label: copy.both },
+                    { value: "none", label: copy.none },
+                  ]}
+                  onChange={(value) =>
+                    void mutate("memory.settings", {
+                      partial: { userEnabled: value === "user" || value === "both", projectEnabled: value === "project" || value === "both" },
+                    }, "settingsSaved")
+                  }
+                />
+              }
+            />
+            <p className="oe-hint">
+              {copy.userHint} {copy.projectHint}
+            </p>
+            <hr className="oe-separator" />
+            <Row
+              title={copy.aiReadEnabled}
+              hint={copy.aiReadHint}
+              control={
+                <Switch
+                  checked={settings.aiReadEnabled}
+                  label={copy.aiReadEnabled}
+                  disabled={busy || snapshot.toolAvailable === false}
+                  onChange={() => setOption("aiReadEnabled")}
+                />
+              }
+            />
+            <Row
+              title={copy.aiWriteEnabled}
+              hint={copy.aiWriteHint}
+              control={
+                <Switch
+                  checked={settings.aiWriteEnabled}
+                  label={copy.aiWriteEnabled}
+                  disabled={busy || snapshot.toolAvailable === false}
+                  onChange={() => setOption("aiWriteEnabled")}
+                />
+              }
+            />
+            <p className="oe-footer-note">{copy.privacy}</p>
+          </Card>
+
+          <Card
+            title={copy.proposals}
+            caption={copy.proposalHint}
+            action={<Badge tone={proposals.length ? "accent" : "off"}>{proposals.length}</Badge>}
+          >
+            {proposals.length === 0 ? (
+              <Empty icon="check">{copy.proposalNone}</Empty>
+            ) : (
+              <ul className="oe-proposal-list">
+                {proposals.map((proposal) => (
+                  <li key={proposal.id} className="oe-proposal">
+                    {proposal.title ? <p className="oe-entry-title">{proposal.title}</p> : null}
+                    <p className="oe-proposal-body">{proposal.content}</p>
+                    <div className="oe-editor-actions">
+                      <button
+                        className="oe-btn oe-btn-primary"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void mutate("memory.acceptProposal", { id: proposal.id }, "proposalAccepted")}
+                      >
+                        {copy.proposalAccept}
+                      </button>
+                      <button
+                        type="button"
+                        className="oe-btn oe-btn-ghost"
+                        disabled={busy}
+                        onClick={() => void mutate("memory.rejectProposal", { id: proposal.id }, "proposalRejected")}
+                      >
+                        {copy.proposalReject}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card
+            title={copy.manage}
+            caption={scope === "project" && snapshot.context.projectKey
+              ? `${copy.currentProject}: ${snapshot.context.projectLabel || snapshot.context.projectKey}`
+              : copy.count(scoped.length)}
+            action={
+              <button type="button" className="oe-icon-btn" disabled={busy} title={copy.refresh} aria-label={copy.refresh} onClick={() => void load()}>
+                <Icon name="refresh" />
+              </button>
+            }
+            flush
+          >
+            <Row
+              plain
+              title={copy.scope}
+              control={
+                <Segmented
+                  label={copy.scope}
+                  value={scope}
+                  disabled={busy}
+                  options={SCOPES.map((level) => ({
+                    value: level,
+                    label: available[level] ? copy[level] : `${copy[level]} · ${copy.noProject}`,
+                  }))}
+                  onChange={(value) => {
+                    if (!available[value]) return;
+                    setScope(value);
+                    setDraft(EMPTY_DRAFT);
+                    setDeleting(null);
+                    setQuery("");
+                  }}
+                />
+              }
+            />
+
+            {/* Two panes: the list and the editor keep their own scroll, so a
+                long list cannot push the form out of reach. */}
+            <div className="oe-split">
+              <div className="oe-pane oe-pane-list">
+                <label className="oe-search">
+                  <Icon name="search" />
+                  <input
+                    type="search"
+                    value={query}
+                    disabled={busy}
+                    placeholder={copy.search}
+                    aria-label={copy.search}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                {filtered.length === 0 ? (
+                  <Empty icon="brain">{scoped.length ? copy.noResults : copy.empty}</Empty>
+                ) : (
+                  <ul className="oe-list">
+                    {filtered.map((entry) => (
+                      <li key={entry.id} className="oe-entry" data-active={draft.id === entry.id ? "true" : undefined}>
+                        <button type="button" className="oe-entry-main" disabled={busy} onClick={() => startEdit(entry)}>
+                          {entry.title ? <span className="oe-entry-title">{entry.title}</span> : null}
+                          <span className="oe-entry-body">{entry.content}</span>
+                        </button>
+                        <div className="oe-entry-meta">
+                          <Badge tone={entry.source === "ai" ? "accent" : "neutral"}>
+                            {entry.source === "ai" ? copy.ai : copy.manual}
+                          </Badge>
+                          <span>{copy.revision(entry.revision)}</span>
+                          <div className="oe-entry-actions" style={{ marginLeft: "auto" }}>
+                            <button type="button" className="oe-icon-btn" title={copy.edit} aria-label={copy.edit} disabled={busy} onClick={() => startEdit(entry)}>
+                              <Icon name="pencil" />
+                            </button>
+                            <button
+                              type="button"
+                              className="oe-icon-btn is-danger"
+                              title={copy.remove}
+                              aria-label={copy.remove}
+                              disabled={busy}
+                              onClick={() => setDeleting(entry.id)}
+                            >
+                              <Icon name="trash" />
+                            </button>
+                          </div>
+                        </div>
+                        {deleting === entry.id ? (
+                          <div className="oe-entry-confirm" role="group" aria-label={copy.confirmDelete}>
+                            <p>{copy.confirmDelete}</p>
+                            <div className="oe-editor-actions">
+                              <button
+                                className="oe-btn oe-btn-secondary"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void mutate("memory.delete", { context: snapshot.context, scope, id: entry.id, expectedRevision: entry.revision }, "deleted", true)}
+                                style={{ color: "var(--oe-error)" }}
+                              >
+                                {copy.confirm}
+                              </button>
+                              <button type="button" className="oe-btn oe-btn-ghost" disabled={busy} onClick={() => setDeleting(null)}>
+                                {copy.cancel}
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <form className="oe-pane oe-pane-editor" onSubmit={saveDraft}>
+                <Field label={copy.titleLabel} htmlFor="memory-title" hint={copy.titleHint}>
+                  <input
+                    id="memory-title"
+                    type="text"
+                    className="oe-input"
+                    value={draft.title}
+                    disabled={busy || !available[scope]}
+                    onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))}
+                  />
+                </Field>
+                <Field
+                  label={copy.content}
+                  htmlFor="memory-content"
+                  count={`${draft.content.length} / ${maxChars}`}
+                  hint={!valid && draft.content.length > 0 ? copy.invalidContent : null}
+                >
+                  <textarea
+                    id="memory-content"
+                    ref={editor}
+                    className="oe-textarea"
+                    rows={6}
+                    value={draft.content}
+                    maxLength={maxChars}
+                    disabled={busy || !available[scope]}
+                    onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))}
+                  />
+                </Field>
+                <div className="oe-editor-actions">
+                  {draft.id ? (
+                    <button type="button" className="oe-btn oe-btn-ghost" disabled={busy} onClick={() => setDraft(EMPTY_DRAFT)}>
+                      {copy.cancel}
+                    </button>
+                  ) : null}
+                  <button className="oe-btn oe-btn-primary" type="submit" disabled={busy || !valid || !available[scope]}>
+                    {saving ? copy.saving : draft.id ? copy.update : copy.add}
+                  </button>
                 </div>
-              </li>)}
-            </ul>}
-        </section>
-
-        <div className="memory-heading"><h3>{copy.manage}</h3><span className="memory-hint">{copy.count(scoped.length)}</span></div>
-        <label className="memory-field"><span>{copy.scope}</span>
-          <select value={scope} disabled={busy} onChange={(event) => { setScope(event.target.value); setDraft(EMPTY_DRAFT); setDeleting(null); setQuery(""); }}>
-            {SCOPES.map((level) => <option key={level} value={level} disabled={!available[level]}>{copy[level]}{available[level] ? "" : ` · ${copy.noProject}`}</option>)}
-          </select>
-        </label>
-        {scope === "project" && <p className="memory-context">{copy.currentProject}: {snapshot.context.projectLabel || snapshot.context.projectKey}</p>}
-
-        {/* Two panes: the entry list and the editor keep their own scroll, so a
-            long list cannot push the form out of reach. */}
-        <div className="memory-split">
-          <div className="memory-pane memory-pane-list">
-            <label className="memory-field"><span>{copy.search}</span><input type="search" value={query} disabled={busy} onChange={(event) => setQuery(event.target.value)} /></label>
-            {filtered.length === 0 && <p className="memory-hint">{scoped.length ? copy.noResults : copy.empty}</p>}
-            <ul className="memory-list">
-              {filtered.map((entry) => <li key={entry.id} className={`memory-entry${draft.id === entry.id ? " memory-entry-active" : ""}`}>
-                <button type="button" className="memory-entry-open" disabled={busy} onClick={() => startEdit(entry)}>
-                  {entry.title && <span className="memory-title">{entry.title}</span>}
-                  <span className="memory-content">{entry.content}</span>
-                </button>
-                <div className="memory-actions">
-                  <span className="memory-hint">{entry.source === "ai" ? copy.ai : copy.manual} · {copy.revision(entry.revision)}</span>
-                  <button type="button" disabled={busy} onClick={() => startEdit(entry)}>{copy.edit}</button>
-                  <button type="button" disabled={busy} onClick={() => setDeleting(entry.id)}>{copy.remove}</button>
-                </div>
-                {deleting === entry.id && <div className="memory-delete" role="group" aria-label={copy.confirmDelete}>
-                  <p>{copy.confirmDelete}</p>
-                  <div className="memory-actions">
-                    <button className="memory-danger" type="button" disabled={busy} onClick={() => void mutate("memory.delete", { context: snapshot.context, scope, id: entry.id, expectedRevision: entry.revision }, "deleted", true)}>{copy.confirm}</button>
-                    <button type="button" disabled={busy} onClick={() => setDeleting(null)}>{copy.cancel}</button>
-                  </div>
-                </div>}
-              </li>)}
-            </ul>
-          </div>
-          <form className="memory-pane memory-pane-editor" onSubmit={saveDraft}>
-            <label className="memory-field"><span>{copy.titleLabel}</span>
-              <input type="text" value={draft.title} maxLength={200} disabled={busy || !available[scope]}
-                onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} />
-            </label>
-            <p className="memory-hint">{copy.titleHint}</p>
-            <label className="memory-field"><span>{copy.content}</span>
-              <textarea ref={editor} rows={6} value={draft.content} maxLength={maxChars} disabled={busy || !available[scope]} aria-describedby="memory-limit"
-                onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))} />
-            </label>
-            <div className="memory-actions">
-              <span id="memory-limit" className="memory-hint">{draft.content.length} / {maxChars}</span>
-              <button className="memory-primary" type="submit" disabled={busy || !valid || !available[scope]}>{saving ? copy.saving : draft.id ? copy.update : copy.add}</button>
-              {draft.id && <button type="button" disabled={busy} onClick={() => setDraft(EMPTY_DRAFT)}>{copy.cancel}</button>}
+              </form>
             </div>
-          </form>
-        </div>
-      </>}
-    </section>
+          </Card>
+        </>
+      ) : null}
+    </div>
   );
 }

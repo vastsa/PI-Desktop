@@ -1,112 +1,1350 @@
-@import "tailwindcss";
-
 /*
- * The view inherits the host's light/dark appearance through `data-base` on
- * `<html>`, which `appearance.js` maintains.
+ * The Enhancements settings panel.
  *
- * The page does not use `dark:` variants: within one layer a plain class and
- * its `dark:` counterpart have equal specificity, so whether the dark value wins
- * would depend on emission order. Instead every surface reads a semantic token
- * (`surface`, `ink`, `line`) whose value the theme block below redefines, so one
- * class list is correct in both appearances by construction.
+ * A plugin panel is a sandboxed page: it cannot load a stylesheet or read the
+ * host's stylesheet, so this file is the whole visual system and it inlines
+ * every value it needs. The naming and the values are copied from the host's
+ * own settings surface (`apps/desktop/src/styles/tokens.css`, `ui-kit.css`,
+ * `settings.css`) so the panel reads as a page of Settings rather than a
+ * third-party form: tonal tiles instead of rings, one raised layer for the
+ * active pill, filled fields that lift only while focused.
+ *
+ * Appearance comes from `data-base` on `<html>`, which `appearance.js`
+ * maintains. Nothing here uses a media query for the palette: each token is
+ * redefined once per appearance, so a single rule set is correct in both.
  */
-@theme inline {
-  --color-surface: var(--oe-surface);
-  --color-surface-sunken: var(--oe-surface-sunken);
-  --color-ink: var(--oe-ink);
-  --color-ink-muted: var(--oe-ink-muted);
-  --color-ink-faint: var(--oe-ink-faint);
-  --color-line: var(--oe-line);
-  --color-accent: var(--oe-accent);
-  --color-accent-ink: var(--oe-accent-ink);
-  --color-ok: var(--oe-ok);
-  --color-warn: var(--oe-warn);
-  --color-danger: var(--oe-danger);
-}
 
 :root {
-  --oe-surface: #ffffff;
-  --oe-surface-sunken: #fafafa;
-  --oe-ink: #18181b;
-  --oe-ink-muted: #52525b;
-  --oe-ink-faint: #a1a1aa;
-  --oe-line: rgba(0, 0, 0, 0.1);
-  --oe-accent: #18181b;
+  color-scheme: dark;
+
+  /* Palette (host `--gray-*` ramp). */
+  --oe-gray-0: #ffffff;
+  --oe-gray-100: #ededed;
+  --oe-gray-300: #afafaf;
+  --oe-gray-550: #4f4f4f;
+  --oe-gray-700: #303030;
+  --oe-gray-750: #282828;
+  --oe-gray-800: #212121;
+  --oe-gray-900: #181818;
+  --oe-gray-1000: #0d0d0d;
+
+  /* Surfaces. */
+  --oe-bg-primary: var(--oe-gray-900);
+  --oe-bg-secondary: var(--oe-gray-800);
+  --oe-bg-elevated: var(--oe-gray-750);
+  --oe-tile: color-mix(in oklab, var(--oe-gray-0) 3.5%, transparent);
+  --oe-tile-hover: color-mix(in oklab, var(--oe-gray-0) 6%, transparent);
+  --oe-tile-deep: color-mix(in oklab, var(--oe-gray-0) 8%, transparent);
+  --oe-raised: var(--oe-gray-750);
+  --oe-raised-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --oe-hover: color-mix(in oklab, var(--oe-gray-0) 6%, transparent);
+  --oe-active: color-mix(in oklab, var(--oe-gray-0) 10%, transparent);
+
+  /* Ink. */
+  --oe-text-primary: var(--oe-gray-0);
+  --oe-text-secondary: color-mix(in oklab, var(--oe-gray-0) 70%, transparent);
+  --oe-text-muted: color-mix(in oklab, var(--oe-gray-0) 52%, transparent);
+  --oe-text-faint: color-mix(in oklab, var(--oe-gray-0) 38%, transparent);
+
+  /* Edges — floating layers only; in-flow structure is tonal. */
+  --oe-border: color-mix(in oklab, var(--oe-gray-0) 8%, transparent);
+  --oe-border-strong: color-mix(in oklab, var(--oe-gray-0) 14%, transparent);
+
+  /* Controls. */
+  --oe-accent: var(--oe-gray-0);
+  --oe-accent-hover: var(--oe-gray-100);
+  --oe-accent-ink: var(--oe-gray-900);
+  --oe-focus: color-mix(in oklab, var(--oe-gray-0) 26%, transparent);
+  --oe-field-bg: color-mix(in oklab, var(--oe-gray-0) 5%, transparent);
+  --oe-field-focus-bg: color-mix(in oklab, var(--oe-gray-0) 7%, transparent);
+  --oe-switch-off: color-mix(in oklab, var(--oe-gray-0) 10%, transparent);
+  --oe-switch-off-hover: color-mix(in oklab, var(--oe-gray-0) 18%, transparent);
+  --oe-switch-knob-off: var(--oe-gray-300);
+  --oe-switch-knob-on: var(--oe-gray-900);
+
+  /* Status. */
+  --oe-success: #34d399;
+  --oe-warning: #fbbf24;
+  --oe-error: #f87171;
+
+  /* Type, geometry, motion (host scales). */
+  --oe-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --oe-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --oe-text-2xs: 11px;
+  --oe-text-xs: 11.5px;
+  --oe-text-sm: 12px;
+  --oe-text-sm-plus: 12.5px;
+  --oe-text-md: 13px;
+  --oe-text-md-plus: 13.5px;
+  --oe-text-lg: 16px;
+  --oe-text-xl: 20px;
+  --oe-leading-compact: 1.3;
+  --oe-leading-normal: 1.4;
+  --oe-leading-body: 1.45;
+  --oe-leading-relaxed: 1.6;
+  --oe-radius-xs: 8px;
+  --oe-radius-sm: 10px;
+  --oe-radius-md: 12px;
+  --oe-radius-md-plus: 14px;
+  --oe-radius-lg: 16px;
+  --oe-radius-full: 9999px;
+  --oe-control: 28px;
+  --oe-field: 32px;
+  --oe-duration: 160ms;
+  --oe-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-base="light"] {
+  color-scheme: light;
+
+  --oe-bg-primary: #ffffff;
+  --oe-bg-secondary: #f9f9f9;
+  --oe-bg-elevated: #ffffff;
+  --oe-tile: color-mix(in oklab, #1a1c1f 3.5%, transparent);
+  --oe-tile-hover: color-mix(in oklab, #1a1c1f 6%, transparent);
+  --oe-tile-deep: color-mix(in oklab, #1a1c1f 8%, transparent);
+  --oe-raised: #ffffff;
+  --oe-raised-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  --oe-hover: color-mix(in oklab, #1a1c1f 5%, transparent);
+  --oe-active: color-mix(in oklab, #1a1c1f 8%, transparent);
+
+  --oe-text-primary: #1a1c1f;
+  --oe-text-secondary: color-mix(in oklab, #1a1c1f 74%, transparent);
+  --oe-text-muted: #5d5d5d;
+  --oe-text-faint: #afafaf;
+
+  --oe-border: color-mix(in oklab, #1a1c1f 8%, transparent);
+  --oe-border-strong: color-mix(in oklab, #1a1c1f 12%, transparent);
+
+  --oe-accent: #1a1c1f;
+  --oe-accent-hover: #303030;
   --oe-accent-ink: #ffffff;
-  --oe-ok: #059669;
-  --oe-warn: #b45309;
-  --oe-danger: #dc2626;
+  --oe-focus: color-mix(in oklab, #1a1c1f 22%, transparent);
+  --oe-field-bg: #f3f3f3;
+  --oe-field-focus-bg: #ffffff;
+  --oe-switch-off: color-mix(in oklab, #1a1c1f 10%, transparent);
+  --oe-switch-off-hover: color-mix(in oklab, #1a1c1f 18%, transparent);
+  --oe-switch-knob-off: #ffffff;
+  --oe-switch-knob-on: #ffffff;
+
+  --oe-success: #00a240;
+  --oe-warning: #e25507;
+  --oe-error: #e02a2a;
 }
 
-:root[data-base="dark"] {
-  --oe-surface: rgba(255, 255, 255, 0.04);
-  --oe-surface-sunken: rgba(255, 255, 255, 0.06);
-  --oe-ink: #fafafa;
-  --oe-ink-muted: #d4d4d8;
-  --oe-ink-faint: #a1a1aa;
-  --oe-line: rgba(255, 255, 255, 0.1);
-  --oe-accent: #fafafa;
-  --oe-accent-ink: #18181b;
-  --oe-ok: #34d399;
-  --oe-warn: #fbbf24;
-  --oe-danger: #f87171;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-/* Memory management shares the existing semantic palette and stays usable in narrow panels. */
-.memory-panel { border: 1px solid var(--oe-line); border-radius: 12px; background: var(--oe-surface); padding: 16px; display: grid; gap: 12px; color: var(--oe-ink); font-size: 12px; }
-.memory-panel h2, .memory-panel h3 { margin: 0; font-size: 14px; font-weight: 600; }
-.memory-panel p { margin: 0; }
-.memory-heading, .memory-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.memory-heading > div { flex: 1; min-width: 160px; }
-.memory-hint { display: block; color: var(--oe-ink-muted); font-size: 12px; line-height: 1.5; }
-.memory-label { display: block; font-weight: 500; }
-.memory-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
-.memory-toggle input { flex: 0 0 auto; width: 18px; height: 18px; accent-color: var(--oe-accent); cursor: pointer; }
-.memory-options { border: 1px solid var(--oe-line); border-radius: 8px; margin: 0; padding: 8px 12px; }
-.memory-options legend { padding: 0 4px; color: var(--oe-ink-muted); }
-.memory-ai-options { display: grid; gap: 8px; }
-.memory-panel button, .memory-panel select, .memory-panel textarea, .memory-panel input[type="search"] { font: inherit; color: var(--oe-ink); border: 1px solid var(--oe-line); border-radius: 8px; background: var(--oe-surface-sunken); padding: 8px 10px; }
-.memory-panel button { min-height: 36px; cursor: pointer; background: transparent; }
-.memory-panel button:hover:not(:disabled) { background: var(--oe-surface-sunken); }
-.memory-panel :disabled { opacity: 0.5; cursor: not-allowed; }
-.memory-panel :focus-visible { outline: 2px solid var(--oe-ink-muted); outline-offset: 2px; }
-.memory-panel .memory-primary { background: var(--oe-accent); color: var(--oe-accent-ink); border-color: var(--oe-accent); }
-.memory-panel .memory-primary:hover:not(:disabled) { background: var(--oe-accent); opacity: 0.85; }
-.memory-field { display: grid; gap: 4px; }
-.memory-field > span { font-weight: 500; }
-.memory-field textarea, .memory-field input, .memory-field select { width: 100%; min-width: 0; box-sizing: border-box; }
-.memory-field textarea { resize: vertical; min-height: 80px; }
-.memory-panel form { display: grid; gap: 8px; }
-.memory-actions > .memory-hint { margin-right: auto; }
-.memory-context { overflow-wrap: anywhere; color: var(--oe-ink-muted); }
-.memory-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.memory-entry { border: 1px solid var(--oe-line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
-.memory-content { white-space: pre-wrap; overflow-wrap: anywhere; }
-.memory-delete { display: grid; gap: 8px; border-top: 1px solid var(--oe-line); padding-top: 8px; }
-.memory-panel .memory-danger, .memory-alert { color: var(--oe-danger); }
-.memory-notice { overflow-wrap: anywhere; }
-.memory-status { color: var(--oe-ink-muted); }
+body {
+  margin: 0;
+  font-family: var(--oe-font-sans);
+  font-size: var(--oe-text-md);
+  line-height: var(--oe-leading-normal);
+  background: var(--oe-bg-primary);
+  color: var(--oe-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
 
-/* Two panes keep the list and the editor from competing for the same column.
-   Each pane scrolls on its own, so a long list cannot push the form away. */
-.memory-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-.memory-pane { display: grid; gap: 8px; min-width: 0; }
-.memory-pane-list { max-height: 46vh; overflow-y: auto; padding-right: 4px; }
-/* #root scrolls below the host's safe area, so this top is local to #root. */
-.memory-pane-editor { position: sticky; top: 0; }
-.memory-entry { grid-template-columns: minmax(0, 1fr); }
-.memory-entry-open { display: grid; gap: 4px; text-align: left; min-height: 0; padding: 0; border: 0; background: transparent; }
-.memory-entry-open .memory-title { font-weight: 600; }
-.memory-entry-open .memory-content { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.memory-entry-active { border-color: var(--oe-accent); }
-.memory-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-.memory-proposals { display: grid; gap: 8px; }
-.memory-proposal { border-left: 3px solid var(--oe-accent); }
+:root[data-base="light"] body {
+  background: var(--oe-bg-primary);
+}
 
-/* A narrow panel is a real constraint: fall back to one column rather than
-   squeezing both panes until neither is usable. */
-@media (max-width: 720px) {
-  .memory-split { grid-template-columns: minmax(0, 1fr); }
-  .memory-pane-list { max-height: none; }
-  .memory-pane-editor { position: static; }
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+ul,
+ol {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--oe-active);
+}
+
+:focus-visible {
+  outline: 2px solid var(--oe-focus);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ shell */
+
+.oe-app {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  align-items: start;
+  gap: 28px;
+  max-width: 1000px;
+  /* #root scrolls below the host's titlebar band, so this padding is local. */
+  margin: 0 auto;
+  padding: 18px 28px 44px;
+}
+
+.oe-shell {
+  display: contents;
+}
+
+.oe-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.oe-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 2px;
+}
+
+.oe-header-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oe-title {
+  font-size: var(--oe-text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.oe-subtitle {
+  max-width: 46em;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm-plus);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+/* -------------------------------------------------------------- nav rail */
+
+.oe-nav {
+  position: sticky;
+  top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.oe-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oe-nav-label {
+  padding: 0 10px 6px;
+  color: var(--oe-text-faint);
+  font-size: var(--oe-text-2xs);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.oe-nav-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--oe-radius-sm);
+  background: transparent;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-md);
+  line-height: 1.25;
+  text-align: left;
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    color var(--oe-duration) var(--oe-ease);
+}
+
+.oe-nav-item:hover {
+  background: var(--oe-hover);
+  color: var(--oe-text-primary);
+}
+
+.oe-nav-item[aria-current="page"] {
+  background: var(--oe-tile-deep);
+  color: var(--oe-text-primary);
+  font-weight: 500;
+}
+
+.oe-nav-item svg {
+  color: var(--oe-text-muted);
+}
+
+.oe-nav-item[aria-current="page"] svg {
+  color: var(--oe-text-primary);
+}
+
+.oe-nav-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A dot, not a word: the rail only has to answer "which ones are live". */
+.oe-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--oe-radius-full);
+  background: transparent;
+}
+
+.oe-nav-item[data-on="true"] .oe-nav-dot {
+  background: var(--oe-success);
+}
+
+.oe-nav-count {
+  min-width: 18px;
+  border-radius: var(--oe-radius-full);
+  background: var(--oe-accent);
+  color: var(--oe-accent-ink);
+  font-size: var(--oe-text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 3px 5px;
+  text-align: center;
+}
+
+.oe-nav-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px;
+}
+
+/* ------------------------------------------------------------------ page */
+
+.oe-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.oe-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--oe-border);
+  padding-bottom: 14px;
+}
+
+.oe-page-title {
+  font-size: var(--oe-text-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.oe-page-desc {
+  max-width: 52em;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm-plus);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+/* --------------------------------------------------------------- surface */
+
+.oe-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--oe-radius-lg);
+  background: var(--oe-tile);
+}
+
+.oe-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 10px;
+}
+
+.oe-card-heading {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.oe-card-title {
+  font-size: var(--oe-text-md-plus);
+  font-weight: 600;
+  line-height: var(--oe-leading-compact);
+}
+
+.oe-card-caption {
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 16px 16px;
+}
+
+.oe-card-body.is-flush {
+  padding-top: 0;
+}
+
+.oe-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-radius: var(--oe-radius-md-plus);
+  background: var(--oe-tile);
+  padding: 12px 14px;
+}
+
+.oe-row.is-plain {
+  background: transparent;
+  padding: 0;
+}
+
+.oe-row-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oe-row-title {
+  font-size: var(--oe-text-md-plus);
+  font-weight: 500;
+  line-height: var(--oe-leading-compact);
+}
+
+.oe-row-hint {
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-row-control {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  max-width: 240px;
+}
+
+/* An indented row belongs to the switch above it. No extra container: the
+   indent and the quieter tile carry that relationship. */
+.oe-indent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-left: 10px;
+  padding-left: 14px;
+  border-left: 1px solid var(--oe-border);
+}
+
+.oe-separator {
+  height: 1px;
+  margin: 2px 0;
+  border: 0;
+  background: var(--oe-border);
+}
+
+/* --------------------------------------------------------------- controls */
+
+.oe-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--oe-control);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--oe-radius-sm);
+  background: transparent;
+  color: var(--oe-text-primary);
+  font-size: var(--oe-text-md);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    color var(--oe-duration) var(--oe-ease),
+    opacity var(--oe-duration) var(--oe-ease);
+}
+
+.oe-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.oe-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.oe-btn-primary {
+  background: var(--oe-accent);
+  color: var(--oe-accent-ink);
+}
+
+.oe-btn-primary:hover:not(:disabled) {
+  background: var(--oe-accent-hover);
+}
+
+.oe-btn-secondary {
+  background: var(--oe-tile-hover);
+  color: var(--oe-text-primary);
+}
+
+.oe-btn-secondary:hover:not(:disabled) {
+  background: var(--oe-tile-deep);
+}
+
+.oe-btn-ghost {
+  color: var(--oe-text-secondary);
+}
+
+.oe-btn-ghost:hover:not(:disabled) {
+  background: var(--oe-hover);
+  color: var(--oe-text-primary);
+}
+
+.oe-btn-danger {
+  color: var(--oe-error);
+}
+
+.oe-btn-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--oe-error) 14%, transparent);
+  color: var(--oe-error);
+}
+
+.oe-icon-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--oe-control);
+  height: var(--oe-control);
+  border: 0;
+  border-radius: var(--oe-radius-xs);
+  background: transparent;
+  color: var(--oe-text-muted);
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    color var(--oe-duration) var(--oe-ease);
+}
+
+.oe-icon-btn:hover:not(:disabled) {
+  background: var(--oe-tile-deep);
+  color: var(--oe-text-primary);
+}
+
+.oe-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.oe-icon-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--oe-error) 14%, transparent);
+  color: var(--oe-error);
+}
+
+/* The host's 32×20 switch: the track inverts polarity when it turns on, so the
+   knob flips colour instead of only sliding. */
+.oe-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--oe-radius-full);
+  background: var(--oe-switch-off);
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    box-shadow var(--oe-duration) var(--oe-ease);
+}
+
+.oe-switch:hover:not(:disabled) {
+  background: var(--oe-switch-off-hover);
+}
+
+.oe-switch[aria-checked="true"] {
+  background: var(--oe-accent);
+}
+
+.oe-switch[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--oe-accent-hover);
+}
+
+.oe-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--oe-focus);
+}
+
+.oe-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.oe-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--oe-radius-full);
+  background: var(--oe-switch-knob-off);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transition:
+    transform var(--oe-duration) var(--oe-ease),
+    background var(--oe-duration) var(--oe-ease);
+}
+
+.oe-switch[aria-checked="true"] .oe-switch-thumb {
+  background: var(--oe-switch-knob-on);
+  transform: translateX(12px);
+}
+
+.oe-switch[aria-busy="true"] .oe-switch-thumb {
+  animation: oe-switch-pending 900ms ease-in-out infinite alternate;
+}
+
+@keyframes oe-switch-pending {
+  from {
+    opacity: 0.5;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Filled field, raised only while focused (host D297 field language). */
+.oe-field {
+  display: block;
+}
+
+.oe-field-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--oe-text-primary);
+  font-size: var(--oe-text-sm-plus);
+  font-weight: 500;
+}
+
+.oe-field-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.oe-field-count {
+  color: var(--oe-text-faint);
+  font-size: var(--oe-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.oe-field-hint {
+  display: block;
+  margin-top: 5px;
+  color: var(--oe-text-muted);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-input,
+.oe-select,
+.oe-textarea {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--oe-radius-sm);
+  background: var(--oe-field-bg);
+  color: var(--oe-text-primary);
+  outline: none;
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    box-shadow var(--oe-duration) var(--oe-ease);
+}
+
+.oe-input,
+.oe-select {
+  height: var(--oe-field);
+  padding: 0 11px;
+}
+
+.oe-textarea {
+  padding: 9px 11px;
+  font-family: var(--oe-font-mono);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-relaxed);
+  resize: vertical;
+}
+
+.oe-input:focus,
+.oe-select:focus,
+.oe-textarea:focus {
+  background: var(--oe-field-focus-bg);
+  box-shadow: 0 0 0 2px var(--oe-focus);
+}
+
+.oe-input:disabled,
+.oe-select:disabled,
+.oe-textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.oe-input::placeholder {
+  color: var(--oe-text-faint);
+}
+
+.oe-select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 4.4 6 7.8l3.4-3.4' fill='none' stroke='%23a1a1aa' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.oe-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.oe-number {
+  width: 120px;
+}
+
+/* A tinted pill track with the active item raised on a shadow. */
+.oe-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--oe-radius-full);
+  background: var(--oe-tile-hover);
+}
+
+.oe-segment-item {
+  min-height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--oe-radius-full);
+  background: transparent;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background var(--oe-duration) var(--oe-ease),
+    color var(--oe-duration) var(--oe-ease);
+}
+
+.oe-segment-item:hover:not(:disabled) {
+  color: var(--oe-text-primary);
+}
+
+.oe-segment-item[aria-pressed="true"] {
+  background: var(--oe-raised);
+  color: var(--oe-text-primary);
+  box-shadow: var(--oe-raised-shadow);
+}
+
+.oe-segment-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.oe-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--oe-radius-full);
+  padding: 2px 8px;
+  background: color-mix(in oklab, var(--oe-text-primary) 8%, transparent);
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-2xs);
+  font-weight: 500;
+  line-height: var(--oe-leading-normal);
+  white-space: nowrap;
+}
+
+.oe-badge.is-on {
+  background: color-mix(in oklab, var(--oe-success) 16%, transparent);
+  color: var(--oe-success);
+}
+
+.oe-badge.is-off {
+  background: color-mix(in oklab, var(--oe-text-primary) 6%, transparent);
+  color: var(--oe-text-muted);
+}
+
+.oe-badge.is-warn {
+  background: color-mix(in oklab, var(--oe-warning) 16%, transparent);
+  color: var(--oe-warning);
+}
+
+.oe-badge.is-accent {
+  background: color-mix(in oklab, var(--oe-accent) 14%, transparent);
+  color: var(--oe-text-primary);
+}
+
+/* ---------------------------------------------------------------- notices */
+
+.oe-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: var(--oe-radius-md);
+  padding: 10px 12px;
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.oe-notice-info {
+  background: var(--oe-tile);
+  color: var(--oe-text-secondary);
+}
+
+.oe-notice-ok {
+  background: color-mix(in oklab, var(--oe-success) 12%, transparent);
+  color: var(--oe-success);
+}
+
+.oe-notice-warn {
+  background: color-mix(in oklab, var(--oe-warning) 12%, transparent);
+  color: var(--oe-warning);
+}
+
+.oe-notice-error {
+  background: color-mix(in oklab, var(--oe-error) 12%, transparent);
+  color: var(--oe-error);
+}
+
+.oe-notice-title {
+  font-weight: 600;
+}
+
+.oe-hint {
+  color: var(--oe-text-muted);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-hint.is-error {
+  color: var(--oe-error);
+}
+
+.oe-hint.is-ok {
+  color: var(--oe-success);
+}
+
+.oe-footer-note {
+  color: var(--oe-text-faint);
+  font-size: var(--oe-text-xs);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------- disclosure */
+
+.oe-disclosure {
+  border-radius: var(--oe-radius-md-plus);
+  background: var(--oe-tile);
+}
+
+.oe-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 11px 14px;
+  border-radius: var(--oe-radius-md-plus);
+  color: var(--oe-text-primary);
+  cursor: pointer;
+  font-size: var(--oe-text-md-plus);
+  font-weight: 500;
+  list-style: none;
+}
+
+.oe-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.oe-disclosure > summary:hover {
+  background: var(--oe-tile-hover);
+}
+
+.oe-disclosure-caret {
+  flex: 0 0 auto;
+  color: var(--oe-text-muted);
+  transition: transform var(--oe-duration) var(--oe-ease);
+}
+
+.oe-disclosure[open] .oe-disclosure-caret {
+  transform: rotate(90deg);
+}
+
+.oe-disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 14px 14px;
+}
+
+.oe-summary-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--oe-text-muted);
+  font-size: var(--oe-text-sm);
+  font-weight: 400;
+}
+
+.oe-summary-line > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ----------------------------------------------------------------- memory */
+
+.oe-memory-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.oe-memory-toolbar .oe-field {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.oe-search {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 8px;
+  height: var(--oe-field);
+  padding: 0 10px;
+  border-radius: var(--oe-radius-sm);
+  background: var(--oe-field-bg);
+  color: var(--oe-text-muted);
+  transition: background var(--oe-duration) var(--oe-ease), box-shadow var(--oe-duration) var(--oe-ease);
+}
+
+.oe-search:focus-within {
+  background: var(--oe-field-focus-bg);
+  box-shadow: 0 0 0 2px var(--oe-focus);
+}
+
+.oe-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--oe-text-primary);
+  outline: none;
+}
+
+.oe-search input::placeholder {
+  color: var(--oe-text-faint);
+}
+
+/* List and editor keep their own scroll, so a long list cannot push the form
+   out of reach. */
+.oe-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
+  align-items: start;
+  gap: 14px;
+}
+
+.oe-pane {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--oe-radius-lg);
+  background: var(--oe-tile);
+  padding: 12px;
+}
+
+/* The label and its options wrap as two blocks before the label is allowed to
+   stack one character per line. */
+.oe-scope-row > .oe-row-text {
+  flex: 0 1 auto;
+}
+
+.oe-scope-row > .oe-row-control {
+  flex: 1 1 auto;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.oe-pane-list {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.oe-pane-editor {
+  position: sticky;
+  top: 0;
+}
+
+.oe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oe-entry {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: var(--oe-radius-md);
+  padding: 8px;
+  transition: background var(--oe-duration) var(--oe-ease);
+}
+
+.oe-entry:hover {
+  background: var(--oe-hover);
+}
+
+.oe-entry[data-active="true"] {
+  background: var(--oe-tile-deep);
+  box-shadow: inset 2px 0 0 var(--oe-accent);
+}
+
+.oe-entry-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.oe-entry-title {
+  color: var(--oe-text-primary);
+  font-size: var(--oe-text-md-plus);
+  font-weight: 500;
+  line-height: var(--oe-leading-compact);
+  overflow-wrap: anywhere;
+}
+
+.oe-entry-body {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.oe-entry-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--oe-text-faint);
+  font-size: var(--oe-text-2xs);
+}
+
+.oe-entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--oe-duration) var(--oe-ease);
+}
+
+.oe-entry:hover .oe-entry-actions,
+.oe-entry:focus-within .oe-entry-actions {
+  opacity: 1;
+}
+
+.oe-entry-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--oe-radius-xs);
+  background: color-mix(in oklab, var(--oe-error) 10%, transparent);
+  padding: 6px 8px;
+}
+
+.oe-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.oe-test-row .oe-hint,
+.oe-test-row .oe-notice {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.oe-permissions {
+  display: grid;
+  gap: 8px;
+}
+
+.oe-permission {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  text-wrap: pretty;
+}
+
+.oe-permission svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--oe-text-muted);
+}
+
+.oe-back {
+  align-self: flex-start;
+  margin: 0 0 -8px -8px;
+}
+
+.oe-back svg {
+  transform: rotate(180deg);
+}
+
+/* Needed where the confirm strip reuses this class as its container. */
+.oe-entry-confirm > .oe-row-text {
+  flex: 0 1 auto;
+}
+
+.oe-entry-confirm p {
+  flex: 1 1 160px;
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+}
+
+.oe-proposal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oe-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--oe-radius-md);
+  background: var(--oe-tile);
+  box-shadow: inset 2px 0 0 var(--oe-accent);
+  padding: 10px 12px;
+}
+
+.oe-proposal-body {
+  color: var(--oe-text-secondary);
+  font-size: var(--oe-text-sm);
+  line-height: var(--oe-leading-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.oe-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 22px 12px;
+  color: var(--oe-text-muted);
+  font-size: var(--oe-text-sm);
+  text-align: center;
+}
+
+.oe-empty svg {
+  color: var(--oe-text-faint);
+}
+
+.oe-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.oe-editor-actions .oe-field-count {
+  margin-right: auto;
+}
+
+@media (max-width: 700px) {
+  /* The scope row only carries a label and options; at this width they share
+     one column instead of squeezing the label into a wrapped stack. */
+  .oe-memory-toolbar,
+  .oe-scope-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* ------------------------------------------------------------- responsive */
+
+@media (max-width: 880px) {
+  .oe-app {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 16px 40px;
+  }
+
+  /* A panel this narrow puts the rail above the page as a wrapping row. */
+  .oe-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    overflow: visible;
+    padding-bottom: 4px;
+  }
+
+  .oe-nav-group {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  .oe-nav-group + .oe-nav-group {
+    padding-left: 8px;
+    border-left: 1px solid var(--oe-border);
+  }
+
+  .oe-nav-label,
+  .oe-nav-foot {
+    display: none;
+  }
+
+  .oe-nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .oe-nav-text {
+    max-width: 40vw;
+  }
+
+  .oe-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .oe-row-control {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .oe-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .oe-pane-list {
+    max-height: none;
+  }
+
+  .oe-pane-editor {
+    position: static;
+  }
+
+  .oe-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* A grid child defaults to `min-width: auto`, so one long unbroken string in a
+   select or a card would widen the column past the panel. */
+.oe-split > * {
+  min-width: 0;
 }

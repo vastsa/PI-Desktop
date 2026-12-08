@@ -12,15 +12,28 @@ plugin's settings window. Existing saved choices take precedence.
 | Scoped memory | Manual management in settings; on-demand recall and writes through the agent's memory tool | Separate memory switches |
 | Changed-files card | **Moved to the host**: rendered natively under the last reply, not by this plugin |
 
-The memory manager is a two-pane surface: entries on the left, the editor on
-the right, each scrolling on its own. The panel opens at 960x720 and falls back
-to a single column below 720px.
-
 The settings window is a detached panel (`ui.panel`), not a work-panel view: it
 opens on its own from the command palette (**Enhancements: Open Settings**) or
 the plugin row, so it never occupies the sidebar the conversation is read in.
-Each capability has one on/off button, and its controls appear only while it is
-on.
+
+It is laid out like a page of Settings: a rail on the left, the page on the
+right. The rail lists **Capabilities** (overview, next-message suggestion,
+prompt enhancement, session titles), then **Workspace** (memory, about), and
+marks each capability with a dot while it is on. The overview is the only
+surface with all three switches; each capability page carries its own switch,
+model, reasoning level, and instruction, so a page never mixes unrelated
+settings. Below 880px the rail becomes a wrapping row above the page.
+
+The styling is one plain stylesheet, `src/view/styles.css`, on tokens copied
+from the host's own design system (`apps/desktop/src/styles/tokens.css`,
+`ui-kit.css`, `settings.css`): tonal tiles instead of rings, one raised layer
+for the active pill, filled fields that lift only while focused, and the host's
+32×20 switch. A plugin panel is a sandboxed page, so every value is inlined;
+`build.mjs` copies the sheet to `dist/view.css` and inlines it into the page.
+
+The memory manager is a two-pane surface inside that page: entries on the left,
+the editor on the right, each scrolling on its own. Both panes stack below
+760px.
 
 The plugin declares **no `contributes.settings`**, so PI-Desktop's generated
 plugin settings sheet shows nothing for it: there is exactly one surface, and
@@ -303,7 +316,6 @@ grant is used only for opt-in suggestions. Memory storage stays local.
 Rebuild the committed panel from the PI-Desktop checkout:
 
 ```sh
-node apps/desktop/plugin-sources/official-enhancements/scripts/build-css.mjs
 node apps/desktop/plugin-sources/official-enhancements/build.mjs
 node --test apps/desktop/test/bundled-official-enhancements.test.mjs
 ```

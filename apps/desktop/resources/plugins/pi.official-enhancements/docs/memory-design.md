@@ -193,7 +193,6 @@ Run from the request worktree using the existing PI toolchain/dependencies:
 node --test --test-timeout=60000 scripts/memory.test.mjs scripts/memory-host.test.mjs
 node --test --test-timeout=60000 scripts/memory-ui.test.mjs
 node scripts/smoke.mjs
-node scripts/build-css.mjs
 node build.mjs
 node --test --test-timeout=60000 scripts/build.test.mjs
 ```
