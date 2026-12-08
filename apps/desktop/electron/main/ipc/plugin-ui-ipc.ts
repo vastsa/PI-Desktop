@@ -106,7 +106,9 @@ export function registerPluginUiIpc({
   };
   let selectedSession: { id: string; projectPath: string | null; bootId: string | null; frame: IpcMainInvokeEvent["senderFrame"]; live: () => boolean } | null = null;
   const cards = createPluginContextCards({ plugins, selection: () => selectedSession?.live() ? selectedSession : null,
-    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale });
+    currentWorkspacePath, pluginActiveInProject, locale: getUpdaterLocale,
+    sendRefresh: (sessionId, cards) => selectedSession?.frame?.send(IPC.event.pluginContextCardsChanged, { sessionId, cards }) });
+  plugins.setServices?.({ refreshContextCard: cards.refresh });
   registrar.handleWithEvent(IPC.invoke.pluginContextCardsRead, async (event, sessionId: unknown) => {
     assertShell(event);
     const frame = event.senderFrame;
@@ -366,11 +368,20 @@ export function registerPluginUiIpc({
       location?: string;
       tabId?: string;
       selection?: string;
+      requestId?: string;
+      restoreOnly?: boolean;
     }) => {
       const pluginId = String(payload?.pluginId ?? "");
       const viewId = String(payload?.viewId ?? "");
       const sessionId = String(payload?.sessionId ?? "").trim();
       const location = String(payload?.location ?? "").trim();
+      const requestId = payload?.requestId;
+      if (requestId !== undefined && (typeof requestId !== "string" || !requestId.trim() || requestId.length > 256)) {
+        throw new Error("INVALID_ARGUMENT: invalid view open request id");
+      }
+      if (payload?.restoreOnly !== undefined && typeof payload.restoreOnly !== "boolean") {
+        throw new Error("INVALID_ARGUMENT: invalid view restore flag");
+      }
       const isBrowserView = pluginId === BROWSER_PLUGIN_ID && viewId === BROWSER_VIEW_ID;
       const loaded = plugins.getLoaded(pluginId);
       if (!loaded) throw new Error("plugin not loaded");
@@ -419,7 +430,7 @@ export function registerPluginUiIpc({
         // The browser view owns an address bar and its own history, so its
         // location keeps going through `browserHost`; every other contributed
         // view receives the opener's subject untouched (D320 follow-up).
-        ...(isBrowserView || !location ? {} : { location }),
+        ...(isBrowserView || !location ? {} : { location, requestId, restoreOnly: payload?.restoreOnly }),
         ...(selection === undefined ? {} : {
           selection: { sessionId, text: selection, isCurrentSession },
         }),

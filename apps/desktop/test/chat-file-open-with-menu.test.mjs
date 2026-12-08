@@ -133,7 +133,7 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },
-  "../lib/work-panel-tabs": loadModule("../src/lib/work-panel-tabs.ts", {}),
+  "../lib/work-panel-tabs": loadModule("../src/lib/work-panel-tabs.ts", { "./plugin-view-open-request.ts": loadModule("../src/lib/plugin-view-open-request.ts", {}) }),
 });
 
 const nativeCapability = loadModule("../src/hooks/use-chat-session-capability.ts", {
@@ -463,7 +463,11 @@ test("every transcript surface that names a file opens that item", () => {
   assert.match(markdown, /const copyItems: ContextMenuItem\[\] = dataUrl/);
   assert.match(markdown, /id: "copy-image"/);
   assert.match(markdown, /id: "download-image"/);
-  assert.match(markdown, /copyImageDataUrlToClipboard\(dataUrl\)/);
+  assert.match(markdown, /copyMarkdownImage\(dataUrl, t\)/);
+  assert.match(
+    read("../src/components/markdown-image-actions.ts"),
+    /copyImageDataUrlToClipboard\(dataUrl\)/,
+  );
   assert.match(markdown, /\.\.\.leadingItems,/);
 });
 
@@ -516,7 +520,8 @@ test("a directory reference browses the file manager instead of the file view (i
     projectRoot: { primary: true },
   });
   await openWithDestination("examples", undefined);
-  assert.deepEqual(calls.tabs, [{
+  assert.ok(calls.tabs[0].openRequest.id);
+  assert.deepEqual(calls.tabs.map(({ openRequest, ...tab }) => tab), [{
     id: "plugin:pi.file-manager/manager",
     kind: "plugin",
     resource: "pi.file-manager/manager",

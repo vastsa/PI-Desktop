@@ -322,8 +322,9 @@ no eligible rows the sidebar does not request the collaboration list.
   same project (or both temporary), and the bounded host list confirms creation
   in both directions. An unrelated session is never a child just because it
   exchanged messages. The tree is one level deep. Missing or filtered parents,
-  unavailable references, rows outside the host's 100 sessions or eight child
-  references, remote and native sessions, and archived rows remain flat.
+  unavailable references, rows outside the host's 100-session discovery window
+  or 100 creation links per parent, remote and native sessions, and archived rows
+  remain flat. There is no separate eight-worker presentation limit.
 - Recent and Project histories group independently. A worker can be nested in a
   project yet remain an ordinary Recent row until its parent enters the Recent
   page via **Load more**. Pinned sessions remain direct shortcuts; a pin never
@@ -333,13 +334,20 @@ no eligible rows the sidebar does not request the collaboration list.
   navigating. The chevron's accessible name identifies the creator and worker
   count. There is no separate group heading or count row. Groups start folded
   except when the creator or a worker is selected.
+- The creator row also shows the running indicator when any of its grouped
+  workers is running, even with the group folded. Waiting for worker permission
+  is not running. This is presentation only: it does not change the creator's
+  execution state, actions, or its own permission indicator's priority.
 - Failed and permission-waiting workers have separate icon-and-count buttons
   in the creator row, named by status and omitted when zero. One match opens
   its conversation directly; multiple matches open a keyboard-accessible list
   of just those workers. Escape dismisses the list and returns to its count.
 - Expanded workers have one indent marked by a decorative elbow, not repeated
   creator text. They keep ordinary selection, status, hover cards and actions.
-  Folded workers are not tab stops, pointer targets or part of Shift ranges.
+  The list grows to six and a half worker rows, then scrolls in place. When a
+  worker becomes the selected session, reveal it within the list without
+  stealing focus or scrolling the outer sidebar. Folded workers are not tab
+  stops, pointer targets or part of Shift ranges.
 - Disabling the last applicable plugin, losing its scope, or an unavailable list
   restores ordinary flat rows without a chevron or elbow and preserves selection.
 
@@ -541,7 +549,7 @@ no eligible rows the sidebar does not request the collaboration list.
    background session or unfocused/hidden window creates the durable record.
    An `aborted` turn never creates one.
 3. Electron emits `notification.changed` to every live renderer for the newly
-   inserted durable row so the bell badge and currently open inbox refresh.
+   inserted durable row so the sidebar can show the session's unread outcome.
    Renderer delivery is keyed by the durable `id`: duplicate ids and delayed
    events for rows already acknowledged or cleared are ignored.
 4. For a task result, a focused main window produces no native banner. If
@@ -557,10 +565,9 @@ no eligible rows the sidebar does not request the collaboration list.
 5. Clicking the native notification shows/restores and focuses the main
    window, then emits `notification.activated { sessionId }`.
 6. Renderer activation selects the bound project when present, loads the
-   session, and focuses the transcript/composer using the same path as an inbox
-   row click. Native and in-app activation must not diverge.
+   session, and focuses the transcript/composer.
 
-#### Popover behavior
+#### Former popover behavior (retired in issue #2431)
 
 - The list shows `task.failed` rows only and the bell badge counts only
   unread failures. `task.completed` rows are still persisted and still drive
@@ -694,6 +701,11 @@ no eligible rows the sidebar does not request the collaboration list.
 - Settings → Info adds a persisted Automatic / Manual update preference.
   Automatic preserves the existing in-app flow where supported; Manual keeps
   scheduled checks but never starts an automatic download or install-on-quit.
+  Switching to Manual also cancels a download already in progress and clears
+  its progress indicator; switching back to Automatic can resume delivery of
+  the same version without treating it as dismissed.
+  The preference selector stays usable during downloads; it is busy only
+  while saving a preference, so the user can actually select Manual to cancel.
   Installed Windows NSIS, packaged macOS, and Linux AppImage default to
   Automatic. Windows ZIP/portable defaults to Manual, with a warning before an
   explicit Automatic opt-in; packages without an automatic installer remain
@@ -1171,11 +1183,11 @@ no eligible rows the sidebar does not request the collaboration list.
   call stays a header row until the user opens it, including the literal final
   item of the last activity group. With `Show thinking` on, only the reasoning a
   live turn is still streaming starts expanded; completed rows start folded and
-  open on user action, or stay open when `Auto-fold finished thinking` is off. A
-  folded row shows only the Thinking indicator, with no excerpt.
-  With `Show thinking` off, no completed reasoning row renders; only a live
-  whole-run TextShimmer `Thinking` indicator remains while reasoning streams.
-  Stored reasoning is retained and reappears when the preference is turned back on.
+  open on user action, or stay open when `Auto-fold finished thinking` is off.
+  Both states show the latest excerpt in the header. With `Show thinking` off,
+  only the active reasoning row appears as a non-interactive status with the
+  live excerpt. Other reasoning rows are hidden in place and reappear when the
+  preference is turned back on. Tool rows keep their own visibility and controls.
   A group and its reasoning answer to their own switches: neither inherits the
   other's state, so folding a group hides the expanded reasoning inside it.
 - Activating a group or item header toggles only that level. Closing a parent

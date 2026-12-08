@@ -5,7 +5,7 @@ import {
   type BrowserWindow,
   type WebContents,
 } from "electron";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { builtinWindowBackground } from "@pi-desktop/shared";
 import { PLUGIN_VIEW_ACTIVATE, PLUGIN_VIEW_STANDBY_QUERY } from "../shared/plugin-view-standby";
 import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
@@ -88,6 +88,8 @@ export type PluginViewOpenRequest = {
    * instead and never receives this.
    */
   location?: string;
+  requestId?: string;
+  restoreOnly?: boolean;
   selection?: PluginViewSelection & { isCurrentSession: () => boolean };
   /**
    * Which page of a scoped view this is (`contributes.views[].scope`): one per
@@ -117,6 +119,8 @@ type LiveView = {
    * request is re-delivered against.
    */
   location: string | null;
+  requestId?: string;
+  deliveredRequestIds: Set<string>;
   /** False until the first document finished loading. */
   loaded: boolean;
   standby?: PluginViewOpenRequest;
@@ -249,8 +253,11 @@ export class PluginViewHost {
     return this.views.has(liveViewKey(pluginId, viewId, instance));
   }
 
-  isVisibleViewSender(senderId: number | undefined, key: string): boolean {
-    return senderId !== undefined && this.visibleKey === key && this.views.get(key)?.view.webContents.id === senderId;
+  isVisibleViewSender(senderId: number | undefined, key: string, htmlPath?: string): boolean {
+    const entry = this.views.get(key);
+    return senderId !== undefined && this.visibleKey === key &&
+      entry?.view.webContents.id === senderId &&
+      (htmlPath === undefined || resolve(entry.htmlPath) === resolve(htmlPath));
   }
 
   /**
@@ -262,7 +269,7 @@ export class PluginViewHost {
   }
 
   /** Allocate and load trusted chrome without a location, sender grant or attachment. */
-  prewarm(request: Omit<PluginViewOpenRequest, "location" | "selection">): void {
+  prewarm(request: Omit<PluginViewOpenRequest, "location" | "selection" | "requestId" | "restoreOnly">): void {
     if (this.views.size < MAX_LIVE_VIEWS && !this.has(request.pluginId, request.viewId)) this.createEntry(request, true);
   }
 
@@ -297,7 +304,7 @@ export class PluginViewHost {
         existing.view.webContents.send(PLUGIN_VIEW_ACTIVATE);
       }
       existing.usedAt = ++this.clock;
-      this.deliverLocation(existing, location);
+      if (!request.restoreOnly || warm) this.deliverLocation(existing, location, request.requestId);
       if (request.selection) {
         existing.selection = request.selection;
         this.deliverSelection(existing);
@@ -320,6 +327,8 @@ export class PluginViewHost {
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
       location: normalizeLocation(request.location),
+      requestId: request.requestId,
+      deliveredRequestIds: new Set(request.requestId ? [request.requestId] : []),
       standby: standby ? request : undefined,
       loaded: false,
       selection: request.selection,
@@ -358,12 +367,19 @@ export class PluginViewHost {
    * nothing has run, so nothing is lost. Once loaded, the view subscribes and
    * is told through the same preload event channel as every other panel event.
    */
-  private deliverLocation(entry: LiveView, location: string | null): void {
-    const delivery = planLocationDelivery(entry.location, location, entry.loaded);
+  private deliverLocation(entry: LiveView, location: string | null, requestId?: string): void {
+    if (requestId && entry.deliveredRequestIds.has(requestId)) return;
+    const delivery = planLocationDelivery(entry.location, location, entry.loaded, {
+      previousRequestId: entry.requestId, requestId,
+    });
     if (delivery.kind === "none") return;
     // The page reads its subject from the URL it was loaded with, so the
     // remembered value has to follow every accepted request.
     entry.location = delivery.location;
+    entry.requestId = requestId;
+    if (requestId) {
+      entry.deliveredRequestIds.add(requestId);
+    }
     if (delivery.kind === "reload") {
       this.load(entry);
       return;
@@ -372,6 +388,7 @@ export class PluginViewHost {
     if (wc.isDestroyed()) return;
     wc.send(`pi-plugin-panel-event:${PLUGIN_VIEW_LOCATION_EVENT}`, {
       path: delivery.location,
+      ...(requestId ? { requestId } : {}),
     });
   }
 
@@ -387,7 +404,7 @@ export class PluginViewHost {
 
   private load(entry: LiveView): void {
     void entry.view.webContents
-      .loadURL(viewEntryUrl(entry.htmlPath, entry.location, entry.context))
+      .loadURL(viewEntryUrl(entry.htmlPath, entry.location, entry.context, entry.requestId))
       .catch(() => {
         // Load failures surface to the user as the tab's empty state; the view
         // stays cached so a plugin reload can retry into the same slot.

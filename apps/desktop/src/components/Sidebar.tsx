@@ -47,6 +47,7 @@ import {
   selectRecentSessions,
 } from "../lib/sidebar-recent-sessions";
 import { listableSessions } from "../lib/session-origin";
+import { sessionIsReusableEmpty } from "../lib/session-create";
 import {
   composerDropItems,
   hasComposerFileDrag,
@@ -255,6 +256,9 @@ export function Sidebar({
   const sessionView = useAppStore((s) => s.sessionView);
   const projectSort = useAppStore((s) => s.projectSort);
   const runningSessions = useAppStore((s) => s.runningSessions);
+  // The active transcript is the live count for the selected slot; the length
+  // is enough here, so a streaming token does not re-render the sidebar.
+  const activeMessageCount = useAppStore((s) => s.messages.length);
   const sessionOutcomes = useAppStore((s) => s.sessionOutcomes);
   const pendingPermissions = useAppStore((s) => s.pendingPermissions);
   const setPage = useAppStore((s) => s.setPage);
@@ -1005,12 +1009,30 @@ export function Sidebar({
   );
   // Recent sessions: temporary chats plus every session shown under a retained
   // project, so a project's newest work stays visible while it is folded.
+  //
+  // The selected empty task is what New Task will reuse and what the user is
+  // composing in; keep that one row ahead of ordinary history even when a
+  // background append made another session newer (#2405). The predicate is the
+  // same reusable-empty rule as the reuse path, so a row with messages, a
+  // running turn, or an automation/worktree origin keeps its ordinary order.
+  const composingSlotId = useMemo(() => {
+    if (!activeSessionId || page !== "chat") return null;
+    const selected = sessions.find((session) => session.id === activeSessionId);
+    if (!selected) return null;
+    return sessionIsReusableEmpty(selected, {
+      running: runningSessions[activeSessionId] === true,
+      liveMessageCount: activeMessageCount,
+    })
+      ? activeSessionId
+      : null;
+  }, [activeMessageCount, activeSessionId, page, runningSessions, sessions]);
   const recentSessions = useMemo(
     () => selectRecentSessions(
       [...temporarySessions, ...projectEntries.flatMap((entry) => entry.sessions)],
       pinnedSessionIds,
+      composingSlotId,
     ),
-    [temporarySessions, projectEntries, pinnedSessionIds],
+    [composingSlotId, temporarySessions, projectEntries, pinnedSessionIds],
   );
   const { collaboration, visibleRecentSessions, recentNextPageCount, projectPages } = useSidebarFamilyPages(
     recentSessions, projectEntries, pinnedSessionIds, projectCollapsed, expandedProjectSessions,
@@ -2090,7 +2112,7 @@ export function Sidebar({
     /** The `Remote` section heading already says these rows live on a host. */
     insideRemoteSection?: boolean;
   };
-  const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure }: CollaborationRowParts = {}) => {
+  const renderSessionRow = (session: SessionSummary, options: RowOptions, { attention, counts, disclosure, hasRunningWorker }: CollaborationRowParts = {}) => {
     const meta = sessionMeta[session.id] ?? {};
     const normalizedProjectPath = normalizeProjectPath(session.projectPath);
     const temporary = options?.temporary ?? !normalizedProjectPath;
@@ -2105,7 +2127,7 @@ export function Sidebar({
     const running = Boolean(runningSessions[session.id]);
     const hasPendingPermission = (pendingPermissions[session.id]?.length ?? 0) > 0;
     const status = sidebarSessionStatus({
-      running,
+      running: running || Boolean(hasRunningWorker),
       selected: active,
       outcome: attention === "failed" ? "failed" : sessionOutcomes[session.id],
       hasPendingPermission: hasPendingPermission || attention === "permission",

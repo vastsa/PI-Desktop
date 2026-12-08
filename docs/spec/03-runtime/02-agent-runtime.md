@@ -518,6 +518,12 @@ with no remaining content still anchors the checkpoint. This changes only the
 model projection: stored history is not rewritten, results are not discarded,
 and historical tools are not executed again (issue #2306).
 
+When projecting tool calls into model requests, order each JSON object's keys
+deterministically, including objects inside arrays. Equivalent arguments from
+live and restored history then serialize identically, preserving that part of
+the provider's request prefix. Array order, argument values and the stored
+transcript are preserved.
+
 PI-Desktop uses pi-agent-core for the agent loop and stable agent/event/tool
 types, and pi-ai for provider-facing requests and message estimation. The
 runtime owns its context projection, LLM-message conversion, token-estimation
@@ -1662,12 +1668,13 @@ runtime projection separately carries Pi's exact published transcript capability
 flags and original binding. An enriched metadata source does not grant native
 support by itself, and account overrides never replace that original binding.
 
-The pinned Pi patch declares mid-conversation system support for
+The pinned Pi catalog declares mid-conversation system support for
 `deepseek-flash` on its published `openai-completions` binding at
-`https://api.deepseek.com`. Skill changes on this binding append system updates
+`https://api.deepseek.com` (upstream since Pi 1.8; earlier releases carried it
+in Desktop's Pi patch). Skill changes on this binding append system updates
 without rewriting the previous request prefix. This does not enable native tool
 additions or changes, and does not apply to unverified gateways, aliases or APIs.
-The declaration comes from the patched Pi catalog, not provider settings or a
+The declaration comes from the pinned Pi catalog, not provider settings or a
 second Desktop model catalog.
 
 When restoring assistant history, map the current local account ID to the Pi
@@ -1819,6 +1826,19 @@ meaningful visual edit, using a workspace-relative path. The agent reuses the
 live-reloading preview while iterating instead of issuing repeated preview
 calls. Generated, test-only, and non-visual HTML files are excluded. When the
 tool is deferred, `ToolSearch` must activate it before the preview call.
+
+The default prompt's file-reference rule, which survives a custom `SYSTEM.md`,
+also tells the agent that the conversation renders Markdown images inline:
+the same absolute-path link prefixed with `!` and without a line suffix
+displays a local image, while a plain link stays a file chip. It states the
+renderer's real limits so the agent saves or copies an image there before
+embedding it. PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and AVIF images display
+from the workspace or session scratch up to 5 MB (`MAX_IMAGE_BYTES`).
+Readable attachments and `https:` image URLs can also display. The agent shows an image when the user asks about or to see one, and
+otherwise only when seeing it helps, next to the text it illustrates. Images
+returned by `GenerateImages` are excluded: the renderer already previews them,
+so its tool description tells the agent not to embed them again.
+
 ### 7.2 Plan prompt requirements
 
 The Plan prompt tells the same Agent to understand the request, inspect the
@@ -1889,10 +1909,11 @@ uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`
 root to the target directory, so the closest file appears last and takes
 precedence. The initial chain targets the project root. Before a `Read`,
 `Write`, `Edit`, or `BrowserPreview` call, the sidecar asks Electron main to
-resolve the target path and replaces the active instruction section with that
-path's complete chain before the tool executes. This keeps rules lazy and
-prevents sibling-directory rules from persisting after the agent moves to a
-different file tree.
+resolve the target path's complete chain before the tool executes. This keeps
+rules lazy. A delegate replaces its instruction section with that chain. The
+parent keeps its system prompt, so the cached request prefix survives, and
+receives the chain's new or changed entries with the next tool result; the
+block names the directories they apply to.
 
 The session-bound project root is passed with the runtime launch metadata and
 registered by Electron main before each prompt or compaction request. The
@@ -1905,8 +1926,8 @@ effect without a stale cross-message cache.
 Path-specific resolution is best-effort and has a 2-second deadline. If the
 resolver or its host RPC is unavailable or exceeds that deadline, the file
 tool continues with the runtime's base/root chain rather than waiting for the
-general host RPC timeout. A failed resolution never leaves a previously
-resolved sibling-directory chain active.
+general host RPC timeout. A failed resolution delivers nothing new, and a
+delegate never keeps a previously resolved sibling-directory chain active.
 
 All discovery stays within the session project root. A target path outside the
 project root, or the root path itself, resolves to the root's own chain instead
@@ -1921,7 +1942,12 @@ notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
 The sidecar never reads workspace instructions directly. A changed root chain
 recreates an idle runtime on its next prompt; nested instructions are resolved
-again when a relevant file tool runs. The resolver's timeout and fallback
+again when a relevant file tool runs. The parent's system prompt keeps the chain
+it started with: entries of a resolved chain that are new or changed reach the
+model once, in a `<project-instructions>` block appended to the next tool
+result, and compaction makes them eligible again (ADR
+project-instruction-updates, #2795). Delegates still switch their own prompt to
+the chain of the path they touch. The resolver's timeout and fallback
 are operational safeguards; they do not emit a separate timing log record.
 
 Settings provides dedicated management for the fixed global path. The Projects
@@ -1964,6 +1990,29 @@ parent and child path instruction preparation only updates their own prompt.
 
 Selecting another project tab affects only the visible shell workspace. It
 does not dispose, abort, or re-root a runtime belonging to another session.
+
+### 8.1 Idle runtime release (#2798)
+
+The sidecar keeps a runtime for each session it serves, and a runtime holds the
+session's model context in memory: messages, inlined images, and delegation
+records. Runtimes that sit idle are released. A sweep runs every minute and
+releases a runtime idle for 30 minutes, the age at which cache warming stops, so
+a released session had nothing left to keep warm. There is no count limit: the
+live runtimes are those of sessions used in the last 30 minutes. A runtime is
+never released while it runs a turn, compacts, or waits for delegates; while an
+`agent.prompt`, `agent.executeApprovedPlan`, or `agent.compact` request for its
+session is in flight; while it is the foreground cache-warming session; or while
+it holds trusted extensions or a plugin agent, whose in-memory state and
+commands a rebuild would lose.
+
+A released session rebuilds from its transcript on its next request, the
+restore an app restart performs, so that request extends the session's previous
+request byte for byte and the provider's prompt cache still applies. Release
+keeps pi-ai's per-session provider state (message-thread continuation,
+strict-tool fallback); `agent.disposeSession` clears it whether or not a runtime
+is live. Until it rebuilds, a released session reports the idle status, and
+requests that need a live turn (`agent.steer`, `asktool.resolve`,
+`agent.stopSubagents`) behave as for a session that has not run since launch.
 
 ## 9. Abort semantics
 

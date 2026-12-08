@@ -8,10 +8,15 @@ import type {
 import { isStandaloneRunActivity } from "./assistant-turns";
 import type { TranscriptDisplayMode } from "./transcript-display-mode";
 import { isDelegationStartTool } from "./tool-display";
-import { getAssistantTurnSummary } from "./transcript-summary";
+import { getAssistantTurnSummary, messageContentFacts } from "./transcript-summary";
 
 export function isThinkingActive(message: UiMessage, active: boolean): boolean {
-  return active && message.status === "streaming" && !message.content.trim();
+  return active && message.status === "streaming" && !messageContentFacts(message).hasContent;
+}
+
+export function activeThinkingItem(items: readonly AssistantActivityItem[], active: boolean) {
+  const last = items.at(-1);
+  return last?.kind === "thinking" && isThinkingActive(last.message, active) ? last : undefined;
 }
 
 export function isTurnThinking(
@@ -19,12 +24,7 @@ export function isTurnThinking(
   active: boolean,
 ): boolean {
   const latestPart = parts.at(-1);
-  const latestActivity =
-    latestPart?.kind === "activity" ? latestPart.items.at(-1) : undefined;
-  return (
-    latestActivity?.kind === "thinking" &&
-    isThinkingActive(latestActivity.message, active)
-  );
+  return latestPart?.kind === "activity" && activeThinkingItem(latestPart.items, active) !== undefined;
 }
 
 export function processContainsMessage(

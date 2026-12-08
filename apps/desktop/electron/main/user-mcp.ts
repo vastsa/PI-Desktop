@@ -8,6 +8,7 @@ import {
 import { userMcpToolName } from "@pi-desktop/plugin-sdk";
 import type { McpServerClient, McpTool } from "./plugin-mcp";
 import { McpCallRegistry } from "./mcp-call-registry.ts";
+import { McpHttpSessionExpiredError } from "./mcp-http-transport.ts";
 
 /**
  * MCP servers the user configured directly, with no plugin around them.
@@ -33,7 +34,7 @@ export type UserMcpToolDescriptor = {
 export type UserMcpClient = Pick<
   McpServerClient,
   "connect" | "callTool" | "getTools" | "isConnected" | "close" | "ping"
->;
+> & Partial<Pick<McpServerClient, "isConnecting">>;
 
 export type UserMcpClientConfig = ConstructorParameters<typeof McpServerClient>[0];
 
@@ -101,6 +102,11 @@ export class UserMcpRuntime {
   // workspace keeps its own answer, because a global server can be switched off
   // per project and a project server can override a global one.
   private workspaces = new Map<string, { projectPath: string | null; keys: string[] }>();
+  // Servers left above the active cap at the last session assembly, keyed like
+  // `workspaces`. They were excluded from that workspace's session (a shared
+  // HTTP connection may still serve another workspace), and the flag must be
+  // visible in their status instead of only in a log line (#2734).
+  private skippedOverCap = new Map<string, Set<string>>();
   private options: UserMcpRuntimeOptions;
 
   // Spelled out rather than a constructor parameter property, because the test
@@ -127,6 +133,12 @@ export class UserMcpRuntime {
       keys.push(key);
     }
     this.workspaces.set(workspaceIdentity(projectPath), { projectPath, keys });
+    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    if (skipped) {
+      for (const key of skipped) {
+        if (!keys.includes(key)) skipped.delete(key);
+      }
+    }
     const listed = new Set([...this.workspaces.values()].flatMap((workspace) => workspace.keys));
     for (const key of [...this.records.keys()]) {
       if (!listed.has(key)) this.records.delete(key);
@@ -159,7 +171,11 @@ export class UserMcpRuntime {
 
   /** Per-server connection state for the Extensions page. */
   listStatuses(projectPath: string | null = null): McpServerStatus[] {
-    return this.listedRecords(projectPath).map((record) => this.statusForRecord(record));
+    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    return this.listedRecords(projectPath).map((record) => {
+      const status = this.statusForRecord(record);
+      return skipped?.has(recordKey(record)) ? { ...status, skippedOverCap: true } : status;
+    });
   }
 
   private listedKeys(workspace: string): string[] {
@@ -176,7 +192,7 @@ export class UserMcpRuntime {
   /** Confirm ready remote connections when the settings page refreshes. */
   async refreshStatuses(projectPath: string | null = null): Promise<McpServerStatus[]> {
     await Promise.all([...this.entries].map(async ([key, entry]) => {
-      if (entry.record.transport === "stdio" || entry.status.state !== "ready") return;
+      if (entry.record.transport === "stdio" || entry.status.state !== "ready" || entry.client.isConnecting?.()) return;
       let pending = this.statusRefreshes.get(key);
       if (!pending) {
         pending = (async () => {
@@ -184,6 +200,14 @@ export class UserMcpRuntime {
             await entry.client.ping();
           } catch (error) {
             if (this.entries.get(key) !== entry) return;
+            if (error instanceof McpHttpSessionExpiredError) {
+              // Expiry permits discovery again; it is not a failed connection.
+              // Preserve a replacement that another caller already opened.
+              if (!entry.client.isConnected() && !entry.client.isConnecting?.()) {
+                entry.status = { ...entry.status, state: "idle", toolCount: 0, toolNames: [], updatedAt: Date.now() };
+              }
+              return;
+            }
             // A settings probe must not abort a tool call already in flight.
             // Test connection will close this client before retrying.
             const message = error instanceof Error ? error.message : "mcp server did not respond";
@@ -243,6 +267,10 @@ export class UserMcpRuntime {
   async toolsForProject(projectPath: string | null | undefined): Promise<UserMcpToolDescriptor[]> {
     const active = this.listedRecords(projectPath).filter((record) => isActiveInProject(record, projectPath));
     const admitted = active.slice(0, MAX_ACTIVE_SERVERS);
+    this.skippedOverCap.set(
+      workspaceIdentity(projectPath),
+      new Set(active.slice(MAX_ACTIVE_SERVERS).map((record) => recordKey(record))),
+    );
     if (admitted.length < active.length) {
       this.options.log?.("warn", "user mcp servers skipped over the active cap", {
         limit: MAX_ACTIVE_SERVERS,
@@ -318,8 +346,9 @@ export class UserMcpRuntime {
         errorCode: "UNAVAILABLE",
       });
     }
-    try {
-      // Configuration or scope can change while the handshake is in flight.
+    // Re-check this record immediately before every dispatch, including a
+    // session-404 recovery, because configuration and scope can change at await.
+    const assertActive = () => {
       const key = recordKey(record);
       const current = this.listedRecords(projectPath).find((candidate) => recordKey(candidate) === key);
       if (!current || !isActiveInProject(current, projectPath)) {
@@ -328,10 +357,15 @@ export class UserMcpRuntime {
           { errorCode: "TOOL_NOT_FOUND" },
         );
       }
-      if (
-        configurationChanged(record, current) ||
-        entry.status.state !== "ready" || !entry.client.isConnected()
-      ) {
+      if (this.entries.get(entry.key) !== entry || configurationChanged(record, current)) {
+        throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
+          errorCode: "UNAVAILABLE",
+        });
+      }
+    };
+    try {
+      assertActive();
+      if (entry.status.state !== "ready" || !entry.client.isConnected()) {
         throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
           errorCode: "UNAVAILABLE",
         });
@@ -341,19 +375,28 @@ export class UserMcpRuntime {
           errorCode: "TOOL_NOT_FOUND",
         });
       }
-      // Do not retry tools/call: a failed response may have followed a mutation.
+      // The client repairs stateful HTTP sessions, but neither layer may replay
+      // a failed tools/call whose execution outcome is unknown.
       try {
-        return await entry.client.callTool(found.toolName, args, signal);
+        const result = await entry.client.callTool(found.toolName, args, signal, assertActive);
+        this.adoptConnectedTools(entry);
+        return result;
       } catch (error) {
         const msg = (error as Error).message || "";
-        if (msg.includes("401") || (error as { status?: number }).status === 401) {
+        const authRequired = msg.includes("401") || (error as { status?: number }).status === 401;
+        if (this.entries.get(entry.key) === entry && (
+          authRequired || (!entry.client.isConnected() && !entry.client.isConnecting?.())
+        )) {
           entry.status = {
             ...entry.status,
             state: "failed",
-            authRequired: true,
+            toolCount: 0,
+            authRequired,
             message: msg.slice(0, 500),
             updatedAt: Date.now(),
           };
+        } else {
+          this.adoptConnectedTools(entry);
         }
         throw error;
       }
@@ -503,6 +546,8 @@ export class UserMcpRuntime {
       existing.client.close();
     }
     if (existing?.client.isConnected()) {
+      // A cancelled recovery waiter may leave a completed background handshake.
+      this.adoptConnectedTools(existing);
       if (pin) existing.activeCalls += 1;
       existing.lastUsedAt = Date.now();
       return { tools: existing.client.getTools(), entry: existing };
@@ -530,18 +575,7 @@ export class UserMcpRuntime {
         entry.client.close();
         return [];
       }
-      const key = recordKey(record);
-      const catalog = this.discoveredTools.get(key) ?? { serverId: record.id, tools: new Set<string>() };
-      for (const tool of tools) catalog.tools.add(tool.name);
-      this.discoveredTools.set(key, catalog);
-      entry.status = {
-        serverId: record.id,
-        state: "ready",
-        toolCount: tools.length,
-        toolNames: tools.map((tool) => tool.name),
-        updatedAt: Date.now(),
-        authRequired: false,
-      };
+      this.adoptTools(entry, tools);
       return tools;
     } catch (error) {
       const msg = (error as Error).message || "";
@@ -560,6 +594,30 @@ export class UserMcpRuntime {
       });
       return [];
     }
+  }
+
+  private adoptConnectedTools(entry: Entry): void {
+    // A failed status probe must outlive a successful call on the older session.
+    const canAdopt = entry.status.state === "ready" || entry.status.state === "idle";
+    if (this.entries.get(entry.key) === entry && canAdopt && entry.client.isConnected()) {
+      this.adoptTools(entry, entry.client.getTools());
+    }
+  }
+
+  /** Refresh readiness from the current handshake, retaining names only as routing hints. */
+  private adoptTools(entry: Entry, tools: McpTool[]): void {
+    const key = recordKey(entry.record);
+    const catalog = this.discoveredTools.get(key) ?? { serverId: entry.record.id, tools: new Set<string>() };
+    for (const tool of tools) catalog.tools.add(tool.name);
+    this.discoveredTools.set(key, catalog);
+    entry.status = {
+      serverId: entry.record.id,
+      state: "ready",
+      toolCount: tools.length,
+      toolNames: tools.map((tool) => tool.name),
+      updatedAt: Date.now(),
+      authRequired: false,
+    };
   }
 
   private createEntry(

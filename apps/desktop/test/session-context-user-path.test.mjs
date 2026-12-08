@@ -20,7 +20,8 @@ test('session context: native and contributed navigation, layout, focus and sess
     await build({ entryPoints:[join(app,'test/helpers/session-context-renderer.tsx')],outfile:join(temp,'renderer.js'),bundle:true,
       platform:'browser',format:'esm',jsx:'automatic',minify:true,
       define:{'process.env.NODE_ENV':'"production"','import.meta.env.DEV':'false'},
-      alias:{'@pi-desktop/shared':join(root,'packages/shared/src/index.ts')},
+      // The profiling client runs the header Profiler that counts its commits.
+      alias:{'@pi-desktop/shared':join(root,'packages/shared/src/index.ts'),'react-dom/client':'react-dom/profiling'},
       plugins:[{ name:'url-assets', setup(b) {
         b.onResolve({filter:/\?url$/}, args=>({path:join(args.resolveDir,args.path.slice(0,-4)),namespace:'url-asset'}));
         b.onLoad({filter:/.*/,namespace:'url-asset'}, async args=>({contents:await readFile(args.path),loader:'file'}));
@@ -42,7 +43,7 @@ test('session context: native and contributed navigation, layout, focus and sess
       app.disableHardwareAcceleration();
       app.setPath('userData', join(__dirname, 'profile'));
       let phase = 'Electron readiness';
-      const deadline = setTimeout(() => { console.error('Timed out: ' + phase); app.exit(1); }, 30000);
+      const deadline = setTimeout(() => { console.error('Timed out: ' + phase); app.exit(1); }, 60_000);
       app.whenReady().then(async () => {
         const window = new BrowserWindow({ show: false, width: 1480, height: 720, useContentSize: true,
           webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
@@ -58,8 +59,8 @@ test('session context: native and contributed navigation, layout, focus and sess
             type, key: name, code, windowsVirtualKeyCode: number,
             ...(type === 'keyDown' && name === 'Enter' ? { text: String.fromCharCode(13) } : {}) });
         };
-        for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['contributions'],
-          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership']]) {
+        for (const [name, screenshot] of [['begin', 'before'], ['wide', 'wide'], ['delegates', 'delegates'], ['streamingQuiet'], ['collaboration', 'collaboration'], ['contributions'],
+          ['reviewAndDelegate'], ['narrowBaseline'], ['narrow', 'compact'], ['dismissal'], ['ownership'], ['autoReveal'], ['switchClose']]) {
           phase = name;
           if (name === 'narrowBaseline') window.setContentSize(720, 560);
           if (name === 'wide' || name === 'narrow') await key('Enter', 'Enter', 13);
@@ -82,7 +83,7 @@ test('session context: native and contributed navigation, layout, focus and sess
     `);
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
     const binary=env.PI_TEST_ELECTRON || resolveElectronBinary(root).electronBinary;
-    const {stdout}=await promisify(execFile)(binary,['.',`--user-data-dir=${join(temp,'profile')}`],{cwd:temp,env,timeout:45000,maxBuffer:500000})
+    const {stdout}=await promisify(execFile)(binary,['.',`--user-data-dir=${join(temp,'profile')}`],{cwd:temp,env,timeout:75_000,maxBuffer:500000})
       .catch(error=>{ throw new Error([error.message,error.stdout,error.stderr].filter(Boolean).join('\n')); });
     assert.match(stdout,/PASS SESSION CONTEXT/);
     if(evidence) console.log(`Session context screenshots: ${process.env.PI_SCRATCH_DIR}`);

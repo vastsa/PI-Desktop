@@ -850,7 +850,7 @@ are also explicitly suppressed or collapsed to a static state.
 - No parallax
 - No continuous background animations (particles, waves); the bounded
   foreground mascot loop is the explicit empty-home exception
-- No shimmer/skeleton animations longer than 1s loop — use simple fade-in for loading states. Exception: the transcript Thinking indicator's whole-run TextShimmer runs 1.2s with a 220ms fade (ADR turn-process-and-thinking-display); it is not a per-glyph loop and becomes static under reduced motion.
+- Use a simple fade-in for loading states and limit shimmer/skeleton loops to 1s.
 - No bounce effects
 - No multi-second boot theatrical sequences; splash exits as soon as ready (+ min dwell)
 
@@ -1072,10 +1072,14 @@ query still ranks relevance first and uses recency only as a tiebreaker.
   streaming and closes when the turn settles if it was not touched. A manual
   toggle owns the disclosure and remains effective through later deltas and
   completion.
+- The header shows a single-line excerpt in muted text beside the Thinking
+  label. It starts with an ellipsis when prior reasoning is omitted. A live
+  commit rises once over 300ms. Settled excerpts and reduced-motion mode
+  display the text statically.
 - The trigger is a button with `aria-expanded`, `aria-controls`, and localized
-  Show/Hide labels. Collapsed reasoning is hidden from focus and accessibility
-  traversal; reduced-motion mode disables the running marker pulse and
-  disclosure transitions.
+  Show/Hide labels. The compact live row with `Show thinking` off uses a status
+  element without a disclosure control. Hidden reasoning is excluded from focus
+  and accessibility traversal.
 - Thinking never enters the answer bubble, answer copy action, transcript
   minimap excerpt, or searchable answer text.
 - A thinking-only stream opens the transcript surface without an empty answer

@@ -13,12 +13,14 @@ const session = (id, title, minute, projectPath = project) => {
   const at = new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
   return { id, title, projectPath, createdAt: at, updatedAt: at, messageCount: 1, mode: "agent", providerId: "fixture", modelId: "fixture" };
 };
+const moreWorkers = Array.from({ length: 19 }, (_, index) => session(`worker-${index + 5}`, `Worker ${index + 5}`, index - 40));
 const sessions = [
   session("parent", "Prepare release", 1), session("waiting", "Check keyboard navigation", 12),
   session("failed", "Review release notes", 11), session("failed2", "Verify links", 10),
   session("idle", "Check translations", 9), session("otherParent", "Meeting notes", 8, other),
   session("otherWorker", "Edit outline", 7, other), session("tempParent", "Quick research", 6, null),
   session("tempWorker", "Compare options", 5, null),
+  ...moreWorkers,
 ];
 const ref = (sessionId) => ({ sessionId, title: sessions.find((s) => s.id === sessionId).title });
 const group = (p, workers) => [
@@ -26,7 +28,8 @@ const group = (p, workers) => [
   ...workers.map(([id, status]) => ({ ...ref(id), status, createdBySession: ref(p) })),
 ];
 const list = { sessions: [
-  ...group("parent", [["waiting", "waiting_permission"], ["failed", "failed"], ["failed2", "failed"], ["idle", "idle"]]),
+  ...group("parent", [["waiting", "waiting_permission"], ["failed", "failed"], ["failed2", "failed"], ["idle", "idle"],
+    ...moreWorkers.map(({ id }) => [id, "idle"])]),
   ...group("otherParent", [["otherWorker", "idle"]]), ...group("tempParent", [["tempWorker", "idle"]]),
 ] };
 const scoped = { id: "fixture.team", enabled: true, sessionCollaborationSidebar: true, scope: { mode: "projects", projects: [project] } };
@@ -113,10 +116,20 @@ async function grouped() {
   const rect = disclosure.getBoundingClientRect(), moreRect = more().getBoundingClientRect();
   check(rect.left >= moreRect.right && rect.top === moreRect.top, "Chevron must be right of More on the same line");
   check(g.offsetHeight === parent.offsetHeight && parent.offsetHeight === row("otherParent", recent()).offsetHeight, "Folded family uses one ordinary row");
-  check(!g.innerText.includes("Created sessions") && !disclosure.textContent && /Prepare release.*Created sessions \(4\)/.test(disclosure.getAttribute("aria-label")), "Creator/count belong to the disclosure's accessible name only");
+  const disclosureLabel = disclosure.getAttribute("aria-label");
+  check(!g.innerText.includes("Created sessions") && !disclosure.textContent && disclosureLabel.includes("Prepare release")
+    && disclosureLabel.includes("Created sessions (23)"), "Creator/count belong to the disclosure's accessible name only");
   check(g.querySelectorAll("button").length === 5 && !document.getElementById(disclosure.getAttribute("aria-controls")).querySelector("button"), "Folded group has extra worker shortcuts");
   check(count("failed").textContent === "2" && count("failed").getAttribute("aria-label").includes("Failed: 2") && count("failed").getAttribute("aria-haspopup") === "menu", "Missing compact, labeled failure picker");
   check(count("permission").textContent === "1" && count("permission").getAttribute("aria-label").includes("Permission required: 1") && !count("permission").hasAttribute("aria-haspopup"), "Single permission count should directly open its worker");
+  const running = (list) => Boolean($(".thread-item-status.running", row("parent", list)));
+  set({ runningSessions: { "worker-23": true, idle: true } });
+  check(running(projectList()) && running(recent()) && !isExpanded(), "Running workers mark the folded parent in both lists");
+  check(parent.draggable && !useAppStore.getState().runningSessions.parent, "Aggregate activity does not turn the parent into a running session");
+  set({ runningSessions: { "worker-23": true } });
+  check(running(projectList()), "The parent stays running until the last worker ends");
+  set({ runningSessions: {} });
+  check(!running(projectList()) && !running(recent()), "The parent's running status clears when the last worker ends");
 }
 
 async function moreOpened() {
@@ -128,15 +141,25 @@ async function expanded() {
   await waitFor(isExpanded, "Keyboard did not expand the disclosure");
   const controlled = document.getElementById(toggle().getAttribute("aria-controls"));
   check(document.activeElement === toggle() && !selected(), "Disclosure selected a session or lost focus");
-  check(controlled.querySelectorAll(":scope > [data-sidebar-session-row]").length === 4, "Incomplete or multiply nested worker list");
+  check(controlled.querySelectorAll(":scope > [data-sidebar-session-row]").length === 23 && row("worker-23", controlled), "All 23 workers, including the oldest, nest once");
   const child = row("idle", controlled), parentTitle = $(".thread-item-title", parentRow()).getBoundingClientRect();
   const indent = $(".thread-item-title", child).getBoundingClientRect().left - parentTitle.left;
   check(indent > 0 && indent <= 20 && marker(child).content === '\"\"' && marker(child).borderInlineStartStyle === "solid" && marker(child).borderBottomStyle === "solid", "Children must have just one decorative elbow indent");
   check(main(child).innerText === ref("idle").title && marker(parentRow()).content === "none", "Child repeats its creator, or parent carries a child marker");
+  const rows = [...controlled.children];
+  const pitch = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+  const seventh = rows[6].getBoundingClientRect();
+  const clip = controlled.getBoundingClientRect();
+  check(Math.abs(clip.bottom - seventh.top - seventh.height / 2) < 1 && controlled.scrollHeight > controlled.clientHeight,
+    `The seventh worker is half visible at the 6.5-row limit (${pitch}px pitch)`);
+  controlled.scrollTop = controlled.scrollHeight;
+  check(controlled.scrollTop > 0 && rows.at(-1).getBoundingClientRect().bottom <= clip.bottom + 1, "The last worker is reachable inside the list");
+  controlled.scrollTop = 0;
   // A live permission or rerun supersedes the last host snapshot without a read.
   const before = reads;
   set({ pendingPermissions: { idle: [{ requestId: "pending-idle" }] }, runningSessions: { failed: true } });
   check(count("failed").textContent === "1" && count("permission").textContent === "2" && reads === before, "Stale counts on live activity");
+  check($(".thread-item-status.running", parentRow()), "A running child marks the expanded parent even when another child is waiting");
   set({ pendingPermissions: {}, runningSessions: {} });
 }
 
@@ -176,17 +199,25 @@ async function interact() {
   click(options.querySelector('[aria-label*="Verify links"]')); await opened("failed2");
   check(!picker() && isExpanded() && $("[aria-current=page]", row("failed2", projectList())), "Clicking a picker option did not open its worker");
   click(main(parentRow())); await opened("parent");
+  const workers = row("worker-5", projectList()).parentElement;
+  const lateWorker = row("worker-5", workers);
+  workers.scrollTop = 0;
+  check(lateWorker.getBoundingClientRect().top >= workers.getBoundingClientRect().bottom, "A late worker starts below the viewport");
+  await useAppStore.getState().selectSession("worker-5"); await opened("worker-5");
+  check(workers.scrollTop > 0 && lateWorker.getBoundingClientRect().bottom <= workers.getBoundingClientRect().bottom + 1,
+    "Selecting a worker from outside the list reveals it without focusing or scrolling the sidebar");
+  click(main(parentRow())); await opened("parent");
   const fillers = Array.from({ length: 15 }, (_, i) => session(`older-${i}`, `Audit ${i}`, -i - 10));
   set({ sessions: [...sessions, ...fillers] });
   for (const list of [projectList(), recent()]) {
     const visible = [...list.querySelectorAll('[data-sidebar-session-row]')];
     check(visible.filter(r => !r.closest('.sidebar-collaboration-workers')).length === 10, "Page contains 9 other roots plus this creator");
-    check(visible.filter(r => r.closest('.sidebar-collaboration-workers')).length === 4, "All four workers accompany the parent outside the quota");
+    check(visible.filter(r => r.closest('.sidebar-collaboration-workers')).length === 23, "All 23 workers accompany the parent outside the quota");
   }
   click($(".sidebar-load-more", projectList()));
   click($("[data-action=recent-sessions-load-more]", recent()));
-  check(projectList().querySelectorAll('[data-sidebar-session-row]').length === 20, "Project loads remaining roots, without duplicating their children");
-  check(recent().querySelectorAll('[data-sidebar-session-row]').length === 24, "Recent loads remaining roots, without duplicating children");
+  check(projectList().querySelectorAll('[data-sidebar-session-row]').length === 39, "Project loads remaining roots, without duplicating their children");
+  check(recent().querySelectorAll('[data-sidebar-session-row]').length === 43, "Recent loads remaining roots, without duplicating children");
   set({ sessions });
   const recentGroup = creator("parent", recent());
   check(recentGroup && toggle(recent()).getAttribute("aria-expanded") === "true", "Loading the parent in Recent lost the active group");

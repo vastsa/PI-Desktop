@@ -248,6 +248,9 @@ type PluginContextCardContrib = {
   id: string; // [A-Za-z][A-Za-z0-9_-]{0,63}, unique within the plugin
   title: string | { en: string; "zh-CN": string }; // nonblank, single line, ≤256 UTF-8 bytes per label
   previewCount?: number; // integer 1..10; default 3; does not limit the returned rows
+  layout?: "inlineList"; // omit for the existing preview and full-list behavior
+  maxVisibleRows?: number; // inlineList only; 3..8 in half-row steps; default 5.5
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue"; // inlineList only
   onAction?: string; // same grammar as id; sent only to the declaring plugin
   order?: number; // integer -10000..10000, ascending; default 0
 };
@@ -401,6 +404,8 @@ type PluginProviderModelContrib = {
  thinkingLevels?: string[];
  /** New sessions use this level when it is present in `thinkingLevels`. */
  defaultThinkingLevel?: string;
+ /** Chat Completions reasoning_effort support; omit to use host compatibility defaults. */
+ supportsReasoningEffort?: boolean;
  /** Preserve unsigned reasoning blocks when the Anthropic endpoint accepts them. */
  allowEmptyThinkingSignature?: boolean;
 };
@@ -417,6 +422,11 @@ dropped and normal binding normalization selects the first available level.
 Manifest validation rejects a non-array `thinkingLevels`, any non-string entry, or
 an explicitly non-string `defaultThinkingLevel`; unknown string names are
 accepted and dropped during normalization.
+
+`supportsReasoningEffort` is an optional boolean copied into the model binding.
+It overrides the host's Chat Completions compatibility default for whether to
+send `reasoning_effort`; omission preserves that default. Non-boolean values
+are rejected. `thinkingLevels` alone does not declare wire-protocol support.
 
 ## 5. permissions enum
 

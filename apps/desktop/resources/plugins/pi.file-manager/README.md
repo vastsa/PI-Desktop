@@ -79,6 +79,15 @@ the shipped bundle.
 - **用默认应用打开 / 在文件夹中显示**：文件右键即可（`fs.openDefault` / `fs.reveal`）。这两个动作由宿主执行，权限与范围同内置的 Files 视图。项目里换过文件夹之后，基点不是主文件夹时改送绝对路径——宿主这两条通道只接受工作区相对路径，送相对路径会被按主文件夹解析，两个文件夹里有同名文件就会打开另一个；宿主对「本项目已注册文件夹根」下的绝对路径有对应的窄放行（ADR 0253）。
 - **按文件名搜索**：整个项目范围内分页搜索，点击结果直接跳转并展开到该文件。
 - **宿主请求打开文件**：宿主可以要求视图打开某个文件，两条投递路径（视图入口 URL 的 `?piViewOpen=` 载荷、`view:open` 推送）都已接住，同一条请求重复投递只处理一次。三种路径形态各有各的基准：**项目内相对路径**以主文件夹为基准（当前看的若不是主文件夹，会先切回主文件夹再打开）；**落在同项目另一个 root 下的绝对路径**会先切到包含它的那个 root、再按「相对该 root」打开（祖先目录照旧展开、行照旧高亮，效果与点击搜索结果一致）；**组外的绝对路径**（会话临时目录 / 附件）照旧走 0.4.0 的外部行为——不进树、不高亮任何行、基点不动。打开前照旧走「未保存改动」确认，不会静默丢弃编辑。
+
+  Hosts may attach `piViewOpenRequestId` beside the cold URL's `piViewOpen`
+  path, and send the same optional `requestId` in the live `{ path, requestId }`
+  payload. Nonblank string IDs of at most 256 characters are treated as opaque
+  identities. The view remembers distinct IDs for its subscription lifetime so duplicate
+  deliveries are ignored even when interleaved; a fresh ID reactivates the same
+  document without replacing its dirty draft. Missing or invalid IDs retain
+  legacy consecutive-path deduplication. Path decoding, external-file access,
+  save behavior and root-switch guards retain their existing rules.
 - **git 联动（状态 + 变更内容）**：文件列表里每一行带一个 git 徽标——**绿 `A` 新增**（含未跟踪的新文件）、**琥珀 `M` 已修改**、**红 `D` 已删除**、**蓝 `R` 已重命名**、**紫 `U` 冲突**——文件行尾再给出相对上次提交的增删行数（`+N` / `−N`）；**目录上给的是整棵子树的汇总**（取子树里最值得注意的那个状态 + 受影响文件数），所以不展开也能看出「哪个目录脏了」。悬停能看到完整说法（是否已暂存、是不是未跟踪）。左侧列表顶部一句话概览当前分支与各类变化的文件数（干净时显示「工作区干净」）。
   打开一个有改动的文件后，工具栏出现「变更」按钮（右键菜单里也有「查看变更」），点开是**逐行对照的 unified diff**：新增行绿底、删除行红底、两侧行号、hunk 头保留所在函数名，**已暂存（HEAD → 暂存区）与未暂存（暂存区 → 磁盘）分段标注**；未跟踪的新文件按「全文都是新增」展示，被删除的文件仍能看它删掉了什么。保存之后徽标与差异立刻跟上（主进程那边的状态快照被当场作废）。
   底部常驻文件与 Git 图标。未安装 Git 时会显示安装指引；普通本地目录可显式初始化，不会自动暂存或上传。仓库顶部可切换「更改 / 历史」；中间按已暂存、工作区与未跟踪分组，底部是分支、同步操作与提交说明。悬停或聚焦文件行，用 `+` 暂存、`−` 取消暂存；输入提交说明后点击勾号或按 Ctrl/Cmd+Enter 提交。点击已暂存或未暂存分组中的文件（包括已删除文件），在右侧打开对应差异预览页签；再次选文件复用这一页签，返回编辑页签保留未保存的草稿。同步菜单支持 Fetch / Fetch From、Pull（仅快进）/ Pull (Rebase)、Push / Push To 和需明确确认的 Force Push（带租约）。使用仓库已配置的标准 HTTPS/SSH 远端，不提供任意命令输入；需要交互式凭据、特殊配置或冲突处理时请使用外部 Git。没有 Git 或不在仓库时仍能浏览、编辑文件。

@@ -7,6 +7,17 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
+
 ## E2E-PROVIDER-foreground-cache-warming
 
 - Open two ordinary conversations backed by a synthetic provider that reports
@@ -39,8 +50,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned
@@ -2570,3 +2582,35 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Acceptance:** Offline runtime/contract validation.
 - **Milestone:** Maintenance.
 - **Status:** Candidate validation recorded in `docs/project/pi-152-adoption.md`.
+
+## E2E-PI-180-kernel-upgrade
+
+- **Preconditions:** Exact Pi 1.8.0 release-group pins and rebased package
+  patches in a dedicated worktree, isolated fixture state, and no real provider
+  credentials.
+- **Steps:** Run the runtime, native Pi session, identity, image-generation,
+  and patch-gate suites against the installed 1.8.0 packages. Generate through
+  fixture transports with a catalogued OpenRouter `/images` model, a
+  catalogued chat-route model, and an uncatalogued OpenRouter id. Continue a
+  native Pi session whose Pi settings still carry `enableInstallTelemetry`.
+  Run the offline hosted-search scenarios against a freshly built sidecar.
+- **Expected:** `/images` models post to `{baseUrl}/images`; chat-route and
+  uncatalogued models post to `{baseUrl}/chat/completions`; no image request
+  is retried. Native sessions send pi-coding-agent's identity with Pi
+  attribution and report 1.8.0, while Desktop-owned paths keep
+  `attribution: null`. DeepSeek Flash keeps mid-conversation system updates
+  from the installed catalog. Hosted-search capture, replay, and local
+  request-error mapping from the Desktop patches remain intact. No provider
+  credentials or live services are used.
+- **Coverage:** `pi-images.test.ts`, `native-pi-session.test.ts`,
+  `pi-upstream-1.5-identity.test.ts`, `flash-transcript.test.ts`,
+  `pi-ai-provider-sync.test.ts`, `anthropic-oauth-retry.test.mjs`,
+  `vendor-oauth-login.test.mjs`, `scripts/pi-patch-hash.test.mjs`,
+  `pnpm check:pi-patches`, `pnpm check:pi-dependencies`, plus the existing
+  `test:e2e:hosted-search`, `test:e2e:images`, and
+  `test:e2e:trusted-extensions` commands.
+- **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md),
+  [image generation](../../03-runtime/21-image-generation.md).
+- **Acceptance:** Offline runtime/contract and isolated process validation.
+- **Milestone:** Maintenance.
+- **Status:** Candidate validation recorded in `docs/project/pi-180-adoption.md`.

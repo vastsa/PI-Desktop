@@ -22,7 +22,8 @@ type CardAction = (input: { id: string; sessionId: string; action: string; itemI
 
 The first hook returns the complete group, in display order, not a preview or
 an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
-(`running`, `completed`, `failed`, `idle`), and `onSelect`. Row IDs are unique
+(`running`, `completed`, `failed`, `idle`), `onSelect`, `additions`, `deletions`,
+and `value`. Counts are nonnegative safe integers; value is text ≤256 UTF-8 bytes. Row IDs are unique
 within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
 manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
 single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
@@ -41,13 +42,40 @@ shown above, never credentials, a project path, message bodies or other rows.
 For a nonempty group with manifest `onAction`, **All** invokes that action
 directly (no `itemId` and no host list dialog). Use it to open the plugin's
 full view. Omit `onAction` to retain the host's list dialog when rows overflow
-the preview. Only a click on the exact row from the last successful read sends
-its `onSelect` and `itemId`. These are plugin-local messages, not host commands.
+the preview.
+
+An `inlineList` displays every admitted row in one scroller without **All**.
+The host preserves source order within the running and non-running tiers and
+does not look up native session status from third-party row IDs. Set
+`maxVisibleRows` (3–8 in half-row steps; default 5.5) and `rowStyle`:
+
+- `compact` (default): title, detail, and status in a compact layout.
+- `collaboration`: relationship detail with a branch marker and status badge.
+- `fileChange`: file label, source detail, and optional additions/deletions.
+- `activity`: two-line activity with optional value (e.g. elapsed time).
+- `checklist`: a read-only status marker; row clicks are still plugin callbacks.
+- `keyValue`: a label and a literal value, with optional supporting detail.
+
+Inline groups with `onAction` retain a separate complete-destination button.
+Leave these fields out for older Desktop hosts; strict old validators reject
+unknown manifest keys. No layout grants access to session data or custom code.
+
+Only a click on the exact row from the last successful read sends its `onSelect`
+and `itemId`. These are plugin-local messages, not host commands.
 A callback still needs the existing permissions for any other work it performs.
 Refresh, scope changes, selection changes and plugin/window reload invalidate
 the grant. A hook that opens another session may finish normally; its reply
 cannot update that new session. An action timeout is not proof that no side
 effect occurred; do not retry automatically.
+
+After a durable write, a process plugin may call
+`pi.ui.refreshContextCard(cardId, sessionId)` with its own declared card and
+the affected local session. This is a refresh hint, not a push payload or a
+request to open the card. The host requires `ui.contextCards`, validates the
+selected session and both project scopes, coalesces bursts, and drops hints
+when the selection, registration, or scope no longer matches. The shell
+pulls a fresh bounded snapshot; only newly admitted item IDs can qualify for
+automatic reveal, which remains a shell decision.
 
 ## 1. Design principles
 
@@ -1213,12 +1241,26 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
+A hidden page that nobody has used for 30 minutes also releases its guest: the
+sweep skips the selected page, a page with an agent call in flight, a page of a
+conversation whose turn is running, and a loading or audible page. The tab keeps
+its URL, last state and mute choice. Selecting the tab reopens it in view; the
+next agent call reopens it hidden before running, and back, forward or reload
+reopen it. A reopened page loses scroll position, unsaved input, script state
+and history; cookies and storage persist
+([idle page release](../../adr/browser-idle-page-release.md)).
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page
 releases the backing window. Host-only focus emulation and page-relative target
 coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
+Host Browser operations never enable the page-observable `Runtime` domain:
+`evaluate`, `click` and `fill` call `Runtime` methods directly, and `console`
+reads the `Console` domain, which also replays messages the current document
+logged before the first attach. The console-timing check that anti-debugging
+pages use to close their own tab therefore does not see the host (#2599). A plugin that
+sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
@@ -1827,7 +1869,9 @@ travels as the view entry URL's `piViewOpen` query parameter, and once the
 document has finished loading it arrives as the `view:open` event. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
-is not discarded; re-opening the same location does nothing. The payload is
+is not discarded. Explicit opens carry an optional request identity: distinct
+ids deliver even for the same path; a repeated id is idempotent. Legacy calls
+without an id retain path deduplication. The payload is
 opaque to the host — each plugin decides what its `location` means — and it
 needs no permission and adds no SDK method.
 
@@ -1875,9 +1919,15 @@ Delivered today:
   `projectId` and `roots` when the folder belongs to a project group
   (ADR 0263).
 - `view:open` (docked work-panel views only; a detached `ui.panel` window never
-  receives it) — payload is `{ path: string }`, the location the host asked this
-  view to show. A view created with a location already carried it in its entry
-  URL; this event delivers a later one.
+  receives it) — payload is `{ path: string; requestId?: string }`. A cold
+  entry carries the path in `piViewOpen` and its optional id in
+  `piViewOpenRequestId`. Treat different ids as distinct requests, including
+  identical paths; deduplicate repeated ids, not their paths. Without an id,
+  retain legacy path deduplication. Ids are non-empty and at most 256 characters.
+  The host consumes identified requests in their owning tab, so ordinary
+  remounts and A-to-B-to-A session switches do not replay delivered commands.
+  A plugin recreation may restore the last subject into a new page; a live
+  page is never navigated to execute an open.
 - `view:selection` — payload is `{ sessionId: string; text: string }`. A view
   with `acceptsTranscriptSelection: true` receives this only when the user
   selects its item in the transcript menu. Register the listener in the
@@ -1981,3 +2031,8 @@ Renderer ES modules may import `react/jsx-runtime` or
 its runtimes alongside `react`, `react-dom`, and `react-dom/client`, before
 evaluating plugin entries. This keeps compiled JSX, hooks and context on the
 host React instance in production and development builds.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.

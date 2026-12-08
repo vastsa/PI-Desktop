@@ -17,6 +17,9 @@ frames, forged or stale actions, revoked scopes, native and remote identities.
 Hold hooks across selection, startup, reload and unload, including an action
 that opens a new session. A malformed or stalled provider must not erase a
 healthy sibling. Production process round-trip: `apps/desktop/test/plugin-context-cards.test.mjs`.
+Register an inline card from an unrelated plugin with a declared preset and a
+6.5-row limit. Verify all admitted records are reachable in place, the last row
+dispatches its current grant, and arbitrary row IDs never read native status.
 
 ## E2E-BROWSER-CAPTURE-window-manager-readiness
 
@@ -1262,6 +1265,19 @@ window; opening a normal panel afterward must still work.
   grouping, isolation parity, scope filtering, lifecycle teardown),
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
   is Draft (run only in a capable environment when this surface changes)
+
+## E2E-PLUGIN-file-manager-ssh-agent
+
+- Launch a packaged desktop with an SSH agent containing a disposable key.
+  Add an already-trusted SSH Git remote whose test account accepts only that
+  agent identity. Use a clean local clone with an upstream and a pending
+  fast-forward.
+- Use the bundled File Manager to Fetch and Pull. Verify the tracking ref and
+  local branch move to the expected commits without an authentication prompt.
+- Relaunch without the agent and repeat against the same remote. Verify the
+  remote error is reported and does not change the local branch.
+- Start a development or installed replacement with the same plugin ID.
+  Verify the host does not pass its agent socket to that process.
 
 ## E2E-PLUGIN-file-view-collapse-persists
 
@@ -3411,6 +3427,12 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   lack the `onProviderOAuth` module export. 10) Load manifests whose model uses a
   non-array `thinkingLevels`, a non-string entry, or a non-string
   `defaultThinkingLevel`.
+- **Reasoning-effort variant**: Use a DeepSeek model at a local Chat Completions
+  fixture, declare `supportsReasoningEffort: true`, and select `high`. The stored
+  binding retains the flag and the request includes `reasoning_effort: "high"`.
+  Reload with `false`: the request omits `reasoning_effort`. With the field
+  omitted, the host compatibility default applies. A string value is rejected
+  by manifest validation.
 - **Expected**: Step 1 shows one row in the native provider list with
   `ownerPluginId` set to the plugin and the row id
   `plugin:<pluginId>:<declaredId>`. Its model binding contains the normalized
@@ -3573,12 +3595,31 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 ## E2E-PLUGIN-cancel-during-download-installs-nothing: Cancelling during the download stops the install, leaves nothing installed, and closes the dialog without an error
 
 - **Preconditions**: An official-channel install of a package large enough or a mirror slow enough that the download phase lasts, a way to answer `market.cancelInstall`, and a view of the plugin directory, the install cache, and the Installed list.
-- **Steps**: 1) Start the install and wait for the download phase. 2) Press the cancel action in the dialog. 3) Watch the dialog and capture the RPC answer. 4) Inspect the plugin directory, the install cache, and the Installed list after the install ends. 5) Send `market.cancelInstall` again for the same id, for an install that is not running, and once after the download has finished.
-- **Expected**: The cancel call answers `{ cancelled: true, id }` for the running install, and the install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019); the dialog closes without reporting an error; nothing is installed — no plugin directory, no installed row, no enabled plugin — and no partial package survives in the cache; the second call for the same id, the call for an install that is not running, and a call after the download finished answer `{ cancelled: false, id }` and change nothing, so a cancel can never interrupt the write of the plugin directory.
+- **Steps**: 1) Start the install and hold the mirror response at zero bytes after entering the download phase. 2) Send `market.cancelInstall` for a different plugin, then press Cancel in the dialog without releasing the mirror response. 3) Watch the dialog and capture the RPC answer. 4) Inspect the plugin directory, the install cache, and the Installed list after the install ends. 5) Send `market.cancelInstall` again for the same id, for an install that is not running, and once after a separate install enters the `install` phase.
+- **Expected**: The wrong id returns `{ cancelled: false, id }` and leaves the active download alone. The matching call promptly answers `{ cancelled: true, id }` while the mirror is still stalled, and the install fails with `PLUGIN_CANCELLED` (JSON-RPC code 1019). The dialog closes quietly; no installed row, plugin directory, or partial package is left behind. A duplicate, inactive, or late call returns `{ cancelled: false, id }` and changes nothing.
+- **Before first progress**, hold the install at Host admission and send
+  Cancel before releasing admission. The matching cancellation succeeds with
+  the download worker still paused. Repeat with a different plugin id or Host
+  and verify the cancellation is refused.
+- **During resolution**, release a publication refusal after a matching Cancel
+  has been accepted. The install returns `PLUGIN_CANCELLED`, and the dialog
+  closes quietly. On the raw HTTP fallback, Cancel also disconnects a stalled
+  response before it receives its first byte.
+- **At the deadline**, hold the worker until the Host replies with
+  `HOST_RPC_TIMEOUT`, then release it. Verify no installed row or directory
+  is created. If writing started before the deadline, wait for its actual
+  outcome.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md` §2, ADR 0276 §7
 - **Acceptance**: G (remote marketplace source) + Security
 - **Milestone**: M6+
-- **Status**: Draft
+- **Status**: Partially automated by `cargo test -p host-core marketplace_rpc_tests`.
+  The HTTP fixture sends only headers; the host test checks that a wrong id
+  leaves the socket open, a matching id disconnects it, and no plugin row or
+  directory is created. A second host test queues the install and cancel before
+  the first progress event and holds the download worker. Only cancellation for
+  the same Host and plugin id succeeds, and the install exits with
+  `PLUGIN_CANCELLED` once the worker is released. The desktop dialog remains
+  a manual check.
 
 ## E2E-PLUGIN-failed-install-lists-tried-mirrors: A failed install keeps the dialog open and lists the mirrors it tried with a copy action
 
@@ -3660,6 +3701,39 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Milestone**: Maintenance.
 - **Status**: Covered by the existing HTTP client integration fixture and a
   focused component-render validation; no live IDA process required.
+
+## E2E-MCP-HTTP-session-expiry — An expired HTTP session recovers without Test connection
+
+- **Preconditions**: An isolated real host-core registry and a loopback Streamable
+  HTTP server with an explicitly controlled session registry. No provider or IDE
+  credentials are needed; the user's home and running Desktop are not used.
+- **Steps**:
+  1. Save the HTTP server through `mcp.upsert`, read `mcp.active`, assemble its
+     tools with the real user MCP runtime, and call the discovered tool.
+  2. Delete the server-side session while keeping its endpoint available; call
+     the tool, observe its failure and automatic session repair, then make a
+     separate explicit call without searching or testing the connection.
+  3. Reject another call, verify bounded repair without tool replay, restore the
+     server and call again. Also execute an echo but replace its HTTP response
+     with a generic `404`; verify one execution and a preserved failure. Disable
+     the server through the real registry and try once more.
+  4. In focused integration coverage, hold old replies and recovery initialization
+     to exercise concurrency, cancellation, close, configuration/scope changes,
+     both orderings of an expired settings probe and pending call, completed
+     background recovery after caller cancellation/timeout, removed tools, and
+     the original call deadline.
+- **Expected**: One fresh initialization without the stale id, refreshed tool
+  catalog and ready status. The failed call remains failed and is never resent,
+  whether the `404` was genuine session expiry or a generic post-execution
+  failure. Separate explicit calls reuse the new session; concurrent failures
+  share recovery. No retry loop, stale connection resurrection, dispatch after
+  disablement, or replay of an accepted execution.
+- **Specs**: 07-plugins/01-plugin-system §12.2; ADR 0038; ADR 0056.
+- **Acceptance**: E — Tools and permissions; G — Plugin lifecycle; Quality.
+- **Milestone**: Maintenance.
+- **Status**: Automated by `pnpm test:e2e:mcp-session-expiry` using real registry
+  RPC, the production user MCP runtime/client, and loopback HTTP. Boundary
+  coverage: `mcp-http-session-expiry.test.mjs` and `user-mcp.test.mjs`.
 
 ## E2E-MCP-HTTP-SSE-held-open — A streamable HTTP reply lands before the server ends the stream (issue #1188)
 
@@ -4104,3 +4178,16 @@ for the production page in isolated Electron (load failure and retry,
 overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
+
+## E2E-PLUGIN-open-request-identity
+
+Distinct request ids deliver the same path to a loaded page without navigation;
+duplicate ids execute once. Cold URLs preserve Chinese names, spaces and
+reserved characters. Consumed tab restoration must leave a shared page alone,
+including A-to-B-to-A; recreation initializes a fresh page from retained state.
+Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
+`plugin-provider-catalog-ipc.test.mjs`, real sandbox lifecycle in
+`plugin-standby-user-path.test.mjs`, and `pnpm test:e2e:plan-artifact-reopen`.
+The shipped File Manager's own source verification covers legacy path callers
+and identity replay; the Desktop journey asserts visible content and draft
+preservation against the bundled asset, not only a stored tab path.
