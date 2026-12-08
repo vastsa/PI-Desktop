@@ -49,9 +49,9 @@ export function Row({ title, hint, control, plain = false }) {
   );
 }
 
-export function Card({ title, caption, action, children, flush = false, id }) {
+export function Card({ title, caption, action, children, flush = false, dissolved = false, id }) {
   return (
-    <section className="oe-card" id={id}>
+    <section className={cx("oe-card", dissolved && "is-dissolved")} id={id}>
       {title || action ? (
         <div className="oe-card-head">
           <div className="oe-card-heading">

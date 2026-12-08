@@ -20,7 +20,9 @@
         margin: 0;
         box-sizing: border-box;
         overflow: hidden;
-        padding: calc(var(--pi-plugin-titlebar-height, 0px) + 12px) 12px 12px;
+        /* The page's own inset starts below the host's titlebar band; .oe-app
+           adds that band once, so the two never double it. */
+        padding: 0 12px 12px;
         font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         background: #ffffff;
         color: #18181b;

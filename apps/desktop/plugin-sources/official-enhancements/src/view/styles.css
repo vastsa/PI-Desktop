@@ -199,8 +199,11 @@ button {
   gap: 28px;
   max-width: 1000px;
   /* #root scrolls below the host's titlebar band, so this padding is local. */
+  /* The host's titlebar band stays empty in a detached panel: its window
+     controls are painted there, so the page starts below it and never puts a
+     control under them. In a docked view the variable is 0. */
   margin: 0 auto;
-  padding: 18px 28px 44px;
+  padding: calc(var(--pi-plugin-titlebar-height, 0px) + 16px) 28px 44px;
 }
 
 .oe-shell {
@@ -366,8 +369,6 @@ button {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border-bottom: 1px solid var(--oe-border);
-  padding-bottom: 14px;
 }
 
 .oe-page-title {
@@ -392,6 +393,27 @@ button {
   flex-direction: column;
   border-radius: var(--oe-radius-lg);
   background: var(--oe-tile);
+}
+
+/*
+ * A card that is only a stack of rows dissolves: each row is already a tile, so
+ * the container adds no second frame and the gap between tiles replaces the
+ * hairline that would otherwise draw twice — once as the row's edge and once as
+ * a separator between rows.
+ */
+.oe-card.is-dissolved {
+  background: transparent;
+}
+
+.oe-card.is-dissolved > .oe-card-body {
+  gap: 6px;
+  padding: 0;
+}
+
+.oe-row-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .oe-card-head {

@@ -426,33 +426,31 @@ function App() {
               <h2 className="oe-page-title">{copy.navCapabilities}</h2>
               <p className="oe-page-desc">{copy.pageCapabilitiesCaption}</p>
             </div>
-            <Card>
-              {CAPABILITIES.map((capability, index) => (
-                <React.Fragment key={capability.id}>
-                  {index > 0 ? <hr className="oe-separator" /> : null}
-                  <Row
-                    title={
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <Icon name={capability.icon} />
-                        {copy[capability.title]}
-                      </span>
-                    }
-                    hint={copy[capability.description]}
-                    control={
-                      <>
-                        <Badge tone={on(capability) ? "on" : "off"}>
-                          {on(capability) ? copy.on : copy.off}
-                        </Badge>
-                        <Switch
-                          checked={on(capability)}
-                          label={copy.switchLabel(copy[capability.title], on(capability) ? copy.on : copy.off)}
-                          disabled={busy}
-                          onChange={toggle(capability.toggle)}
-                        />
-                      </>
-                    }
-                  />
-                </React.Fragment>
+            <Card dissolved>
+              {CAPABILITIES.map((capability) => (
+                <Row
+                  key={capability.id}
+                  title={
+                    <span className="oe-row-heading">
+                      <Icon name={capability.icon} />
+                      {copy[capability.title]}
+                    </span>
+                  }
+                  hint={copy[capability.description]}
+                  control={
+                    <>
+                      <Badge tone={on(capability) ? "on" : "off"}>
+                        {on(capability) ? copy.on : copy.off}
+                      </Badge>
+                      <Switch
+                        checked={on(capability)}
+                        label={copy.switchLabel(copy[capability.title], on(capability) ? copy.on : copy.off)}
+                        disabled={busy}
+                        onChange={toggle(capability.toggle)}
+                      />
+                    </>
+                  }
+                />
               ))}
             </Card>
             <p className="oe-footer-note">{copy.privacy}</p>
