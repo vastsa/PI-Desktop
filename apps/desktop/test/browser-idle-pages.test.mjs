@@ -205,3 +205,40 @@ test("pages are swept on a timer that dispose clears", async (t) => {
   h.host.dispose();
   assert.equal(intervals[0].cleared, true);
 });
+
+test("a console read reopens a released page and answers what the reopened page logged", async (t) => {
+  const { h, cdp } = await hiddenPage(t);
+  cdp.console = () => [{ level: "log", text: "logged while the reopened page loaded" }];
+  h.clock.advance(IDLE_BROWSER_PAGE_MS);
+  assert.equal(h.host.releaseIdlePages(), 1);
+
+  let answered = false;
+  const read = h.host.console(10, "A", "one").then((result) => { answered = true; return result; });
+  await settled();
+  assert.equal(h.loads.length, 3, "the read reopens the page first");
+  assert.equal(h.loads.at(-1).target, "https://a.test/");
+  assert.equal(answered, false, "the read waits for the reopen");
+  await finishLoad(h);
+  assert.deepEqual(await read, { messages: [{ level: "log", text: "logged while the reopened page loaded" }] });
+});
+
+test("a reopen that fails leaves the page released, so the next agent call tries again", async (t) => {
+  const { h, a } = await hiddenPage(t);
+  h.clock.advance(IDLE_BROWSER_PAGE_MS);
+  assert.equal(h.host.releaseIdlePages(), 1);
+  const pane = { navigateAndWait: a.navigateAndWait, getState: a.getState };
+  // A real guest answers a failed load with null and a load error; it does not reject.
+  a.navigateAndWait = async () => null;
+  a.getState = () => ({ url: "https://a.test/", title: "", isLoading: false, loadError: "ERR_CONNECTION_REFUSED",
+    canGoBack: false, canGoForward: false });
+
+  await assert.rejects(h.host.snapshot("A", "one"), { code: "UNAVAILABLE" });
+  assert.equal(h.host.getPages("A")[0].loadError, "ERR_CONNECTION_REFUSED", "the tab shows why the reopen failed");
+
+  Object.assign(a, pane);
+  const retry = h.host.evaluate("document.title", "A", "one");
+  await settled();
+  assert.equal(h.loads.length, 3, "the next call reopens the page again");
+  await finishLoad(h);
+  assert.deepEqual(await retry, { expression: "document.title" });
+});

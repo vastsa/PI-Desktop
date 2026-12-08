@@ -443,7 +443,6 @@ export class BrowserHost {
   private async navigatePage(page: BrowserPage, target: string): Promise<BrowserState | null> {
     const version = ++page.navigationVersion;
     page.navigating = true;
-    page.released = false;
     page.usedAt = this.now();
     this.locations.set(page.key, target);
     const current = () => this.pages.get(page.key) === page && page.navigationVersion === version;
@@ -478,7 +477,11 @@ export class BrowserHost {
     page.navigating = false;
     page.started = state !== null;
     page.usedAt = this.now();
-    if (state) this.scheduleIdleSweep();
+    // A reopen that fails leaves the page released, so the next call tries again.
+    if (state) {
+      page.released = false;
+      this.scheduleIdleSweep();
+    }
     page.state = state ?? page.pane.getState();
     this.locations.set(page.key, state?.url || target);
     if (!state && !page.state?.loadError) {
@@ -670,15 +673,19 @@ export class BrowserHost {
     tabId?: string,
   ): Promise<{ messages: ReturnType<BrowserCdp["console"]> }> {
     const page = this.operationPage(sessionId, tabId);
-    if (!page.started) return { messages: [] };
-    const wc = this.requireWebContents(page);
-    // Nothing is captured until the attach enables the console domains, and
-    // enabling them replays what the page logged before, so the read waits
-    // for the attach instead of answering an empty buffer.
-    return withCdpDeadline(page, wc, async () => {
-      await page.cdp.attach(wc);
-      return { messages: page.cdp.console(limit) };
-    }, "console");
+    // A page that has not loaded has nothing to read. A released one reopens
+    // first, like every other agent call, and answers what the reopened page logged.
+    if (!page.started && !page.released && !page.restoring) return { messages: [] };
+    return this.withPage(sessionId, tabId, (page) => {
+      const wc = this.requireWebContents(page);
+      // Nothing is captured until the attach enables the console domains, and
+      // enabling them replays what the page logged before, so the read waits
+      // for the attach instead of answering an empty buffer.
+      return withCdpDeadline(page, wc, async () => {
+        await page.cdp.attach(wc);
+        return { messages: page.cdp.console(limit) };
+      }, "console");
+    });
   }
   async cdpCommand(method: string, params?: unknown, sessionId?: string, tabId?: string): Promise<unknown> {
     return this.withPage(sessionId, tabId, (page) => {

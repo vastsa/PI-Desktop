@@ -41,7 +41,7 @@ async function probe(output: string) {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end(`<!doctype html><meta charset="utf-8"><title>Page ${name}</title>
       <h1>Page ${name}</h1><label for="note">Note ${name}</label><input id="note">
-      <script>${name === "A" ? "window.keep = new Uint8Array(64 * 1024 * 1024).fill(1);" : ""}</script>`);
+      <script>console.log("page ${name} booted");${name === "A" ? "window.keep = new Uint8Array(64 * 1024 * 1024).fill(1);" : ""}</script>`);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -140,6 +140,24 @@ async function probe(output: string) {
     assert.equal(host.releaseIdlePages(), 1, "only B, now hidden, is released");
     assert.equal(shown.isDestroyed(), false);
     passed.push("switching back to a released page reopens it in view; the visible page is never released");
+
+    const read = await host.console(50, "B");
+    assert.deepEqual(
+      read.messages.map((message) => message.text).filter((text) => text.startsWith("page ")),
+      ["page B booted"],
+      "a console read on a released page reopens it and must answer what the page logged",
+    );
+    assert.deepEqual(visible(), [shown.id], "the page reopens hidden");
+    passed.push("the agent's console read on a released page reopens it hidden and answers the page's output");
+
+    now += IDLE_BROWSER_PAGE_MS;
+    assert.equal(host.releaseIdlePages(), 1, "B, hidden again, is released");
+    await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
+    await assert.rejects(host.snapshot("B"), { code: "UNAVAILABLE" });
+    await new Promise<void>((resolve) => server.listen(address.port, "127.0.0.1", () => resolve()));
+    await host.snapshot("B");
+    await until(() => host.getStateForPlugin("B")?.title === "Page B", "page B to finish its reopened load");
+    passed.push("a reopen that fails is retried by the next agent call");
 
     const result = {
       ok: true,
