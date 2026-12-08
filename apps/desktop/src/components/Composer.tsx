@@ -13,11 +13,15 @@ import type {
   PermissionMode,
 } from "@pi-desktop/shared";
 import {
+  KEYBOARD_SHORTCUTS,
   imageGenerationBindings,
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  keybindingDisplayParts,
   normalizeLargePasteThreshold,
+  resolveKeybinding,
+  type ShortcutPlatform,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
@@ -37,7 +41,6 @@ import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
-  PLACEHOLDER_KEYS,
   cssPixels,
   isPermissionMode,
   isThinkingLevel,
@@ -59,6 +62,7 @@ import { useComposerModelMenu } from "../features/chat/composer/hooks/useCompose
 import { useVoiceInput } from "../features/voice/useVoiceInput";
 import { ComposerToolbar } from "../features/chat/composer/ComposerToolbar";
 import { ComposerStatus } from "../features/chat/composer/ComposerStatus";
+import { useComposerPlaceholder } from "../hooks/useComposerPlaceholder";
 
 const EMPTY_QUEUED_PROMPTS: QueuedPrompt[] = [];
 
@@ -86,6 +90,9 @@ export function Composer({
   const sendQueuedNow = useAppStore((s) => s.sendQueuedNow);
   const abort = useAppStore((s) => s.abort);
   const isRunning = useAppStore((s) => s.isRunning);
+  const agentStatus = useAppStore((s) =>
+    s.activeSessionId ? s.agentStatuses[s.activeSessionId] : undefined,
+  );
   const planningState = useAppStore((s) =>
     s.activeSessionId ? s.planningStates[s.activeSessionId] : undefined,
   );
@@ -197,7 +204,6 @@ export function Composer({
     setComposing,
     inputFocused,
     setInputFocused,
-    placeholderIndex,
     activeFileReferences,
     fileReferencesRef,
     applyEditorDraft,
@@ -267,11 +273,50 @@ export function Composer({
     }
     editQueuedPrompt(id);
   };
-  const placeholderKeys = PLACEHOLDER_KEYS[variant];
-  const placeholderKey =
-    placeholderKeys[placeholderIndex % placeholderKeys.length] ?? placeholderKeys[0];
-  const placeholderText = t(revisionPlan ? "plan.revisionPrompt" : placeholderKey);
-
+  const waitingForFirstResponse =
+    isRunning && agentStatus?.activity?.phase === "waiting-model";
+  const composerPlaceholder = useComposerPlaceholder({
+    activeSessionId,
+    running: isRunning,
+    messages: liveMessages,
+    waitingForFirstResponse,
+  });
+  const shortcutDefinition = KEYBOARD_SHORTCUTS.find(
+    (shortcut) => shortcut.id === "openPluginLauncher",
+  );
+  const shortcutPlatform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
+  const shortcutBinding = shortcutDefinition
+    ? resolveKeybinding(shortcutDefinition, settings?.keybindings, shortcutPlatform)
+    : null;
+  const shortcutLabel = shortcutBinding
+    ? keybindingDisplayParts(shortcutBinding, shortcutPlatform).join(
+        shortcutPlatform === "darwin" ? "" : "+",
+      )
+    : t("settings.shortcutUnbound");
+  const compactHintKeys = [
+    "chat.placeholderPluginShortcut",
+    "chat.placeholderPluginPurpose",
+    "chat.placeholderFunctionalHint",
+  ] as const;
+  const compactHintKey = compactHintKeys[composerPlaceholder.compactIndex % compactHintKeys.length];
+  const compactHintText = t(compactHintKey, { shortcut: shortcutLabel });
+  const runtimeMetrics = composerPlaceholder.metrics;
+  const placeholderText = revisionPlan
+    ? t("plan.revisionPrompt")
+    : isRunning
+      ? runtimeMetrics?.ttftMs === undefined || runtimeMetrics.tps === undefined
+        ? t("chat.placeholderRuntimeWaiting")
+        : t(
+            runtimeMetrics.estimated
+              ? "chat.placeholderRuntimeMetricsEstimated"
+              : "chat.placeholderRuntimeMetrics",
+            {
+              seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
+              tps: runtimeMetrics.tps,
+            },
+          )
+      : compactHintText;
+  const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
   const appliedHeightRef = useRef<number | null>(null);
   const appliedOverflowRef = useRef<string | null>(null);
@@ -606,7 +651,9 @@ export function Composer({
             inputRef={ref}
             value={value}
             placeholderText={placeholderText}
-            placeholderKey={`${variant}-${placeholderIndex}-${placeholderText}`}
+            placeholderKey={placeholderRotationKey}
+            placeholderRotating={!isRunning && !revisionPlan}
+            placeholderIndex={composerPlaceholder.compactIndex}
             inputBlocked={inputBlocked}
             pasting={pasting}
             enterToSend={enterToSend}
