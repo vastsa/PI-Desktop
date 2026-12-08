@@ -747,7 +747,9 @@ fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
     let rpc_code = match code {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
+        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_THINKING_LEVEL" => {
+            1002
+        }
         "PERMISSION_DENIED" => 1003,
         "NOT_FOUND" => 1007,
         "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "AGENT_BUSY" => 1008,

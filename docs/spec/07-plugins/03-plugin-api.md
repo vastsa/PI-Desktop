@@ -1061,6 +1061,7 @@ type SpawnInput = {
   task: string
   title?: string
   modelKey?: string
+  thinkingLevel?: ThinkingLevel
   notifyOnCompletion?: boolean
   idempotencyKey?: string
 }
@@ -1077,8 +1078,17 @@ type ResultInput = { sessionId: string; messageId?: string; turnId?: string }
 type CancelInput = { sessionId: string; messageId?: string }
 ```
 
-`spawn` returns a real durable target `sessionId` and host delivery
-`messageId`. `send` addresses an existing Session ID in either direction and
+`spawn` returns a real durable target `sessionId`, host delivery `messageId`,
+and the effective `modelKey` and `thinkingLevel` read back from the newly
+created session. Omitting `thinkingLevel` preserves the source session's
+existing inherited value. An explicit canonical level is validated against the
+selected model's enabled `thinkingLevels` by the host before the session is
+created; `off` is valid for any model, while unsupported reasoning levels are
+rejected with `UNSUPPORTED_THINKING_LEVEL` rather than clamped or substituted.
+The error uses JSON-RPC invalid-params code `1002` and carries the same stable
+`errorCode` in `data`.
+The level is stored before the first task can run and is reported by `status`.
+`send` addresses an existing Session ID in either direction and
 reuses that session's project, model, context, and permission configuration;
 `messageId` identifies one delivery and is never a worker identity. `status`
 and `result` are bounded projections and do not load a full transcript.

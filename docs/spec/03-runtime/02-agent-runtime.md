@@ -1476,7 +1476,10 @@ delivery ledger, permission ceiling, actual target turn, completion callback,
 cancellation, restart fence, and transcript provenance. Existing sessions keep
 their own project, model, context, and permission configuration; a newly
 spawned worker inherits the initiating session's project and permission
-ceiling.
+ceiling. The plugin may explicitly request a canonical thinking level for the
+selected model; host-core validates model capability and persists the effective
+level before the first task is admitted. An omitted level preserves the
+initiating session's existing thinking setting.
 
 Session messages are framed as agent-provided task data and never become new
 human authorization. Completion callbacks are durable and at-most-once per

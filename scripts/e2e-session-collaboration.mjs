@@ -47,11 +47,12 @@ async function expectRpcError(host, method, params) {
   return null;
 }
 
-async function createAgentSession(host, title, permissionMode = "ask") {
+async function createAgentSession(host, title, permissionMode = "ask", model = undefined) {
   const created = await host.call("session.create", {
     title,
     mode: "agent",
     projectPath,
+    ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
   });
   const id = created.session.id;
   const configured = await host.call("session.configure", {
@@ -164,8 +165,22 @@ async function main() {
       `handshake=${handshake.protocolVersion}`,
     );
 
-    const source = await createAgentSession(host, "E2E collaboration source", "ask");
-    const independent = await createAgentSession(host, "E2E independent session", "ask");
+    const configured = await host.call("providers.create", {
+      name: "E2E Collaboration Thinking Provider",
+      vendorKey: "custom",
+      type: "openai_compatible",
+      protocol: "openai_compatible",
+      baseUrl: "https://collaboration-thinking.invalid/v1",
+      authKind: "none",
+      defaultModelId: "reasoning-model",
+      models: [
+        { id: "reasoning-model", thinkingLevels: ["off", "low", "high"], defaultThinkingLevel: "low", availableForSubagents: true },
+        { id: "plain-model", thinkingLevels: ["off"], defaultThinkingLevel: "off", availableForSubagents: true },
+      ],
+    });
+    const model = { providerId: configured.provider.id, modelId: "reasoning-model" };
+    const source = await createAgentSession(host, "E2E collaboration source", "ask", model);
+    const independent = await createAgentSession(host, "E2E independent session", "ask", model);
 
     const discovered = await host.call("session.collaboration.list");
     const listed = discovered.sessions || [];
@@ -274,12 +289,29 @@ async function main() {
       `status=${errorCode(missingStatusError)} send=${errorCode(missingSendError)}`,
     );
 
+    const unsupported = await expectRpcError(host, "session.collaboration.spawn", {
+      sourceSessionId: source.id,
+      pluginId: PLUGIN_ID,
+      providerId: configured.provider.id,
+      modelId: "plain-model",
+      title: "E2E unsupported thinking worker",
+      content: "must not start",
+      idempotencyKey: "e2e-unsupported-thinking",
+      thinkingLevel: "low",
+    });
+    record(ORCHESTRATOR_ID,
+      errorCode(unsupported) === "UNSUPPORTED_THINKING_LEVEL" && rpcCode(unsupported) === 1002,
+      `unsupported=${errorCode(unsupported)} rpc=${rpcCode(unsupported)}`);
+
     const spawned = await host.call("session.collaboration.spawn", {
       sourceSessionId: source.id,
       pluginId: PLUGIN_ID,
+      providerId: configured.provider.id,
+      modelId: "reasoning-model",
       title: "E2E spawned worker",
       content: "E2E worker task",
       idempotencyKey: "e2e-worker-spawn",
+      thinkingLevel: "high",
     });
     const worker = spawned.sessionId;
     const workerMessage = spawned.message;
@@ -303,7 +335,11 @@ async function main() {
     });
     record(
       ORCHESTRATOR_ID,
-      worker !== source.id &&
+      spawned.modelKey === `${configured.provider.id}/reasoning-model` &&
+        spawned.thinkingLevel === "high" &&
+        workerSummary.session?.thinkingLevel === "high" &&
+        workerStatus.thinkingLevel === "high" &&
+        worker !== source.id &&
         workerMessage.kind === "task" &&
         workerMessage.status === "queued" &&
         workerSummary.session?.projectPath === source.projectPath &&
@@ -316,7 +352,7 @@ async function main() {
           (message) => message.id === workerCallback.id && message.replyToMessageId === workerMessage.id,
         ) &&
         workerSettlementAgain.callback?.id === workerCallback.id,
-      `worker=${worker} message=${workerMessage.id}`,
+      `worker=${worker} model=${spawned.modelKey} thinking=${spawned.thinkingLevel} message=${workerMessage.id}`,
     );
 
     // Consume this receipt before the next independent singleton scenario.
