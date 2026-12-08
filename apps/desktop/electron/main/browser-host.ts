@@ -515,11 +515,17 @@ export class BrowserHost {
     return this.active;
   }
 
-  /** Reopen a released page at its last URL; concurrent callers share one load. */
+  /**
+   * Reopen a released page at its last URL; concurrent callers share one load.
+   * A reopen that fails leaves the page released, so the next call retries it.
+   */
   private restore(page: BrowserPage, target = this.locations.get(page.key)): Promise<BrowserState | null> {
     if (!page.restoring && target) {
       const restoring = this.navigatePage(page, target)
-        .finally(() => { if (page.restoring === restoring) page.restoring = null; });
+        .finally(() => {
+          if (page.restoring === restoring) page.restoring = null;
+          if (this.pages.get(page.key) === page && !page.started && !page.navigating) page.released = true;
+        });
       page.restoring = restoring;
     }
     return page.restoring ?? Promise.resolve(null);
@@ -531,7 +537,10 @@ export class BrowserHost {
     tabId: string | undefined,
     run: (page: BrowserPage) => Promise<T>,
   ): Promise<T> {
-    const page = this.operationPage(sessionId, tabId);
+    return this.usePage(this.operationPage(sessionId, tabId), run);
+  }
+
+  private async usePage<T>(page: BrowserPage, run: (page: BrowserPage) => Promise<T>): Promise<T> {
     page.operations += 1;
     try {
       if (page.released || page.restoring) await this.restore(page);
@@ -670,15 +679,18 @@ export class BrowserHost {
     tabId?: string,
   ): Promise<{ messages: ReturnType<BrowserCdp["console"]> }> {
     const page = this.operationPage(sessionId, tabId);
-    if (!page.started) return { messages: [] };
-    const wc = this.requireWebContents(page);
-    // Nothing is captured until the attach enables the console domains, and
-    // enabling them replays what the page logged before, so the read waits
-    // for the attach instead of answering an empty buffer.
-    return withCdpDeadline(page, wc, async () => {
-      await page.cdp.attach(wc);
-      return { messages: page.cdp.console(limit) };
-    }, "console");
+    // A page that never loaded has logged nothing; a released one reopens first.
+    if (!page.started && !page.released && !page.restoring) return { messages: [] };
+    return this.usePage(page, (page) => {
+      const wc = this.requireWebContents(page);
+      // Nothing is captured until the attach enables the console domains, and
+      // enabling them replays what the page logged before, so the read waits
+      // for the attach instead of answering an empty buffer.
+      return withCdpDeadline(page, wc, async () => {
+        await page.cdp.attach(wc);
+        return { messages: page.cdp.console(limit) };
+      }, "console");
+    });
   }
   async cdpCommand(method: string, params?: unknown, sessionId?: string, tabId?: string): Promise<unknown> {
     return this.withPage(sessionId, tabId, (page) => {
