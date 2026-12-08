@@ -255,6 +255,47 @@ impl ProcessOwnership {
     #[cfg(not(windows))]
     fn close_now(&mut self) {}
 
+    /// Releases a normally-completed runner's job without terminating the
+    /// remaining members. The runner has exited cleanly, so only descendants
+    /// the command intentionally left behind (detached daemons, orphaned
+    /// grandchildren) are still in the job; clearing KILL_ON_JOB_CLOSE before
+    /// closing the handle turns the job into a passive container so they
+    /// survive a normal exit. Timeout, cancellation, stop, and lifecycle-error
+    /// paths keep the full kill semantics via terminate_fail_closed/close_now.
+    #[cfg(windows)]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        if let Some(job) = self.job.take() {
+            // An all-zero limit set clears JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            // the only flag this code ever sets. A failed call must be
+            // diagnosable (#2738 review): the containment state is unknown, so
+            // the supervisor marks the lifecycle failed instead of assuming
+            // the release succeeded.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            let cleared = unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                ) != 0
+            };
+            unsafe {
+                CloseHandle(job);
+            }
+            if !cleared {
+                return Err(
+                    "SetInformationJobObject failed while releasing the shell runner job".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn release(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// On macOS distinguish a delivered stop from an already absent group.
     pub(crate) fn request_background_stop(&mut self, pid: u32) -> Result<bool, String> {
         #[cfg(target_os = "macos")]
@@ -3110,6 +3151,7 @@ async fn drain_output(
     pid: u32,
     ownership: &mut ProcessOwnership,
     control: &mut Option<ChildStdin>,
+    terminate_on_stall: bool,
 ) -> Result<(), String> {
     let drain = async {
         while let Some(chunk) = output_rx.recv().await {
@@ -3122,7 +3164,15 @@ async fn drain_output(
         .is_err()
     {
         control.take();
-        let termination_error = terminate_runner_tree(pid, ownership).err();
+        // A normally-exited runner has no tree left to terminate: only
+        // descendants it intentionally detached may remain, and they must
+        // survive a normal completion even when they keep the output pipes
+        // open. Give up reading instead of killing them.
+        let termination_error = if terminate_on_stall {
+            terminate_runner_tree(pid, ownership).err()
+        } else {
+            None
+        };
         stdout_task.abort();
         stderr_task.abort();
         let _ = stdout_task.await;
@@ -3355,6 +3405,20 @@ async fn run_foreground_bash(
 
     let mut stdout_task = stdout_task;
     let mut stderr_task = stderr_task;
+    let runner_exited_normally = matches!(stop, BashStop::Exited(Ok(Ok(_))));
+    // A normal exit must not kill detached descendants the command left
+    // behind: drop the job's kill-on-close containment instead of closing a
+    // still-armed job (Drop would terminate the remaining members).
+    if runner_exited_normally {
+        // A failed release leaves the containment state unknown; the error is
+        // diagnosable but the drain must proceed (#2738 review). Logging it
+        // mirrors the background path's cleanup-error report; mapping it to
+        // `LifecycleFailed` here would reroute the drain into the kill path
+        // after the containment is already gone.
+        if let Err(error) = ownership.release() {
+            tracing::warn!(pid, %error, "bash release after a normal exit failed; kill-on-close state unknown");
+        }
+    }
     let drain_result = drain_output(
         &mut output_rx,
         &mut output_closed,
@@ -3367,6 +3431,7 @@ async fn run_foreground_bash(
         pid,
         &mut ownership,
         &mut control,
+        !runner_exited_normally,
     )
     .await;
     let stop = match drain_result {
@@ -3946,6 +4011,33 @@ mod tests {
         assert_eq!(result.error_code.as_deref(), Some("TOOL_FAILED"));
         assert_eq!(result.content["exitCode"].as_i64(), Some(7));
         assert_eq!(result.content["stderr"].as_str(), Some("diagnostic"));
+    }
+
+    #[tokio::test]
+    async fn bash_normal_exit_returns_the_command_result() {
+        // The user-facing normal-return path the review asked to cover: a
+        // foreground Bash command that exits 0 comes back as a successful
+        // result. The release-failure handling on this path (tracing::warn,
+        // c38a1999) must not change what the user sees for a normal command.
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let command = "Write-Output foreground-ok";
+        #[cfg(not(windows))]
+        let command = "echo foreground-ok";
+        let result = execute_tool(
+            Some(dir.path()),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            15_000,
+        )
+        .await;
+
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(result.is_error, None);
+        assert_eq!(result.error_code, None);
+        assert_eq!(result.content["exitCode"].as_i64(), Some(0));
+        assert_eq!(result.content["stdout"].as_str(), Some("foreground-ok\n"));
     }
 
     #[tokio::test]

@@ -1141,8 +1141,7 @@ function LocalWorkPanel({
                     icon={activePluginView?.icon}
                     sessionId={activeSessionId ?? undefined}
                     scope={activePluginView?.scope}
-                    location={activeTab.location}
-                    tabId={activeTab.id}
+                    openTarget={activeTab}
                     // Native WebContentsViews composite above renderer content.
                     blocked={exiting || panelBlocked || blockingOverlayActive}
                   />

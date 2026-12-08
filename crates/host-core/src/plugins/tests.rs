@@ -14,7 +14,7 @@ fn lock_market_env() -> std::sync::MutexGuard<'static, ()> {
     MARKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn with_local_market<T>(f: impl FnOnce() -> T) -> T {
+pub(super) fn with_local_market<T>(f: impl FnOnce() -> T) -> T {
     let _guard = lock_market_env();
     // Force offline/local fallback path for deterministic unit tests.
     // Safety: test-only process env mutation.
@@ -2602,8 +2602,8 @@ fn an_install_reports_progress_and_honours_a_cancel() {
             self.seen += 1;
         }
 
-        fn cancelled(&self) -> bool {
-            self.seen > 0
+        fn stop_reason(&self) -> Option<InstallStop> {
+            (self.seen > 0).then_some(InstallStop::Cancelled)
         }
     }
 

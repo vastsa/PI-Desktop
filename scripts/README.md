@@ -148,3 +148,13 @@ probe as `pnpm test:e2e:boot`.
   component, localized guidance and detail disclosure. Requires built desktop
   styles. Optional `PI_CERTIFICATE_EVIDENCE_DIR` saves a review screenshot;
   `--baseline` renders the `origin/main` error component for comparison.
+
+### Plan artifact reopen regression
+
+`pnpm test:e2e:plan-artifact-reopen` runs the built production Desktop with an
+isolated scratch profile/workspace and host-seeded plan history, without model
+calls. It clicks the real history card and checks bundled File Manager content
+after closing or switching documents, then checks dirty drafts and A-to-B-to-A.
+Use `E2E_ROOT` to retain logs, screenshots and candidate hashes at a chosen
+scratch path. `PI_DESKTOP_HOST_BIN` selects an existing compatible host binary.
+The baseline runner without `--extended` captures both original failure modes.

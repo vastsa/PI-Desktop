@@ -1269,6 +1269,10 @@ overflows, even before hover; short lists have no scrollbar. Long labels stay
 ellipsized without horizontal scrolling, and wheel input at either end does
 not chain into the surrounding shell.
 
+The Work panel's read-only file viewer wraps source text to the available
+width, including long tokens without spaces. Original line breaks,
+indentation, and line-link targets are preserved.
+
 ### 5.2.1 Light-theme surface
 
 - Panel body uses quiet inset paper (`#fafafa`); the 46px header band and tool
@@ -1450,7 +1454,10 @@ entirely inside the plugin's isolated page:
   session.
   The plan/goal approval artifact still creates or activates a tab in its
   originating session, but the host picks its surface: the bundled file view when
-  that view is launchable, otherwise the host file tab (D452).
+  that view is launchable, otherwise the host file tab (D452). A remote session
+  has no tab strip: the artifact routes to the remote workspace view's read-only
+  file preview instead, gated by that session's `canReadWorkspace`
+  capability (#2789).
   The viewport-fixed toggle and `Cmd/Ctrl + J` both toggle the active session's
   retained panel context: they reveal the panel without creating a resource and
   collapse the visible panel without deleting one. With no active session the
@@ -5072,6 +5079,10 @@ Activating a completed session fork clears the previous selectingSessionId toget
 ### File Manager mutation validation (#2184)
 
 The bundled File Manager validates each create/rename name before filesystem writes. Valid names return canonical entry metadata after create, rename or move. Empty names, dot segments, separators, control characters, Windows-reserved names and trailing dots fail with INVALID_NAME. Existing destinations fail with EXISTS; containment and protected-path gates remain enforced.
+
+### Remote plan artifact preview (#2789)
+
+A remote session's plan/goal approval artifact and history-card artifact path open the remote workspace view's read-only file preview through the same `fsRead` channel the view already uses; the file-manager preference a local session would pick is downgraded to that preview, and tool, browser, subagent, and other plugin tabs stay closed. The history card's artifact button enables when the session has `canReadWorkspace` even though local tools are unavailable. Each request fires once; the preview is not restored after the panel closes or the session switches. Verify routing, background-session behavior, and the closed non-file tabs with `remote-plan-artifact.test.mjs`.
 
 ### Native Pi file references (#1853)
 

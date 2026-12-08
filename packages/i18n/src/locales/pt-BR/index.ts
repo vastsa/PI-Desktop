@@ -217,6 +217,7 @@ export const ptBR = {
     versionLabel: "Versão {{version}}",
     currentBadge: "Atual",
     availableBadge: "Atualização disponível",
+    download: "Baixar atualização",
     manualHint: "Baixe a nova versão na página de lançamentos.",
     error: "Não foi possível verificar atualizações: {{message}}",
     dismiss: "Dispensar",

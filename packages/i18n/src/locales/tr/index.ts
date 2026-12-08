@@ -227,6 +227,7 @@ export const tr = {
     versionLabel: "Sürüm {{version}}",
     currentBadge: "Geçerli",
     availableBadge: "Kullanılabilir güncelleme",
+    download: "Güncellemeyi indir",
     manualHint: "Yeni sürümü yayınlar sayfasından indirin.",
     error: "Güncellemeler denetlenemedi: {{message}}",
     dismiss: "Kapat",

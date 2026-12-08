@@ -275,7 +275,7 @@ test("a slow server times out instead of hanging the load", async () => {
 });
 
 /** Streamable-HTTP stub: JSON for the handshake, SSE for discovery. */
-async function startHttpServer(t, { slowToolDelayMs } = {}) {
+async function startHttpServer(t, { slowToolDelayMs, failingTool = false } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     const chunks = [];
@@ -309,7 +309,7 @@ async function startHttpServer(t, { slowToolDelayMs } = {}) {
           `event: message\ndata: ${JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
-            result: { tools: [{ name: "headers" }, ...(slowToolDelayMs ? [{ name: "slow" }] : [])] },
+            result: { tools: [{ name: "headers" }, ...(slowToolDelayMs ? [{ name: "slow" }] : []), ...(failingTool ? [{ name: "unavailable" }] : [])] },
           })}\n\n`,
         );
         return;
@@ -606,7 +606,7 @@ test("aborting a tool waiting for a shared handshake does not send tools/call", 
 });
 
 test("an http failure is reported as HTTP_ERROR", async (t) => {
-  const { url } = await startHttpServer(t);
+  const { url } = await startHttpServer(t, { failingTool: true });
   const client = new McpServerClient({
     pluginId: "com.example.remote",
     rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-http-")),
@@ -617,7 +617,7 @@ test("an http failure is reported as HTTP_ERROR", async (t) => {
   });
   t.after(() => client.close());
   await client.connect();
-  await assert.rejects(client.callTool("nope", {}), (error) => {
+  await assert.rejects(client.callTool("unavailable", {}), (error) => {
     assert.equal(error.code, "HTTP_ERROR");
     assert.match(error.message, /503/);
     return true;

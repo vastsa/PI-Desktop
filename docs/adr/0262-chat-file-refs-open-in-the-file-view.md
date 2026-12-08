@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-14
+- **Amendment**: [Explicit open request identity](plugin-view-open-request-identity.md) supersedes decision 3's same-location suppression for identified requests.
 - **Related**: [ADR 0104](0104-plugin-contributed-work-panel-views.md) ·
   [ADR 0124](0124-temporary-session-scratch-workspace.md) ·
   [ADR 0163](0163-transcript-file-reference-chips.md) ·
@@ -47,7 +48,9 @@ told which file to show.
    view entry URL's `piViewOpen` query parameter on creation and as the `view:open`
    preload event after load. A location that arrives before the first
    `did-finish-load` restarts the load; a loaded view is never navigated, because a
-   plugin may hold unsaved edits, and re-opening the same location does nothing.
+   plugin may hold unsaved edits. Legacy requests deduplicate by location;
+   identified requests follow the amendment above, so a new click can reopen
+   the same file without navigating the live page.
    The payload is opaque to the host, and no permission or SDK method is added.
 4. **The view decides its own presentation.** `pi.file-manager` v0.4.0 opens the
    requested file, expands its ancestors, and collapses its left file list for a

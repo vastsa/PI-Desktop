@@ -1335,3 +1335,14 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 `docs/plugin-plan` 包含评审材料和规划中的运行时钩子，draft 页面不是已实现的 SDK 导出。
 判断能力是否存在时，以 SDK 与实际运行时为准。应用内置开发说明位于
 `apps/desktop/resources/skills/plugin-development.md`。
+
+### Reopening a file in a docked view
+
+The initial subject is `piViewOpen` in the entry URL; its optional request id
+is `piViewOpenRequestId`. Later `view:open` events carry
+`{ path: string, requestId?: string }`. If an id is present, deduplicate by id
+instead of path: two clicks can ask to show the same closed or background
+document. Without an id, preserve legacy path deduplication. Register the
+listener during initial bootstrap, preserve unsaved drafts, and activate an
+existing document rather than reloading the page. Request identity grants no
+additional file or plugin permissions.
