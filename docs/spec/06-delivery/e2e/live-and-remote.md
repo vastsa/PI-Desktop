@@ -756,11 +756,11 @@ not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
 guards, HTTP commands and organization merge run in
 `apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
 `pnpm test:e2e:lan-webui` drives the shipped page in Electron Chromium at phone
-size and includes a separate Chromium ULA pairing/restart scenario on hosts that
-can create an isolated ULA interface. The ULA case skips safely elsewhere; a
-skip is not real-link verification. Real-device steps remain Draft. Use an
-isolated Desktop profile, disposable devices and deterministic fixtures; do not
-use a user's running instance.
+size and includes `lan-webui-ula-browser-user-path.e2e.mjs`, a Chromium
+ULA pairing/restart scenario on hosts that can create an isolated ULA interface.
+The ULA case skips safely elsewhere; a skip is not real-link verification.
+Real-device steps remain Draft. Use an isolated Desktop profile, disposable
+devices and deterministic fixtures; do not use a user's running instance.
 
 ### E2E-269: Enable, pair and shut down
 
