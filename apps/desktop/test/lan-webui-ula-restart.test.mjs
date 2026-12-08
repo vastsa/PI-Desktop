@@ -7,53 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { browser, desktop } from "./helpers/lan-webui-fixture.mjs";
+import { setupUlaInterface } from "./helpers/ula-interface-fixture.mjs";
 
 const run = promisify(execFile);
-const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
-
-const ULA_NAME_PREFIX = "pi-ula";
-
-/**
- * Creates a dummy interface carrying a real ULA address so the browser-user
- * path can be exercised end to end on an actual `fc00::/7` literal
- * (#2780 review). Requires NET_ADMIN (root in a container); the test skips
- * when the environment cannot provide the address instead of failing.
- *
- * The interface name and the ULA address are exclusive to this run (PID
- * derived), so a leftover interface from another run can never collide with
- * — or be reclaimed by — this one. Cleanup runs exactly once: it is
- * registered only after the interface exists, and a partial initialization
- * failure reclaims the interface inline instead of relying on `t.after`,
- * so the same name is never deleted twice (and a creation failure never
- * deletes anything).
- */
-async function setupUlaInterface(runCommand) {
-  const suffix = process.pid.toString(36);
-  const name = `${ULA_NAME_PREFIX}-${suffix}`;
-  // A 16-bit unique NLA keeps the address a valid ULA even for large PIDs.
-  const nla = (process.pid & 0xffff).toString(16).padStart(4, "0");
-  const address = `fd12:5a2d:${nla}::1`;
-  let reclaimed = false;
-  const reclaim = async () => {
-    if (reclaimed) return;
-    reclaimed = true;
-    await runCommand("ip", ["link", "del", name]).catch(() => {});
-  };
-  try {
-    await runCommand("ip", ["link", "add", name, "type", "dummy"]);
-  } catch (error) {
-    return { ok: false, phase: "create", reason: error?.code ?? "unknown" };
-  }
-  try {
-    await runCommand("ip", ["addr", "add", `${address}/64`, "dev", name]);
-    await runCommand("ip", ["link", "set", name, "up"]);
-  } catch (error) {
-    await reclaim();
-    return { ok: false, phase: "configure", reason: error?.code ?? "unknown" };
-  }
-  return { ok: true, name, address, reclaim };
-}
 
 async function reserveUlaInterface(t) {
   const result = await setupUlaInterface(run);
@@ -76,11 +32,16 @@ async function reservePort(address) {
   return port;
 }
 
+
 test("a browser pairs over a bound ULA address and keeps using it across restarts", async (t) => {
   const reserved = await reserveUlaInterface(t);
   if (!reserved) return; // skipped — no fixture, nothing to run
   const { name: interfaceName, address } = reserved;
   const port = await reservePort(address);
+  const [{ browser, desktop }, { createLanWebUiService }] = await Promise.all([
+    import("./helpers/lan-webui-fixture.mjs"),
+    import("../electron/main/lan-webui/service.ts"),
+  ]);
   const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-ula-"));
   const fixture = desktop();
   const launch = () => createLanWebUiService({ workspace: fixture.workspaceDeps, dataDir, assets: () => new Map(), sendToRenderer: () => {}, log: () => {} });
@@ -145,6 +106,21 @@ function recordingStub(calls, failOn) {
     if (failOn(call)) throw Object.assign(new Error("stub failure"), { code: "EACCES" });
   };
 }
+
+test("ULA fixture uses distinct per-run interface names and addresses", async () => {
+  const runCommand = recordingStub([], () => false);
+  const first = await setupUlaInterface(runCommand, Buffer.from("0000000000010000000000", "hex"));
+  const second = await setupUlaInterface(runCommand, Buffer.from("0000000000020000000001", "hex"));
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  if (!first.ok || !second.ok) return;
+  assert.notEqual(first.name, second.name);
+  assert.equal(first.name.length, 15, "Linux interface names stay within IFNAMSIZ");
+  assert.notEqual(first.address, second.address);
+  assert.match(first.address, /^fd[0-9a-f]{2}:[0-9a-f]{4}:[0-9a-f]{4}::1$/);
+  await first.reclaim();
+  await second.reclaim();
+});
 
 test("ULA fixture cleanup: creation failure deletes no interface", async () => {
   const calls = [];
