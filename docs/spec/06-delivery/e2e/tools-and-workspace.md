@@ -758,30 +758,35 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
-- **Preconditions**: Isolated Electron profile and a local responsive page
-  taller than the visible browser viewport. No provider account is needed.
-- **Steps**: Start a full-page screenshot for pages taller than 2048px and
-  verify proportional scaling to at most 1280×2048 output pixels. On a guest
-  with `devicePixelRatio` 2, take a viewport screenshot of a panel wider than
-  640 CSS px and verify the same bound in encoded pixels. Keep one
-  capture pending while resizing the browser hole twice. Repeat with raw
-  `Page.captureScreenshot`, which retains caller-supplied capture settings.
+- **Preconditions**: Isolated Electron profile and a local responsive page taller
+  than the visible browser viewport. No provider account is needed.
+- **Steps**: Start a full-page screenshot for pages taller than 2048px and verify
+  proportional scaling to at most 1280×2048 output pixels. On a real Electron
+  guest at device scale factor 2, test viewport and full-page capture at 80% and
+  125% page zoom, including a scrolled viewport over a distinct colored region.
+  Shadow the page's `window.devicePixelRatio` with a false value and verify that
+  the final encoded image still meets both dimension bounds. Decode the returned
+  image to assert its actual pixel size and verify the viewport screenshot
+  depicts the visible scrolled region rather than a coordinate-shifted clip.
+  Keep one capture pending while resizing the browser hole twice. Repeat with
+  raw `Page.captureScreenshot`, which retains caller-supplied capture settings.
   While a capture is pending, maximize, restore, enter fullscreen, and leave
   fullscreen so the panel moves or changes size. Also queue overlapping
   captures, switch resource tabs, hide and restore a captured page, fail a
   capture, close a tab with a queued capture, and recreate a destroyed guest.
 - **Expected**: Full-page and viewport Browser captures are proportionally
-  bounded to 1280×2048 encoded pixels at the guest's device pixel ratio; a
-  viewport capture that already fits keeps its native size and is not
-  clipped. During capture, the native guest
-  follows the panel's current position and remains clipped within its bounds;
-  it never covers the conversation. Its capture-time viewport stays stable
-  until completion, then `innerWidth`/`innerHeight` match the latest requested
-  bounds. Captures on one page serialize without blocking a sibling page.
-  Failed capture releases resize handling. Hiding or closing a page cannot
-  expose it or redirect its queued capture to another page. A destroyed guest
-  leaves no orphan native view when it is recreated or disposed. No screenshot
-  is repeated to repair layout.
+  bounded to 1280×2048 actual encoded pixels independent of the page-reported
+  device pixel ratio or page zoom; a viewport capture that already fits keeps
+  its native size and is not clipped. Zoomed, scrolled captures retain the
+  visible page region. During capture, the native guest follows the panel's
+  current position and remains clipped within its bounds; it never covers the
+  conversation. Its capture-time viewport stays stable until completion, then
+  `innerWidth`/`innerHeight` match the latest requested bounds. Captures on one
+  page serialize without blocking a sibling page. Failed capture releases
+  resize handling. Hiding or closing a page cannot expose it or redirect its
+  queued capture to another page. A destroyed guest leaves no orphan native
+  view when it is recreated or disposed. No screenshot is repeated to repair
+  layout.
 - **Image failure recovery**: If a full-page image cannot be normalized, the tool
   result keeps its screenshot path/text and replaces the image with an omission
   message; the failed image is absent from later model requests.

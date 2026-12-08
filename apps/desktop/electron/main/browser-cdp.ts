@@ -1,5 +1,4 @@
 import type { WebContents } from "electron";
-
 /** Chrome DevTools Protocol revision attached to the work-panel guest. */
 export const BROWSER_CDP_PROTOCOL = "1.3";
 
@@ -315,8 +314,8 @@ export class BrowserCdp {
       cssContentSize?: { width?: number; height?: number };
       cssVisualViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number };
     };
-    // Chromium renders the clip at the device pixel ratio, so a Retina guest
-    // doubles every CSS dimension. The limits apply to the encoded image.
+    // A viewport capture uses Chromium's visible viewport directly. Supplying
+    // a CSS clip here is unsafe: page zoom changes the clip coordinate space.
     const ratio = await this.devicePixelRatio(wc);
     let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
     if (input.fullPage) {
@@ -324,30 +323,37 @@ export class BrowserCdp {
       const width = Math.max(1, Number(size.width) || 1);
       const height = Math.max(1, Number(size.height) || 1);
       clip = { x: 0, y: 0, width, height, scale: screenshotScale(width, height, ratio) };
-    } else {
-      const viewport = metrics.cssVisualViewport;
-      const width = Number(viewport?.clientWidth) || 0;
-      const height = Number(viewport?.clientHeight) || 0;
-      const scale = screenshotScale(width, height, ratio);
-      if (width > 0 && height > 0 && scale < 1) {
-        clip = {
-          x: Number(viewport?.pageX) || 0,
-          y: Number(viewport?.pageY) || 0,
-          width,
-          height,
-          scale,
-        };
-      }
     }
     const result = (await wc.debugger.sendCommand("Page.captureScreenshot", {
       format: "jpeg",
       quality: 70,
-      ...(clip ? { clip, ...(input.fullPage ? { captureBeyondViewport: true } : {}) } : {}),
+      ...(clip ? { clip, captureBeyondViewport: true } : {}),
     })) as { data?: string };
     if (typeof result?.data !== "string" || !result.data) {
       throw new Error("screenshot produced no data");
     }
-    return { mimeType: "image/jpeg", data: result.data };
+    const { nativeImage } = await import("electron");
+    const image = nativeImage.createFromBuffer(Buffer.from(result.data, "base64"));
+    const size = image.getSize();
+    if (size.width < 1 || size.height < 1) {
+      throw new Error("screenshot produced an invalid image");
+    }
+    if (size.width <= SCREENSHOT_MAX_WIDTH && size.height <= SCREENSHOT_MAX_HEIGHT) {
+      return { mimeType: "image/jpeg", data: result.data };
+    }
+    const scale = Math.min(
+      SCREENSHOT_MAX_WIDTH / size.width,
+      SCREENSHOT_MAX_HEIGHT / size.height,
+    );
+    const resized = image.resize({
+      width: Math.max(1, Math.floor(size.width * scale)),
+      height: Math.max(1, Math.floor(size.height * scale)),
+    });
+    const resizedSize = resized.getSize();
+    if (resizedSize.width > SCREENSHOT_MAX_WIDTH || resizedSize.height > SCREENSHOT_MAX_HEIGHT) {
+      throw new Error("screenshot could not be resized to provider-safe dimensions");
+    }
+    return { mimeType: "image/jpeg", data: resized.toJPEG(70).toString("base64") };
   }
 
   private async devicePixelRatio(wc: WebContents): Promise<number> {
