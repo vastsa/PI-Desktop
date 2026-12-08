@@ -441,6 +441,7 @@ git history.
 | plugin-view-placement-and-scope | [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) | Accepted (issue #2472; extends 0104) |
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Proposed (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
+| browser-idle-page-release | [Release Browser pages that sit hidden and idle](browser-idle-page-release.md) | Accepted (issue #2798; amends retained-browser-pages-per-tab and browser-background-lifecycle) |
 
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |

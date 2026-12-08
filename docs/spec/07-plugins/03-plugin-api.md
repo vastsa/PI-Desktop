@@ -1241,6 +1241,14 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
+A hidden page that nobody has used for 30 minutes also releases its guest: the
+sweep skips the selected page, a page with an agent call in flight, a page of a
+conversation whose turn is running, and a loading or audible page. The tab keeps
+its URL, last state and mute choice. Selecting the tab reopens it in view; the
+next agent call reopens it hidden before running, and back, forward or reload
+reopen it. A reopened page loses scroll position, unsaved input, script state
+and history; cookies and storage persist
+([idle page release](../../adr/browser-idle-page-release.md)).
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page

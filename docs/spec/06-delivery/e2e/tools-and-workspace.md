@@ -887,6 +887,28 @@ journeys cover successful reads, saves and directory browsing.
   `05-security/01-security.md`, [background lifecycle ADR](../../../adr/browser-background-lifecycle.md).
 - **Status**: Automated native Chromium/service paths; isolated Desktop trial passed.
 
+## E2E-BROWSER-idle-page-release: Hidden pages nobody uses give their memory back
+
+- **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
+  profile, an injected clock, and localhost A/B pages on different sites; A
+  holds 64 MB. No real account or paid provider requests.
+- **Steps**: Open and mute A, then select B so A is hidden. Mark A's
+  conversation busy and advance past 30 minutes, then clear it and advance to
+  just under 30 minutes, and sweep each time. Advance one more minute and sweep.
+  Snapshot A as the agent, sweep A again after 30 minutes, and select A. Hide B
+  for 90 minutes and sweep.
+- **Expected**: A stays loaded while its turn runs and until 30 minutes after.
+  The next sweep closes A's guest and renderer process; B stays the only
+  visible guest and A's tab keeps its URL. The agent's snapshot reopens A
+  hidden with its mute choice and returns A's page. Selecting A reopens it in
+  view. The selected page is never released, and B is released once hidden.
+- **Automation**: `node scripts/e2e-browser-idle-pages.mjs` and
+  `browser-idle-pages.test.mjs` (agent calls in flight, loading and audible
+  pages, concurrent reopen, navigation actions, the sweep timer).
+- **Specs**: `07-plugins/03-plugin-api.md`,
+  [idle page release ADR](../../../adr/browser-idle-page-release.md).
+- **Status**: Automated native Chromium path.
+
 ## E2E-BROWSER-audio-mute: A user mutes one Browser tab from the toolbar
 
 - **Preconditions**: Dedicated worktree, reused Electron/toolchain, isolated
