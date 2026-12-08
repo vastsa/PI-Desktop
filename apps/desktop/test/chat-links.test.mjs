@@ -6,6 +6,8 @@ import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import {
   fileDirOf,
   getToolPreviewTarget,
@@ -54,6 +56,8 @@ function assertMarkdownLinkClick(markup, expectedPath) {
 test("Windows Markdown file links survive parsing and sanitization without changing their paths", () => {
   const paths = [
     String.raw`D:\person\test.js`,
+    String.raw`D:\person\.tmp\test.js`,
+    String.raw`D:\person\_reports\报告 2026.js`,
     "D:/person/test.js",
     String.raw`D:\person\dir name\报告 2026.js`,
     "D:/person/dir name/报告 2026.js",
@@ -68,12 +72,11 @@ test("Windows Markdown file links survive parsing and sanitization without chang
     assertMarkdownLinkClick(markup, path);
   }
 
-  const plainMarkdown = String.raw`[test.js](D:\person\test.js)`;
+  const plainMarkdown = String.raw`[test.js](D:\person\.tmp\test.js)`;
   const plainMarkup = renderSanitizedMarkdown(plainMarkdown);
-  assert.match(plainMarkup, /<a href="D%3A%5Cperson%5Ctest\.js">test\.js<\/a>/);
-  assertMarkdownLinkClick(plainMarkup, String.raw`D:\person\test.js`);
+  assertMarkdownLinkClick(plainMarkup, String.raw`D:\person\.tmp\test.js`);
 
-  const referencePath = String.raw`D:\person\dir name\报告 2026.js`;
+  const referencePath = String.raw`D:\person\.tmp\dir name\报告 2026.js`;
   const referenceMarkup = renderSanitizedMarkdown(
     `[file][local]\n\n[local]: <${referencePath}>`,
   );
@@ -81,6 +84,11 @@ test("Windows Markdown file links survive parsing and sanitization without chang
   assert.ok(referenceHref, `reference-style link lost href: ${referenceMarkup}`);
   assert.equal(decodeURIComponent(referenceHref), referencePath);
   assertMarkdownLinkClick(referenceMarkup, referencePath);
+
+  const escapedMarkup = renderSanitizedMarkdown(String.raw`[file](D:\\person\\.tmp\\test.js)`);
+  assertMarkdownLinkClick(escapedMarkup, String.raw`D:\person\.tmp\test.js`);
+  const entityMarkup = renderSanitizedMarkdown(String.raw`[file](D:\person\.tmp\report-&#116;est.js)`);
+  assertMarkdownLinkClick(entityMarkup, String.raw`D:\person\.tmp\report-test.js`);
 
   const encodedPath = "D%3A%5Cperson%5Cdir%20name%5C%E6%8A%A5%E5%91%8A.js";
   const encodedMarkup = renderSanitizedMarkdown(`[file](${encodedPath})`);
@@ -720,20 +728,8 @@ test("linkifyMdastTree ignores a missing tree instead of reading type", () => {
 });
 
 test("remarkChatFileLinks is a unified attacher, not a transformer", () => {
-  const plugin = remarkChatFileLinks(ROOT);
-  // unified.use(plugin) calls plugin() at freeze with no tree.
-  const transformer = plugin();
-  assert.equal(typeof transformer, "function");
-  const tree = {
-    type: "root",
-    children: [
-      {
-        type: "paragraph",
-        children: [{ type: "text", value: "See apps/desktop/src/App.tsx" }],
-      },
-    ],
-  };
-  transformer(tree);
+  const processor = unified().use(remarkParse).use(remarkChatFileLinks(ROOT));
+  const tree = processor.runSync(processor.parse("See apps/desktop/src/App.tsx"));
   assert.equal(tree.children[0].children[1].type, "link");
   assert.equal(tree.children[0].children[1].url, "apps/desktop/src/App.tsx");
 });

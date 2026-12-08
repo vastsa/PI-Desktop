@@ -18,6 +18,7 @@
  */
 
 import { formatSessionLink, parseSessionLinkToken } from "@pi-desktop/shared";
+import type { Data, Processor } from "unified";
 import {
   CHAT_LINK_SCAN_LIMITS,
   createChatLinkScanBudget,
@@ -595,6 +596,9 @@ export function linkifyMdastTree(
   }
 }
 
+type MarkdownExtension = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>;
+type MarkdownHandler = NonNullable<MarkdownExtension["exit"]>[string];
+
 /**
  * unified attacher for the chat file-link pass. `ReactMarkdown` / unified
  * call the plugin with options at freeze time and expect a transformer
@@ -605,7 +609,37 @@ export function remarkChatFileLinks(
   root?: string | null,
   baseDir?: string | null,
 ) {
-  return function remarkChatFileLinksPlugin() {
+  return function remarkChatFileLinksPlugin(this: Processor) {
+    const extensions = this.data("fromMarkdownExtensions") ?? [];
+    let windowsPath = false;
+    const enterDestination: MarkdownHandler = function (token) {
+      windowsPath = this.stack[this.stack.length - 1].type !== "image" &&
+        /^[A-Za-z]:\\(?!\\)/.test(this.sliceSerialize(token));
+      this.buffer();
+    };
+    const exitDestination: MarkdownHandler = function () {
+      const url = this.resume();
+      const node = this.stack[this.stack.length - 1];
+      if (node.type === "link" || node.type === "definition" || node.type === "image") node.url = url;
+      windowsPath = false;
+    };
+    extensions.push({
+      enter: {
+        resourceDestinationString: enterDestination,
+        definitionDestinationString: enterDestination,
+      },
+      exit: {
+        resourceDestinationString: exitDestination,
+        definitionDestinationString: exitDestination,
+        characterEscapeValue(token) {
+          const node = this.stack[this.stack.length - 1];
+          // Keep native separators while letting Markdown decode entities and doubled slashes.
+          if (windowsPath && this.sliceSerialize(token) !== "\\" && node.type === "text") node.value += "\\";
+          this.config.exit.data.call(this, token);
+        },
+      },
+    });
+    this.data("fromMarkdownExtensions", extensions);
     return (tree: MdastNode) => {
       linkifyMdastTree(tree, root, baseDir);
     };

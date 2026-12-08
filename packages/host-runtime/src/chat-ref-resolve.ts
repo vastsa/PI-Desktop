@@ -9,7 +9,7 @@ import type {
 } from "@pi-desktop/shared";
 import { isAttachmentBlobRef, isIgnoredName, resolveRealPathWithinRoot } from "./workspace-files.js";
 import { resolveExternalFile } from "./external-files.js";
-import { getWorkspaceFileIndex } from "./fs-index.js";
+import { getWorkspaceFileListing } from "./fs-index.js";
 
 /**
  * Partial-path completion for a file reference the agent printed in chat.
@@ -399,7 +399,7 @@ async function walkRootFiles(
 }
 
 /**
- * The project goes through the composer's cached index, which already carries
+ * The project goes through the cached search listing, which already carries
  * gitignore semantics and the files-tab ignore set; scratch and attachments
  * have no index and are walked directly.
  */
@@ -408,8 +408,8 @@ async function listRootFiles(
   rootPath: string,
 ): Promise<string[]> {
   if (kind === "workspace") {
-    const index = await getWorkspaceFileIndex(rootPath);
-    return index.entries
+    const listing = await getWorkspaceFileListing(rootPath);
+    return listing.entries
       .filter((entry) => entry.kind === "file")
       .map((entry) => entry.path);
   }

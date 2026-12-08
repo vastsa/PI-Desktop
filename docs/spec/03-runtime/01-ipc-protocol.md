@@ -2083,7 +2083,9 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
   and the match names the folder that answered. Inside one root an exact path
   beats a shorthand; a shorthand matches only when its complete supplied suffix
   identifies one safe file. It never degrades to a shorter suffix, and an
-  ambiguous match returns `match: null`. Relative and indexed candidates must
+  ambiguous match returns `match: null`. Workspace shorthand lookup uses the
+  cached listing shared with `fs/search`, beyond the 8000-entry `fs/index`
+  snapshot, with the same listing bounds and ignore rules. Relative and indexed candidates must
   resolve to regular files whose real paths remain inside their answering root; an exact path through an
   escaping or dangling link cannot fall back to a same-name indexed file. The
   files-panel ignore set applies. An absolute reference may also name a store

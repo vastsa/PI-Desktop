@@ -10,6 +10,13 @@ files. Hold Git's close event beyond its deadline: both calls return the bounded
 filesystem listing. Coverage: `fs-index-git-deadline.test.mjs`. Existing index
 tests cover Git ignore semantics, Unicode chunk boundaries and deep search.
 
+## E2E-FILE-REF-beyond-index-snapshot
+
+In Git and ordinary directories with more entries than the composer snapshot,
+resolve a unique deep filename to its actual path. A shallow and a deep file
+sharing a basename remain ambiguous, while the complete unique suffix selects
+the deep file. Coverage: `packages/host-runtime/src/fs-index.test.ts`.
+
 ## E2E-FILE-MANAGER-git-deadline
 
 `file-manager-git-timeout.test.mjs` drives actual bundled `fm.list` and `fm.read`
@@ -2217,7 +2224,10 @@ are withdrawn with ADR 0165.
   `@apps/desktop/src/App.tsx`. 7) Add a workspace directory link to an
   outside `page.md`, a second in-root `page.md`, and a link to an in-root file;
   check the exact linked path and a shorthand `page.md`. Repeat with a session
-  scratch directory link, and check a dangling link.
+  scratch directory link, and check a dangling link. 8) On Windows, click
+  inline and reference-style Markdown links to files under `.tmp` and
+  `_reports` directories, including Unicode names and spaces, in project and
+  temporary sessions.
 - **Expected**:
   - Opening the session paints the transcript without throwing.
   - Each chat path opens `apps/desktop/src/App.tsx` in the File Manager
@@ -2229,6 +2239,8 @@ are withdrawn with ADR 0165.
     targets, while an outside absolute path and a `~/` path stay plain text.
   - An absolute path under the workspace resolves to its workspace-relative
     target.
+  - Native Windows link destinations retain separators before punctuation;
+    `C:\work\.tmp\report.md` opens the same file as its inline-code path.
   - The markdown-file `../` link opens `docs/spec/00-baseline.md`, not a
     workspace-root `spec/00-baseline.md`.
   - A `../../../outside.ts` link from `docs/adr` stays inert.
