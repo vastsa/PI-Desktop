@@ -5222,3 +5222,13 @@ Build two actual runtimes with identical configuration and different scratch dir
   an oversized reply followed by a valid reply in the same chunk, split UTF-8,
   CRLF, EOF, and continued availability on the same connection.
 - Specs are in `03-runtime/01-ipc-protocol.md`.
+
+## E2E-CONV-COMPOSER-FUNCTIONAL-PLACEHOLDER: Composer placeholder runs functional hints and throttled metrics
+
+- **Preconditions**: A provider/model is configured, the composer draft is empty, and the plugin launcher shortcut is available.
+- **Steps**: 1) With no active turn, observe the composer placeholder over several rotation intervals and confirm it cycles through the resolved plugin-launcher shortcut, the launcher purpose, and `/`/`@` guidance with a vertical motion. 2) Enable reduced motion and confirm the wording still changes without a visible long animation. 3) Send a prompt that streams output and observe the placeholder while the draft stays empty. 4) Confirm TTFT and TPS appear, TPS updates no more than once per second, and estimated TPS is labeled when exact output usage is unavailable. 5) Complete or stop the turn and switch to another session; confirm no stale metrics remain. 6) Type into the draft and confirm the placeholder is hidden.
+- **Expected**: The empty composer acts as a rotating functional guide while idle and a throttled runtime metric display while running; accessible placeholder text, locale copy, suggestion/Plan-revision precedence, and draft editing behavior are unchanged.
+- **Specs linked**: `docs/spec/04-ux/07-ui-design-system.md`, `docs/spec/04-ux/08-component-spec.md`
+- **Acceptance criterion**: C (composer)
+- **Milestone**: M6
+- **Status**: Documented (unit/source-contract covered by `composer-placeholder-metrics.test.mjs` and `composer-placeholder-context.test.mjs`)

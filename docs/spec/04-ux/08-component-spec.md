@@ -3416,14 +3416,15 @@ reasoning-level control.
   so the transcript does not shift when overflow appears while the minimap
   does not create a matching blank strip on the left.
 - Bottom-anchored: fixed at bottom of MainChat area
-- Placeholder guidance: home uses `chat.placeholderHome`,
-  `chat.placeholderHomeHint`, and `chat.placeholderShortcut`; a session
-  composer uses `chat.placeholder`, `chat.placeholderHint`, and the same
-  shortcut hint. The selected copy stays stable while the page/session context
-  is unchanged. Switching home/session views or active conversations advances
-  to the next hint; there is no timer tied to focus, draft, or IME state. The
-  visible copy is a keyed opacity fade while the native `placeholder` value
-  remains in the textarea for assistive technology.
+- Placeholder guidance is functional, not a welcome message. While the active
+  session is idle, an empty composer rotates every four seconds through the
+  resolved plugin-launcher shortcut, the launcher's purpose, and `/` commands
+  plus `@` file references. Each change uses a vertical in/out motion; reduced
+  motion keeps the copy change with near-zero duration. While the session is
+  running, the placeholder shows the current turn's Time to First Token and
+  tokens per second, updated at most once per second. Streaming TPS is labeled
+  as estimated when no exact provider output usage is available. The native
+  `aria-placeholder` stays synchronized for assistive technology.
 - Queue rows: while a session is running, each accepted prompt is held in a
   renderer-owned FIFO list above the shell. Rows show the visible prompt (or
   file-reference names), expose independent Remove and Send now actions, and
