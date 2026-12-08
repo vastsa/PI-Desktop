@@ -141,13 +141,12 @@ export function createApplicationLifecycle({
     const resourceRoot = app.isPackaged
       ? process.resourcesPath
       : join(app.getAppPath(), "build");
+    // tray-icon.png is icon.png cropped to its tile so the mark fills the
+    // tray slot like neighboring icons (issue #2818).
     const candidates =
       process.platform === "darwin"
-        ? [
-          join(resourceRoot, "tray-icon-mac.png"),
-          join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png"),
-          ]
-        : [join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png")];
+        ? [join(resourceRoot, "tray-icon-mac.png"), join(resourceRoot, "tray-icon.png")]
+        : [join(resourceRoot, "tray-icon.png")];
     return candidates.find((candidate) => existsSync(candidate)) ?? null;
   }
 
