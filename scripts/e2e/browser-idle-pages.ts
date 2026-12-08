@@ -37,6 +37,17 @@ function memory(pid?: number) {
   };
 }
 
+/**
+ * The guest of a finished load. A sweep keeps a loading page, and a commit is
+ * ready before its own title is, so both are read from the document itself.
+ */
+function settledPage(pane: BrowserPane, title: string): Promise<WebContents> {
+  return until(() => {
+    const wc = pane.getWebContents();
+    return wc && !pane.getState()?.isLoading && wc.getTitle() === title ? wc : undefined;
+  }, `${title} to finish loading`);
+}
+
 async function probe(output: string) {
   // The page holds 64 MB so its release is visible next to the process noise.
   const server = createServer((request, response) => {
@@ -90,11 +101,12 @@ async function probe(output: string) {
     host.setChromeSession("A", "a");
     await host.navigate({ url: pageA }, "A");
     const a = panes.at(-1)!;
-    const firstA: WebContents = a.getWebContents()!;
+    const firstA: WebContents = await settledPage(a, "Page A");
     assert.equal(host.setChromeAudioMuted({ sessionId: "A", tabId: "a", muted: true }).ok, true);
     host.setChromeSession("B", "b");
     await host.navigate({ url: pageB }, "B");
-    const bId = panes.at(-1)!.getWebContents()!.id;
+    const b = panes.at(-1)!;
+    const bId = (await settledPage(b, "Page B")).id;
     assert.deepEqual(visible(), [bId]);
     const pidA = firstA.getOSProcessId();
     await until(() => memory(pidA).processKb > 64 * 1024, "page A to hold its 64 MB");
@@ -121,8 +133,8 @@ async function probe(output: string) {
     passed.push("a hidden page idle for 30 minutes closes its guest and renderer process; the tab keeps its URL");
 
     const snapshot = await host.snapshot("A");
-    assert.equal(snapshot.title, "Page A");
-    const secondA = a.getWebContents()!;
+    assert.equal(snapshot.url, pageA);
+    const secondA = await settledPage(a, "Page A");
     assert.notEqual(secondA.id, firstA.id);
     assert.equal(secondA.isAudioMuted(), true);
     assert.deepEqual(visible(), [bId]);
@@ -153,6 +165,7 @@ async function probe(output: string) {
     assert.deepEqual(visible(), [shown.id], "the page reopens hidden");
     passed.push("the agent's console read on a released page reopens it hidden and answers the page's output");
 
+    await settledPage(b, "Page B");
     now += IDLE_BROWSER_PAGE_MS;
     assert.equal(host.releaseIdlePages(), 1, "B, hidden again, is released");
     await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
