@@ -5,29 +5,26 @@ import test from "node:test";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-const [composer, composerStyles, english, chinese, builtinCommands] =
+const [composer, composerInput, composerStyles, english, chinese, builtinCommands] =
   await Promise.all([
     readComposerSource(),
+    read("../src/features/chat/composer/ComposerInput.tsx"),
     read("../src/styles/composer.css"),
     read("../../../packages/i18n/src/locales/en/index.ts"),
     read("../../../packages/i18n/src/locales/zh-CN/index.ts"),
     read("../electron/main/builtin-commands.ts"),
   ]);
 
-test("composer keeps placeholder guidance stable within a page and session", () => {
-  assert.doesNotMatch(composer, /PLACEHOLDER_CAROUSEL_INTERVAL_MS/);
-  assert.doesNotMatch(composer, /window\.setInterval/);
-  assert.doesNotMatch(composer, /placeholderPaused|placeholderFocusPauseReleasedRef/);
-  assert.match(composer, /PLACEHOLDER_KEYS =/);
-  assert.match(composer, /chat\.placeholderShortcut/);
-  assert.match(composer, /placeholderContextRef/);
-  assert.match(composer, /activeSessionId \?\? HOME_DRAFT_KEY/);
-  assert.match(composer, /setPlaceholderIndex/);
-  assert.match(composer, /\}, \[activeSessionId, variant\]\);/);
-  assert.match(composer, /placeholder=\{placeholderText\}/);
-  assert.match(composer, /className="composer-placeholder"/);
+test("composer rotates functional guidance while idle and shows metrics while running", () => {
+  assert.match(composer, /useComposerPlaceholder\(/);
+  assert.match(composer, /useComposerPlaceholder\(/);
+  assert.match(composer, /chat\.placeholderPluginShortcut/);
+  assert.match(composer, /chat\.placeholderRuntimeMetrics/);
+  assert.match(composer, /composerPlaceholder\.compactIndex/);
+  assert.match(composer, /placeholderRotating=\{!isRunning && !revisionPlan\}/);
+  assert.match(composerInput, /composer-placeholder-rotation/);
+  assert.match(composerInput, /data-placeholder-index/);
 });
-
 test("placeholder changes fade without duplicating the native accessible value", () => {
   assert.match(composerStyles, /\.composer-input-stage\s*\{/);
   assert.match(composerStyles, /\.composer-placeholder\s*\{/);
