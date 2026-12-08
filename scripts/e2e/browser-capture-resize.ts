@@ -10,7 +10,6 @@ import { checkBrowserPaneLifecycle } from "./browser-pane-lifecycle";
 
 const artifactDir = process.env.BROWSER_CAPTURE_ARTIFACT_DIR;
 if (!artifactDir) throw new Error("BROWSER_CAPTURE_ARTIFACT_DIR is required");
-app.commandLine.appendSwitch("force-device-scale-factor", "2");
 app.setPath("userData", join(artifactDir, "profile"));
 const stage = (value: string) => appendFileSync(join(artifactDir, "progress.log"), `${value}\n`);
 
@@ -207,8 +206,18 @@ async function probe(artifactDir: string) {
     // cannot hand the model an image larger than 1280x2048.
     resize(960, 620);
     await frame();
+    const deviceSize: { width: number; height: number } = await wc.executeJavaScript("({ width: innerWidth, height: innerHeight })");
+    await wc.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+      width: deviceSize.width,
+      height: deviceSize.height,
+      deviceScaleFactor: 2,
+      mobile: false,
+      screenWidth: deviceSize.width,
+      screenHeight: deviceSize.height,
+    });
+    await frame();
     const physicalDevicePixelRatio = Number(await wc.executeJavaScript("window.devicePixelRatio"));
-    assert.equal(physicalDevicePixelRatio, 2, "Electron guest runs at physical DPR 2");
+    assert.equal(physicalDevicePixelRatio, 2, "CDP override provides a real Chromium DPR-2 viewport");
     await wc.executeJavaScript(`
       document.documentElement.style.background = "#00ff00";
       document.body.style.background = "#00ff00";
@@ -242,7 +251,9 @@ async function probe(artifactDir: string) {
     await wc.executeJavaScript("(() => { Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => 1 }); return true; })()");
     await captureAndVerify("viewport-page-shadowed-dpr", false);
     await captureAndVerify("full-page-page-shadowed-dpr", true);
+    await wc.executeJavaScript("delete window.devicePixelRatio");
     wc.setZoomFactor(1);
+    await wc.debugger.sendCommand("Emulation.clearDeviceMetricsOverride");
     await frame();
     const lifecycle = await checkBrowserPaneLifecycle(host, panes, window, `http://127.0.0.1:${address.port}`, stage);
     const report = { electron: process.versions.electron, chrome: process.versions.chrome, physicalDevicePixelRatio: 2, encoded, probes, results, transitions, lifecycle, nativeScreenshots };
