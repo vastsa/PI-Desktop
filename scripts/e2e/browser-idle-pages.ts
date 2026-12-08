@@ -10,6 +10,9 @@ import { BrowserPane } from "../../apps/desktop/electron/main/browser-view";
 const output = process.env.BROWSER_IDLE_PAGES_ARTIFACT_DIR;
 if (!output) throw new Error("BROWSER_IDLE_PAGES_ARTIFACT_DIR is required");
 app.setPath("userData", join(output, "profile"));
+// The fixture ends with an explicit exit. Without this, closing the last
+// window quits the app before a failed assertion is reported.
+app.on("window-all-closed", () => {});
 
 const MINUTE = 60_000;
 const megabytes = (kilobytes: number) => Math.round(kilobytes / 1024);
@@ -174,7 +177,7 @@ async function probe(output: string) {
   } finally {
     host.dispose();
     if (!window.isDestroyed()) window.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   }
 }
 app.whenReady().then(() => probe(output)).then(() => app.exit(0), (error) => {
