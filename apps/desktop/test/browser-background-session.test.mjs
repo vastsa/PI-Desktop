@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { register } from "node:module";
+import { register, registerHooks } from "node:module";
 import test from "node:test";
+
+const electron = `data:text/javascript,${encodeURIComponent(`
+  export const nativeImage = {
+    createFromBuffer(buffer) {
+      const image = { getSize: () => ({ width: 1, height: 1 }), toJPEG: () => buffer };
+      image.resize = () => image;
+      return image;
+    },
+  };
+`)}`;
+registerHooks({ resolve(specifier, context, next) {
+  return specifier === "electron" ? { url: electron, shortCircuit: true } : next(specifier, context);
+} });
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { BrowserHost } = await import("../electron/main/browser-host.ts");
