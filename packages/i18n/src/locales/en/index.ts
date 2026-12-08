@@ -405,6 +405,12 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
     placeholderHint: "Type / for commands · @ for files",
     placeholderHomeHint: "Type / for commands · @ for files",
     placeholderShortcut: "Shift+Enter for newline · Use Send to submit",
+    placeholderPluginShortcut: "{{shortcut}} opens the plugin panel",
+    placeholderPluginPurpose: "Search and open enabled plugin panels",
+    placeholderFunctionalHint: "Type / for commands · @ to reference files",
+    placeholderRuntimeMetrics: "TTFT {{seconds}}s · TPS {{tps}} tokens/s",
+    placeholderRuntimeMetricsEstimated: "TTFT {{seconds}}s · TPS ≈{{tps}} tokens/s",
+    placeholderRuntimeWaiting: "Measuring TTFT… · TPS —",
     suggestionHint: "Tab to accept · Esc to ignore",
     suggestionPosition: "{{current}} of {{total}}",
     suggestionPrevious: "Previous suggestion",
@@ -3492,3 +3498,4 @@ type DeepStringify<T> = {
 
 export type EnglishCatalog = DeepStringify<typeof en>;
 export default en;
+

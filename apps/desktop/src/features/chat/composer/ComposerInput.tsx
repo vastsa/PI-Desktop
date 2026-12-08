@@ -28,6 +28,8 @@ export type ComposerInputProps = {
   value: string;
   placeholderText: string;
   placeholderKey: string;
+  placeholderRotating?: boolean;
+  placeholderIndex?: number;
   inputBlocked: boolean;
   pasting: boolean;
   enterToSend: boolean;
@@ -68,6 +70,8 @@ export function ComposerInput({
   value,
   placeholderText,
   placeholderKey,
+  placeholderRotating = false,
+  placeholderIndex = 0,
   inputBlocked,
   pasting,
   enterToSend,
@@ -277,10 +281,18 @@ export function ComposerInput({
           ) : (
             <span
               key={placeholderKey}
-              className="composer-placeholder"
+              className={`composer-placeholder${placeholderRotating ? " composer-placeholder-rotation" : ""}`}
+              data-placeholder-index={placeholderRotating ? placeholderIndex : undefined}
               aria-hidden="true"
             >
-              {placeholderText}
+              {placeholderRotating ? (
+                <>
+                  <span className="composer-placeholder-rotate-out">{placeholderText}</span>
+                  <span className="composer-placeholder-rotation-in">{placeholderText}</span>
+                </>
+              ) : (
+                placeholderText
+              )}
             </span>
           )
         ) : null}

@@ -907,3 +907,4 @@ fn collaboration_list_seeks_past_a_large_newer_plan_prefix() {
 }
 
 mod completion_batches;
+mod thinking_level;
