@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1-pi.1
+
+- Reopen a plan file for each fresh host request, including when its existing
+  document tab is inactive. Deduplicate URL and live-event deliveries by their
+  optional request ID while retaining path deduplication for older hosts and
+  preserving unsaved document drafts.
+
 ## 0.13.0
 
 - Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.

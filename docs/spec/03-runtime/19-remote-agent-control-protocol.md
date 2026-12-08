@@ -927,6 +927,13 @@ The Host MAY evict old durable events after the limit. Eviction and epoch
 change MUST make the cursor invalid and cause `resync.required`, never silent
 loss.
 
+The window is an upper bound on what the Host keeps, not only on what it
+replays. A started Host expires events that left the age window on a periodic
+sweep (at most every ten minutes), so an idle session does not keep a full
+window until its next event. Deleting a session releases its stream and turn
+records; if the same session id is used again, its stream starts a new epoch,
+so an old cursor resynchronizes instead of replaying.
+
 WebSocket clients SHOULD send `events/ack` with the highest applied durable
 sequence. The Host MAY use the acknowledgment to release transport buffers, but
 it MUST NOT delete durable session state solely because a client acknowledged

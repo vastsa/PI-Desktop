@@ -529,7 +529,11 @@ export type PluginHostServices = {
     click: (uid: string, sessionId?: string, tabId?: string) => Promise<void>;
     fill: (uid: string, text: string, sessionId?: string, tabId?: string) => Promise<void>;
     evaluate: (expression: string, sessionId?: string, tabId?: string) => Promise<unknown>;
-    console: (limit?: number, sessionId?: string, tabId?: string) => unknown;
+    console: (
+      limit?: number,
+      sessionId?: string,
+      tabId?: string,
+    ) => Promise<{ messages: unknown[] }>;
     cdp: (method: string, params?: unknown, sessionId?: string, tabId?: string) => Promise<unknown>;
   };
   onPluginUnload?: (pluginId: string) => void;
@@ -6843,7 +6847,7 @@ export class PluginRuntime {
           });
           return this.services.browser.evaluate(expression, this.browserSessionId(pluginId) ?? browserContext?.sessionId, browserContext?.tabId);
         },
-        console: (input?: number | { limit?: number }) => {
+        console: async (input?: number | { limit?: number }) => {
           this.assertPermission(loaded, "browser.cdp");
           if (!this.services.browser) {
             throw apiError("UNAVAILABLE", "browser host missing");
