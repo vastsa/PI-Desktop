@@ -197,7 +197,18 @@ fn spawn(db: &Database, input: &Value) -> Result<Value> {
             return Err(anyhow!("IDEMPOTENCY_CONFLICT"));
         }
         let response = spawn_response(db, existing)?;
-        if requested_thinking_level.is_some_and(|level| response["thinkingLevel"] != level) {
+        let requested_model_key = match (
+            input.get("providerId").and_then(Value::as_str),
+            input.get("modelId").and_then(Value::as_str),
+        ) {
+            (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+            _ => None,
+        };
+        if requested_model_key
+            .as_deref()
+            .is_some_and(|model| response["modelKey"] != model)
+            || requested_thinking_level.is_some_and(|level| response["thinkingLevel"] != level)
+        {
             return Err(anyhow!(
                 "IDEMPOTENCY_CONFLICT: thinkingLevel differs from the original spawn"
             ));

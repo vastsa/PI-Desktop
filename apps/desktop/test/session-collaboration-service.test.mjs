@@ -358,12 +358,12 @@ test("spawn validates and forwards an explicit supported thinking level", async 
 });
 
 test("spawn rejects malformed or unsupported thinking levels before host creation", async () => {
-  for (const thinkingLevel of ["omit", "max", 7, null]) {
+  for (const [thinkingLevel, code] of [["omit", "INVALID_ARGUMENT"], ["max", "UNSUPPORTED_THINKING_LEVEL"], [7, "INVALID_ARGUMENT"], [null, "INVALID_ARGUMENT"]]) {
     const host = spawnHost();
     const { service } = createService({ getHost: () => host, activeTurns: { "source-session": "turn-1" } });
     await assert.rejects(
       invokeSpawn(service, { task: "Review the diff", modelKey: "provider-a/delegable-model", thinkingLevel }),
-      { code: "INVALID_ARGUMENT" },
+      { code },
     );
     assert.deepEqual(methodCalls(host, "session.collaboration.spawn"), []);
   }
