@@ -10,7 +10,7 @@ function load(relative, imports) {
   new Function("require", "exports", "module", outputText)(id => { assert.ok(Object.hasOwn(imports, id), id); return imports[id]; }, module.exports, module);
   return module.exports;
 }
-const tabs = load("../src/lib/work-panel-tabs.ts", {});
+const tabs = load("../src/lib/work-panel-tabs.ts", { "./plugin-view-open-request.ts": load("../src/lib/plugin-view-open-request.ts", {}) });
 const manager = { pluginId: "pi.file-manager", viewId: "manager" };
 function fixture() {
   const calls = { opened: [], revealed: [], reviewed: [], tabs: [], toasts: [], refs: [] };
@@ -45,7 +45,10 @@ test("review opens an exact current file in the loaded file manager", async () =
   const f = fixture(); assert.equal(f.hook().canOpenInternal, true);
   await f.hook().openFile("internal");
   assert.deepEqual(f.calls.refs, [["D:/project/src/a.ts", "s"]]);
-  assert.deepEqual(f.calls.tabs, [tabs.fileManagerPluginTab("src/a.ts")]);
+  assert.ok(f.calls.tabs[0].openRequest.id);
+  assert.deepEqual(f.calls.tabs, [tabs.fileManagerPluginTab("src/a.ts", f.calls.tabs[0].openRequest)]);
+  await f.hook().openFile("internal");
+  assert.notEqual(f.calls.tabs[0].openRequest.id, f.calls.tabs[1].openRequest.id);
 });
 test("worktree and secondary project files keep their absolute identity", async () => {
   for (const isolated of [true, false]) {

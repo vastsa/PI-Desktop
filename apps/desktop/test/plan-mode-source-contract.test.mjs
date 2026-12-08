@@ -168,7 +168,7 @@ test("plan approval sends exact identities and waits for host confirmation", () 
   assert.match(storeSource, /openPlanArtifact/);
   assert.match(
     storeSource,
-    /preferredFileWorkPanelTab\(relativePath, pluginViews\)/,
+    /preferredFileWorkPanelTab\(\s*relativePath,\s*pluginViews(?:,|\))/,
   );
   assert.match(barSource, /const isPending = proposal\.status === "pending"/);
   const resolveBlock = interactionSource.slice(interactionSource.indexOf("resolvePlan: async"));

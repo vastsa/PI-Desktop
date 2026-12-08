@@ -5,6 +5,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../src/lib/remote-session-safety.ts";
+import * as workPanelTabs from "../src/lib/work-panel-tabs.ts";
 
 /*
  * The opener a tool row's summary and a tool result's file/match list call.
@@ -76,7 +77,6 @@ let nextReason = null;
 let resolveFails = false;
 let pluginOperationFails = false;
 
-const workPanelTabs = loadModule("../src/lib/work-panel-tabs.ts", {});
 const shared = await import("@pi-desktop/shared");
 const { useOpenPreviewTarget } = loadModule("../src/hooks/use-preview-target.ts", {
   react: React,
@@ -188,20 +188,25 @@ function projectMatch(overrides = {}) {
   };
 }
 
+function assertOpenedFileManager(location) {
+  assert.equal(calls.tabs.length, 1);
+  const { openRequest, ...tab } = calls.tabs[0];
+  assert.deepEqual(tab, {
+    id: "plugin:pi.file-manager/manager",
+    kind: "plugin",
+    resource: "pi.file-manager/manager",
+    location,
+  });
+  assert.ok(openRequest?.id, "the click carries an explicit open request");
+}
+
 test("a project file a tool surface names opens in the bundled file view", async () => {
   reset({ pluginView: true });
   nextMatch = projectMatch();
   await click({ kind: "file", path: "src/dir/a.ts" });
   // The reference is completed by the main process, not trusted as written.
   assert.deepEqual(calls.resolved, ["src/dir/a.ts"]);
-  assert.deepEqual(calls.tabs, [
-    {
-      id: "plugin:pi.file-manager/manager",
-      kind: "plugin",
-      resource: "pi.file-manager/manager",
-      location: "src/dir/a.ts",
-    },
-  ]);
+  assertOpenedFileManager("src/dir/a.ts");
   assert.deepEqual(calls.files, [], "the host file tab is not also opened");
   assert.deepEqual(calls.toasts, []);
 });
@@ -233,14 +238,7 @@ test("a project file click enables the bundled file manager before opening it", 
   nextMatch = projectMatch();
   await click({ kind: "file", path: "src/dir/a.ts" });
   assert.deepEqual(calls.enabled, ["pi.file-manager"]);
-  assert.deepEqual(calls.tabs, [
-    {
-      id: "plugin:pi.file-manager/manager",
-      kind: "plugin",
-      resource: "pi.file-manager/manager",
-      location: "src/dir/a.ts",
-    },
-  ]);
+  assertOpenedFileManager("src/dir/a.ts");
   assert.deepEqual(calls.files, []);
 });
 
@@ -259,6 +257,7 @@ test("simultaneous file clicks share one bundled view startup", async () => {
   await clickTwice({ kind: "file", path: "src/dir/a.ts" });
   assert.deepEqual(calls.reloaded, ["pi.file-manager"]);
   assert.equal(calls.tabs.length, 2);
+  assert.notEqual(calls.tabs[0].openRequest?.id, calls.tabs[1].openRequest?.id);
 });
 
 test("a project-scoped file manager is not enabled outside its selected projects", async () => {

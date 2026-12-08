@@ -1241,12 +1241,26 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
+A hidden page that nobody has used for 30 minutes also releases its guest: the
+sweep skips the selected page, a page with an agent call in flight, a page of a
+conversation whose turn is running, and a loading or audible page. The tab keeps
+its URL, last state and mute choice. Selecting the tab reopens it in view; the
+next agent call reopens it hidden before running, and back, forward or reload
+reopen it. A reopened page loses scroll position, unsaved input, script state
+and history; cookies and storage persist
+([idle page release](../../adr/browser-idle-page-release.md)).
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page
 releases the backing window. Host-only focus emulation and page-relative target
 coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
+Host Browser operations never enable the page-observable `Runtime` domain:
+`evaluate`, `click` and `fill` call `Runtime` methods directly, and `console`
+reads the `Console` domain, which also replays messages the current document
+logged before the first attach. The console-timing check that anti-debugging
+pages use to close their own tab therefore does not see the host (#2599). A plugin that
+sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
@@ -1855,7 +1869,9 @@ travels as the view entry URL's `piViewOpen` query parameter, and once the
 document has finished loading it arrives as the `view:open` event. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
-is not discarded; re-opening the same location does nothing. The payload is
+is not discarded. Explicit opens carry an optional request identity: distinct
+ids deliver even for the same path; a repeated id is idempotent. Legacy calls
+without an id retain path deduplication. The payload is
 opaque to the host — each plugin decides what its `location` means — and it
 needs no permission and adds no SDK method.
 
@@ -1903,9 +1919,15 @@ Delivered today:
   `projectId` and `roots` when the folder belongs to a project group
   (ADR 0263).
 - `view:open` (docked work-panel views only; a detached `ui.panel` window never
-  receives it) — payload is `{ path: string }`, the location the host asked this
-  view to show. A view created with a location already carried it in its entry
-  URL; this event delivers a later one.
+  receives it) — payload is `{ path: string; requestId?: string }`. A cold
+  entry carries the path in `piViewOpen` and its optional id in
+  `piViewOpenRequestId`. Treat different ids as distinct requests, including
+  identical paths; deduplicate repeated ids, not their paths. Without an id,
+  retain legacy path deduplication. Ids are non-empty and at most 256 characters.
+  The host consumes identified requests in their owning tab, so ordinary
+  remounts and A-to-B-to-A session switches do not replay delivered commands.
+  A plugin recreation may restore the last subject into a new page; a live
+  page is never navigated to execute an open.
 - `view:selection` — payload is `{ sessionId: string; text: string }`. A view
   with `acceptsTranscriptSelection: true` receives this only when the user
   selects its item in the transcript menu. Register the listener in the
@@ -2009,3 +2031,8 @@ Renderer ES modules may import `react/jsx-runtime` or
 its runtimes alongside `react`, `react-dom`, and `react-dom/client`, before
 evaluating plugin entries. This keeps compiled JSX, hooks and context on the
 host React instance in production and development builds.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.

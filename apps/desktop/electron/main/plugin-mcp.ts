@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { PluginMcpServerContrib } from "@pi-desktop/plugin-sdk";
 import { minimalChildEnv } from "./child-process-env.ts";
+import { createHttpTransport, McpHttpSessionExpiredError } from "./mcp-http-transport.ts";
 import { createHttpTransportWithLegacyFallback } from "./mcp-legacy-sse.ts";
 import {
   MCP_STDIO_HOST_ENV_KEYS,
@@ -23,16 +24,12 @@ export const MCP_CALL_TIMEOUT_MS = 100_000;
  * Codex's per-server MCP catalog bound; a real catalog never approaches it.
  */
 export const MAX_MCP_TOOLS_PER_SERVER = 2_048;
-/** Keep an MCP endpoint from bouncing requests through an unbounded chain. */
-const MAX_MCP_REDIRECTS = 5;
 /** `tools/list` pages one server may span before its handshake is refused. */
 const MAX_TOOL_PAGES = 100;
 /** A whole `tools/list` traversal must finish inside this budget. */
 export const MCP_TOOL_DISCOVERY_TIMEOUT_MS = 30_000;
 /** Guard against a server streaming an unbounded line at us. */
 const MAX_STDIO_LINE_BYTES = 4 * 1024 * 1024;
-/** Guard against a remote MCP server streaming an unbounded response body. */
-const MAX_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 export type McpTool = {
   name: string;
@@ -268,272 +265,6 @@ function createStdioTransport(
   };
 }
 
-function parseSseMessages(body: string): JsonRpcMessage[] {
-  const out: JsonRpcMessage[] = [];
-  for (const block of body.split(/\n\n/)) {
-    const data = block
-      .split(/\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trim())
-      .join("");
-    if (!data) continue;
-    try {
-      out.push(JSON.parse(data) as JsonRpcMessage);
-    } catch {
-      // A partial event is not actionable; the request times out instead.
-    }
-  }
-  return out;
-}
-
-
-async function readBoundedHttpBody(response: Response): Promise<string> {
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
-    throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
-  }
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      bytes += value.byteLength;
-      if (bytes > MAX_HTTP_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const body = new Uint8Array(bytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
-}
-
-/**
- * Dispatch `text/event-stream` messages as they arrive instead of waiting for
- * the body to end. A streamable-HTTP server is free to hold the response open
- * long after the JSON-RPC reply has been written, and reading the whole stream
- * first turned that server-side schedule into a client-side timeout.
- */
-async function streamSseMessages(
-  response: Response,
-  onMessage: (message: JsonRpcMessage) => void,
-): Promise<void> {
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
-    throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
-  }
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let bytes = 0;
-  const dispatchCompleteEvents = () => {
-    for (;;) {
-      const boundary = /\r?\n\r?\n/.exec(buffer);
-      if (!boundary) return;
-      const event = buffer.slice(0, boundary.index);
-      buffer = buffer.slice(boundary.index + boundary[0].length);
-      for (const entry of parseSseMessages(event)) onMessage(entry);
-    }
-  };
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      bytes += value.byteLength;
-      if (bytes > MAX_HTTP_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
-      }
-      buffer += decoder.decode(value, { stream: true });
-      dispatchCompleteEvents();
-    }
-    buffer += decoder.decode();
-    dispatchCompleteEvents();
-    // A body that ends without its closing blank line still owes us that event.
-    for (const entry of parseSseMessages(buffer)) onMessage(entry);
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-/** Header name whose user-supplied value replaces the built-in protocol version. */
-const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
-
-function headersForMcpRequest(
-  headers: Record<string, string>,
-  initialUrl: string,
-  currentUrl: string,
-): Record<string, string> {
-  if (new URL(initialUrl).origin !== new URL(currentUrl).origin) return {};
-  const stripped: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() !== PROTOCOL_VERSION_HEADER) stripped[name] = value;
-  }
-  return stripped;
-}
-
-function createHttpTransport(
-  options: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    fetchImpl?: typeof fetch;
-    assertUrlAllowed?: (url: string) => void;
-  },
-  handlers: McpTransportHandlers,
-): McpTransport {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    throw mcpError("UNSUPPORTED", "fetch is unavailable for remote mcp servers");
-  }
-  let closed = false;
-  let sessionId: string | undefined;
-  const activeControllers = new Set<AbortController>();
-  const overrideName = Object.keys(options.headers).find(
-    (name) => name.toLowerCase() === PROTOCOL_VERSION_HEADER,
-  );
-
-  return {
-    send: async (message, timeoutMs = options.timeoutMs, signal) => {
-      if (closed) throw mcpError("UNAVAILABLE", "mcp session is closed");
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      if (signal?.aborted) abort();
-      else signal?.addEventListener("abort", abort, { once: true });
-      activeControllers.add(controller);
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let url = options.url;
-      try {
-        for (let hop = 0; ; hop += 1) {
-          options.assertUrlAllowed?.(url);
-          const requestHeaders = headersForMcpRequest(options.headers, options.url, url);
-          const currentOrigin = new URL(url).origin;
-          const initialOrigin = new URL(options.url).origin;
-          // A server that only speaks a newer protocol revision rejects the
-          // built-in version outright (issue #2768), so on the configured
-          // origin a user-supplied header replaces it; a different origin,
-          // such as a redirect target, keeps the built-in version.
-          const protocolVersion =
-            overrideName && currentOrigin === initialOrigin
-              ? options.headers[overrideName]
-              : MCP_PROTOCOL_VERSION;
-          const response = await fetchImpl(url, {
-            method: "POST",
-            headers: {
-              ...requestHeaders,
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-              "mcp-protocol-version": protocolVersion,
-              ...(currentOrigin === initialOrigin && sessionId
-                ? { "mcp-session-id": sessionId }
-                : {}),
-            },
-            body: JSON.stringify(message),
-            redirect: "manual",
-            signal: controller.signal,
-          });
-          if (response.status >= 300 && response.status <= 399) {
-            const location = response.headers.get("location");
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The redirect body is not part of the MCP response.
-            }
-            if (!location) {
-              throw mcpError("HTTP_REDIRECT", "redirect without a location header");
-            }
-            if (hop >= MAX_MCP_REDIRECTS) {
-              throw mcpError("HTTP_REDIRECT", `too many redirects: ${options.url}`);
-            }
-            let nextUrl: URL;
-            try {
-              nextUrl = new URL(location, url);
-            } catch {
-              throw mcpError("HTTP_REDIRECT", `invalid redirect from ${url}`);
-            }
-            if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
-              throw mcpError("HTTP_REDIRECT", `unsupported redirect from ${url}`);
-            }
-            if (nextUrl.origin !== initialOrigin) sessionId = undefined;
-            url = nextUrl.toString();
-            continue;
-          }
-          if (!response.ok) {
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The status is sufficient for the structured MCP error.
-            }
-            const error = mcpError("HTTP_ERROR", `mcp server returned ${response.status}`);
-            error.status = response.status;
-            throw error;
-          }
-          const nextSession = response.headers.get("mcp-session-id");
-          if (nextSession && new URL(url).origin === initialOrigin) sessionId = nextSession;
-          // Notifications and client responses have no JSON-RPC reply. Some
-          // servers include a plain-text "Accepted" body with their HTTP 202.
-          if (response.status === 202 && (message.method === undefined || message.id === undefined)) {
-            try {
-              await response.body?.cancel();
-            } catch {
-              // The acknowledgement body is not part of the MCP response.
-            }
-            return;
-          }
-          const contentType = response.headers.get("content-type") ?? "";
-          if (contentType.includes("text/event-stream")) {
-            // A streamable-HTTP server may hold the SSE stream open long after
-            // the JSON-RPC reply is written — keep-alives, or a session it ends
-            // on its own schedule (gitmcp.io answers in ~2s and closes ~12s
-            // later). Dispatching each event as it lands keeps that wait out of
-            // the caller's timeout budget.
-            await streamSseMessages(response, handlers.onMessage);
-            return;
-          }
-          const body = await readBoundedHttpBody(response);
-          if (!body.trim()) return;
-          const parsed = JSON.parse(body) as JsonRpcMessage | JsonRpcMessage[];
-          for (const entry of Array.isArray(parsed) ? parsed : [parsed]) handlers.onMessage(entry);
-          return;
-        }
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        activeControllers.delete(controller);
-      }
-    },
-    close: () => {
-      closed = true;
-      for (const controller of activeControllers) controller.abort();
-      activeControllers.clear();
-      handlers.onClose("mcp session closed");
-    },
-  };
-}
 export type McpServerClientOptions = {
   /** Owning plugin, when there is one. User-configured servers have none. */
   pluginId?: string;
@@ -574,11 +305,13 @@ export class McpServerClient {
   private transport: McpTransport | null = null;
   private pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout>; transport: McpTransport }
   >();
   private nextId = 1;
   private tools: McpTool[] = [];
   private connecting: Promise<McpTool[]> | null = null;
+  private retired = new Set<McpTransport>();
+  private lifecycle = 0;
 
   constructor(options: McpServerClientOptions) {
     this.opts = options;
@@ -592,44 +325,59 @@ export class McpServerClient {
   }
 
   isConnected(): boolean {
-    return this.transport !== null;
+    return this.transport !== null && !this.connecting;
+  }
+
+  isConnecting(): boolean {
+    return this.connecting !== null;
   }
 
   async connect(): Promise<McpTool[]> {
-    if (this.transport) return this.tools;
+    // The transport exists during initialize; callers must still await discovery.
     if (this.connecting) return this.connecting;
-    this.connecting = this.handshake().finally(() => {
-      this.connecting = null;
-    });
-    return this.connecting;
+    if (this.transport) return this.tools;
+    const connecting = this.handshake();
+    this.connecting = connecting;
+    try {
+      return await connecting;
+    } finally {
+      if (this.connecting === connecting) this.connecting = null;
+    }
   }
 
-  async callTool(toolName: string, args: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
-    const connecting = this.connect();
-    if (signal) {
-      let rejectAbort!: (error: Error) => void;
-      const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
-      const abort = () => rejectAbort(mcpError("TOOL_ABORTED", "mcp tool call aborted"));
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      try {
-        await Promise.race([connecting, aborted]);
-      } finally {
-        signal.removeEventListener("abort", abort);
-      }
-    } else {
-      await connecting;
-    }
-    if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
+  async callTool(toolName: string, args: unknown, signal?: AbortSignal, beforeDispatch?: () => void): Promise<unknown> {
+    const lifecycle = this.lifecycle;
+    await this.waitForConnection(signal);
     const started = Date.now();
+    const deadline = started + (this.opts.callTimeoutMs ?? MCP_CALL_TIMEOUT_MS);
+    const assertActive = () => {
+      if (lifecycle !== this.lifecycle) throw mcpError("UNAVAILABLE", "mcp session closed");
+      if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
+      beforeDispatch?.();
+    };
     try {
-      const result = (await this.request(
-        "tools/call",
-        { name: toolName, arguments: args ?? {} },
-        this.opts.callTimeoutMs ?? MCP_CALL_TIMEOUT_MS,
-        signal,
-      )) as { content?: unknown; isError?: boolean } | null;
+      assertActive();
+      // This includes new calls that joined another caller's recovery handshake.
+      if (!this.tools.some((tool) => tool.name === toolName)) {
+        throw mcpError("TOOL_NOT_FOUND", `unknown mcp tool: ${toolName}`);
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw mcpError("TIMEOUT", "mcp tool call timed out");
+      let result: { content?: unknown; isError?: boolean } | null;
+      try {
+        result = (await this.request("tools/call", { name: toolName, arguments: args ?? {} }, remaining, signal)) as {
+          content?: unknown; isError?: boolean;
+        } | null;
+      } catch (error) {
+        if (error instanceof McpHttpSessionExpiredError) {
+          // A proxy or handler may return 404 after execution. Repair the session
+          // for later explicit calls, but never replay an unknown tool outcome.
+          assertActive();
+          await this.waitForConnection(signal, deadline - Date.now());
+          assertActive();
+        }
+        throw error;
+      }
       if (result && typeof result === "object" && result.isError) {
         throw mcpError("TOOL_FAILED", describeMcpContent(result.content) || "mcp tool failed");
       }
@@ -641,16 +389,42 @@ export class McpServerClient {
     }
   }
 
+  private async waitForConnection(signal?: AbortSignal, timeoutMs?: number): Promise<void> {
+    if (signal?.aborted) throw mcpError("TOOL_ABORTED", "mcp tool call aborted");
+    if (timeoutMs !== undefined && timeoutMs <= 0) throw mcpError("TIMEOUT", "mcp tool call timed out");
+    const connecting = this.connect();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
+    const interrupted = new Promise<never>((_, reject) => {
+      abort = () => reject(mcpError("TOOL_ABORTED", "mcp tool call aborted"));
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => reject(mcpError("TIMEOUT", "mcp tool call timed out")), timeoutMs);
+      }
+    });
+    try {
+      await Promise.race([connecting, interrupted]);
+    } finally {
+      clearTimeout(timer);
+      if (abort) signal?.removeEventListener("abort", abort);
+    }
+  }
+
   /** Probe a live connection without changing its discovered tool catalog. */
   async ping(timeoutMs = 5_000): Promise<void> {
     await this.request("ping", {}, timeoutMs);
   }
 
   close(): void {
+    this.lifecycle += 1;
+    this.connecting = null;
     const transport = this.transport;
     this.transport = null;
     this.tools = [];
     transport?.close();
+    for (const retired of this.retired) retired.close();
+    this.retired.clear();
     this.failPending(mcpError("UNAVAILABLE", "mcp session closed"));
   }
 
@@ -667,9 +441,15 @@ export class McpServerClient {
           clientInfo: { name: "PI-Desktop", version: "1" },
         },
         timeoutMs,
+        undefined,
+        transport,
       );
+      this.assertCurrentTransport(transport);
       await transport.send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      this.tools = await this.listTools(timeoutMs);
+      this.assertCurrentTransport(transport);
+      const tools = await this.listTools(timeoutMs, transport);
+      this.assertCurrentTransport(transport);
+      this.tools = tools;
       this.opts.audit?.({
         pluginId: this.opts.pluginId,
         api: this.auditApi("connect"),
@@ -681,10 +461,12 @@ export class McpServerClient {
       });
       return this.tools;
     } catch (error) {
-      this.transport = null;
-      this.tools = [];
+      if (this.transport === transport) {
+        this.transport = null;
+        this.tools = [];
+      }
       transport.close();
-      this.failPending(mcpError("UNAVAILABLE", "mcp handshake failed"));
+      this.failPending(mcpError("UNAVAILABLE", "mcp handshake failed"), transport);
       this.opts.audit?.({
         pluginId: this.opts.pluginId,
         api: this.auditApi("connect"),
@@ -700,16 +482,19 @@ export class McpServerClient {
   }
 
   private createTransport(timeoutMs: number): McpTransport {
+    let transport: McpTransport;
     const handlers: McpTransportHandlers = {
-      onMessage: (message) => this.receive(message),
+      onMessage: (message) => this.receive(message, transport),
       onClose: (reason) => {
-        this.transport = null;
-        this.tools = [];
-        this.failPending(mcpError("UNAVAILABLE", reason));
+        if (this.transport === transport) {
+          this.transport = null;
+          this.tools = [];
+        }
+        this.failPending(mcpError("UNAVAILABLE", reason), transport);
       },
     };
     if (this.opts.server.transport === "stdio") {
-      return createStdioTransport(
+      transport = createStdioTransport(
         {
           rootPath: this.opts.rootPath,
           commandPolicy: this.opts.commandPolicy ?? "confined",
@@ -720,8 +505,10 @@ export class McpServerClient {
         },
         handlers,
       );
+      return transport;
     }
     const httpOptions = {
+      protocolVersion: MCP_PROTOCOL_VERSION,
       url: String(this.opts.server.url ?? ""),
       headers: this.opts.values,
       timeoutMs,
@@ -731,11 +518,12 @@ export class McpServerClient {
     // Servers still on the 2024-11-05 HTTP+SSE transport reject the
     // streamable initialize POST (issue #2528); the spec's compatibility path
     // retries over their event stream.
-    return createHttpTransportWithLegacyFallback(
+    transport = createHttpTransportWithLegacyFallback(
       httpOptions,
       handlers,
       createHttpTransport(httpOptions, handlers),
     );
+    return transport;
   }
 
   /**
@@ -748,7 +536,7 @@ export class McpServerClient {
    * items, cursors, and total time — and a server that exceeds any of those is
    * refused rather than silently contributing a prefix of its catalog.
    */
-  private async listTools(timeoutMs: number): Promise<McpTool[]> {
+  private async listTools(timeoutMs: number, transport: McpTransport): Promise<McpTool[]> {
     const collected: McpTool[] = [];
     const seenCursors = new Set<string>();
     const deadline =
@@ -772,6 +560,8 @@ export class McpServerClient {
         "tools/list",
         cursor ? { cursor } : {},
         Math.min(timeoutMs, remaining),
+        undefined,
+        transport,
       )) as { tools?: unknown; nextCursor?: unknown } | null;
       const tools = Array.isArray(result?.tools) ? result?.tools : [];
       for (const raw of tools as Array<Record<string, unknown>>) {
@@ -805,8 +595,7 @@ export class McpServerClient {
     }
   }
 
-  private request(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
-    const transport = this.transport;
+  private request(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, transport = this.transport): Promise<unknown> {
     if (!transport) {
       return Promise.reject(mcpError("UNAVAILABLE", "mcp server is not connected"));
     }
@@ -837,25 +626,48 @@ export class McpServerClient {
         resolve: (value) => { removeAbort(); resolvePromise(value); },
         reject: (error) => { removeAbort(); rejectPromise(error); },
         timer,
+        transport,
       });
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
       void transport.send({ jsonrpc: "2.0", id, method, params }, timeoutMs, signal).catch((error: Error) => {
         const entry = this.pending.get(id);
-        if (!entry) return;
-        this.pending.delete(id);
-        clearTimeout(entry.timer);
-        entry.reject(error);
+        if (entry) {
+          this.pending.delete(id);
+          clearTimeout(entry.timer);
+          entry.reject(error);
+        }
+        if (error instanceof McpHttpSessionExpiredError) this.retireTransport(transport);
       });
-    });
+    }).finally(() => this.closeIdleRetiredTransport(transport));
   }
 
-  private receive(message: JsonRpcMessage): void {
+  private assertCurrentTransport(transport: McpTransport): void {
+    if (this.transport !== transport) throw mcpError("UNAVAILABLE", "mcp session closed");
+  }
+
+  private retireTransport(transport: McpTransport): void {
+    if (this.transport === transport) {
+      this.transport = null;
+      this.tools = [];
+    }
+    this.retired.add(transport);
+    this.closeIdleRetiredTransport(transport);
+  }
+
+  private closeIdleRetiredTransport(transport: McpTransport): void {
+    if (!this.retired.has(transport)) return;
+    if ([...this.pending.values()].some((entry) => entry.transport === transport)) return;
+    this.retired.delete(transport);
+    transport.close();
+  }
+
+  private receive(message: JsonRpcMessage, transport: McpTransport): void {
     if (message.id !== undefined && message.id !== null && message.method) {
       // The desktop exposes no server-initiated capabilities; answering keeps
       // the peer from waiting on a reply that will never come.
-      void this.transport
-        ?.send({
+      void transport
+        .send({
           jsonrpc: "2.0",
           id: message.id,
           error: { code: -32601, message: "method not supported" },
@@ -865,7 +677,7 @@ export class McpServerClient {
     }
     if (typeof message.id !== "number") return;
     const entry = this.pending.get(message.id);
-    if (!entry) return;
+    if (!entry || entry.transport !== transport) return;
     this.pending.delete(message.id);
     clearTimeout(entry.timer);
     if (message.error) {
@@ -877,12 +689,13 @@ export class McpServerClient {
     entry.resolve(message.result ?? null);
   }
 
-  private failPending(error: Error): void {
-    for (const entry of this.pending.values()) {
+  private failPending(error: Error, transport?: McpTransport): void {
+    for (const [id, entry] of this.pending) {
+      if (transport && entry.transport !== transport) continue;
+      this.pending.delete(id);
       clearTimeout(entry.timer);
       entry.reject(error);
     }
-    this.pending.clear();
   }
 
   private auditApi(suffix: string): string {

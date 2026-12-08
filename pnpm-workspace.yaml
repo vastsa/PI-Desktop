@@ -59,6 +59,7 @@ overrides:
 # every range to its floor — silently downgrading dependencies instead of
 # refreshing them. Pin the intent: `pnpm update` means "newest within range".
 patchedDependencies:
+  'builder-util-runtime@9.7.0': patches/builder-util-runtime@9.7.0.patch
   '@earendil-works/pi-agent-core@1.8.0': patches/@earendil-works__pi-agent-core@1.8.0.patch
   '@earendil-works/pi-ai@1.8.0': patches/@earendil-works__pi-ai@1.8.0.patch
   '@earendil-works/pi-coding-agent@1.8.0': patches/@earendil-works__pi-coding-agent@1.8.0.patch
