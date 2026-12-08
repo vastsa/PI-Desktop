@@ -2555,7 +2555,10 @@ window; opening a normal panel afterward must still work.
   and autonomous callback loops fail closed. A `spawn` naming a model the user
   has not enabled for AI delegation is refused with `PERMISSION_DENIED` before
   a worker exists, while omitting `modelKey` — or naming the default model's
-  own key — still inherits. Unrelated sessions and the
+  own key — still inherits. An explicit supported `thinkingLevel` is persisted
+  before the worker's first task and appears in its spawn receipt and status;
+  an unsupported level is rejected without creating a worker, while omission
+  keeps the parent's existing inherited level. Unrelated sessions and the
   existing Task family are unchanged, and no localhost MCP call or token
   access occurs. Bursts of worker notifications serialize and coalesce
   session-list refreshes while preserving the final worker list and the
