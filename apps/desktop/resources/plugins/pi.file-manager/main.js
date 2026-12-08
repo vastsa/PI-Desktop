@@ -2845,7 +2845,14 @@ async function handleRead(payload) {
     mtimeMs: stat.mtimeMs,
     git: await gitInfoFor(abs, rel),
   };
-  const extension = path.extname(rel).toLowerCase();
+  let extension = path.extname(rel).toLowerCase();
+  // Host attachment MIME only selects an existing bounded reader after path validation.
+  // Never reinterpret ordinary project files or expand the supported MIME allowlist.
+  if (!extension && payload?.external === true && typeof payload.mimeType === "string" && payload.mimeType.length <= 255) {
+    const mime = payload.mimeType.split(";", 1)[0].trim().toLowerCase();
+    extension = mime === "application/pdf" ? ".pdf" :
+      [...IMAGE_MIME, ...MEDIA_MIME].find(([, type]) => type === mime)?.[0] ?? "";
+  }
 
   // 数据库：只读 100 字节的头部就能认出它，所以这一支**不做体积限制**——
   // 几百 MB 的 .db 也会在这里秒开（真正的取数走 fm.sqlite.*，一次只拿一页）。

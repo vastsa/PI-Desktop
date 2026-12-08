@@ -1,5 +1,29 @@
 # 文件管理器（File Manager）
 
+## Desktop file locations (0.14.0-pi.2)
+
+Desktop can open a file at a 1-based source line and column through either the
+cold `piViewOpen` URL query or a warm `view:open` payload's `path`. The location is
+`pi-file-open:v1:` followed by `encodeURIComponent(JSON.stringify({ version: 1,
+path, requestId, line?, column?, mimeType? }))`, bounded to 8192 characters.
+Paths must be nonblank and contain no NUL. Request IDs are nonblank strings of
+at most 128 characters; MIME hints are nonblank strings of at most 255 characters.
+Lines and columns are positive safe integers, and columns require a line.
+Unknown or malformed envelopes display an error without reading a file.
+Legacy literal paths and pi.1 request-ID deduplication remain supported.
+
+Positioned text opens in source mode without changing ordinary Markdown preview
+preferences. Positions clamp to the loaded document, including empty files.
+Fresh requests relocate existing tabs, preserving dirty buffers and undo history;
+late requests cannot replace the latest file or cross a workspace change.
+For extensionless external attachments, an allowlisted MIME hint selects an
+existing bounded image, media or PDF reader after normal path checks. A new MIME
+hint can refresh a clean untyped attachment; drafts typed during that read and
+their undo history are preserved. Host-selected external documents and errors
+remain accessible without an open project. Superseded root switches restore the
+committed runtime root before newer reads and cannot reset newer documents.
+Credential exclusions and SSH read-only behavior remain in force.
+
 ## SSH workspaces
 
 Remote directory browsing and text/image previews use the Host's scoped
