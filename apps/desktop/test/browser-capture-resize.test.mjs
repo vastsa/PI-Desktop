@@ -7,6 +7,21 @@ import test from "node:test";
 // Chromium restores the viewport saved when capture starts, even if a native
 // bounds update arrives before capture finishes.
 const electron = `data:text/javascript,${encodeURIComponent(`
+  export const nativeImage = {
+    createFromBuffer(buffer) {
+      const [marker, rawWidth, rawHeight] = buffer.toString().split(":");
+      if (marker !== "fixture-image") throw new Error("invalid fixture image");
+      const image = (width, height) => ({
+        getSize: () => ({ width, height }),
+        resize: ({ width: maxWidth, height: maxHeight }) => {
+          const scale = Math.min(1, maxWidth / width, maxHeight / height);
+          return image(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
+        },
+        toJPEG: () => Buffer.from("fixture-image:" + width + ":" + height).toString("base64"),
+      });
+      return image(Number(rawWidth), Number(rawHeight));
+    },
+  };
   import { EventEmitter } from "node:events";
   export const shell = {};
   export class View {
@@ -39,6 +54,10 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         url: "", destroyed: false, viewport: { width: 0, height: 0 },
         captures: [],
         layoutSize: { width: 800, height: 6000 },
+        devicePixelRatio: 1,
+        rendererPixelRatio: 1,
+        zoom: 1,
+        scroll: { x: 0, y: 0 },
         async loadURL(url) {
           this.emit("did-start-navigation", {}, url, false, true);
           this.url = url;
@@ -66,17 +85,30 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         detach() { this.attached = false; },
         async sendCommand(method, params) {
           if (method === "Page.getLayoutMetrics") {
-            return { cssContentSize: { ...wc.layoutSize } };
+            return {
+              cssContentSize: { ...wc.layoutSize },
+              cssVisualViewport: {
+                pageX: wc.scroll.x, pageY: wc.scroll.y,
+                clientWidth: wc.viewport.width, clientHeight: wc.viewport.height,
+              },
+            };
+          }
+          if (method === "Runtime.evaluate" && params?.expression === "window.devicePixelRatio") {
+            return { result: { value: wc.devicePixelRatio } };
           }
           if (method !== "Page.captureScreenshot") return {};
           const savedViewport = { ...wc.viewport };
+          const visibleRegion = { ...wc.scroll, ...wc.viewport };
           let resolve, reject;
           const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
-          wc.captures.push({ params, resolve, reject });
+          wc.captures.push({ params, visibleRegion, resolve, reject });
           wc.emit("capture-start");
           try {
             await pending;
-            return { data: "fixture-image" };
+            const scale = params.clip?.scale ?? 1;
+            const width = params.clip?.width ?? wc.viewport.width;
+            const height = params.clip?.height ?? wc.viewport.height;
+            return { data: Buffer.from("fixture-image:" + Math.ceil(width * scale * wc.rendererPixelRatio * wc.zoom) + ":" + Math.ceil(height * scale * wc.rendererPixelRatio * wc.zoom)).toString("base64") };
           } finally { wc.viewport = savedViewport; }
         },
       });
@@ -152,6 +184,74 @@ test("full-page screenshot scales both dimensions to provider-safe limits", asyn
   }
 });
 
+test("full-page screenshot limits encoded pixels on a high-DPI guest", async (t) => {
+  const { host, wc } = await harness(t);
+  wc.devicePixelRatio = 2;
+  wc.rendererPixelRatio = 2;
+  wc.layoutSize = { width: 800, height: 6000 };
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot({ fullPage: true });
+  await started;
+  const { clip, captureBeyondViewport } = wc.captures.at(-1).params;
+  assert.equal(captureBeyondViewport, true);
+  assert.equal(clip.scale, 2048 / (6000 * 2));
+  assert.ok(clip.height * clip.scale * 2 <= 2048);
+  wc.captures.at(-1).resolve();
+  const image = await capture;
+  const [marker, width, height] = Buffer.from(image.data, "base64").toString().split(":").map((value, index) => index === 0 ? value : Number(value));
+  assert.equal(marker, "fixture-image");
+  assert.ok(width <= 1280 && height <= 2048, "encoded image stays within provider limits");
+});
+
+test("scrolled zoomed viewport ignores a page-shadowed DPR and bounds final pixels", async (t) => {
+  const { host, resize, wc } = await harness(t);
+  wc.devicePixelRatio = 1; // The page shadows the real DPR of 2.
+  wc.rendererPixelRatio = 2;
+  wc.zoom = 0.8;
+  wc.scroll = { x: 36, y: 720 };
+  resize(1100, 850);
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot();
+  await started;
+  const request = wc.captures.at(-1);
+  assert.equal(request.params.clip, undefined, "viewport capture must preserve Chromium's zoomed scroll viewport");
+  assert.deepEqual(request.visibleRegion, { x: 36, y: 720, width: 1100, height: 850 });
+  request.resolve();
+  const image = await capture;
+  const [, width, height] = Buffer.from(image.data, "base64").toString().split(":").map((value, index) => index === 0 ? value : Number(value));
+  assert.ok(width <= 1280 && height <= 2048, "actual encoded dimensions are bounded even when page DPR lies");
+});
+
+
+test("viewport screenshot keeps its native size when it already fits", async (t) => {
+  const { host, wc } = await harness(t);
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot();
+  await started;
+  assert.equal(wc.captures.at(-1).params.clip, undefined);
+  wc.captures.at(-1).resolve();
+  await capture;
+});
+
+test("viewport screenshot on a high-DPI guest scales the visible area to provider-safe limits", async (t) => {
+  const { host, resize, wc } = await harness(t);
+  wc.devicePixelRatio = 2;
+  wc.rendererPixelRatio = 2;
+  wc.scroll = { x: 0, y: 340 };
+  resize(1100, 850);
+  assert.deepEqual(wc.viewport, { width: 1100, height: 850 });
+  const started = once(wc, "capture-start");
+  const capture = host.screenshot();
+  await started;
+  const request = wc.captures.at(-1);
+  assert.equal(request.params.clip, undefined, "viewport capture uses Chromium's visible area");
+  assert.deepEqual(request.visibleRegion, { x: 0, y: 340, width: 1100, height: 850 });
+  request.resolve();
+  const image = await capture;
+  const [, width, height] = Buffer.from(image.data, "base64").toString().split(":").map((value, index) => index === 0 ? value : Number(value));
+  assert.ok(width <= 1280 && height <= 2048);
+});
+
 for (const raw of [false, true]) {
   test(`${raw ? "raw CDP" : "browser screenshot"} stays inside the relocated panel before capture finishes`, async (t) => {
     const { host, wc, view } = await harness(t);
@@ -205,7 +305,7 @@ test("a failed capture releases resizing and does not poison the next capture", 
   const next = host.screenshot();
   await nextStarted;
   wc.captures[1].resolve();
-  assert.equal((await next).data, "fixture-image");
+  assert.match(Buffer.from((await next).data, "base64").toString(), /^fixture-image:/);
 });
 
 for (const raw of [false, true]) {
@@ -240,7 +340,7 @@ for (const raw of [false, true]) {
     const next = capture();
     await nextStarted;
     wc.captures[1].resolve();
-    assert.equal((await next).data, "fixture-image");
+    assert.match(Buffer.from((await next).data, "base64").toString(), /^fixture-image:/);
   });
 }
 
@@ -340,7 +440,7 @@ test("capture completion after native guest destruction preserves the original c
   wc.close();
   resize(900, 620);
   wc.captures[0].resolve();
-  assert.equal((await capture).data, "fixture-image");
+  assert.match(Buffer.from((await capture).data, "base64").toString(), /^fixture-image:/);
   host.dispose();
 });
 
