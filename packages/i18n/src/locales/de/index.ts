@@ -3107,6 +3107,8 @@ sklm: {
       "remove": "Löschen",
       "reveal": "Im Ordner anzeigen",
       "copy": "Als meine kopieren",
+      "builtinEditLocked":
+        "Eingebaute Subagenten lassen sich nicht direkt bearbeiten. Mit Als meine kopieren entsteht eine bearbeitbare Kopie.",
       "rowActions": "Aktionen für {{name}}",
       "handle": "Aufgabe({{name}})",
       "shadowedByProject": "Projektdatei gewinnt",

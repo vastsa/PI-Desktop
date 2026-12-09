@@ -3150,6 +3150,8 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       remove: "Delete",
       reveal: "Show in folder",
       copy: "Copy as mine",
+      builtinEditLocked:
+        "Built-in subagents can't be edited directly. Use Copy as mine to make an editable copy.",
       rowActions: "Actions for {{name}}",
       handle: "Task({{name}})",
       shadowedByProject: "Project file wins",

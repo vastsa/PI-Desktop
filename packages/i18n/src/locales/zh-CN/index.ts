@@ -3100,6 +3100,7 @@ sklm: {
       remove: "删除",
       reveal: "在文件夹中显示",
       copy: "复制为我的定义",
+      builtinEditLocked: "内置子智能体不可直接编辑，可先复制为我的定义再编辑。",
       rowActions: "{{name}} 的操作",
       handle: "Task({{name}})",
       shadowedByProject: "项目文件优先",
