@@ -107,6 +107,11 @@ function rendererApi(invoke) {
       i18next: { default: i18n },
     }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
+    // Pure resolver for the recent-session preferences: no IPC surface.
+    "./sidebar-recent-sessions-settings.ts": load(
+      "../src/lib/sidebar-recent-sessions-settings.ts",
+      {},
+    ),
   }, {
     window: { piDesktop: bridge },
   });
