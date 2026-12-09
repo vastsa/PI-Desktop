@@ -472,10 +472,9 @@ export function registerWorkspaceIpc({
     const result = await openProjectPicker({
       properties: ["openDirectory", "multiSelections", "createDirectory"],
     });
-    if (!result || result.canceled || result.filePaths.length === 0) {
-      return { folders: [], canceled: true };
-    }
-    return { folders: result.filePaths, canceled: false };
+    if (!result || result.canceled || !result.filePaths.length) return { folders: [], canceled: true };
+    const folders = await Promise.all(result.filePaths.map((path) => realpath(path)));
+    return { folders: [...new Set(folders)], canceled: false };
   });
   handle(IPC.invoke.projectClone, async (input: { url?: string } = {}) => {
     const parentDefault = currentWorkspacePath()

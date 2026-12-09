@@ -171,10 +171,18 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   /** Root path → group id, so a session can be attributed to one project. */
   function rootIndex(list: ProjectGroupRecord[]): Map<string, ProjectGroupRecord> {
     const index = new Map<string, ProjectGroupRecord>();
+    // Keep legacy chats on an exclusive secondary visible. Shared paths
+    // require an explicit primary owner, independent of catalog order.
+    const seen = new Set<string>();
     for (const group of list) {
-      index.set(normalizeProjectKey(group.primaryPath), group);
-      for (const root of group.roots ?? []) index.set(normalizeProjectKey(root.path), group);
+      for (const root of group.roots ?? []) {
+        const key = normalizeProjectKey(root.path);
+        if (seen.has(key)) index.delete(key);
+        else index.set(key, group);
+        seen.add(key);
+      }
     }
+    for (const group of list) index.set(normalizeProjectKey(group.primaryPath), group);
     return index;
   }
 
@@ -243,10 +251,11 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
   }
 
   async function requireLocalProject(projectId: string) {
-    const group = (await groups()).find((candidate) => candidate.id === projectId);
+    const list = await groups();
+    const group = list.find((candidate) => candidate.id === projectId);
     if (!group) throw new LanError(404, "NOT_FOUND");
     const meta = deps.organization.read();
-    return { group, meta, view: projectView(group, meta) };
+    return { group, list, view: projectView(group, meta) };
   }
 
   function page<T>(items: T[], cursor: string | null): LanPage<T> {
@@ -502,10 +511,10 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
 
   async function organizeProject(projectId: string, body: Record<string, unknown>) {
     const [field, value] = oneOrganizeField(body);
-    const { group, view } = await requireLocalProject(projectId);
+    const { group, list, view } = await requireLocalProject(projectId);
     if (body.revision !== view.revision) throw new LanError(409, "CONFLICT");
     if (field === "archived" && value === true) {
-      const index = rootIndex([group]);
+      const index = rootIndex(list);
       const busy = (await hostSessions()).some(
         (session) => projectOf(session, index) === group.id && sessionBusy(session.id),
       );

@@ -1002,8 +1002,9 @@ system while preserving their different data ownership:
 - Add project opens the Create project dialog. The user supplies a display name
   and can select multiple local folders in one native picker; the first folder
   is the primary root of one logical project, and the remaining folders are
-  retained as roots of that same project rather than separate project tabs.
-  Chats, project instructions, and project memory are shared by the group.
+  retained as additional roots of that project. A shared root contributes to
+  search and counts in every project that registers it. Its primary owner shows
+  its chats and supplies their project instructions and memory.
 - The destination is one workbench (D267), revised by D455 into a one-column
   list with an in-row inspector, and revised again into an inset grouped index
   in the iOS sense: the selected row is the header of its own card, so the

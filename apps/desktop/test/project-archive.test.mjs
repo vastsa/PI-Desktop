@@ -3,12 +3,14 @@ import test from "node:test";
 import {
   INITIAL_VISIBLE_SESSION_COUNT,
   buildProjectIndex,
+  countProjectSessions,
   displayedProjectSessions,
   filterArchiveItems,
   groupArchiveRows,
   neighborPath,
   nextArchiveOpenPath,
   projectBucket,
+  projectDeletionPaths,
   projectMatchesQuery,
   sessionMatchesIndexProject,
   sessionMatchesQuery,
@@ -157,4 +159,38 @@ test("one row click opens that row's card and closes the open one", () => {
   // missing: the click re-selected the row and the card stayed up.
   assert.equal(nextArchiveOpenPath("/a", "/a"), null);
   assert.equal(nextArchiveOpenPath(null, "/a"), "/a");
+});
+
+test("a shared root contributes to search and counts while its owner keeps the session rows", () => {
+  const owner = {
+    id: "owner", name: "Owner", primaryPath: "/shared", lastOpenedAt: 0,
+    roots: [{ path: "/shared", name: "Shared", position: 0 }],
+  };
+  const borrower = {
+    id: "borrower", name: "Borrower", primaryPath: "/borrower", lastOpenedAt: 0,
+    roots: [
+      { path: "/borrower", name: "Borrower", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const sharedSession = { id: "s1", title: "Find this conversation", projectPath: "/shared" };
+  const sessions = [sharedSession];
+  for (const durableProjects of [[borrower, owner], [owner, borrower]]) {
+    const items = buildProjectIndex({
+      durableProjects, recents: [], sessionProjects: [{ path: "/shared", updatedAt: 50 }],
+      projectMeta: {},
+    });
+    const ownerItem = items.find((item) => item.groupId === owner.id);
+    const borrowerItem = items.find((item) => item.groupId === borrower.id);
+    assert.equal(ownerItem.openedAt, 50);
+    assert.equal(borrowerItem.openedAt, 0);
+    assert.equal(countProjectSessions(items, sessions).get("/borrower"), 1);
+    assert.equal(filterArchiveItems(items, sessions, "Find this conversation").length, 2);
+    assert.equal(filterArchiveItems(items, [], "/shared").length, 2);
+    const owned = projectDeletionPaths(ownerItem, durableProjects);
+    const borrowed = projectDeletionPaths(borrowerItem, durableProjects);
+    assert.deepEqual([...borrowed], ["/borrower"]);
+    assert.deepEqual(displayedProjectSessions(sessions, ownerItem, "", owned).displayed, sessions);
+    assert.deepEqual(displayedProjectSessions(sessions, borrowerItem, "", borrowed).displayed, []);
+  }
 });

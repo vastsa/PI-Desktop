@@ -16,6 +16,13 @@ pub const MAX_PROJECT_GROUP_INSTRUCTIONS_BYTES: usize = 32 * 1024;
 
 pub const REMOTE_PROJECT_PREFIX: &str = "remote-project:";
 
+#[derive(Debug, thiserror::Error)]
+#[error("folder is already the primary root of project {owner_name}: {path}")]
+pub(crate) struct ProjectPrimaryConflict {
+    pub owner_name: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteWorkspace {
@@ -239,23 +246,67 @@ impl Database {
         Ok(groups)
     }
 
-    pub fn project_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
+    /// Resolve the owner of an exact project path, including a standalone
+    /// legacy projection. Secondary membership never conveys ownership.
+    pub fn primary_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
         let Some(canonical) = canonical_project_path(path) else {
             return Ok(None);
         };
-        Ok(self
-            .list_project_groups()?
-            .into_iter()
-            .find(|group| group.roots.iter().any(|root| root.path == canonical)))
+        Ok(Self::primary_owner(&self.list_project_groups()?, &canonical)?.cloned())
     }
 
-    /// The stored (non-legacy) project group that owns `path` as one of its
-    /// roots, if any. A legacy group is only the projection of the project row
-    /// itself, so it is never returned here.
-    pub fn stored_project_group_for_path(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
-        Ok(self
-            .project_group_for_path(path)?
-            .filter(|group| !group.legacy))
+    fn primary_owner<'a>(
+        groups: &'a [ProjectGroupRecord],
+        path: &str,
+    ) -> Result<Option<&'a ProjectGroupRecord>> {
+        let mut owners = groups.iter().filter(|group| group.primary_path == path);
+        let owner = owners.next();
+        if owners.next().is_some() {
+            return Err(anyhow!(
+                "multiple project groups have the same primary folder: {path}"
+            ));
+        }
+        Ok(owner)
+    }
+
+    /// Compatibility for path-scoped data formerly associated with a single
+    /// group. Prefer the primary owner and use a secondary membership only
+    /// when it is unambiguous.
+    pub(crate) fn primary_or_unique_member_group<'a>(
+        groups: &'a [ProjectGroupRecord],
+        path: &str,
+    ) -> Result<Option<&'a ProjectGroupRecord>> {
+        if let Some(primary) = Self::primary_owner(groups, path)? {
+            return Ok(Some(primary));
+        }
+        let mut members = groups
+            .iter()
+            .filter(|group| group.roots.iter().any(|root| root.path == path));
+        Ok(members.next().filter(|_| members.next().is_none()))
+    }
+
+    pub(crate) fn session_project_group_for_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<ProjectGroupRecord>> {
+        let Some(canonical) = canonical_project_path(path) else {
+            return Ok(None);
+        };
+        let groups = self.list_project_groups()?;
+        Ok(Self::primary_or_unique_member_group(&groups, &canonical)?.cloned())
+    }
+
+    fn ensure_primary_available(&self, path: &str, group_id: Option<&str>) -> Result<()> {
+        if let Some(owner) = self.primary_group_for_path(path)? {
+            if !owner.legacy && Some(owner.id.as_str()) != group_id {
+                return Err(ProjectPrimaryConflict {
+                    owner_name: owner.name,
+                    path: path.to_string(),
+                }
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// Delete a stored project group record together with its group-scoped
@@ -288,17 +339,13 @@ impl Database {
             if canonical_paths.iter().any(|candidate| candidate == &path) {
                 continue;
             }
-            if self
-                .project_group_for_path(&path)?
-                .is_some_and(|group| !group.legacy)
-            {
-                return Err(anyhow!("folder already belongs to a project group: {path}"));
-            }
             canonical_paths.push(path);
         }
-        if canonical_paths.is_empty() {
-            return Err(anyhow!("project group requires at least one folder"));
-        }
+        let primary = canonical_paths
+            .first()
+            .ok_or_else(|| anyhow!("project group requires at least one folder"))?;
+        let transaction = self.conn.unchecked_transaction()?;
+        self.ensure_primary_available(primary, None)?;
 
         let now = now_ms();
         let roots = canonical_paths
@@ -316,7 +363,7 @@ impl Database {
         let group = ProjectGroupRecord {
             id: Uuid::new_v4().to_string(),
             name: name.to_string(),
-            primary_path: canonical_paths[0].clone(),
+            primary_path: primary.clone(),
             roots,
             created_at: now,
             updated_at: now,
@@ -327,6 +374,7 @@ impl Database {
             remote: None,
         };
         self.kv_set(GROUP_NAMESPACE, &group.id, &serde_json::to_value(&group)?)?;
+        transaction.commit()?;
         Ok(group)
     }
 
@@ -381,11 +429,6 @@ impl Database {
             if selected.iter().any(|candidate| candidate == &path) {
                 continue;
             }
-            if let Some(other) = self.project_group_for_path(&path)? {
-                if other.id != current.id && !other.legacy {
-                    return Err(anyhow!("folder already belongs to a project group: {path}"));
-                }
-            }
             selected.push(path);
         }
         let primary = match requested_primary {
@@ -398,6 +441,13 @@ impl Database {
             None if selected.iter().any(|path| path == &current_primary) => current_primary.clone(),
             None => return Err(anyhow!("the primary folder cannot be removed")),
         };
+        self.ensure_primary_available(&primary, Some(&current.id))?;
+        let other_roots: std::collections::HashSet<_> = self
+            .list_project_groups()?
+            .into_iter()
+            .filter(|group| !group.legacy && group.id != current.id)
+            .flat_map(|group| group.roots.into_iter().map(|root| root.path))
+            .collect();
         let mut ordered = vec![primary.clone()];
         ordered.extend(selected.into_iter().filter(|path| path != &primary));
 
@@ -423,7 +473,8 @@ impl Database {
             // otherwise the stale root detaches as before.
             let mut stale = Vec::new();
             for path in &removed {
-                if !Path::new(path).is_dir()
+                if (*path == current_primary || !other_roots.contains(*path))
+                    && !Path::new(path).is_dir()
                     && super::project_path_migration::project_path_owns_data(&self.conn, path)?
                 {
                     stale.push(path.to_string());
@@ -520,6 +571,9 @@ impl Database {
             // upgrading a project never silently discards user context.
             let mut merged_entries = Vec::new();
             for (root_index, path) in ordered.iter().enumerate() {
+                if other_roots.contains(path) {
+                    continue;
+                }
                 let memory = self.get_project_memory(path)?;
                 if let Some(entries) = memory.entries {
                     merged_entries.extend(entries.into_iter().map(|entry| {
@@ -598,6 +652,7 @@ impl Database {
         }
         // The primary moves to the first remaining root when it is removed.
         let primary = if current.primary_path == removed {
+            self.ensure_primary_available(&remaining[0], Some(&current.id))?;
             remaining[0].clone()
         } else {
             current.primary_path.clone()
@@ -772,7 +827,7 @@ impl Database {
         &self,
         path: &str,
     ) -> Result<Option<ProjectGroupContextRecord>> {
-        let Some(group) = self.project_group_for_path(path)? else {
+        let Some(group) = self.session_project_group_for_path(path)? else {
             return Ok(None);
         };
         if group.legacy {

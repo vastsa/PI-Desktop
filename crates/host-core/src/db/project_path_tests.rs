@@ -160,10 +160,7 @@ fn historical_group_case_alias_keeps_its_context_and_remains_addressable() {
     db.set_project_group_instructions(&group.id, "Preserve group instructions")
         .unwrap();
     let canonical = canonical_project_path(folder.to_str().unwrap()).unwrap();
-    let restored = db
-        .stored_project_group_for_path(&canonical)
-        .unwrap()
-        .unwrap();
+    let restored = db.primary_group_for_path(&canonical).unwrap().unwrap();
     assert_eq!(restored.id, group.id);
     assert_eq!(restored.primary_path, canonical);
     assert_eq!(

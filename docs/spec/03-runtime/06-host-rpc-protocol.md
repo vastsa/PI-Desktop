@@ -258,13 +258,19 @@ type ToolBudgetHealth = {
   every session attached to it, removing those sessions' transcript, scratch,
   and review files and the project's durable memory, and never touching the
   project folder on disk. Idempotent: an unknown path returns
-  `{ removed: false, sessionsRemoved: 0 }`. If the path belongs to a stored
-  project group, deletion detaches that root in the same flow; deleting the
-  primary promotes the first remaining root, and deleting the last root also
-  removes the group record. The call is refused (1008 / `CONFLICT`) while any
-  attached session has a running turn, before changing group membership, so a
-  live turn never loses the transcript it is writing and a rejected delete
-  leaves the project group unchanged.
+  `{ removed: false, sessionsRemoved: 0 }`. A single-path delete detaches the
+  root from its primary owner or its sole group, promoting the first remaining
+  root if available and removing the group record when the last root is deleted.
+  A path-only request cannot select between multiple secondary memberships.
+  Ambiguous removal or a group delete through a secondary returns
+  `CONFLICT` with `data.reason = "SHARED_ROOT"`. A blocked promotion includes
+  `data.ownerName` so the UI can identify the conflicting project.
+  With `deleteGroup: true`, pass the group's primary path. The host deletes its
+  group record, primary root record, and exclusive secondary root records.
+  Secondary roots used by another group keep their sessions, memory, scheduled
+  tasks, and project records. `removedPaths` reports only the targeted paths.
+  A running session or task on a targeted path blocks the operation before any
+  deletion (1008 / `CONFLICT`).
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory
@@ -276,19 +282,21 @@ type ToolBudgetHealth = {
   project. Existing path-only records are compatibility `legacy` groups.
 - `project.group.create({ name, folders })` — validates the display name and
   local directories, stores the ordered roots, and returns the new group
-  without changing the active workspace. A non-legacy root cannot belong to a
-  second group.
+  without changing the active workspace. A canonical local path can be
+  primary in one stored group and secondary in any number of groups. Existing
+  standalone legacy rows can be adopted by a named group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
 - `project.group.update({ groupId, name, folders, primary? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups. When the old root no longer
-  exists on disk, replacing the only root of a legacy or stored single-root
-  group instead relocates its existing project row: the canonical path and
+  are removed and the primary must be one of the submitted folders. A primary
+  claim held by another group returns 1008 / `CONFLICT` with `data.ownerName`.
+  This applies to creating, editing, and promotion during a single-root delete.
+  Detached roots keep their sessions. Unused detached paths are suppressed
+  as legacy projections. When the old root no longer exists on disk, replacing
+  the only root of a legacy or stored single-root group instead relocates its
+  existing project row. The canonical path and
   path-scoped memory move while the project id, chats, scheduled tasks, and
   group id remain stable. An empty shadow row at the new path is absorbed; a
   target with its own chats, tasks, or memory is rejected, and every database
@@ -297,20 +305,23 @@ type ToolBudgetHealth = {
   (first save the replacement next to the missing root, then save with only
   the replacement) relocates the same way when exactly one removed root is
   missing on disk and owns chats, tasks, or memory and the remaining root's
-  project owns none; otherwise removed roots detach as described above. When
-  the active workspace's project is relocated, the host moves the workspace to
-  the new path exactly as `workspace.set` does (hashline anchors are dropped
+  project owns none. A shared source path can relocate only from its primary
+  owner.
+  When a relocation affects the active workspace, the host moves it to the new
+  path as `workspace.set` does (hashline anchors are dropped
   and `currentProjectId` follows).
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores
   shared group instructions using a bounded host-owned value.
-- `project.group.context({ path })` — resolves the group containing a primary or
-  member root and returns its shared instructions and memory for runtime launch.
-  Legacy groups return no group context so the path-scoped compatibility APIs
-  remain authoritative. Builtin tools default to the primary root; absolute
-  paths under registered additional roots use the same canonical containment
-  resolver and never become arbitrary external access.
+- `project.group.context({ path })` — returns shared instructions and memory
+  for the primary owner, falling back to a sole secondary membership. Legacy
+  and ambiguous secondary paths use path-scoped context. Builtin tools default
+  to the session's workspace. Absolute paths under a registered root of the
+  resolved group use canonical containment under the normal session permission
+  mode.
+  Registering a shared folder grants only that root, including when its primary
+  owner has other registered folders.
 
 ### Secrets
 - `secrets.set`

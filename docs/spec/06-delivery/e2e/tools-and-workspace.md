@@ -560,6 +560,49 @@ journeys cover successful reads, saves and directory browsing.
   `sidebar-preferences.test.mjs`); rendered scenario Draft, with primary
   promotion covered by `node scripts/e2e-project-edit.mjs`
 
+## E2E-PROJECT-shared-secondary-roots
+
+- **Preconditions**: One project owns a folder as primary and has a saved chat
+  there. A second project has a different primary. A third project already
+  uses the first project's folder as a secondary root. An older chat is bound
+  to an exclusive secondary folder.
+- **Steps**:
+  1. In Settings → Projects, edit the second project and add the first
+     project's primary folder. Inspect its membership and access labels.
+     Remove the pending folder and add it again.
+  2. Try to save with the shared folder as primary. Keep it as a secondary
+     folder, save again, and reopen the editor.
+  3. Run an absolute-path Write in the shared folder from the second project's
+     session. Compare it with a Write in an unrelated root of the first project.
+     Open the older chat and check its group context and file references.
+  4. With both projects mapped for sync, compare their root identities.
+     In the LAN WebUI reverse project order, archive the owner and try sending
+     to its chat. Restore the owner. Try removing the borrowing project's
+     primary from the sidebar with the shared folder next in line.
+  5. Search for the first project's chat in Projects. Compare the two project
+     counts and conversation lists, then delete the second project while the
+     first project's chat has active work.
+- **Expected**: The editor names the primary owner and other secondary project.
+  The access hint appears while a new secondary folder is pending. It clears
+  when the folder is removed or marked primary. The primary conflict names the
+  owner, the secondary save succeeds, and reopening shows the folder memberships
+  without the access hint. The shared root permits in-place writes under the
+  session's permission mode, while an unrelated path follows the external-path
+  approval flow. The older chat still resolves its sole group's instructions,
+  memory, and roots. Search and totals include the shared root, with the chat
+  listed under its primary owner. Deleting the borrowing project
+  preserves the owner's project, session, and running turn. Sync keeps distinct
+  primary identities. The phone always lists the chat under its owner and
+  blocks sending while that owner is archived. A failed sidebar promotion
+  identifies the owner. On Windows a case-distinct secondary never inherits
+  the other spelling's private roots.
+- **Specs linked**: 03-runtime/06-host-rpc-protocol.md (Projects),
+  04-ux/08-component-spec.md (project editor).
+- **Acceptance**: C (project editing), D (workspace identity), F (persistence).
+- **Milestone**: M5
+- **Status**: Host RPC and archive model regressions, with the edit flow
+  exercised by the Electron project-edit probe.
+
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
 - **Preconditions**: A legacy or stored single-root local project has an idle

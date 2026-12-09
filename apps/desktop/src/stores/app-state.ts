@@ -331,7 +331,7 @@ export type AppState = {
    */
   deleteProject: (
     path: string,
-    options?: { paths?: readonly string[]; deleteGroup?: boolean },
+    options?: { deleteGroup?: boolean },
   ) => Promise<void>;
   toggleSessionPinned: (id: string) => void;
   toggleSessionArchived: (id: string) => void;
