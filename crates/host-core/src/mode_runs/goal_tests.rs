@@ -1,0 +1,288 @@
+//! The Goal layer on top of a run (issue #1995): the model's checkpoint
+//! (`GoalCheckpoint` → `goals.checkpoint`) and the structural evidence audit a
+//! Goal completion must pass. Neither replaces the run state machine nor the
+//! configured exit gates.
+
+use std::collections::BTreeMap;
+
+use serde_json::json;
+
+use super::model::*;
+use super::repository;
+use super::snapshot_tests::goal_snapshot;
+use super::tests::{
+    complete, configure, control_run, fixture, session, settle, start_run, Fixture,
+};
+use super::*;
+use crate::db::now_ms;
+use crate::session_goals::{self, CheckpointParams, GoalBudget, GoalStatus};
+
+/// The wire `errorCode` a failure maps to, without its detail.
+fn code(error: &anyhow::Error) -> String {
+    error
+        .to_string()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn goal_session(fx: &Fixture) -> String {
+    let sid = session(fx, "agent");
+    configure(&fx.db, &sid, "goal", Some(&goal_snapshot())).unwrap();
+    session_goals::start_goal(
+        &fx.db,
+        &sid,
+        "Make the suite pass",
+        None,
+        GoalBudget::default(),
+    )
+    .unwrap();
+    sid
+}
+
+fn checkpoint(
+    fx: &Fixture,
+    session_id: &str,
+    run_id: &str,
+    note: Option<&str>,
+    resume_in_minutes: Option<i64>,
+) -> anyhow::Result<session_goals::GoalCheckpoint> {
+    session_goals::checkpoint_goal(
+        &fx.db,
+        CheckpointParams {
+            session_id: session_id.into(),
+            run_id: run_id.into(),
+            note: note.map(str::to_string),
+            resume_in_minutes,
+        },
+    )
+}
+
+fn artifact(markdown: &str) -> Option<BTreeMap<String, String>> {
+    Some(BTreeMap::from([("goal".to_string(), markdown.to_string())]))
+}
+
+/// `(action, gate_index, passed, evidence)` of every gate the Host recorded.
+fn gate_rows(fx: &Fixture, run_id: &str) -> Vec<(String, i64, Option<i64>, Option<String>)> {
+    let conn = fx.db.conn();
+    let mut statement = conn
+        .prepare(
+            "SELECT action, gate_index, passed, evidence FROM mode_gate_results
+             WHERE run_id = ?1 ORDER BY id",
+        )
+        .unwrap();
+    let rows = statement
+        .query_map([run_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    rows
+}
+
+const INSUFFICIENT: &str = "# Objective\nship it\n# Acceptance criteria\n\
+    - the suite passes\n- the tray opens\n# Evidence\n- the suite ran\n";
+const SUFFICIENT: &str = "# Objective\nship it\n# Acceptance criteria\n\
+    - the suite passes\n- the tray opens\n# Evidence\n\
+    - `cargo test`: 42 passed\n- launched the app and opened the tray\n";
+
+#[test]
+fn a_checkpoint_mirrors_usage_pauses_the_run_and_schedules_the_resumption() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    // One finished turn is what the goal must count.
+    let settled = settle(&fx, &run, "t1", TurnOutcome::Completed);
+    assert!(settled.continue_run);
+    let before = now_ms();
+
+    let checked = checkpoint(&fx, &sid, &run.id, Some("waiting for the build"), Some(30)).unwrap();
+    assert_eq!(checked.run.state, RunState::Paused);
+    assert_eq!(checked.goal.turns_used, 1);
+    assert_eq!(checked.goal.tokens_used, 100);
+    assert_eq!(checked.goal.last_run_id.as_deref(), Some(run.id.as_str()));
+    assert_eq!(checked.goal.revision, 1, "a checkpoint is not a goal edit");
+    let due = checked.goal.next_due_at.expect("a resumption is scheduled");
+    let window = 30 * 60_000;
+    assert!(
+        (before + window..=now_ms() + window).contains(&due),
+        "due {due} is not 30 minutes after {before}"
+    );
+
+    // The same run cannot count its usage twice, and no deadline means never.
+    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    assert_eq!(again.goal.turns_used, 1);
+    assert_eq!(again.goal.tokens_used, 100);
+    assert_eq!(again.goal.next_due_at, None);
+}
+
+#[test]
+fn a_checkpoint_stores_its_note_and_keeps_the_previous_one_when_omitted() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    assert_eq!(
+        session_goals::read_goal(&fx.db, &sid)
+            .unwrap()
+            .unwrap()
+            .last_note,
+        None
+    );
+
+    let checked = checkpoint(&fx, &sid, &run.id, Some("waiting for the build"), Some(5)).unwrap();
+    assert_eq!(
+        checked.goal.last_note.as_deref(),
+        Some("waiting for the build")
+    );
+    assert_eq!(checked.goal.revision, 1, "a note is not a goal edit");
+    // The note is persisted, not only echoed back in the answer.
+    assert_eq!(
+        session_goals::read_goal(&fx.db, &sid)
+            .unwrap()
+            .unwrap()
+            .last_note
+            .as_deref(),
+        Some("waiting for the build")
+    );
+
+    // An omitted or blank note keeps the last statement instead of clearing it.
+    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    assert_eq!(
+        again.goal.last_note.as_deref(),
+        Some("waiting for the build")
+    );
+    let blank = checkpoint(&fx, &sid, &run.id, Some("   "), None).unwrap();
+    assert_eq!(
+        blank.goal.last_note.as_deref(),
+        Some("waiting for the build")
+    );
+}
+
+#[test]
+fn a_checkpoint_needs_an_active_goal_and_its_own_open_run() {
+    let fx = fixture();
+    let without_goal = session(&fx, "agent");
+    configure(&fx.db, &without_goal, "goal", Some(&goal_snapshot())).unwrap();
+    let run = start_run(&fx, &without_goal, "t1").run;
+    let error = checkpoint(&fx, &without_goal, &run.id, None, None).unwrap_err();
+    assert_eq!(code(&error), "GOAL_NOT_FOUND");
+
+    let sid = goal_session(&fx);
+    let other = start_run(&fx, &sid, "t1").run;
+    let error = checkpoint(&fx, &sid, "no-such-run", None, None).unwrap_err();
+    assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
+    // Another session's run is not this goal's run.
+    let foreign = session(&fx, "agent");
+    configure(&fx.db, &foreign, "goal", Some(&goal_snapshot())).unwrap();
+    let foreign_run = start_run(&fx, &foreign, "t1").run;
+    let error = checkpoint(&fx, &sid, &foreign_run.id, None, None).unwrap_err();
+    assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
+    // A closed run leaves the goal without a resumption.
+    control_run(&fx, &other, ControlAction::Stop).unwrap();
+    let error = checkpoint(&fx, &sid, &other.id, None, None).unwrap_err();
+    assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
+}
+
+#[test]
+fn a_paused_goal_cannot_be_checkpointed() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    session_goals::set_goal_status(&fx.db, &sid, GoalStatus::Paused, goal.revision).unwrap();
+    let error = checkpoint(&fx, &sid, &run.id, None, None).unwrap_err();
+    assert_eq!(code(&error), "GOAL_NOT_FOUND");
+}
+
+#[test]
+fn a_checkpoint_validates_its_note_and_its_resume_window() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+
+    let long = "x".repeat(session_goals::MAX_NOTE_CHARS + 1);
+    let error = checkpoint(&fx, &sid, &run.id, Some(&long), None).unwrap_err();
+    assert_eq!(code(&error), "GOAL_INVALID_ARGUMENT");
+    for minutes in [0, session_goals::MAX_RESUME_MINUTES + 1] {
+        let error = checkpoint(&fx, &sid, &run.id, None, Some(minutes)).unwrap_err();
+        assert_eq!(code(&error), "GOAL_INVALID_ARGUMENT");
+    }
+    // Nothing was written: the run still runs, no deadline is pending and the
+    // refused note was not stored.
+    let open = open_run(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(open.state, RunState::Running);
+    assert_eq!(open.revision, run.revision);
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(goal.next_due_at, None);
+    assert_eq!(goal.last_note, None);
+}
+
+#[test]
+fn a_goal_completion_without_evidence_per_criterion_is_refused() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+
+    let error = complete(&fx, &run, "t1", artifact(INSUFFICIENT)).unwrap_err();
+    assert_eq!(code(&error), "MODE_EVIDENCE_INSUFFICIENT");
+    // The run stays open and untouched: the model must add evidence and retry.
+    let open = open_run(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(open.state, RunState::Running);
+    assert_eq!(open.revision, run.revision);
+    assert!(
+        open.retry_counts.is_empty(),
+        "the audit is not a gate retry"
+    );
+    let rows = gate_rows(&fx, &run.id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].2, Some(0), "the refused audit is recorded");
+    let evidence = rows[0].3.clone().unwrap();
+    assert!(evidence.starts_with("verdict=insufficient;"), "{evidence}");
+
+    let outcome = complete(&fx, &run, "t1", artifact(SUFFICIENT)).unwrap();
+    assert_eq!(outcome.status, StageStatus::Finished);
+    let rows = gate_rows(&fx, &run.id);
+    let audit = &rows[rows.len() - 2];
+    assert_eq!(audit.0, "require");
+    assert_eq!(audit.2, Some(1));
+    let evidence = audit.3.clone().unwrap();
+    assert!(evidence.starts_with("verdict=reported;"), "{evidence}");
+    assert!(
+        evidence.contains("not independent verification"),
+        "{evidence}"
+    );
+    assert!(evidence.len() <= repository::MAX_EVIDENCE_BYTES);
+}
+
+#[test]
+fn a_custom_mode_completion_is_not_audited() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    let snapshot = json!({
+        "version": 1, "id": "scribed", "label": "Scribed", "description": "",
+        "permission": "agent", "prompt": "", "source": "user",
+        "artifacts": [{ "id": "plan", "path": ".pi/flow/{{run.id}}.md",
+                        "requiredHeadings": ["Plan", "Risks"] }],
+        "budget": { "maxTurns": 20, "maxTokens": null },
+        "returnTo": "agent",
+        "stages": [{ "id": "draft", "permission": "agent", "loop": false,
+                     "exit": [{ "kind": "require", "artifact": "plan",
+                                "onFail": { "retries": 1 } }] }]
+    });
+    configure(&fx.db, &sid, "scribed", Some(&snapshot)).unwrap();
+    let run = start_run(&fx, &sid, "t1").run;
+    // Two criteria and one evidence line would fail the Goal audit; this mode
+    // has no Goal semantics, so it does not run.
+    let markdown = "# Plan\n# Risks\n";
+    let plan = Some(BTreeMap::from([("plan".to_string(), markdown.to_string())]));
+    let outcome = complete(&fx, &run, "t1", plan).unwrap();
+    assert_eq!(outcome.status, StageStatus::Finished);
+    assert!(gate_rows(&fx, &run.id).iter().all(|row| !row
+        .3
+        .as_deref()
+        .unwrap_or_default()
+        .contains("verdict=")));
+}

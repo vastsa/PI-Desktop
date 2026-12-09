@@ -280,6 +280,10 @@ import {
   type ModeGateRunResult,
 } from "./modes/complete-stage-tool.js";
 import { createHostModeArtifactReader } from "./modes/mode-artifact-reader.js";
+import {
+  GOAL_CHECKPOINT_TOOL_NAME,
+  createGoalCheckpointTool,
+} from "./modes/goal-checkpoint-tool.js";
 import type { ModeArtifactReader } from "./modes/stage-brief.js";
 import { agentThinkingLevel, clampThinkingLevel, omitThinkingModel } from "./thinking-level.js";
 import {
@@ -4440,6 +4444,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
+      // Only the builtin Goal may park its own run: the checkpoint pauses the
+      // run and asks the Host to come back later (issue #1995).
+      ...(this.mode === "goal" && this.modeState.modeTurn
+        ? [this.buildGoalCheckpointTool()]
+        : []),
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
@@ -4655,6 +4664,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name === SUBAGENT_SEND_TOOL_NAME ||
       // A stage's completion must never hide behind ToolSearch.
       name === COMPLETE_STAGE_TOOL_NAME ||
+      // Parking a goal must not hide behind ToolSearch either.
+      name === GOAL_CHECKPOINT_TOOL_NAME ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
       (this.modeState.isAgentLevel()
@@ -4820,6 +4831,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const error = { ...classifyAgentError(new Error(failure.message)), code: failure.code, retriable: false };
         this.finalizeCurrentAssistant("error", error);
         this.emit({ type: "error", error });
+      },
+    });
+  }
+
+  /** `GoalCheckpoint` for the goal run turn this prompt claimed (issue #1995). */
+  private buildGoalCheckpointTool(): AgentTool {
+    return createGoalCheckpointTool({
+      host: this.host,
+      sessionId: this.sessionId,
+      context: () => {
+        const modeTurn = this.modeState.activeTurn;
+        return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
+      },
+      endTurn: () => {
+        this.gracefulStopRequested = true;
       },
     });
   }

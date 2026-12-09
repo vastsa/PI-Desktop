@@ -23,6 +23,7 @@ import type {
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
+import { landGoalAfterStart } from "./goal-landing";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -156,6 +157,20 @@ export function createModeRunCoordinator(deps: {
         claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
+        // The run is what the user started; the session's durable goal — what
+        // the composer bar shows and a resumption resumes — is recorded right
+        // after it, from the same objective and budget (#1995).
+        if (claim.claimed && claim.run) {
+          await landGoalAfterStart(
+            { getHost: deps.getHost, logger: deps.logger },
+            {
+              sessionId: input.sessionId,
+              objective: claim.run.input,
+              maxTurns: claim.run.maxTurns,
+              maxTokens: claim.run.maxTokens,
+            },
+          );
+        }
       } else if (!run) {
         if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         selected = await this.definitionForPrompt(sessionMode);

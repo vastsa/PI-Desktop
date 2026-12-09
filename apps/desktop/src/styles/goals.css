@@ -1,0 +1,189 @@
+/*
+ * The session's durable goal bar in the composer dock stack (issue #1995).
+ * It sits above the mode-run bar and reuses the same composer plate, so the
+ * light and dark themes come from the token layer and nothing here names a
+ * colour or a font size of its own.
+ */
+
+.goal-bar {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-composer);
+  box-shadow: var(--ds-shadow-composer);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-compact);
+}
+
+.goal-bar-summary {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+/* Status dot: the same signal as the badge, readable before the label. */
+.goal-bar-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-faint);
+}
+
+.goal-bar[data-status="active"] .goal-bar-dot {
+  background: var(--ds-success);
+}
+
+.goal-bar[data-status="achieved"] .goal-bar-dot {
+  background: var(--ds-success);
+}
+
+.goal-bar[data-status="paused"] .goal-bar-dot,
+.goal-bar[data-status="abandoned"] .goal-bar-dot {
+  background: var(--ds-text-muted);
+}
+
+.goal-bar-status {
+  flex: 0 0 auto;
+}
+
+/* Collapsed objective: one line, ellipsized; the full text is in the title and
+   in the expanded details. */
+.goal-bar-objective {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-bar-turns {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-bar-actions {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.goal-bar-confirm {
+  color: var(--ds-text-primary);
+}
+
+/* Expanded details: full width under the summary row. */
+.goal-bar-details {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.goal-bar-facts {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.goal-bar-fact {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.goal-bar-fact dt {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+}
+
+.goal-bar-fact dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-bar-objective-full,
+.goal-bar-acceptance {
+  white-space: pre-wrap;
+}
+
+/* Self-reported evidence: quiet, but not hidden or dismissible. */
+.goal-bar-evidence {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+}
+
+/* Inline goal editor: full width under the summary row. */
+.goal-edit {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.goal-edit-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+}
+
+.goal-edit-objective textarea {
+  resize: vertical;
+}
+
+.goal-edit-budget {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 160px));
+  gap: 8px;
+}
+
+.goal-edit-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.goal-edit-hint {
+  margin-right: auto;
+  color: var(--ds-text-muted);
+}
+
+.goal-edit-hint[role="alert"] {
+  color: var(--ds-error);
+}

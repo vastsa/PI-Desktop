@@ -10,7 +10,7 @@
 //! #2141 by new-Beginner (`goals/*`), generalized from one autonomous goal to
 //! staged definitions with gates.
 
-mod artifacts;
+pub(crate) mod artifacts;
 mod budget;
 mod completion_report;
 mod engine;
@@ -27,7 +27,10 @@ pub use engine::{
     verify_gate_command, PreparedMode,
 };
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
-pub use model::{CompleteStageParams, GateResultParams, ModeRun, SessionParams, StartParams};
+pub use model::{
+    CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, SessionParams,
+    StartParams,
+};
 pub use policy::{authorization, tool_policy, tool_policy_conn, Authorization, ToolPolicy};
 pub use return_mode::settle_return;
 
@@ -67,3 +70,6 @@ mod elapsed_tests;
 
 #[cfg(test)]
 mod completion_report_tests;
+
+#[cfg(test)]
+mod goal_tests;

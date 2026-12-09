@@ -3341,6 +3341,29 @@ reasoning-level control.
   The run status bar remains visible and its controls target the Host run.
   A newer picker selection is not overwritten by a delayed send response;
   queued model/thinking/permission changes are retained.
+- The session's goal bar is the first row of the composer stack, above the
+  mode-run status bar: the goal outlives the run that carries it. It renders
+  nothing when the session has no goal, so every non-Goal session keeps the
+  composer it had. Collapsed it is one line: a status dot and badge
+  (`active` / `paused` / `achieved` / `abandoned`), the objective on one line
+  with the full text in `title`, `turns_used` (or `used/max` once the goal has
+  a turn budget), then Expand, Pause or Resume, Edit and Clear.
+- Expanded, the goal bar adds the full objective, the acceptance criteria when
+  the goal has any, both budget limits, the usage so far, and one sentence that
+  stays literal in every locale: completion evidence is self-reported by the
+  model, the host only audits its structure, and that is not an independent
+  verification.
+- A final goal (`achieved` / `abandoned`) shows its status and Clear only, never
+  an edit, pause or resume: the Host's status machine cannot reopen it. Clear
+  asks for confirmation in the row before the goal is removed.
+- Edit opens the inline editor for the objective, the acceptance criteria and
+  both budget limits, and saves with the revision that was on screen. A conflict
+  says the goal changed and offers Reload instead of retrying silently. When the
+  session has an open Goal run, the same save also gives that run the new
+  objective, so the next turn works on it.
+- Every goal control is keyboard reachable and named by a localized label; the
+  details toggle carries `aria-expanded` and `aria-controls`, and no label is
+  hard-coded.
 - The mode-run status bar shows elapsed immediately after completed/max rounds.
   Show every nonzero day/hour/minute/second unit, or zero seconds; do not wrap
   days into a clock or pad unused units. Visible units are always `d`, `h`, `m`
