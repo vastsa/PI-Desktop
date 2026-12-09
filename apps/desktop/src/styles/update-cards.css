@@ -1,0 +1,924 @@
+/*
+  Release update cards — the surface that replaced the announcement dialog.
+
+  A dialog, but not a task dialog: a scrim blocks the shell underneath, the
+  cards sit centred above it, and the rail is the only way forward or out. It
+  stays below the app dialog layer (z 40), so Settings and the startup guide
+  still open above it; the host unmounts the cards while one of those is up and
+  brings them back on the same card afterwards.
+
+  Cards swap in place: the frame, the rail and the scrim never move, and only
+  the content column fades. No stacked-card peek, no slide, no flash.
+
+  Every value here comes from tokens.css. The preview stages deliberately copy
+  the geometry of the surface they describe (composer shell, thinking row,
+  browser chrome, file list, memory panels) so a card shows the real thing.
+*/
+
+.update-cards-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 35; /* below --z-dialog (40); above page content */
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+/* The shell behind is not reachable while a card is up. */
+.update-cards-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--ds-scrim);
+}
+
+.update-cards {
+  position: relative;
+  outline: none;
+}
+
+.update-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  width: min(520px, calc(100vw - 48px));
+  height: min(584px, calc(100vh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: var(--ds-shadow-dialog);
+}
+
+.update-card-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--ds-border-subtle);
+  animation: update-card-fade var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+@keyframes update-card-fade {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+
+/* ---------------------------------------------------------------- stage */
+
+.update-card-stage {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  height: 272px;
+  padding: 36px 18px 18px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  background:
+    radial-gradient(110% 90% at 24% 0%, color-mix(in oklab, var(--ds-text-primary) 7%, transparent), transparent 66%),
+    var(--ds-bg-inset);
+}
+
+.update-card-state {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-bg-primary) 84%, transparent);
+  color: var(--ds-text-muted);
+  font-size: var(--text-3xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ----------------------------------------------------------------- copy */
+
+.update-card-copy {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 22px 0;
+}
+
+.update-card-tag {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-wide);
+}
+
+.update-card-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-heading);
+}
+
+.update-card-paragraph {
+  margin: 0;
+  max-width: 46ch;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
+}
+
+.update-card-credit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  margin: 10px 0 0;
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+}
+
+.update-card-credit-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ds-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ds-border-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.update-card-credit-link:hover {
+  color: var(--ds-text-primary);
+}
+
+.update-card-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding: 12px 18px 16px 22px;
+}
+
+.update-card-foot-hint {
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+}
+
+.update-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.update-card-action:hover {
+  background: var(--ds-bg-active);
+}
+
+/* ----------------------------------------------------------------- rail */
+
+.update-card-rail {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0;
+  background: color-mix(in oklab, var(--ds-text-primary) 2.5%, transparent);
+}
+
+.update-card-nav {
+  display: flex;
+  flex-direction: column;
+  margin: 0 6px;
+}
+
+/* Two touching buttons: Up only walks back, Down becomes Close on the end. */
+.update-card-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-bg-elevated-opaque);
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.update-card-nav-btn:first-child {
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  border-bottom: 0;
+}
+
+.update-card-nav-btn:last-child {
+  border-radius: 0 0 var(--radius-xs) var(--radius-xs);
+}
+
+.update-card-nav-btn:hover:not(:disabled) {
+  background: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+}
+
+.update-card-nav-btn:disabled {
+  color: var(--ds-text-faint);
+  opacity: 0.4;
+  cursor: default;
+}
+
+.update-card-nav-btn.is-close {
+  color: var(--ds-text-primary);
+}
+
+.update-card-segments {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.update-card-segment {
+  width: 3px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-text-primary) 14%, transparent);
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.update-card-segment.is-current {
+  background: var(--ds-text-primary);
+}
+
+.update-card-count {
+  padding-bottom: 2px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-3xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ============================================================ previews */
+
+/* Composer: the real shell, its placeholder rotation and the live metrics. */
+.update-card-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-card-composer-shell {
+  overflow: hidden;
+  padding: 12px 14px 10px;
+  border-radius: var(--radius-2xl);
+  background: var(--ds-bg-composer);
+  box-shadow: var(--ds-shadow-composer);
+}
+
+.update-card-composer-input {
+  position: relative;
+  min-height: 46px;
+  padding-top: 2px;
+}
+
+.update-card-composer-placeholder {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  opacity: 0.72;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.update-card-composer-placeholder.is-rotating {
+  animation: update-card-placeholder-in var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+@keyframes update-card-placeholder-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 0.72; transform: translateY(0); }
+}
+
+.update-card-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.update-card-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.update-card-composer-send {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-primary);
+  color: var(--ds-bg-elevated-opaque);
+}
+
+/* Thinking: one committed excerpt in the header, the body folds away. */
+.update-card-thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-card-thinking-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  min-height: 24px;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm-plus);
+}
+
+.update-card-thinking-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ds-text-muted);
+}
+
+.update-card-thinking-name {
+  flex: none;
+  font-weight: var(--font-weight-medium);
+  color: var(--ds-text-secondary);
+}
+
+.update-card-thinking-excerpt {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: update-card-excerpt-commit 300ms var(--motion-ease-out);
+}
+
+@keyframes update-card-excerpt-commit {
+  from { opacity: 0.65; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.update-card-thinking-caret {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  color: var(--ds-text-faint);
+}
+
+.update-card-thinking-body {
+  overflow: hidden;
+  max-height: 180px;
+  margin: 2px 0 6px 19px;
+  padding-left: 10px;
+  border-left: 1px solid var(--ds-border-strong);
+  transition: max-height var(--motion-duration-slow) var(--motion-ease-standard),
+    opacity var(--motion-duration-normal) var(--motion-ease-standard),
+    margin var(--motion-duration-slow) var(--motion-ease-standard);
+}
+
+.update-card-thinking-body.is-collapsed {
+  max-height: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  opacity: 0;
+}
+
+.update-card-thinking-prose {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+/* Browser: tabs, toolbar with the per-tab mute, and a page sliver. */
+.update-card-browser {
+  display: flex;
+  flex-direction: column;
+}
+
+.update-card-browser-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.update-card-browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-border-subtle);
+  border-bottom: 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: color-mix(in oklab, var(--ds-bg-primary) 70%, transparent);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.update-card-browser-tab.is-active {
+  border-color: var(--ds-border-strong);
+  background: color-mix(in oklab, var(--ds-bg-primary) 95%, transparent);
+  color: var(--ds-text-primary);
+}
+
+.update-card-browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-bg-primary) 95%, transparent);
+}
+
+.update-card-browser-url {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-text-primary) 6%, transparent);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Same rule as the real toolbar: audible tints the glyph, pressed fills it. */
+.update-card-browser-mute {
+  display: grid;
+  place-items: center;
+  width: var(--ds-control-size);
+  height: var(--ds-control-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+}
+
+.update-card-browser-mute[data-audible="true"] {
+  color: var(--ds-text-primary);
+}
+
+.update-card-browser-mute[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--ds-text-primary) 12%, transparent);
+  color: var(--ds-text-primary);
+}
+
+.update-card-browser-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-bg-primary) 88%, transparent);
+}
+
+.update-card-browser-cover {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xs);
+  background:
+    radial-gradient(90% 90% at 30% 20%, color-mix(in oklab, var(--ds-text-primary) 30%, transparent), transparent 70%),
+    var(--ds-bg-chip);
+}
+
+.update-card-browser-meta {
+  min-width: 0;
+}
+
+.update-card-browser-title {
+  color: var(--ds-text-primary);
+  font-size: var(--text-md);
+}
+
+.update-card-browser-sub {
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+}
+
+.update-card-browser-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 20px;
+  margin-left: auto;
+}
+
+.update-card-browser-bars span {
+  width: 3px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-primary);
+  opacity: 0.85;
+  animation: update-card-bar 900ms var(--motion-ease-standard) infinite alternate;
+}
+
+.update-card-browser-bars span:nth-child(2) { animation-delay: 120ms; }
+.update-card-browser-bars span:nth-child(3) { animation-delay: 260ms; }
+.update-card-browser-bars span:nth-child(4) { animation-delay: 60ms; }
+.update-card-browser-bars span:nth-child(5) { animation-delay: 320ms; }
+
+@keyframes update-card-bar {
+  from { height: 4px; }
+  to { height: 18px; }
+}
+
+.update-card-browser-player.is-muted .update-card-browser-bars span {
+  height: 4px;
+  opacity: 0.35;
+  animation-play-state: paused;
+}
+
+.update-card-browser-tracks {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.update-card-browser-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-text-primary) 4%, transparent);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.update-card-browser-track b {
+  color: var(--ds-text-secondary);
+  font-weight: var(--font-weight-medium);
+}
+
+/* Files: the allowed row is the point of the card. */
+.update-card-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-card-files-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+.update-card-files-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-md);
+}
+
+.update-card-files-row.is-allowed {
+  background: color-mix(in oklab, var(--ds-success) 12%, transparent);
+  color: var(--ds-text-primary);
+  animation: update-card-row-in 600ms var(--motion-ease-out) both;
+}
+
+@keyframes update-card-row-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.update-card-files-badge {
+  margin-left: auto;
+  color: var(--ds-success);
+  font-size: var(--text-2xs);
+}
+
+.update-card-files-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px dashed var(--ds-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* Memory page: the list reads, the read view follows. */
+.update-card-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-card-memory-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-card-memory-title {
+  color: var(--ds-text-primary);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.update-card-memory-scope {
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+}
+
+.update-card-memory-create {
+  display: inline-flex;
+  margin-left: auto;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-full);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.update-card-memory-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 8px;
+}
+
+.update-card-memory-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-card-memory-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.update-card-memory-entry b {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.update-card-memory-entry span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.update-card-memory-entry.is-active {
+  background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent);
+  color: var(--ds-text-secondary);
+}
+
+.update-card-memory-entry.is-active b {
+  color: var(--ds-text-primary);
+}
+
+.update-card-memory-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-bg-primary) 88%, transparent);
+}
+
+.update-card-memory-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.update-card-memory-detail-head b {
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.update-card-memory-edit {
+  display: inline-flex;
+  margin-left: auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+}
+
+.update-card-memory-body {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  animation: update-card-fade var(--motion-duration-fast) var(--motion-ease-out) both;
+}
+
+/* Memory policy: a level fills, is compacted, and has room again. */
+.update-card-compaction {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-card-compaction-policy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+}
+
+.update-card-compaction-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-3xs);
+}
+
+.update-card-compaction-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+}
+
+.update-card-compaction-model {
+  display: inline-flex;
+  margin-left: auto;
+  align-items: center;
+  gap: 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+}
+
+.update-card-compaction-bar {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-text-primary) 10%, transparent);
+}
+
+.update-card-compaction-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ds-text-primary);
+  transition:
+    width var(--motion-duration-normal) var(--motion-ease-standard),
+    background var(--motion-duration-normal) var(--motion-ease-standard);
+}
+
+.update-card-compaction[data-phase="compacted"] .update-card-compaction-fill {
+  background: var(--ds-success);
+}
+
+.update-card-compaction-usage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-card-compaction-pct {
+  color: var(--ds-text-secondary);
+}
+
+.update-card-compaction-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-text-primary) 5%, transparent);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  transition: color var(--motion-duration-normal) var(--motion-ease-standard);
+}
+
+.update-card-compaction-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-faint);
+}
+
+.update-card-compaction[data-phase="full"] .update-card-compaction-dot {
+  background: var(--ds-text-primary);
+}
+
+.update-card-compaction[data-phase="compacted"] .update-card-compaction-dot {
+  background: var(--ds-success);
+}
+
+.update-card-compaction-limits {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-3xs);
+}
+
+.update-card-compaction-note {
+  margin-left: auto;
+  color: var(--ds-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-card-main,
+  .update-card-memory-body,
+  .update-card-composer-placeholder.is-rotating,
+  .update-card-thinking-excerpt,
+  .update-card-files-row.is-allowed {
+    animation-duration: 1ms;
+  }
+
+  .update-card-compaction-fill,
+  .update-card-thinking-body {
+    transition-duration: 1ms;
+  }
+
+  .update-card-browser-bars span {
+    animation: none;
+    height: 12px;
+  }
+}

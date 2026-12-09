@@ -5460,3 +5460,21 @@ See ADR 0344.
   every spelling and asks for `path` alone. Identical values still fold.
 - Transcripts recorded earlier keep their meaning: the compaction file-op
   collector still reads `path` first, which is how those calls ran.
+
+## 2026-12-09 — Release notes ship as update cards, not an announcement modal (D691)
+
+- A release's user-visible changes are a card group over the shell, one card at
+  a time: *Down* walks forward and only becomes *Close* on the last card, so a
+  release cannot be retired before it was read. It is a dialog — a scrim blocks
+  the shell and Tab stays inside — while the startup guide and Settings still
+  open above it (the cards are unmounted meanwhile and return on the same card).
+  Stepping to the next card fades the content in place; there is no stacked-card
+  peek and no slide.
+- Each release that ships cards is listed in Settings → About (version, card
+  count, *Open*), newest first and capped at five; versions coexist and a
+  release without cards has no row. The automatic first-show stays once per
+  release.
+- The announcement dialog, its Markdown catalog and its startup priority are
+  removed. The seen record keeps the old `pi.desktop.announcement` key, so a
+  release already announced is not repeated as cards. See
+  `docs/spec/04-ux/05-onboarding.md` §4–§5.

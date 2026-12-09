@@ -1,22 +1,11 @@
 /*
-  Startup overlays — the first-launch guide and the release announcement.
-  Both sit on the shared dialog layer (z 40) like Settings; only one of the
-  three is ever mounted (features/startup/AppOverlayHost).
+  Startup overlays — the first-launch guide. It sits on the shared dialog
+  layer (z 40) like Settings; AppOverlayHost picks the one that is mounted.
+  Release notes are not a dialog and live in update-cards.css.
 */
 
-.startup-guide-overlay,
-.app-announcement-overlay {
+.startup-guide-overlay {
   z-index: 40;
-}
-
-.app-announcement-dialog {
-  display: flex;
-  width: min(100%, 560px);
-  max-height: min(86vh, 720px);
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-  color: var(--ds-text-primary);
 }
 
 /* Fixed frame: the model step embeds the full Settings destination, and the
@@ -31,8 +20,7 @@
   color: var(--ds-text-primary);
 }
 
-.startup-guide-header,
-.app-announcement-header {
+.startup-guide-header {
   display: flex;
   flex: 0 0 auto;
   align-items: flex-start;
@@ -53,8 +41,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.startup-guide-heading h2,
-.app-announcement-header h2 {
+.startup-guide-heading h2 {
   margin: 0;
   color: var(--ds-text-primary);
   font-size: var(--text-lg);
@@ -69,8 +56,7 @@
   line-height: var(--leading-body);
 }
 
-.startup-guide-body,
-.app-announcement-body {
+.startup-guide-body {
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
@@ -78,8 +64,7 @@
   padding: 4px 24px 16px;
 }
 
-.startup-guide-footer,
-.app-announcement-footer {
+.startup-guide-footer {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -256,13 +241,6 @@
   max-width: 60%;
 }
 
-.app-announcement-body img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  border-radius: var(--radius-md);
-}
-
 @media (max-width: 720px) {
   .startup-guide-launcher {
     grid-template-columns: minmax(0, 1fr);
@@ -274,18 +252,15 @@
 }
 
 @media (max-width: 560px) {
-  .startup-guide-overlay,
-  .app-announcement-overlay {
+  .startup-guide-overlay {
     padding: 12px;
   }
 
-  .startup-guide-header,
-  .app-announcement-header {
+  .startup-guide-header {
     padding: 16px 16px 10px;
   }
 
-  .startup-guide-body,
-  .app-announcement-body {
+  .startup-guide-body {
     padding: 4px 16px 12px;
   }
 }
