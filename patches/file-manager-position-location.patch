@@ -1,0 +1,907 @@
+diff --git a/main.js b/main.js
+index a0fdb5a..012dd9d 100644
+--- a/main.js
++++ b/main.js
+@@ -2845,7 +2845,14 @@ async function handleRead(payload) {
+     mtimeMs: stat.mtimeMs,
+     git: await gitInfoFor(abs, rel),
+   };
+-  const extension = path.extname(rel).toLowerCase();
++  let extension = path.extname(rel).toLowerCase();
++  // Host attachment MIME only selects an existing bounded reader after path validation.
++  // Never reinterpret ordinary project files or expand the supported MIME allowlist.
++  if (!extension && payload?.external === true && typeof payload.mimeType === "string" && payload.mimeType.length <= 255) {
++    const mime = payload.mimeType.split(";", 1)[0].trim().toLowerCase();
++    extension = mime === "application/pdf" ? ".pdf" :
++      [...IMAGE_MIME, ...MEDIA_MIME].find(([, type]) => type === mime)?.[0] ?? "";
++  }
+ 
+   // 数据库：只读 100 字节的头部就能认出它，所以这一支**不做体积限制**——
+   // 几百 MB 的 .db 也会在这里秒开（真正的取数走 fm.sqlite.*，一次只拿一页）。
+diff --git a/tests/electron/verify-doc-tabs.cjs b/tests/electron/verify-doc-tabs.cjs
+index cc336b6..af858b7 100644
+--- a/tests/electron/verify-doc-tabs.cjs
++++ b/tests/electron/verify-doc-tabs.cjs
+@@ -14,12 +14,13 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+   const disk = file => fs.readFile(path.join(project, file), 'utf8');
+   let app;
+   try {
+-    for (const dir of ['left', 'right']) await fs.mkdir(path.join(project, dir), { recursive: true });
++    for (const dir of ['left', 'right', 'late']) await fs.mkdir(path.join(project, dir), { recursive: true });
+     await fs.writeFile(path.join(project, left), 'left original');
+     await fs.writeFile(path.join(project, right), 'right original');
+     await fs.writeFile(path.join(project, md), '# Synthetic notes');
++    await fs.writeFile(path.join(project, 'late/next.txt'), 'late document');
+     app = await _electron.launch({ executablePath: electron, args: [path.join(__dirname, 'main.cjs')], env: {
+-      ...process.env, PDF_FIXTURE_DIR: project, PDF_PROFILE_DIR: path.join(temp, 'profile'),
++      ...process.env, FM_LOADING_TEST: '1', PDF_FIXTURE_DIR: project, PDF_PROFILE_DIR: path.join(temp, 'profile'),
+       PDF_PLUGIN_DIR: process.env.PDF_PLUGIN_DIR || path.resolve(__dirname, '../..'),
+     } });
+     const page = await app.firstWindow();
+@@ -53,6 +54,17 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+       assert.equal(await strip.getByRole('tab', { selected: true }).count(), 1);
+     };
+ 
++    const rootGate = JSON.stringify(['fm.list', '']);
++    // The real gate lives in Main. Poll it over Playwright, without renderer test channels.
++    const pendingGate = async key => {
++      const deadline = Date.now() + 10000;
++      while (!(await app.evaluate((_, key) => global.loadingGate.entered(key), key))) {
++        assert(Date.now() < deadline, 'bridge gate was not reached');
++        await page.evaluate(() => new Promise(requestAnimationFrame));
++      }
++    };
++    await pendingGate(rootGate);
++    await app.evaluate((_, key) => global.loadingGate.release(key), rootGate);
+     await row('left').click(); await row(left).click();
+     await edit('left original', 'left draft');
+     await row('right').click(); await row(right).click();
+@@ -111,8 +123,36 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
+     assert.equal(await disk(right), 'right original');
+     await close(right); await choose('Discard');
+     assert.deepEqual(errors, []);
++    // A new host click must reactivate the cached document, retaining both drafts.
++    await row(left).click(); await edit('background save', 'host left draft');
++    await row(right).click(); await edit('right original', 'host right draft');
++    const hostOpen = requestId => app.evaluate(({ BrowserWindow }, payload) => {
++      BrowserWindow.getAllWindows()[0].webContents.send('test:view:open', payload);
++    }, { path: left, requestId });
++    await hostOpen('first-plan-click');
++    await expectActive(left); await expectText('host left draft');
++    await tab(right).click(); await expectText('host right draft');
++    await hostOpen('second-plan-click');
++    await expectActive(left); await expectText('host left draft');
++    await tab(right).click(); await expectText('host right draft');
++    assert.equal(await strip.getByRole('tab').count(), 2);
++    for (const p of [left, right]) await tab(p).locator('.fm-dirty-dot').waitFor();
++    assert.equal(await dialog.count(), 0);
++    assert.equal(await disk(left), 'background save');
++    assert.equal(await disk(right), 'right original');
++    assert.deepEqual(errors, []);
++    await hostOpen('race-plan-current');
++    await expectActive(left); await expectText('host left draft');
++    const lateGate = await app.evaluate(() => global.loadingGate.hold('fm.list', 'late'));
++    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('test:view:open', { path: 'late/next.txt', requestId: 'race-old' }));
++    await pendingGate(lateGate);
++    await hostOpen('race-plan-new');
++    await expectActive(left);
++    await app.evaluate((_, key) => global.loadingGate.release(key), lateGate);
++    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
++    await expectActive(left); await expectText('host left draft');
+     assert.deepEqual(await app.evaluate(() => global.blockedPdfRequests), []);
+-    console.log('DOCUMENT TABS PASSED: independent drafts, duplicate open, path-specific save, Markdown modes, dirty/clean close and neighbor focus');
++    console.log('DOCUMENT TABS PASSED: independent drafts, repeated host requests, duplicate open, path-specific save, Markdown modes, dirty/clean close and neighbor focus');
+   } finally {
+     try { await app?.close(); } finally { await fs.rm(temp, { recursive: true, force: true }); }
+   }
+diff --git a/views-src/package.json b/views-src/package.json
+index 44793d9..4488e06 100644
+--- a/views-src/package.json
++++ b/views-src/package.json
+@@ -24,7 +24,9 @@
+     "verify:file-lines": "node verify-file-lines.mjs",
+     "verify:workbench": "node verify-workbench.mjs",
+     "verify:context-card": "node verify-context-card.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
++    "verify:host-open": "node --test verify-host-open.mjs",
++    "verify:position": "node --test verify-position-location.mjs",
++    "verify": "node --test verify-host-open.mjs verify-position-location.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
+   },
+   "dependencies": {
+     "@codemirror/autocomplete": "^6.18.4",
+diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
+index 755c766..bf83b0f 100644
+--- a/views-src/src/App.tsx
++++ b/views-src/src/App.tsx
+@@ -143,6 +143,10 @@ export default function App() {
+   const dirsRef = useRef(directories);
+   const revisionRef = useRef(0);
+   const openTokenRef = useRef(0);
++  const hostOpenGenerationRef = useRef(0);
++  const rootTransitionRef = useRef<Promise<void>>(Promise.resolve());
++  const pendingHostErrorRef = useRef(false);
++  const [hostPosition, setHostPosition] = useState<{ path: string; loadToken: number; generation: number; line: number; column?: number } | null>(null);
+   const watchReadToken = useRef(0);
+   const searchTokenRef = useRef(0);
+   // 每次「从磁盘装载」递增，写进 OpenFile.loadToken：编辑器据此区分
+@@ -228,6 +232,7 @@ export default function App() {
+   const resetExplorer = useCallback(() => {
+     revisionRef.current += 1;
+     openTokenRef.current += 1;
++    setHostPosition(null);
+     setOpeningPath(null);
+     setDirectories(new Map());
+     setExpanded(new Set());
+@@ -321,7 +326,16 @@ export default function App() {
+           pendingHostOpenRef.current = request;
+           return;
+         }
++        pendingHostErrorRef.current = false;
+         hostOpenRef.current(request);
++      }, () => {
++        ++hostOpenGenerationRef.current;
++        ++openTokenRef.current;
++        pendingHostOpenRef.current = null;
++        pendingHostErrorRef.current = true;
++        setHostPosition(null);
++        setOpeningPath(null);
++        setError(tRef.current("errHostLocation"));
+       }),
+     [],
+   );
+@@ -379,6 +393,7 @@ export default function App() {
+   // 才跑，所以 applyHostOpen 读到的组、基点与偏好都是最新的。
+   useEffect(() => {
+     if (!ready) return;
++    if (pendingHostErrorRef.current) setError(tRef.current("errHostLocation"));
+     const pending = pendingHostOpenRef.current;
+     pendingHostOpenRef.current = null;
+     if (pending) hostOpenRef.current(pending);
+@@ -523,17 +538,20 @@ export default function App() {
+   }, [documents]);
+ 
+   const openEntry = useCallback(
+-    async (entry: { path: string }, fromWatch = false, reload = false) => {
++    async (entry: { path: string; mimeType?: string }, fromWatch = false, reload = false) => {
+       if (!fromWatch) dispatchReview({ type: "document" });
+       const token = fromWatch ? openTokenRef.current : ++openTokenRef.current;
+       const readToken = ++watchReadToken.current;
+-      const current = () => token === openTokenRef.current && (!fromWatch || (readToken === watchReadToken.current && documents.active?.file.path === entry.path));
++      const readWorkspace = workspaceKey(workspaceRef.current);
++      const current = () => readWorkspace === workspaceKey(workspaceRef.current) && token === openTokenRef.current && (!fromWatch || (readToken === watchReadToken.current && documents.active?.file.path === entry.path));
+       // 项目外路径不在树里：选中态置空，免得高亮到一条无关的行。
+       const external = isExternalPath(entry.path);
+       if (!fromWatch) { setSelected(external ? null : entry.path); setError(null); }
+       const cached = documents.get(entry.path);
+       if (!fromWatch) setOpeningPath(!cached ? entry.path : null);
+-      if (!fromWatch && !reload && cached) {
++      const reclassify = external && entry.mimeType && cached && !cached.dirty &&
++        !baseNameOf(entry.path).includes(".") && cached.file.mime !== entry.mimeType.split(";", 1)[0].trim().toLowerCase();
++      if (!fromWatch && !reload && cached && !reclassify) {
+         if (documents.active !== cached) { captureTab(); documents.activate(entry.path); }
+         const disk = dirsRef.current.get(parentOf(entry.path))?.entries?.find(e => e.path === entry.path);
+         if (disk && disk.mtimeMs > cached.file.mtimeMs + 0.5) documents.patch(entry.path, { changed: true });
+@@ -543,9 +561,9 @@ export default function App() {
+         const request: ReadRequest = external
+           ? { path: entry.path, external: true }
+           : { path: entry.path };
+-        const response = await invoke<ReadResponse | Failure>(channels.read, { ...request, workspacePath: workspaceRef.current?.path });
++        const response = await invoke<ReadResponse | Failure>(channels.read, { ...request, mimeType: entry.mimeType, workspacePath: workspaceRef.current?.path });
+         if (!current()) return;
+-        if ((fromWatch || cached?.changed) && !reload && documents.get(entry.path)?.dirty) { documents.patch(entry.path, { changed: true }); return; }
++        if ((fromWatch || cached?.changed || reclassify) && !reload && documents.get(entry.path)?.dirty) { documents.patch(entry.path, { changed: true }); return; }
+         if (!response.ok) {
+           setError(failureMessage(response, t));
+           return;
+@@ -640,27 +658,51 @@ export default function App() {
+    * 落盘失败就什么都不换——宁可让这次切换失败，也不能让树和包含基点各说各话。
+    */
+   const activateRoot = useCallback(
+-    async (target: WorkspaceRoot): Promise<boolean> => {
++    (target: WorkspaceRoot, stillCurrent: () => boolean = () => true): Promise<boolean> => {
+       const workspace = rootRef.current;
+-      if (!workspace) return false;
++      if (!workspace || !stillCurrent()) return Promise.resolve(false);
++      const requestedWorkspace = workspaceKey(workspace);
+       const revision = revisionRef.current;
+-      const memory = rememberProjectRoot(
+-        prefsRef.current.projectRoots,
+-        projectKeyOf(workspace),
+-        target.path,
+-      );
+-      const response = await invoke<PrefsResponse>(channels.prefsSet, {
+-        partial: { projectRoots: memory },
+-      }).catch(() => null);
+-      if (revision !== revisionRef.current) return false;
+-      if (!response || !response.ok) {
+-        setError(tRef.current("switchFailed"));
+-        return false;
+-      }
+-      setPrefs((prev) => ({ ...prev, projectRoots: memory }));
+-      resetExplorer();
+-      await loadRef.current("", true);
+-      return true;
++      const previousRoot = activeRootRef.current;
++      const current = () => stillCurrent() && workspaceKey(workspaceRef.current) === requestedWorkspace &&
++        revision === revisionRef.current;
++      // Serialize root writes: a superseded write may already have changed the
++      // runtime root before its response arrives. Repair it before a newer read.
++      const transition = rootTransitionRef.current.then(async () => {
++        if (!current()) return false;
++        const key = projectKeyOf(workspace);
++        const memory = rememberProjectRoot(prefsRef.current.projectRoots, key, target.path);
++        const response = await invoke<PrefsResponse>(channels.prefsSet, {
++          partial: { projectRoots: memory }, workspacePath: workspace.path,
++        }).catch(() => null);
++        if (!current()) {
++          const committedRoot = workspaceKey(workspaceRef.current) === requestedWorkspace
++            ? activeRootRef.current : previousRoot;
++          if (committedRoot) {
++            const restored = rememberProjectRoot(prefsRef.current.projectRoots, key, committedRoot.path);
++            const repair = await invoke<PrefsResponse>(channels.prefsSet, {
++              partial: { projectRoots: restored },
++            }).catch(() => null);
++            if ((!repair || !repair.ok) && workspaceKey(workspaceRef.current) === requestedWorkspace) {
++              setError(tRef.current("switchFailed"));
++            }
++          }
++          return false;
++        }
++        if (!response || !response.ok) {
++          setError(tRef.current("switchFailed"));
++          return false;
++        }
++        // Update refs with the committed selection before starting root reads.
++        prefsRef.current = { ...prefsRef.current, projectRoots: memory };
++        activeRootRef.current = target;
++        setPrefs((prev) => ({ ...prev, projectRoots: memory }));
++        resetExplorer();
++        await loadRef.current("", true);
++        return stillCurrent() && workspaceKey(workspaceRef.current) === requestedWorkspace;
++      });
++      rootTransitionRef.current = transition.then(() => {});
++      return transition;
+     },
+     [resetExplorer],
+   );
+@@ -713,6 +755,14 @@ export default function App() {
+   const applyHostOpen = useCallback(
+     (request: HostOpenRequest) => {
+       const requestedWorkspace = workspaceKey(workspaceRef.current);
++      const generation = ++hostOpenGenerationRef.current;
++      setHostPosition(null);
++      setError(null);
++      // Even an already-active document supersedes an older directory/read request.
++      ++openTokenRef.current;
++      setOpeningPath(null);
++      const currentRequest = () => generation === hostOpenGenerationRef.current &&
++        workspaceKey(workspaceRef.current) === requestedWorkspace;
+       setView("files");
+       dispatchReview({ type: "document" });
+       const rawPath = request.path;
+@@ -721,17 +771,30 @@ export default function App() {
+       const contained = absolute ? findRootForPath(roots, rawPath) : null;
+       const base = contained ? contained.root : absolute ? null : primaryRootOf(roots);
+       const relPath = contained ? contained.rel : rawPath;
+-
+-      persistPrefs({ treeCollapsed: true });
++      const position = () => {
++        const file = documents.active?.file;
++        if (!currentRequest() || !file || file.path !== relPath || file.kind !== "text" || request.line === undefined) return;
++        setHostPosition({ path: relPath, loadToken: file.loadToken, generation, line: request.line, column: request.column });
++      };
++      const open = async () => {
++        await openEntry({ path: relPath, mimeType: request.mimeType });
++        position();
++      };
+ 
+       const show = () => {
+-        if (workspaceKey(workspaceRef.current) !== requestedWorkspace) return;
++        if (!currentRequest()) return;
+         const revision = revisionRef.current;
+         // 已经是这个文件：不重装文档，也就不必为脏缓冲再问一遍。
+-        if (relPath === openPathRef.current) return;
++        if (relPath === openPathRef.current) {
++          persistPrefs({ treeCollapsed: true });
++          if (request.mimeType) void open();
++          else position();
++          return;
++        }
+         // 组外的绝对路径不在树里：不展开、也不高亮（openEntry 会把选中态置空）。
+         if (!contained && absolute) {
+-          void openEntry({ path: relPath });
++          persistPrefs({ treeCollapsed: true });
++          void open();
+           return;
+         }
+         // 项目内路径：展开并加载祖先目录，与搜索命中的跳转是同一套做法。
+@@ -740,29 +803,40 @@ export default function App() {
+         setExpanded((prev) => new Set([...prev, ...parents]));
+         void (async () => {
+           for (const parent of parents) {
+-            if (revision !== revisionRef.current) return;
++            if (!currentRequest() || revision !== revisionRef.current) return;
+             await loadDirectory(parent);
+           }
+-          if (revision !== revisionRef.current) return;
+-          await openEntry({ path: relPath });
++          if (!currentRequest() || revision !== revisionRef.current) return;
++          // Classify from the listing returned by the load, not stale render state.
++          const listing = await loadDirectory(parents.at(-1) ?? "");
++          if (!currentRequest() || revision !== revisionRef.current) return;
++          if (listing?.some((entry) => entry.path === relPath && entry.isDirectory)) {
++            setExpanded((prev) => new Set([...prev, relPath]));
++            persistPrefs({ treeCollapsed: false });
++            await loadDirectory(relPath);
++            return;
++          }
++          persistPrefs({ treeCollapsed: true });
++          await open();
+         })();
+       };
+ 
+       // 基点没变（也包括「没有项目」与组外路径）：直接开，脏缓冲守卫照旧。
+       if (!base || samePath(activeRootRef.current?.path ?? "", base.path)) {
+-        show();
++        void rootTransitionRef.current.then(() => { if (currentRequest()) show(); });
+         return;
+       }
+       // 要先换基点：换成功再打开；守卫被取消的话基点也不动。
+       withGuard(() => {
+-        void activateRoot(base).then((ok) => {
++        void activateRoot(base, currentRequest).then((ok) => {
+           if (ok) show();
+         });
+       }, true);
+     },
+-    [activateRoot, loadDirectory, openEntry, persistPrefs, roots, withGuard],
++    [activateRoot, documents, loadDirectory, openEntry, persistPrefs, roots, withGuard],
+   );
+ 
++
+   const save = useCallback(
+     async (override?: { mtimeMs: number; size: number }, path = documents.active?.file.path): Promise<boolean> => {
+       const tab = path ? documents.get(path) : undefined;
+@@ -1117,6 +1191,7 @@ export default function App() {
+   // 默认落在哪一侧，全部由 lib/viewers.ts 一处判定，偏好决定默认值。
+   const viewer = openFile && openFile.kind === "text" ? resolveViewer(openFile.path, prefs) : null;
+   if (viewer && documents.active?.mode && viewer.modes.includes(documents.active.mode)) viewer.mode = documents.active.mode;
++  if (viewer?.modes.includes("source") && hostPosition?.path === openFile?.path && hostPosition?.loadToken === openFile?.loadToken) viewer.mode = "source";
+   /**
+    * 当前打开文件的 git 状态。fm.read 打开那一刻就带回来了（左侧列表收起时也只有
+    * 这一条路）；打开之后才发生的改动——用户自己刚存过一次——由树里的徽标补上，
+@@ -1126,6 +1201,7 @@ export default function App() {
+   const openFileGit = listedOpenFile ? listedOpenFile.git : openFile?.git ?? null;
+ 
+   const changeViewerMode = (mode: ViewerMode) => {
++    setHostPosition(null);
+     if (!viewer) return;
+     if (openFile) documents.patch(openFile.path, { mode });
+     if (viewer.modes.includes("markdown")) persistPrefs({ mdPreview: mode === "markdown" });
+@@ -1191,6 +1267,10 @@ export default function App() {
+       applyHostOpen(request);
+       return;
+     }
++    ++hostOpenGenerationRef.current;
++    ++openTokenRef.current;
++    setOpeningPath(null);
++    setHostPosition(null);
+     showView("git");
+     setGitSegment("history");
+     if (history.commit) openReview({ kind: "commit", commit: { oid: history.commit, subject: "", author: "", date: "" } });
+@@ -1652,7 +1732,7 @@ export default function App() {
+                 <Skeleton kind={/\.pdf$/i.test(openingPath) ? "page" : /\.(?:csv|tsv|xlsx|db|sqlite)$/i.test(openingPath) ? "table" : "lines"} label={`${t("loading")} ${baseNameOf(openingPath)}`} />
+               </div>}
+               <div className="fm-view" hidden={!documentVisible || !openFile}>
+-                <EditorPane file={openFile} visible={documentVisible} base={base} locale={hostLocale} dirty={dirty} saving={saving}
++                <EditorPane file={openFile} position={hostPosition} visible={documentVisible} base={base} locale={hostLocale} dirty={dirty} saving={saving}
+                   activeRoot={fileRoot} workspacePath={root?.path} viewer={viewer} tablePageSize={prefs.tablePageSize} t={t}
+                   handleRef={handleRef} restore={documents.active?.editor} onPosition={caret.update} wrap={wrapLines}
+                   onDirty={() => { if (openFile && !documents.get(openFile.path)?.dirty) documents.patch(openFile.path, { dirty: true }); }}
+@@ -1707,7 +1787,7 @@ export default function App() {
+         />
+       ) : null}
+ 
+-      {ready && !root ? (
++      {ready && !root && !(openFile && isExternalPath(openFile.path)) && !openingPath && !globalError ? (
+         <div className="absolute inset-0 flex items-center justify-center" style={{ background: "var(--bg)" }}>
+           <div className="max-w-[32ch] text-center">
+             <div className="mb-1 text-[15px] font-medium" style={{ color: "var(--fg)" }}>
+diff --git a/views-src/src/components/EditorPane.tsx b/views-src/src/components/EditorPane.tsx
+index 724e290..35f0b33 100644
+--- a/views-src/src/components/EditorPane.tsx
++++ b/views-src/src/components/EditorPane.tsx
+@@ -1,4 +1,5 @@
+-import { useCallback, useLayoutEffect, useRef, useState } from "react";
++import { EditorView } from "@codemirror/view";
++import { useEffect, useCallback, useLayoutEffect, useRef, useState } from "react";
+ import { createEditor, type EditorHandle, type TabEditorSnapshot } from "../lib/editor";
+ import type { Base } from "../lib/appearance";
+ import type { T } from "../i18n";
+@@ -23,6 +24,7 @@ type Props = {
+   file: OpenFile | null;
+   visible: boolean;
+   restore?: TabEditorSnapshot;
++  position?: { path: string; loadToken: number; generation: number; line: number; column?: number } | null;
+   base: Base;
+   locale: "en" | "zh";
+   dirty: boolean;
+@@ -56,6 +58,7 @@ export function EditorPane({
+   file,
+   visible,
+   restore,
++  position,
+   base,
+   activeRoot,
+   workspacePath,
+@@ -148,6 +151,8 @@ export function EditorPane({
+     setLoadedToken(file.loadToken);
+   }, [file, restore, loadedToken, handleRef]);
+ 
++  const positioned = position?.path === file?.path && position?.loadToken === file?.loadToken ? position : null;
++  const appliedPosition = useRef<number | null>(null);
+   const mode = viewer?.mode ?? "source";
+   const imageSrc = file?.kind === "image" ? file.dataUri : undefined;
+   const mediaSrc = file?.kind === "media" ? file.dataUri : undefined;
+@@ -187,6 +192,18 @@ export function EditorPane({
+     reportCursor();
+   }, [editorHidden, loadedToken, handleRef, reportCursor]);
+ 
++  // Only locate after the matching document is installed and its source pane is visible.
++  // Selection transactions leave draft text and undo history intact.
++  useEffect(() => {
++    const view = handleRef.current?.view;
++    if (!view || !positioned || editorHidden || loadedToken !== positioned.loadToken || appliedPosition.current === positioned.generation) return;
++    const line = view.state.doc.line(Math.min(positioned.line, view.state.doc.lines));
++    const anchor = line.from + Math.min((positioned.column ?? 1) - 1, line.length);
++    appliedPosition.current = positioned.generation;
++    view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
++    view.focus();
++  }, [positioned, editorHidden, loadedToken, handleRef]);
++
+   // 图片与音视频是「查看」而不是「编辑」，不再挂只读横幅——换成查看器本身。
+   const readOnlyReason =
+     file && file.kind !== "text"
+diff --git a/views-src/src/i18n.ts b/views-src/src/i18n.ts
+index 97db2d7..03a128d 100644
+--- a/views-src/src/i18n.ts
++++ b/views-src/src/i18n.ts
+@@ -238,6 +238,8 @@ export const COPY_TABLES = {
+     errExists: "An entry with that name already exists.",
+     errName: "That name is not allowed.",
+     errNotFound: "That path no longer exists.",
++    errHostLocation: "The file location is invalid or uses an unsupported version.",
++    errIsDirectory: "That path is a directory; folders are browsed in the tree, and only inside the project.",
+     errUnsupported: "This host does not support that operation.",
+     errNoBridge: "This page must be opened inside PI-Desktop.",
+     changes: "Changes",
+@@ -606,6 +608,8 @@ export const COPY_TABLES = {
+     errExists: "同名条目已存在。",
+     errName: "该名称不被允许。",
+     errNotFound: "该路径已不存在。",
++    errHostLocation: "文件位置无效或使用了不支持的版本。",
++    errIsDirectory: "该路径是一个目录；文件夹在目录树里浏览，且只能在项目内。",
+     errUnsupported: "当前宿主不支持该操作。",
+     errNoBridge: "本页面需要在 PI-Desktop 中打开。",
+     changes: "变更",
+diff --git a/views-src/src/lib/hostOpen.ts b/views-src/src/lib/hostOpen.ts
+index 1c9f278..2bdb1cc 100644
+--- a/views-src/src/lib/hostOpen.ts
++++ b/views-src/src/lib/hostOpen.ts
+@@ -1,65 +1,94 @@
+-/**
+- * 宿主「打开这个文件」请求的投递路径。
+- *
+- * 宿主只用两条路径递同一条请求，视图两条都要接住：
+- *   ① 视图入口 URL 的查询串 `?piViewOpen=<encodeURIComponent(path)>`
+- *      ——宿主加载 views/index.html 时附上，挂载时同步读一次；这是唯一不会
+- *        和页面抢跑的通道：还没跑起来的文档收不到事件，但一定读得到自己的 URL。
+- *   ② preload 推送 `pi-plugin-panel-event:view:open`，payload 是 `{ path }`
+- *      ——用于视图已经加载完成之后的实时更新（宿主在页面加载完成前不会推送，
+- *        而是改写 URL 重新加载，所以这里不会漏掉任何一次请求）。
+- *
+- * 两条路径带去重：入口查询串与紧随其后的同一条推送只算一次。重复到达的请求
+- * 不会第二次打开文件，也就不会用脏缓冲守卫再问用户一遍。
+- *
+- * 路径形态只有两种：项目内的 POSIX 相对路径（`src/dir/openimage.js`），或者
+- * 项目之外的**绝对** OS 路径（会话临时目录 / 附件，如
+- * `C:\Users\x\AppData\Roaming\pi-desktop\scratch\<sessionId>\tmp.js`）。绝对
+- * 路径在视图侧不参与目录树展开与选中，读写时带 `external` 标记交给主进程。
+- */
+-
++/** Cold URL and warm view:open requests share parsing and page-scoped receipts. */
+ import { on } from "./bridge";
+ 
+-/** preload 剥掉 `pi-plugin-panel-event:` 前缀后交给 bridge.on 的事件名。 */
+ export const HOST_OPEN_EVENT = "view:open";
+-
+-/** 宿主附加在视图入口 URL 上的一次性载荷名。 */
+ export const HOST_OPEN_QUERY_KEY = "piViewOpen";
++export const HOST_OPEN_REQUEST_ID_QUERY_KEY = "piViewOpenRequestId";
++export const HOST_LOCATION_PREFIX = "pi-file-open:v1:";
++const LOCATION_NAMESPACE = "pi-file-open:";
++const MAX_LOCATION_LENGTH = 8192;
+ 
+ export type HostOpenRequest = {
+   path: string;
++  requestId?: string;
++  line?: number;
++  column?: number;
++  mimeType?: string;
+ };
+ 
+-/**
+- * 绝对路径判定：POSIX 根、Windows 盘符、UNC 前缀。其余一律按项目内相对路径。
+- * 三种形态与宿主侧的约定一致（会话临时目录 / 附件走的就是绝对路径）。
+- */
+ export function isExternalPath(candidate: string): boolean {
+-  return (
+-    candidate.startsWith("/") ||
+-    /^[A-Za-z]:[\\/]/.test(candidate) ||
+-    candidate.startsWith("\\\\")
+-  );
++  return candidate.startsWith("/") || /^[A-Za-z]:[\\/]/.test(candidate) || candidate.startsWith("\\\\");
+ }
+ 
+-/** 入口查询串 → 打开路径；没有载荷时返回 null。宿主给的是 encodeURIComponent 后的值。 */
+-export function readInitialOpenPath(search: string): string | null {
+-  if (!search) return null;
+-  let raw: string | null;
++/** Reserved envelopes fail closed, including unknown versions. Legacy paths stay literal. */
++function readLocation(location: string): HostOpenRequest | null {
++  if (!location.startsWith(LOCATION_NAMESPACE)) return { path: location };
++  if (!location.startsWith(HOST_LOCATION_PREFIX) || location.length > MAX_LOCATION_LENGTH) return null;
+   try {
+-    raw = new URLSearchParams(search).get(HOST_OPEN_QUERY_KEY);
+-  } catch {
+-    return null;
+-  }
+-  return typeof raw === "string" && raw.trim() ? raw : null;
++    const value: unknown = JSON.parse(decodeURIComponent(location.slice(HOST_LOCATION_PREFIX.length)));
++    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
++    const entry = value as Record<string, unknown>;
++    if (entry.version !== 1 || typeof entry.path !== "string" || !entry.path.trim() || entry.path.includes("\0") ||
++        typeof entry.requestId !== "string" || !entry.requestId.trim() || entry.requestId.length > 128) return null;
++    const positive = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
++    if (entry.line !== undefined && !positive(entry.line)) return null;
++    if (entry.column !== undefined && (entry.line === undefined || !positive(entry.column))) return null;
++    if (entry.mimeType !== undefined && (typeof entry.mimeType !== "string" || !entry.mimeType.trim() || entry.mimeType.length > 255)) return null;
++    return {
++      path: entry.path, requestId: entry.requestId,
++      ...(entry.line === undefined ? {} : { line: entry.line as number }),
++      ...(entry.column === undefined ? {} : { column: entry.column as number }),
++      ...(entry.mimeType === undefined ? {} : { mimeType: entry.mimeType as string }),
++    };
++  } catch { return null; }
++}
++
++export function readInitialOpenPath(search: string): string | null {
++  return readInitialOpenRequest(search)?.path ?? null;
++}
++
++export function readInitialOpenRequest(search: string): HostOpenRequest | null {
++  const params = new URLSearchParams(search);
++  return readOpenRequest({ path: params.get(HOST_OPEN_QUERY_KEY), requestId: params.get(HOST_OPEN_REQUEST_ID_QUERY_KEY) });
+ }
+ 
+-/** payload → 打开请求；形状不对的一律忽略（宿主加新字段不该弄坏旧视图）。 */
+ export function readOpenRequest(payload: unknown): HostOpenRequest | null {
+   if (!payload || typeof payload !== "object") return null;
+-  const candidate = payload as { path?: unknown };
+-  if (typeof candidate.path !== "string" || !candidate.path.trim()) return null;
+-  return { path: candidate.path };
++  const candidate = payload as { path?: unknown; requestId?: unknown };
++  if (typeof candidate.path !== "string" || !candidate.path.trim() || candidate.path.includes("\0")) return null;
++  const request = readLocation(candidate.path);
++  if (!request || candidate.path.startsWith(LOCATION_NAMESPACE)) return request;
++  // Keep pi.1's optional identity contract for old hosts; envelope IDs take precedence.
++  if (typeof candidate.requestId === "string" && candidate.requestId.length <= 256 && candidate.requestId.trim()) {
++    request.requestId = candidate.requestId;
++  }
++  return request;
++}
++
++export function watchHostOpenRequests(
++  onRequest: (request: HostOpenRequest) => void,
++  onInvalid: () => void = () => {},
++): () => void {
++  let lastPath: string | null = null;
++  const recentIds = new Set<string>();
++  const accept = (payload: unknown) => {
++    const request = readOpenRequest(payload);
++    if (!request) {
++      const path = payload && typeof payload === "object" ? (payload as { path?: unknown }).path : null;
++      if (typeof path === "string" && path.startsWith(LOCATION_NAMESPACE)) onInvalid();
++      return;
++    }
++    if (request.requestId) {
++      if (recentIds.has(request.requestId)) return;
++      recentIds.add(request.requestId);
++    } else if (request.path === lastPath) return;
++    lastPath = request.path;
++    onRequest(request);
++  };
++  const unsubscribe = on(HOST_OPEN_EVENT, accept);
++  const params = new URLSearchParams(window.location.search);
++  accept({ path: params.get(HOST_OPEN_QUERY_KEY), requestId: params.get(HOST_OPEN_REQUEST_ID_QUERY_KEY) });
++  return () => { unsubscribe(); recentIds.clear(); };
+ }
+ 
+ /**
+@@ -86,30 +115,3 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
+   }
+   return { commit: commit && COMMIT_OID.test(commit) ? commit : null };
+ }
+-
+-/**
+- * 订阅两条投递路径，把去重后的请求交给 onRequest。返回取消函数。
+- */
+-export function watchHostOpenRequests(
+-  onRequest: (request: HostOpenRequest) => void,
+-): () => void {
+-  let lastPath: string | null = null;
+-
+-  const deliver = (request: HostOpenRequest) => {
+-    if (request.path === lastPath) return;
+-    lastPath = request.path;
+-    onRequest(request);
+-  };
+-
+-  // ② 先订阅：推送是「过了这村没这店」的，晚一步就永远收不到。
+-  const unsubscribe = on(HOST_OPEN_EVENT, (payload) => {
+-    const request = readOpenRequest(payload);
+-    if (request) deliver(request);
+-  });
+-
+-  // ① 查询串同步读掉；它比同一条推送先到，所以推送会被去重挡下。
+-  const fromQuery = readInitialOpenPath(window.location.search);
+-  if (fromQuery) deliver({ path: fromQuery });
+-
+-  return () => unsubscribe();
+-}
+diff --git a/views-src/src/lib/rpc.ts b/views-src/src/lib/rpc.ts
+index e1f17b8..cdf5747 100644
+--- a/views-src/src/lib/rpc.ts
++++ b/views-src/src/lib/rpc.ts
+@@ -410,6 +410,8 @@ export type OpenWithResponse = { ok: true; editor: EditorOption } | Failure;
+ 
+ export type ReadRequest = {
+   path: string;
++  /** Host MIME hint for extensionless external attachments; runtime allowlisted. */
++  mimeType?: string;
+   /**
+    * 宿主请求打开的项目之外绝对路径（会话临时目录 / 附件）：显式声明后主进程
+    * 只查黑名单与 realpath，不再要求路径落在项目根内。
+@@ -484,6 +486,8 @@ export function failureMessage(failure: Failure, t: T): string {
+       return t("readOnly");
+     case "CONFLICT":
+       return t("conflictTitle");
++    case "INVALID_PATH":
++      return failure.message === "path is a directory" ? t("errIsDirectory") : failure.message || failure.code;
+     case "NOT_FOUND":
+       return t("errNotFound");
+     case "UNSUPPORTED":
+diff --git a/views-src/verify-host-open.mjs b/views-src/verify-host-open.mjs
+new file mode 100644
+index 0000000..b19d31b
+--- /dev/null
++++ b/views-src/verify-host-open.mjs
+@@ -0,0 +1,159 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { build } from "esbuild";
++import { fileURLToPath } from "node:url";
++
++const { outputFiles } = await build({
++  entryPoints: [fileURLToPath(new URL("./src/lib/hostOpen.ts", import.meta.url))],
++  bundle: true,
++  format: "esm",
++  write: false,
++});
++const host = await import(
++  "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
++);
++
++function bridge(search, run) {
++  const previous = globalThis.window;
++  const listeners = new Map();
++  globalThis.window = {
++    location: { search },
++    pluginBridge: {
++      on(event, handler) {
++        listeners.set(event, handler);
++        return () => listeners.delete(event);
++      },
++    },
++  };
++  const received = [];
++  const stop = host.watchHostOpenRequests(request => received.push(request));
++  try {
++    run({ received, stop, emit: payload => listeners.get("view:open")?.(payload), listeners });
++  } finally {
++    stop();
++    if (previous === undefined) delete globalThis.window;
++    else globalThis.window = previous;
++  }
++}
++
++const query = (path, requestId) => "?" + new URLSearchParams({
++  piViewOpen: path,
++  ...(requestId === undefined ? {} : { piViewOpenRequestId: requestId }),
++});
++
++test("legacy URL paths retain encoding, whitespace and external path classification", () => {
++  for (const path of ["plans/next step.md", "drafts/计划+100%.md", " padded.md ", "/tmp/plan.md", "C:\\Temp\\plan.md", "\\\\server\\share\\plan.md", "a".repeat(300)]) {
++    assert.equal(host.readInitialOpenPath(query(path)), path);
++  }
++  for (const search of ["", "?other=plan.md", "?piViewOpen=", "?piViewOpen=%20%09"]) {
++    assert.equal(host.readInitialOpenPath(search), null);
++  }
++  for (const path of ["/tmp/plan.md", "C:\\Temp\\plan.md", "C:/Temp/plan.md", "\\\\server\\share\\plan.md"]) {
++    assert.equal(host.isExternalPath(path), true);
++  }
++  for (const path of ["plan.md", "../plan.md", "C:plan.md"]) assert.equal(host.isExternalPath(path), false);
++});
++
++test("live payload parsing retains an opaque optional request identity", () => {
++  const path = "/tmp/计划.md";
++  assert.deepEqual(host.readOpenRequest({ path, requestId: "click-1", extra: true }), { path, requestId: "click-1" });
++  assert.deepEqual(host.readOpenRequest({ path, requestId: "x".repeat(256) }), { path, requestId: "x".repeat(256) });
++  assert.deepEqual(host.readOpenRequest({ path, requestId: " id " }), { path, requestId: " id " });
++  for (const requestId of [undefined, null, false, 123, {}, [], "", " \t", "x".repeat(257)]) {
++    assert.deepEqual(host.readOpenRequest({ path, requestId }), { path });
++  }
++  for (const payload of [null, undefined, false, 123, "plan.md", {}, [], { path: 123 }, { path: " \t" }]) {
++    assert.equal(host.readOpenRequest(payload), null);
++  }
++});
++
++test("cold URL and live event carry the same validated request identity", () => {
++  const path = "/tmp/plan + 计划.md";
++  const requestId = "click + % 计划";
++  bridge(query(path, requestId), ({ received, emit }) => {
++    assert.deepEqual(received, [{ path, requestId }]);
++    emit({ path, requestId });
++    assert.equal(received.length, 1);
++  });
++  for (const requestId of ["", " \t", "x".repeat(257)]) {
++    bridge(query(path, requestId), ({ received, emit }) => {
++      assert.deepEqual(received, [{ path }]);
++      emit({ path });
++      assert.equal(received.length, 1);
++    });
++  }
++  bridge(query(path, "x".repeat(256)), ({ received }) => {
++    assert.deepEqual(received, [{ path, requestId: "x".repeat(256) }]);
++  });
++  bridge("?piViewOpenRequestId=orphan", ({ received }) => assert.deepEqual(received, []));
++});
++
++test("fresh identities reopen the same plan after a tab switch", () => {
++  const path = "/tmp/plan.md";
++  bridge(query(path, "click-1"), ({ received, emit }) => {
++    // Switching tabs is local UI state and sends no host-open event.
++    emit({ path, requestId: "click-2" });
++    emit({ path, requestId: "click-2" });
++    emit({ path, requestId: "click-3" });
++    assert.deepEqual(received.map(request => request.requestId), ["click-1", "click-2", "click-3"]);
++  });
++});
++
++test("duplicate identities stay suppressed across interleaved requests", () => {
++  bridge("", ({ received, emit }) => {
++    emit({ path: "one.md", requestId: "first" });
++    emit({ path: "two.md", requestId: "second" });
++    emit({ path: "one.md", requestId: "first" });
++    emit({ path: "different.md", requestId: "second" });
++    assert.deepEqual(received, [
++      { path: "one.md", requestId: "first" },
++      { path: "two.md", requestId: "second" },
++    ]);
++  });
++});
++
++test("legacy hosts retain consecutive path deduplication and unsubscribe cleanup", () => {
++  bridge(query("one.md"), ({ received, emit, stop, listeners }) => {
++    emit({ path: "one.md" });
++    emit({ path: "two.md" });
++    emit({ path: "two.md", requestId: "" });
++    emit({ path: "one.md" });
++    emit({ path: " " });
++    emit(null);
++    assert.deepEqual(received, [{ path: "one.md" }, { path: "two.md" }, { path: "one.md" }]);
++    stop();
++    assert.equal(listeners.size, 0);
++    emit({ path: "three.md", requestId: "after-stop" });
++    assert.equal(received.length, 3);
++  });
++});
++
++test("identified requests bypass path deduplication while legacy duplicates remain suppressed", () => {
++  bridge(query("plan.md"), ({ received, emit }) => {
++    emit({ path: "plan.md", requestId: "new-click" });
++    emit({ path: "plan.md" });
++    emit({ path: "plan.md", requestId: "next-click" });
++    assert.deepEqual(received, [
++      { path: "plan.md" },
++      { path: "plan.md", requestId: "new-click" },
++      { path: "plan.md", requestId: "next-click" },
++    ]);
++  });
++});
++
++test("request identity state belongs to each view subscription", () => {
++  for (let view = 0; view < 2; view++) {
++    bridge(query("plan.md", "same-id"), ({ received }) => {
++      assert.deepEqual(received, [{ path: "plan.md", requestId: "same-id" }]);
++    });
++  }
++});
++
++
++test("long-lived subscriptions never replay an older identity", () => {
++  bridge(query("plan.md", "original"), ({ received, emit }) => {
++    for (let i = 0; i < 300; i++) emit({ path: "plan.md", requestId: `click-${i}` });
++    emit({ path: "plan.md", requestId: "original" });
++    assert.equal(received.length, 301);
++  });
++});
+diff --git a/views-src/verify-position-location.mjs b/views-src/verify-position-location.mjs
+new file mode 100644
+index 0000000..53ab8c0
+--- /dev/null
++++ b/views-src/verify-position-location.mjs
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { build } from 'esbuild';
++const { outputFiles } = await build({ entryPoints: ['src/lib/hostOpen.ts'], bundle: true, format: 'esm', write: false });
++const host = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
++const encode = value => 'pi-file-open:v1:' + encodeURIComponent(JSON.stringify(value));
++const valid = { version: 1, path: 'src/计划 + %.ts', requestId: 'click-1', line: 180, column: 4, mimeType: 'text/plain' };
++const parsed = ({ version, ...rest }) => rest;
++
++test('position envelopes decode identically through cold and warm delivery', () => {
++  const location = encode(valid);
++  assert.deepEqual(host.readOpenRequest({ path: location, requestId: 'old-host-id' }), parsed(valid));
++  assert.deepEqual(host.readInitialOpenRequest('?' + new URLSearchParams({ piViewOpen: location })), parsed(valid));
++  for (const path of ['/tmp/attachment', 'C:\\Temp\\a.ts', '\\\\server\\share\\a.ts', ' literal:#?+%.md ']) {
++    assert.deepEqual(host.readOpenRequest({ path: encode({ ...valid, path }) }), parsed({ ...valid, path }));
++  }
++});
++
++test('invalid envelopes fail closed rather than becoming filesystem paths', () => {
++  const invalid = [
++    { ...valid, version: 2 }, { ...valid, path: '' }, { ...valid, path: 'a\0b' },
++    { ...valid, requestId: '' }, { ...valid, requestId: ' ' }, { ...valid, path: ' ' }, { ...valid, mimeType: ' ' }, { ...valid, requestId: 'x'.repeat(129) },
++    { ...valid, line: 0 }, { ...valid, line: -1 }, { ...valid, line: 1.5 },
++    { ...valid, line: Number.MAX_SAFE_INTEGER + 1 }, { ...valid, column: 0 },
++    { ...valid, line: undefined }, { ...valid, mimeType: 'x'.repeat(256) },
++    { ...valid, mimeType: 3 }, { ...valid, path: 'x'.repeat(8192) },
++  ];
++  for (const value of invalid) assert.equal(host.readOpenRequest({ path: encode(value) }), null, JSON.stringify(value).slice(0, 200));
++  for (const path of ['pi-file-open:v2:%7B%7D', 'pi-file-open:v1:%broken', 'pi-file-open:v1:null', 'pi-file-open:v1:%5B%5D']) {
++    assert.equal(host.readOpenRequest({ path }), null, path);
++  }
++  assert.ok(host.readOpenRequest({ path: encode({ ...valid, requestId: 'x'.repeat(128), line: Number.MAX_SAFE_INTEGER, column: Number.MAX_SAFE_INTEGER, mimeType: 'x'.repeat(255) }) }));
++});
++
++test('both delivery paths report invalid locations and deduplicate the envelope identity', () => {
++  const previous = globalThis.window;
++  const listeners = new Map();
++  const received = [], errors = [];
++  globalThis.window = { location: { search: '?' + new URLSearchParams({ piViewOpen: encode(valid) }) }, pluginBridge: { on: (event, cb) => { listeners.set(event, cb); return () => listeners.delete(event); } } };
++  const stop = host.watchHostOpenRequests(value => received.push(value), () => errors.push('invalid'));
++  try {
++    const emit = payload => listeners.get('view:open')(payload);
++    emit({ path: encode(valid), requestId: 'legacy-wrapper' });
++    emit({ path: encode({ ...valid, requestId: 'click-2', line: 70 }) });
++    emit({ path: 'pi-file-open:v9:bad' });
++    assert.deepEqual(received, [parsed(valid), parsed({ ...valid, requestId: 'click-2', line: 70 })]);
++    assert.deepEqual(errors, ['invalid']);
++  } finally { stop(); globalThis.window = previous; }
++  globalThis.window = { location: { search: '?piViewOpen=pi-file-open%3Av2%3Abad' }, pluginBridge: { on: () => () => {} } };
++  try { host.watchHostOpenRequests(() => assert.fail('invalid request delivered'), () => errors.push('cold'))(); }
++  finally { globalThis.window = previous; }
++  assert.deepEqual(errors, ['invalid', 'cold']);
++});

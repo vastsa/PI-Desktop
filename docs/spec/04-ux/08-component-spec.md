@@ -1799,9 +1799,13 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with ten roots;
-  Load more appends ten roots per click. In Recent and each project, group
-  eligible reciprocal creator/worker links before pagination: all children of
+  a temporary conversation appears only in Recent. Recent opens with one page —
+  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
+  Load more appends that same number of roots per click. The section header is
+  its fold control (#2706 / #2811): a folded section renders no rows at all,
+  and its sessions stay reachable from their project groups. In Recent and
+  each project, group eligible reciprocal creator/worker links before
+  pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
@@ -1893,10 +1897,12 @@ storage but compose into one assistant turn until the next user message.
   expanded content's left rule is a pointer and keyboard-focusable collapse
   control.
 - Hover code block: copy button appears
-- Click a transcript file reference with `:line[:column]`: resolve the file
-  first, then open it in the host `file:` tab and scroll the requested line into
-  view. Plain project-file references still prefer the bundled file view, whose
-  open contract does not carry a line position.
+- Click a transcript file reference with `:line[:column]`: resolve the file,
+  then activate its source document in a compatible File Manager and reveal
+  that line/column beside the editor's line-number gutter. The displayed link
+  label may omit the position; the actual link destination remains authoritative.
+  Repeated opens retain drafts and reveal the position again. Incompatible or
+  unavailable plugins retain the host `file:` tab and its line-scroll fallback.
 - Hover or focus a minimap marker: show the localized sender and a bounded
   plaintext preview of that user message; nearby markers magnify horizontally
   without reflowing the rail
@@ -2122,12 +2128,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Clicking a chip
    completes the reference through `pi-desktop/fs/resolveRef` — the whole open
    project is searched, its group's folders primary first (ADR 0263) — and opens
-   where it resolved: a project file in the bundled `pi.file-manager` work-panel
-   view (the host `file:` tab when that view is unavailable), a session-scratch
-   or attachment file — or an `external` file named by its exact absolute path
-   outside every managed root (ADR 0339) — in the host `file:` tab, which shows
-   an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
-   primary folder in the side browser. A primary-folder file is addressed to the
+   local files in the bundled `pi.file-manager` work-panel view, including
+   session-scratch, attachments and exact external absolute paths (ADR 0339).
+   Unsupported or unavailable plugins retain the host `file:` fallback. The
+   plugin's credential-path refusals remain visible without a host retry.
+   Unpositioned project/scratch `.html`/`.htm` pages stay in the side browser;
+   external HTML is source. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
    which is also how scratch and attachment files are addressed. An image
    attachment chip whose preview did not load resolves and opens the same
@@ -2814,9 +2820,9 @@ twice.
   the summary path of a `Read`, `Write`, `Edit`, or `fetch` row, or a path in a
   result's file list or match groups, completes the reference through the same
   opener a chat chip uses (`pi-desktop/fs/resolveRef`) and opens where it
-  resolved — a project file in the bundled `pi.file-manager` view, a
-  session-scratch or attachment file in the host `file:` tab, and a `.html` /
-  `.htm` page of the project's primary folder in the side browser (ADR 0262,
+  resolved — local project, scratch and attachment files prefer the bundled
+  `pi.file-manager` view with source-position/MIME support and host fallback;
+  unpositioned project/scratch HTML pages stay in the side browser (ADR 0262,
   ADR 0263). Such a click opens the file instead of toggling the row's
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
@@ -3339,6 +3345,29 @@ reasoning-level control.
   The run status bar remains visible and its controls target the Host run.
   A newer picker selection is not overwritten by a delayed send response;
   queued model/thinking/permission changes are retained.
+- The session's goal bar is the first row of the composer stack, above the
+  mode-run status bar: the goal outlives the run that carries it. It renders
+  nothing when the session has no goal, so every non-Goal session keeps the
+  composer it had. Collapsed it is one line: a status dot and badge
+  (`active` / `paused` / `achieved` / `abandoned`), the objective on one line
+  with the full text in `title`, `turns_used` (or `used/max` once the goal has
+  a turn budget), then Expand, Pause or Resume, Edit and Clear.
+- Expanded, the goal bar adds the full objective, the acceptance criteria when
+  the goal has any, both budget limits, the usage so far, and one sentence that
+  stays literal in every locale: completion evidence is self-reported by the
+  model, the host only audits its structure, and that is not an independent
+  verification.
+- A final goal (`achieved` / `abandoned`) shows its status and Clear only, never
+  an edit, pause or resume: the Host's status machine cannot reopen it. Clear
+  asks for confirmation in the row before the goal is removed.
+- Edit opens the inline editor for the objective, the acceptance criteria and
+  both budget limits, and saves with the revision that was on screen. A conflict
+  says the goal changed and offers Reload instead of retrying silently. When the
+  session has an open Goal run, the same save also gives that run the new
+  objective, so the next turn works on it.
+- Every goal control is keyboard reachable and named by a localized label; the
+  details toggle carries `aria-expanded` and `aria-controls`, and no label is
+  hard-coded.
 - The mode-run status bar shows elapsed immediately after completed/max rounds.
   Show every nonzero day/hour/minute/second unit, or zero seconds; do not wrap
   days into a clock or pad unused units. Visible units are always `d`, `h`, `m`
@@ -4073,12 +4102,11 @@ Anatomy:
 - Sent `@path` file references (quoted or unquoted) render as the same compact
   leaf-name chip as the draft. Clicking one completes the reference through
   `pi-desktop/fs/resolveRef` — against the whole open project, its group's
-  folders primary first (ADR 0263) — and opens where it resolved: a project file
-  in the bundled `pi.file-manager` view (the host `file:` tab when that view is
-  unavailable), a session-scratch or attachment file in the host `file:` tab,
-  and a `.html`/`.htm` page of the primary folder in the side browser. A
-  positioned `path:line` reference uses the host read-only `file:` tab and
-  scrolls the requested line into view. A
+  folders primary first (ADR 0263) — and prefers the bundled `pi.file-manager`
+  view for local project, scratch, attachment and exact external files. Compatible
+  versions reveal positioned references in source mode with line numbers; older
+  or unavailable views retain the host read-only fallback. Unpositioned project
+  and scratch HTML pages stay in the side browser. A
   primary-folder file is addressed to the view as a project-relative path and a
   sibling-folder file as an absolute one, which is also how scratch and
   attachment files are addressed. A reference that matches no file opens nothing

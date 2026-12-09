@@ -1,4 +1,5 @@
 "use strict";
+const { randomUUID } = require("node:crypto");
 
 /**
  * Two durable levels only: user (cross-project preferences) and project
@@ -40,8 +41,19 @@ function projectOwner(projectPath) {
   const normalized = normalizeProjectPath(projectPath);
   return normalized ? `path:${normalized}` : null;
 }
+/**
+ * The thresholds this build ships with.
+ *
+ * The six level numbers are defaults, not constants: the panel writes each of
+ * them into the document's `settings.limits`, and `limitsFrom()` merges that with
+ * this table on every read. `recallEntries`, `recallChars` and `fileBytes` stay
+ * fixed — they bound one answer and one file, not how much a user may keep.
+ */
 const LIMITS = Object.freeze({
-  // User memory is injected in full every turn, so it stays small.
+  // Memory never rides in a prompt by itself: it reaches a conversation only as
+  // the result of a `recall` the assistant asked for. The user level is still
+  // kept small, because one preference can outrank any project fact and a long
+  // list of them is a long list of things that can be wrong.
   userContentChars: 500,
   userEntries: 50,
   userTotalChars: 4000,
@@ -50,10 +62,62 @@ const LIMITS = Object.freeze({
   projectTotalChars: 32 * 1024,
   recallEntries: 20,
   recallChars: 6000,
-  proposals: 20,
   fileBytes: 4 * 1024 * 1024,
 });
-const DEFAULTS = Object.freeze({ enabled: false, userEnabled: true, projectEnabled: true, aiReadEnabled: true, aiWriteEnabled: false });
+
+/** The six numbers the panel may change, and therefore the six it may store. */
+const LIMIT_KEYS = Object.freeze([
+  "userContentChars", "userEntries", "userTotalChars",
+  "projectContentChars", "projectEntries", "projectTotalChars",
+]);
+
+const DEFAULT_LIMITS = Object.freeze(Object.fromEntries(LIMIT_KEYS.map((key) => [key, LIMITS[key]])));
+
+/**
+ * The floor each threshold is held to.
+ *
+ * There is deliberately no ceiling. The honest upper bound is the compaction
+ * model's own input budget, which this plugin cannot measure from here, and a
+ * number invented in this file would refuse a size the user has a reason for.
+ * The panel says so beside the fields instead. The minimums exist so a profile
+ * cannot be configured into a store where nothing fits and every write needs a
+ * compaction.
+ */
+const MIN_LIMITS = Object.freeze({
+  userContentChars: 100,
+  userEntries: 5,
+  userTotalChars: 500,
+  projectContentChars: 200,
+  projectEntries: 5,
+  projectTotalChars: 2000,
+});
+
+const DEFAULTS = Object.freeze({
+  enabled: false,
+  userEnabled: true,
+  projectEnabled: true,
+  aiReadEnabled: true,
+  aiWriteEnabled: false,
+  /** `""` follows the conversation's model; anything else pins one. */
+  compactionModelKey: "",
+  limits: DEFAULT_LIMITS,
+});
+
+/**
+ * How many rows one document may hold, retired history included.
+ *
+ * The per-level ceiling counts *active* entries, because that is what a user
+ * manages and what a compaction has to free. Retired rows are history: deleting
+ * them would break the `validUntil`/`supersededBy` trail the panel shows and the
+ * rollback it offers, and compaction adds rows while retiring others, so counting
+ * history against the level budget would make the ceiling reachable but never
+ * recoverable. History is therefore bounded separately — four rewrites of both
+ * levels, never below a floor that keeps a small configuration usable — and the
+ * 4 MiB file limit is the real backstop.
+ */
+function maxStoredEntries(limits = DEFAULT_LIMITS) {
+  return Math.max(200, (limits.userEntries + limits.projectEntries) * 4);
+}
 
 function fail(code, message) {
   throw Object.assign(new Error(message), { code: `MEMORY_${code}` });
@@ -69,23 +133,87 @@ function fields(value, allowed) {
   }
 }
 
+/** One limits patch: whole numbers, inside the floors, no unknown keys. */
+function limitsPatch(value) {
+  fields(value, LIMIT_KEYS);
+  for (const [key, number] of Object.entries(value)) {
+    if (!Number.isSafeInteger(number)) {
+      fail("INVALID_INPUT", `Memory limit ${key} must be a whole number.`);
+    }
+    if (number < MIN_LIMITS[key]) {
+      fail("INVALID_INPUT", `Memory limit ${key} must be at least ${MIN_LIMITS[key]}.`);
+    }
+  }
+  return value;
+}
+
 function settingsPatch(partial) {
   fields(partial, Object.keys(DEFAULTS));
-  if (Object.values(partial).some((value) => typeof value !== "boolean")) {
-    fail("INVALID_INPUT", "Memory switches must be booleans.");
+  for (const [key, value] of Object.entries(partial)) {
+    if (key === "limits") {
+      limitsPatch(value);
+      continue;
+    }
+    if (key === "compactionModelKey") {
+      if (typeof value !== "string" || value.length > 200 || value.includes("\0")) {
+        fail("INVALID_INPUT", "The compaction model must be a model key of at most 200 characters.");
+      }
+      continue;
+    }
+    if (typeof value !== "boolean") fail("INVALID_INPUT", "Memory switches must be booleans.");
   }
   return partial;
 }
 
-/** Per-level limits, so a user entry cannot consume a project entry's budget. */
-function limitsFor(scope) {
-  return scope === "user"
-    ? { contentChars: LIMITS.userContentChars, entries: LIMITS.userEntries, totalChars: LIMITS.userTotalChars }
-    : { contentChars: LIMITS.projectContentChars, entries: LIMITS.projectEntries, totalChars: LIMITS.projectTotalChars };
+/**
+ * The limits one stored settings block means, floors applied.
+ *
+ * A file written before the thresholds were configurable has no `limits` block,
+ * and one written by a future build may carry a number this build cannot use;
+ * both read as the shipping defaults for the keys they lack, which is the only
+ * interpretation that neither invents a budget nor refuses the file.
+ */
+function limitsFrom(settings) {
+  const stored = object(settings) && object(settings.limits) ? settings.limits : {};
+  const limits = { ...DEFAULT_LIMITS };
+  for (const key of LIMIT_KEYS) {
+    const value = stored[key];
+    if (Number.isSafeInteger(value) && value >= MIN_LIMITS[key]) limits[key] = value;
+  }
+  return limits;
 }
 
-function contentText(value, scope = "project") {
-  const { contentChars } = limitsFor(scope);
+/** A settings block with every key present, merged from the document or defaults. */
+/**
+ * A settings block with every key present, merged from the document or defaults.
+ *
+ * Reading is deliberately more forgiving than writing. `updateSettings` refuses a
+ * threshold under its floor, but a file someone edited by hand should still open:
+ * a limit this build cannot use — below the floor, not a whole number — falls back
+ * to the shipped value for that key, exactly as a missing key does. The one
+ * contradiction that cannot be read two ways, a per-memory limit larger than its
+ * level's total, is clamped here and refused where it is written.
+ */
+function settingsFrom(raw) {
+  fields(raw, Object.keys(DEFAULTS));
+  const { limits: storedLimits, ...switches } = raw;
+  settingsPatch(switches);
+  if (storedLimits !== undefined) fields(storedLimits, LIMIT_KEYS);
+  const limits = limitsFrom(raw);
+  limits.userContentChars = Math.min(limits.userContentChars, limits.userTotalChars);
+  limits.projectContentChars = Math.min(limits.projectContentChars, limits.projectTotalChars);
+  return { ...DEFAULTS, ...switches, limits };
+}
+
+/** Per-level limits, so a user entry cannot consume a project entry's budget. */
+function limitsFor(scope, limits = DEFAULT_LIMITS) {
+  return scope === "user"
+    ? { contentChars: limits.userContentChars, entries: limits.userEntries, totalChars: limits.userTotalChars }
+    : { contentChars: limits.projectContentChars, entries: limits.projectEntries, totalChars: limits.projectTotalChars };
+}
+
+function contentText(value, scope = "project", limits = DEFAULT_LIMITS) {
+  const { contentChars } = limitsFor(scope, limits);
   if (typeof value !== "string" || !value.trim() || value.length > contentChars || value.includes("\0")) {
     fail("INVALID_INPUT", `Memory content must contain 1–${contentChars} characters without null bytes.`);
   }
@@ -119,50 +247,104 @@ function isActive(entry) {
   return entry.validUntil === null || entry.validUntil === undefined;
 }
 /**
- * A pending user-level proposal. The assistant may only suggest these; the
- * panel turns one into an entry. Keeping them in the document means a proposal
- * survives a reload instead of vanishing with the tool result that carried it.
+ * A document's one shape.
+ *
+ * Memory used to keep a second list: user-level memories the assistant had
+ * written, waiting for the user to confirm them. That list is gone — an
+ * assistant write is in force at once — and the array is still accepted on
+ * read so a file written by an older build opens instead of failing closed.
+ * Anything still pending there was already the user's to keep, so it is adopted
+ * into the user level rather than dropped. The next write persists the reduced
+ * shape, because this returns the document that gets written.
  */
-function validateProposals(raw) {
-  if (!Array.isArray(raw.proposals) || raw.proposals.length > LIMITS.proposals) throw new Error("proposals");
-  const ids = new Set();
-  for (const proposal of raw.proposals) {
-    fields(proposal, ["id", "title", "content", "createdAt"]);
-    if (typeof proposal.id !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(proposal.id) || ids.has(proposal.id)) throw new Error("proposalIdentity");
-    if (contentText(proposal.content, "user") !== proposal.content) throw new Error("proposalContent");
-    if (typeof proposal.title !== "string" || proposal.title.length > 200 || proposal.title.includes("\0")) throw new Error("proposalTitle");
-    if (typeof proposal.createdAt !== "string" || !Number.isFinite(Date.parse(proposal.createdAt))) throw new Error("proposalTimestamp");
-    ids.add(proposal.id);
+function legacyProposals(raw) {
+  if (raw.proposals === undefined) return [];
+  if (!Array.isArray(raw.proposals)) throw new Error("proposals");
+  // The filter is the old writer's own contract: content within the user limit
+  // and without null bytes, a title of at most 200 characters. An item that
+  // breaks it could never have been written by a build that had proposals at
+  // all, so there is nothing to adopt from it — and failing the whole document
+  // would make the readable entries beside it unreadable too.
+  return raw.proposals.filter((item) => object(item)
+    && typeof item.content === "string"
+    && item.content.trim().length > 0
+    && item.content.length <= LIMITS.userContentChars
+    && !item.content.includes("\0")
+    && (item.title === undefined || (typeof item.title === "string"
+      && item.title.length <= 200
+      && !item.title.includes("\0"))));
+}
+
+/** One adopted entry per pending proposal, within the user level's own budget. */
+function adoptProposals(proposals, entries, counts, limits = DEFAULT_LIMITS) {
+  const limit = limitsFor("user", limits);
+  let used = entries.filter((entry) => entry.scope === "user").reduce((sum, entry) => sum + entry.content.length, 0);
+  let taken = counts.get(JSON.stringify(["user", "local-user"])) ?? 0;
+  const adopted = [];
+  for (const proposal of proposals) {
+    const content = proposal.content.trim();
+    // A proposal that does not fit the user level's remaining budget is skipped
+    // rather than ending the migration: a later, shorter one may still fit.
+    if (taken >= limit.entries || used + content.length > limit.totalChars) continue;
+    const created = typeof proposal.createdAt === "string" && Number.isFinite(Date.parse(proposal.createdAt))
+      ? proposal.createdAt
+      : new Date().toISOString();
+    adopted.push({
+      id: randomUUID(),
+      scope: "user",
+      owner: "local-user",
+      title: typeof proposal.title === "string" ? proposal.title.trim() : "",
+      content,
+      revision: 1,
+      source: "ai",
+      createdAt: created,
+      updatedAt: created,
+      validUntil: null,
+      supersededBy: null,
+    });
+    taken += 1;
+    used += content.length;
   }
+  return adopted;
 }
 
 function validateDocument(raw) {
   try {
     fields(raw, ["schemaVersion", "settings", "entries", "proposals"]);
     if (raw.schemaVersion !== 3) throw new Error("version");
-    settingsPatch(raw.settings);
-    if (Object.keys(raw.settings).length !== Object.keys(DEFAULTS).length) throw new Error("settings");
-    if (!Array.isArray(raw.entries) || raw.entries.length > LIMITS.userEntries + LIMITS.projectEntries) throw new Error("entries");
-    validateProposals(raw);
+    // Every threshold is read off the document, not off this build's table: a
+    // file written before the numbers were configurable has no `limits` block and
+    // opens with the defaults, while one that carries its own is held to them.
+    const settings = settingsFrom(raw.settings);
+    const limits = settings.limits;
+    if (!Array.isArray(raw.entries) || raw.entries.length > maxStoredEntries(limits)) throw new Error("entries");
+    const proposals = legacyProposals(raw);
     const ids = new Set();
     const counts = new Map();
+    const entries = [];
     for (const entry of raw.entries) {
       fields(entry, ["id", "scope", "owner", "title", "content", "revision", "source", "createdAt", "updatedAt", "validUntil", "supersededBy"]);
       if (!SCOPES.includes(entry.scope) || typeof entry.id !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(entry.id) || ids.has(entry.id)) throw new Error("identity");
       if (typeof entry.owner !== "string" || !entry.owner || entry.owner.length > 4096 || entry.owner.includes("\0")) throw new Error("owner");
       if (entry.scope === "user" && entry.owner !== "local-user") throw new Error("user");
       if (entry.scope === "project" && !/^(project|path):.+/.test(entry.owner)) throw new Error("project");
-      if (contentText(entry.content, entry.scope) !== entry.content) throw new Error("content");
+      if (contentText(entry.content, entry.scope, limits) !== entry.content) throw new Error("content");
       if (!Number.isSafeInteger(entry.revision) || entry.revision < 1 || !["manual", "ai"].includes(entry.source)) throw new Error("revision");
       if (![entry.createdAt, entry.updatedAt].every((value) => typeof value === "string" && Number.isFinite(Date.parse(value)))) throw new Error("timestamp");
       if (entry.validUntil !== null && entry.validUntil !== undefined && !Number.isFinite(Date.parse(entry.validUntil))) throw new Error("validUntil");
       if (entry.supersededBy !== null && entry.supersededBy !== undefined && !ids.has(entry.supersededBy) && !/^[a-zA-Z0-9-]{1,80}$/.test(entry.supersededBy)) throw new Error("supersededBy");
       ids.add(entry.id);
-      const key = JSON.stringify([entry.scope, entry.owner]);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      if (counts.get(key) > limitsFor(entry.scope).entries) throw new Error("capacity");
+      // Only an active row spends the level's entry budget; a retired one is the
+      // history a compaction leaves behind, and `maxStoredEntries` bounds it.
+      if (isActive(entry)) {
+        const key = JSON.stringify([entry.scope, entry.owner]);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        if (counts.get(key) > limitsFor(entry.scope, limits).entries) throw new Error("capacity");
+      }
+      entries.push(entry);
     }
-    return raw;
+    entries.push(...adoptProposals(proposals, entries, counts, limits));
+    return { schemaVersion: raw.schemaVersion, settings, entries };
   } catch {
     fail("STORAGE_INVALID", "Memory storage is invalid or uses an unsupported version. It was not overwritten.");
   }
@@ -225,4 +407,8 @@ function recall(entries, context, settings, args) {
   };
 }
 
-module.exports = { SCOPES, LIMITS, DEFAULTS, fail, fields, settingsPatch, limitsFor, contentText, scopeOwner, visibleEntries, publicEntry, sameContext, isActive, validateDocument, recall, normalizeProjectPath, projectOwner };
+module.exports = {
+  SCOPES, LIMITS, LIMIT_KEYS, MIN_LIMITS, DEFAULT_LIMITS, DEFAULTS, fail, fields, settingsPatch, settingsFrom,
+  limitsFrom, limitsFor, maxStoredEntries, contentText, scopeOwner, visibleEntries, publicEntry, sameContext,
+  isActive, validateDocument, recall, normalizeProjectPath, projectOwner,
+};

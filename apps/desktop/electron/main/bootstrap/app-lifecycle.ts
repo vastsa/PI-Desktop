@@ -32,6 +32,7 @@ import type { HostProcess } from "../host-process";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
+import { resolvePluginAppearance } from "../plugin-appearance";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -44,6 +45,8 @@ export type ApplicationAppearanceState = {
   updaterLocale: string;
   pluginPanelTheme: "light" | "dark";
   appThemePreference: string;
+  /** Appearance type scale the app is painting (D343 / ADR 0180). */
+  fontScale: number;
   broadcastAppearanceSignature: string;
 };
 
@@ -746,12 +749,18 @@ export function createApplicationLifecycle({
         // a language change into an unhandled rejection.
         .catch(() => {});
     }
+    // One read of the Appearance type scale feeds both consumers: the docked
+    // plugin views (as their page zoom) and the `PluginAppearance` payload
+    // plugins read. It is stored before the theme push below so a scale-only
+    // change still reaches plugins inside that single `appearance:changed`.
+    const fontScale = resolveFontScale({ fontScale: settings?.fontScale });
+    appearanceState.fontScale = fontScale;
     applyAppThemePreference(settings?.theme);
     // A docked plugin view is its own web page, so the renderer's `--font-scale`
     // cannot reach it. The host repeats the Appearance type scale as that page's
     // zoom, which is what keeps the bundled Browser and Files panels in
     // proportion with the app (D343 / ADR 0180).
-    pluginViews.setFontScale(resolveFontScale({ fontScale: settings?.fontScale }));
+    pluginViews.setFontScale(fontScale);
     // Persisted keybindings can still carry the retired window ids (D438); the
     // main process is the only reader when the window never opens, so it folds
     // them itself instead of relying on a renderer write-back.
@@ -783,21 +792,17 @@ export function createApplicationLifecycle({
    * The resolved `base` mirrors the window-chrome logic in `applyApplicationMenuSettings`:
    * an explicit light/dark preference wins, a `plugin:` preference resolves through
    * the contributed theme registry (falling back to `system` when the theme is gone),
-   * and anything else follows the OS.
+   * and anything else follows the OS. `fontScale` is the Appearance type scale, not
+   * the docked page's composed zoom, because plugins use it as a logical factor.
    */
   function resolveAppearance(): PluginAppearance {
-    let base: PluginAppearance["base"] = appearanceState.pluginPanelTheme;
-    let pluginTheme: PluginAppearance["pluginTheme"] = null;
-    if (appearanceState.appThemePreference.startsWith("plugin:")) {
-      const theme = plugins.getThemes().find((item) => item.id === appearanceState.appThemePreference);
-      if (theme) {
-        base = theme.base;
-        pluginTheme = { id: theme.id, base: theme.base, css: theme.css };
-      } else {
-        base = "system";
-      }
-    }
-    return { theme: appearanceState.appThemePreference, base, locale: appearanceState.updaterLocale, pluginTheme };
+    return resolvePluginAppearance({
+      themePreference: appearanceState.appThemePreference,
+      panelTheme: appearanceState.pluginPanelTheme,
+      locale: appearanceState.updaterLocale,
+      fontScale: appearanceState.fontScale,
+      themes: plugins.getThemes(),
+    });
   }
 
   /**

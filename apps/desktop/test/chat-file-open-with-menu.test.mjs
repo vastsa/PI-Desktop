@@ -100,6 +100,16 @@ const translate = () => ({
   t: (key, values) => `${key}:${values?.name ?? ""}`,
 });
 const sharedPackage = await import("@pi-desktop/shared");
+const fileLocations = loadModule("../src/lib/file-manager-location.ts", {});
+const fileTabs = loadModule("../src/lib/work-panel-tabs.ts", {
+  "./plugin-view-open-request.ts": loadModule("../src/lib/plugin-view-open-request.ts", {}),
+  "./file-manager-location.ts": fileLocations,
+});
+const fileManagerOpen = loadModule("../src/lib/file-manager-open.ts", {
+  "@pi-desktop/shared": sharedPackage,
+  "./work-panel-tabs.ts": fileTabs,
+  "./file-manager-location.ts": fileLocations,
+});
 
 const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   react: React,
@@ -112,7 +122,8 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   "../lib/api": {
     api: {
       listPluginViews: async () => state.pluginViews,
-      listPlugins: async () => ({ plugins: [] }),
+      listPlugins: async () => ({ plugins: [{ id: "pi.file-manager", version: "0.14.0-pi.2", enabled: true,
+        bundled: false, permissions: ["ui.view", "fs.read"], scope: { mode: "global", projects: [] } }] }),
       fsOpen: async (path, mimeType, sessionId) =>
         calls.defaultBrowsers.push([path, mimeType, sessionId]),
       fsReveal: async (path, sessionId) => {
@@ -133,7 +144,8 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },
-  "../lib/work-panel-tabs": loadModule("../src/lib/work-panel-tabs.ts", { "./plugin-view-open-request.ts": loadModule("../src/lib/plugin-view-open-request.ts", {}) }),
+  "../lib/work-panel-tabs": fileTabs,
+  "../lib/file-manager-open": fileManagerOpen,
 });
 
 const nativeCapability = loadModule("../src/hooks/use-chat-session-capability.ts", {

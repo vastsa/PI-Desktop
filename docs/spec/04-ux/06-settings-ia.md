@@ -951,8 +951,10 @@ system while preserving their different data ownership:
   by provider and every option comes from the configured catalog, so there is
   no hand-typed pin entry (issue #60). With no providers configured it shows
   an empty state whose action opens Models. A builtin keeps its Built-in row,
-  which is switched but never edited; the picker is for new and user-owned
-  subagents only.
+  which carries its own switch and an edit button that is shown but disabled:
+  a builtin is never edited in place, and the button's tooltip says so and
+  points at **Copy as mine**, whose copy is the only editable document. The
+  picker is for new and user-owned subagents only.
   The create/edit sheet stays compact at desktop sizes: form controls are
   local filled wells with restrained padding, the prompt editor is the only
   intentionally tall control, and Advanced remains a compact disclosure. Hover

@@ -27,6 +27,7 @@ mod scheduled;
 mod scratch;
 mod secrets;
 mod session_collaboration;
+mod session_goals;
 mod session_search;
 mod session_worktrees;
 mod sessions;
