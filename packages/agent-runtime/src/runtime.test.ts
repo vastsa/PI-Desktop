@@ -187,6 +187,7 @@ function createRuntime(
     history: UiMessage[];
     compaction: ContextCompactionRecord;
     compactionSettings: ContextCompactionSettings;
+    contextManagementProfile: ConstructorParameters<typeof DesktopAgentRuntime>[0]["contextManagementProfile"];
     compactionStrategy: CompactionStrategy;
     projectPath: string;
     remoteWorkspace: { hostKey: string; path: string };
@@ -226,6 +227,7 @@ function createRuntime(
     history: overrides.history,
     compaction: overrides.compaction,
     compactionSettings: overrides.compactionSettings,
+    contextManagementProfile: overrides.contextManagementProfile,
     compactionStrategy: overrides.compactionStrategy,
     projectPath: overrides.projectPath,
     remoteWorkspace: overrides.remoteWorkspace,
@@ -10304,6 +10306,20 @@ describe("DesktopAgentRuntime inline context compaction", () => {
     newMessages: [],
   };
   const SUMMARY = "Older work was summarized.";
+
+  it("updates the active context policy when a reused runtime changes profile", async () => {
+    const runtime = createRuntime();
+    const standard = (runtime as any).contextBudget([]);
+
+    runtime.setCompactionSettings(undefined, "token-saver");
+
+    const tokenSaver = (runtime as any).contextBudget([]);
+    expect(standard.contextManagementProfile).toBe("standard");
+    expect(tokenSaver.contextManagementProfile).toBe("token-saver");
+    expect(tokenSaver.hardLimit).toBe(standard.hardLimit);
+    expect(tokenSaver.keepRecentTokens).toBeLessThan(standard.keepRecentTokens);
+    await runtime.dispose();
+  });
 
   /** Past the hard boundary, so the next turn cannot be issued as-is. */
   function overBudget(tokens = 240_000) {

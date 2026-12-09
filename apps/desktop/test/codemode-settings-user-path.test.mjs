@@ -1,7 +1,6 @@
 /**
- * Isolated Electron user path for the Codemode switch (ADR
- * codemode-sandbox-boundary). The switch lives in Agent behavior → Execution,
- * is off by default, and toggling it writes exactly `codemodeEnabled`.
+ * Isolated Electron user path for Agent Behavior settings, including the
+ * opt-in context management profile and Codemode switch.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -55,6 +54,18 @@ async function settle() { await frame(); await frame(); }
 
 window.codemodeSettingsProbe = async () => {
   await settle();
+  const profileTrigger = () => document.querySelector('[aria-label="Context management profile"]');
+  if (!profileTrigger()) throw new Error("the context management profile is missing");
+  const profileDefaultsToStandard = profileTrigger().textContent.includes("Standard");
+  flushSync(() => profileTrigger().click());
+  await settle();
+  const tokenSaverOption = [...document.querySelectorAll('[role="option"]')].find(
+    (option) => option.textContent.trim() === "Token Saver",
+  );
+  if (!tokenSaverOption) throw new Error("the Token Saver option is missing");
+  flushSync(() => tokenSaverOption.click());
+  await settle();
+  const profileChanged = profileTrigger().textContent.includes("Token Saver");
   const toggle = () => document.querySelector('[role="switch"][aria-label="Codemode scripts"]');
   if (!toggle()) throw new Error("the Codemode switch is missing");
   const offByDefault = toggle().getAttribute("aria-checked") === "false";
@@ -78,6 +89,7 @@ window.codemodeSettingsProbe = async () => {
   await settle();
   const cacheOffAfterSecondClick = cacheToggle().getAttribute("aria-checked") === "false";
   return {
+    profileDefaultsToStandard, profileChanged,
     offByDefault, describesApprovals, onAfterClick, offAfterSecondClick,
     cacheOffByDefault, cacheOnAfterClick, cacheOffAfterSecondClick, writes,
   };
@@ -164,6 +176,8 @@ app.whenReady().then(async () => {
     const line = output.split(/\r?\n/).find((item) => item.startsWith("CODEMODE_SETTINGS_PROBE "));
     assert(line, output.slice(-6000));
     assert.deepEqual(JSON.parse(line.slice("CODEMODE_SETTINGS_PROBE ".length)), {
+      profileDefaultsToStandard: true,
+      profileChanged: true,
       offByDefault: true,
       describesApprovals: true,
       onAfterClick: true,
@@ -172,6 +186,7 @@ app.whenReady().then(async () => {
       cacheOnAfterClick: true,
       cacheOffAfterSecondClick: true,
       writes: [
+        { contextManagementProfile: "token-saver" },
         { codemodeEnabled: true }, { codemodeEnabled: false },
         { foregroundCacheWarmingEnabled: true }, { foregroundCacheWarmingEnabled: false },
       ],

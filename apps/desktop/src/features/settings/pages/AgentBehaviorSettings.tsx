@@ -67,6 +67,33 @@ export function AgentBehaviorSettings({
         <CommandShellRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
 
+      <SettingsCard title={t("settings.contextManagement")}>
+        <SettingsRow
+          title={t("settings.contextManagementProfile")}
+          description={t("settings.contextManagementProfileDesc")}
+        >
+          <SettingsMenuSelect
+            label={t("settings.contextManagementProfile")}
+            value={settings.contextManagementProfile ?? "standard"}
+            onChange={(profile) => {
+              if (profile === "standard" || profile === "token-saver") {
+                void saveSettings({ contextManagementProfile: profile });
+              }
+            }}
+            options={[
+              {
+                id: "standard",
+                label: t("settings.contextManagementStandard"),
+              },
+              {
+                id: "token-saver",
+                label: t("settings.contextManagementTokenSaver"),
+              },
+            ]}
+          />
+        </SettingsRow>
+      </SettingsCard>
+
       <SettingsCard title={t("settings.execution")}>
         <SettingsRow
           title={t("settings.foregroundCacheWarming")}

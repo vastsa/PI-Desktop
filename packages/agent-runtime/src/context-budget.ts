@@ -14,7 +14,9 @@
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { ContextManagementProfile } from "@pi-desktop/shared";
 import { estimateContextTokens } from "./pi-runtime-estimates.js";
+import { estimateOutputCapInputTokens } from "./output-cap.js";
 import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
@@ -42,12 +44,20 @@ export const COMPACTION_MAX_KEEP_RECENT_TOKENS = 64_000;
  */
 export const COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS = 20_000;
 
+const TOKEN_SAVER_POLICY = {
+  triggerRatio: 0.75,
+  keepRecentRatio: 0.1,
+  minKeepRecentTokens: 4_000,
+  maxKeepRecentTokens: 32_000,
+  retainedUserMessageMaxTokens: 8_000,
+} as const;
+
 /** Context limits derived from the active model's window.
  *
  * `hardLimit` is the safety boundary: the next provider request must not be
  * issued while the context is at or above it. Automatic compaction starts at
- * 90% of that budget, inline at the next turn boundary; there is no
- * off-critical-path variant.
+ * The selected profile's threshold of that budget, inline at the next turn
+ * boundary; there is no off-critical-path variant.
  */
 export type ContextBudget = {
   /** Estimated tokens in the reconstructed model context. */
@@ -58,9 +68,11 @@ export type ContextBudget = {
   requestHeadroom: number;
   /** Approximate recent-context tokens a checkpoint should retain. */
   keepRecentTokens: number;
+  /** Profile used to derive this budget. */
+  contextManagementProfile: ContextManagementProfile;
 };
 
-/** Fraction of the safe request budget that starts automatic compaction. */
+/** Default fraction of the safe request budget that starts automatic compaction. */
 export const AUTO_COMPACTION_TRIGGER_RATIO = 0.9;
 
 /**
@@ -68,9 +80,14 @@ export const AUTO_COMPACTION_TRIGGER_RATIO = 0.9;
  * growth do not leave the provider request as the first overflow detector.
  */
 export function automaticCompactionThresholdFor(
-  budget: Pick<ContextBudget, "hardLimit">,
+  budget: Pick<ContextBudget, "hardLimit"> &
+    Partial<Pick<ContextBudget, "contextManagementProfile">>,
 ): number {
-  return Math.max(1, Math.floor(budget.hardLimit * AUTO_COMPACTION_TRIGGER_RATIO));
+  const triggerRatio =
+    budget.contextManagementProfile === "token-saver"
+      ? TOKEN_SAVER_POLICY.triggerRatio
+      : AUTO_COMPACTION_TRIGGER_RATIO;
+  return Math.max(1, Math.floor(budget.hardLimit * triggerRatio));
 }
 
 /**
@@ -104,7 +121,15 @@ export type ContextBudgetLimits = Omit<ContextBudget, "tokens">;
  */
 export function contextBudgetLimitsFor(
   model: ContextBudgetModel,
+  contextManagementProfile: ContextManagementProfile = "standard",
 ): ContextBudgetLimits {
+  const retention = contextManagementProfile === "token-saver"
+    ? TOKEN_SAVER_POLICY
+    : {
+        keepRecentRatio: COMPACTION_KEEP_RECENT_RATIO,
+        minKeepRecentTokens: COMPACTION_MIN_KEEP_RECENT_TOKENS,
+        maxKeepRecentTokens: COMPACTION_MAX_KEEP_RECENT_TOKENS,
+      };
   const contextWindow = Math.max(
     1,
     Math.round(model.contextWindow || DEFAULT_CONTEXT_WINDOW),
@@ -124,17 +149,22 @@ export function contextBudgetLimitsFor(
   const hardLimit = Math.max(1, contextWindow - requestHeadroom);
   const keepRecentTokens = Math.min(
     Math.max(
-      COMPACTION_MIN_KEEP_RECENT_TOKENS,
+      retention.minKeepRecentTokens,
       Math.min(
-        COMPACTION_MAX_KEEP_RECENT_TOKENS,
-        Math.floor(hardLimit * COMPACTION_KEEP_RECENT_RATIO),
+        retention.maxKeepRecentTokens,
+        Math.floor(hardLimit * retention.keepRecentRatio),
       ),
     ),
     // A retained tail wider than half the safe budget would leave the summary
     // no room, so the min/max clamp above never wins on a small window.
     Math.max(1, Math.floor(hardLimit * 0.5)),
   );
-  return { hardLimit, requestHeadroom, keepRecentTokens };
+  return {
+    hardLimit,
+    requestHeadroom,
+    keepRecentTokens,
+    contextManagementProfile,
+  };
 }
 
 /**
@@ -160,10 +190,38 @@ function estimateContextTokensFor(
 export function contextBudgetFor(
   model: ContextBudgetModelInput,
   messages: AgentMessage[],
+  contextManagementProfile: ContextManagementProfile = "standard",
 ): ContextBudget {
   return {
     tokens: estimateContextTokensFor(model, messages).tokens,
-    ...contextBudgetLimitsFor(model),
+    ...contextBudgetLimitsFor(model, contextManagementProfile),
+  };
+}
+
+/** Full provider-request budget including system prompt and tool schemas. */
+export function contextBudgetForRuntimeRequest(
+  model: Model<Api>,
+  messages: AgentMessage[],
+  contextManagementProfile: ContextManagementProfile,
+  calibratedMessageTokens: number,
+  systemPrompt: string | undefined,
+  tools: unknown[],
+): ContextBudget {
+  const budget = contextBudgetFor(model, messages, contextManagementProfile);
+  const requestTokens = estimateOutputCapInputTokens(
+    {
+      messages: messages.filter(
+        (message): message is Extract<AgentMessage, { content: unknown }> =>
+          message.role !== "system" && "content" in message,
+      ),
+      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+      tools,
+    },
+    model,
+  );
+  return {
+    ...budget,
+    tokens: Math.max(calibratedMessageTokens, requestTokens),
   };
 }
 
@@ -173,12 +231,17 @@ export function contextBudgetFor(
  * retention alone, which would leave the summary no room.
  */
 export function retainedUserMessageBudget(
-  budget: Pick<ContextBudget, "hardLimit">,
+  budget: Pick<ContextBudget, "hardLimit"> &
+    Partial<Pick<ContextBudget, "contextManagementProfile">>,
 ): number {
+  const maxTokens =
+    budget.contextManagementProfile === "token-saver"
+      ? TOKEN_SAVER_POLICY.retainedUserMessageMaxTokens
+      : COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS;
   return Math.max(
     1,
     Math.min(
-      COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS,
+      maxTokens,
       Math.floor(budget.hardLimit * 0.5),
     ),
   );

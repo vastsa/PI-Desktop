@@ -3760,34 +3760,42 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-164: Context compaction preserves the active task boundary
 
-- **Preconditions**: A provider fixture can complete multiple sequential tasks,
-  trigger inline automatic compaction at 90% of `hardLimit` (before the hard
-  boundary), exercise an active-turn checkpoint during a tool loop, and restart
-  a session. The desktop transcript runner also replays a deterministic local
-  provider-overflow recovery through the production runtime event handler,
-  transcript store projection, and assistant-turn renderer.
+- **Preconditions**: A provider fixture can complete multiple sequential tasks
+  and drive context to chosen percentages of `hardLimit`. The Settings profile
+  selector is available. The fixture can exercise an active-turn checkpoint
+  during a tool loop and restart a session. The desktop transcript runner also
+  replays a deterministic local provider-overflow recovery through the
+  production runtime event handler, transcript store projection, and
+  assistant-turn renderer.
 - **Steps**:
-  1. Complete task A and task B in one session with distinct instructions and
+  1. Select Standard in Settings → Agent behavior → Context management.
+     Complete task A and task B in one session with distinct instructions and
      visible completion replies.
-  2. Advance the context estimate to 91% of `hardLimit`, send task C, and capture
+  2. Advance the context estimate to 76% of `hardLimit`, send a prompt, and
+     confirm Standard does not compact. Advance to 91%, send task C, and capture
      the first provider request; assert that compaction is installed first.
-  3. Trigger compaction during task D after tool results cross the 90% trigger
-     while remaining below the hard limit; capture the follow-up provider
-     request and confirm it uses the checkpoint.
+  3. Select Token Saver in Settings. At 76% of `hardLimit`, send task D and
+     capture the first provider request; assert that compaction is installed
+     first. Trigger compaction during task E after tool results cross the 75%
+     trigger while remaining below the hard limit; capture the follow-up
+     provider request and confirm it uses the checkpoint.
   4. Force summary plus retained-tail recovery to fail once below `hardLimit`
      and once at/above it; the soft failure may proceed unchanged, while the
      hard-boundary failure must not send the provider request.
-  5. Start an approved plan execution with the estimate at 91% of `hardLimit`;
+  5. Start an approved plan execution with the estimate at 76% of `hardLimit`
+     under Token Saver;
      capture the first request and confirm preflight compaction runs before
      `continue()` while retaining the internal approved-plan instruction.
   6. Restart and reopen the session, then send another prompt.
   7. In the isolated overflow fixture, pause compaction after the first provider
      response exceeds the context window. Inspect the rendered assistant turn,
      then let the retry complete.
-- **Expected**: Automatic session compaction starts at
-   `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
-   preflights; the estimate includes serialized messages, the active system
-   prompt, and tool schemas. A request is never issued at or above `hardLimit`.
+- **Expected**: Standard starts automatic session compaction at
+   `floor(hardLimit * 0.9)`; Token Saver starts at `floor(hardLimit * 0.75)`.
+   Profile changes apply to the next turn and are inherited by subagents. The
+   estimate includes serialized messages, the active system prompt, and tool
+   schemas. Both profiles preserve the same hard limit; a request is never
+   issued at or above it.
    A failed soft-trigger summary may proceed only while below the hard budget,
    and hard-limit failure remains fail-closed. A completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C
@@ -3804,12 +3812,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    complete and checkpoint rows remain.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
-  `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
+  `04-ux/06-settings-ia.md`, `08-meta/decisions-log.md` (D623, D691),
+  ADR 0064, ADR 0136, ADR 0349
 - **Acceptance**: C (chat/stream), F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`packages/agent-runtime/src/context-budget.test.ts`,
-  `runtime.test.ts`, `subagent-context.test.ts`); isolated overflow recovery
-  fixture passed through `pnpm test:e2e:transcript`; broader provider/UI journey Draft
+  `runtime.test.ts`, `subagent-context.test.ts`) and the Settings selection path
+  is covered by `apps/desktop/test/codemode-settings-user-path.test.mjs`;
+  isolated overflow recovery fixture passed through
+  `pnpm test:e2e:transcript`; broader provider/UI journey Draft
 
 ## E2E-177: Switching a long running session keeps the newest prompt in view
 

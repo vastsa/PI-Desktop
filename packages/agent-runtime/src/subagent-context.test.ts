@@ -256,6 +256,51 @@ describe("prepareDelegateTurnContext", () => {
     expect(prompts).toHaveLength(1);
   });
 
+  it("uses the selected profile for delegate preflight compaction", async () => {
+    const taskBrief = "Read the permission flow.";
+    const messages: AgentMessage[] = [
+      userMessage(taskBrief),
+      assistantToolCall("token-saver-trigger"),
+      toolResult("x".repeat(5_800), "token-saver-trigger"),
+    ];
+    const standardBudget = contextBudgetFor(smallModel(), messages);
+    const tokenSaverBudget = contextBudgetFor(
+      smallModel(),
+      messages,
+      "token-saver",
+    );
+    const { factory, prompts } = summaryModels(() => summarySuccess("SUMMARY TEXT"));
+    const common = {
+      messages,
+      model: smallModel(),
+      taskBrief,
+      retentionMode: "active_turn" as const,
+      summaryModels: factory,
+      signal: new AbortController().signal,
+    };
+
+    expect(standardBudget.tokens).toBeLessThan(
+      automaticCompactionThresholdFor(standardBudget),
+    );
+    expect(tokenSaverBudget.tokens).toBeGreaterThanOrEqual(
+      automaticCompactionThresholdFor(tokenSaverBudget),
+    );
+    expect(
+      await prepareDelegateTurnContext({
+        ...common,
+        contextManagementProfile: "standard",
+      }),
+    ).toEqual({ kind: "unchanged" });
+    expect(prompts).toHaveLength(0);
+
+    const tokenSaver = await prepareDelegateTurnContext({
+      ...common,
+      contextManagementProfile: "token-saver",
+    });
+    expect(tokenSaver.kind).toBe("compacted");
+    expect(prompts).toHaveLength(1);
+  });
+
   it("threads the prior in-run summary past the system row at a second boundary", async () => {
     // The delegate's state keeps its system row at the head. Detecting the
     // prior summary at index 0 read that row instead, so the second (and

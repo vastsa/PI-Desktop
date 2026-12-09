@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { getCurrentSystemMessage, toToolDeclaration, type Api, type Model } from "@earendil-works/pi-ai";
+import type { ContextManagementProfile } from "@pi-desktop/shared";
 import { Type } from "typebox";
 import * as Value from "typebox/value";
 import { contextBudgetLimitsFor, automaticCompactionThresholdFor } from "./context-budget.js";
@@ -21,11 +22,12 @@ export type ToolDeclarationPolicy = {
 /** The verified Flash route has chronological system updates, but no tool deltas. */
 export function toolDeclarationPolicy(
   model: Model<Api>, tools: readonly AgentTool[], deferred: ReadonlySet<string>, prompt: string, accountId: string,
+  contextManagementProfile: ContextManagementProfile = "standard",
 ): ToolDeclarationPolicy {
   const ordered = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const key = createHash("sha256").update(JSON.stringify({
     account: accountId, model: model.id, api: model.api, endpoint: model.baseUrl.replace(/\/+$/, ""),
-    tools: ordered.map(toToolDeclaration), deferred: [...deferred].sort(),
+    tools: ordered.map(toToolDeclaration), deferred: [...deferred].sort(), contextManagementProfile,
   })).digest("hex");
   if (model.id !== "deepseek-flash" || model.api !== "openai-completions"
     || model.baseUrl.replace(/\/+$/, "") !== "https://api.deepseek.com"
@@ -33,7 +35,7 @@ export function toolDeclarationPolicy(
     || model.compat.supportsMidConvoSystemMessages !== true) return { key };
   // DeepSeek Chat Completions permits at most 128 functions. Never truncate.
   if (ordered.length > 128) return { key, fallback: "tool-count" };
-  const budget = contextBudgetLimitsFor(model);
+  const budget = contextBudgetLimitsFor(model, contextManagementProfile);
   const tokens = estimateOutputCapInputTokens({ messages: [], systemPrompt: prompt, tools: ordered }, model);
   // Leave the normal retained-tail budget available to the conversation. A
   // fixed catalog must not make every fresh/compacted request overflow again.

@@ -106,6 +106,7 @@ import type {
   ContextCompactionReason,
   ContextCompactionRecord,
   ContextCompactionSettings,
+  ContextManagementProfile,
   MessageUsage,
   Mode,
   ModeDefinition,
@@ -227,9 +228,9 @@ import {
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import {
-  contextBudgetFor,
   automaticCompactionThresholdFor,
   contextBudgetLimitsFor,
+  contextBudgetForRuntimeRequest,
   retainedUserMessageBudget,
   type ContextBudget,
 } from "./context-budget.js";
@@ -1177,6 +1178,7 @@ export type AgentRuntimeOptions = {
   compaction?: ContextCompactionRecord;
   checkpointAnchorIndex?: number;
   compactionSettings?: ContextCompactionSettings;
+  contextManagementProfile?: ContextManagementProfile;
   /**
    * Which compaction family to use. Tests set it explicitly; production reads
    * `PI_DESKTOP_COMPACTION_STRATEGY` and otherwise summarizes.
@@ -2089,6 +2091,7 @@ export class DesktopAgentRuntime {
   private activeCompaction?: ContextCompactionRecord;
   private readonly restoredCheckpointAnchor?: { checkpointId: string; entryId: string };
   private compactionEnabled: boolean;
+  private contextManagementProfile: ContextManagementProfile;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
   private acceptingSteering = false;
@@ -2183,6 +2186,8 @@ export class DesktopAgentRuntime {
     this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
+    this.contextManagementProfile =
+      opts.contextManagementProfile ?? "standard";
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
 
     this.rebuildToolCatalog();
@@ -4602,7 +4607,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private refreshToolDeclarationPolicy(): void {
     const previous = this.declarationPolicy;
-    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id);
+    const policy = toolDeclarationPolicy(this.model, [...this.toolCatalog.values()], this.deferredToolNames, this.composeSystemPrompt(), this.provider.id, this.contextManagementProfile);
     if (previous && previous.key !== policy.key && this.trackToolActivation) {
       this.activeDeferredToolNames.clear();
       this.activationHydrated = true;
@@ -5249,7 +5254,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       rows,
       provider,
       model,
-      budget: contextBudgetLimitsFor(model),
+      budget: contextBudgetLimitsFor(model, this.contextManagementProfile),
     });
   }
 
@@ -5599,6 +5604,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             writeScope,
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
+            contextManagementProfile: this.contextManagementProfile,
             thinkingLevel,
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
               key: subagentModelKey(pin),
@@ -7527,40 +7533,33 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.activeToolProgressCleanups.clear();
   }
 
-  setCompactionSettings(settings?: ContextCompactionSettings): void {
+  setCompactionSettings(
+    settings?: ContextCompactionSettings,
+    contextManagementProfile?: ContextManagementProfile,
+  ): void {
     this.compactionEnabled = compactionEnabled(settings);
     this.pendingModelCompaction = false;
+    if (contextManagementProfile !== undefined) {
+      this.contextManagementProfile = contextManagementProfile;
+    }
     this.rebuildToolCatalog();
     this.setAgentTools(this.activeTools());
   }
 
   private contextBudget(messages: AgentMessage[]): ContextBudget {
-    const budget = contextBudgetFor(this.model, messages);
-    // Calibration learns from message usage; the output-cap estimator adds the
-    // active system prompt and tool schemas that the provider also receives.
-    // Taking the larger full-request estimate avoids double-counting overhead
-    // once unanchored calibration has learned it, while keeping that overhead as
-    // a hard floor before the first usable sample.
     const calibratedMessageTokens = this.contextCalibration.correct(
       estimateContextTokens(messages, this.model),
     );
-    const requestTokens = estimateOutputCapInputTokens(
-      {
-        messages: messages.filter(
-          (message): message is Extract<AgentMessage, { content: unknown }> =>
-            message.role !== "system" && "content" in message,
-        ),
-        ...(typeof this.agent.state.systemPrompt === "string"
-          ? { systemPrompt: this.agent.state.systemPrompt }
-          : {}),
-        tools: this.declaredTools(),
-      },
+    return contextBudgetForRuntimeRequest(
       this.model,
+      messages,
+      this.contextManagementProfile,
+      calibratedMessageTokens,
+      typeof this.agent.state.systemPrompt === "string"
+        ? this.agent.state.systemPrompt
+        : undefined,
+      this.declaredTools(),
     );
-    return {
-      ...budget,
-      tokens: Math.max(calibratedMessageTokens, requestTokens),
-    };
   }
 
   /**

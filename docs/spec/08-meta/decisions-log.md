@@ -1,7 +1,7 @@
 # Decisions Log
 
-> Baseline delta: `0.3.0` → `0.4.22`
-> Date: `2026-10-08`
+> Baseline delta: `0.3.0` → `0.4.23`
+> Date: `2026-12-08`
 > Status: Accepted for implementation
 
 This log freezes previously open questions into concrete decisions.
@@ -5460,3 +5460,11 @@ See ADR 0344.
   every spelling and asks for `path` alone. Identical values still fold.
 - Transcripts recorded earlier keep their meaning: the compaction file-op
   collector still reads `path` first, which is how those calls ran.
+
+## 2026-12-08 — Token Saver is an opt-in context management profile (D691)
+
+- Preserve the existing Standard policy by default. Token Saver compacts at 75%
+  of the model-derived hard limit, targets a 10% retained tail bounded to
+  4,000–32,000 tokens, and caps the active user message at 8,000 tokens. Keep
+  the hard limit and request headroom unchanged; apply the same profile to
+  sessions and delegates. See [Token Saver profile](../../adr/0349-token-saver-context-management-profile.md).

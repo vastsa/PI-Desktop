@@ -15,6 +15,7 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
       {},
       { infiniteProviderRetry: false },
       { infiniteProviderRetry: true },
+      { contextManagementProfile: "token-saver" },
       { keepCommandsExpanded: false },
     ]) {
       const original = { defaultMode: "agent", theme: "light", ...stored };
@@ -24,6 +25,10 @@ test("settings read-modify-write preserves disabled retry and unrelated preferen
       const outgoing = renderer.validateSettingsWrite(edited);
       const persisted = main.validateSettingsWrite(structuredClone(outgoing));
       assert.equal(persisted.infiniteProviderRetry, stored.infiniteProviderRetry === true);
+      assert.equal(
+        persisted.contextManagementProfile,
+        stored.contextManagementProfile ?? "standard",
+      );
       // Absent means on; an explicit false survives both boundaries.
       assert.equal(
         persisted.keepCommandsExpanded,
@@ -43,6 +48,41 @@ test("invalid retry writes stay rejected at both boundaries", () => {
     const settings = { infiniteProviderRetry: value };
     assert.throws(() => renderer.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
     assert.throws(() => main.validateSettingsWrite(settings), /infiniteProviderRetry is invalid/);
+  }
+});
+
+test("context management profile is opt-in and accepts only supported values", () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { piDesktop: { platform: "win32" } };
+  try {
+    const base = { defaultMode: "agent", theme: "light", enterToSend: true };
+    assert.equal(renderer.normalizeSettings(base).contextManagementProfile, "standard");
+    assert.equal(main.normalizeSettings(base).contextManagementProfile, "standard");
+    for (const profile of ["standard", "token-saver"]) {
+      assert.equal(
+        renderer.validateSettingsWrite({ ...base, contextManagementProfile: profile })
+          .contextManagementProfile,
+        profile,
+      );
+      assert.equal(
+        main.validateSettingsWrite({ ...base, contextManagementProfile: profile })
+          .contextManagementProfile,
+        profile,
+      );
+    }
+    for (const value of [undefined, null, "aggressive", true, 1, {}]) {
+      assert.throws(
+        () => renderer.validateSettingsWrite({ ...base, contextManagementProfile: value }),
+        /contextManagementProfile is invalid/,
+      );
+      assert.throws(
+        () => main.validateSettingsWrite({ ...base, contextManagementProfile: value }),
+        /contextManagementProfile is invalid/,
+      );
+    }
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 });
 

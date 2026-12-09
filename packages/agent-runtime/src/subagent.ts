@@ -47,6 +47,7 @@ import {
   subagentCanMutate,
   subagentToolsLabel,
   type AgentEventEnvelope,
+  type ContextManagementProfile,
   type MessageUsage,
   type SubagentDefinition,
   type SubagentRunStatus as SharedSubagentRunStatus,
@@ -164,6 +165,7 @@ export type SubagentRunOptions = {
   provider: RuntimeProviderConfig;
   /** Inherited session policy for retrying transient provider failures. */
   infiniteProviderRetry?: boolean;
+  contextManagementProfile?: ContextManagementProfile;
   thinkingLevel: SubagentThinkingLevel;
   /** User-owned definition pins only, in configured order. Missing bindings fail visibly. */
   fallbackModels?: Array<{ key: string; provider?: RuntimeProviderConfig; thinkingLevel?: SubagentThinkingLevel }>;
@@ -404,6 +406,7 @@ export class SubagentRun {
         messages: preflightMessages,
         additionalMessages: [initialTaskMessage],
         model: preflightModel,
+        contextManagementProfile: this.opts.contextManagementProfile,
         taskBrief: this.opts.task,
         retentionMode: "active_turn",
         summaryModels: () =>
@@ -559,6 +562,7 @@ export class SubagentRun {
       systemPrompt: this.agent.state.systemPrompt,
       tools: this.agent.state.tools,
       model: this.agent.state.model,
+      contextManagementProfile: this.opts.contextManagementProfile,
       taskBrief: this.opts.task,
       retentionMode: delegateRetentionMode(turn),
       summaryModels: () =>
@@ -632,7 +636,11 @@ export class SubagentRun {
       // An alternative whose window cannot hold the carried context would fail
       // identically to the model it replaces; skip it with the reason recorded
       // instead of burning the slot on the same overflow.
-      const budget = contextBudgetFor(binding.model, carried);
+      const budget = contextBudgetFor(
+        binding.model,
+        carried,
+        this.opts.contextManagementProfile,
+      );
       if (budget.tokens >= budget.hardLimit) {
         this.recordModelFailure(identity, {
           code: "SUBAGENT_CONTEXT_OVERFLOW",

@@ -117,6 +117,23 @@ describe("createHeadlessLaunchResolver", () => {
     expect(launch.sidecarParams.infiniteProviderRetry).toBe(true);
   });
 
+  it("forwards Token Saver while defaulting older settings to Standard", async () => {
+    const { host } = hostWith([provider], { p1: "sk-test" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    const standard = await resolver.resolve(
+      "s1",
+      { providerId: "p1", modelId: "gpt-a" },
+      {},
+    );
+    const tokenSaver = await resolver.resolve(
+      "s1",
+      { providerId: "p1", modelId: "gpt-a" },
+      { contextManagementProfile: "token-saver" },
+    );
+    expect(standard.sidecarParams.contextManagementProfile).toBe("standard");
+    expect(tokenSaver.sidecarParams.contextManagementProfile).toBe("token-saver");
+  });
+
   it("falls back to the default provider and refuses a provider without a secret", async () => {
     const { host } = hostWith([provider, { ...provider, id: "p2", name: "Other", hasSecret: false }], { p1: "sk" });
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
