@@ -5,7 +5,8 @@ use tokio::sync::{mpsc, Mutex};
 
 use super::JsonRpcError;
 use super::{
-    fast_mode_param, modes_rpc, plan_rpc_err, remote_tools, rpc_err, thinking_level_param,
+    fast_mode_param, fast_mode_tier_param, modes_rpc, plan_rpc_err, remote_tools, rpc_err,
+    thinking_level_param,
 };
 use crate::{sessions, state::AppState};
 
@@ -29,6 +30,7 @@ fn check_model_precondition(
             "permissionMode",
             "thinkingLevel",
             "fastMode",
+            "fastModeTier",
         ]
         .iter()
         .any(|key| params.get(*key).is_some())
@@ -76,6 +78,7 @@ pub(super) async fn configure(
         .ok_or_else(|| rpc_err(1002, "mode required", "INVALID_PARAMS"))?;
     let thinking_level = thinking_level_param(&params)?;
     let fast_mode = fast_mode_param(&params)?;
+    let fast_mode_tier = fast_mode_tier_param(&params)?;
     let st = state.lock().await;
     check_model_precondition(&st, id, mode, &params)?;
     let prepared = modes_rpc::prepare_configure(&st, id, mode, &params)?;
@@ -88,6 +91,7 @@ pub(super) async fn configure(
         thinking_level.as_deref(),
         params.get("permissionMode").and_then(Value::as_str),
         fast_mode,
+        fast_mode_tier.as_deref(),
         prepared.snapshot_hash(),
     )
     .map_err(|e| {
