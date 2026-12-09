@@ -404,6 +404,7 @@ export const ptBR = {
     placeholderRuntimeMetrics: "TTFT {{seconds}}s · TPS {{tps}} tokens/s",
     placeholderRuntimeMetricsEstimated: "TTFT {{seconds}}s · TPS ≈{{tps}} tokens/s",
     placeholderRuntimeWaiting: "Medindo TTFT… · TPS —",
+    placeholderRuntimeMetricsTpsWaiting: "TTFT {{seconds}}s · Medindo TPS…",
     suggestionHint: "Tab aceitar · Esc descartar",
     suggestionPosition: "{{current}} de {{total}}",
     suggestionPrevious: "Sugestão anterior",

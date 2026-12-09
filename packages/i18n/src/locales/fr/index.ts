@@ -407,6 +407,7 @@ export const fr = {
     "placeholderRuntimeMetrics": "TTFT {{seconds}}s · TPS {{tps}} jetons/s",
     "placeholderRuntimeMetricsEstimated": "TTFT {{seconds}}s · TPS ≈{{tps}} jetons/s",
     "placeholderRuntimeWaiting": "Mesure du TTFT… · TPS —",
+    "placeholderRuntimeMetricsTpsWaiting": "TTFT {{seconds}}s · Mesure du TPS…",
     "suggestionHint": "Tab accepter · Échap ignorer",
     "suggestionPosition": "{{current}} sur {{total}}",
     "suggestionPrevious": "Suggestion précédente",

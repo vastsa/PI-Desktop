@@ -412,6 +412,7 @@ export const ko = {
     placeholderRuntimeMetrics: "TTFT {{seconds}}s · TPS {{tps}} tokens/s",
     placeholderRuntimeMetricsEstimated: "TTFT {{seconds}}s · TPS ≈{{tps}} tokens/s",
     placeholderRuntimeWaiting: "TTFT 측정 중… · TPS —",
+    placeholderRuntimeMetricsTpsWaiting: "TTFT {{seconds}}s · TPS 측정 중…",
     suggestionHint: "Tab 수락 · Esc 무시",
     suggestionPosition: "{{total}}개 중 {{current}}번째",
     suggestionPrevious: "이전 제안",

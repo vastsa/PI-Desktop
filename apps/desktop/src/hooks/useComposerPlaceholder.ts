@@ -5,7 +5,7 @@ import {
   composerRuntimeMetrics,
   nextComposerTpsRefresh,
   type ComposerRuntimeMetrics,
-} from "../lib/composer-placeholder-metrics";
+} from "../lib/composer-placeholder-metrics.ts";
 
 export const COMPACT_ROTATION_INTERVAL_MS = 4_000;
 export const COMPACT_HINT_COUNT = 3;
@@ -27,18 +27,19 @@ export function useComposerPlaceholder({
   messages: readonly UiMessage[];
   waitingForFirstResponse: boolean;
 }): ComposerPlaceholderView {
-  const sessionMessages = useMemo(
-    () =>
-      activeSessionId
-        ? messages.filter((message) => message.turnId?.startsWith(`${activeSessionId}:`))
-        : messages,
-    [activeSessionId, messages],
-  );
+  // Composer receives the active transcript; Host turn IDs do not encode its session ID.
+  const sessionMessages = messages;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const sessionKey = activeSessionId ?? "home";
   const [compactIndex, setCompactIndex] = useState(0);
-  const [refreshTick, setRefreshTick] = useState(0);
-  const [tickAt, setTickAt] = useState(() => Date.now());
+  const [metricsState, setMetricsState] = useState<{
+    sessionKey: string;
+    metrics?: ComposerRuntimeMetrics;
+  }>({ sessionKey, metrics: undefined });
   const lastRefreshRef = useRef<number | undefined>(undefined);
-  const runtimeRevision = `${activeSessionId ?? "home"}:${running}:${sessionMessages.length}:${waitingForFirstResponse}`;
+  const lastSessionRef = useRef(sessionKey);
+  const runtimeRevision = `${sessionKey}:${running}:${sessionMessages.length}:${waitingForFirstResponse}`;
 
   // Idle guidance rotates on a fixed timer. Running metrics deliberately do not
   // rotate; the visible copy comes from the current turn.
@@ -54,17 +55,27 @@ export function useComposerPlaceholder({
   // Refresh on events that can change the stream (message count / phase) with
   // the same one-second cap as the timer.
   useEffect(() => {
+    const sessionChanged = lastSessionRef.current !== sessionKey;
+    lastSessionRef.current = sessionKey;
     if (!running) {
       lastRefreshRef.current = undefined;
+      setMetricsState({ sessionKey, metrics: undefined });
       return;
     }
     const now = Date.now();
-    if (nextComposerTpsRefresh(now, lastRefreshRef.current) !== undefined) {
+    if (
+      sessionChanged ||
+      metricsState.sessionKey !== sessionKey ||
+      metricsState.metrics === undefined ||
+      nextComposerTpsRefresh(now, lastRefreshRef.current) !== undefined
+    ) {
       lastRefreshRef.current = now;
-      setTickAt(now);
-      setRefreshTick((current) => current + 1);
+      setMetricsState({
+        sessionKey,
+        metrics: composerRuntimeMetrics(messagesRef.current, now),
+      });
     }
-  }, [runtimeRevision, running, refreshTick]);
+  }, [runtimeRevision, running, sessionKey]);
 
   useEffect(() => {
     if (!running) return;
@@ -72,19 +83,24 @@ export function useComposerPlaceholder({
       const now = Date.now();
       if (nextComposerTpsRefresh(now, lastRefreshRef.current) !== undefined) {
         lastRefreshRef.current = now;
-        setTickAt(now);
-        setRefreshTick((current) => current + 1);
+        setMetricsState({
+          sessionKey,
+          metrics: composerRuntimeMetrics(messagesRef.current, now),
+        });
       }
     }, COMPOSER_TPS_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [running, sessionKey]);
 
   return useMemo(
     () => ({
       running,
-      metrics: running ? composerRuntimeMetrics(sessionMessages, tickAt) : undefined,
+      metrics:
+        running && metricsState.sessionKey === sessionKey
+          ? metricsState.metrics
+          : undefined,
       compactIndex,
     }),
-    [running, sessionMessages, compactIndex, tickAt],
+    [running, metricsState, sessionKey, compactIndex],
   );
 }

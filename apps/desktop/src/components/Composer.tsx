@@ -305,17 +305,21 @@ export function Composer({
   const placeholderText = revisionPlan
     ? t("plan.revisionPrompt")
     : isRunning
-      ? runtimeMetrics?.ttftMs === undefined || runtimeMetrics.tps === undefined
+      ? runtimeMetrics?.ttftMs === undefined
         ? t("chat.placeholderRuntimeWaiting")
-        : t(
-            runtimeMetrics.estimated
-              ? "chat.placeholderRuntimeMetricsEstimated"
-              : "chat.placeholderRuntimeMetrics",
-            {
+        : runtimeMetrics.tps === undefined
+          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
               seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-              tps: runtimeMetrics.tps,
-            },
-          )
+            })
+          : t(
+              runtimeMetrics.estimated
+                ? "chat.placeholderRuntimeMetricsEstimated"
+                : "chat.placeholderRuntimeMetrics",
+              {
+                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
+                tps: runtimeMetrics.tps,
+              },
+            )
       : compactHintText;
   const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);

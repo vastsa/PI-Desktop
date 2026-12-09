@@ -413,6 +413,7 @@ export const tr = {
     placeholderRuntimeMetrics: "TTFT {{seconds}}s · TPS {{tps}} token/sn",
     placeholderRuntimeMetricsEstimated: "TTFT {{seconds}}s · TPS ≈{{tps}} token/sn",
     placeholderRuntimeWaiting: "TTFT ölçülüyor… · TPS —",
+    placeholderRuntimeMetricsTpsWaiting: "TTFT {{seconds}}s · TPS ölçülüyor…",
     suggestionHint: "Tab kabul · Esc yoksay",
     suggestionPosition: "{{current}} / {{total}}",
     suggestionPrevious: "Önceki öneri",

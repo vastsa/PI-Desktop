@@ -407,6 +407,7 @@ export const de = {
     "placeholderRuntimeMetrics": "TTFT {{seconds}}s · TPS {{tps}} Tokens/s",
     "placeholderRuntimeMetricsEstimated": "TTFT {{seconds}}s · TPS ≈{{tps}} Tokens/s",
     "placeholderRuntimeWaiting": "TTFT wird gemessen… · TPS —",
+    "placeholderRuntimeMetricsTpsWaiting": "TTFT {{seconds}}s · TPS wird gemessen…",
     "suggestionHint": "Tab übernehmen · Esc verwerfen",
     "suggestionPosition": "{{current}} von {{total}}",
     "suggestionPrevious": "Vorheriger Vorschlag",
