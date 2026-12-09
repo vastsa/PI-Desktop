@@ -154,7 +154,10 @@ pub fn missing_headings(markdown: &str, required: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn heading_text(line: &str) -> Option<String> {
+/// ATX heading text of `line` (any level, trailing `#` ignored), or `None`.
+/// The goal evidence audit uses the same rule, so a section heading means the
+/// same thing to a `require` gate and to the audit.
+pub(crate) fn heading_text(line: &str) -> Option<String> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
         return None;

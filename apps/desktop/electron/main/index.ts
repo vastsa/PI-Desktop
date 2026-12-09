@@ -73,6 +73,7 @@ import { createComputerCursorOverlay } from "./computer-use/cursor-overlay";
 import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
 import { createModeServices } from "./runtime/mode-services";
+import { GOAL_RESUME_CONTENT, createGoalResumptions } from "./runtime/goal-resumptions";
 import { createRuntimeLifecycle } from "./runtime/lifecycle";
 import {
   createProviderCatalogRuntime,
@@ -1158,6 +1159,22 @@ void app.whenReady().then(() => {
 // The widget is chrome for a call this window owns; it must never outlive the app.
 app.once("will-quit", () => liveVoiceWidget.close());
 
+/**
+ * Due autonomous goals (issue #1995). host-core decides what is due; this only
+ * starts the turn through the same admission a user turn uses, from the
+ * scheduled runner's tick so the app keeps a single timer.
+ */
+const goalResumptions = createGoalResumptions({
+  getHost,
+  startContinuation: async (sessionId) => {
+    const bridge = mainState.agentHostBridge;
+    if (!bridge) throw Object.assign(new Error("Agent Host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
+    return bridge.startModeContinuation(sessionId, "host", GOAL_RESUME_CONTENT);
+  },
+  report: (error) => logger.app("runtime", "warn", "goal resumption failed", { data: String(error) }),
+  isQuitting: () => mainState.quitting,
+});
+
 registerApplicationStartup({
   hasSingleInstanceLock,
   state: startupState,
@@ -1179,6 +1196,7 @@ registerApplicationStartup({
   registerIpc,
   bootBackends,
   planUiProbe,
+  resumeDueGoals: goalResumptions.tick,
   applyApplicationMenuSettings,
   applyDeveloperMode,
   applyMacosWindowTranslucency,

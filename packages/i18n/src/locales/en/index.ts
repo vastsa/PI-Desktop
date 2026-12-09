@@ -926,6 +926,54 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
     openArtifact: "Open goal",
     openArtifactLabel: "Open goal artifact {{path}}",
   },
+  /**
+   * The session's durable goal bar above the composer (issue #1995). The
+   * evidence note is deliberately literal: the Host audits the checkpoint's
+   * structure, it never verifies that the work was actually done.
+   */
+  goalBar: {
+    region: "Session goal",
+    status: {
+      active: "Active",
+      paused: "Paused",
+      achieved: "Achieved",
+      abandoned: "Abandoned",
+    },
+    objective: "Objective",
+    acceptance: "Acceptance criteria",
+    expand: "Show goal details",
+    collapse: "Hide goal details",
+    turns: "{{used}}/{{max}} turns",
+    turnsUsed: "{{used}} turns",
+    tokensUsed: "{{used}} tokens",
+    maxTurns: "Max turns",
+    maxTokens: "Max tokens",
+    unlimited: "Unlimited",
+    usage: "Used so far",
+    evidenceNote:
+      "Completion evidence is self-reported by the model. The host only audits its structure; it is not an independent verification.",
+    pause: "Pause goal",
+    resume: "Resume goal",
+    edit: "Edit goal",
+    editRegion: "Edit goal",
+    save: "Save",
+    cancel: "Cancel",
+    editHint: "Changes apply from the next turn.",
+    clear: "Clear goal",
+    clearConfirm: "Clear this goal? Its objective and progress record are removed.",
+    clearConfirmAction: "Clear goal",
+    reload: "Reload",
+    errors: {
+      conflict: "This goal changed in the meantime. Reload it and try again.",
+      notFound: "This session has no goal.",
+      sessionNotFound: "This session no longer exists.",
+      activeExists: "This session already has an active goal.",
+      closed: "This goal has already ended.",
+      invalid: "Check the objective and the budget: turns 1–10000, tokens a whole number, or empty for unlimited.",
+      overflow: "The goal changed too often to track. Reload it.",
+      runNotFound: "The run that carried this goal no longer exists.",
+    },
+  },
   modes: {
     picker: {
       custom: "Your modes",
