@@ -2227,7 +2227,8 @@ are withdrawn with ADR 0165.
   scratch directory link, and check a dangling link. 8) On Windows, click
   inline and reference-style Markdown links to files under `.tmp` and
   `_reports` directories, including Unicode names and spaces, in project and
-  temporary sessions.
+  temporary sessions. Include an angle-bracket UNC destination with a dotted
+  directory and a spaced Unicode filename.
 - **Expected**:
   - Opening the session paints the transcript without throwing.
   - Each chat path opens `apps/desktop/src/App.tsx` in the File Manager
@@ -2240,7 +2241,8 @@ are withdrawn with ADR 0165.
   - An absolute path under the workspace resolves to its workspace-relative
     target.
   - Native Windows link destinations retain separators before punctuation;
-    `C:\work\.tmp\report.md` opens the same file as its inline-code path.
+    `C:\work\.tmp\report.md` opens the same file as its inline-code path, and
+    UNC destinations retain both leading separators and the `.tmp` separator.
   - The markdown-file `../` link opens `docs/spec/00-baseline.md`, not a
     workspace-root `spec/00-baseline.md`.
   - A `../../../outside.ts` link from `docs/adr` stays inert.

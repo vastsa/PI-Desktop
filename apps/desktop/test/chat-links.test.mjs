@@ -58,6 +58,7 @@ test("Windows Markdown file links survive parsing and sanitization without chang
     String.raw`D:\person\test.js`,
     String.raw`D:\person\.tmp\test.js`,
     String.raw`D:\person\_reports\报告 2026.js`,
+    String.raw`\\server\share\.tmp\报告 2026.js`,
     "D:/person/test.js",
     String.raw`D:\person\dir name\报告 2026.js`,
     "D:/person/dir name/报告 2026.js",

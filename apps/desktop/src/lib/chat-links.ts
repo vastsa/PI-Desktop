@@ -124,7 +124,7 @@ function normalizeMarkdownFilePath(url: string): string {
   // renderer and sanitizer; the anchor decodes this back before file lookup.
   const decoded = safeDecodeUri(url);
   if (parseFileRef(decoded) && parseFileRefPosition(decoded)) return encodeURIComponent(decoded);
-  if (!/^[A-Za-z]:[\\/]/.test(decoded)) return url;
+  if (!/^[A-Za-z]:[\\/]/.test(decoded) && !decoded.startsWith("\\\\")) return url;
   if (!parseFileRef(decoded)) {
     // A link destination is an explicit reference (the same rule
     // markdownLinkFileTarget applies): keep a drive-anchored path even when it
@@ -614,7 +614,7 @@ export function remarkChatFileLinks(
     let windowsPath = false;
     const enterDestination: MarkdownHandler = function (token) {
       windowsPath = this.stack[this.stack.length - 1].type !== "image" &&
-        /^[A-Za-z]:\\(?!\\)/.test(this.sliceSerialize(token));
+        /^(?:[A-Za-z]:\\(?!\\)|\\\\[^\\])/.test(this.sliceSerialize(token));
       this.buffer();
     };
     const exitDestination: MarkdownHandler = function () {
@@ -634,7 +634,11 @@ export function remarkChatFileLinks(
         characterEscapeValue(token) {
           const node = this.stack[this.stack.length - 1];
           // Keep native separators while letting Markdown decode entities and doubled slashes.
-          if (windowsPath && this.sliceSerialize(token) !== "\\" && node.type === "text") node.value += "\\";
+          if (
+            windowsPath &&
+            node.type === "text" &&
+            (this.sliceSerialize(token) !== "\\" || node.value === "")
+          ) node.value += "\\";
           this.config.exit.data.call(this, token);
         },
       },

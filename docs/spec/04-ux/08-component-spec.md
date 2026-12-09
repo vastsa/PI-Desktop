@@ -2115,7 +2115,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   files are reconsidered when the message remounts or its scope changes, not
   by polling. Native Windows Markdown link destinations preserve single
   backslash separators before punctuation, including `.tmp` and `_reports`
-  directory names; doubled separators retain Markdown escape semantics.
+  directory names. UNC destinations preserve both leading separators and
+  subsequent path separators; doubled separators retain Markdown escape
+  semantics.
   Non-ASCII filenames, spaces, and Windows drive/backslash paths
   remain whole candidates. An exact absolute path to an existing file outside
   the managed roots verifies like an in-root one (ADR 0339), dotfile folders

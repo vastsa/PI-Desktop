@@ -406,9 +406,10 @@ async function walkRootFiles(
 async function listRootFiles(
   kind: FsChatRefRoot,
   rootPath: string,
-): Promise<string[]> {
+): Promise<string[] | null> {
   if (kind === "workspace") {
     const listing = await getWorkspaceFileListing(rootPath);
+    if (!listing.complete) return null;
     return listing.entries
       .filter((entry) => entry.kind === "file")
       .map((entry) => entry.path);
@@ -547,8 +548,10 @@ export async function resolveChatFileRef(
       };
     }
     if (await hasInvalidLinkAncestor(root.path, parsed.segments)) return null;
+    const files = await listRootFiles(root.kind, root.path);
+    if (!files) return null;
     const candidates = fuzzyCandidates(
-      await listRootFiles(root.kind, root.path),
+      files,
       parsed.segments,
     );
     const safeCandidates: FuzzyCandidate[] = [];
