@@ -185,6 +185,7 @@ import {
   radialMenuWriteError,
   sidebarModulesWriteError,
   resolveFontScale,
+  resolveFontScaleReply,
   normalizeChatContentMaxWidth,
   validateNetworkPolicy,
   validateNetworkProxy,
@@ -493,9 +494,17 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
+    // Only an explicit body scale is written back: absent means "inherit the
+    // interface scale", and materializing the inherited number here would cut
+    // that link the next time the interface scale changes.
+    fontScaleReply:
+      settings.fontScaleReply === undefined
+        ? undefined
+        : resolveFontScaleReply(settings),
     // A font stack is free text; an unknown type (a hand-edited or older
     // settings file) reads as the built-in stack instead of failing the read.
     codeFontFamily: normalizeFontStack(settings.codeFontFamily),
+    replyFontFamily: normalizeFontStack(settings.replyFontFamily),
     radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
@@ -573,7 +582,9 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
     fontScale?: unknown;
+    fontScaleReply?: unknown;
     codeFontFamily?: unknown;
+    replyFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
@@ -619,6 +630,24 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     typeof value.codeFontFamily !== "string"
   ) {
     throw Object.assign(new Error("codeFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "replyFontFamily") &&
+    value.replyFontFamily !== undefined &&
+    typeof value.replyFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("replyFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "fontScaleReply") &&
+    value.fontScaleReply !== undefined &&
+    resolveFontScaleReply({ fontScale: value.fontScaleReply }) !== value.fontScaleReply
+  ) {
+    throw Object.assign(new Error("fontScaleReply is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

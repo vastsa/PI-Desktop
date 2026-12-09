@@ -2239,7 +2239,7 @@ sklm: {
     fontCustom: "已保存",
     fontSearchPlaceholder: "搜索字体…",
     fontLoadError: "无法读取系统字体",
-    fontSize: "字体大小",
+    fontSize: "界面字号",
     fontSizeDesc: "按杯型缩放全部界面文字。窗口缩放不受影响。",
     fontSizeSmall: "中杯",
     fontSizeDefault: "大杯",
@@ -2247,6 +2247,9 @@ sklm: {
     fontSizeXl: "超超大杯",
     fontSizeScale: "文字缩放比例",
     fontSizePercent: "{{value}}%",
+    replyFont: "回复字体",
+    fontSizeReply: "回复字号",
+    fontSizeReplyDesc: "仅影响 AI 回复及其中的代码,界面字号单独设置。",
   },
   project: {
     open: "打开项目",

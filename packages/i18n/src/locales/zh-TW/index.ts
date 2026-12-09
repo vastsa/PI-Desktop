@@ -2239,7 +2239,7 @@ sklm: {
     fontCustom: "已儲存",
     fontSearchPlaceholder: "搜尋字型…",
     fontLoadError: "無法讀取系統字型",
-    fontSize: "字型大小",
+    fontSize: "介面文字大小",
     fontSizeDesc: "按杯型縮放全部介面文字。視窗縮放不受影響。",
     fontSizeSmall: "中杯",
     fontSizeDefault: "大杯",
@@ -2247,6 +2247,9 @@ sklm: {
     fontSizeXl: "超超大杯",
     fontSizeScale: "文字縮放比例",
     fontSizePercent: "{{value}}%",
+    replyFont: "回覆字型",
+    fontSizeReply: "回覆文字大小",
+    fontSizeReplyDesc: "僅影響 AI 回覆及其中的程式碼,介面文字大小另行設定。",
   },
   project: {
     open: "開啟專案",

@@ -2248,7 +2248,7 @@ sklm: {
     "fontCustom": "Gespeichert",
     "fontSearchPlaceholder": "Schriftarten suchen…",
     "fontLoadError": "Systemschriftarten nicht verfügbar",
-    "fontSize": "Schriftgröße",
+    "fontSize": "Textgröße der Oberfläche",
     "fontSizeDesc": "Wählen Sie eine Körbchengröße. Der Fensterzoom bleibt unverändert.",
     "fontSizeSmall": "Hoch",
     "fontSizeDefault": "Grande",
@@ -2256,6 +2256,9 @@ sklm: {
     "fontSizeXl": "Trenta",
     "fontSizeScale": "Textgrößenskala",
     "fontSizePercent": "{{value}}%",
+    "replyFont": "Antwortschrift",
+    "fontSizeReply": "Textgröße der Antworten",
+    "fontSizeReplyDesc": "Nur die Antworten samt ihrem Code. Die Größe der Oberfläche ist separat.",
   },
   "project": {
     "open": "Projekt öffnen",

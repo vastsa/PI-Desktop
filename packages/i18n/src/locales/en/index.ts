@@ -2271,7 +2271,7 @@ sklm: {
     fontCustom: "Saved",
     fontSearchPlaceholder: "Search fonts…",
     fontLoadError: "System fonts unavailable",
-    fontSize: "Font size",
+    fontSize: "Interface text size",
     fontSizeDesc: "Pick a cup size. Window zoom is unchanged.",
     fontSizeSmall: "Tall",
     fontSizeDefault: "Grande",
@@ -2279,6 +2279,9 @@ sklm: {
     fontSizeXl: "Trenta",
     fontSizeScale: "Text size scale",
     fontSizePercent: "{{value}}%",
+    replyFont: "Reply font",
+    fontSizeReply: "Reply text size",
+    fontSizeReplyDesc: "AI replies and the code inside them. Interface size is separate.",
   },
   project: {
     open: "Open project",
