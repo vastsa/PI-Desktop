@@ -2261,7 +2261,7 @@ sklm: {
     fontCustom: "저장됨",
     fontSearchPlaceholder: "글꼴 검색…",
     fontLoadError: "시스템 글꼴을 사용할 수 없음",
-    fontSize: "글꼴 크기",
+    fontSize: "인터페이스 글자 크기",
     fontSizeDesc: "글꼴 크기를 선택하세요. 창 확대/축소는 변경되지 않습니다.",
     fontSizeSmall: "Tall",
     fontSizeDefault: "Grande",
@@ -2269,6 +2269,9 @@ sklm: {
     fontSizeXl: "Trenta",
     fontSizeScale: "텍스트 크기 배율",
     fontSizePercent: "{{value}}%",
+    replyFont: "답변 글꼴",
+    fontSizeReply: "답변 글자 크기",
+    fontSizeReplyDesc: "AI 답변과 그 안의 코드에만 적용됩니다. 인터페이스 크기는 따로 설정합니다.",
   },
   project: {
     open: "프로젝트 열기",

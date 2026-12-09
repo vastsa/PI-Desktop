@@ -7,6 +7,7 @@ import {
   keybindingDisplayParts,
   keybindingMatchesEvent,
   resolveFontScale,
+  resolveFontScaleReply,
   resolveKeybinding,
   type ShortcutPlatform,
 } from "@pi-desktop/shared";
@@ -653,14 +654,34 @@ export function useAppShellRuntime() {
     );
   }, [settings?.codeFontFamily]);
 
-  // Global type scale: Settings persists a multiplier in
-  // `AppSettings.fontScale`; the `--text-*` ramp multiplies from `--font-scale`.
+  // Reading surface font: its own axis, so the transcript and user bubbles can
+  // use a different family from chrome. An empty value clears the override and
+  // `--font-reply` falls back to `var(--font-sans)`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "replyFontFamily",
+      settings?.replyFontFamily,
+    );
+  }, [settings?.replyFontFamily]);
+
+  // Interface type scale: `AppSettings.fontScale` drives the `--text-*` ramp on
+  // `:root`, which is every piece of chrome.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale",
       String(resolveFontScale(settings ?? {})),
     );
   }, [settings?.fontScale, settings?.fontSize]);
+
+  // Reply type scale: `.prose-chat` and `.message-bubble` re-scope
+  // `--font-scale` to this value, so body copy moves without moving chrome.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--font-scale-reply",
+      String(resolveFontScaleReply(settings ?? {})),
+    );
+  }, [settings?.fontScaleReply, settings?.fontScale, settings?.fontSize]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;

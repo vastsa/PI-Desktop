@@ -2247,7 +2247,7 @@ sklm: {
     "fontCustom": "Guardado",
     "fontSearchPlaceholder": "Buscar fuentes…",
     "fontLoadError": "Fuentes del sistema no disponibles",
-    "fontSize": "Tamaño de fuente",
+    "fontSize": "Tamaño del texto de la interfaz",
     "fontSizeDesc": "Elija un tamaño de copa. El zoom de la ventana no se modifica.",
     "fontSizeSmall": "Alto",
     "fontSizeDefault": "Grande",
@@ -2255,6 +2255,9 @@ sklm: {
     "fontSizeXl": "Trenta",
     "fontSizeScale": "Escala de tamaño de texto",
     "fontSizePercent": "{{value}}%",
+    "replyFont": "Fuente de las respuestas",
+    "fontSizeReply": "Tamaño del texto de las respuestas",
+    "fontSizeReplyDesc": "Solo las respuestas y su código. El tamaño de la interfaz es aparte.",
   },
   "project": {
     "open": "Abrir proyecto",

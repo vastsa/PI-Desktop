@@ -154,17 +154,30 @@ export type AppSettings = {
    */
   fontFamily?: string;
   /**
+   * Transcript / markdown reply font stack (CSS `font-family` value) applied
+   * to `--font-reply`. Absent and `""` both mean the built-in body stack —
+   * system sans plus an explicit CJK tier — which is independent of
+   * `fontFamily`, so choosing an interface font never changes the transcript.
+   */
+  replyFontFamily?: string;
+  /**
    * Code/monospace font stack (CSS `font-family` value) applied to
    * `--font-mono`, independent of `fontFamily`, which styles the interface.
-   * Absent and `""` both mean the built-in monospace token stack, so a stored
-   * value from an older build needs no migration.
+   * Absent and `""` both mean the bundled JetBrains Mono token stack, so a
+   * stored value from an older build needs no migration.
    */
   codeFontFamily?: string;
   /**
-   * Global UI type scale (D343). `1` is the product `--text-*` ramp.
+   * Interface type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
    */
   fontScale?: number;
+  /**
+   * Reply type scale, applied only inside `.prose-chat` and the prompt
+   * message bubbles. Absent inherits `fontScale`, so splitting the axes never
+   * changes the size an existing installation already shows.
+   */
+  fontScaleReply?: number;
   /**
    * Show model reasoning in the transcript. Off keeps the live thinking
    * indicator visible and hides completed reasoning rows and excerpts; absent

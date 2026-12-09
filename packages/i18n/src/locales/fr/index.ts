@@ -2248,7 +2248,7 @@ sklm: {
     "fontCustom": "Enregistré",
     "fontSearchPlaceholder": "Polices de recherche…",
     "fontLoadError": "Polices système indisponibles",
-    "fontSize": "Taille de police",
+    "fontSize": "Taille du texte de l’interface",
     "fontSizeDesc": "Choisissez une taille de bonnet. Le zoom de la fenêtre est inchangé.",
     "fontSizeSmall": "Tall",
     "fontSizeDefault": "Grande",
@@ -2256,6 +2256,9 @@ sklm: {
     "fontSizeXl": "Trenta",
     "fontSizeScale": "Échelle de taille du texte",
     "fontSizePercent": "{{value}}%",
+    "replyFont": "Police des réponses",
+    "fontSizeReply": "Taille du texte des réponses",
+    "fontSizeReplyDesc": "Uniquement les réponses et leur code. La taille de l’interface est distincte.",
   },
   "project": {
     "open": "Ouvrir le projet",

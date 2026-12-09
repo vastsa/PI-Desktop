@@ -2217,7 +2217,7 @@ export const ptBR = {
     fontCustom: "Salvo",
     fontSearchPlaceholder: "Pesquisar fontes…",
     fontLoadError: "Fontes do sistema indisponíveis",
-    fontSize: "Tamanho de fonte",
+    fontSize: "Tamanho do texto da interface",
     fontSizeDesc: "Tamanho da fonte da interface de conversa.",
     fontSizeSmall: "Pequeno",
     fontSizeDefault: "Padrão",
@@ -2225,6 +2225,9 @@ export const ptBR = {
     fontSizeXl: "Extra grande",
     fontSizeScale: "Escala de tamanho de texto",
     fontSizePercent: "{{value}}%",
+    replyFont: "Fonte das respostas",
+    fontSizeReply: "Tamanho do texto das respostas",
+    fontSizeReplyDesc: "Apenas as respostas e o código delas. O tamanho da interface é separado.",
   },
   project: {
     open: "Abrir projeto",

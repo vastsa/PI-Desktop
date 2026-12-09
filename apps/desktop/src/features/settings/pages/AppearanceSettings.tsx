@@ -48,7 +48,16 @@ export function AppearanceSettings({
           settings={settings}
           saveSettings={saveSettings}
         />
-        {/* The code font is independent of the interface font on purpose. */}
+        {/* Replies have their own family so the transcript can be set
+            in something other than chrome without moving every button. */}
+        <FontFamilyRow
+          field="replyFontFamily"
+          labelKey="settings.replyFont"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+        {/* The code font is independent of both on purpose; absent means the
+            bundled JetBrains Mono stack. */}
         <FontFamilyRow
           field="codeFontFamily"
           labelKey="settings.codeFont"
@@ -56,6 +65,7 @@ export function AppearanceSettings({
           saveSettings={saveSettings}
         />
         <FontSizeRow settings={settings} saveSettings={saveSettings} />
+        <FontSizeRow target="reply" settings={settings} saveSettings={saveSettings} />
         {platform === "darwin" && (
           <MacosWindowTranslucencyRow settings={settings} saveSettings={saveSettings} />
         )}

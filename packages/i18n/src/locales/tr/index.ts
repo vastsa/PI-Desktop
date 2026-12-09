@@ -2256,7 +2256,7 @@ sklm: {
     fontCustom: "Kaydedilmiş",
     fontSearchPlaceholder: "Yazı tipi ara…",
     fontLoadError: "Sistem yazı tipleri yok",
-    fontSize: "Yazı boyutu",
+    fontSize: "Arayüz metin boyutu",
     fontSizeDesc: "Bardak boyu seç. Pencere yakınlaştırması değişmez.",
     fontSizeSmall: "Tall",
     fontSizeDefault: "Grande",
@@ -2264,6 +2264,9 @@ sklm: {
     fontSizeXl: "Trenta",
     fontSizeScale: "Metin ölçeği",
     fontSizePercent: "%{{value}}",
+    replyFont: "Yanıt yazı tipi",
+    fontSizeReply: "Yanıt metin boyutu",
+    fontSizeReplyDesc: "Yalnızca yanıtlar ve içindeki kod. Arayüz boyutu ayrıdır.",
   },
   project: {
     open: "Proje aç",
