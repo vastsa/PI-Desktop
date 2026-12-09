@@ -11147,6 +11147,88 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(subagentRuns.calls[0].thinkingLevel).toBe("omit");
     await runtime.dispose();
   });
+  it("advertises Task.thinkingLevel and applies it over definition and session levels", async () => {
+    const remote: RuntimeProviderConfig = {
+      ...provider,
+      id: "remote",
+      name: "Remote",
+      modelId: "remote-model",
+      modelConfig: undefined,
+    };
+    const runtime = createRuntime({
+      subagents: [{ ...pinned, thinkingLevel: "medium" }],
+      subagentProviders: { "remote/remote-model": remote },
+      thinkingLevel: "low",
+    });
+    const tool = taskTool(runtime);
+    const schema = tool.parameters as { properties?: Record<string, unknown> };
+    expect(Object.keys(schema.properties ?? {})).toContain("thinkingLevel");
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    subagentRuns.result = undefined;
+
+    const result = await tool.execute("task-thinking", {
+      agent: "reviewer",
+      task: "Review with high reasoning.",
+      thinkingLevel: "high",
+    });
+
+    expect(subagentRuns.calls[0]).toMatchObject({
+      thinkingLevel: "high",
+      thinkingOverride: "high",
+    });
+    expect(result.details).toMatchObject({ thinkingLevel: "high" });
+    await runtime.dispose();
+  });
+
+  it("clamps Task.thinkingLevel and keeps omit as an explicit no-override", async () => {
+    const runtime = createRuntime({ subagents: [explorer], thinkingLevel: "low" });
+    const tool = taskTool(runtime);
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    subagentRuns.result = undefined;
+
+    await tool.execute("task-max", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "max",
+    });
+    expect(subagentRuns.calls[0].thinkingLevel).toBe("high");
+    expect(subagentRuns.calls[0].thinkingOverride).toBe("max");
+
+    subagentRuns.calls.length = 0;
+    await tool.execute("task-omit", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "omit",
+    });
+    expect(subagentRuns.calls[0].thinkingLevel).toBe("omit");
+    expect(subagentRuns.calls[0].thinkingOverride).toBe("omit");
+    await runtime.dispose();
+  });
+
+  it("rejects invalid thinking overrides and forbids changing one on resume", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    const tool = taskTool(runtime);
+
+    const invalid = await tool.execute("task-bad-thinking", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "extreme",
+    });
+    expect(invalid.content[0].text).toContain('Unknown thinking level "extreme"');
+
+    const resumed = await tool.execute("task-resume-thinking", {
+      agent: "explorer",
+      task: "Continue the inspection.",
+      resume: "missing-chain",
+      thinkingLevel: "high",
+    });
+    expect(resumed.content[0].text).toContain(
+      "Resuming a subagent cannot change its thinking level",
+    );
+    await runtime.dispose();
+  });
 
   it("starts the delegate in the background and returns a delegation id", async () => {
     const remote: RuntimeProviderConfig = {
