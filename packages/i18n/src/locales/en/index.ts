@@ -2202,6 +2202,7 @@ sklm: {
     languageAutoDesc: "Currently {{state}}",
     languageSearchPlaceholder: "Search languages…",
     font: "Font",
+    codeFont: "Code font",
     fontSystemDefault: "System default",
     fontSystem: "System",
     fontCustom: "Saved",

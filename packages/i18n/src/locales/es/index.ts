@@ -2183,6 +2183,7 @@ sklm: {
     "languageAutoDesc": "Actualmente {{state}}",
     "languageSearchPlaceholder": "Buscar idiomas…",
     "font": "Fuente",
+    "codeFont": "Fuente del código",
     "fontSystemDefault": "Valor predeterminado del sistema",
     "fontSystem": "Sistema",
     "fontCustom": "Guardado",

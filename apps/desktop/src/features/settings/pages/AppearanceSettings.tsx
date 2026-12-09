@@ -34,7 +34,19 @@ export function AppearanceSettings({
       <SettingsCard title={t("settings.interface")}>
         <ThemeRow settings={settings} saveSettings={saveSettings} />
         <LanguageRow settings={settings} saveSettings={saveSettings} />
-        <FontFamilyRow settings={settings} saveSettings={saveSettings} />
+        <FontFamilyRow
+          field="fontFamily"
+          labelKey="settings.font"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+        {/* The code font is independent of the interface font on purpose. */}
+        <FontFamilyRow
+          field="codeFontFamily"
+          labelKey="settings.codeFont"
+          settings={settings}
+          saveSettings={saveSettings}
+        />
         <FontSizeRow settings={settings} saveSettings={saveSettings} />
         {platform === "darwin" && (
           <MacosWindowTranslucencyRow settings={settings} saveSettings={saveSettings} />

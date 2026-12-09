@@ -154,6 +154,13 @@ export type AppSettings = {
    */
   fontFamily?: string;
   /**
+   * Code/monospace font stack (CSS `font-family` value) applied to
+   * `--font-mono`, independent of `fontFamily`, which styles the interface.
+   * Absent and `""` both mean the built-in monospace token stack, so a stored
+   * value from an older build needs no migration.
+   */
+  codeFontFamily?: string;
+  /**
    * Global UI type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
    */

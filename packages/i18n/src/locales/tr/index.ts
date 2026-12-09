@@ -2192,6 +2192,7 @@ sklm: {
     languageAutoDesc: "Şu an: {{state}}",
     languageSearchPlaceholder: "Dil ara…",
     font: "Yazı tipi",
+    codeFont: "Kod yazı tipi",
     fontSystemDefault: "Sistem varsayılanı",
     fontSystem: "Sistem",
     fontCustom: "Kaydedilmiş",

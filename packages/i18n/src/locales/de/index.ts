@@ -2184,6 +2184,7 @@ sklm: {
     "languageAutoDesc": "Derzeit {{state}}",
     "languageSearchPlaceholder": "Sprachen suchen…",
     "font": "Schriftart",
+    "codeFont": "Code-Schriftart",
     "fontSystemDefault": "Systemstandard",
     "fontSystem": "System",
     "fontCustom": "Gespeichert",

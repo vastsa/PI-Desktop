@@ -2153,6 +2153,7 @@ export const ptBR = {
     languageAutoDesc: "Atualmente {{state}}",
     languageSearchPlaceholder: "Pesquisar idiomas…",
     font: "Fonte",
+    codeFont: "Fonte do código",
     fontSystemDefault: "Valor padrão do sistema",
     fontSystem: "Sistema",
     fontCustom: "Salvo",
