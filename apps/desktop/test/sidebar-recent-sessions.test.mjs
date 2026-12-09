@@ -7,9 +7,12 @@ import {
   RECENT_SESSIONS_PAGE_SIZE,
   selectRecentSessions,
 } from "../src/lib/sidebar-recent-sessions.ts";
+import {
+  normalizeRecentSessionsPreferences,
+  resolveSidebarRecentSessionsCollapsed,
+} from "../src/lib/sidebar-recent-sessions-settings.ts";
 
 const at = (minutes) => new Date(Date.UTC(2026, 0, 1, 0, minutes)).toISOString();
-
 test("recent sessions merge project and temporary chats newest first, without pins", () => {
   const sessions = [
     { id: "project-old", projectPath: "/a", updatedAt: at(1) },
@@ -53,7 +56,7 @@ test("the selected composing slot leads recent history without reordering other 
   );
 });
 
-test("recent sessions start with ten roots and grow by ten per Load more", () => {
+test("recent sessions start with ten roots and grow by ten per Load more by default", () => {
   assert.equal(RECENT_SESSIONS_INITIAL_COUNT, 10);
   assert.equal(RECENT_SESSIONS_PAGE_SIZE, 10);
   const ids = Array.from({ length: 30 }, (_, index) => `s-${index}`);
@@ -74,4 +77,80 @@ test("recent sessions start with ten roots and grow by ten per Load more", () =>
   assert.equal(page.nextPageCount, 0);
 
   assert.equal(getVisibleRecentSessions(ids.slice(0, 12), 10).nextPageCount, 2);
+});
+
+test("a configured page size sets the first page and every Load more step (#2714)", () => {
+  const ids = Array.from({ length: 12 }, (_, index) => `s-${index}`);
+
+  let limit = 3;
+  let page = getVisibleRecentSessions(ids, limit, 3);
+  assert.deepEqual(page.visibleSessions, ids.slice(0, 3));
+  assert.equal(page.nextPageCount, 3);
+
+  limit = nextRecentSessionsLimit(limit, 3);
+  page = getVisibleRecentSessions(ids, limit, 3);
+  assert.deepEqual(page.visibleSessions, ids.slice(0, 6));
+  assert.equal(page.nextPageCount, 3);
+
+  // The last page never advertises more rows than are left.
+  page = getVisibleRecentSessions(ids, 12, 3);
+  assert.equal(page.visibleSessions.length, 12);
+  assert.equal(page.nextPageCount, 0);
+  assert.equal(getVisibleRecentSessions(ids, 9, 3).nextPageCount, 3);
+
+  const wide = getVisibleRecentSessions(ids, 5, 5);
+  assert.equal(wide.visibleSessions.length, 5);
+  assert.equal(wide.nextPageCount, 5);
+  assert.equal(nextRecentSessionsLimit(5, 5), 10);
+});
+
+test("an unusable page size falls back to the released ten-row page", () => {
+  const ids = Array.from({ length: 30 }, (_, index) => `s-${index}`);
+
+  for (const unusable of [undefined, null, "12", Number.NaN, Infinity, 0, 2, 51, -5]) {
+    const page = getVisibleRecentSessions(ids, 10, unusable);
+    assert.equal(page.nextPageCount, RECENT_SESSIONS_PAGE_SIZE, String(unusable));
+    assert.equal(nextRecentSessionsLimit(10, unusable), 20, String(unusable));
+  }
+
+  // In-range fractional values round instead of falling back.
+  assert.equal(getVisibleRecentSessions(ids, 4, 4.4).nextPageCount, 4);
+  assert.equal(nextRecentSessionsLimit(0, 4.6), 5);
+});
+
+test("the fold preference reads as expanded until it is explicitly set", () => {
+  for (const unset of [undefined, null, false, 0, "true", 1, {}]) {
+    assert.equal(resolveSidebarRecentSessionsCollapsed(unset), false, String(unset));
+  }
+  assert.equal(resolveSidebarRecentSessionsCollapsed(true), true);
+});
+
+test("the shared settings normalizer fills both fields from one unusable document", () => {
+  assert.deepEqual(normalizeRecentSessionsPreferences({}), {
+    recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
+    sidebarRecentSessionsCollapsed: false,
+  });
+  assert.deepEqual(normalizeRecentSessionsPreferences(null), {
+    recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
+    sidebarRecentSessionsCollapsed: false,
+  });
+  assert.deepEqual(
+    normalizeRecentSessionsPreferences({
+      recentSessionsPageSize: 12,
+      sidebarRecentSessionsCollapsed: true,
+    }),
+    { recentSessionsPageSize: 12, sidebarRecentSessionsCollapsed: true },
+  );
+  // Out-of-range and non-numeric values read as the default; the fold only
+  // takes an explicit `true`.
+  assert.deepEqual(
+    normalizeRecentSessionsPreferences({
+      recentSessionsPageSize: 4000,
+      sidebarRecentSessionsCollapsed: "yes",
+    }),
+    {
+      recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
+      sidebarRecentSessionsCollapsed: false,
+    },
+  );
 });

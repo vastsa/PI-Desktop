@@ -1131,6 +1131,10 @@ export const de = {
     "sidebarRunningBadge": "Anzahl-Badge",
     "sidebarRunningRail": "Aktivitätsschiene",
     sidebarSessionTime: "Sitzungszeit",
+    sidebarRecentSessionsPageSize: "Letzte Sitzungen pro Seite",
+    sidebarRecentSessionsPageSizeDesc: "Wie viele Sitzungen die Liste der letzten Sitzungen zeigt, bevor „Mehr laden“ erscheint. Standard: 10.",
+    sidebarRecentSessionsCollapsed: "Letzte Sitzungen eingeklappt starten",
+    sidebarRecentSessionsCollapsedDesc: "Der Bereich öffnet eingeklappt. Die Sitzungen bleiben in ihren Projektgruppen und lassen sich jederzeit ausklappen.",
     sidebarModules: "Seitenleistenmodule",
     sidebarModule: {
       newTask: "Neue Aufgabe",

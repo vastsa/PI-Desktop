@@ -1131,6 +1131,10 @@ export const fr = {
     "sidebarRunningBadge": "Pastille de nombre",
     "sidebarRunningRail": "Rail d'activité",
     sidebarSessionTime: "Heure des sessions",
+    sidebarRecentSessionsPageSize: "Sessions récentes par page",
+    sidebarRecentSessionsPageSizeDesc: "Nombre de sessions affichées dans la liste des sessions récentes avant « Afficher plus ». 10 par défaut.",
+    sidebarRecentSessionsCollapsed: "Ouvrir les sessions récentes repliées",
+    sidebarRecentSessionsCollapsedDesc: "La section s'ouvre repliée. Les sessions restent dans leurs groupes de projet et peuvent être dépliées à tout moment.",
     sidebarModules: "Modules de la barre latérale",
     sidebarModule: {
       newTask: "Nouvelle tâche",

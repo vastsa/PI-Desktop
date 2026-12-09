@@ -1136,6 +1136,10 @@ export const tr = {
     sidebarRunningBadge: "Sayı rozeti",
     sidebarRunningRail: "Etkinlik şeridi",
     sidebarSessionTime: "Oturum saati",
+    sidebarRecentSessionsPageSize: "Sayfa başına son oturum",
+    sidebarRecentSessionsPageSizeDesc: "Son oturumlar listesinin daha fazla yüklemeden önce gösterdiği oturum sayısı. Varsayılan 10.",
+    sidebarRecentSessionsCollapsed: "Son oturumlar kapalı başlasın",
+    sidebarRecentSessionsCollapsedDesc: "Bu bölüm katlanmış olarak açılır. Oturumlar proje gruplarında kalır ve istediğiniz zaman açılabilir.",
     sidebarModules: "Kenar çubuğu modülleri",
     sidebarModule: {
       newTask: "Yeni görev",

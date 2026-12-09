@@ -1135,6 +1135,10 @@ export const ko = {
     sidebarRunningBadge: "개수 배지",
     sidebarRunningRail: "활동 레일",
     sidebarSessionTime: "세션 시간",
+    sidebarRecentSessionsPageSize: "페이지당 최근 세션 수",
+    sidebarRecentSessionsPageSizeDesc: "최근 세션 목록이 더 보기 전에 표시하는 세션 수입니다. 기본값 10.",
+    sidebarRecentSessionsCollapsed: "최근 세션을 접은 상태로 시작",
+    sidebarRecentSessionsCollapsedDesc: "이 영역이 접힌 상태로 열립니다. 세션은 프로젝트 그룹에 그대로 남아 있으며 언제든 펼칠 수 있습니다.",
     sidebarModules: "사이드바 모듈",
     sidebarModule: {
       newTask: "새 작업",

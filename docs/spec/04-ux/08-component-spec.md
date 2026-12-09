@@ -1799,9 +1799,13 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with ten roots;
-  Load more appends ten roots per click. In Recent and each project, group
-  eligible reciprocal creator/worker links before pagination: all children of
+  a temporary conversation appears only in Recent. Recent opens with one page —
+  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
+  Load more appends that same number of roots per click. The section header is
+  its fold control (#2706 / #2811): a folded section renders no rows at all,
+  and its sessions stay reachable from their project groups. In Recent and
+  each project, group eligible reciprocal creator/worker links before
+  pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions

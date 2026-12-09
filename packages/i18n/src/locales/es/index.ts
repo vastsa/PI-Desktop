@@ -1130,6 +1130,10 @@ export const es = {
     "sidebarRunningBadge": "Insignia de recuento",
     "sidebarRunningRail": "Carril de actividad",
     sidebarSessionTime: "Hora de sesión",
+    sidebarRecentSessionsPageSize: "Conversaciones recientes por página",
+    sidebarRecentSessionsPageSizeDesc: "Cuántas sesiones muestra la lista de conversaciones recientes antes de «Cargar más». Valor predeterminado: 10.",
+    sidebarRecentSessionsCollapsed: "Iniciar con las conversaciones recientes plegadas",
+    sidebarRecentSessionsCollapsedDesc: "La sección se abre plegada. Las sesiones siguen en sus grupos de proyecto y puede desplegarla en cualquier momento.",
     sidebarModules: "Módulos de la barra lateral",
     sidebarModule: {
       newTask: "Nueva tarea",
