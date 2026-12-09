@@ -1136,6 +1136,10 @@ export const tr = {
     sidebarRunningBadge: "Sayı rozeti",
     sidebarRunningRail: "Etkinlik şeridi",
     sidebarSessionTime: "Oturum saati",
+    sidebarRecentSessionsPageSize: "Sayfa başına son oturum",
+    sidebarRecentSessionsPageSizeDesc: "Son oturumlar listesinin daha fazla yüklemeden önce gösterdiği oturum sayısı. Varsayılan 10.",
+    sidebarRecentSessionsCollapsed: "Son oturumlar kapalı başlasın",
+    sidebarRecentSessionsCollapsedDesc: "Bu bölüm katlanmış olarak açılır. Oturumlar proje gruplarında kalır ve istediğiniz zaman açılabilir.",
     sidebarModules: "Kenar çubuğu modülleri",
     sidebarModule: {
       newTask: "Yeni görev",
@@ -2192,6 +2196,7 @@ sklm: {
     languageAutoDesc: "Şu an: {{state}}",
     languageSearchPlaceholder: "Dil ara…",
     font: "Yazı tipi",
+    codeFont: "Kod yazı tipi",
     fontSystemDefault: "Sistem varsayılanı",
     fontSystem: "Sistem",
     fontCustom: "Kaydedilmiş",
@@ -3135,6 +3140,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       remove: "Sil",
       reveal: "Klasörde göster",
       copy: "Benimki olarak kopyala",
+      builtinEditLocked:
+        "Yerleşik alt ajanlar doğrudan düzenlenemez. Düzenlenebilir bir kopya için Benimki olarak kopyala'yı kullanın.",
       rowActions: "{{name}} eylemleri",
       handle: "Task({{name}})",
       shadowedByProject: "Proje dosyası kazanır",

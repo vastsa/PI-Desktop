@@ -215,3 +215,55 @@ test("settings write round-trips command folding through the preload boundary", 
     else globalThis.window = previousWindow;
   }
 });
+
+test("the code font stack crosses both settings boundaries and old data still reads as default", () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { piDesktop: { platform: "win32" } };
+  try {
+    const base = { defaultMode: "agent", theme: "light" };
+    const codeStack = `'Fira Code', ui-monospace, monospace`;
+    for (const normalize of [
+      renderer.normalizeSettings,
+      main.normalizeSettings,
+    ]) {
+      // A stored stack reads back unchanged, next to the interface font it is
+      // independent of.
+      const normalized = normalize({
+        ...base,
+        fontFamily: `'Arial', sans-serif`,
+        codeFontFamily: codeStack,
+      });
+      assert.equal(normalized.codeFontFamily, codeStack);
+      assert.equal(normalized.fontFamily, `'Arial', sans-serif`);
+      // Absent, non-string and "" all keep the built-in stack: an existing
+      // settings file must never fail to load because it predates the field.
+      assert.equal(normalize(base).codeFontFamily, undefined);
+      assert.equal(
+        normalize({ ...base, codeFontFamily: 42 }).codeFontFamily,
+        undefined,
+      );
+      assert.equal(
+        normalize({ ...base, codeFontFamily: "" }).codeFontFamily,
+        "",
+      );
+    }
+    for (const validate of [
+      renderer.validateSettingsWrite,
+      main.validateSettingsWrite,
+    ]) {
+      assert.equal(
+        validate({ ...base, codeFontFamily: codeStack }).codeFontFamily,
+        codeStack,
+      );
+      assert.equal(validate({ ...base, codeFontFamily: "" }).codeFontFamily, "");
+      // A write of the wrong type is still rejected before IPC.
+      assert.throws(
+        () => validate({ ...base, codeFontFamily: 42 }),
+        /codeFontFamily is invalid/,
+      );
+    }
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});

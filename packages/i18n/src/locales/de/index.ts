@@ -1131,6 +1131,10 @@ export const de = {
     "sidebarRunningBadge": "Anzahl-Badge",
     "sidebarRunningRail": "Aktivitätsschiene",
     sidebarSessionTime: "Sitzungszeit",
+    sidebarRecentSessionsPageSize: "Letzte Sitzungen pro Seite",
+    sidebarRecentSessionsPageSizeDesc: "Wie viele Sitzungen die Liste der letzten Sitzungen zeigt, bevor „Mehr laden“ erscheint. Standard: 10.",
+    sidebarRecentSessionsCollapsed: "Letzte Sitzungen eingeklappt starten",
+    sidebarRecentSessionsCollapsedDesc: "Der Bereich öffnet eingeklappt. Die Sitzungen bleiben in ihren Projektgruppen und lassen sich jederzeit ausklappen.",
     sidebarModules: "Seitenleistenmodule",
     sidebarModule: {
       newTask: "Neue Aufgabe",
@@ -2184,6 +2188,7 @@ sklm: {
     "languageAutoDesc": "Derzeit {{state}}",
     "languageSearchPlaceholder": "Sprachen suchen…",
     "font": "Schriftart",
+    "codeFont": "Code-Schriftart",
     "fontSystemDefault": "Systemstandard",
     "fontSystem": "System",
     "fontCustom": "Gespeichert",
@@ -3107,6 +3112,8 @@ sklm: {
       "remove": "Löschen",
       "reveal": "Im Ordner anzeigen",
       "copy": "Als meine kopieren",
+      "builtinEditLocked":
+        "Eingebaute Subagenten lassen sich nicht direkt bearbeiten. Mit Als meine kopieren entsteht eine bearbeitbare Kopie.",
       "rowActions": "Aktionen für {{name}}",
       "handle": "Aufgabe({{name}})",
       "shadowedByProject": "Projektdatei gewinnt",

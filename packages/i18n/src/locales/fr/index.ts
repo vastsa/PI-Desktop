@@ -1131,6 +1131,10 @@ export const fr = {
     "sidebarRunningBadge": "Pastille de nombre",
     "sidebarRunningRail": "Rail d'activité",
     sidebarSessionTime: "Heure des sessions",
+    sidebarRecentSessionsPageSize: "Sessions récentes par page",
+    sidebarRecentSessionsPageSizeDesc: "Nombre de sessions affichées dans la liste des sessions récentes avant « Afficher plus ». 10 par défaut.",
+    sidebarRecentSessionsCollapsed: "Ouvrir les sessions récentes repliées",
+    sidebarRecentSessionsCollapsedDesc: "La section s'ouvre repliée. Les sessions restent dans leurs groupes de projet et peuvent être dépliées à tout moment.",
     sidebarModules: "Modules de la barre latérale",
     sidebarModule: {
       newTask: "Nouvelle tâche",
@@ -2184,6 +2188,7 @@ sklm: {
     "languageAutoDesc": "Actuellement {{state}}",
     "languageSearchPlaceholder": "Rechercher des langues…",
     "font": "Police",
+    "codeFont": "Police du code",
     "fontSystemDefault": "Système par défaut",
     "fontSystem": "Système",
     "fontCustom": "Enregistré",
@@ -3107,6 +3112,8 @@ sklm: {
       "remove": "Supprimer",
       "reveal": "Afficher dans le dossier",
       "copy": "Copier comme mien",
+      "builtinEditLocked":
+        "Les sous-agents intégrés ne peuvent pas être modifiés directement. Utilisez Copier comme mien pour en créer une copie modifiable.",
       "rowActions": "Actions pour {{name}}",
       "handle": "Tâche ({{name}})",
       "shadowedByProject": "Le dossier de projet gagne",

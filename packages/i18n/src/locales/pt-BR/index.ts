@@ -1127,6 +1127,10 @@ export const ptBR = {
     sidebarRunningBadge: "Selo de contagem",
     sidebarRunningRail: "Trilho de atividade",
     sidebarSessionTime: "Horário da sessão",
+    sidebarRecentSessionsPageSize: "Conversas recentes por página",
+    sidebarRecentSessionsPageSizeDesc: "Quantas sessões a lista de conversas recentes mostra antes de carregar mais. Padrão: 10.",
+    sidebarRecentSessionsCollapsed: "Iniciar com as conversas recentes recolhidas",
+    sidebarRecentSessionsCollapsedDesc: "A seção abre recolhida. As sessões continuam nos grupos de projeto e podem ser expandidas a qualquer momento.",
     sidebarModules: "Módulos da barra lateral",
     sidebarModule: {
       newTask: "Nova tarefa",
@@ -2153,6 +2157,7 @@ export const ptBR = {
     languageAutoDesc: "Atualmente {{state}}",
     languageSearchPlaceholder: "Pesquisar idiomas…",
     font: "Fonte",
+    codeFont: "Fonte do código",
     fontSystemDefault: "Valor padrão do sistema",
     fontSystem: "Sistema",
     fontCustom: "Salvo",
@@ -3070,6 +3075,8 @@ export const ptBR = {
       remove: "Excluir",
       reveal: "Mostrar na pasta",
       copy: "Copiar para meus subagentes",
+      builtinEditLocked:
+        "Subagentes integrados não podem ser editados diretamente. Use Copiar para meus subagentes para criar uma cópia editável.",
       rowActions: "Ações para {{name}}",
       handle: "Tarefa({{name}})",
       shadowedByProject: "O arquivo do projeto tem precedência",

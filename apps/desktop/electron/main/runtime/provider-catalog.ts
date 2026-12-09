@@ -26,6 +26,7 @@ import {
   catalogModelConfigFor,
   type ModelsDevCatalog,
 } from "../models-dev-catalog";
+import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -165,6 +166,11 @@ export function createProviderCatalogRuntime({
       ? (value as SessionThinkingLevel)
       : "off";
 
+  // A font stack is free text; only a string can be applied, so anything else
+  // (a hand-edited or older settings file) reads as the built-in stack.
+  const normalizeFontStack = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+
   const normalizeSettings = <T>(
     settings: T,
   ): T & { defaultCommandShell: CommandShellId } => {
@@ -193,6 +199,10 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
+      // Sidebar Recent-sessions preferences (#2714, #2706 / #2811). The same
+      // shared rule the renderer reads with, so an unusable value falls back to
+      // the shipped default instead of failing the whole settings read.
+      ...normalizeRecentSessionsPreferences(value),
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
@@ -201,6 +211,9 @@ export function createProviderCatalogRuntime({
             ),
           }
         : {}),
+      codeFontFamily: normalizeFontStack(
+        (value as T & { codeFontFamily?: unknown }).codeFontFamily,
+      ),
       defaultCommandShell: isCommandShellId(value.defaultCommandShell)
         ? value.defaultCommandShell
         : defaultCommandShellForPlatform(process.platform),
@@ -229,6 +242,7 @@ export function createProviderCatalogRuntime({
       autoCollapseSettledGroups?: unknown;
       autoCollapseThinking?: unknown;
       sessionContextDefaultOpen?: unknown;
+      codeFontFamily?: unknown;
     };
     if (
       Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -240,6 +254,15 @@ export function createProviderCatalogRuntime({
     }
     if (Object.prototype.hasOwnProperty.call(value, "backgroundJobContinuationEnabled") && typeof value.backgroundJobContinuationEnabled !== "boolean") {
       throw Object.assign(new Error("backgroundJobContinuationEnabled is invalid"), { errorCode: "INVALID_ARGUMENT" });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+      value.codeFontFamily !== undefined &&
+      typeof value.codeFontFamily !== "string"
+    ) {
+      throw Object.assign(new Error("codeFontFamily is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "infiniteProviderRetry") &&

@@ -1135,6 +1135,10 @@ export const ko = {
     sidebarRunningBadge: "개수 배지",
     sidebarRunningRail: "활동 레일",
     sidebarSessionTime: "세션 시간",
+    sidebarRecentSessionsPageSize: "페이지당 최근 세션 수",
+    sidebarRecentSessionsPageSizeDesc: "최근 세션 목록이 더 보기 전에 표시하는 세션 수입니다. 기본값 10.",
+    sidebarRecentSessionsCollapsed: "최근 세션을 접은 상태로 시작",
+    sidebarRecentSessionsCollapsedDesc: "이 영역이 접힌 상태로 열립니다. 세션은 프로젝트 그룹에 그대로 남아 있으며 언제든 펼칠 수 있습니다.",
     sidebarModules: "사이드바 모듈",
     sidebarModule: {
       newTask: "새 작업",
@@ -2197,6 +2201,7 @@ sklm: {
     languageAutoDesc: "현재 {{state}}",
     languageSearchPlaceholder: "언어 검색…",
     font: "글꼴",
+    codeFont: "코드 글꼴",
     fontSystemDefault: "시스템 기본값",
     fontSystem: "시스템",
     fontCustom: "저장됨",
@@ -3141,6 +3146,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       remove: "삭제",
       reveal: "폴더에서 보기",
       copy: "내 것으로 복사",
+      builtinEditLocked:
+        "내장 하위 에이전트는 직접 편집할 수 없습니다. '내 것으로 복사'로 편집 가능한 사본을 만드세요.",
       rowActions: "{{name}} 작업",
       handle: "Task({{name}})",
       shadowedByProject: "프로젝트 파일 우선",

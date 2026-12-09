@@ -7,6 +7,7 @@ import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
+import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import type {
   ConfigSyncTestInput,
   ConfigSyncTestResult,
@@ -451,6 +452,14 @@ function isTranscriptDisplayModeValue(value: unknown): value is TranscriptDispla
   return value === "flat" || value === "command-first" || value === "fully-folded";
 }
 
+/**
+ * A font stack is stored as free text. Only a string can be applied, so any
+ * other type reads as the built-in stack rather than failing the settings read.
+ */
+function normalizeFontStack(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function normalizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
@@ -465,6 +474,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
+    // Sidebar Recent-sessions preferences, shared with the main process. An
+    // unusable persisted value reads as the shipped default (#2714, #2811).
+    ...normalizeRecentSessionsPreferences(settings),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
@@ -481,6 +493,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
+    // A font stack is free text; an unknown type (a hand-edited or older
+    // settings file) reads as the built-in stack instead of failing the read.
+    codeFontFamily: normalizeFontStack(settings.codeFontFamily),
     radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
@@ -558,6 +573,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
     fontScale?: unknown;
+    codeFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
@@ -594,6 +610,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     resolveFontScale({ fontScale: value.fontScale }) !== value.fontScale
   ) {
     throw Object.assign(new Error("fontScale is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+    value.codeFontFamily !== undefined &&
+    typeof value.codeFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("codeFontFamily is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
