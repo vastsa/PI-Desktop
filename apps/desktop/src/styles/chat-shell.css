@@ -207,8 +207,11 @@
 }
 
 .thread-scroll {
-  /* Promote to own compositing layer for smooth scrolling */
+  /* Promote to own compositing layer for smooth scrolling and paint an opaque
+   * surface so Chromium marks the scrolling layer `contents_opaque = true`
+   * instead of alpha-blending the whole viewport over `.main-pane` per frame. */
   will-change: scroll-position;
+  background: var(--ds-bg-primary);
   min-height: 0;
   flex: 1;
   overflow: auto;
@@ -222,9 +225,10 @@
 /* Full-viewport scroll masks force an offscreen render pass on every scroll
  * and streaming frame in Chromium/Metal. Default solid themes fade transcript
  * rows via `.composer-dock-docked::before` instead; plugin themes that may
- * paint custom surfaces behind the conversation keep the scroller mask
- * (issue #728, D624). */
+ * paint custom surfaces behind the conversation keep a transparent scrollport
+ * and the scroller mask (issue #728, D624). */
 :root[data-plugin-theme] .thread-scroll {
+  background: transparent;
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 calc(100% - var(--composer-dock-height, 168px) - 16px),

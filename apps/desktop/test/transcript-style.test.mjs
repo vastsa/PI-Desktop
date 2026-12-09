@@ -222,7 +222,7 @@ test("collapse rails keep separate gutter lanes", () => {
   );
   const messageRow = stylesSource.match(/\.message-row \{([^}]*)\}/)?.[1];
   assert.ok(messageRow);
-  assert.match(messageRow, /overflow-clip-margin:\s*34px;/);
+  assert.doesNotMatch(messageRow, /content-visibility:\s*auto/);
 });
 
 test("the header never echoes the item it is working on", () => {

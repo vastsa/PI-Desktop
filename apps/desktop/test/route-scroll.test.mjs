@@ -26,11 +26,19 @@ test("destination pages use a route scroller instead of the chat transcript scro
 
   const threadRule = stylesSource.match(/(?:^|\n)\.thread-scroll\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.doesNotMatch(threadRule, /mask-image/);
+  assert.match(threadRule, /background:\s*var\(--ds-bg-primary\);/);
 
   const pluginThreadRule =
     stylesSource.match(/:root\[data-plugin-theme\] \.thread-scroll\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(pluginThreadRule, /background:\s*transparent;/);
   assert.match(pluginThreadRule, /-webkit-mask-image:/);
   assert.match(pluginThreadRule, /mask-image:/);
+
+  const messageRowRule = stylesSource.match(/(?:^|\n)\.message-row\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.doesNotMatch(messageRowRule, /content-visibility:\s*auto/);
+  const activityGroupRule =
+    stylesSource.match(/(?:^|\n)\.tool-activity-group\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.doesNotMatch(activityGroupRule, /content-visibility:\s*auto/);
 
   const dockScrimRule =
     stylesSource.match(/\.composer-dock-docked::before\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
