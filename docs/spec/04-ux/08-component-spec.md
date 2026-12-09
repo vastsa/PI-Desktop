@@ -3454,9 +3454,10 @@ reasoning-level control.
   resolved plugin-launcher shortcut, the launcher's purpose, and `/` commands
   plus `@` file references. Each change uses a vertical in/out motion; reduced
   motion keeps the copy change with near-zero duration. While the session is
-  running, the placeholder shows the current turn's Time to First Token and
-  tokens per second, updated at most once per second. Streaming TPS is labeled
-  as estimated when no exact provider output usage is available. The native
+  running, the placeholder shows TTFT immediately after the first assistant
+  response. Until a TPS sample is available, it shows TTFT with a separate TPS
+  measuring state; TPS then refreshes at most once per second. Streaming TPS is
+  labeled as estimated when no exact provider output usage is available. The native
   `aria-placeholder` stays synchronized for assistive technology.
 - Queue rows: while a session is running, each accepted prompt is held in a
   renderer-owned FIFO list above the shell. Rows show the visible prompt (or

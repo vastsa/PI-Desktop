@@ -406,6 +406,7 @@ export const es = {
     "placeholderRuntimeMetrics": "TTFT {{seconds}}s · TPS {{tps}} tokens/s",
     "placeholderRuntimeMetricsEstimated": "TTFT {{seconds}}s · TPS ≈{{tps}} tokens/s",
     "placeholderRuntimeWaiting": "Midiendo TTFT… · TPS —",
+    "placeholderRuntimeMetricsTpsWaiting": "TTFT {{seconds}}s · Midiendo TPS…",
     "suggestionHint": "Tab aceptar · Esc descartar",
     "suggestionPosition": "{{current}} de {{total}}",
     "suggestionPrevious": "Sugerencia anterior",

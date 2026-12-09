@@ -39,6 +39,15 @@ export function composerRuntimeMetrics(
   }
   if (!latestAssistant || latestAssistant.status !== "streaming") return undefined;
 
+  const providerWaitMs = latestAssistant.providerWaitMs;
+  const ttftMs =
+    Number.isFinite(providerWaitMs) && providerWaitMs !== undefined
+      ? providerWaitMs
+      : undefined;
+  const reported = latestAssistant.usage?.outputTokens;
+  const estimated = estimateOutputTokens(latestAssistant);
+  const outputTokens = reported !== undefined && reported > 0 ? reported : estimated;
+
   const liveMs = now - Date.parse(latestAssistant.createdAt);
   const streamMs =
     Number.isFinite(latestAssistant.modelStreamDurationMs) &&
@@ -48,20 +57,13 @@ export function composerRuntimeMetrics(
       : Number.isFinite(liveMs) && liveMs > 0
         ? liveMs
         : undefined;
-  if (streamMs === undefined) {
-    return { estimated: true };
-  }
-
-  const reported = latestAssistant.usage?.outputTokens;
-  const estimated = estimateOutputTokens(latestAssistant);
-  const outputTokens = reported !== undefined && reported > 0 ? reported : estimated;
-  const tps = outputTokens > 0 ? Math.round(outputTokens / (streamMs / 1000)) : undefined;
-  const providerWaitMs = latestAssistant.providerWaitMs;
+  const tps =
+    streamMs !== undefined && outputTokens > 0
+      ? Math.round(outputTokens / (streamMs / 1000))
+      : undefined;
 
   return {
-    ...(Number.isFinite(providerWaitMs) && providerWaitMs !== undefined
-      ? { ttftMs: providerWaitMs }
-      : {}),
+    ...(ttftMs !== undefined ? { ttftMs } : {}),
     ...(tps !== undefined ? { tps } : {}),
     estimated: reported === undefined || reported <= 0,
   };
