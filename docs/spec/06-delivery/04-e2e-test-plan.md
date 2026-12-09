@@ -409,6 +409,11 @@ The vendored File Manager journeys exercise the production view:
 `file-manager-directory-location-user-path.e2e.mjs` opens primary and sibling
 project directories, unchanged file targets, and rejected external directories;
 `file-manager-theme-user-path.e2e.mjs` checks editor controls in both themes.
+`file-manager-position-location-user-path.e2e.mjs` consumes Desktop's versioned
+open locations in the shipped plugin and verifies visible source coordinates,
+repeat navigation, drafts and external attachment metadata. E2E-262 in
+`e2e/tools-and-workspace.md` pairs it with the production conversation click
+journey (`scripts/e2e-file-ref-line-scroll.mjs`) and legacy fallback checks.
 `e2e-remote-file-manager.mjs` checks scoped SSH reads and local/remote switches
 through the Desktop bridge. The pinned source and its document-tab, Git and
 loading checks are recorded in the bundled plugin’s `UPSTREAM.md`.

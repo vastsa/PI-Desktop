@@ -1893,10 +1893,12 @@ storage but compose into one assistant turn until the next user message.
   expanded content's left rule is a pointer and keyboard-focusable collapse
   control.
 - Hover code block: copy button appears
-- Click a transcript file reference with `:line[:column]`: resolve the file
-  first, then open it in the host `file:` tab and scroll the requested line into
-  view. Plain project-file references still prefer the bundled file view, whose
-  open contract does not carry a line position.
+- Click a transcript file reference with `:line[:column]`: resolve the file,
+  then activate its source document in a compatible File Manager and reveal
+  that line/column beside the editor's line-number gutter. The displayed link
+  label may omit the position; the actual link destination remains authoritative.
+  Repeated opens retain drafts and reveal the position again. Incompatible or
+  unavailable plugins retain the host `file:` tab and its line-scroll fallback.
 - Hover or focus a minimap marker: show the localized sender and a bounded
   plaintext preview of that user message; nearby markers magnify horizontally
   without reflowing the rail
@@ -2122,12 +2124,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Clicking a chip
    completes the reference through `pi-desktop/fs/resolveRef` — the whole open
    project is searched, its group's folders primary first (ADR 0263) — and opens
-   where it resolved: a project file in the bundled `pi.file-manager` work-panel
-   view (the host `file:` tab when that view is unavailable), a session-scratch
-   or attachment file — or an `external` file named by its exact absolute path
-   outside every managed root (ADR 0339) — in the host `file:` tab, which shows
-   an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
-   primary folder in the side browser. A primary-folder file is addressed to the
+   local files in the bundled `pi.file-manager` work-panel view, including
+   session-scratch, attachments and exact external absolute paths (ADR 0339).
+   Unsupported or unavailable plugins retain the host `file:` fallback. The
+   plugin's credential-path refusals remain visible without a host retry.
+   Unpositioned project/scratch `.html`/`.htm` pages stay in the side browser;
+   external HTML is source. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
    which is also how scratch and attachment files are addressed. An image
    attachment chip whose preview did not load resolves and opens the same
@@ -2814,9 +2816,9 @@ twice.
   the summary path of a `Read`, `Write`, `Edit`, or `fetch` row, or a path in a
   result's file list or match groups, completes the reference through the same
   opener a chat chip uses (`pi-desktop/fs/resolveRef`) and opens where it
-  resolved — a project file in the bundled `pi.file-manager` view, a
-  session-scratch or attachment file in the host `file:` tab, and a `.html` /
-  `.htm` page of the project's primary folder in the side browser (ADR 0262,
+  resolved — local project, scratch and attachment files prefer the bundled
+  `pi.file-manager` view with source-position/MIME support and host fallback;
+  unpositioned project/scratch HTML pages stay in the side browser (ADR 0262,
   ADR 0263). Such a click opens the file instead of toggling the row's
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
@@ -4073,12 +4075,11 @@ Anatomy:
 - Sent `@path` file references (quoted or unquoted) render as the same compact
   leaf-name chip as the draft. Clicking one completes the reference through
   `pi-desktop/fs/resolveRef` — against the whole open project, its group's
-  folders primary first (ADR 0263) — and opens where it resolved: a project file
-  in the bundled `pi.file-manager` view (the host `file:` tab when that view is
-  unavailable), a session-scratch or attachment file in the host `file:` tab,
-  and a `.html`/`.htm` page of the primary folder in the side browser. A
-  positioned `path:line` reference uses the host read-only `file:` tab and
-  scrolls the requested line into view. A
+  folders primary first (ADR 0263) — and prefers the bundled `pi.file-manager`
+  view for local project, scratch, attachment and exact external files. Compatible
+  versions reveal positioned references in source mode with line numbers; older
+  or unavailable views retain the host read-only fallback. Unpositioned project
+  and scratch HTML pages stay in the side browser. A
   primary-folder file is addressed to the view as a project-relative path and a
   sibling-folder file as an absolute one, which is also how scratch and
   attachment files are addressed. A reference that matches no file opens nothing

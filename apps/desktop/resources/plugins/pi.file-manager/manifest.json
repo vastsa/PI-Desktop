@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "pi.file-manager",
   "name": "文件管理器",
-  "version": "0.14.0-pi.1",
+  "version": "0.14.0-pi.2",
   "description": "项目文件管理器：自动刷新的目录树、拖拽移动与文件预览编辑。底部 Git 入口支持初始化仓库、查看差异与历史、暂存、提交及远端同步。",
   "i18n": {
     "en": {
@@ -18,7 +18,7 @@
   },
   "author": "Tioit-Wang",
   "categories": ["productivity", "community"],
-  "changelog": "0.14.0-pi.1：宿主每次新的打开请求都重新激活缓存的文档并保留未保存草稿；保留 Desktop 的目录位置、文件名校验与 Git 超时差异。0.14.0：Markdown 预览按 CommonMark 接受到 3 个空格的标题与围栏缩进，围栏 info 串允许带空格；预览里的链接可在系统浏览器打开；`.env` 与 `.env.*` 恢复可见可编辑；新增活动栏工作台、Commit 历史上下文卡片与把文件拖进 Composer。0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。",
+  "changelog": "0.14.0-pi.2: Open file references at source positions and preview MIME-labelled attachments while preserving drafts and existing read guards. 0.14.0-pi.1：宿主每次新的打开请求都重新激活缓存的文档并保留未保存草稿；保留 Desktop 的目录位置、文件名校验与 Git 超时差异。0.14.0：Markdown 预览按 CommonMark 接受到 3 个空格的标题与围栏缩进，围栏 info 串允许带空格；预览里的链接可在系统浏览器打开；`.env` 与 `.env.*` 恢复可见可编辑；新增活动栏工作台、Commit 历史上下文卡片与把文件拖进 Composer。0.13.0：首次加载显示低开销骨架屏，刷新时保留已有内容，支持减少动态效果。0.12.0：文件查看与编辑支持多标签、独立草稿及逐个保存和关闭。",
   "safetyNotes": "本地读写使用 Node fs，不经过宿主权限网关；限制在当前项目，宿主明确选择的外部文件除外。凭据材料全拒（私钥、`.ssh`/`.aws`/`.gnupg`、`.npmrc`/`.netrc`/`.git-credentials` 与 `.git` 内部），`.env` 与 `.env.*` 可正常读写。原子保存并记录写入审计，递归删除前确认。Git 远端操作仅由用户发起；拉取可能修改工作树，推送和带租约强推可能更新或改写已配置远端的历史。预览里的链接经宿主 `shell.openExternal` 打开，只放行 http(s)/mailto。SSH 工作区只读。",
   "main": "main.js",
   "contributes": {
