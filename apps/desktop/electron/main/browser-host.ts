@@ -2,6 +2,7 @@ import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserAction, BrowserState } from "@pi-desktop/shared";
 import type { BrowserPane } from "./browser-view";
 import { BrowserCdp } from "./browser-cdp";
+import { captureScreenshotWithDeadline, withCdpDeadline } from "./browser-cdp-deadline";
 import { pickElement as runElementPick, type ElementPickResult } from "./browser-element-picker";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +11,6 @@ import { randomUUID } from "node:crypto";
 export const BROWSER_PLUGIN_ID = "pi.browser";
 export const BROWSER_VIEW_ID = "browser";
 const BROWSER_REVEAL_TIMEOUT_MS = 5_000;
-const BROWSER_CDP_TIMEOUT_MS = 30_000;
 const DEFAULT_BROWSER_TAB_ID = "plugin:pi.browser/browser";
 /**
  * A hidden page that neither the user nor the agent has used for this long
@@ -141,49 +141,6 @@ type BrowserPage = {
   released: boolean;
   restoring: Promise<BrowserState | null> | null;
 };
-
-/**
- * Bound any CDP round trip on the guest. A page that opens a native dialog
- * or runs a busy loop never answers `debugger.sendCommand`, and neither the
- * CDP layer nor the RPC timeout table bounds it (#1611) — without this the
- * agent's browser tool call hangs forever. On timeout the whole debugger
- * session is detached as recovery, which also drops previously created
- * snapshot uids; the tool result explains the timeout so the agent can
- * re-snapshot.
- */
-function withCdpDeadline<T>(
-  page: BrowserPage,
-  wc: WebContents,
-  run: () => Promise<T>,
-  label: string,
-): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_resolve, reject) => {
-    timeout = setTimeout(() => {
-      const error = Object.assign(
-        new Error(`browser ${label} timed out after ${BROWSER_CDP_TIMEOUT_MS}ms`),
-        { code: "TIMEOUT" },
-      );
-      reject(error);
-      try {
-        page.cdp.detach(wc);
-      } catch {
-        // Preserve the timeout result if the guest is already shutting down.
-      }
-    }, BROWSER_CDP_TIMEOUT_MS);
-  });
-  return Promise.race([Promise.resolve().then(run), timedOut])
-    .finally(() => { if (timeout) clearTimeout(timeout); });
-}
-
-function captureScreenshotWithDeadline<T>(
-  page: BrowserPage,
-  capture: (wc: WebContents) => Promise<T>,
-): Promise<T> {
-  return page.pane.captureScreenshot((wc) =>
-    withCdpDeadline(page, wc, () => capture(wc), "screenshot"),
-  );
-}
 
 /** Host-owned pages, keyed by conversation and resource tab. */
 export class BrowserHost {
@@ -712,7 +669,7 @@ export class BrowserHost {
    * cancels it. Only the CDP round trips are bounded, not the user's choice.
    */
   async pickElement(sessionId?: string, tabId?: string): Promise<ElementPickResult> {
-    const page = this.currentPage(sessionId, tabId);
+    const page = this.operationPage(sessionId, tabId);
     if (page !== this.active || !this.guestBounds()) {
       throw this.unavailableError("Element picking needs the visible Browser page.");
     }
