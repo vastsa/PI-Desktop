@@ -1640,12 +1640,12 @@ Project drag/drop follows these patterns:
   persisted message and model context stay canonical `@path` text. Clicking a
   chip completes the reference through `pi-desktop/fs/resolveRef`, which
   searches the whole open project — its group's folders, primary first
-  (ADR 0263) — and then opens where it resolved: a project file in the bundled
-  `pi.file-manager` work-panel view (the host `file:` tab when that view is not
-  available), a session-scratch or attachment file in the host `file:` tab, and
-  an unpositioned `.html`/`.htm` page from any project folder or the current
-  session's scratch directory in the side browser. HTML navigation uses the
-  resolved absolute path after file-reference resolution checks its roots.
+  (ADR 0263) — and then prefers the bundled `pi.file-manager` work-panel view
+  for local project, scratch, attachment and exact external files. Compatible
+  File Manager versions accept source positions and MIME metadata; unavailable
+  views or older versions use the host `file:` fallback. An unpositioned
+  `.html`/`.htm` page from a project folder or the current session's scratch
+  directory stays in the side browser, using the resolved absolute path.
   No project is required to open a scratch artifact. Missing workspace state
   is normalized consistently across asynchronous session-change guards.
   Local `file:` Markdown URLs are converted to file references before
@@ -1654,6 +1654,12 @@ Project drag/drop follows these patterns:
   from plain text, inline code and Markdown links, including HTML; ranges open
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
+  Source coordinates come from the actual link destination, independent of its
+  displayed label. Positioned files activate source mode and reveal the requested
+  line/column in File Manager without changing ordinary Markdown preview preferences.
+  Repeated clicks reveal the position again and retain unsaved document drafts.
+  Plugin read refusals remain visible and do not trigger a host read workaround.
+  See [the location protocol decision](../../adr/positioned-chat-files-in-file-manager.md).
   The address handed to
   the work panel follows the folder that answered: a file of the primary folder
   travels as a project-relative path, a file of a sibling folder of the same

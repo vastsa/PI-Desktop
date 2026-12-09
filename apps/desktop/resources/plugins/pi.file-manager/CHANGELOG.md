@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0-pi.2
+
+- Open Desktop file locations at their source line and column, clamping to the
+  loaded document and preserving cached drafts and Markdown preferences.
+- Share strict parsing and request identity between cold and warm delivery; show
+  malformed locations and discard superseded or cross-workspace results.
+- Preview extensionless external attachments with bounded, allowlisted MIME
+  classification, retaining credential exclusions and remote read-only behavior.
+- Preserve drafts created during MIME reads, show external files without a
+  project, and prevent obsolete root-switch responses from resetting newer tabs.
+
 ## 0.14.0-pi.1
 
 - Reactivate the cached document for each fresh Host open request, including when

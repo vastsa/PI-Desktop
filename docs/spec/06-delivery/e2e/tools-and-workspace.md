@@ -2520,24 +2520,34 @@ are withdrawn with ADR 0165.
   rebuilt runtime continues. The release RPC used by the fixture exists only
   under `PI_DESKTOP_PLAN_UI_PROBE=1`.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-262: Conversation files open and locate source in File Manager
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- **Preconditions:** Isolated Electron/Chromium, deterministic filesystem
+  fixtures, and the shipped File Manager with the positioned-location protocol.
+- **Steps:** Click a production conversation `ProductCatalogService.java:311`
+  reference and a Markdown link labelled `FilesTab.tsx` whose target ends in
+  `:125:8`. Repeat the same click after scrolling away, open another position,
+  retain a dirty document while switching files, and try a scratch/worktree file
+  and an extensionless MIME-labelled attachment. Exercise cold and warm views,
+  Markdown source navigation, empty documents, out-of-range positions, and rapid
+  successive requests. Repeat with an older plugin and unavailable grants.
+- **Expected:** Supported local files use File Manager and show the target
+  line/column beside its existing gutter. Tabs and drafts are reused without
+  writes or page reloads. Latest valid requests win; obsolete session/workspace
+  results are ignored. True resolved paths and attachment MIME survive.
+  Malformed protocol requests and plugin read refusals show errors. Older or
+  unavailable views retain the host read/line-scroll fallback with a notice.
+  Unpositioned HTML browser routing and remote read-only behavior are preserved.
+- **Specs:** `04-ux/08` §7.4 and §11.8; `04-ux/09` §8a.2;
+  [positioned file decision](../../../adr/positioned-chat-files-in-file-manager.md).
+- **Acceptance:** Correct source destination, source navigation and draft safety.
+- **Milestone:** Post-MVP maintenance.
+- **Automation:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
+  conversation components with filesystem IPC fixtures. Run
+  `node --test apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`
+  against the shipped plugin main/view, plus `file-manager-location.test.mjs`
+  and the directory/theme journeys. No real project or provider is used.
+- **Status:** Automated; record the tested candidate and environment in delivery.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 
