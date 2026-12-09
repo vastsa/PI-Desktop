@@ -10,13 +10,6 @@ files. Hold Git's close event beyond its deadline: both calls return the bounded
 filesystem listing. Coverage: `fs-index-git-deadline.test.mjs`. Existing index
 tests cover Git ignore semantics, Unicode chunk boundaries and deep search.
 
-## E2E-FILE-REF-beyond-index-snapshot
-
-In Git and ordinary directories with more entries than the composer snapshot,
-resolve a unique deep filename to its actual path. A shallow and a deep file
-sharing a basename remain ambiguous, while the complete unique suffix selects
-the deep file. Coverage: `packages/host-runtime/src/fs-index.test.ts`.
-
 ## E2E-FILE-MANAGER-git-deadline
 
 `file-manager-git-timeout.test.mjs` drives actual bundled `fm.list` and `fm.read`
