@@ -24,6 +24,22 @@ test("destination pages use a route scroller instead of the chat transcript scro
   assert.match(routeRule, /scrollbar-gutter:\s*stable;/);
   assert.doesNotMatch(routeRule, /mask-image/);
 
-  const threadRule = stylesSource.match(/\.thread-scroll\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(threadRule, /-webkit-mask-image:/);
+  const threadRule = stylesSource.match(/(?:^|\n)\.thread-scroll\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.doesNotMatch(threadRule, /mask-image/);
+
+  const pluginThreadRule =
+    stylesSource.match(/:root\[data-plugin-theme\] \.thread-scroll\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(pluginThreadRule, /-webkit-mask-image:/);
+  assert.match(pluginThreadRule, /mask-image:/);
+
+  const dockScrimRule =
+    stylesSource.match(/\.composer-dock-docked::before\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(dockScrimRule, /linear-gradient\([\s\S]*?var\(--ds-bg-primary\)/);
+  assert.match(dockScrimRule, /pointer-events:\s*none;/);
+
+  const pluginDockScrimRule =
+    stylesSource.match(
+      /:root\[data-plugin-theme\] \.composer-dock-docked::before\s*\{[\s\S]*?\n\}/,
+    )?.[0] ?? "";
+  assert.match(pluginDockScrimRule, /display:\s*none;/);
 });
