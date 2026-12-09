@@ -5460,3 +5460,30 @@ See ADR 0344.
   every spelling and asks for `path` alone. Identical values still fold.
 - Transcripts recorded earlier keep their meaning: the compaction file-op
   collector still reads `path` first, which is how those calls ran.
+
+## 2026-12-09 — Release notes ship as update cards, not an announcement modal (D691)
+
+- A release's user-visible changes are a card group over the shell, one card at
+  a time: *Down* walks forward and only becomes *Close* on the last card, so a
+  release cannot be retired before it was read. It is a dialog — a scrim blocks
+  the shell and Tab stays inside — while the startup guide and Settings still
+  open above it (the cards are unmounted meanwhile and return on the same card).
+  Stepping to the next card fades the content in place; there is no stacked-card
+  peek and no slide.
+- A card may carry the shipped controls: flipping one writes the real setting
+  (optimistic, rolled back on a failed save) and replays the slice, so the
+  preview and the app never disagree. The sidebar card is the whole Recent
+  sessions section beside those settings, scrolls past ten rows, and keeps one
+  card height by trading description room for a taller stage.
+- The sidebar preference is *Allow folding Recent sessions*: a permission, not a
+  persisted fold. Turning it off removes the heading's chevron and keeps the
+  section expanded with every row listed; the fold itself is view state and
+  always opens expanded, so a folded list can never lose its way back.
+- Each release that ships cards is listed in Settings → About (version, card
+  count, *Open*), newest first and capped at five; versions coexist and a
+  release without cards has no row. The automatic first-show stays once per
+  release.
+- The announcement dialog, its Markdown catalog and its startup priority are
+  removed. The seen record keeps the old `pi.desktop.announcement` key, so a
+  release already announced is not repeated as cards. See
+  `docs/spec/04-ux/05-onboarding.md` §4–§5.

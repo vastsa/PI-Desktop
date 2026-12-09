@@ -10,15 +10,20 @@ import { cx } from "./ui";
  * The sidebar's Recent sessions section: the fold header and the paged list
  * (issues #2714, #2706 / #2811).
  *
- * Presentation only. The page, the fold state and the "load more" step are
- * computed elsewhere; the header actions (sort menu, new temporary session)
- * belong to the surrounding sidebar and arrive as `actions`, so this section
- * owns no toolbar behavior of its own.
+ * Presentation only. The page, the fold state, and the permission that allows
+ * folding at all are computed elsewhere; the header actions (sort menu, new
+ * temporary session) belong to the surrounding sidebar and arrive as `actions`,
+ * so this section owns no toolbar behavior of its own.
+ *
+ * A section that may not fold renders a plain caption instead of a disclosure
+ * and always renders its rows: a folded list with no control to unfold it would
+ * hide sessions with no way back.
  */
 export function SidebarRecentSessionsSection({
   label,
   emptyLabel,
   collapsed,
+  foldable = true,
   onToggleCollapsed,
   rows,
   nextPageCount,
@@ -33,6 +38,8 @@ export function SidebarRecentSessionsSection({
   label: string;
   emptyLabel: string;
   collapsed: boolean;
+  /** Settings permission: without it the heading is a plain caption. */
+  foldable?: boolean;
   onToggleCollapsed: () => void;
   /** This page's rows, or `null` when there is nothing to list. */
   rows: ReactNode;
@@ -68,22 +75,31 @@ export function SidebarRecentSessionsSection({
           if (event.button === 2) event.preventDefault();
         }}
       >
-        <button
-          type="button"
-          className="sidebar-list-disclosure"
-          data-action="toggle-recent-sessions-collapse"
-          aria-expanded={!collapsed}
-          onClick={onToggleCollapsed}
-        >
-          <IconChevronDown
-            size={12}
-            aria-hidden
-            className={`sidebar-disclosure-icon ${collapsed ? "collapsed" : ""}`}
-          />
-          <span id="sidebar-standalone-sessions-label" className="sidebar-list-label">
-            {label}
+        {foldable ? (
+          <button
+            type="button"
+            className="sidebar-list-disclosure"
+            data-action="toggle-recent-sessions-collapse"
+            aria-expanded={!collapsed}
+            onClick={onToggleCollapsed}
+          >
+            <IconChevronDown
+              size={12}
+              aria-hidden
+              className={`sidebar-disclosure-icon ${collapsed ? "collapsed" : ""}`}
+            />
+            <span id="sidebar-standalone-sessions-label" className="sidebar-list-label">
+              {label}
+            </span>
+          </button>
+        ) : (
+          /* No fold permission: same caption, no chevron, not a control. */
+          <span className="sidebar-list-disclosure is-static">
+            <span id="sidebar-standalone-sessions-label" className="sidebar-list-label">
+              {label}
+            </span>
           </span>
-        </button>
+        )}
         {actions}
       </div>
       {/*
@@ -91,7 +107,7 @@ export function SidebarRecentSessionsSection({
         out nor reachable by Tab. The header above stays, which is what makes
         the section one click away again.
       */}
-      {collapsed ? null : (
+      {foldable && collapsed ? null : (
         <div
           className="sidebar-session-group-body standalone"
           onScroll={onBodyScroll}

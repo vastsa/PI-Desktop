@@ -330,6 +330,7 @@ export function Sidebar({
   const [expandedProjectSessions, setExpandedProjectSessions] = useState<Record<string, boolean>>({});
   const {
     pageSize: recentSessionsPageSize,
+    foldable: recentSessionsFoldable,
     collapsed: recentSessionsCollapsed,
     limit: recentSessionsLimit,
     showMore: showMoreRecentSessions,
@@ -2624,6 +2625,7 @@ export function Sidebar({
             label={t("nav.recentSessions")}
             emptyLabel={t("nav.noRecentSessions")}
             collapsed={recentSessionsCollapsed}
+            foldable={recentSessionsFoldable}
             onToggleCollapsed={toggleRecentSessionsCollapsed}
             rows={visibleRecentSessions.length > 0
               ? renderSessionRows(visibleRecentSessions, { global: true, recent: true })
