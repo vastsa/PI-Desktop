@@ -1183,8 +1183,8 @@ export const ptBR = {
     sidebarSessionTime: "Horário da sessão",
     sidebarRecentSessionsPageSize: "Conversas recentes por página",
     sidebarRecentSessionsPageSizeDesc: "Quantas sessões a lista de conversas recentes mostra antes de carregar mais. Padrão: 10.",
-    sidebarRecentSessionsCollapsed: "Iniciar com as conversas recentes recolhidas",
-    sidebarRecentSessionsCollapsedDesc: "A seção abre recolhida. As sessões continuam nos grupos de projeto e podem ser expandidas a qualquer momento.",
+    sidebarRecentSessionsFoldable: "Permitir recolher Sessões recentes",
+    sidebarRecentSessionsFoldableDesc: "O título mantém o controle de recolher. Desativado, a seção fica sempre expandida e sem seta; as sessões continuam listadas no grupo do projeto.",
     sidebarModules: "Módulos da barra lateral",
     sidebarModule: {
       newTask: "Nova tarefa",

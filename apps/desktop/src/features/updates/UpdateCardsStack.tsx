@@ -106,7 +106,7 @@ export function UpdateCardsStack({
       >
         <article className="update-card">
           <div className="update-card-main" key={card.id}>
-            <div className="update-card-stage">
+            <div className={`update-card-stage${card.roomy ? " is-roomy" : ""}`}>
               {state ? <span className="update-card-state">{state}</span> : null}
               <UpdateCardPreview kind={card.preview} preview={preview} onState={setState} />
             </div>

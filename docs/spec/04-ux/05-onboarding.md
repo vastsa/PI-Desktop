@@ -74,8 +74,18 @@ baseline, and a locale without its own copy falls back to it.
   change (`implemented by @author · PR #nnnn`, both linking to GitHub or the
   plugin changelog), one preview of the real surface, and one destination. A
   preview is a 1:1 slice that runs that surface's own state machine — composer
-  runtime metrics, thinking excerpt, browser tab mute, file list, memory list,
-  memory compaction — never an illustration.
+  runtime metrics (and the stop form its send button takes while a turn runs),
+  thinking excerpt, the goal bar above the composer, the sidebar's Recent
+  sessions section, browser tab mute, file list, memory list, memory compaction
+  — never an illustration.
+- A card whose change is a preference carries the shipped controls: Show
+  thinking and Fold finished thinking on the reasoning card, and the page size
+  plus Allow folding Recent sessions on the sidebar card. They start at the
+  current values, write the real setting when clicked (optimistically, rolled
+  back if the save fails), and replay the slice — the preview and the app never
+  disagree. A slice that needs the room keeps one card height and trades
+  description height for a taller stage; the Recent sessions list scrolls past
+  ten rows, like the sidebar it copies.
 - Destinations: Settings (a dialog above this one — the cards are unmounted
   while it is open and come back on the same card), a built-in page, a plugin
   page (navigating retires the cards), and `https://` links only for the system

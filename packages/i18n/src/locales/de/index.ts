@@ -1187,8 +1187,8 @@ export const de = {
     sidebarSessionTime: "Sitzungszeit",
     sidebarRecentSessionsPageSize: "Letzte Sitzungen pro Seite",
     sidebarRecentSessionsPageSizeDesc: "Wie viele Sitzungen die Liste der letzten Sitzungen zeigt, bevor „Mehr laden“ erscheint. Standard: 10.",
-    sidebarRecentSessionsCollapsed: "Letzte Sitzungen eingeklappt starten",
-    sidebarRecentSessionsCollapsedDesc: "Der Bereich öffnet eingeklappt. Die Sitzungen bleiben in ihren Projektgruppen und lassen sich jederzeit ausklappen.",
+    sidebarRecentSessionsFoldable: "„Letzte Sitzungen“ zuklappbar halten",
+    sidebarRecentSessionsFoldableDesc: "Die Überschrift behält den Aufklapp-Pfeil. Ausgeschaltet bleibt der Abschnitt immer offen und ohne Pfeil; alle Sitzungen bleiben in ihren Projektgruppen gelistet.",
     sidebarModules: "Seitenleistenmodule",
     sidebarModule: {
       newTask: "Neue Aufgabe",

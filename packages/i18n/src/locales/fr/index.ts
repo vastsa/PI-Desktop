@@ -1187,8 +1187,8 @@ export const fr = {
     sidebarSessionTime: "Heure des sessions",
     sidebarRecentSessionsPageSize: "Sessions récentes par page",
     sidebarRecentSessionsPageSizeDesc: "Nombre de sessions affichées dans la liste des sessions récentes avant « Afficher plus ». 10 par défaut.",
-    sidebarRecentSessionsCollapsed: "Ouvrir les sessions récentes repliées",
-    sidebarRecentSessionsCollapsedDesc: "La section s'ouvre repliée. Les sessions restent dans leurs groupes de projet et peuvent être dépliées à tout moment.",
+    sidebarRecentSessionsFoldable: "Autoriser le repli de Sessions récentes",
+    sidebarRecentSessionsFoldableDesc: "L’en-tête conserve la commande de repli. Désactivée, la section reste toujours dépliée, sans chevron ; toutes les sessions restent listées dans leur groupe de projet.",
     sidebarModules: "Modules de la barre latérale",
     sidebarModule: {
       newTask: "Nouvelle tâche",

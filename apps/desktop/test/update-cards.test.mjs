@@ -241,8 +241,8 @@ test("cards carry prose, a destination, and the credit for what landed them", ()
     assert.match(credit.author, /^@[\w-]+$/, "the author is a GitHub handle");
     assert.match(
       credit.label,
-      /PR #\d+|\d+\.\d+\.\d+/,
-      "the credit points at the pull request or the plugin version",
+      /(PR|Issue) #\d+|\d+\.\d+\.\d+/,
+      "the credit points at the pull request, the issue, or the plugin version",
     );
     assert.equal(model.safeExternalUrl(credit.authorUrl), credit.authorUrl);
     assert.equal(model.safeExternalUrl(credit.url), credit.url);
@@ -329,7 +329,16 @@ test("Settings → About lists versions and reopens the one that was clicked", a
 test("the shipped release carries every card the demo shows", () => {
   const copy = content.resolveUpdateCards(newest, "en").copy;
   const kinds = copy.cards.map((card) => card.preview);
-  for (const kind of ["composer", "thinking", "browser", "files", "memoryNew", "memoryBuiltin"]) {
+  for (const kind of [
+    "composer",
+    "thinking",
+    "goal",
+    "recent",
+    "browser",
+    "files",
+    "memoryNew",
+    "memoryBuiltin",
+  ]) {
     assert.ok(kinds.includes(kind), `the release ships a ${kind} card`);
   }
   const ids = copy.cards.map((card) => card.id);

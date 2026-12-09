@@ -5,8 +5,9 @@ import type { UpdateCardLocaleCopy } from "../update-card-content";
  * to, so a release that ships cards must ship this file.
  *
  * Copy rules: one card per user-visible change, the title says what the user
- * gets, the body explains it in two short paragraphs, and the credit names the
- * pull request that landed it.
+ * gets, the body explains it in short paragraphs, and the credit names the pull
+ * request that landed it. A card that carries live switches says so, because
+ * clicking one writes the real setting.
  */
 const copy: UpdateCardLocaleCopy = {
   cards: [
@@ -16,7 +17,8 @@ const copy: UpdateCardLocaleCopy = {
       title: "The composer reports how fast the reply is",
       paragraphs: [
         "The empty composer now rotates through three hints: the plugin panel shortcut, what that panel does, and the / and @ syntax.",
-        "While a turn streams, the same slot shows time to first token and current tokens per second. Speed is estimated from four characters per token, marked with ≈, and refreshed at most once a second.",
+        "While a turn streams, the same slot shows time to first token and current tokens per second, and the send button becomes the stop button in the same slot.",
+        "Speed is estimated from four characters per token, marked with ≈, and refreshed at most once a second.",
       ],
       credit: {
         author: "@Tioit-Wang",
@@ -33,10 +35,11 @@ const copy: UpdateCardLocaleCopy = {
     {
       id: "thinking-excerpt",
       tag: "Improved · Reasoning",
-      title: "Thinking now scrolls one line instead of whole paragraphs",
+      title: "Thinking scrolls one line instead of whole paragraphs",
       paragraphs: [
         "A thinking row keeps a single-line excerpt in its header and commits it every 24 characters, so the header no longer jumps on every streaming delta.",
-        "Finished reasoning settles on its last excerpt. With Show thinking off, the live row keeps that excerpt and drops the disclosure, while the stored reasoning stays available.",
+        "Finished reasoning settles on its last excerpt. With Show thinking off, the live row keeps that excerpt and the body says the content is hidden.",
+        "Both switches at the top of this card are the real settings: they start at your current values, apply the moment you click, and replay this run.",
       ],
       credit: {
         author: "@vastsa",
@@ -50,6 +53,50 @@ const copy: UpdateCardLocaleCopy = {
         target: { kind: "settings", tab: "chat", anchor: "settings.showThinking" },
       },
       preview: "thinking",
+    },
+    {
+      id: "session-goal",
+      tag: "New · Goal",
+      title: "A goal outlives the turn, and the code font is its own setting",
+      paragraphs: [
+        "The objective is stored with the session. A goal bar above the composer shows the objective, its state, the budget and the usage, and Edit goal applies a change from the next turn.",
+        "The model can record progress and defer the next turn to a given time; the host resumes it after a restart. Completion is audited structurally — the panel says so, because that is not an independent verification.",
+        "The same release adds Settings › Appearance › code font: it swaps the monospace face used by code and leaves the interface font alone.",
+      ],
+      credit: {
+        author: "@Tioit-Wang",
+        authorUrl: "https://github.com/Tioit-Wang",
+        label: "PR #2836",
+        url: "https://github.com/vastsa/PI-Desktop/pull/2836",
+        note: "from #1995 and #1856",
+      },
+      action: {
+        label: "Open settings",
+        target: { kind: "settings", tab: "appearance", anchor: "settings.codeFont" },
+      },
+      preview: "goal",
+    },
+    {
+      id: "recent-sessions-shape",
+      tag: "Improved · Sidebar",
+      title: "Recent sessions follow your sidebar",
+      paragraphs: [
+        "Five to fifty rows per page, and the list scrolls once it passes ten; Load more steps by the same amount.",
+        "Allow folding Recent sessions keeps the fold control in the heading. Turn it off and the section stays expanded with no chevron — every session stays in its project group.",
+      ],
+      credit: {
+        author: "@Tioit-Wang",
+        authorUrl: "https://github.com/Tioit-Wang",
+        label: "Issue #2714",
+        url: "https://github.com/vastsa/PI-Desktop/issues/2714",
+        note: "with #2706",
+      },
+      action: {
+        label: "Open settings",
+        target: { kind: "settings", tab: "appearance", anchor: "settings.sidebarRecentSessionsPageSize" },
+      },
+      preview: "recent",
+      roomy: true,
     },
     {
       id: "browser-tab-mute",
@@ -141,6 +188,36 @@ const copy: UpdateCardLocaleCopy = {
       text: "Check where the card group lands before touching the rail, then confirm the two end states, then match the settings row anchor, and finally re-check the segments against the number of cards.",
       on: "Show thinking · On",
       off: "Show thinking · Off",
+      steps: "Process · 2 steps",
+      settledExcerpt: "Confirm the card lands centred without covering the composer",
+      settledBody:
+        "Read the positioning, layering and hit area of the card group, and confirm it never covers the composer or the send button.",
+      hiddenNote: "Thinking content is hidden · restore it with the switch above",
+    },
+    goal: {
+      objective: "Turn everything after beta.2 into the beta.3 update cards",
+      codeLang: "ts",
+      codeLine: "const goal = await resumeGoal(sessionId)",
+    },
+    recent: {
+      listed: "Showing {{listed}} · {{more}} more",
+      all: "Showing all {{total}}",
+      folded: "Folded · {{total}} sessions stay in their project groups",
+      note: "Folding is the heading's own control: turn the permission off and the section stays expanded, with every session still listed.",
+      sessions: [
+        { title: "Write the beta.3 update cards", source: "Pi", time: "Now", active: true },
+        { title: "Check how updates are found", project: "PI-Desktop", time: "12 min" },
+        { title: "Memory page after the reorder", project: "enhancements", time: "1 h" },
+        { title: "File Manager 0.14.0", project: "file-manager", time: "Today" },
+        { title: "Pre-release checklist", project: "PI-Desktop", time: "Yesterday" },
+        { title: "The goal bar covers the composer", project: "PI-Desktop", time: "Yesterday" },
+        { title: "host-core migration script", project: "PI-Desktop", time: "Mon" },
+        { title: "Browser mute button state", project: "PI-Desktop", time: "Mon" },
+        { title: "Split the settings deep links", project: "PI-Desktop", time: "Last week" },
+        { title: "Plugin market icons are missing", project: "PI-Desktop", time: "Last week" },
+        { title: "Local model speed test", time: "3 weeks ago" },
+        { title: "Session rename dialog", project: "PI-Desktop", time: "3 weeks ago" },
+      ],
     },
     browser: {
       audible: "Playing audio",

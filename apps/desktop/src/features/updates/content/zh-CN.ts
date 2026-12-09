@@ -9,7 +9,8 @@ const copy: UpdateCardLocaleCopy = {
       title: "输入框会报告生成速度",
       paragraphs: [
         "空输入框的提示改成轮换的三句：插件快捷面板的快捷键、它的用途，以及 / 与 @ 语法。",
-        "一轮生成开始后，同一位置换成首字延迟与输出速度：速度按四个字符估算，带 ≈ 标记，每秒最多刷新一次。",
+        "一轮生成开始后，同一位置换成首字延迟与输出速度，发送按钮在同一格里换成停止按钮。",
+        "速度按四个字符估算，带 ≈ 标记，每秒最多刷新一次。",
       ],
       credit: {
         author: "@Tioit-Wang",
@@ -28,8 +29,9 @@ const copy: UpdateCardLocaleCopy = {
       tag: "改进 · 思考",
       title: "思考只在一行里滚动",
       paragraphs: [
-        "思考行的标题现在显示单行摘要：每 24 个字符提交一次，100 毫秒内的新块只保留最新一块，说完就停住不动。",
-        "已完成的思考停在最后一段；关掉「显示思考」后，这一行仍保留实时摘要，完整推理仍然留着。",
+        "思考行的标题现在显示单行摘要：每 24 个字符提交一次，标题不会再跟着每个流式片段跳动。",
+        "已完成的思考停在最后一段；关掉「显示思考」后，这一行仍保留实时摘要，正文写着内容已隐藏。",
+        "卡片顶部这两个开关就是真实设置：默认取你现在的值，点一下立即生效，并从头重播这段动画。",
       ],
       credit: {
         author: "@vastsa",
@@ -43,6 +45,50 @@ const copy: UpdateCardLocaleCopy = {
         target: { kind: "settings", tab: "chat", anchor: "settings.showThinking" },
       },
       preview: "thinking",
+    },
+    {
+      id: "session-goal",
+      tag: "新增 · Goal",
+      title: "Goal 的目标会跨轮保留，代码字体也能单独选",
+      paragraphs: [
+        "目标存进会话本身：输入框上方多一条 Goal 条，显示目标、状态、预算与用量，点「编辑目标」改，改动从下一轮生效。",
+        "模型可以记录进度、把下一轮推迟到指定时间，重启后由宿主接着跑；完成时只做结构化审计，面板里也写明这不是独立验证。",
+        "同一版里，设置 › 外观 › 界面多了「代码字体」：只换代码块等宽字体，界面字体不动。",
+      ],
+      credit: {
+        author: "@Tioit-Wang",
+        authorUrl: "https://github.com/Tioit-Wang",
+        label: "PR #2836",
+        url: "https://github.com/vastsa/PI-Desktop/pull/2836",
+        note: "来自 #1995 与 #1856",
+      },
+      action: {
+        label: "去设置",
+        target: { kind: "settings", tab: "appearance", anchor: "settings.codeFont" },
+      },
+      preview: "goal",
+    },
+    {
+      id: "recent-sessions-shape",
+      tag: "改进 · 侧边栏",
+      title: "最近会话按你的侧边栏来",
+      paragraphs: [
+        "每页 5–50 条，超过十行就自己滚动；「加载更多」按同样的条数往下走。",
+        "「允许折叠最近会话」决定标题上有没有折叠箭头：关掉后本节始终展开、不显示箭头，会话照旧全部留在各自的项目分组里。",
+      ],
+      credit: {
+        author: "@Tioit-Wang",
+        authorUrl: "https://github.com/Tioit-Wang",
+        label: "Issue #2714",
+        url: "https://github.com/vastsa/PI-Desktop/issues/2714",
+        note: "与 #2706",
+      },
+      action: {
+        label: "去设置",
+        target: { kind: "settings", tab: "appearance", anchor: "settings.sidebarRecentSessionsPageSize" },
+      },
+      preview: "recent",
+      roomy: true,
     },
     {
       id: "browser-tab-mute",
@@ -134,6 +180,35 @@ const copy: UpdateCardLocaleCopy = {
       text: "先确认卡片组停在主面板正中时不会盖住输入框，再看导航按钮的两端状态；接着把设置页的行锚点对上，最后核对窄轨的进度指示是否和卡片数量一致。",
       on: "显示思考 · 开",
       off: "显示思考 · 关",
+      steps: "过程 · 2 步",
+      settledExcerpt: "先确认卡片停在正中时不会盖住输入框",
+      settledBody: "读取卡片组的定位、分层与命中区域，确认不会盖住输入框和发送按钮。",
+      hiddenNote: "思考内容已隐藏 · 上方开关可恢复",
+    },
+    goal: {
+      objective: "把 beta.2 之后的改动整理成 beta.3 的更新卡片",
+      codeLang: "ts",
+      codeLine: "const goal = await resumeGoal(sessionId)",
+    },
+    recent: {
+      listed: "列出 {{listed}} 行 · 还有 {{more}} 条",
+      all: "列出 {{total}} 行 · 已全部显示",
+      folded: "已折叠 · {{total}} 个会话都还在项目分组里",
+      note: "折叠是标题自己的开关：关掉折叠权限后本节始终展开，会话还会全部列出。",
+      sessions: [
+        { title: "给 beta.3 写更新卡片", source: "Pi", time: "刚刚", active: true },
+        { title: "检查更新方式与版本号", project: "PI-Desktop", time: "12 分钟" },
+        { title: "记忆页重排后的问题", project: "enhancements", time: "1 小时" },
+        { title: "文件管理器 0.14.0", project: "file-manager", time: "今天" },
+        { title: "发布前自检清单", project: "PI-Desktop", time: "昨天" },
+        { title: "Goal 条挡住了输入框", project: "PI-Desktop", time: "昨天" },
+        { title: "host-core 迁移脚本", project: "PI-Desktop", time: "周一" },
+        { title: "浏览器静音按钮的状态", project: "PI-Desktop", time: "周一" },
+        { title: "把设置深链单独拆出来", project: "PI-Desktop", time: "上周" },
+        { title: "插件市场图标缺失", project: "PI-Desktop", time: "上周" },
+        { title: "本地模型测速", time: "3 周前" },
+        { title: "会话重命名对话框", project: "PI-Desktop", time: "3 周前" },
+      ],
     },
     browser: {
       audible: "正在出声",

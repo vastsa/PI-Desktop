@@ -763,6 +763,12 @@
   user-select: none;
 }
 
+/* Without the fold permission the caption keeps the label typography but is
+   not a control: no chevron, no hover, no focus ring. */
+.sidebar-list-disclosure.is-static {
+  cursor: default;
+}
+
 .sidebar-list-disclosure:hover .sidebar-list-label,
 .sidebar-list-disclosure:focus-visible .sidebar-list-label {
   color: var(--ds-text-primary);

@@ -1192,8 +1192,8 @@ export const tr = {
     sidebarSessionTime: "Oturum saati",
     sidebarRecentSessionsPageSize: "Sayfa başına son oturum",
     sidebarRecentSessionsPageSizeDesc: "Son oturumlar listesinin daha fazla yüklemeden önce gösterdiği oturum sayısı. Varsayılan 10.",
-    sidebarRecentSessionsCollapsed: "Son oturumlar kapalı başlasın",
-    sidebarRecentSessionsCollapsedDesc: "Bu bölüm katlanmış olarak açılır. Oturumlar proje gruplarında kalır ve istediğiniz zaman açılabilir.",
+    sidebarRecentSessionsFoldable: "Son oturumların katlanmasına izin ver",
+    sidebarRecentSessionsFoldableDesc: "Başlıkta katlama oku kalır. Kapatıldığında bölüm her zaman açık kalır ve ok görünmez; oturumlar proje gruplarında listelenmeye devam eder.",
     sidebarModules: "Kenar çubuğu modülleri",
     sidebarModule: {
       newTask: "Yeni görev",

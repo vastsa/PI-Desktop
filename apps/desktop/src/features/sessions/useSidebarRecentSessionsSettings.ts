@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../lib/api";
 import { nextRecentSessionsLimit } from "../../lib/sidebar-recent-sessions.ts";
 import {
+  resolveRecentSessionsFoldable,
   resolveRecentSessionsPageSize,
-  resolveSidebarRecentSessionsCollapsed,
 } from "../../lib/sidebar-recent-sessions-settings.ts";
 import { useAppStore } from "../../stores/app-store";
 
 /**
- * The persisted sidebar "Recent sessions" preferences: page size and fold
- * state (issues #2714 and #2706 / #2811), plus the page the section is
- * currently showing.
+ * The persisted sidebar "Recent sessions" preferences plus the page the section
+ * is currently showing (issues #2714 and #2706 / #2811).
+ *
+ * The setting is a permission, not a persisted fold: it says whether the
+ * heading may fold the section at all. Folding itself is view state, so every
+ * launch and every re-enable opens the section expanded, and turning the
+ * permission off cannot leave a folded list with no way back.
  *
  * The list is the only reader of `limit`, so it lives here rather than in the
  * sidebar shell: a settings arrival or a page-size change restarts the list at
@@ -18,45 +21,32 @@ import { useAppStore } from "../../stores/app-store";
  */
 export function useSidebarRecentSessionsSettings() {
   const settings = useAppStore((state) => state.settings);
-  const showToast = useAppStore((state) => state.showToast);
   const pageSize = resolveRecentSessionsPageSize(settings?.recentSessionsPageSize);
-  const collapsed = resolveSidebarRecentSessionsCollapsed(
-    settings?.sidebarRecentSessionsCollapsed,
+  const foldable = resolveRecentSessionsFoldable(
+    settings?.sidebarRecentSessionsFoldable,
   );
   const [limit, setLimit] = useState(pageSize);
+  const [folded, setFolded] = useState(false);
 
   useEffect(() => {
     setLimit(pageSize);
   }, [pageSize]);
 
+  /* Without a fold control the section cannot stay folded. */
+  useEffect(() => {
+    if (!foldable) setFolded(false);
+  }, [foldable]);
+
   const showMore = useCallback(() => {
     setLimit((current) => nextRecentSessionsLimit(current, pageSize));
   }, [pageSize]);
 
-  /**
-   * Folding is a preference, not view state: the section must open the same way
-   * after a restart. The write goes through the same settings document the
-   * Settings page edits, so both surfaces agree.
-   */
   const toggleCollapsed = useCallback(() => {
-    const current = useAppStore.getState().settings;
-    if (!current) return;
-    const next = {
-      ...current,
-      sidebarRecentSessionsCollapsed:
-        !resolveSidebarRecentSessionsCollapsed(current.sidebarRecentSessionsCollapsed),
-    };
-    void (async () => {
-      try {
-        await api.setSettings(next);
-        useAppStore.setState({ settings: next });
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : String(error), {
-          variant: "error",
-        });
-      }
-    })();
-  }, [showToast]);
+    setFolded((current) => (foldable ? !current : false));
+  }, [foldable]);
 
-  return { pageSize, collapsed, limit, showMore, toggleCollapsed };
+  /** The effective fold state: a section that may not fold is never folded. */
+  const collapsed = foldable && folded;
+
+  return { pageSize, foldable, collapsed, limit, showMore, toggleCollapsed };
 }

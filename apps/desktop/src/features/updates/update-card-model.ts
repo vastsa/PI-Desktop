@@ -23,6 +23,8 @@ export type UpdateCardLink =
 export type UpdateCardPreviewKind =
   | "composer"
   | "thinking"
+  | "goal"
+  | "recent"
   | "browser"
   | "files"
   | "memoryNew"
@@ -51,6 +53,11 @@ export type UpdateCard = {
   credit?: UpdateCardCredit;
   action?: { label: string; target: UpdateCardLink };
   preview: UpdateCardPreviewKind;
+  /**
+   * The crop needs more room than a description paragraph is worth: the card
+   * keeps its size and gives the taller stage the space instead.
+   */
+  roomy?: boolean;
 };
 
 export type UpdateCardStack = {

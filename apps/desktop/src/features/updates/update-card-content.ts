@@ -15,7 +15,38 @@ export type UpdateCardLocaleCopy = {
   cards: readonly UpdateCard[];
   preview: {
     composer: { idle: string; running: string; done: string };
-    thinking: { text: string; on: string; off: string };
+    thinking: {
+      text: string;
+      on: string;
+      off: string;
+      /** Group caption above the two entries. */
+      steps: string;
+      /** The finished entry: one excerpt and its folded body. */
+      settledExcerpt: string;
+      settledBody: string;
+      /** Painted inside the body while the live content is hidden. */
+      hiddenNote: string;
+    };
+    /** The goal bar above the composer, plus the code line it ships with. */
+    goal: {
+      objective: string;
+      codeLang: string;
+      codeLine: string;
+    };
+    /** The sidebar's Recent sessions section and the settings that shape it. */
+    recent: {
+      listed: string;
+      all: string;
+      folded: string;
+      note: string;
+      sessions: readonly {
+        title: string;
+        project?: string;
+        time: string;
+        source?: string;
+        active?: boolean;
+      }[];
+    };
     browser: {
       audible: string;
       muted: string;

@@ -98,6 +98,36 @@ test("the previews are slices of the real surfaces", async () => {
       assert.match(thinking, /update-card-thinking-row/);
       assert.match(thinking, /update-card-thinking-excerpt/);
       assert.match(thinking, /update-card-thinking-body/);
+      // The two real switches ride on top of the slice.
+      assert.equal(
+        (thinking.match(/role="switch"/g) || []).length,
+        2,
+        "both settings switches are switches",
+      );
+      assert.match(thinking, /update-card-tools/);
+      // Both bodies exist with their fold state, so the frame never resizes.
+      assert.match(thinking, /data-folded="(true|false)"/);
+    }
+
+    if (kinds.includes("goal")) {
+      const goal = render({ index: kinds.indexOf("goal") });
+      assert.match(goal, /update-card-goal-bar/, "the goal bar is the point");
+      assert.match(goal, /update-card-goal-code/, "the code-font line is shown");
+      assert.match(goal, /data-phase="active"/);
+      assert.match(goal, /update-card-goal-objective/);
+    }
+
+    if (kinds.includes("recent")) {
+      const recent = render({ index: kinds.indexOf("recent") });
+      assert.match(recent, /update-card-recent-sidebar/, "the sidebar slice is drawn");
+      assert.match(recent, /update-card-recent-list/);
+      assert.match(recent, /update-card-recent-row/, "the real 28px rows are there");
+      // The two settings that shape the list are the shipped controls.
+      assert.match(recent, /update-card-recent-setting/);
+      assert.match(recent, /role="switch"/);
+      assert.match(recent, /settings-menu-select|update-card-recent-setting/, "a page-size control");
+      // The roomy card asks the stage for the taller crop.
+      assert.match(recent, /update-card-stage is-roomy/);
     }
 
     if (kinds.includes("browser")) {

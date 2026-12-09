@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  IconArrowUp,
   IconChevronDown,
   IconChevronRight,
   IconFileText,
@@ -9,10 +10,21 @@ import {
   IconPencil,
   IconPlus,
   IconSparkles,
+  IconStop,
   IconVolume,
 } from "../../components/icons";
+import { SettingsMenuSelect, SettingsToggle } from "../../components/ui";
+import {
+  RECENT_SESSIONS_PAGE_SIZE_CHOICES,
+  resolveRecentSessionsFoldable,
+  resolveRecentSessionsPageSize,
+} from "../../lib/sidebar-recent-sessions-settings";
+import { resolveShowThinking } from "../../lib/thinking-visibility";
+import { resolveAutoCollapseThinking } from "../../lib/transcript-folding";
+import { useAppStore } from "../../stores/app-store";
 import type { UpdateCardLocaleCopy } from "./update-card-content";
 import type { UpdateCardPreviewKind } from "./update-card-model";
+import { useLiveCardSettings } from "./use-live-card-settings";
 
 type PreviewCopy = UpdateCardLocaleCopy["preview"];
 
@@ -24,11 +36,19 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+/** `{{name}}` placeholders in card copy, without pulling in a second i18n. */
+function fillCopy(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ""));
+}
+
 /**
  * A card's preview is a 1:1 slice of the surface the change touched, not an
  * illustration: the same copy, the same row geometry, the same tokens. It also
  * runs the surface's real state machine on a loop and reports the state so the
  * card can label what the user is looking at.
+ *
+ * A preview that carries switches writes the real settings through
+ * `useLiveCardSettings`, so flipping one changes the app the card is covering.
  */
 export function UpdateCardPreview({
   kind,
@@ -44,6 +64,10 @@ export function UpdateCardPreview({
       return <ComposerPreview copy={preview.composer} onState={onState} />;
     case "thinking":
       return <ThinkingPreview copy={preview.thinking} onState={onState} />;
+    case "goal":
+      return <GoalPreview copy={preview.goal} onState={onState} />;
+    case "recent":
+      return <RecentSessionsPreview copy={preview.recent} onState={onState} />;
     case "browser":
       return <BrowserPreview copy={preview.browser} onState={onState} />;
     case "files":
@@ -123,11 +147,15 @@ function ComposerPreview({
     onState(phase === "idle" ? copy.idle : phase === "running" ? copy.running : copy.done);
   }, [phase, copy, onState]);
 
+  /* While a turn streams the shipped composer swaps its send affordance for the
+     stop button, in the same 28px slot. */
+  const running = phase === "running";
+
   return (
     <div className="update-card-composer">
       <div className="update-card-composer-shell">
         <div className="update-card-composer-input">
-          {phase === "running" ? (
+          {running ? (
             <span className="update-card-composer-placeholder">
               {t("chat.placeholderRuntimeMetricsEstimated", {
                 seconds: "0.8",
@@ -145,8 +173,16 @@ function ComposerPreview({
             <IconPlus size={12} aria-hidden />
             {t("chat.addFiles")}
           </span>
-          <span className="update-card-composer-send" aria-hidden>
-            <IconChevronDown size={14} />
+          <span
+            className={`update-card-composer-send${running ? " is-stop" : ""}`}
+            data-mode={running ? "stop" : "send"}
+            aria-label={
+              running
+                ? t("chat.stopGenerating")
+                : t("updateCards.sendPreview", { defaultValue: "Send" })
+            }
+          >
+            {running ? <IconStop size={14} /> : <IconArrowUp size={14} />}
           </span>
         </div>
       </div>
@@ -154,10 +190,18 @@ function ComposerPreview({
   );
 }
 
-const THINKING_COMMIT_MS = 700;
+const THINKING_COMMIT_MS = 300;
 const THINKING_BLOCK = 24;
-const THINKING_TOGGLE_MS = 7000;
+const THINKING_REPLAY_MS = 4600;
 
+type ThinkingRun = { cursor: number; finished: boolean };
+
+/**
+ * The reasoning slice: one finished entry, one live entry, and the two real
+ * switches that govern them. The rows and the bodies sit in fixed tracks, so a
+ * flip only changes what is painted — the geometry, and therefore the run,
+ * stays identical in all four states.
+ */
 function ThinkingPreview({
   copy,
   onState,
@@ -166,49 +210,306 @@ function ThinkingPreview({
   onState: (label: string) => void;
 }) {
   const { t } = useTranslation();
-  const [cursor, setCursor] = useState(0);
-  const [showThinking, setShowThinking] = useState(true);
+  const writeSettings = useLiveCardSettings();
+  const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
+  const foldFinished = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
+  const [run, setRun] = useState<ThinkingRun>({ cursor: THINKING_BLOCK, finished: false });
 
+  /* One loop owns the run: a flip restarts it from the first block, so two runs
+     can never overlap and the cadence is the same whichever switch was hit. */
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setCursor((current) => Math.min(current + THINKING_BLOCK, copy.text.length));
+      setRun((current) => {
+        if (current.finished) return current;
+        const cursor = Math.min(current.cursor + THINKING_BLOCK, copy.text.length);
+        return { cursor, finished: cursor >= copy.text.length };
+      });
     }, THINKING_COMMIT_MS);
     return () => window.clearInterval(timer);
   }, [copy.text.length]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setShowThinking((open) => !open), THINKING_TOGGLE_MS);
-    return () => window.clearInterval(timer);
+  const restart = useCallback(() => {
+    setRun({ cursor: THINKING_BLOCK, finished: false });
   }, []);
+
+  useEffect(() => {
+    if (!run.finished) return;
+    const timer = window.setTimeout(restart, THINKING_REPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [run.finished, restart]);
+
+  const liveFolded = foldFinished && run.finished;
 
   useEffect(() => {
     onState(showThinking ? copy.on : copy.off);
   }, [showThinking, copy, onState]);
 
-  const excerpt = copy.text.slice(Math.max(0, cursor - THINKING_BLOCK), cursor);
-  const body = copy.text.slice(0, cursor);
+  const excerpt = copy.text.slice(Math.max(0, run.cursor - THINKING_BLOCK), run.cursor);
+  const body = copy.text.slice(0, run.cursor);
+
+  const toggleShow = () => {
+    void writeSettings({ showThinking: !showThinking });
+    restart();
+  };
+
+  const toggleFold = () => {
+    if (!showThinking) return;
+    void writeSettings({ autoCollapseThinking: !foldFinished });
+    restart();
+  };
 
   return (
     <div className="update-card-thinking">
-      <div className="update-card-thinking-row">
+      <div className="update-card-tools">
+        <span className="update-card-tool">
+          <SettingsToggle
+            checked={showThinking}
+            label={t("settings.showThinking")}
+            onChange={toggleShow}
+          />
+          <span className="update-card-tool-label">{t("settings.showThinking")}</span>
+        </span>
+        <span className="update-card-tool">
+          <SettingsToggle
+            checked={foldFinished}
+            label={t("settings.autoCollapseThinking")}
+            disabled={!showThinking}
+            onChange={toggleFold}
+          />
+          <span className="update-card-tool-label">{t("settings.autoCollapseThinking")}</span>
+        </span>
+      </div>
+      <div className="update-card-thinking-group">{copy.steps}</div>
+      <div className={`update-card-thinking-row${showThinking ? "" : " is-hidden"}`}>
         <span className="update-card-thinking-icon" aria-hidden>
           <IconSparkles size={15} />
         </span>
         <span className="update-card-thinking-name">{t("chat.thinking")}</span>
-        <bdi className="update-card-thinking-excerpt" key={cursor}>
-          {excerpt}
-        </bdi>
-        {showThinking ? (
-          <span className="update-card-thinking-caret" aria-hidden>
-            <IconChevronRight size={12} />
-          </span>
-        ) : null}
+        <bdi className="update-card-thinking-excerpt">{copy.settledExcerpt}</bdi>
+        <span
+          className="update-card-thinking-caret"
+          data-open={String(!foldFinished)}
+          aria-hidden
+        >
+          <IconChevronRight size={12} />
+        </span>
       </div>
       <div
-        className={`update-card-thinking-body${showThinking ? "" : " is-collapsed"}`}
-        aria-hidden={showThinking ? undefined : true}
+        className="update-card-thinking-body is-settled"
+        data-folded={String(foldFinished)}
+        aria-hidden
       >
-        <div className="update-card-thinking-prose">{body}</div>
+        <div className="update-card-thinking-prose">{copy.settledBody}</div>
+      </div>
+      <div className={`update-card-thinking-row${showThinking ? "" : " is-compact"}`}>
+        <span className="update-card-thinking-icon" aria-hidden>
+          <IconSparkles size={15} />
+        </span>
+        <span className="update-card-thinking-name">{t("chat.thinking")}</span>
+        <bdi className="update-card-thinking-excerpt" key={run.cursor}>
+          {excerpt}
+        </bdi>
+        <span className="update-card-thinking-caret" data-open={String(!liveFolded)} aria-hidden>
+          <IconChevronRight size={12} />
+        </span>
+      </div>
+      <div
+        className="update-card-thinking-body"
+        data-folded={String(showThinking && liveFolded)}
+        data-hidden-note={String(!showThinking)}
+        aria-hidden
+      >
+        {showThinking ? (
+          <div className="update-card-thinking-prose">{body}</div>
+        ) : (
+          <div className="update-card-thinking-prose is-note">{copy.hiddenNote}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The goal bar's state label, one catalog key at a time. */
+function goalStatusLabel(
+  t: (key: "goalBar.status.active" | "goalBar.status.paused" | "goalBar.status.achieved") => string,
+  phase: "active" | "paused" | "achieved",
+): string {
+  if (phase === "active") return t("goalBar.status.active");
+  if (phase === "paused") return t("goalBar.status.paused");
+  return t("goalBar.status.achieved");
+}
+
+const GOAL_PHASES = [
+  { phase: "active", turns: 3, tokens: 18240 },
+  { phase: "paused", turns: 4, tokens: 24910 },
+  { phase: "achieved", turns: 5, tokens: 31470 },
+] as const;
+const GOAL_ROTATE_MS = 2600;
+
+/** The goal bar above the composer, plus the code-font line the card describes. */
+function GoalPreview({
+  copy,
+  onState,
+}: {
+  copy: PreviewCopy["goal"];
+  onState: (label: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [index, setIndex] = useState(0);
+  const current = GOAL_PHASES[index] ?? GOAL_PHASES[0];
+
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setIndex((value) => (value + 1) % GOAL_PHASES.length),
+      GOAL_ROTATE_MS,
+    );
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    onState(goalStatusLabel(t, current.phase));
+  }, [current, t, onState]);
+
+  return (
+    <div className="update-card-goal">
+      <div className="update-card-goal-bar">
+        <span className="update-card-goal-dot" data-phase={current.phase} aria-hidden />
+        <span className="update-card-goal-objective">{copy.objective}</span>
+        <span className="update-card-goal-status">
+          {goalStatusLabel(t, current.phase)}
+        </span>
+      </div>
+      <div className="update-card-goal-meta">
+        <span>{t("goalBar.turns", { used: current.turns, max: 12 })}</span>
+        <span>{t("goalBar.tokensUsed", { used: current.tokens.toLocaleString() })}</span>
+      </div>
+      <div className="update-card-goal-code">
+        <span className="update-card-goal-lang">{copy.codeLang}</span>
+        {copy.codeLine}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The sidebar's Recent sessions section beside the two settings that shape it.
+ * Both controls are the shipped ones: the page size picks the rows, and the fold
+ * permission decides whether the heading carries a chevron at all.
+ */
+function RecentSessionsPreview({
+  copy,
+  onState,
+}: {
+  copy: PreviewCopy["recent"];
+  onState: (label: string) => void;
+}) {
+  const { t } = useTranslation();
+  const writeSettings = useLiveCardSettings();
+  const settings = useAppStore((state) => state.settings);
+  const pageSize = resolveRecentSessionsPageSize(settings?.recentSessionsPageSize);
+  const foldable = resolveRecentSessionsFoldable(settings?.sidebarRecentSessionsFoldable);
+  const [folded, setFolded] = useState(false);
+
+  /* Without a fold control the section cannot stay folded. */
+  useEffect(() => {
+    if (!foldable) setFolded(false);
+  }, [foldable]);
+
+  const shown = Math.min(pageSize, copy.sessions.length);
+  const more = copy.sessions.length - shown;
+  const collapsed = foldable && folded;
+  const visible = collapsed ? [] : copy.sessions.slice(0, shown);
+
+  useEffect(() => {
+    onState(
+      collapsed
+        ? fillCopy(copy.folded, { total: copy.sessions.length })
+        : more > 0
+          ? fillCopy(copy.listed, { listed: shown, more })
+          : fillCopy(copy.all, { total: shown }),
+    );
+  }, [collapsed, more, shown, copy, onState]);
+
+  return (
+    <div className="update-card-recent">
+      <div className="update-card-recent-sidebar">
+        <div className="update-card-recent-toolbar">
+          {foldable ? (
+            <button
+              type="button"
+              className="update-card-recent-disclosure"
+              aria-expanded={!collapsed}
+              onClick={() => setFolded((value) => !value)}
+            >
+              <IconChevronDown
+                size={12}
+                aria-hidden
+                className={collapsed ? "is-collapsed" : undefined}
+              />
+              <span className="update-card-recent-label">{t("nav.recentSessions")}</span>
+            </button>
+          ) : (
+            <span className="update-card-recent-label is-static">{t("nav.recentSessions")}</span>
+          )}
+          <span className="update-card-recent-actions" aria-hidden>
+            <IconPlus size={14} />
+          </span>
+        </div>
+        <div className="update-card-recent-list">
+          {visible.map((session) => (
+            <div
+              className={`update-card-recent-row${session.active ? " is-active" : ""}`}
+              key={session.title}
+            >
+              <span className="update-card-recent-title">
+                {session.source ? (
+                  <span className="update-card-recent-source">{session.source}</span>
+                ) : null}
+                <span className="update-card-recent-name">{session.title}</span>
+                {session.project ? (
+                  <span className="update-card-recent-project">{session.project}</span>
+                ) : null}
+              </span>
+              <span className="update-card-recent-time">{session.time}</span>
+            </div>
+          ))}
+          {more > 0 && !collapsed ? (
+            <span className="update-card-recent-more">
+              {t("nav.loadMoreCount", { count: more })}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="update-card-recent-settings">
+        <div className="update-card-recent-setting">
+          <span className="update-card-tool-label">
+            {t("settings.sidebarRecentSessionsPageSize")}
+          </span>
+          <SettingsMenuSelect
+            label={t("settings.sidebarRecentSessionsPageSize")}
+            value={String(pageSize)}
+            options={RECENT_SESSIONS_PAGE_SIZE_CHOICES.map((size) => ({
+              id: String(size),
+              label: String(size),
+            }))}
+            onChange={(id) => {
+              const next = Number(id);
+              if (!Number.isInteger(next)) return;
+              void writeSettings({ recentSessionsPageSize: next });
+            }}
+          />
+        </div>
+        <div className="update-card-recent-setting">
+          <span className="update-card-tool-label">
+            {t("settings.sidebarRecentSessionsFoldable")}
+          </span>
+          <SettingsToggle
+            checked={foldable}
+            label={t("settings.sidebarRecentSessionsFoldable")}
+            onChange={() => void writeSettings({ sidebarRecentSessionsFoldable: !foldable })}
+          />
+        </div>
+        <p className="update-card-recent-note">{copy.note}</p>
       </div>
     </div>
   );
