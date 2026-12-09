@@ -293,6 +293,9 @@ audit-operation names for the device service: `audio.input.open` /
   `webContents` identity copies that id before the window is destroyed; the
   `closed` handler must not read `webContents` on a destroyed window, or the
   host surfaces an uncaught `TypeError: Object has been destroyed`.
+- When Electron destroys a docked view's page during shutdown, release its
+  sender registration and remove its cached surface even if the view no longer
+  exposes `webContents`. Explicit close still closes live pages.
 - Bridge identity belongs to the page, not to the host's list of open surfaces: a
   panel window or a docked view registers its plugin before the document loads and
   releases it only when that page is gone, so a call that arrives while the host is
