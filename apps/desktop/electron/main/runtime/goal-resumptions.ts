@@ -4,9 +4,9 @@
  * host-core owns the goal, its deadline and the run state machine. This module
  * only turns the Host's due list into a continuation turn through the existing
  * mode-run admission, so the scheduled runner's single 30 s tick owns it and no
- * second timer exists. A goal fires at most once per cleared deadline: the
- * deadline is cleared before the dispatch, and only a busy or unavailable
- * session puts it back.
+ * second timer exists. The deadline is cleared only after the dispatch has
+ * succeeded: a crash before then leaves the goal due for another tick, while a
+ * repeated dispatch is rejected by the run claim.
  */
 import type { GoalDueResult, ModeRunResult } from "@pi-desktop/shared";
 
@@ -55,9 +55,6 @@ export function createGoalResumptions(options: {
   const inFlight = new Set<string>();
 
   async function resume(host: Host, sessionId: string): Promise<void> {
-    // Clear the deadline first: a crash between here and the dispatch must not
-    // fire this goal again, and the goal stays active for the user.
-    await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
     const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
     if (!run || run.modeId !== GOAL_MODE_ID) {
       throw failure("MODE_RUN_NOT_FOUND", "the session has no open goal run");
@@ -79,6 +76,10 @@ export function createGoalResumptions(options: {
       throw failure("MODE_RUN_CLOSED", `the goal run is ${run.state}`);
     }
     await options.startContinuation(sessionId);
+    // Only a successful dispatch clears the deadline. Until then the goal
+    // stays due, so a crash or a busy session cannot silently lose it; another
+    // tick may dispatch again and the run claim rejects a duplicate.
+    await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
   }
 
   return {
@@ -95,8 +96,9 @@ export function createGoalResumptions(options: {
           await resume(host, goal.sessionId);
         } catch (error) {
           options.report(error);
-          // A busy session is retried on the next tick; any other failure
-          // leaves the goal active and un-timed for the user to resume.
+          // The deadline was never cleared, so the goal stays due for the
+          // user or the next tick. A retriable failure is also backfilled to
+          // now so an old deadline does not depend on the due-list threshold.
           if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {
             await host
               .call("goals.setNextDue", { sessionId: goal.sessionId, nextDueAt: Date.now() })

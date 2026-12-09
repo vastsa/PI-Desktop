@@ -11,7 +11,7 @@ use super::model::*;
 use super::repository;
 use super::snapshot_tests::goal_snapshot;
 use super::tests::{
-    complete, configure, control_run, fixture, session, settle, start_run, Fixture,
+    claim, complete, configure, control_run, fixture, session, settle, start_run, Fixture,
 };
 use super::*;
 use crate::db::now_ms;
@@ -117,6 +117,99 @@ fn a_checkpoint_mirrors_usage_pauses_the_run_and_schedules_the_resumption() {
     assert_eq!(again.goal.turns_used, 1);
     assert_eq!(again.goal.tokens_used, 100);
     assert_eq!(again.goal.next_due_at, None);
+}
+
+#[test]
+fn checkpoints_on_the_same_run_count_the_usage_once() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    settle(&fx, &run, "t1", TurnOutcome::Completed);
+
+    let first = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    assert_eq!((first.goal.turns_used, first.goal.tokens_used), (1, 100));
+    assert_eq!(first.goal.run_base_turns, 1);
+    assert_eq!(first.goal.run_base_tokens, 100);
+    assert_eq!(first.goal.last_run_id.as_deref(), Some(run.id.as_str()));
+
+    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    assert_eq!((again.goal.turns_used, again.goal.tokens_used), (1, 100));
+    assert_eq!(again.goal.run_base_turns, 1);
+    assert_eq!(again.goal.run_base_tokens, 100);
+    assert_eq!(again.goal.revision, 1);
+}
+
+#[test]
+fn a_new_run_adds_its_usage_to_the_goal_cumulative_total() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+
+    let first_run = start_run(&fx, &sid, "a1").run;
+    settle(&fx, &first_run, "a1", TurnOutcome::Completed);
+    let first = checkpoint(&fx, &sid, &first_run.id, None, None).unwrap();
+    assert_eq!(first.goal.turns_used, 1);
+
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Stop).unwrap();
+    // Stopping a run clears the session's staged mode; the next user turn
+    // configures Goal again before claiming a fresh run.
+    configure(&fx.db, &sid, "goal", Some(&goal_snapshot())).unwrap();
+    let second_run = start_run(&fx, &sid, "b1").run;
+    assert_ne!(second_run.id, first_run.id);
+    let settled = settle(&fx, &second_run, "b1", TurnOutcome::Completed);
+    let claimed = claim(&fx, &settled.run, "b2", Origin::Host);
+    let settled = settle(&fx, &claimed.run, "b2", TurnOutcome::Completed);
+    let claimed = claim(&fx, &settled.run, "b3", Origin::Host);
+    let settled = settle(&fx, &claimed.run, "b3", TurnOutcome::Completed);
+    assert_eq!(settled.run.rounds_completed, 3);
+
+    let second = checkpoint(&fx, &sid, &second_run.id, None, None).unwrap();
+    // A new run's counters start at zero: its three turns must be added to the
+    // one already counted for run A, not compared against the goal's total.
+    assert_eq!(second.goal.turns_used, 4);
+    assert_eq!(second.goal.tokens_used, 400);
+    assert_eq!(second.goal.run_base_turns, 3);
+    assert_eq!(second.goal.run_base_tokens, 300);
+    assert_eq!(
+        second.goal.last_run_id.as_deref(),
+        Some(second_run.id.as_str())
+    );
+}
+
+#[test]
+fn usage_below_the_run_baseline_never_rewinds_the_goal() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    settle(&fx, &run, "t1", TurnOutcome::Completed);
+    let first = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let before = (
+        first.goal.turns_used,
+        first.goal.tokens_used,
+        first.goal.elapsed_ms,
+    );
+
+    // Simulate counters that fell below the baseline recorded for this run.
+    fx.db
+        .conn()
+        .execute(
+            "UPDATE mode_runs SET rounds_completed = 0, tokens_used = 0, elapsed_ms = 0
+             WHERE id = ?1",
+            [&run.id],
+        )
+        .unwrap();
+
+    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    assert_eq!(
+        (
+            again.goal.turns_used,
+            again.goal.tokens_used,
+            again.goal.elapsed_ms
+        ),
+        before,
+        "no negative delta may rewind or wrap the cumulative counters"
+    );
+    assert_eq!(again.goal.revision, 1);
 }
 
 #[test]

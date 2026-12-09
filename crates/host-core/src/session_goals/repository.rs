@@ -12,7 +12,7 @@ use crate::db::now_ms;
 
 const COLUMNS: &str = "session_id, objective, acceptance, status, revision, max_turns, \
     max_tokens, turns_used, tokens_used, elapsed_ms, next_due_at, last_run_id, last_note, \
-    created_at, updated_at";
+    created_at, updated_at, run_base_turns, run_base_tokens, run_base_elapsed_ms";
 
 fn conversion(
     index: usize,
@@ -50,6 +50,9 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<SessionGoal> {
         last_note: row.get(12)?,
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
+        run_base_turns: row.get(15)?,
+        run_base_tokens: row.get(16)?,
+        run_base_elapsed_ms: row.get(17)?,
     })
 }
 
@@ -68,7 +71,8 @@ pub(super) fn read(conn: &Connection, session_id: &str) -> Result<Option<Session
 pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO session_goal_state ({COLUMNS})
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                 ?16, ?17, ?18)
          ON CONFLICT(session_id) DO UPDATE SET
            objective = excluded.objective,
            acceptance = excluded.acceptance,
@@ -83,7 +87,10 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
            last_run_id = excluded.last_run_id,
            last_note = excluded.last_note,
            created_at = excluded.created_at,
-           updated_at = excluded.updated_at"
+           updated_at = excluded.updated_at,
+           run_base_turns = excluded.run_base_turns,
+           run_base_tokens = excluded.run_base_tokens,
+           run_base_elapsed_ms = excluded.run_base_elapsed_ms"
     ))?
     .execute(params![
         goal.session_id,
@@ -101,6 +108,9 @@ pub(super) fn write(conn: &Connection, goal: &SessionGoal) -> Result<()> {
         goal.last_note,
         goal.created_at,
         goal.updated_at,
+        goal.run_base_turns,
+        goal.run_base_tokens,
+        goal.run_base_elapsed_ms,
     ])?;
     Ok(())
 }
@@ -182,6 +192,36 @@ pub(super) fn set_last_run(
             "UPDATE session_goal_state SET last_run_id = ?2, updated_at = ?3 WHERE session_id = ?1",
         )?
         .execute(params![session_id, run_id, now])?;
+    Ok(changed > 0)
+}
+
+/// Point the goal at the run that last carried it and record that run's usage
+/// counts as the checkpoint baseline. Only these side facts and `updated_at`
+/// change; the revision is untouched.
+pub(super) fn set_usage_baseline(
+    conn: &Connection,
+    session_id: &str,
+    run_id: &str,
+    turns: i64,
+    tokens: i64,
+    elapsed_ms: i64,
+) -> Result<bool> {
+    let now = now_ms();
+    let changed = conn
+        .prepare_cached(
+            "UPDATE session_goal_state SET last_run_id = ?2,
+               run_base_turns = ?3, run_base_tokens = ?4, run_base_elapsed_ms = ?5,
+               updated_at = ?6
+             WHERE session_id = ?1",
+        )?
+        .execute(params![
+            session_id,
+            run_id,
+            turns.max(0),
+            tokens.max(0),
+            elapsed_ms.max(0),
+            now,
+        ])?;
     Ok(changed > 0)
 }
 

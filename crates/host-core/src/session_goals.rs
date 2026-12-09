@@ -160,6 +160,9 @@ pub fn start_goal(
         elapsed_ms: 0,
         next_due_at: None,
         last_run_id: None,
+        run_base_turns: 0,
+        run_base_tokens: 0,
+        run_base_elapsed_ms: 0,
         last_note: None,
         created_at: now,
         updated_at: now,
@@ -349,11 +352,12 @@ fn resume_minutes(minutes: i64) -> Result<i64> {
     Ok(minutes)
 }
 
-/// How far `run_total` grew past the goal's own counter. The goal counters are
-/// the watermark, so repeated checkpoints of one run never count a turn twice;
-/// a counter that cannot grow saturates at zero instead of rewinding.
-fn growth(run_total: i64, goal_total: i64) -> i64 {
-    run_total.saturating_sub(goal_total).max(0)
+/// How far `run_total` grew past the baseline recorded for this same run.
+/// Repeated checkpoints of one run never count a turn twice, while a new run
+/// starts from a zero baseline; a counter that cannot grow saturates at zero
+/// instead of rewinding the goal's cumulative total.
+fn growth(run_total: i64, baseline: i64) -> i64 {
+    run_total.saturating_sub(baseline).max(0)
 }
 
 /// The goal after a model checkpoint: the goal it settled and the run it left.
@@ -391,13 +395,36 @@ pub fn checkpoint_goal(db: &Database, params: CheckpointParams) -> Result<GoalCh
         },
     )?
     .run;
+    // The baseline belongs to the run named by last_run_id. A different run
+    // starts from zero even though the goal's own counters already include the
+    // earlier runs' usage.
+    let same_run = goal.last_run_id.as_deref() == Some(run.id.as_str());
+    let (base_turns, base_tokens, base_elapsed_ms) = if same_run {
+        (
+            goal.run_base_turns,
+            goal.run_base_tokens,
+            goal.run_base_elapsed_ms,
+        )
+    } else {
+        (0, 0, 0)
+    };
     record_goal_usage(
         db,
         &params.session_id,
-        growth(run.rounds_completed, goal.turns_used),
-        growth(run.tokens_used, goal.tokens_used),
-        growth(run.elapsed_ms, goal.elapsed_ms),
+        growth(run.rounds_completed, base_turns),
+        growth(run.tokens_used, base_tokens),
+        growth(run.elapsed_ms, base_elapsed_ms),
     )?;
+    repository::set_usage_baseline(
+        db.conn(),
+        &params.session_id,
+        &run.id,
+        run.rounds_completed,
+        run.tokens_used,
+        run.elapsed_ms,
+    )?;
+    // Keep the existing last-run contract (including its ownership check) in
+    // step with the baseline written above.
     set_goal_last_run(db, &params.session_id, Some(&run.id))?;
     if let Some(note) = note {
         repository::set_last_note(db.conn(), &params.session_id, Some(note))?;

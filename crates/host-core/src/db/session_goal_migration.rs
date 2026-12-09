@@ -5,7 +5,9 @@
 //! mutation uses, `next_due_at` is the epoch-ms point after which the Host may
 //! resume the goal, `last_run_id` is the staged-mode run that last carried it
 //! (set to NULL when that run is deleted), and `last_note` is the progress
-//! statement of the most recent checkpoint.
+//! statement of the most recent checkpoint. `run_base_*` are the usage counts
+//! of the run named by `last_run_id`, so a checkpoint can measure only that
+//! run's new usage even after earlier runs already grew the goal's counters.
 //!
 //! The table is called `session_goal_state`, not `session_goals`, because the
 //! withdrawn PR #2141 candidate wrote a table of that exact name at schema 32
@@ -34,6 +36,10 @@ CREATE TABLE IF NOT EXISTS session_goal_state (
   elapsed_ms   INTEGER NOT NULL DEFAULT 0 CHECK (elapsed_ms >= 0),
   next_due_at  INTEGER,
   last_run_id  TEXT REFERENCES mode_runs(id) ON DELETE SET NULL,
+  -- Usage counts of the run named by last_run_id at its last checkpoint.
+  run_base_turns INTEGER NOT NULL DEFAULT 0 CHECK (run_base_turns >= 0),
+  run_base_tokens INTEGER NOT NULL DEFAULT 0 CHECK (run_base_tokens >= 0),
+  run_base_elapsed_ms INTEGER NOT NULL DEFAULT 0 CHECK (run_base_elapsed_ms >= 0),
   last_note    TEXT CHECK (last_note IS NULL OR length(last_note) <= 2000),
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL

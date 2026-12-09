@@ -70,6 +70,11 @@ pub struct SessionGoal {
     pub next_due_at: Option<i64>,
     /// The staged-mode run that last carried this goal.
     pub last_run_id: Option<String>,
+    /// Usage counts of `last_run_id` at the last checkpoint. A new run starts
+    /// from zero, so its usage must be measured against a zero baseline.
+    pub run_base_turns: i64,
+    pub run_base_tokens: i64,
+    pub run_base_elapsed_ms: i64,
     /// The progress statement of the most recent checkpoint; `None` when the
     /// model never wrote one.
     pub last_note: Option<String>,
