@@ -89,9 +89,11 @@ file header.
 
 Thinking is the boolean `showThinking`. The 2026-12-04 update (#2690) adds a
 bounded excerpt to the Thinking header, so a reader can follow reasoning with
-the full markdown folded. Committing full blocks through a short merge window
-limits how often the excerpt changes during bursts. The settled header keeps the
-latest tail, and each full reasoning disclosure retains its own folding state.
+the full markdown folded. A short merge window limits how often the excerpt
+changes during bursts, and the excerpt claims the row's free width, trimming the
+oldest characters instead of stopping at a fixed character budget. The settled
+header keeps the newest reasoning, and each full reasoning disclosure retains its
+own folding state.
 When the preference is off, the active reasoning is a compact status with the
 excerpt. The other reasoning rows stay mounted and hidden, including when their
 whole process is hidden. Tools remain available through their usual disclosures.
