@@ -104,7 +104,7 @@ export type UpdateCardRelease = {
  * re-openable) until they fall out of `UPDATE_CARD_LIST_LIMIT`.
  */
 export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
-  { id: "0.25.0-beta.3", upcoming: true },
+  { id: "0.25.0-beta.3" },
 ];
 
 /**
