@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
 import { IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
-import { useTranscriptView } from "../../../hooks/use-transcript-view";
+import { selectTranscriptView } from "../../../hooks/use-transcript-view";
 import { reviewFilePathLabel } from "../../../lib/review-history";
 import { requestReviewFocus } from "../../../lib/review-focus-request";
 import { toolWorkPanelTab } from "../../../lib/work-panel-tabs";
@@ -17,6 +17,7 @@ import { ContextGroupDialog } from "./ContextGroupDialog";
 import { DelegateGroup } from "./DelegateGroup";
 import { InlineContextGroup, isOfficialCollaborationGroup } from "./InlineContextGroup";
 import { useContextPane } from "./context-pane";
+import { stableContextRows } from "./context-rows";
 import { canAutoRevealContext, cardGroupKey, forgetManualClose, hasManualClose, hasNewContext, rememberManualClose, type RevealSnapshot } from "./context-visibility";
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
@@ -44,7 +45,10 @@ function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLEle
   const autoHandled = useRef(hasManualClose(session.id));
   const previous = useRef<RevealSnapshot | undefined>(undefined);
   const hintsSeen = useRef<readonly { pluginId: string; id: string }[] | undefined>(undefined);
-  const { messages } = useTranscriptView(session.id);
+  // Delegates read the pane's reading range. Keep that range's reference while
+  // only rows the card never reads change, as a streaming reply does.
+  const messages = useAppStore(useMemo(() => stableContextRows(
+    (state: ReturnType<typeof useAppStore.getState>) => selectTranscriptView(state, session.id)), [session.id]));
   const running = useAppStore(state => !!state.runningSessions[session.id]);
   const context = useSessionContext(session, messages, running);
   const { files, contributed, delegates, ready, failed, hints, reviewRevision } = context;

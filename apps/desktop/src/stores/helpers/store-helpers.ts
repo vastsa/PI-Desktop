@@ -133,7 +133,10 @@ export function openPlanArtifact(
   if (!relativePath) return;
   openWorkPanelTabForSession(
     proposal.sessionId,
-    preferredFileWorkPanelTab(relativePath, pluginViews),
+    preferredFileWorkPanelTab(relativePath, pluginViews, {
+      id: `plan:${proposal.id}`,
+      automatic: true,
+    }),
   );
 }
 

@@ -886,14 +886,14 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
 
 ## 8.0 Home empty stack and bottom composer (D111/D204/D206)
 
-Empty composer placeholder guidance is scoped to the current page and session:
-home starts with `chat.placeholderHome` and thread-docked starts with
-`chat.placeholder`. Within that context the copy remains stable. Switching
-between home/session views or active conversations advances through the localized
-command/file hint (`chat.placeholderHomeHint` / `chat.placeholderHint`) and the
-keyboard hint (`chat.placeholderShortcut`). It does not rotate on a timer or
-because focus, draft, or IME state changes. The visible copy uses an opacity
-fade and remains legible on the light and dark composer plates.
+Empty composer placeholder guidance is functional and state-aware. Idle home
+and session composers rotate every four seconds through the resolved
+plugin-launcher shortcut, the launcher's purpose, and `/` plus `@` syntax. The
+rotation uses a vertical in/out motion and honors reduced-motion settings; it
+is independent of focus, draft, and IME state. While a turn is running, the
+placeholder shows TTFT and current TPS with a one-second refresh cap; estimated
+TPS is explicitly marked. Copy stays legible on both light and dark composer
+plates and remains synchronized with the accessible placeholder value.
 
 Empty chat home keeps the content and composer in separate vertical regions
 inside `home-main-content` (D111/D204/D206; supersedes the D047 dual-grow portal

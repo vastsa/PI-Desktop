@@ -529,7 +529,11 @@ export type PluginHostServices = {
     click: (uid: string, sessionId?: string, tabId?: string) => Promise<void>;
     fill: (uid: string, text: string, sessionId?: string, tabId?: string) => Promise<void>;
     evaluate: (expression: string, sessionId?: string, tabId?: string) => Promise<unknown>;
-    console: (limit?: number, sessionId?: string, tabId?: string) => unknown;
+    console: (
+      limit?: number,
+      sessionId?: string,
+      tabId?: string,
+    ) => Promise<{ messages: unknown[] }>;
     cdp: (method: string, params?: unknown, sessionId?: string, tabId?: string) => Promise<unknown>;
   };
   onPluginUnload?: (pluginId: string) => void;
@@ -1451,12 +1455,13 @@ function resolveWindowCornerRadius(value: unknown): number | undefined {
 }
 
 /** Default spawner: an Electron utilityProcess per plugin. */
-const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry }) => {
-  const { utilityProcess } = await import("electron");
+const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry, pluginPath }) => {
+  const { app, utilityProcess } = await import("electron");
+  const env = pluginChildEnv(pluginId, pluginPath, app.isPackaged ? process.resourcesPath : undefined);
   const child = utilityProcess.fork(entry, [], {
     serviceName: `pi-plugin-${pluginId.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
     stdio: "pipe",
-    env: pluginChildEnv(pluginId),
+    env,
   });
   return {
     postMessage: (message) => child.postMessage(message),
@@ -6842,7 +6847,7 @@ export class PluginRuntime {
           });
           return this.services.browser.evaluate(expression, this.browserSessionId(pluginId) ?? browserContext?.sessionId, browserContext?.tabId);
         },
-        console: (input?: number | { limit?: number }) => {
+        console: async (input?: number | { limit?: number }) => {
           this.assertPermission(loaded, "browser.cdp");
           if (!this.services.browser) {
             throw apiError("UNAVAILABLE", "browser host missing");

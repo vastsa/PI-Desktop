@@ -3,6 +3,7 @@ type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
@@ -1188,10 +1189,10 @@ export const api = {
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
-  removeProject: (path: string) =>
-    invoke<{ removed: boolean; sessionsRemoved: number }>(
+  removeProject: (path: string, options?: { deleteGroup?: boolean }) =>
+    invoke<{ removed: boolean; sessionsRemoved: number; removedPaths?: string[] }>(
       IPC.invoke.projectRemove,
-      { path },
+      options?.deleteGroup ? { path, deleteGroup: true } : { path },
     ),
   setProject: (path: string) =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectSet, path),
@@ -1613,32 +1614,7 @@ export const api = {
    * entry existence, with titles resolved for the active locale (ADR 0104).
    */
   listPluginViews: () => invoke<PluginViewMeta[]>(IPC.invoke.pluginViews),
-  /** Create or reuse the view's web contents. Does not show it. */
-  pluginViewOpen: (
-    pluginId: string,
-    viewId: string,
-    extra?: { sessionId?: string; location?: string; tabId?: string; selection?: string },
-  ) => invoke(IPC.invoke.pluginViewOpen, { pluginId, viewId, ...extra }),
-  pluginViewClose: (pluginId: string, viewId: string, extra?: { sessionId: string; tabId?: string }) =>
-    invoke(IPC.invoke.pluginViewClose, { pluginId, viewId, ...extra }),
-  pluginViewSetBounds: (bounds: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }) => invoke(IPC.invoke.pluginViewSetBounds, bounds),
-  pluginViewSetVisible: (
-    pluginId: string,
-    viewId: string,
-    visible: boolean,
-    sessionId?: string,
-  ) =>
-    invoke(IPC.invoke.pluginViewSetVisible, {
-      pluginId,
-      viewId,
-      visible,
-      sessionId,
-    }),
+  ...createPluginViewApi(invoke),
   marketRefresh: (force = true) =>
     invoke<{
       providerId: string;

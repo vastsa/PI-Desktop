@@ -220,6 +220,7 @@ export const zhCN = {
     versionLabel: "版本 {{version}}",
     currentBadge: "当前版本",
     availableBadge: "可用更新",
+    download: "下载更新",
     manualHint: "请前往发布页下载新版本。",
     error: "检查更新失败：{{message}}",
     dismiss: "忽略",
@@ -397,6 +398,12 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
     placeholderHint: "输入 / 使用命令 · @ 引用文件",
     placeholderHomeHint: "输入 / 使用命令 · @ 引用文件",
     placeholderShortcut: "Shift+Enter 换行 · 点击发送提交",
+    placeholderPluginShortcut: "{{shortcut}} 打开插件快捷面板",
+    placeholderPluginPurpose: "查找并打开已启用的插件面板",
+    placeholderFunctionalHint: "输入 / 调用指令 · @ 引用文件",
+    placeholderRuntimeMetrics: "TTFT {{seconds}}s · TPS {{tps}} tokens/s",
+    placeholderRuntimeMetricsEstimated: "TTFT {{seconds}}s · TPS ≈{{tps}} tokens/s",
+    placeholderRuntimeWaiting: "正在测量 TTFT… · TPS —",
     suggestionHint: "Tab 接受 · Esc 忽略",
     suggestionPosition: "第 {{current}} 条，共 {{total}} 条",
     suggestionPrevious: "上一条建议",
@@ -3416,3 +3423,4 @@ sklm: {
 } satisfies EnglishCatalog;
 
 export default zhCN;
+

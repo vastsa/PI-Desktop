@@ -697,8 +697,8 @@ export function createPluginServices({
       if (!sessionId) return null;
       return join(dataDir, "scratch", sessionId);
     },
-    onState: emitBrowserState,
-    onPresentationState: emitBrowserPresentationState,
+    isSessionBusy: (sessionId) => getActiveTurn(sessionId) !== null,
+    onState: emitBrowserState, onPresentationState: emitBrowserPresentationState,
     onRevealView: (sessionId, tabId, location) =>
       sendToRenderer(IPC.event.browserPreview, { sessionId, tabId, ...(location ?? { revealOnly: true }) }),
   });

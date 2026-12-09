@@ -5,10 +5,15 @@ import { api } from "../../lib/api";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
   rememberProject,
-  removeRecentProject,
   renameRecentProject,
   setProjectPinned,
 } from "../../lib/recent-projects";
+import {
+  activateFallbackOrClear,
+  clearRecentProjectPaths,
+  closeDeletedProjectPaths,
+  collectDeletedProjectKeys,
+} from "./project-delete";
 import {
   clearSessionPanes,
   releaseSessionPane,
@@ -367,12 +372,7 @@ export function createProjectSlice({
       const isActive = normalizeProjectPath(state.activeProjectPath) === key;
       const nextPaths = removeProjectPath(state.openProjectPaths, path);
       if (isActive) {
-        const fallbackPath = nextPaths[nextPaths.length - 1];
-        if (fallbackPath) {
-          await get().activateProject(fallbackPath, { navigationIntent: intent });
-        } else {
-          await get().clearProject({ navigationIntent: intent });
-        }
+        await activateFallbackOrClear({ get, runtime }, nextPaths, intent);
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
       set((current) => ({
@@ -453,40 +453,28 @@ export function createProjectSlice({
       set({ onboarding });
     },
 
-    deleteProject: async (path) => {
+    deleteProject: async (path, options) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
-      const removedSessionIds = get()
-        .sessions.filter(
-          (session) => normalizeProjectPath(session.projectPath) === key,
-        )
-        .map((session) => session.id);
       // A path the host has no durable row for is not a failure: the local
       // records cleared below are the only thing that can keep such a row
       // visible, so an already-removed project still leaves the desktop.
-      await api.removeProject(path);
+      const result = await api.removeProject(path, options?.deleteGroup ? { deleteGroup: true } : undefined);
+      const deletedKeys = collectDeletedProjectKeys(path, options?.paths, result?.removedPaths);
+      const deletedSet = new Set(deletedKeys);
+      const removedSessionIds = get()
+        .sessions.filter((session) => deletedSet.has(normalizeProjectPath(session.projectPath) ?? ""))
+        .map((session) => session.id);
       for (const id of removedSessionIds) {
-        clearLocalSessionState(
-          { get, set, runtime, withoutRecordKey },
-          id,
-        );
+        clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
       }
       set((state) => {
         const projectMeta = { ...state.projectMeta };
-        delete projectMeta[key];
+        for (const deletedKey of deletedKeys) delete projectMeta[deletedKey];
         return { projectMeta };
       });
-      try {
-        removeRecentProject(path);
-      } catch {
-        // Recent projects are a best-effort renderer cache.
-      }
-      const isOpen =
-        normalizeProjectPath(get().activeProjectPath) === key ||
-        get().openProjectPaths.some(
-          (openPath) => normalizeProjectPath(openPath) === key,
-        );
-      if (isOpen) await get().closeProjectPath(path);
+      clearRecentProjectPaths([path, ...deletedKeys]);
+      await closeDeletedProjectPaths({ get, set, runtime, removeProjectPath, persistCurrentSidebar }, deletedKeys);
       persistCurrentSidebar(get);
       await get().refreshSessions();
     },

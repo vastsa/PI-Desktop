@@ -240,6 +240,7 @@ identify the platform validation still needed.
 | C / D / Quality — Sidebar lists at high zoom | E2E-LAYOUT-sidebar-height |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
 | C / E / Quality — Browser element picked into the Composer as a file reference | E2E-BROWSER-element-pick-adds-reference-to-composer |
+| E / Quality — Hidden Browser pages released after 30 idle minutes | E2E-BROWSER-idle-page-release |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |
@@ -382,10 +383,12 @@ identify the platform validation still needed.
 | C — Conversation & stream (loop context ownership) | E2E-RUNTIME-loop-context-ownership |
 | C / F / Quality — Transcript invalid UTF-8 recovery | E2E-TRANSCRIPT-invalid-utf8-window-remains-readable |
 | Quality (loop context ownership) | E2E-RUNTIME-loop-context-ownership |
+| E / G / Quality — Stateful HTTP MCP session recovery (Maintenance) | E2E-MCP-HTTP-session-expiry |
 | G — Plugin host lifecycle (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the
 Codex parity decisions in [decisions-log §D](../08-meta/decisions-log.md)

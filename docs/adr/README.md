@@ -37,6 +37,7 @@ git history.
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
 | steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
+| bundled-file-manager-ssh-agent | [Bundled File Manager uses the desktop SSH agent](bundled-file-manager-ssh-agent.md) | Accepted |
 | file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |
 | composer-pasted-directory-references | [Composer pasted directory references](composer-pasted-directory-references.md) | Accepted |
 | plugin-projects-list | [Read-only durable project enumeration for plugins](plugin-projects-list.md) | Accepted |
@@ -322,6 +323,7 @@ git history.
 | global-sidebar-pins | [Show pinned conversations in a global sidebar section](global-sidebar-pins.md) | Accepted (amends ADR 0016; issue #306) |
 | 0250 | [Structured, bounded, and redacted process logs](0250-structured-bounded-redacted-process-logs.md) | Accepted for implementation |
 | 0262 | [Chat file references complete in main and open in the file view](0262-chat-file-refs-open-in-the-file-view.md) | Accepted (amends ADR 0163 / ADR 0241) |
+| plugin-view-open-request-identity | [Identify explicit plugin view open requests](plugin-view-open-request-identity.md) | Accepted (amends ADR 0262) |
 | 0263 | [Expose a project's folder roots and complete references across them](0263-project-folder-roots-for-plugin-views.md) | Accepted (amends ADR 0262; ADR 0249 §5) |
 | 0264 | [Host-mediated file actions follow the folder a view is browsing](0264-host-mediated-actions-follow-the-browsed-folder.md) | Accepted (amends ADR 0263; ADR 0249 §5) |
 | active-turn-steering | Bind Composer steering to the active durable turn | Accepted (active-turn-steering; issue #164) |
@@ -431,6 +433,7 @@ git history.
 | 0345 | [One settings destination owns one subject](0345-one-settings-destination-one-subject.md) | Accepted (D684; amends D143, D166, D678) |
 | 0346 | [`@agent` mentions route a turn to a named subagent](0346-composer-agent-mentions.md) | Accepted (issue #986; extends 0024 / 0062) |
 | 0347 | [Windows computer use prefers accessibility patterns and falls back to recorded physical input](0347-windows-computer-use-patterns-with-physical-fallback.md) | Accepted (D682; amends ADR 0342 §10 and §11) |
+| 0348 | [The vendored file manager declares context cards and link opening](0348-vendored-file-manager-declares-context-cards-and-link-opening.md) | Accepted (amends ADR 0241 §2) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |
@@ -440,5 +443,7 @@ git history.
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Proposed (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
 | browser-element-pick-to-composer | [Browser element picks go to the Composer as HTML files](browser-element-pick-to-composer.md) | Accepted (issue #2393) |
+| browser-idle-page-release | [Release Browser pages that sit hidden and idle](browser-idle-page-release.md) | Accepted (issue #2798; amends retained-browser-pages-per-tab and browser-background-lifecycle) |
 
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
+| project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#2795; amends 0037) |

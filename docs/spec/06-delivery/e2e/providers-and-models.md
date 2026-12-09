@@ -7,6 +7,17 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
+
 ## E2E-PROVIDER-foreground-cache-warming
 
 - Open two ordinary conversations backed by a synthetic provider that reports
@@ -39,8 +50,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned

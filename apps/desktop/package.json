@@ -128,7 +128,7 @@
     ],
     "extraResources": [
       {
-        "from": "build/icon.png",
+        "from": "build/tray-icon.png",
         "to": "tray-icon.png"
       },
       {

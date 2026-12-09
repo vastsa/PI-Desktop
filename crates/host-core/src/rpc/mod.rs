@@ -5,8 +5,10 @@ mod config_sync_rpc;
 mod file_batches;
 mod gen_ui;
 mod market_browse_rpc;
+mod market_install_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod project_remove_rpc;
 mod remote_tools;
 mod response_limits;
 mod review_actions_rpc;
@@ -30,7 +32,7 @@ mod session_mode_create_tests;
 mod session_mode_migration_tests;
 
 #[cfg(test)]
-mod market_browse_rpc_tests;
+mod marketplace_rpc_tests;
 #[cfg(test)]
 mod plugin_reviews_rpc_tests;
 #[cfg(test)]
@@ -563,7 +565,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
 }
 
 /// Wall-clock budget for ordinary non-tool RPC requests. The long-running
-/// `configSync.syncNow` is explicitly exempt below; other handlers stuck on the
+/// Host-owned operations can opt out below. Other handlers stuck on the
 /// global state lock must release their in-flight slot rather than accumulate.
 /// Keep this slightly beyond the shared 130s client deadline (issue #1071).
 const RPC_REQUEST_BUDGET_MS: u64 = 135_000;
@@ -583,13 +585,12 @@ const RPC_TOOL_BUDGET_GRACE_MS: u64 = 90_000;
 const RPC_PERMISSION_WAIT_CAP_MS: u64 = 120_000;
 
 /// Budget for one request. `configSync.syncNow` has no aggregate wall-clock
-/// deadline because the Host owns a multi-step cloud operation. `tools.execute`
-/// follows its own effective tool timeout (plus permission cap and grace); all
-/// other methods use the fixed budget.
+/// deadline because the Host owns a multi-step cloud operation. A marketplace
+/// install bounds the time before its last safe point. `tools.execute` follows
+/// its own effective tool timeout (plus permission cap and grace).
 fn request_budget_ms(method: &str, params: &Value) -> Option<u64> {
-    if method == "configSync.syncNow" {
-        // One sync may contain arbitrarily many individually bounded S3
-        // requests. Keep the Host-owned workflow alive across renderer routes.
+    if matches!(method, "configSync.syncNow" | "market.install") {
+        // These Host-owned operations manage their own I/O and completion.
         return None;
     }
     if !matches!(method, "tools.execute" | "tools.workspaceExecute") {
@@ -652,13 +653,17 @@ where
                 budget_ms = budget,
                 "rpc request exceeded its wall-clock budget; slot released"
             );
-            Err(JsonRpcError {
-                code: -32030,
-                message: format!("host rpc budget of {budget}ms exceeded"),
-                data: Some(json!({ "errorCode": "HOST_RPC_TIMEOUT" })),
-            })
+            Err(request_timeout_error(budget))
         }
     }
+}
+
+fn request_timeout_error(budget_ms: u64) -> JsonRpcError {
+    rpc_err(
+        -32030,
+        format!("host rpc budget of {budget_ms}ms exceeded"),
+        "HOST_RPC_TIMEOUT",
+    )
 }
 
 fn rpc_err(code: i64, message: impl Into<String>, error_code: &str) -> JsonRpcError {
@@ -742,7 +747,9 @@ fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
     let rpc_code = match code {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
+        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_THINKING_LEVEL" => {
+            1002
+        }
         "PERMISSION_DENIED" => 1003,
         "NOT_FOUND" => 1007,
         "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "AGENT_BUSY" => 1008,
@@ -1636,67 +1643,6 @@ async fn emit_notification(tx: &mpsc::UnboundedSender<String>, method: &str, par
     send_notification(tx, method, params);
 }
 
-/// Reports install progress to the renderer, and reads the cancel flag.
-///
-/// Throttled on purpose: an install reports every chunk of bytes it sees, and
-/// an interface needs a few of those per second rather than thousands. A phase
-/// change and the terminal report always go through, so a dialog never misses
-/// the transition it is displaying.
-struct RpcInstallObserver {
-    tx: mpsc::UnboundedSender<String>,
-    cancel: crate::plugins::CancelToken,
-    last: Option<std::time::Instant>,
-    last_phase: Option<crate::plugins::InstallPhase>,
-}
-
-impl crate::plugins::InstallObserver for RpcInstallObserver {
-    fn progress(&mut self, event: crate::plugins::InstallProgress) {
-        const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
-        let phase_changed = self.last_phase != Some(event.phase);
-        let terminal = event.error.is_some();
-        let due = self
-            .last
-            .map(|at| at.elapsed() >= MIN_INTERVAL)
-            .unwrap_or(true);
-        if !phase_changed && !terminal && !due {
-            return;
-        }
-        self.last = Some(std::time::Instant::now());
-        self.last_phase = Some(event.phase);
-        let tried: Vec<Value> = event
-            .tried
-            .iter()
-            .map(|mirror| {
-                json!({
-                    "source": mirror.source,
-                    "url": mirror.url,
-                    "error": mirror.error,
-                })
-            })
-            .collect();
-        send_notification(
-            &self.tx,
-            "plugin.installProgress",
-            json!({
-                "pluginId": event.plugin_id,
-                "version": event.version,
-                "phase": event.phase.as_str(),
-                "source": event.source,
-                "attempt": event.attempt,
-                "attempts": event.attempts,
-                "receivedBytes": event.received_bytes,
-                "totalBytes": event.total_bytes,
-                "tried": tried,
-                "error": event.error,
-            }),
-        );
-    }
-
-    fn cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
-}
-
 async fn wait_for_tool_cancellation(
     receiver: &mut Option<tokio::sync::watch::Receiver<bool>>,
 ) -> bool {
@@ -2001,19 +1947,31 @@ fn parse_capability_target(
         .map_err(|error| capability_err(error.to_string()))
 }
 
+fn check_request_authorization(state: &AppState) -> Result<(), JsonRpcError> {
+    if !state.handshook {
+        return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+    }
+    if state.shutting_down {
+        return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+    }
+    Ok(())
+}
+
 async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<Value, JsonRpcError> {
-    if method != "app.handshake" {
-        let st = state.lock().await;
-        if !st.handshook {
-            return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+    match method {
+        "market.install" => {
+            return market_install_rpc::install(state, params, tx, RPC_REQUEST_BUDGET_MS).await;
         }
-        if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+        "market.cancelInstall" => return market_install_rpc::cancel(&state, params).await,
+        "app.handshake" => {}
+        _ => {
+            let st = state.lock().await;
+            check_request_authorization(&st)?;
         }
     }
 
@@ -2347,83 +2305,7 @@ async fn handle_request(
             Ok(json!({ "project": project }))
         }
 
-        "projects.remove" => {
-            let path = params
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            let path = st
-                .db
-                .stored_project_path(path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
-            }
-            let session_ids = st
-                .db
-                .project_session_ids(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            // A running turn still owns its session's tools and working
-            // directory and is still writing to that session's transcript, so
-            // the bulk delete waits until every attached session is idle.
-            for id in &session_ids {
-                if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
-                }
-            }
-            // Check for a running session before changing group membership.
-            // A busy project must remain in its original group.
-            // Once the project is known to be idle, detach its root as part of
-            // this delete because the group editor keeps its primary root
-            // fixed and preserves chats on detached non-primary roots (#1358).
-            // If the primary is removed, the first remaining root becomes primary. A
-            // single-folder group is just a wrapper around one project, so
-            // deleting that project also removes the now-empty group record.
-            if let Some(group) = st
-                .db
-                .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
-                    st.db
-                        .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
-            }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut sessions_removed = 0;
-            for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
-                    drop_session_side_data(&st, id);
-                    sessions_removed += 1;
-                }
-            }
-            let removed = st
-                .db
-                .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            st.db
-                .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
-        }
+        "projects.remove" => project_remove_rpc::handle(state, params).await,
         "project.memory.get" => {
             let path = params
                 .get("path")
@@ -5841,66 +5723,6 @@ async fn handle_request(
             let plugin = st.plugins.market_get(id).map_err(plugin_err)?;
             Ok(json!({ "plugin": plugin }))
         }
-        "market.install" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let version = params.get("version").and_then(|v| v.as_str());
-            let enable = params
-                .get("enable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            let auto_update = params
-                .get("autoUpdate")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let granted = params
-                .get("grantedPermissions")
-                .cloned()
-                .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
-            // An install outlives one request from the interface's point of
-            // view: it resolves where the package is, downloads it from one
-            // mirror after another, verifies it and registers it. Every one of
-            // those steps is worth showing, which is what the observer does,
-            // and the token is what the cancel channel flips.
-            let cancel = crate::plugins::CancelToken::default();
-            // Armed outside AppState: cancelInstall must flip this flag while
-            // install still holds the state lock for the download.
-            crate::plugins::progress::arm_active_cancel(&cancel);
-            let mut observer = RpcInstallObserver {
-                tx: tx.clone(),
-                cancel: cancel.clone(),
-                last: None,
-                last_phase: None,
-            };
-            let mut st = state.lock().await;
-            st.plugins.set_install_cancel(Some(cancel));
-            let outcome = st.plugins.install_from_market_observed(
-                id,
-                version,
-                enable,
-                auto_update,
-                granted,
-                &mut observer,
-            );
-            // Whatever happened, nothing is cancellable any more: a token left
-            // in place would answer the next cancel for an install that is
-            // already over.
-            st.plugins.set_install_cancel(None);
-            let result = outcome.map_err(plugin_err)?;
-            Ok(json!({ "result": result }))
-        }
-        "market.cancelInstall" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            // Do not take AppState: the install holds that lock while bytes
-            // arrive, and waiting on it would make cancel a no-op.
-            let cancelled = crate::plugins::progress::cancel_active_install();
-            Ok(json!({ "cancelled": cancelled, "id": id }))
-        }
         "market.checkUpdates" => {
             let refresh_remote = params
                 .get("refreshRemote")
@@ -5999,6 +5821,61 @@ mod tests {
     use crate::sessions;
     use crate::state::AppState;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn market_cancel_answers_while_a_download_holds_app_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let state = Arc::new(Mutex::new(app));
+        let _download_lock = state.lock().await;
+        let token = crate::plugins::CancelToken::default();
+        let owner = Arc::as_ptr(&state) as usize;
+        let _active = crate::plugins::progress::arm_active_cancel(owner, "demo.hello", &token);
+        for (id, expected) in [
+            ("demo.other", false),
+            ("demo.hello", true),
+            ("demo.hello", false),
+        ] {
+            let reply = tokio::time::timeout(
+                Duration::from_millis(250),
+                handle_request(
+                    state.clone(),
+                    "market.cancelInstall",
+                    json!({ "id": id }),
+                    mpsc::unbounded_channel().0,
+                ),
+            )
+            .await
+            .expect("cancel must not wait for the download")
+            .unwrap();
+            assert_eq!(reply, json!({ "id": id, "cancelled": expected }));
+        }
+        assert_eq!(
+            token.stop_reason(),
+            Some(crate::plugins::InstallStop::Cancelled)
+        );
+    }
+
+    #[tokio::test]
+    async fn market_cancel_checks_handshake_and_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppState::open(dir.path()).unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let cancel = || {
+            handle_request(
+                state.clone(),
+                "market.cancelInstall",
+                json!({ "id": "demo.hello" }),
+                mpsc::unbounded_channel().0,
+            )
+        };
+        assert_eq!(cancel().await.unwrap_err().message, "handshake required");
+        state.lock().await.handshook = true;
+        assert_eq!(cancel().await.unwrap()["cancelled"], false);
+        state.lock().await.shutting_down = true;
+        assert_eq!(cancel().await.unwrap_err().message, "host is shutting down");
+    }
 
     #[tokio::test]
     async fn bounded_history_mutation_rpcs_return_only_mutation_metadata() {

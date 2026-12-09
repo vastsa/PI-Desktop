@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0-pi.1
+
+- Reactivate the cached document for each fresh Host open request, including when
+  its tab is inactive, and deduplicate cold-URL and live-event deliveries by
+  their optional request ID while keeping consecutive-path deduplication for
+  older hosts and preserving unsaved drafts.
+- Keep PI-Desktop's directory locations, trailing-dot filename rejection and
+  immediate Git deadlines on top of the upstream release.
+
 ## 0.13.0
 
 - Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.
@@ -13,8 +22,26 @@
 - Keep Files and Git in the bottom bar. Offer repository initialization or installation guidance when needed.
 - Browse changes and history above a docked branch/sync toolbar and commit editor. Add batch index actions and explicit remote synchronization.
 
-## Unreleased
+## 0.14.0
 
+- Render CommonMark block structure: ATX headings and fenced code blocks accept
+  up to three spaces of indentation, and the fence info string may contain
+  spaces (`js title`, `ts twoslash`). A closing fence must reuse the opening
+  marker, be at least as long, and carry no info string, so a ```` ```js ````
+  line inside a code block no longer ends it early. Four or more leading spaces
+  remain unsupported (indented code block semantics). Fixes #7.
+- Open `http(s)` / `mailto` links in the Markdown preview through the Host's
+  `shell.openExternal` gate after declaring the permission. The view still never
+  navigates; unsafe schemes stay blocked in the plugin, and a refused or
+  unavailable host API falls back to showing the address. Fixes #2.
+- Stop refusing `.env` and `.env.*`. They are ordinary project configuration and
+  now list, read, write, watch and show up in Git surfaces like any other file.
+  Credential material — private keys, `.ssh` / `.aws` / `.gnupg`, `.npmrc` /
+  `.netrc` / `.git-credentials`, `.git` internals — stays denied. Fixes #14.
+- Show the branch's recent commits in PI-Desktop's session context card. All
+  opens Source Control → History, and a commit row opens that commit.
+- Drag a regular local file from the tree into a supporting Host's Composer
+  to add a draft reference. Dragging within the tree still moves the entry.
 - Streamline context menus, label the toolbar and add recursive expand/collapse.
   Move files and folders by dragging them within the local tree. Visible folders
   track external additions and removals without a manual refresh.

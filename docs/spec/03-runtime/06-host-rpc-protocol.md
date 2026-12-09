@@ -579,10 +579,13 @@ the plugin permission and active Agent tool invocation. They are not renderer
 or general MCP operations:
 
 - `session.collaboration.spawn` — create a bounded Agent worker session that
-  inherits the source project's, thinking, and permission configuration, create
-  its first `task` delivery, and return the real target `sessionId` plus the
-  message record. Worker creation is limited per parent and plugin; a worker
-  cannot create another worker.
+  inherits the source project's and permission configuration, create its first
+  `task` delivery, and return the real target `sessionId`, message record, and
+  effective `modelKey` / `thinkingLevel`. Omitting `thinkingLevel` preserves
+  the source session's existing inherited value. An explicit canonical level is
+  validated against the selected model's configured thinking levels before
+  creation; unsupported levels fail without clamping. Worker creation is limited
+  per parent and plugin; a worker cannot create another worker.
 - `session.collaboration.send` — enqueue a `task` or `message` delivery to an
   existing Agent session. The host binds `sourceSessionId` and `sourceTurnId`
   to the current plugin tool invocation, enforces idempotency, a target inbox
@@ -1388,6 +1391,7 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1024 | PLUGIN_MARKET_NO_SOURCE | no distribution target can serve the package |
 | 1025 | WORKTREE_* | every isolated-session worktree failure (`WORKTREE_NOT_GIT`, `WORKTREE_CONFLICT`, `WORKTREE_PROJECT_DIRTY`, `WORKTREE_MISSING`, …) shares this slot; the string code distinguishes them |
 | -32029 | HOST_OVERLOADED | RPC dispatcher capacity exhausted |
+| -32030 | HOST_RPC_TIMEOUT | host RPC deadline elapsed |
 | -32601 | — | unknown method |
 | -32700 | — | unparseable request line |
 | 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |

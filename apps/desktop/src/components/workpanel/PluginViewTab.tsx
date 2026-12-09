@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { PluginViewScope } from "@pi-desktop/shared";
+import type { WorkPanelTab } from "../../lib/work-panel-tabs";
 import { pluginViewIcon } from "../../lib/plugin-view-icons";
 import { IconPlug } from "../icons";
 import { usePluginViewSurface } from "./use-plugin-view-surface";
@@ -22,8 +23,7 @@ export function PluginViewTab({
   icon,
   blocked = false,
   sessionId,
-  location,
-  tabId,
+  openTarget,
   scope = "global",
 }: {
   pluginId: string;
@@ -32,8 +32,7 @@ export function PluginViewTab({
   icon?: string;
   blocked?: boolean;
   sessionId?: string;
-  location?: string;
-  tabId?: string;
+  openTarget?: Pick<WorkPanelTab, "id" | "location" | "openRequest">;
   scope?: PluginViewScope;
 }) {
   const { t } = useTranslation();
@@ -42,8 +41,9 @@ export function PluginViewTab({
     viewId,
     blocked,
     sessionId,
-    location,
-    tabId,
+    location: openTarget?.location,
+    tabId: openTarget?.id,
+    openRequest: openTarget?.openRequest,
     scope,
   });
 
