@@ -96,13 +96,29 @@ export function createGoalResumptions(options: {
           await resume(host, goal.sessionId);
         } catch (error) {
           options.report(error);
-          // The deadline was never cleared, so the goal stays due for the
-          // user or the next tick. A retriable failure is also backfilled to
-          // now so an old deadline does not depend on the due-list threshold.
           if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {
+            // A retriable failure keeps the deadline and is backfilled to now
+            // so an old deadline does not depend on the due-list threshold.
             await host
               .call("goals.setNextDue", { sessionId: goal.sessionId, nextDueAt: Date.now() })
               .catch(options.report);
+          } else {
+            // A permanent failure must leave the due list: every tick would
+            // otherwise rediscover the same goal and report the same error.
+            // Pausing it needs the revision this tick just read; if that CAS
+            // loses, clearing the deadline is still enough to stop the loop.
+            await host
+              .call("goals.setStatus", {
+                sessionId: goal.sessionId,
+                status: "paused",
+                expectedRevision: goal.revision,
+              })
+              .catch(async (statusError: unknown) => {
+                options.report(statusError);
+                await host
+                  .call("goals.setNextDue", { sessionId: goal.sessionId, nextDueAt: null })
+                  .catch(options.report);
+              });
           }
         } finally {
           inFlight.delete(goal.sessionId);

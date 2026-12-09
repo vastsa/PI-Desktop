@@ -219,3 +219,66 @@ test("a failed dispatch keeps the deadline and the next tick retries", async () 
   assert.equal(reported.length, 1);
   assert.equal(nextDueAt, null, "the successful dispatch clears the deadline");
 });
+
+test("a permanent failure pauses the goal so later ticks skip it", async () => {
+  const reported = [];
+  let status = "active";
+  let due = 1;
+  const hostStub = host({
+    "goals.due": () => ({ goals: due === null ? [] : [{ sessionId: "s1", revision: 7 }] }),
+    "modes.get": { run: null },
+    "goals.setStatus": (params) => {
+      status = params.status;
+      due = null; // the real Host clears nextDueAt when it pauses the goal
+      return { goal: { sessionId: params.sessionId, status, revision: params.expectedRevision + 1 } };
+    },
+  });
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async () => { throw new Error("must not dispatch without a run"); },
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+
+  await runner.tick();
+  assert.equal(status, "paused");
+  assert.deepEqual(hostStub.calls.find((c) => c.method === "goals.setStatus").params, {
+    sessionId: "s1", status: "paused", expectedRevision: 7,
+  });
+  assert.equal(
+    hostStub.calls.filter((c) => c.method === "goals.setNextDue").length,
+    0,
+    "a paused goal no longer needs a deadline backfill"
+  );
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].errorCode, "MODE_RUN_NOT_FOUND");
+
+  const attemptCount = hostStub.calls.filter((c) => c.method === "modes.get").length;
+  await runner.tick();
+  assert.equal(
+    hostStub.calls.filter((c) => c.method === "modes.get").length,
+    attemptCount,
+    "the paused goal is absent from the due list on the next tick"
+  );
+  assert.equal(reported.length, 1, "the same error is not reported twice");
+});
+
+test("a failed pause still clears the deadline on a permanent failure", async () => {
+  const reported = [];
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1", revision: 3 }] },
+    "modes.get": { run: null },
+    "goals.setStatus": Object.assign(new Error("revision conflict"), { errorCode: "GOAL_REVISION_CONFLICT" }),
+  });
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async () => { throw new Error("must not dispatch without a run"); },
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+
+  await runner.tick();
+  const clears = hostStub.calls.filter((c) => c.method === "goals.setNextDue");
+  assert.deepEqual(clears.map((c) => c.params), [{ sessionId: "s1", nextDueAt: null }]);
+  assert.equal(reported.length, 2, "the original failure and the failed pause are both visible");
+});

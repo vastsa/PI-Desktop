@@ -19,7 +19,7 @@ mod tests;
 use anyhow::{anyhow, Result};
 
 use crate::db::{now_ms, Connection, Database};
-use crate::mode_runs::{self, ControlAction, ControlParams, ModeRun};
+use crate::mode_runs::{self, claimed_run_only, ControlAction, ControlParams, ModeRun, RunState};
 
 pub use audit::{audit_goal_artifact, GoalAudit};
 pub use model::{
@@ -242,7 +242,10 @@ pub fn update_goal(
 ///
 /// `active` and `paused` convert freely into each other; either may close the
 /// goal as `achieved` or `abandoned`. A closed goal is final, so it can never
-/// be reopened (`GOAL_CLOSED`). Closing also cancels a pending resumption.
+/// be reopened (`GOAL_CLOSED`). Every transition clears a pending resumption;
+/// pausing also pauses the session's open goal run through the run controller,
+/// and resuming restores a run paused by the goal. Closing leaves an open run
+/// as it is, but logs the fact that it is out of step with the goal.
 pub fn set_goal_status(
     db: &Database,
     session_id: &str,
@@ -259,12 +262,40 @@ pub fn set_goal_status(
         return Ok(goal);
     }
     goal.status = status;
-    if status.is_terminal() {
-        goal.next_due_at = None;
-    }
+    goal.next_due_at = None;
     goal.revision = next_revision(goal.revision)?;
     goal.updated_at = now_ms();
     repository::update(conn, &goal, expected_revision)?;
+    // The goal is committed first: a run-control failure must not leave the
+    // user's pause unreported. The next tick cannot resume a paused goal, so
+    // the run controller is the only remaining continuation path.
+    if let Some(run) = mode_runs::open_run(db, session_id)? {
+        if run.mode_id == "goal" {
+            let action = match status {
+                GoalStatus::Paused => Some(ControlAction::Pause),
+                GoalStatus::Active if run.state == RunState::Paused => Some(ControlAction::Resume),
+                _ => None,
+            };
+            if let Some(action) = action {
+                let result = mode_runs::control(
+                    db,
+                    ControlParams {
+                        session_id: session_id.to_string(),
+                        run_id: run.id.clone(),
+                        expected_revision: run.revision,
+                        action,
+                    },
+                );
+                if let Err(error) = result {
+                    tracing::warn!(session_id, run_id = %run.id, %error,
+                        "goal status changed but the goal run could not follow it");
+                }
+            } else if status.is_terminal() {
+                tracing::warn!(session_id, run_id = %run.id, state = run.state.as_str(),
+                    "goal closed while its goal run is still open");
+            }
+        }
+    }
     Ok(goal)
 }
 
@@ -382,9 +413,7 @@ pub fn checkpoint_goal(db: &Database, params: CheckpointParams) -> Result<GoalCh
     let goal = repository::read(db.conn(), &params.session_id)?
         .filter(|goal| goal.status == GoalStatus::Active)
         .ok_or_else(|| goal_error("GOAL_NOT_FOUND"))?;
-    let run = mode_runs::open_run(db, &params.session_id)?
-        .filter(|run| run.id == params.run_id)
-        .ok_or_else(|| goal_error("MODE_RUN_NOT_FOUND"))?;
+    let run = claimed_run_only(db, &params.session_id, &params.run_id, &params.turn_id)?;
     let paused = mode_runs::control(
         db,
         ControlParams {
@@ -408,21 +437,26 @@ pub fn checkpoint_goal(db: &Database, params: CheckpointParams) -> Result<GoalCh
     } else {
         (0, 0, 0)
     };
-    record_goal_usage(
-        db,
+    // One transaction carries both the accumulated usage and the baseline:
+    // a failed baseline write must never leave the next checkpoint to count
+    // the same turns again.
+    let tx = db.conn().unchecked_transaction()?;
+    repository::add_usage(
+        &tx,
         &params.session_id,
         growth(run.rounds_completed, base_turns),
         growth(run.tokens_used, base_tokens),
         growth(run.elapsed_ms, base_elapsed_ms),
     )?;
     repository::set_usage_baseline(
-        db.conn(),
+        &tx,
         &params.session_id,
         &run.id,
         run.rounds_completed,
         run.tokens_used,
         run.elapsed_ms,
     )?;
+    tx.commit()?;
     // Keep the existing last-run contract (including its ownership check) in
     // step with the baseline written above.
     set_goal_last_run(db, &params.session_id, Some(&run.id))?;

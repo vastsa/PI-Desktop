@@ -137,6 +137,7 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
         await deps.host.call("goals.checkpoint", {
           sessionId: deps.sessionId,
           runId: modeTurn.runId,
+          turnId,
           ...(params.note ? { note: params.note } : {}),
           ...(params.resumeInMinutes !== undefined ? { resumeInMinutes: params.resumeInMinutes } : {}),
         });

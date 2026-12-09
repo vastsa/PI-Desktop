@@ -92,6 +92,8 @@ export type GoalClearResult = { ok: true };
 export type GoalCheckpointRequest = {
   sessionId: string;
   runId: string;
+  /** The turn currently holding the run's claim; the Host checks it. */
+  turnId: string;
   /** What this turn got done; stored as the goal's `lastNote` when given. */
   note?: string;
   /** 1..1440. The only way the Host learns when to come back. */

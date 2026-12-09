@@ -177,6 +177,9 @@ where
 pub struct CheckpointParams {
     pub session_id: String,
     pub run_id: String,
+    /// The turn holding the run's claim. The Host refuses a checkpoint from
+    /// any other turn, just as `modes.completeStage` does.
+    pub turn_id: String,
     /// What this turn got done; it becomes the goal's `last_note`. An omitted
     /// note leaves the stored one alone.
     #[serde(default)]

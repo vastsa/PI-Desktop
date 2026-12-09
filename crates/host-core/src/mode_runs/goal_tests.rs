@@ -46,6 +46,7 @@ fn checkpoint(
     fx: &Fixture,
     session_id: &str,
     run_id: &str,
+    turn_id: &str,
     note: Option<&str>,
     resume_in_minutes: Option<i64>,
 ) -> anyhow::Result<session_goals::GoalCheckpoint> {
@@ -54,6 +55,7 @@ fn checkpoint(
         CheckpointParams {
             session_id: session_id.into(),
             run_id: run_id.into(),
+            turn_id: turn_id.into(),
             note: note.map(str::to_string),
             resume_in_minutes,
         },
@@ -97,9 +99,19 @@ fn a_checkpoint_mirrors_usage_pauses_the_run_and_schedules_the_resumption() {
     // One finished turn is what the goal must count.
     let settled = settle(&fx, &run, "t1", TurnOutcome::Completed);
     assert!(settled.continue_run);
+    let claimed = claim(&fx, &settled.run, "t1", Origin::Host);
+    assert!(claimed.claimed);
     let before = now_ms();
 
-    let checked = checkpoint(&fx, &sid, &run.id, Some("waiting for the build"), Some(30)).unwrap();
+    let checked = checkpoint(
+        &fx,
+        &sid,
+        &run.id,
+        "t1",
+        Some("waiting for the build"),
+        Some(30),
+    )
+    .unwrap();
     assert_eq!(checked.run.state, RunState::Paused);
     assert_eq!(checked.goal.turns_used, 1);
     assert_eq!(checked.goal.tokens_used, 100);
@@ -112,8 +124,10 @@ fn a_checkpoint_mirrors_usage_pauses_the_run_and_schedules_the_resumption() {
         "due {due} is not 30 minutes after {before}"
     );
 
-    // The same run cannot count its usage twice, and no deadline means never.
-    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    // The same turn can checkpoint again after the Host resumes its run.
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!(again.goal.turns_used, 1);
     assert_eq!(again.goal.tokens_used, 100);
     assert_eq!(again.goal.next_due_at, None);
@@ -124,15 +138,19 @@ fn checkpoints_on_the_same_run_count_the_usage_once() {
     let fx = fixture();
     let sid = goal_session(&fx);
     let run = start_run(&fx, &sid, "t1").run;
-    settle(&fx, &run, "t1", TurnOutcome::Completed);
+    let settled = settle(&fx, &run, "t1", TurnOutcome::Completed);
+    let claimed = claim(&fx, &settled.run, "t1", Origin::Host);
+    assert!(claimed.claimed);
 
-    let first = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let first = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!((first.goal.turns_used, first.goal.tokens_used), (1, 100));
     assert_eq!(first.goal.run_base_turns, 1);
     assert_eq!(first.goal.run_base_tokens, 100);
     assert_eq!(first.goal.last_run_id.as_deref(), Some(run.id.as_str()));
 
-    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!((again.goal.turns_used, again.goal.tokens_used), (1, 100));
     assert_eq!(again.goal.run_base_turns, 1);
     assert_eq!(again.goal.run_base_tokens, 100);
@@ -145,8 +163,10 @@ fn a_new_run_adds_its_usage_to_the_goal_cumulative_total() {
     let sid = goal_session(&fx);
 
     let first_run = start_run(&fx, &sid, "a1").run;
-    settle(&fx, &first_run, "a1", TurnOutcome::Completed);
-    let first = checkpoint(&fx, &sid, &first_run.id, None, None).unwrap();
+    let settled = settle(&fx, &first_run, "a1", TurnOutcome::Completed);
+    let claimed = claim(&fx, &settled.run, "a1", Origin::Host);
+    assert!(claimed.claimed);
+    let first = checkpoint(&fx, &sid, &first_run.id, "a1", None, None).unwrap();
     assert_eq!(first.goal.turns_used, 1);
 
     let paused = open_run(&fx.db, &sid).unwrap().unwrap();
@@ -162,8 +182,10 @@ fn a_new_run_adds_its_usage_to_the_goal_cumulative_total() {
     let claimed = claim(&fx, &settled.run, "b3", Origin::Host);
     let settled = settle(&fx, &claimed.run, "b3", TurnOutcome::Completed);
     assert_eq!(settled.run.rounds_completed, 3);
+    let claimed = claim(&fx, &settled.run, "b3", Origin::Host);
+    assert!(claimed.claimed);
 
-    let second = checkpoint(&fx, &sid, &second_run.id, None, None).unwrap();
+    let second = checkpoint(&fx, &sid, &second_run.id, "b3", None, None).unwrap();
     // A new run's counters start at zero: its three turns must be added to the
     // one already counted for run A, not compared against the goal's total.
     assert_eq!(second.goal.turns_used, 4);
@@ -181,8 +203,10 @@ fn usage_below_the_run_baseline_never_rewinds_the_goal() {
     let fx = fixture();
     let sid = goal_session(&fx);
     let run = start_run(&fx, &sid, "t1").run;
-    settle(&fx, &run, "t1", TurnOutcome::Completed);
-    let first = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let settled = settle(&fx, &run, "t1", TurnOutcome::Completed);
+    let claimed = claim(&fx, &settled.run, "t1", Origin::Host);
+    assert!(claimed.claimed);
+    let first = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     let before = (
         first.goal.turns_used,
         first.goal.tokens_used,
@@ -199,7 +223,9 @@ fn usage_below_the_run_baseline_never_rewinds_the_goal() {
         )
         .unwrap();
 
-    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!(
         (
             again.goal.turns_used,
@@ -225,7 +251,15 @@ fn a_checkpoint_stores_its_note_and_keeps_the_previous_one_when_omitted() {
         None
     );
 
-    let checked = checkpoint(&fx, &sid, &run.id, Some("waiting for the build"), Some(5)).unwrap();
+    let checked = checkpoint(
+        &fx,
+        &sid,
+        &run.id,
+        "t1",
+        Some("waiting for the build"),
+        Some(5),
+    )
+    .unwrap();
     assert_eq!(
         checked.goal.last_note.as_deref(),
         Some("waiting for the build")
@@ -242,12 +276,16 @@ fn a_checkpoint_stores_its_note_and_keeps_the_previous_one_when_omitted() {
     );
 
     // An omitted or blank note keeps the last statement instead of clearing it.
-    let again = checkpoint(&fx, &sid, &run.id, None, None).unwrap();
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    let again = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap();
     assert_eq!(
         again.goal.last_note.as_deref(),
         Some("waiting for the build")
     );
-    let blank = checkpoint(&fx, &sid, &run.id, Some("   "), None).unwrap();
+    let paused = open_run(&fx.db, &sid).unwrap().unwrap();
+    control_run(&fx, &paused, ControlAction::Resume).unwrap();
+    let blank = checkpoint(&fx, &sid, &run.id, "t1", Some("   "), None).unwrap();
     assert_eq!(
         blank.goal.last_note.as_deref(),
         Some("waiting for the build")
@@ -255,28 +293,54 @@ fn a_checkpoint_stores_its_note_and_keeps_the_previous_one_when_omitted() {
 }
 
 #[test]
-fn a_checkpoint_needs_an_active_goal_and_its_own_open_run() {
+fn a_checkpoint_needs_an_active_goal_and_its_own_open_claimed_run() {
     let fx = fixture();
     let without_goal = session(&fx, "agent");
     configure(&fx.db, &without_goal, "goal", Some(&goal_snapshot())).unwrap();
     let run = start_run(&fx, &without_goal, "t1").run;
-    let error = checkpoint(&fx, &without_goal, &run.id, None, None).unwrap_err();
+    let error = checkpoint(&fx, &without_goal, &run.id, "t1", None, None).unwrap_err();
     assert_eq!(code(&error), "GOAL_NOT_FOUND");
 
     let sid = goal_session(&fx);
     let other = start_run(&fx, &sid, "t1").run;
-    let error = checkpoint(&fx, &sid, "no-such-run", None, None).unwrap_err();
+    let error = checkpoint(&fx, &sid, "no-such-run", "t1", None, None).unwrap_err();
     assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
     // Another session's run is not this goal's run.
     let foreign = session(&fx, "agent");
     configure(&fx.db, &foreign, "goal", Some(&goal_snapshot())).unwrap();
     let foreign_run = start_run(&fx, &foreign, "t1").run;
-    let error = checkpoint(&fx, &sid, &foreign_run.id, None, None).unwrap_err();
+    let error = checkpoint(&fx, &sid, &foreign_run.id, "t1", None, None).unwrap_err();
     assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
     // A closed run leaves the goal without a resumption.
     control_run(&fx, &other, ControlAction::Stop).unwrap();
-    let error = checkpoint(&fx, &sid, &other.id, None, None).unwrap_err();
-    assert_eq!(code(&error), "MODE_RUN_NOT_FOUND");
+    let error = checkpoint(&fx, &sid, &other.id, "t1", None, None).unwrap_err();
+    assert_eq!(code(&error), "MODE_CLAIM_MISMATCH");
+}
+
+#[test]
+fn a_checkpoint_from_another_turn_is_refused() {
+    let fx = fixture();
+    let sid = goal_session(&fx);
+    let run = start_run(&fx, &sid, "t1").run;
+    // A settled turn no longer holds the claim; an injected conversation turn
+    // must not be able to park this run or set a resumption timer.
+    settle(&fx, &run, "t1", TurnOutcome::Completed);
+    let error = checkpoint(&fx, &sid, &run.id, "t2", Some("checkpoint"), Some(15)).unwrap_err();
+    assert_eq!(code(&error), "MODE_CLAIM_MISMATCH");
+    let open = open_run(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(open.state, RunState::Running, "the run keeps running");
+    let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(goal.next_due_at, None, "no timer was scheduled");
+    assert_eq!(goal.last_note, None, "no note was stored");
+
+    // A new turn that really owns the claim is accepted.
+    let claimed = claim(&fx, &open, "t2", Origin::Host);
+    assert!(claimed.claimed, "the fresh turn must hold the run claim");
+    let checked = checkpoint(&fx, &sid, &run.id, "t2", Some("checkpoint"), Some(15)).unwrap();
+    assert_eq!(checked.run.state, RunState::Paused);
+    assert_eq!(checked.goal.last_note.as_deref(), Some("checkpoint"));
+    assert!(checked.goal.next_due_at.is_some());
+    drop(claimed);
 }
 
 #[test]
@@ -286,7 +350,7 @@ fn a_paused_goal_cannot_be_checkpointed() {
     let run = start_run(&fx, &sid, "t1").run;
     let goal = session_goals::read_goal(&fx.db, &sid).unwrap().unwrap();
     session_goals::set_goal_status(&fx.db, &sid, GoalStatus::Paused, goal.revision).unwrap();
-    let error = checkpoint(&fx, &sid, &run.id, None, None).unwrap_err();
+    let error = checkpoint(&fx, &sid, &run.id, "t1", None, None).unwrap_err();
     assert_eq!(code(&error), "GOAL_NOT_FOUND");
 }
 
@@ -297,10 +361,10 @@ fn a_checkpoint_validates_its_note_and_its_resume_window() {
     let run = start_run(&fx, &sid, "t1").run;
 
     let long = "x".repeat(session_goals::MAX_NOTE_CHARS + 1);
-    let error = checkpoint(&fx, &sid, &run.id, Some(&long), None).unwrap_err();
+    let error = checkpoint(&fx, &sid, &run.id, "t1", Some(&long), None).unwrap_err();
     assert_eq!(code(&error), "GOAL_INVALID_ARGUMENT");
     for minutes in [0, session_goals::MAX_RESUME_MINUTES + 1] {
-        let error = checkpoint(&fx, &sid, &run.id, None, Some(minutes)).unwrap_err();
+        let error = checkpoint(&fx, &sid, &run.id, "t1", None, Some(minutes)).unwrap_err();
         assert_eq!(code(&error), "GOAL_INVALID_ARGUMENT");
     }
     // Nothing was written: the run still runs, no deadline is pending and the
