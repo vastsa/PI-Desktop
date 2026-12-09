@@ -580,3 +580,154 @@ fn only_list_items_count_as_acceptance_criteria() {
     assert_eq!(items.criteria_count, 3);
     assert!(items.is_insufficient());
 }
+
+#[test]
+fn every_status_transition_clears_the_pending_due_time() {
+    let fx = fixture();
+    let session = new_session(&fx);
+    let goal = start(&fx, &session, "Objective");
+    // Pause clears the timer; resuming does not inherit the old one.
+    set_goal_next_due(&fx.db, &session, Some(1_000)).unwrap();
+    let paused = set_goal_status(&fx.db, &session, GoalStatus::Paused, goal.revision).unwrap();
+    assert_eq!(paused.next_due_at, None);
+    assert_eq!(
+        read_goal(&fx.db, &session).unwrap().unwrap().next_due_at,
+        None
+    );
+
+    let active = set_goal_status(&fx.db, &session, GoalStatus::Active, paused.revision).unwrap();
+    assert_eq!(active.next_due_at, None);
+    assert!(list_due_goals(&fx.db, 10_000, 10).unwrap().is_empty());
+
+    // Closing from active also cancels a pending timer.
+    set_goal_next_due(&fx.db, &session, Some(2_000)).unwrap();
+    assert_eq!(list_due_goals(&fx.db, 10_000, 10).unwrap().len(), 1);
+    let achieved =
+        set_goal_status(&fx.db, &session, GoalStatus::Achieved, active.revision).unwrap();
+    assert_eq!(achieved.next_due_at, None);
+    assert!(list_due_goals(&fx.db, 10_000, 10).unwrap().is_empty());
+
+    // The same holds when closing from paused.
+    let replacement = start(&fx, &session, "Replacement");
+    set_goal_next_due(&fx.db, &session, Some(3_000)).unwrap();
+    let paused =
+        set_goal_status(&fx.db, &session, GoalStatus::Paused, replacement.revision).unwrap();
+    assert_eq!(paused.next_due_at, None);
+    set_goal_next_due(&fx.db, &session, Some(4_000)).unwrap();
+    let abandoned =
+        set_goal_status(&fx.db, &session, GoalStatus::Abandoned, paused.revision).unwrap();
+    assert_eq!(abandoned.next_due_at, None);
+    assert!(list_due_goals(&fx.db, 10_000, 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_usage_settlement_leaves_the_goal_untouched() {
+    let fx = fixture();
+    let session = new_session(&fx);
+    let goal = start(&fx, &session, "Objective");
+    // Force the baseline write of a checkpoint-like settlement to fail after
+    // the usage update: a read-only connection refuses both statements, and
+    // the transaction must not leave a half-written counter.
+    fx.db
+        .conn()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+    let result = (|| -> anyhow::Result<()> {
+        let tx = fx.db.conn().unchecked_transaction()?;
+        repository::add_usage(&tx, &session, 3, 300, 30)?;
+        repository::set_usage_baseline(&tx, &session, "run-1", 3, 300, 30)?;
+        tx.commit()?;
+        Ok(())
+    })();
+    assert!(result.is_err());
+    fx.db
+        .conn()
+        .pragma_update(None, "query_only", false)
+        .unwrap();
+    let current = read_goal(&fx.db, &session).unwrap().unwrap();
+    assert_eq!(
+        (current.turns_used, current.tokens_used, current.elapsed_ms),
+        (0, 0, 0)
+    );
+    assert_eq!(current.last_run_id, goal.last_run_id);
+    assert_eq!(current.revision, goal.revision);
+}
+
+#[test]
+fn pausing_and_resuming_the_goal_pauses_and_resumes_its_open_run() {
+    use crate::mode_runs::{self, StartParams};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let session = sessions::create_session(
+        &db,
+        Some("Goal".into()),
+        Some("goal".into()),
+        None,
+        None,
+        Some(workspace.to_string_lossy().into_owned()),
+    )
+    .unwrap()
+    .id;
+    let snapshot = serde_json::json!({
+        "version": 1, "id": "goal", "label": "Goal", "description": "",
+        "permission": "agent", "prompt": "", "source": "builtin",
+        "artifacts": [{ "id": "goal", "path": ".pi/goals/{{run.id}}.md",
+                        "requiredHeadings": ["Objective"] }],
+        "budget": { "maxTurns": 10, "maxTokens": null },
+        "returnTo": "agent",
+        "stages": [{ "id": "work", "permission": "agent", "loop": true }],
+    });
+    let prepared = mode_runs::prepare_session_mode(&db, &session, "goal", Some(&snapshot)).unwrap();
+    mode_runs::store_session_snapshot(&db, &prepared).unwrap();
+    sessions::configure_session_with_mode_snapshot(
+        &db,
+        &session,
+        "goal",
+        None,
+        None,
+        None,
+        None,
+        None,
+        prepared.snapshot_hash(),
+    )
+    .unwrap();
+    mode_runs::configure_session_mode(&db, prepared).unwrap();
+    let run = mode_runs::start(
+        &db,
+        &workspace,
+        StartParams {
+            session_id: session.clone(),
+            input: "work".into(),
+            turn_id: "t1".into(),
+        },
+    )
+    .unwrap()
+    .run;
+    let goal = start_goal(&db, &session, "Objective", None, budget(Some(5))).unwrap();
+
+    let paused = set_goal_status(&db, &session, GoalStatus::Paused, goal.revision).unwrap();
+    assert_eq!(
+        mode_runs::open_run(&db, &session).unwrap().unwrap().state,
+        crate::mode_runs::RunState::Paused,
+        "pausing the goal must pause its open run"
+    );
+    let resumed = set_goal_status(&db, &session, GoalStatus::Active, paused.revision).unwrap();
+    assert_eq!(
+        mode_runs::open_run(&db, &session).unwrap().unwrap().state,
+        crate::mode_runs::RunState::Running,
+        "resuming the goal must resume its paused run"
+    );
+    // Closing leaves the run alone, but the goal has no pending timer.
+    set_goal_next_due(&db, &session, Some(10_000)).unwrap();
+    let closed = set_goal_status(&db, &session, GoalStatus::Achieved, resumed.revision).unwrap();
+    assert_eq!(closed.next_due_at, None);
+    assert_eq!(
+        mode_runs::open_run(&db, &session).unwrap().unwrap().state,
+        crate::mode_runs::RunState::Running,
+        "closing does not forcibly stop an open run"
+    );
+    drop(run);
+}

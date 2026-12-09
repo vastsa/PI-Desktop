@@ -330,7 +330,7 @@ impl Database {
             super::session_collaboration_migration::migrate_batches(&conn, path)?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 36 {
+        if (36..=37).contains(&version) {
             super::session_goal_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };

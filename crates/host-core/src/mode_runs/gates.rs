@@ -233,16 +233,28 @@ fn persist(
     Ok(())
 }
 
+/// The ownership and claim half of [`claimed_run`]. Shared with the goal
+/// checkpoint so both callers enforce exactly the same rule.
+pub(crate) fn claimed_run_only(
+    db: &Database,
+    session_id: &str,
+    run_id: &str,
+    turn_id: &str,
+) -> Result<ModeRun> {
+    let run = repository::owned(db.conn(), session_id, run_id)?;
+    if run.state != RunState::Running || !run.claimed_by(turn_id) {
+        return Err(mode_error("MODE_CLAIM_MISMATCH"));
+    }
+    Ok(run)
+}
+
 fn claimed_run(
     db: &Database,
     session_id: &str,
     run_id: &str,
     turn_id: &str,
 ) -> Result<(ModeRun, ModeDefinition)> {
-    let run = repository::owned(db.conn(), session_id, run_id)?;
-    if run.state != RunState::Running || !run.claimed_by(turn_id) {
-        return Err(mode_error("MODE_CLAIM_MISMATCH"));
-    }
+    let run = claimed_run_only(db, session_id, run_id, turn_id)?;
     if repository::session_mode_row(db.conn(), session_id)?.is_none() {
         return Err(mode_error("MODE_SESSION_NOT_FOUND"));
     }

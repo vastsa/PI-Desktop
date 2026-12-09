@@ -61,6 +61,7 @@ describe(GOAL_CHECKPOINT_TOOL_NAME, () => {
     expect(host.call).toHaveBeenCalledWith("goals.checkpoint", {
       sessionId: "session-1",
       runId: "run-1",
+      turnId: "turn-1",
       note: "build running",
       resumeInMinutes: 15,
     });
@@ -76,6 +77,7 @@ describe(GOAL_CHECKPOINT_TOOL_NAME, () => {
     expect(host.call).toHaveBeenCalledWith("goals.checkpoint", {
       sessionId: "session-1",
       runId: "run-1",
+      turnId: "turn-1",
       note: "waiting on the user",
     });
     expect(text(result)).toContain("without a timer");

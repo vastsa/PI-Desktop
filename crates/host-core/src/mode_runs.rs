@@ -26,10 +26,11 @@ pub use engine::{
     reset_goal_input, resolve, settle_turn, start, start_goal, store_session_snapshot, update,
     verify_gate_command, PreparedMode,
 };
+pub(crate) use gates::claimed_run_only;
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
 pub use model::{
-    CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, SessionParams,
-    StartParams,
+    CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, RunState,
+    SessionParams, StartParams,
 };
 pub use policy::{authorization, tool_policy, tool_policy_conn, Authorization, ToolPolicy};
 pub use return_mode::settle_return;

@@ -55,16 +55,56 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// v37 adds goals without touching a single existing row: a session that never
-/// starts a goal keeps exactly the behavior it had before this version.
+/// The three `run_base_*` columns travelled in the first v37 build. A database
+/// stamped v37 before that build shipped has the table but not the columns, so
+/// adding them is part of opening it — `user_version` alone cannot prove the
+/// columns exist.
+const RUN_BASE_COLUMNS: &[(&str, &str)] = &[
+    (
+        "run_base_turns",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (run_base_turns >= 0)",
+    ),
+    (
+        "run_base_tokens",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (run_base_tokens >= 0)",
+    ),
+    (
+        "run_base_elapsed_ms",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (run_base_elapsed_ms >= 0)",
+    ),
+];
+
+fn add_missing_run_base_columns(tx: &Transaction<'_>) -> Result<()> {
+    for (name, definition) in RUN_BASE_COLUMNS {
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_goal_state') WHERE name = ?1)",
+            [name],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute(
+                &format!("ALTER TABLE session_goal_state ADD COLUMN {name} {definition}"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// v36 -> v37 adds goals without touching a single existing row; an already
+/// stamped v37 database only receives any missing `run_base_*` column. A
+/// session that never starts a goal keeps exactly the behavior it had before
+/// this version.
 pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let backup = create_migration_backup(conn, path, 36)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let backup = create_migration_backup(conn, path, version)?;
     let tx = conn.unchecked_transaction()?;
     initialize(&tx)?;
+    add_missing_run_base_columns(&tx)?;
     tx.pragma_update(None, "user_version", 37)?;
     tx.commit().with_context(|| {
         format!(
-            "commit schema v36 to v37 session goal migration; backup {} remains",
+            "commit schema v{version} to v37 session goal migration; backup {} remains",
             backup.display()
         )
     })?;
@@ -316,5 +356,76 @@ mod tests {
             .err()
             .expect("future schema must be refused");
         assert!(error.to_string().contains("is newer than supported"));
+    }
+
+    /// The first v37 build stamped the database without adding `run_base_*`.
+    /// Reopening that file must add the three columns in place, preserve its
+    /// goal row, and keep the version at 37.
+    #[test]
+    fn schema_37_without_run_base_columns_is_repaired_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        {
+            let db = Database::open(&path).unwrap();
+            db.conn()
+                .execute_batch(
+                    "INSERT INTO sessions(id,created_at,updated_at) VALUES ('s',1,1);
+                     INSERT INTO session_goal_state(session_id,objective,status,created_at,updated_at)
+                       VALUES ('s','Ship it','active',1,1);",
+                )
+                .unwrap();
+            for column in ["run_base_turns", "run_base_tokens", "run_base_elapsed_ms"] {
+                db.conn()
+                    .execute(
+                        &format!("ALTER TABLE session_goal_state DROP COLUMN {column}"),
+                        [],
+                    )
+                    .unwrap();
+            }
+        }
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(version(&conn), 37);
+        for column in ["run_base_turns", "run_base_tokens", "run_base_elapsed_ms"] {
+            let present: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_goal_state') WHERE name = ?1)",
+                    [column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!present, "fixture must lack {column}");
+        }
+        drop(conn);
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(version(db.conn()), 37);
+        for column in ["run_base_turns", "run_base_tokens", "run_base_elapsed_ms"] {
+            let present: bool = db
+                .conn()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_goal_state') WHERE name = ?1)",
+                    [column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(present, "{column} was not restored");
+        }
+        let (objective, status, turns): (String, String, i64) = db
+            .conn()
+            .query_row(
+                "SELECT objective, status, run_base_turns FROM session_goal_state WHERE session_id = 's'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (objective.as_str(), status.as_str(), turns),
+            ("Ship it", "active", 0)
+        );
+
+        // A second open with all columns present is a no-op.
+        drop(db);
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(version(reopened.conn()), 37);
     }
 }
