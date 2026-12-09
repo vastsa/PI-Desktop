@@ -207,6 +207,28 @@ test("a replay request is one id and one clear settles it", () => {
   assert.equal(cycles, 1, "one clear settles the request");
 });
 
+test("the stack ships eight cards in the order the release describes", () => {
+  const copy = content.resolveUpdateCards(newest, "en").copy;
+  assert.deepEqual(
+    copy.cards.map((card) => card.id),
+    [
+      "composer-metrics",
+      "thinking-excerpt",
+      "session-goal",
+      "recent-sessions-shape",
+      "browser-tab-mute",
+      "file-manager-0-14",
+      "memory-page-read-first",
+      "memory-compaction",
+    ],
+  );
+  // Only the sidebar slice needs the taller crop.
+  assert.deepEqual(
+    copy.cards.filter((card) => card.roomy).map((card) => card.id),
+    ["recent-sessions-shape"],
+  );
+});
+
 test("the shipped release resolves in the requested locale and falls back", () => {
   const english = content.resolveUpdateCards(newest, "en");
   assert.ok(english);
@@ -254,6 +276,51 @@ test("cards carry prose, a destination, and the credit for what landed them", ()
     }
     if (target.kind === "plugin") assert.match(target.ref, /^[\w.-]+\/[\w.-]+$/);
     if (target.kind === "settings") assert.ok(target.tab.trim());
+  }
+});
+
+test("cards that carry switches write the real settings", async () => {
+  const previews = await read("../src/features/updates/UpdateCardPreviews.tsx");
+  const liveSettings = await read("../src/features/updates/use-live-card-settings.ts");
+
+  // One writer, optimistic with a rollback: a card must never invent a copy of
+  // the setting or swallow a failed save.
+  assert.match(liveSettings, /useAppStore\.setState\(\{ settings: next \}\)/);
+  assert.match(liveSettings, /useAppStore\.setState\(\{ settings: previous \}\)/);
+  assert.match(liveSettings, /await api\.setSettings\(next\)/);
+
+  // The reasoning card flips both shipped switches and replays its run.
+  assert.match(previews, /writeSettings\(\{ showThinking: !showThinking \}\)/);
+  assert.match(previews, /writeSettings\(\{ autoCollapseThinking: !foldFinished \}\)/);
+  assert.match(previews, /t\("settings\.showThinking"\)/);
+  assert.match(previews, /t\("settings\.autoCollapseThinking"\)/);
+
+  // The sidebar card is the section beside the two settings that shape it.
+  assert.match(previews, /writeSettings\(\{ recentSessionsPageSize: next \}\)/);
+  assert.match(previews, /writeSettings\(\{ sidebarRecentSessionsFoldable: !foldable \}\)/);
+  assert.match(previews, /t\("settings\.sidebarRecentSessionsFoldable"\)/);
+  assert.match(previews, /t\("nav\.loadMoreCount"/);
+
+  // A running turn turns the composer's send affordance into the stop button.
+  assert.match(previews, /update-card-composer-send\$\{running \? " is-stop" : ""\}/);
+  assert.match(previews, /running \? <IconStop size=\{14\} \/> : <IconArrowUp size=\{14\} \/>/);
+});
+
+test("every locale renames the fold setting, none keeps the old key", async () => {
+  const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "pt-BR", "tr"];
+  for (const locale of locales) {
+    const catalog = await read(`../../../packages/i18n/src/locales/${locale}/index.ts`);
+    assert.match(
+      catalog,
+      /sidebarRecentSessionsFoldable: /,
+      `${locale} ships the fold permission`,
+    );
+    assert.match(catalog, /sidebarRecentSessionsFoldableDesc: /, `${locale} explains it`);
+    assert.doesNotMatch(
+      catalog,
+      /sidebarRecentSessionsCollapsed/,
+      `${locale} dropped the old folded-by-default key`,
+    );
   }
 });
 

@@ -176,11 +176,7 @@ function ComposerPreview({
           <span
             className={`update-card-composer-send${running ? " is-stop" : ""}`}
             data-mode={running ? "stop" : "send"}
-            aria-label={
-              running
-                ? t("chat.stopGenerating")
-                : t("updateCards.sendPreview", { defaultValue: "Send" })
-            }
+            aria-label={running ? t("chat.stopGenerating") : t("chat.send")}
           >
             {running ? <IconStop size={14} /> : <IconArrowUp size={14} />}
           </span>
