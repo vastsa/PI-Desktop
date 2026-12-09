@@ -35,6 +35,11 @@ export async function executeScheduledTask(options: {
 export function createScheduledRunner(options: {
   getHost: () => Host | null;
   execute: (id: string) => Promise<unknown>;
+  /**
+   * Due autonomous goals (issue #1995). The same tick owns both, so no second
+   * timer exists; a goal failure is reported and never stops the tasks.
+   */
+  resumeGoals?: () => Promise<unknown>;
   report: (error: unknown) => void;
 }) {
   let stopped = false;
@@ -47,28 +52,39 @@ export function createScheduledRunner(options: {
     if (!host) return;
     polling = true;
     try {
-      const { ids } = await host.call<{ ids: string[] }>("scheduled.due");
-      for (const id of ids) {
-        if (stopped || options.getHost() !== host) break;
-        if (dispatches.get(id)?.host === host) continue;
-        const owner = { host };
-        dispatches.set(id, owner);
-        // Polling owns admission requests, not the duration of prompt setup.
-        // Host remains authoritative for enabled/due/overlap checks. Keep a
-        // local owner until setup settles so another poll cannot dispatch the
-        // same task while its admission request is still in flight.
-        void (async () => {
-          try {
-            await options.execute(id);
-          } catch (error) {
-            options.report(error);
-          } finally {
-            if (dispatches.get(id) === owner) dispatches.delete(id);
-          }
-        })();
+      try {
+        const { ids } = await host.call<{ ids: string[] }>("scheduled.due");
+        for (const id of ids) {
+          if (stopped || options.getHost() !== host) break;
+          if (dispatches.get(id)?.host === host) continue;
+          const owner = { host };
+          dispatches.set(id, owner);
+          // Polling owns admission requests, not the duration of prompt setup.
+          // Host remains authoritative for enabled/due/overlap checks. Keep a
+          // local owner until setup settles so another poll cannot dispatch the
+          // same task while its admission request is still in flight.
+          void (async () => {
+            try {
+              await options.execute(id);
+            } catch (error) {
+              options.report(error);
+            } finally {
+              if (dispatches.get(id) === owner) dispatches.delete(id);
+            }
+          })();
+        }
+      } catch (error) {
+        options.report(error);
       }
-    } catch (error) {
-      options.report(error);
+      // Due goals are polled from the same tick: one timer, one place that
+      // decides what the Host asked to run (issue #1995).
+      if (options.resumeGoals && !stopped && options.getHost() === host) {
+        try {
+          await options.resumeGoals();
+        } catch (error) {
+          options.report(error);
+        }
+      }
     } finally {
       polling = false;
     }

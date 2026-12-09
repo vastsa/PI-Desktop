@@ -3,6 +3,7 @@ import {
   readMainModule,
 } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -30,6 +31,19 @@ test("the tray icon resolves through the packaged resource path", () => {
     /join\(app\.getAppPath\(\), "build", "icon\.png"\)/,
   );
   assert.match(mainSource, /app\.isPackaged\s*\n?\s*\?\s*process\.resourcesPath/);
+});
+
+test("Windows and Linux trays use the cropped tray asset in every build", () => {
+  // icon.png keeps transparent margins for the app icon; in a 16-32px tray
+  // slot they shrink the mark below its neighbors (issue #2818).
+  const desktopRoot = new URL("../", import.meta.url);
+  const packageJson = JSON.parse(readFileSync(new URL("package.json", desktopRoot), "utf8"));
+  const trayResource = packageJson.build.extraResources.find((entry) => entry.to === "tray-icon.png");
+  assert.equal(trayResource?.from, "build/tray-icon.png");
+  assert.ok(existsSync(new URL("build/tray-icon.png", desktopRoot)));
+  const devElectron = readFileSync(new URL("../../scripts/dev-electron.mjs", desktopRoot), "utf8");
+  assert.match(devElectron, /trayIconPath: join\(DESKTOP_ROOT, "build", "tray-icon\.png"\)/);
+  assert.doesNotMatch(mainSource, /"icon\.png"/);
 });
 
 test("choosing quit never destroys the resident tray", () => {

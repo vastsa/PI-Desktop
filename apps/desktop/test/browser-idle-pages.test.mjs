@@ -36,6 +36,10 @@ function harness() {
         loads.push({ target, pane, finish() {
           state = { url: target, title: target, isLoading: false, canGoBack: false, canGoForward: false };
           onState(state); done.resolve(state);
+        }, fail(message = "ERR_INTERNET_DISCONNECTED") {
+          wc = null;
+          state = { url: target, title: "", isLoading: false, canGoBack: false, canGoForward: false, loadError: message };
+          onState(state); done.resolve(null);
         } });
         return done.promise;
       },
@@ -185,6 +189,40 @@ test("navigation on a released page reopens it instead of walking a lost history
   await finishLoad(h);
   h.host.action("back", "A", "one");
   assert.deepEqual(h.actions, ["back"], "a loaded page handles navigation itself");
+});
+
+test("a console read on a released page reopens it and answers what the reopened page logged", async (t) => {
+  const { h, a, cdp } = await hiddenPage(t);
+  h.clock.advance(IDLE_BROWSER_PAGE_MS);
+  assert.equal(h.host.releaseIdlePages(), 1);
+
+  const read = h.host.console(10, "A", "one");
+  await settled();
+  assert.equal(h.loads.length, 3, "the console read reopens the page");
+  assert.equal(h.loads.at(-1).target, "https://a.test/");
+  cdp.logged = ["page A booted"];
+  await finishLoad(h);
+  assert.deepEqual((await read).messages.map((message) => message.text), ["page A booted"]);
+  assert.equal(a.visible, false, "the page reopens hidden");
+});
+
+test("a reopen that fails leaves the page released so the next agent call tries again", async (t) => {
+  const { h } = await hiddenPage(t);
+  h.clock.advance(IDLE_BROWSER_PAGE_MS);
+  assert.equal(h.host.releaseIdlePages(), 1);
+
+  const first = h.host.snapshot("A", "one");
+  await settled();
+  assert.equal(h.loads.length, 3);
+  h.loads.at(-1).fail();
+  await assert.rejects(first, /browser guest is not available/);
+
+  const second = h.host.evaluate("document.title", "A", "one");
+  await settled();
+  assert.equal(h.loads.length, 4, "the next call reopens the page again");
+  assert.equal(h.loads.at(-1).target, "https://a.test/");
+  await finishLoad(h);
+  assert.deepEqual(await second, { expression: "document.title" });
 });
 
 test("pages are swept on a timer that dispose clears", async (t) => {

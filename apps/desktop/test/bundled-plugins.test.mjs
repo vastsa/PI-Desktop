@@ -83,8 +83,8 @@ test("the file manager search panel remains readable in both themes", () => {
 test("the vendored copy stays traceable to its pinned upstream commit and Desktop patches", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
   assert.match(upstream, /Source commit \| `f60a62b04e43223ad6cf99141205c0e0df1d9fee`/);
-  assert.match(upstream, /Bundled version \| `0\.14\.0-pi\.1`/);
-  assert.equal(manifest.version, "0.14.0-pi.1");
+  assert.match(upstream, /Bundled version \| `0\.14\.0-pi\.2`/);
+  assert.equal(manifest.version, "0.14.0-pi.2");
   // Every upstream or locally rebuilt file hashes to its recorded value.
   for (const file of [
     "main.js",
