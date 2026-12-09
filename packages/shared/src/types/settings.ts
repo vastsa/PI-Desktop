@@ -308,6 +308,23 @@ export type AppSettings = {
    */
   sidebarSessionTime?: boolean;
   /**
+   * How many recent sessions the sidebar lists per page (issue #2714).
+   *
+   * Absent means 10, the released page size, so an existing installation keeps
+   * the list it has always shown. The value is an integer in 3..50; a persisted
+   * value that is not a number or falls outside that range reads as 10 rather
+   * than failing the settings read.
+   */
+  recentSessionsPageSize?: number;
+  /**
+   * Fold the sidebar's Recent sessions section (issues #2706 / #2811).
+   *
+   * Absent and `false` keep the section expanded. The fold only hides the rows:
+   * it never changes which sessions exist, the project groups below, or what
+   * the host has running.
+   */
+  sidebarRecentSessionsCollapsed?: boolean;
+  /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released
    * layout. Settings stays reachable regardless: it has no key here.

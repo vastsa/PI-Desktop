@@ -26,6 +26,7 @@ import {
   catalogModelConfigFor,
   type ModelsDevCatalog,
 } from "../models-dev-catalog";
+import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -193,6 +194,10 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
+      // Sidebar Recent-sessions preferences (#2714, #2706 / #2811). The same
+      // shared rule the renderer reads with, so an unusable value falls back to
+      // the shipped default instead of failing the whole settings read.
+      ...normalizeRecentSessionsPreferences(value),
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {

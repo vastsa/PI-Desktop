@@ -1127,6 +1127,10 @@ export const ptBR = {
     sidebarRunningBadge: "Selo de contagem",
     sidebarRunningRail: "Trilho de atividade",
     sidebarSessionTime: "Horário da sessão",
+    sidebarRecentSessionsPageSize: "Conversas recentes por página",
+    sidebarRecentSessionsPageSizeDesc: "Quantas sessões a lista de conversas recentes mostra antes de carregar mais. Padrão: 10.",
+    sidebarRecentSessionsCollapsed: "Iniciar com as conversas recentes recolhidas",
+    sidebarRecentSessionsCollapsedDesc: "A seção abre recolhida. As sessões continuam nos grupos de projeto e podem ser expandidas a qualquer momento.",
     sidebarModules: "Módulos da barra lateral",
     sidebarModule: {
       newTask: "Nova tarefa",

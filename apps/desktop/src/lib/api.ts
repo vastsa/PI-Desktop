@@ -7,6 +7,7 @@ import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
+import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import type {
   ConfigSyncTestInput,
   ConfigSyncTestResult,
@@ -465,6 +466,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
+    // Sidebar Recent-sessions preferences, shared with the main process. An
+    // unusable persisted value reads as the shipped default (#2714, #2811).
+    ...normalizeRecentSessionsPreferences(settings),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
