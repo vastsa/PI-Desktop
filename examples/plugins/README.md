@@ -78,6 +78,41 @@ with `mode: "crash"`, and a chart whose first line is `crash` or `tall`
 Covered by `apps/desktop/test/plugin-ui-slots-lab.test.mjs` and the Electron
 E2E.
 
+## official-enhancements
+
+The plugin the app is used against day to day (catalog id
+`pi.official-enhancements`, 0.14.1), kept here as a reference for a plugin that
+does real work rather than one API at a time:
+
+- `contributes.agentTools` — one `memory` tool whose runtime description is the
+  fixed guidance text, replaced at registration so the manifest stays an
+  install-time summary of the same contract;
+- `contributes.skills` (`skills/memory.md`) and `contributes.agentExtensions`
+  (`agent/memory-policy.mjs`) — the two prompt channels a plugin can reach: a
+  catalog line indexed when the plugin loads, and a `before_agent_start` handler
+  that appends a resident paragraph while the feature's switch is on;
+- `contributes.composerTransforms` — the **Enhance prompt** action;
+- `contributes.commands` — the settings window;
+- a React settings panel built from `src/view/` into the single file a sandboxed
+  page may load (`views/index.html`), and a memory service with its own
+  versioned file, atomic writes, and a compaction path that spends one
+  completion when a level reaches its ceiling.
+
+The panel is generated, so edit `src/view/` and rebuild:
+
+```bash
+cd examples/plugins/official-enhancements && node build.mjs
+```
+
+The same command regenerates `skills/memory.md` and `agent/memory-policy.md`
+from `memory/prompts.js`, so the tool description, the skill and the resident
+policy cannot drift apart. It needs the workspace `esbuild`.
+
+Requires PI-Desktop 0.25.0-beta.2 or newer. `agent.extension` is a high-risk
+grant accepted from local and development installs only; the publisher's
+repository is
+[`Tioit-Wang/pi-plugin-official-enhancements`](https://github.com/Tioit-Wang/pi-plugin-official-enhancements).
+
 ## Templates and additional examples
 
 `panel-basic`, `agent-tool-basic`, `skill-pack`, and `full-demo` are implemented

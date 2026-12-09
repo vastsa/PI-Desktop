@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "id": "pi.official-enhancements",
+  "name": "Official Enhancements",
+  "version": "0.14.1",
+  "description": "Composer suggestions, prompt enhancement, session titles, and optional local memory at user and project levels, with a resident usage policy in the system prompt, independently controlled AI recall and writes, supersession history instead of destructive edits, configurable memory thresholds and compaction model, and automatic compaction when a level reaches its ceiling.",
+  "i18n": {
+    "en": {
+      "name": "Official Enhancements",
+      "description": "Next-message suggestions, prompt enhancement, session titles, and optional local memory.",
+      "safetyNotes": "Reads the tail of the selected conversation to suggest the next message and to name sessions, and writes only inside the plugin's own data directory. Memory stays local. The optional memory policy is a fixed paragraph appended to the system prompt by an agent extension, which runs with the agent's own trust."
+    },
+    "zh-CN": {
+      "name": "官方增强功能",
+      "description": "提供后续消息建议、提示词增强、自动会话标题和可选的本地记忆。",
+      "safetyNotes": "仅读取所选会话的末尾内容用于生成后续消息建议与会话标题，写入范围限于插件自己的数据目录。记忆保存在本地。可选的记忆策略是由 Agent 扩展追加到系统提示词的固定段落，该扩展与 Agent 同权限运行。"
+    }
+  },
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "ui": {
+    "panel": "views/index.html",
+    "title": { "en": "Enhancements", "zh-CN": "增强设置" },
+    "width": 960,
+    "height": 720
+  },
+  "contributes": {
+    "agentTools": [
+      {
+        "name": "memory",
+        "description": "Recall or manage this profile's local memories at user and project level. The plugin replaces this text with its full guidance when the tool registers; this is the install-time summary of the same contract.",
+        "risk": "medium",
+        "planSafeActions": ["recall"],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": { "type": "string", "enum": ["recall", "save", "delete"] },
+            "scope": { "type": "string", "enum": ["all", "user", "project"], "description": "all is recall-only; save/delete require an explicit level." },
+            "query": { "type": "string", "maxLength": 512, "description": "Recall-only lexical query; omit or leave empty to list recent memories." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "title": { "type": "string", "maxLength": 200, "description": "Stable short label. A save reusing a title supersedes the earlier entry at the same level." },
+            "id": { "type": "string", "maxLength": 80 },
+            "expectedRevision": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["action"]
+        }
+      }
+    ],
+    "commands": [
+      {
+        "id": "enhancements.openSettings",
+        "title": "Enhancements: Open Settings",
+        "keywords": ["enhancements", "prediction", "prompt", "增强", "预测", "设置"],
+        "category": "Enhancements"
+      }
+    ],
+    "composerTransforms": [
+      {
+        "id": "enhance",
+        "title": { "en": "Enhance prompt", "zh-CN": "增强提示词" },
+        "undoTitle": { "en": "Undo prompt enhancement", "zh-CN": "撤销提示词增强" }
+      }
+    ],
+    "skills": ["skills/memory.md"],
+    "agentExtensions": ["agent/memory-policy.mjs"]
+  },
+  "permissions": [
+    "ui.panel",
+    "composer.transform",
+    "models.list",
+    "agent.complete",
+    "session.read.all",
+    "session.autoTitle",
+    "composer.suggest",
+    "agent.tool.register",
+    "agent.prompt.inject",
+    "agent.extension"
+  ],
+  "engines": {
+    "piDesktop": ">=0.25.0-beta.2"
+  },
+  "activationEvents": ["onStartup", "onCommand:enhancements.openSettings"]
+}
