@@ -13,7 +13,8 @@ import {
   IconStop,
   IconVolume,
 } from "../../components/icons";
-import { SettingsMenuSelect, SettingsToggle } from "../../components/ui";
+import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
+import { SettingsToggle } from "../../components/ui";
 import {
   RECENT_SESSIONS_PAGE_SIZE_CHOICES,
   resolveRecentSessionsFoldable,

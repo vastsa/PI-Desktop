@@ -295,6 +295,13 @@ test("cards that carry switches write the real settings", async () => {
   assert.match(previews, /t\("settings\.showThinking"\)/);
   assert.match(previews, /t\("settings\.autoCollapseThinking"\)/);
 
+  // The two controls live where they are exported: the build caught this once.
+  assert.match(
+    previews,
+    /import \{ SettingsMenuSelect \} from "\.\.\/\.\.\/components\/settings\/SettingsMenuSelect"/,
+  );
+  assert.match(previews, /import \{ SettingsToggle \} from "\.\.\/\.\.\/components\/ui"/);
+
   // The sidebar card is the section beside the two settings that shape it.
   assert.match(previews, /writeSettings\(\{ recentSessionsPageSize: next \}\)/);
   assert.match(previews, /writeSettings\(\{ sidebarRecentSessionsFoldable: !foldable \}\)/);
