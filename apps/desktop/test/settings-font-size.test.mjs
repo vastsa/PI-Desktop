@@ -22,10 +22,14 @@ test("Appearance card renders a font-size row after the font family picker", () 
   assert.ok(start >= 0, "the Appearance destination is part of the contract");
   const next = settingsPageSource.indexOf("\n/* features/settings/", start + marker.length);
   const appearanceSource = settingsPageSource.slice(start, next === -1 ? undefined : next);
-  const fontFamily = appearanceSource.indexOf("<FontFamilyRow ");
-  const fontSize = appearanceSource.indexOf("<FontSizeRow ");
+  // Two font pickers share the row component: the interface font and the
+  // independent code font. The size row belongs after both of them.
+  const fontFamily = appearanceSource.indexOf("<FontFamilyRow");
+  const lastFontFamily = appearanceSource.lastIndexOf("<FontFamilyRow");
+  const fontSize = appearanceSource.indexOf("<FontSizeRow");
   assert.ok(fontFamily >= 0);
-  assert.ok(fontSize > fontFamily);
+  assert.ok(lastFontFamily > fontFamily, "the code font row sits beside the interface font row");
+  assert.ok(fontSize > lastFontFamily);
 });
 
 test("presets and the scale slider persist AppSettings.fontScale", () => {

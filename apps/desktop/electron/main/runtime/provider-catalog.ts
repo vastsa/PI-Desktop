@@ -165,6 +165,11 @@ export function createProviderCatalogRuntime({
       ? (value as SessionThinkingLevel)
       : "off";
 
+  // A font stack is free text; only a string can be applied, so anything else
+  // (a hand-edited or older settings file) reads as the built-in stack.
+  const normalizeFontStack = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+
   const normalizeSettings = <T>(
     settings: T,
   ): T & { defaultCommandShell: CommandShellId } => {
@@ -201,6 +206,9 @@ export function createProviderCatalogRuntime({
             ),
           }
         : {}),
+      codeFontFamily: normalizeFontStack(
+        (value as T & { codeFontFamily?: unknown }).codeFontFamily,
+      ),
       defaultCommandShell: isCommandShellId(value.defaultCommandShell)
         ? value.defaultCommandShell
         : defaultCommandShellForPlatform(process.platform),
@@ -229,6 +237,7 @@ export function createProviderCatalogRuntime({
       autoCollapseSettledGroups?: unknown;
       autoCollapseThinking?: unknown;
       sessionContextDefaultOpen?: unknown;
+      codeFontFamily?: unknown;
     };
     if (
       Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -240,6 +249,15 @@ export function createProviderCatalogRuntime({
     }
     if (Object.prototype.hasOwnProperty.call(value, "backgroundJobContinuationEnabled") && typeof value.backgroundJobContinuationEnabled !== "boolean") {
       throw Object.assign(new Error("backgroundJobContinuationEnabled is invalid"), { errorCode: "INVALID_ARGUMENT" });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+      value.codeFontFamily !== undefined &&
+      typeof value.codeFontFamily !== "string"
+    ) {
+      throw Object.assign(new Error("codeFontFamily is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "infiniteProviderRetry") &&

@@ -2175,6 +2175,7 @@ sklm: {
     languageAutoDesc: "当前：{{state}}",
     languageSearchPlaceholder: "搜索语言…",
     font: "字体",
+    codeFont: "代码字体",
     fontSystemDefault: "跟随系统",
     fontSystem: "系统",
     fontCustom: "已保存",

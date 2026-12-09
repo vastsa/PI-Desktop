@@ -2197,6 +2197,7 @@ sklm: {
     languageAutoDesc: "현재 {{state}}",
     languageSearchPlaceholder: "언어 검색…",
     font: "글꼴",
+    codeFont: "코드 글꼴",
     fontSystemDefault: "시스템 기본값",
     fontSystem: "시스템",
     fontCustom: "저장됨",

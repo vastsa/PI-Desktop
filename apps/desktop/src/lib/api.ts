@@ -451,6 +451,14 @@ function isTranscriptDisplayModeValue(value: unknown): value is TranscriptDispla
   return value === "flat" || value === "command-first" || value === "fully-folded";
 }
 
+/**
+ * A font stack is stored as free text. Only a string can be applied, so any
+ * other type reads as the built-in stack rather than failing the settings read.
+ */
+function normalizeFontStack(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function normalizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
@@ -481,6 +489,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
+    // A font stack is free text; an unknown type (a hand-edited or older
+    // settings file) reads as the built-in stack instead of failing the read.
+    codeFontFamily: normalizeFontStack(settings.codeFontFamily),
     radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
@@ -558,6 +569,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
     fontScale?: unknown;
+    codeFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
@@ -594,6 +606,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     resolveFontScale({ fontScale: value.fontScale }) !== value.fontScale
   ) {
     throw Object.assign(new Error("fontScale is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+    value.codeFontFamily !== undefined &&
+    typeof value.codeFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("codeFontFamily is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

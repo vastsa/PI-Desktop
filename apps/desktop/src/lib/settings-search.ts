@@ -91,6 +91,7 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.language",
       "settings.languageAuto",
       "settings.font",
+      "settings.codeFont",
       "settings.fontSize",
       "settings.windowTranslucency",
       "settings.windowTranslucencyDesc",
