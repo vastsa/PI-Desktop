@@ -117,6 +117,7 @@ type PluginAppearance = {
   theme: string        // raw preference: "light" | "dark" | "system" | "plugin:<pluginId>:<themeId>"
   base: "light" | "dark" | "system"  // palette the preference resolves to
   locale: string       // active language tag (e.g. "en", "zh-CN")
+  fontScale?: number   // host Appearance type scale (1 = default); absent on older hosts
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null
 }
 ```
@@ -126,6 +127,12 @@ receive live updates on the `appearance:changed` event (below). Plugin processes
 receive the same event on `pi.events`. On hosts older than the channel, the call
 rejects with `UNSUPPORTED`; panels should fall back to the OS preference and
 their own in-panel choice.
+
+`fontScale` is the host's Appearance type scale (D343 / ADR 0180). A docked
+plugin view page is already zoomed by that factor by the host, so a plugin must
+**not** multiply its CSS font sizes or page zoom by it — the same content would
+be scaled twice. Read it only where the surface needs a number instead of CSS:
+canvas, PDF, image, or another non-CSS coordinate space.
 
 `app.getLocale` is the same language tag as `getAppearance().locale`. Plugin-owned
 UI (panels, views, widgets, settings destinations, toasts, runtime command titles)
@@ -1670,9 +1677,12 @@ Delivered today:
   first push.
 - `plugin:settingsChanged` is delivered after edits from the generated Plugins
   settings UI.
-- `appearance:changed` — payload is `PluginAppearance`, sent whenever the app
-  palette or language changes, so a plugin process can relabel live the same way
-  an open panel does (ADR 0280).
+- `appearance:changed` — payload is `PluginAppearance`, sent when that payload
+  actually changes: the palette (preference, contributed theme, or the OS
+  light/dark under `system`), the app language, or the Appearance type scale in
+  `fontScale`. A settings write that touches none of those sends nothing, so a
+  plugin process can relabel and rescale live the same way an open panel does
+  (ADR 0280).
 - `session:modelChanged` — `{ sessionId, modelKey, thinkingLevel }`, sent after
   a successful `session.configure` that changes provider, model, or thinking
   level.
@@ -1922,8 +1932,12 @@ channels, not general host bridge APIs.
 sends the same events to detached panel windows and to docked work-panel views.
 Delivered today:
 
-- `appearance:changed` — payload is the `PluginAppearance` above, sent whenever
-  the app's palette or language changes, so a panel can restyle and relabel live.
+- `appearance:changed` — payload is the `PluginAppearance` above, sent when it
+  actually changes: palette, language, or the Appearance type scale
+  (`fontScale`); an unrelated settings write sends nothing. A panel restyles and
+  relabels live, and redraws its non-CSS surfaces (canvas, PDF, image) with the
+  new `fontScale`. Do not multiply page CSS by it: the host already zoomed the
+  page.
 - `workspace:changed` — payload is the `workspace.get()` object or `null`,
   sent when the open project changes: the primary `path` and `name`, plus
   `projectId` and `roots` when the folder belongs to a project group
