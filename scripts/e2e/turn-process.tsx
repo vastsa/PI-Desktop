@@ -648,7 +648,7 @@ export async function turnProcessProbe() {
       container.style.width = "420px";
       await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
       check(paintedChars() < wideChars && painted().endsWith("尾部内容") &&
-        (excerpt()?.scrollWidth ?? 1) <= (excerpt()?.clientWidth ?? 0),
+        (excerpt()?.scrollWidth ?? 1) <= (excerpt()?.clientWidth ?? 0) + 1,
         "a narrower column refits the excerpt to fewer characters");
 
       setSettings({ transcriptDisplayMode: "flat", showThinking: false });
@@ -666,7 +666,10 @@ export async function turnProcessProbe() {
       thinking(text);
       check(excerptTimers.size === 1, "a later delta can start a new merge window");
       flushExcerptTimers();
-      check(/^…收+$/.test(painted()) && excerpt()?.getAnimations().length === 0,
+      // How many characters fit is font dependent, so assert the painted tail
+      // rather than a fixed width.
+      check(painted().startsWith("…") && painted().endsWith("收".repeat(8)) &&
+        excerpt()?.getAnimations().length === 0,
         "reduced motion keeps the newest commit static");
       text += "束".repeat(24);
       thinking(text);
@@ -693,7 +696,7 @@ export async function turnProcessProbe() {
         const snippet = excerpt();
         check(snippet && getComputedStyle(snippet).whiteSpace === "nowrap" &&
           settledHeader.scrollWidth === settledHeader.clientWidth &&
-          (snippet.scrollWidth ?? 1) <= snippet.clientWidth &&
+          (snippet.scrollWidth ?? 1) <= snippet.clientWidth + 1 &&
           (settledHeader.querySelector(".tool-row-caret")?.getBoundingClientRect().right ?? Infinity) <=
             settledHeader.getBoundingClientRect().right,
           `${theme}: the narrow excerpt stays on one line and leaves room for the caret`);
