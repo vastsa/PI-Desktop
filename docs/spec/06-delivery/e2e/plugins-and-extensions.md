@@ -2298,6 +2298,26 @@ window; opening a normal panel afterward must still work.
 - **Milestone**: M6+
 - **Status**: Unit/source-contract-covered; full UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-SUBAGENT-task-thinking-override
+
+- **Preconditions**: A configured reasoning model is available for delegation,
+  a subagent definition pins one thinking level, and the parent session uses
+  another.
+- **Steps**: 1) Start a `Task` with `thinkingLevel: "high"` while the definition
+  pins `medium` and the parent session is `low`. 2) Inspect the immediate Task
+  result and its lifecycle snapshot. 3) Repeat with `max` on a model whose
+  highest advertised level is `high`. 4) Repeat with `omit`, then resume the
+  settled delegation with a `thinkingLevel` argument.
+- **Expected**: The per-run value wins over the definition and parent levels;
+  unsupported levels clamp to the nearest supported level; `omit` sends no
+  provider override; a resume refuses any thinking-level change; every result
+  exposes the effective level.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, ADR 0202
+- **Acceptance**: B (model configuration) + C (chat/stream) + Quality
+- **Milestone**: M6+
+- **Status**: Unit-covered (`runtime.test.ts`, `subagent.test.ts`); full UI
+  journey Draft (run only in a capable environment when this surface changes)
+
 ## E2E-214: Plugin session import and ownership boundary
 
 - **Preconditions**: A test plugin declares two `contributes.sessionSources`

@@ -1372,4 +1372,22 @@ describe("SubagentRun retries before fallback", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps the Task thinking override when switching to a fallback model", () => {
+    const primary: RuntimeProviderConfig = { ...provider, supportsReasoning: true, supportedThinkingLevels: ["off", "low", "high"] };
+    const backup: RuntimeProviderConfig = { ...provider, id: "backup", modelId: "backup-model", supportsReasoning: true, supportedThinkingLevels: ["off", "low"] };
+    const { run } = createRun({
+      provider: primary,
+      thinkingLevel: "high",
+      thinkingOverride: "low",
+      fallbackModels: [{ key: "backup/backup-model", provider: backup, thinkingLevel: "high" }],
+    });
+    run.streamError = { code: "MODEL_UNAVAILABLE", message: "primary is down" };
+    run.agent.state.messages = [assistantMessage({ content: [], stopReason: "error" })];
+
+    expect(run.useNextModel()).toBe(true);
+    expect(run.provider.id).toBe("backup");
+    expect(run.thinkingLevel).toBe("low");
+    expect(run.agent.state.thinkingLevel).toBe("low");
+  });
 });

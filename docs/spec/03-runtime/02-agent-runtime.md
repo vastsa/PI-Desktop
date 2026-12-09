@@ -1082,7 +1082,7 @@ intentional override.
 job controls belong to the core set, not the on-demand catalog of §7.1.
 Execution requires an agent-level mode or stage:
 
-- `Task(agent, task, description?, model?, resume?, userRequest?, scope?)` — validates its arguments (an
+- `Task(agent, task, description?, model?, thinkingLevel?, resume?, userRequest?, scope?)` — validates its arguments (an
   unknown `agent`, an empty `task`, an unresolvable model pin and a definition
   whose tools are all unavailable each return a tool error explaining the
   failure rather than throwing), starts the delegate **in the background**, and
@@ -1120,8 +1120,14 @@ Execution requires an agent-level mode or stage:
   Explicit global inclusion adds only active, project-authorized definitions;
   private names win. A role pin is not a dispatcher permission: switching away
   from a private role's primary pin requires explicit approval for that task,
-  in addition to model availability. Each fallback may select its own thinking
-  level. Neither the bundle nor a task can change the parent session model.
+  in addition to model availability. Neither the bundle nor a task can change
+  the parent session model.
+  `Task.thinkingLevel` accepts the canonical levels and `omit`. Resolution is
+  `Task.thinkingLevel` → selected model pin level → definition level → parent
+  session level, followed by clamping against the resolved model. `omit` sends
+  no provider override and stays in force across fallback models; otherwise a
+  fallback may select its own pin level. A resume cannot change the thinking
+  level.
   Electron Main keeps the bundle in the catalog and complete Host snapshots.
   The sidecar receives the mode's execution definition without bundle metadata
   on prompt dispatch and run release; resolved skill and subagent catalogs
