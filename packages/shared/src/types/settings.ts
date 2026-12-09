@@ -324,13 +324,15 @@ export type AppSettings = {
    */
   recentSessionsPageSize?: number;
   /**
-   * Fold the sidebar's Recent sessions section (issues #2706 / #2811).
+   * Allow folding the sidebar's Recent sessions section (issues #2706 / #2811).
    *
-   * Absent and `false` keep the section expanded. The fold only hides the rows:
-   * it never changes which sessions exist, the project groups below, or what
-   * the host has running.
+   * Absent and `true` keep the fold control: the heading can fold the section,
+   * and folding only hides the rows — it never changes which sessions exist, the
+   * project groups below, or what the host has running. `false` removes the
+   * control: the heading stays expanded and every row stays listed. The fold
+   * itself is view state, so a section always opens expanded.
    */
-  sidebarRecentSessionsCollapsed?: boolean;
+  sidebarRecentSessionsFoldable?: boolean;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released

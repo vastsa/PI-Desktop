@@ -35,29 +35,33 @@ export function resolveRecentSessionsPageSize(value: unknown): number {
   return whole;
 }
 
-/** Folded section state. Only an explicit `true` folds it. */
-export function resolveSidebarRecentSessionsCollapsed(value: unknown): boolean {
-  return value === true;
+/**
+ * Whether the section may be folded at all. Only an explicit `false` takes the
+ * fold control away: absent, unusable, or older values keep the released
+ * behaviour, where the heading folds and unfolds the list.
+ */
+export function resolveRecentSessionsFoldable(value: unknown): boolean {
+  return value !== false;
 }
 
 /**
  * Both persisted fields at once, for a settings normalizer. The renderer read
  * path (`lib/api.ts`) and the main-process normalizer
  * (`electron/main/runtime/provider-catalog.ts`) call this same function, so the
- * two sides cannot drift on range, rounding, or the fold default.
+ * two sides cannot drift on range, rounding, or the fold permission.
  */
 export function normalizeRecentSessionsPreferences(value: unknown): {
   recentSessionsPageSize: number;
-  sidebarRecentSessionsCollapsed: boolean;
+  sidebarRecentSessionsFoldable: boolean;
 } {
   const fields = (value && typeof value === "object" ? value : {}) as {
     recentSessionsPageSize?: unknown;
-    sidebarRecentSessionsCollapsed?: unknown;
+    sidebarRecentSessionsFoldable?: unknown;
   };
   return {
     recentSessionsPageSize: resolveRecentSessionsPageSize(fields.recentSessionsPageSize),
-    sidebarRecentSessionsCollapsed: resolveSidebarRecentSessionsCollapsed(
-      fields.sidebarRecentSessionsCollapsed,
+    sidebarRecentSessionsFoldable: resolveRecentSessionsFoldable(
+      fields.sidebarRecentSessionsFoldable,
     ),
   };
 }

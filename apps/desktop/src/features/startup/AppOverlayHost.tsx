@@ -2,23 +2,18 @@ import { imageGenerationBindings } from "@pi-desktop/shared";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { providerServesChatModels } from "../../components/settings/default-model";
 import { useAppStore } from "../../stores/app-store";
+import { useAppDialogLayer } from "../app/app-dialog-layer";
 import {
-  type AnnouncementSchedule,
-  announcementShown,
   planStartupGuide,
   resolveAppOverlay,
-  shouldShowAnnouncement,
   STARTUP_GUIDE_VERSION,
   startupGuideFor,
   type StartupGuidePlan,
 } from "./app-overlay-model";
 import {
-  loadAnnouncementRecord,
   loadStartupGuideCompletedVersion,
-  saveAnnouncementRecord,
   saveStartupGuideCompletedVersion,
 } from "./app-overlay-preferences";
-import { hasAnnouncementContent, RELEASE_ANNOUNCEMENT } from "./announcements/catalog";
 import { useStartupGuideRequest } from "./startup-guide-request";
 import type { StartupGuideExit } from "./StartupGuideDialog";
 
@@ -29,9 +24,6 @@ const SettingsDialog = lazy(() =>
 );
 const StartupGuideDialog = lazy(() =>
   import("./StartupGuideDialog").then((module) => ({ default: module.StartupGuideDialog })),
-);
-const AnnouncementDialog = lazy(() =>
-  import("./AnnouncementDialog").then((module) => ({ default: module.AnnouncementDialog })),
 );
 
 /** Whether any configured provider can run a chat model right now. */
@@ -52,14 +44,17 @@ type ActiveGuide = { plan: StartupGuidePlan; source: "auto" | "manual" };
 
 /**
  * Owns the app-level modal overlays and shows at most one of them, by
- * priority: startup guide > release announcement > Settings. A Settings
- * request made while a higher overlay is up stays pending (`settingsOpen`)
- * and opens once they are gone.
+ * priority: startup guide > Settings. A Settings request made while the guide
+ * is up stays pending (`settingsOpen`) and opens once it is gone.
  *
- * The automatic guide and the announcement are decided once, when the shell
- * first becomes interactive (`active`), so the audience cannot change
- * mid-guide. A replay requested from Settings shows the guide for the user's
- * current state and never touches the first-launch marker.
+ * The automatic guide is decided once, when the shell first becomes
+ * interactive (`active`), so the audience cannot change mid-guide. A replay
+ * requested from Settings shows the guide for the user's current state and
+ * never touches the first-launch marker.
+ *
+ * Release notes live in their own surface (features/updates): they are not a
+ * modal, so they do not compete here — they step aside while one of these
+ * dialogs is up and come back afterwards.
  */
 export function AppOverlayHost({ active }: { active: boolean }) {
   const settingsOpen = useAppStore((s) => s.settingsOpen);
@@ -71,7 +66,6 @@ export function AppOverlayHost({ active }: { active: boolean }) {
   const hasUsableModel = useHasUsableModel();
   const [decided, setDecided] = useState(false);
   const [guide, setGuide] = useState<ActiveGuide | null>(null);
-  const [announcement, setAnnouncement] = useState<AnnouncementSchedule | null>(null);
 
   useEffect(() => {
     if (!active || decided) return;
@@ -84,14 +78,6 @@ export function AppOverlayHost({ active }: { active: boolean }) {
       hasUsableModel,
     });
     if (plan) setGuide({ plan, source: "auto" });
-    const schedule = RELEASE_ANNOUNCEMENT;
-    if (
-      schedule &&
-      hasAnnouncementContent(schedule.id) &&
-      shouldShowAnnouncement(schedule, loadAnnouncementRecord())
-    ) {
-      setAnnouncement(schedule);
-    }
   }, [active, decided, hasUsableModel, suppressed]);
 
   // Suppression may arrive after the decision: drop what is showing without
@@ -99,7 +85,6 @@ export function AppOverlayHost({ active }: { active: boolean }) {
   useEffect(() => {
     if (!suppressed) return;
     setGuide((current) => (current?.source === "auto" ? null : current));
-    setAnnouncement(null);
   }, [suppressed]);
 
   useEffect(() => {
@@ -109,27 +94,22 @@ export function AppOverlayHost({ active }: { active: boolean }) {
   }, [replayRequested, clearReplay, hasUsableModel]);
 
   const overlay = active
-    ? resolveAppOverlay({
-        guide: guide !== null,
-        announcement: announcement !== null,
-        settings: settingsOpen,
-      })
+    ? resolveAppOverlay({ guide: guide !== null, settings: settingsOpen })
     : null;
 
-  // Once per release: the announcement counts as seen as soon as it is on
-  // screen, not when the guide was still holding it back.
+  // These two dialogs own the screen while they are up. The release update
+  // cards step aside for them and come back on the same card afterwards.
+  const setDialogOpen = useAppDialogLayer((state) => state.setDialogOpen);
   useEffect(() => {
-    if (overlay !== "announcement" || !announcement) return;
-    saveAnnouncementRecord(announcementShown(announcement, loadAnnouncementRecord()));
-  }, [overlay, announcement]);
+    setDialogOpen(overlay !== null);
+  }, [overlay, setDialogOpen]);
+  useEffect(() => () => setDialogOpen(false), [setDialogOpen]);
 
   const exitGuide = useCallback((exit: StartupGuideExit) => {
     if (guide?.source === "auto") saveStartupGuideCompletedVersion(STARTUP_GUIDE_VERSION);
     setGuide(null);
     if (exit === "openShortcuts") setSettingsTab("shortcuts");
   }, [guide?.source, setSettingsTab]);
-
-  const closeAnnouncement = useCallback(() => setAnnouncement(null), []);
 
   let dialog = null;
   if (overlay === "guide" && guide) {
@@ -138,14 +118,6 @@ export function AppOverlayHost({ active }: { active: boolean }) {
         plan={guide.plan}
         hasUsableModel={hasUsableModel}
         onExit={exitGuide}
-      />
-    );
-  } else if (overlay === "announcement" && announcement) {
-    dialog = (
-      <AnnouncementDialog
-        id={announcement.id}
-        onClose={closeAnnouncement}
-        onUnavailable={closeAnnouncement}
       />
     );
   } else if (overlay === "settings") {
