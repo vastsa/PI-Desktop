@@ -163,6 +163,7 @@ type RuntimeParams = {
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
   compactionSettings?: ContextCompactionSettings;
+  contextManagementProfile?: unknown;
   attachmentsDir?: string;
   userMessageId?: string;
   sessionMessage?: SessionMessageOrigin;
@@ -228,6 +229,10 @@ async function runtimeFor(
     ),
   });
   const thinkingLevel = normalizeThinkingLevel(params.thinkingLevel);
+  const contextManagementProfile =
+    params.contextManagementProfile === "token-saver"
+      ? "token-saver"
+      : "standard";
   const pluginTools = params.pluginTools ?? [];
   const pluginSkills = params.pluginSkills ?? [];
   const trustedExtensions = params.trustedExtensions ?? [];
@@ -292,7 +297,10 @@ async function runtimeFor(
   }
   if (reusable) {
     reusable.setPluginSkills(pluginSkills);
-    reusable.setCompactionSettings(params.compactionSettings);
+    reusable.setCompactionSettings(
+      params.compactionSettings,
+      contextManagementProfile,
+    );
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
     reusable.setBackgroundJobContinuationEnabled(params.backgroundJobContinuationEnabled === true);
     reusable.setFastMode(params.fastMode === true);
@@ -337,6 +345,7 @@ async function runtimeFor(
     checkpointAnchorIndex,
     archivedHistory: true,
     compactionSettings: params.compactionSettings,
+    contextManagementProfile,
     pluginTools,
     pluginSkills,
     trustedExtensions,

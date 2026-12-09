@@ -180,7 +180,8 @@ considered converged. Existing direct local MCP creation behavior is
 unchanged.
 
 Receiving application preferences are filtered through the portable-field
-allowlist. Credential opt-out also applies on import, including provider keys
+allowlist, including the context-management profile (`standard` or
+`token-saver`); unsupported profile values are rejected. Credential opt-out also applies on import, including provider keys
 and MCP environment/header fields. Approved skill resource replacement checks
 expected content, paths and symlinks, retains unrelated files, and removes only
 previously synchronized files omitted by the new package. Each file is replaced

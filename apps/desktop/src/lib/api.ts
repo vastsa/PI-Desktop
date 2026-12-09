@@ -469,6 +469,11 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
       (settings as { infiniteProviderRetry?: unknown }).infiniteProviderRetry === true,
+    contextManagementProfile:
+      (settings as { contextManagementProfile?: unknown })
+        .contextManagementProfile === "token-saver"
+        ? "token-saver"
+        : "standard",
     jevEnabled: (settings as { jevEnabled?: unknown }).jevEnabled === true,
     codemodeEnabled: (settings as { codemodeEnabled?: unknown }).codemodeEnabled === true,
     defaultCommandShell: isCommandShellId(
@@ -560,6 +565,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     fontScale?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
+    contextManagementProfile?: unknown;
     jevEnabled?: unknown;
     codemodeEnabled?: unknown;
     smoothStreaming?: unknown;
@@ -610,6 +616,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     typeof value.infiniteProviderRetry !== "boolean"
   ) {
     throw Object.assign(new Error("infiniteProviderRetry is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "contextManagementProfile") &&
+    value.contextManagementProfile !== "standard" &&
+    value.contextManagementProfile !== "token-saver"
+  ) {
+    throw Object.assign(new Error("contextManagementProfile is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

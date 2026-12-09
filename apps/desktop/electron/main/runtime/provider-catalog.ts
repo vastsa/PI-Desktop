@@ -176,6 +176,11 @@ export function createProviderCatalogRuntime({
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
+      contextManagementProfile:
+        (value as T & { contextManagementProfile?: unknown })
+          .contextManagementProfile === "token-saver"
+          ? "token-saver"
+          : "standard",
       keepAwakeWhileRunning: (value as T & { keepAwakeWhileRunning?: unknown })
         .keepAwakeWhileRunning === true,
       scheduledTasksEnabled: (value as T & { scheduledTasksEnabled?: unknown })
@@ -214,6 +219,7 @@ export function createProviderCatalogRuntime({
     const value = settings as T & {
       defaultCommandShell?: unknown;
       infiniteProviderRetry?: unknown;
+      contextManagementProfile?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
       scheduledTasksEnabled?: unknown;
@@ -246,6 +252,15 @@ export function createProviderCatalogRuntime({
       typeof value.infiniteProviderRetry !== "boolean"
     ) {
       throw Object.assign(new Error("infiniteProviderRetry is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "contextManagementProfile") &&
+      value.contextManagementProfile !== "standard" &&
+      value.contextManagementProfile !== "token-saver"
+    ) {
+      throw Object.assign(new Error("contextManagementProfile is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }

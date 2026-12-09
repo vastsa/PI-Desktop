@@ -1,8 +1,8 @@
 # ADR 0064: Codex-parity context compaction
 
-- Status: Accepted (automatic trigger amended by D623 / issue #970)
+- Status: Accepted (automatic trigger amended by D623 / issue #970; profile amended by D691 / ADR 0349)
 - Date: 2026-08-06
-- Amends: ADR 0061 / ADR 0030 / D158 / D200; amended by ADR 0136
+- Amends: ADR 0061 / ADR 0030 / D158 / D200; amended by ADR 0136 and ADR 0349
 - Related: [08-meta/decisions-log](../spec/08-meta/decisions-log.md) (D203)
 
 ## Context
@@ -53,8 +53,8 @@ retained-tail recovery, and ADR 0061's model-window budgets and `buildCheckpoint
    drops `phase`, a `kind: "compaction"` entry follows its anchor message, and a
    successful compaction always raises a warning toast.
 
-Manual `/compact` stays fail-fast, and Settings still exposes no compaction
-controls.
+Manual `/compact` stays fail-fast. Settings exposes only the named context
+management profile; it does not expose raw thresholds or per-model controls.
 
 ### Deliberate deviations from Codex
 
@@ -97,5 +97,15 @@ The inline-only lifecycle is unchanged, and automatic compaction now starts at 9
 of the derived safe budget from both new-prompt preflight and in-run turn-boundary
 checks, leaving a deterministic margin for estimator drift during the preceding
 turn. A failed soft-trigger compaction may proceed only while the context stays
-below `hardLimit`, and no settings, background work, host protocol, or storage
-semantics are added.
+below `hardLimit`; this amendment adds no raw threshold settings, background
+work, host protocol, or storage semantics.
+
+## Amendment (2026-12-08, D691 / ADR 0349): Opt-in Token Saver profile
+
+The app-wide `contextManagementProfile` setting defaults to `standard`, which
+preserves the existing 90% trigger, 20% recent-tail target, and 20,000-token
+active-user cap. `token-saver` starts automatic compaction at 75%, targets a
+10% recent tail clamped to 4,000–32,000 tokens, and caps the active user message
+at 8,000 tokens. The model-derived hard limit and request headroom are unchanged.
+The profile applies consistently to session and delegate budgets, and is
+portable through application settings. Changes apply when the next turn starts.

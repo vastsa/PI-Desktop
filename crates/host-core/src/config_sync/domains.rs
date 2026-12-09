@@ -46,6 +46,7 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "defaultProviderId",
     "defaultModelId",
     "defaultMode",
+    "contextManagementProfile",
     "infiniteProviderRetry",
     "keybindings",
     "linkOpenTarget",
@@ -113,6 +114,7 @@ pub const DOMAIN_ADAPTERS: &[DomainAdapterSpec] = &[
             "autoCollapseThinking",
             "sessionContextDefaultOpen",
             "keybindings",
+            "context management profile",
             "display bindings",
             "provider/model bindings",
         ],
@@ -637,13 +639,13 @@ mod tests {
     fn adapter_registry_covers_every_portable_domain() {
         assert_eq!(DOMAIN_ADAPTERS.len(), ALL_DOMAINS.len());
         assert!(!PORTABLE_APPLICATION_FIELDS.contains(&"defaultPermissionMode"));
-        // The reasoning-display boolean, its legacy fallback, the transcript
-        // display mode and the deprecated command-folding preference are portable,
-        // and each is advertised by the application adapter.
+        // The reasoning-display settings, context-management profile and
+        // deprecated command-folding preference are portable and advertised.
         assert!(PORTABLE_APPLICATION_FIELDS.contains(&"showThinking"));
         assert!(PORTABLE_APPLICATION_FIELDS.contains(&"transcriptDisplayMode"));
         assert!(PORTABLE_APPLICATION_FIELDS.contains(&"thinkingDisplayMode"));
         assert!(PORTABLE_APPLICATION_FIELDS.contains(&"keepCommandsExpanded"));
+        assert!(PORTABLE_APPLICATION_FIELDS.contains(&"contextManagementProfile"));
         let application = adapter_for(DOMAIN_APPLICATION).expect("application adapter");
         assert!(application.exportable_fields.contains(&"showThinking"));
         assert!(application
@@ -655,6 +657,9 @@ mod tests {
         assert!(application
             .exportable_fields
             .contains(&"keepCommandsExpanded"));
+        assert!(application
+            .exportable_fields
+            .contains(&"context management profile"));
         for domain in ALL_DOMAINS {
             let adapter = adapter_for(domain).expect("portable domain adapter");
             assert_eq!(adapter.schema_version, 1);

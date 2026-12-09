@@ -99,6 +99,8 @@ export type AppSettings = {
    * Absent and false use the bounded ten-retry policy.
    */
   infiniteProviderRetry?: boolean;
+  /** Model-context retention policy. Absent preserves the standard policy. */
+  contextManagementProfile?: ContextManagementProfile;
   /** Opt-in local background result delivery; absent means disabled. */
   backgroundJobContinuationEnabled?: boolean;
   /** Allow Agent mode to call TypeSafe Jev for explicit structured classifications. */
@@ -323,6 +325,8 @@ export type AppSettings = {
   radialMenu?: RadialMenuPreferences;
   onboardingDismissed: boolean;
 };
+
+export type ContextManagementProfile = "standard" | "token-saver";
 
 export type ChineseVariant = "simplified" | "traditional-taiwan" | "traditional-hong-kong";
 

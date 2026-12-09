@@ -196,6 +196,11 @@ test("settings destinations own one subject each", () => {
     "settings.contextUsageDisplayUsed",
     "settings.infiniteProviderRetry",
     "settings.infiniteProviderRetryDesc",
+    "settings.contextManagement",
+    "settings.contextManagementProfile",
+    "settings.contextManagementProfileDesc",
+    "settings.contextManagementStandard",
+    "settings.contextManagementTokenSaver",
   ]) {
     assert.match(settingsSearchSource, new RegExp(key.replaceAll(".", "\\.")));
     assert.match(enLocaleSource, new RegExp(`${key.split(".").at(-1)}:`));
@@ -204,6 +209,8 @@ test("settings destinations own one subject each", () => {
   }
   assert.match(sharedTypesSource, /contextUsageDisplay\?: ContextUsageDisplay/);
   assert.match(sharedTypesSource, /infiniteProviderRetry\?: boolean/);
+  assert.match(sharedTypesSource, /contextManagementProfile\?: ContextManagementProfile/);
+  assert.match(sharedTypesSource, /ContextManagementProfile = "standard" \| "token-saver"/);
   assert.match(sharedTypesSource, /ContextUsageDisplay = "remaining" \| "used"/);
   assert.match(sharedTypesSource, /chatContentMaxWidth\?: number/);
   assert.match(settingsPageSource, /largePasteThreshold/);

@@ -106,6 +106,16 @@ pub(crate) fn validate_application_references(st: &AppState, payload: &Value) ->
     Ok(())
 }
 
+fn validate_application_values(payload: &Value) -> Result<()> {
+    if payload
+        .get("contextManagementProfile")
+        .is_some_and(|profile| !matches!(profile.as_str(), Some("standard") | Some("token-saver")))
+    {
+        bail!("CONFIG_SYNC_INVALID: unsupported context management profile");
+    }
+    Ok(())
+}
+
 fn apply_entity(
     st: &mut AppState,
     config: &mut StoredConfig,
@@ -113,6 +123,7 @@ fn apply_entity(
     entity: &PortableEntity,
 ) -> Result<()> {
     if entity.domain == domains::DOMAIN_APPLICATION {
+        validate_application_values(&entity.payload)?;
         validate_application_references(st, &entity.payload)?;
         let mut current = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
         if let (Some(current), Some(incoming)) =

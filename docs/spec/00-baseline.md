@@ -11,8 +11,8 @@
 > dispatch and unchanged tool permissions.
 
 
-- Baseline Version: `0.4.22`
-- Date: `2026-10-08`
+- Baseline Version: `0.4.23`
+- Date: `2026-12-08`
 - Status: `Frozen for implementation details (indefinite local permission approvals + Plan checkpoint artifact + approval/execution startup fence + protocol v11 + schema v16 + host-owned plugin session import/read/update/delete P0/P1 + selectable shell catalog + icon-free composer prompt row + turn-boundary context checkpoint compaction + session-scoped work panel + edge-specific work-panel/chat resize ownership + models.dev chat model catalog + provider/runtime safety + M5 hardening + settings IA + project archive + sidebar organization + app update delivery + three-platform release + Extensions page density and theme-readable actions + custom global UI font + ChatGPT-style logical project groups + categorized plugin providers in Add Service)`
 - Language policy: **English-first**
 - Backend policy: **Rust host core + pi agent sidecar**
@@ -57,6 +57,9 @@
 > reveals one-sentence introductions on hover or keyboard focus. Provider count
 > is not capped per plugin. Empty model declarations discover models only after
 > the user saves a key; the Host reuses existing rows and secret storage.
+> `0.4.23` adds an opt-in Token Saver context-management profile (D691 / ADR
+> 0349). Standard preserves existing budgets; Token Saver compacts earlier and
+> retains a shorter tail without changing the model-derived hard limit.
 > `0.4.10` replaces destructive work-panel clearing on conversation switches
 > with runtime session-scoped contexts through D142 / ADR 0028.
 > `0.4.11` adopts turn-boundary model-context checkpoint compaction through
@@ -204,7 +207,8 @@
      naked historical user messages after a completed turn), durable host
      checkpoints, and one overflow retry. The model can request a new window through
      `new_context`; every compaction adds a transcript row and one warning.
-     No user-facing settings**
+     Settings offers only the named Standard / Token Saver profile, not raw
+     thresholds or per-model controls**
 44. Plan tools and policy: **Read / Glob / Grep / BrowserPreview / Bash plus
     `EnterPlanMode` and `SubmitPlan`; Write/Edit/plugin and
     unknown tools are denied. Bash follows `ask`, `accept-edits`, or `auto`, so
@@ -254,6 +258,6 @@ details:
 The frozen protocol remains v9 and storage schema remains v10. Future changes
 must preserve the automated M6 scenarios E2E-104 through E2E-117 or update the
 relevant decision record before changing the contract.
-> D623 / ADR 0064 amends the inline automatic compaction trigger to 90% of
-> the derived hard budget. The hard limit remains the final provider-request
+> D623 / ADR 0064 establishes the Standard 90% trigger; D691 adds the opt-in
+> Token Saver 75% profile. The hard limit remains the final provider-request
 > guard; no background compaction or storage/protocol change is introduced.

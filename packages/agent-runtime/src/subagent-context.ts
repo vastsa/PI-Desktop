@@ -26,6 +26,7 @@ import type {
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
+import type { ContextManagementProfile } from "@pi-desktop/shared";
 import {
   automaticCompactionThresholdFor,
   contextBudgetFor,
@@ -166,6 +167,7 @@ export async function prepareDelegateTurnContext(input: {
   signal: AbortSignal;
   /** False when `Agent.prompt(taskBrief)` will append the task after preflight. */
   retainTaskBriefOnDegradation?: boolean;
+  contextManagementProfile?: ContextManagementProfile;
 }): Promise<DelegateTurnUpdate> {
   const additionalMessages = input.additionalMessages ?? [];
   const budget = delegateContextBudgetFor(
@@ -174,6 +176,7 @@ export async function prepareDelegateTurnContext(input: {
     additionalMessages,
     input.systemPrompt,
     input.tools,
+    input.contextManagementProfile,
   );
   if (budget.tokens < automaticCompactionThresholdFor(budget)) {
     return { kind: "unchanged" };
@@ -192,6 +195,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextManagementProfile,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "compacted", ...compacted };
@@ -207,6 +211,7 @@ export async function prepareDelegateTurnContext(input: {
       tools: input.tools,
       additionalMessages,
       includeTaskBrief: input.retainTaskBriefOnDegradation !== false,
+      contextManagementProfile: input.contextManagementProfile,
     },
   );
   if (degraded) {
@@ -216,6 +221,7 @@ export async function prepareDelegateTurnContext(input: {
       additionalMessages,
       input.systemPrompt,
       input.tools,
+      input.contextManagementProfile,
     );
     if (fit.tokens < fit.hardLimit) {
       return { kind: "degraded", messages: degraded, tokensBefore: budget.tokens };
@@ -246,9 +252,14 @@ function delegateContextBudgetFor(
   additionalMessages: AgentMessage[] = [],
   systemPrompt?: string,
   tools?: unknown[],
+  contextManagementProfile: ContextManagementProfile = "standard",
 ): ContextBudget {
   const requestMessages = [...messages, ...additionalMessages];
-  const estimate = contextBudgetFor(model, requestMessages);
+  const estimate = contextBudgetFor(
+    model,
+    requestMessages,
+    contextManagementProfile,
+  );
   const requestTokens = estimateOutputCapInputTokens(
     {
       messages: outputCapContextMessages(requestMessages),
@@ -408,6 +419,7 @@ export type DelegateDegradationOptions = {
   additionalMessages?: AgentMessage[];
   /** Omit a task brief that will be appended through `Agent.prompt()` next. */
   includeTaskBrief?: boolean;
+  contextManagementProfile?: ContextManagementProfile;
 };
 
 export function degradedDelegateMessages(
@@ -416,7 +428,7 @@ export function degradedDelegateMessages(
   model: ContextBudgetModelInput,
   options: DelegateDegradationOptions = {},
 ): AgentMessage[] | undefined {
-  const limits = contextBudgetLimitsFor(model);
+  const limits = contextBudgetLimitsFor(model, options.contextManagementProfile);
   const briefIndex = messages.findIndex((message) => message.role === "user");
   const brief: UserMessage | undefined =
     briefIndex >= 0

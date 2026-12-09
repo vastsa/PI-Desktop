@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn application_context_management_profile_accepts_only_supported_values() {
+    for payload in [
+        json!({}),
+        json!({"contextManagementProfile": "standard"}),
+        json!({"contextManagementProfile": "token-saver"}),
+    ] {
+        assert!(validate_application_values(&payload).is_ok(), "{payload}");
+    }
+    for payload in [
+        json!({"contextManagementProfile": null}),
+        json!({"contextManagementProfile": "aggressive"}),
+        json!({"contextManagementProfile": true}),
+    ] {
+        assert!(validate_application_values(&payload).is_err(), "{payload}");
+    }
+}
+
 fn test_config_and_key() -> Result<(StoredConfig, VaultKey)> {
     let (header, key) = create_vault("test-passphrase", "test-vault")?;
     let mut categories = BTreeMap::new();

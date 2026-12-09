@@ -447,7 +447,8 @@ so no row repeats it.
 ### Agent behavior (`behavior` tab)
 
 What a new conversation starts with, and what the agent may do while it runs.
-Card order is **Session defaults → Execution → Computer use**.
+Card order is **Session defaults → Context management → Execution → Computer
+use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
   Plan / Goal), the global permission mode (ask / accept-edits / auto) that
@@ -457,6 +458,13 @@ Card order is **Session defaults → Execution → Computer use**.
   anchored-menu surface rather than a platform-drawn `<select>` popup, so every
   Settings picker opens the same way. The closed trigger sizes to the current
   label, capped by the settings control column.
+- **Context management** card: one profile selector, Standard by default or
+  Token Saver. Standard preserves the existing trigger and retention budgets.
+  Token Saver compacts earlier and retains a shorter recent tail, so older
+  details may be summarized sooner. The profile is stored in
+  `AppSettings.contextManagementProfile`, included in portable application
+  settings, and shared by the parent agent and its subagents. A change applies
+  when the next turn starts; Settings search indexes the card and profile.
 - **Execution** card: the background-job continuation switch, the
   **Codemode scripts** switch, the infinite provider retry switch and the
   app-wide **Scheduled tasks** switch. The Codemode switch persists as optional
@@ -486,14 +494,12 @@ Card order is **Session defaults → Execution → Computer use**.
   the default, fallback, and no-effective-shell cases. A Bash turn verifies its
   pinned ID/dialect before execution. The row renders the same menu select as
   the permission mode beside it and the Appearance pickers.
-- Context management has **no card and no controls** (D200 / ADR 0061, kept by
-  D203 / ADR 0064). Automatic protection is always on and its budgets and
-  retention limits are derived from the active model's window, so there is
-  nothing a user could tune from here — the reference implementation does not
-  expose these values either. Settings search indexes no compaction keys.
-  Manual `/compact` remains available from the command palette for an idle
-  session; the transcript shows where each compaction happened and the context
-  usage inspector shows whether a checkpoint is installed.
+- Context management exposes only a named profile, not raw thresholds or
+  per-model controls. Automatic protection and the model-derived hard safety
+  boundary remain on in both profiles. Manual `/compact` remains available from
+  the command palette for an idle session; the transcript shows where each
+  compaction happened and the context usage inspector shows whether a checkpoint
+  is installed.
 Speech bindings (`AppSettings.speech`) are **not a Settings surface** (ADR
 0291). The host keeps the speech capability and the `speech/*` IPC for plugins
 and for bindings that are already stored, but nothing here picks a
@@ -1172,9 +1178,10 @@ system while preserving their different data ownership:
 17. Developer tools remain unavailable by default; enabling developer mode
     unlocks the localized Settings action and platform shortcuts, persists
     across restart, and disabling it closes an open console
-18. Context management exposes no settings at all; protection is always on and
-    its budgets scale with the active model's context window, so no persisted
-    value can leave a small-window model uncompactable or the guard disabled
+18. Context management exposes only the optional Standard / Token Saver
+    profile; protection and model-derived hard limits remain on, and no
+    persisted value can leave a small-window model uncompactable or disable the
+    guard
 19. The default operating-mode selector contains Agent, Plan, and Goal; legacy
     Chat values migrate to Plan and do not reappear as a selectable option
 20. Command shell selection persists a platform-valid catalog ID, exposes

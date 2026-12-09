@@ -533,10 +533,18 @@ preserve the existing session/checkpoint behavior while keeping the Rust host
 as the only durable session owner; OpenCode DCP remains an AGPL-3.0 behavioral
 reference only, not a linked or copied dependency.
 
-Compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
-inline at turn boundaries, and the model can request it through `new_context`.
-Automatic compaction starts at 90% of the derived `hardLimit`; there is no
-background pre-computation.
+Compaction follows Codex's mechanism (ADR 0064, amended by D623 and D691): it
+remains inline at turn boundaries, and the model can request it through
+`new_context`. The Standard profile (default) starts automatic compaction at
+90% of the derived `hardLimit`; Token Saver starts at 75%. Both preserve the
+same model-derived hard limit and request headroom, with no background
+pre-computation.
+
+Standard retains its existing 20% recent-context target (clamped to 8,000–64,000
+tokens) and 20,000-token active-user cap. Token Saver uses a 10% target
+(clamped to 4,000–32,000 tokens) and an 8,000-token active-user cap. Both tails
+are still capped at half the hard budget. The selected profile is app-wide and
+is used by the session runtime, resumed delegates, and new subagents.
 
 pi 0.84.4+ invokes `prepareNextTurn` only when the loop will start another
 assistant turn in the same run — including between a completed tool batch and
@@ -550,9 +558,9 @@ For every pi loop turn:
    results for that turn are complete
 2. PI-Desktop rebuilds the context from the full transcript plus the newest
    valid checkpoint and estimates the next request budget
-3. below 90% of `hardLimit`, and with no pending model request, the next turn
-   proceeds unchanged (a budget reminder may be added to that request)
-4. at or above the 90% trigger, or when the model called `new_context`,
+3. below the selected profile's trigger, and with no pending model request, the
+   next turn proceeds unchanged (a budget reminder may be added to that request)
+4. at or above the selected trigger, or when the model called `new_context`,
    compaction runs synchronously before the next provider request. In the
    summary family, generation is mandatory; the runtime preflights the summary
    input against the model window, reduces it once, and then splits a range that
@@ -663,18 +671,20 @@ message that is neither persisted nor carried into the next run. Neither
 reminder is shown in the transcript.
 
 The hard boundary is the model context window minus request headroom. Automatic
-compaction starts at 90% of `hardLimit`; this deterministic margin is not
-configurable. Headroom is the maximum of a 16,384-token reserve floor, model
+compaction starts at 90% of `hardLimit` in Standard and 75% in Token Saver.
+Headroom is the maximum of a 16,384-token reserve floor, model
 maximum output capped at 25% of the context window, and a 5% safety margin. The
 reserve floor is itself capped at half the window. The cut-point target used by
-the runtime-owned preparation is derived from the model window as 20% of the hard budget clamped to
-8,000–64,000 tokens, then capped at half the hard budget; it decides where the
-boundary falls, not what survives it. The active-user retention limit is
-20,000 tokens, capped at half the hard budget so retention alone cannot fill a
-small window and leave the summary no room. A fallback's window is capped by
-25% of the hard budget and by the room the carried-forward summary and the
-recovery notice leave, so recovery cannot install a checkpoint the guard
-rejects. None of these values are configurable.
+the runtime-owned preparation is profile-specific: Standard uses 20% clamped
+to 8,000–64,000 tokens; Token Saver uses 10% clamped to 4,000–32,000 tokens.
+Both are capped at half the hard budget; the target decides where the boundary
+falls, not what survives it. Active-user retention is capped at 20,000 tokens
+in Standard and 8,000 in Token Saver, and at half the hard budget in both, so
+retention alone cannot fill a small window and leave the summary no room. A
+fallback's window is capped by 25% of the hard budget and by the room the
+carried-forward summary and the recovery notice leave, so recovery cannot
+install a checkpoint the guard rejects. Only the named profile is user
+selectable; the budgets remain model-derived.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors

@@ -25,6 +25,7 @@ describe("contextBudgetFor", () => {
         hardLimit: 224_000,
         requestHeadroom: 32_000,
         keepRecentTokens: 44_800,
+        contextManagementProfile: "standard",
       });
   });
   it("derives an early automatic trigger while preserving the hard guard", () => {
@@ -48,6 +49,7 @@ describe("contextBudgetFor", () => {
         hardLimit: 16_000,
         requestHeadroom: 16_000,
         keepRecentTokens: 8_000,
+        contextManagementProfile: "standard",
       });
   });
 
@@ -59,6 +61,7 @@ describe("contextBudgetFor", () => {
         hardLimit: 47_616,
         requestHeadroom: 16_384,
         keepRecentTokens: 9_523,
+        contextManagementProfile: "standard",
       });
   });
 
@@ -112,6 +115,36 @@ describe("contextBudgetFor", () => {
         );
       }
     }
+  });
+
+  it("uses Token Saver retention and trigger values without changing the hard limit", () => {
+    const model = { contextWindow: 256_000, maxTokens: 32_000 };
+    const standard = contextBudgetLimitsFor(model);
+    const tokenSaver = contextBudgetLimitsFor(model, "token-saver");
+
+    expect(tokenSaver).toMatchObject({
+      hardLimit: standard.hardLimit,
+      requestHeadroom: standard.requestHeadroom,
+      keepRecentTokens: 22_400,
+      contextManagementProfile: "token-saver",
+    });
+    expect(automaticCompactionThresholdFor(standard)).toBe(201_600);
+    expect(automaticCompactionThresholdFor(tokenSaver)).toBe(168_000);
+    expect(retainedUserMessageBudget(standard)).toBe(20_000);
+    expect(retainedUserMessageBudget(tokenSaver)).toBe(8_000);
+
+    expect(
+      contextBudgetLimitsFor(
+        { contextWindow: 32_000, maxTokens: 8_000 },
+        "token-saver",
+      ).keepRecentTokens,
+    ).toBe(4_000);
+    expect(
+      contextBudgetLimitsFor(
+        { contextWindow: 1_048_576, maxTokens: 64_000 },
+        "token-saver",
+      ).keepRecentTokens,
+    ).toBe(32_000);
   });
 
   it("counts the estimated tokens of the supplied context", () => {
