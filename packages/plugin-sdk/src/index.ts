@@ -1305,6 +1305,16 @@ export type PluginAppearance = {
   base: "light" | "dark" | "system";
   /** Active app language tag (e.g. "en", "zh-CN"). */
   locale: string;
+  /**
+   * The host's Appearance type scale (D343 / ADR 0180); `1` is the product
+   * default and the field is absent on hosts older than it.
+   *
+   * A docked plugin view page is already zoomed by this factor by the host, so
+   * do NOT multiply CSS font sizes or page zoom by it — that scales the same
+   * content twice. Use it only for logic that needs the number itself: canvas,
+   * PDF, image, or any other surface that is not sized by CSS.
+   */
+  fontScale?: number;
   /** The active contributed theme, when the preference selects one. */
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null;
 };
