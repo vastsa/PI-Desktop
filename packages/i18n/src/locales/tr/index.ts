@@ -3135,6 +3135,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       remove: "Sil",
       reveal: "Klasörde göster",
       copy: "Benimki olarak kopyala",
+      builtinEditLocked:
+        "Yerleşik alt ajanlar doğrudan düzenlenemez. Düzenlenebilir bir kopya için Benimki olarak kopyala'yı kullanın.",
       rowActions: "{{name}} eylemleri",
       handle: "Task({{name}})",
       shadowedByProject: "Proje dosyası kazanır",

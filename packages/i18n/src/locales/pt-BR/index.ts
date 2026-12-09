@@ -3070,6 +3070,8 @@ export const ptBR = {
       remove: "Excluir",
       reveal: "Mostrar na pasta",
       copy: "Copiar para meus subagentes",
+      builtinEditLocked:
+        "Subagentes integrados não podem ser editados diretamente. Use Copiar para meus subagentes para criar uma cópia editável.",
       rowActions: "Ações para {{name}}",
       handle: "Tarefa({{name}})",
       shadowedByProject: "O arquivo do projeto tem precedência",

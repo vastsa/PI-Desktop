@@ -3099,6 +3099,7 @@ sklm: {
       remove: "刪除",
       reveal: "在資料夾中顯示",
       copy: "複製為我的定義",
+      builtinEditLocked: "內建子智能體不可直接編輯，可先複製為我的定義再編輯。",
       rowActions: "{{name}} 的操作",
       handle: "Task({{name}})",
       shadowedByProject: "專案檔案優先",

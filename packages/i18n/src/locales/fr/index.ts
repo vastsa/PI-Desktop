@@ -3107,6 +3107,8 @@ sklm: {
       "remove": "Supprimer",
       "reveal": "Afficher dans le dossier",
       "copy": "Copier comme mien",
+      "builtinEditLocked":
+        "Les sous-agents intégrés ne peuvent pas être modifiés directement. Utilisez Copier comme mien pour en créer une copie modifiable.",
       "rowActions": "Actions pour {{name}}",
       "handle": "Tâche ({{name}})",
       "shadowedByProject": "Le dossier de projet gagne",

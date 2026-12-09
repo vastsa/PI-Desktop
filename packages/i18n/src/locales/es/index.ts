@@ -3106,6 +3106,8 @@ sklm: {
       "remove": "Eliminar",
       "reveal": "Mostrar en carpeta",
       "copy": "Copiar como mío",
+      "builtinEditLocked":
+        "Los subagentes integrados no se pueden editar directamente. Use Copiar como mío para crear una copia editable.",
       "rowActions": "Acciones para {{name}}",
       "handle": "Tarea({{name}})",
       "shadowedByProject": "El archivo del proyecto gana",

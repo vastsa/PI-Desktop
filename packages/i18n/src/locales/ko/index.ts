@@ -3141,6 +3141,8 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       remove: "삭제",
       reveal: "폴더에서 보기",
       copy: "내 것으로 복사",
+      builtinEditLocked:
+        "내장 하위 에이전트는 직접 편집할 수 없습니다. '내 것으로 복사'로 편집 가능한 사본을 만드세요.",
       rowActions: "{{name}} 작업",
       handle: "Task({{name}})",
       shadowedByProject: "프로젝트 파일 우선",
