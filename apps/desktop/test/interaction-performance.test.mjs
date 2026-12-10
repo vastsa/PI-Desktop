@@ -395,7 +395,7 @@ test("motion feedback is composited, bounded, and accessible", () => {
   );
 });
 
-test("ordinary transcript scrolling avoids synchronous scrollTo commits and per-frame DOM scans", async () => {
+test("transcript scrolling avoids needless cancellation, anchor restoration, and bookmark capture", async () => {
   const historyPaging = await readFile(
     new URL("../src/features/chat/transcript/hooks/useTranscriptHistoryPaging.ts", import.meta.url),
     "utf8",
@@ -408,7 +408,9 @@ test("ordinary transcript scrolling avoids synchronous scrollTo commits and per-
   assert.match(transcript, /if \(browserScrollPendingRef\.current\) \{\s*browserScrollPendingRef\.current = false;\s*stopSmoothScroll\(scrollRef\.current\);\s*\}/);
   assert.match(transcript, /if \(wasPinned && !pinnedRef\.current\) trackHistoryPosition\(windowSize\);/);
   assert.match(transcript, /scheduleRememberReadingPosition\(\);/);
-  assert.match(historyPaging, /if \(!holdRef\.current && !changed\) return false;/);
+  assert.match(historyPaging, /const restore = useCallback\(\(rowResized = false\) => \{/);
+  assert.match(historyPaging, /if \(!holdRef\.current && !changed && !rowResized\) return false;/);
+  assert.match(historyPaging, /restore\(entries\.some\(\(\{ target \}\) => target !== content && target !== scroller\)\);/);
   assert.match(readingPositionHook, /const scheduleRemember = useCallback/);
   assert.match(readingPositionHook, /if \(rememberTimerRef\.current !== null\) \{\s*remember\(\);\s*\}/);
 });
