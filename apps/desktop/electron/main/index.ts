@@ -262,6 +262,7 @@ const updater = new AppUpdaterController({
     if (!host?.isAvailable()) throw new Error("host unavailable");
     return host.call<{
       updatePreference?: unknown;
+      updateChannel?: unknown;
       lastNotifiedUpdateVersion?: unknown;
     }>("settings.get");
   },

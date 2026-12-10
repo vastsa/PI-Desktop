@@ -691,10 +691,30 @@ no eligible rows the sidebar does not request the collaboration list.
 
 - Electron Main checks the fixed release feed 15 seconds after packaged app
   startup and every 6 hours afterward. Development builds remain disabled.
-  The checker always tracks GitHub's latest stable release
-  (`allowPrerelease = false`), so installs that still carry a prerelease
-  version such as `0.2.0-rc.6` are offered the newer stable tag instead of
-  staying pinned to the same prerelease channel.
+- Settings → Info offers a *preview program* instead of a channel selector. It
+  starts unjoined and the row says what joining does. *Join the preview program*
+  opens a consent dialog: test builds arrive first, they share the same local
+  data as the release version, and once a test build has upgraded or migrated
+  that data the installation cannot go back to an older version. Only *Accept
+  and join* joins; cancel, Escape, the close control, and the backdrop leave the
+  state untouched, and a failed save keeps the dialog open with an inline error.
+- A joined install persists the `beta` update channel and shows a joined badge
+  with *Leave the preview program*. Leaving explains that only release versions
+  will follow from then on and that an installed test build stays until the next
+  release ships. Joining again asks for the same consent.
+- The persisted channel decides discovery: the release channel keeps
+  `allowPrerelease = false` against GitHub's latest published release, so
+  installs that still carry a prerelease version such as `0.2.0-rc.6` are
+  offered the newer stable tag instead of staying pinned to that prerelease
+  channel. The preview channel allows prereleases and therefore offers the
+  newest published release. Both force `allowDowngrade = false`, because
+  electron-updater's channel setter enables downgrades and Host data does not
+  migrate backwards: returning to the release channel from a newer test build
+  waits for the next release.
+- Changing the program re-checks immediately and drops a notice the previous
+  channel produced; a download that is already running or already staged keeps
+  its state (#2725). A check that was in flight during the change settles first,
+  and the download it started is cancelled before the new check runs.
 - Settings → Info and application-menu checks share one typed update state.
   Manual checks expose up-to-date or error feedback; automatic failures do not
   open a toast or ambient banner.

@@ -666,7 +666,8 @@
   ADR 0022
 - **Acceptance**: A (app startup), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`auto-update.test.mjs` asserts
+- **Status**: Unit-covered (`auto-update.test.mjs` and
+  `update-preference.test.mjs` assert the stable channel keeps
   `allowPrerelease = false`); packaged discovery scenario Draft
 
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
@@ -728,6 +729,40 @@
 - **Milestone**: M5
 - **Status**: Script-covered (`scripts/check-release-docs.mjs`); manual release
   rehearsal Draft
+
+## E2E-067D: Preview program selects the discovery feed (D692/#2846)
+
+- **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
+  newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+- **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
+  *Preview program* with a *Join the preview program* action. 2) Check for
+  updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
+  it once, then join by accepting. 4) Inspect the row and the check that
+  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
+  build, leave the program and read the leaving dialog. 7) While a download is
+  in flight, join or leave again.
+- **Expected**: The row starts unjoined and the dialog names all three facts —
+  test builds arrive first, they share local data with the release version, and
+  a migrated data set cannot be rolled back. Cancelling leaves the state
+  untouched; accepting persists `beta` and the row then shows a joined badge
+  with *Leave the preview program*. The release channel keeps
+  `allowPrerelease = false`, so only the latest published release is offered.
+  The preview channel sets `allowPrerelease = true` with the `beta` provider
+  channel and offers the newest published release, prerelease or release; the
+  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
+  state. The choice survives the restart. Neither program offers a downgrade:
+  leaving from a newer test build reports up-to-date until the next release. A
+  download that was already running when the program changed keeps downloading;
+  a check that was in flight is superseded, its download cancelled, and the
+  channel's discovery replaces the old notice. No IPC channel is added and the
+  renderer still cannot supply a feed URL.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
+  `03-runtime/07-process-model.md`, `05-security/01-security.md`,
+  `08-meta/decisions-log.md` (D692), ADR 0022
+- **Acceptance**: A (app startup), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`updater-channel.test.mjs`,
+  `update-preference.test.mjs`); packaged discovery scenario Draft
 
 ## E2E-070: Native select menus follow the Windows theme across the app
 
