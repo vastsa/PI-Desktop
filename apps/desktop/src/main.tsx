@@ -30,9 +30,12 @@ if (document.documentElement.dataset.platform === "darwin") {
     `${MAC_TRAFFIC_LIGHT_EDGE_DIP}px`,
   );
 }
-// Scrollbars are transparent at rest (base.css); this marks the scrolling
-// element so the thumb shows while it moves, not only under the pointer.
-installScrollbarReveal(document);
+// On non-macOS platforms scrollbars use custom ::-webkit-scrollbar rules
+// (base.css) and need `data-scrolling` to reveal while moving; macOS uses
+// native GPU-composited overlay scrollbars directly.
+if (document.documentElement.dataset.platform !== "darwin") {
+  installScrollbarReveal(document);
+}
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
