@@ -9,6 +9,7 @@ import { IPC, ErrorCodes, isModeId } from "@pi-desktop/shared";
 const source = readFileSync(new URL("../electron/main/ipc/session-ipc.ts", import.meta.url), "utf8");
 const module = { exports: {} };
 const imports = {
+  "../codex/codex-chat-bridge": { getCodexChatBridge: () => undefined },
   electron: { shell: {} }, "node:fs": {}, "node:path": {},
   "@pi-desktop/shared": { IPC, ErrorCodes, isModeId }, "../importers": {},
   "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {},

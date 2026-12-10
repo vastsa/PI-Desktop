@@ -12,6 +12,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 });
 const imports = {
+  "../codex/codex-chat-bridge": { getCodexChatBridge: () => undefined },
   electron: { shell: {} },
   "node:fs": fs,
   "node:path": path,
