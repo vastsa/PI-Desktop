@@ -688,6 +688,12 @@ so this repository decides its own words. The action enforces three rules at
 startup: `bug` must be one of the type labels, a duplicate label must be named,
 and every label mentioned must exist in the repository.
 
+The type group is marked `replace: true`, so triage owns that label instead of
+adding to it. Both issue forms pre-apply a label, and a report filed through the
+wrong form would otherwise carry two type labels — `bug` from the form next to
+the `enhancement` the model chose. The run removes the type label it did not
+choose before it adds its own; the priority and state groups stay additive.
+
 Requirements before these workflows can run:
 
 - the `AIMOM_API_KEY` repository secret, holding the provider credential;

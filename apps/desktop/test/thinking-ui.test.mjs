@@ -23,6 +23,7 @@ const scheduledModelPickerSource = await readFile(
 const transcriptSource = await readTranscriptSource();
 const transcriptSharedSource = await readTranscriptModule("shared.tsx");
 const thinkingRowSource = await readTranscriptModule("ThinkingRow.tsx");
+const thinkingExcerptSource = await readTranscriptModule("use-thinking-excerpt.ts");
 const transcriptToolRowSource = await readTranscriptModule("ToolRow.tsx");
 const transcriptDisclosureSource = await readTranscriptModule("disclosure.tsx");
 const transcriptActivityGroupSource = await readTranscriptModule("ActivityGroup.tsx");
@@ -256,6 +257,46 @@ test("transcript keeps assistant thinking in a separate disclosure", () => {
   assert.match(transcriptSource, /CopyButton text=\{content\}/);
   assert.match(transcriptSource, /onlyThinking = useMemo\(\(\) => items\.every/);
   assert.match(stylesSource, /\.thinking-prose/);
+});
+
+test("the thinking excerpt spends the row's free width", () => {
+  // The collapsed excerpt is a live status, not a summary: it claims the row's
+  // free width and the fit drops the oldest characters, so a wide message
+  // column never stops at a fixed character budget.
+  assert.match(thinkingRowSource, /useThinkingExcerpt\(text, active\)/);
+  assert.match(thinkingRowSource, /useFittedThinkingExcerpt\(candidate, excerptRef\)/);
+  assert.doesNotMatch(thinkingRowSource, /blockSize|DEFAULT_BLOCK_SIZE/);
+  assert.match(thinkingExcerptSource, /ResizeObserver/);
+  assert.match(thinkingExcerptSource, /context\.measureText\(text\)\.width/);
+  assert.match(
+    stylesSource,
+    /\.thinking-excerpt\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?text-overflow:\s*ellipsis;[\s\S]*?white-space:\s*nowrap;/,
+  );
+  // An open body already shows the text, so the header unpaints the excerpt
+  // instead of repeating it (the slot stays, so the caret does not move).
+  assert.match(thinkingRowSource, /className=\{`thinking-excerpt\$\{expanded \? " is-unpainted" : ""\}`\}/);
+  assert.match(
+    stylesSource,
+    /\.thinking-excerpt\.is-unpainted\s*\{[\s\S]*?visibility:\s*hidden;/,
+  );
+
+test("the live thinking label shimmers until the reasoning stops", () => {
+  assert.match(
+    thinkingRowSource,
+    /<TextShimmer text=\{t\("chat\.thinking"\)\} active=\{active && !expanded\} \/>/,
+  );
+  assert.match(
+    stylesSource,
+    /\.text-shimmer-peak\s*\{[\s\S]*?animation:\s*text-shimmer-sweep 1\.2s linear infinite;/,
+  );
+  assert.match(stylesSource, /@keyframes text-shimmer-sweep/);
+  // The resting label paints, the sweep hides; reduced motion keeps it static.
+  assert.match(stylesSource, /\.text-shimmer\[data-active="true"\] \.text-shimmer-base\s*\{[\s\S]*?opacity: 0;/);
+  assert.match(
+    stylesSource,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.text-shimmer-peak \{\s*animation: none !important;/,
+  );
+});
 });
 
 test("expanded assistant activity rails collapse their disclosures", () => {

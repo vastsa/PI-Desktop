@@ -12,6 +12,9 @@
   thread width.
 */
 .message-row.user .message-bubble {
+  /* A user prompt is reply surface too: same family and body type scale. */
+  font-family: var(--font-reply);
+  --font-scale: var(--font-scale-reply);
   width: max-content;
   max-width: 100%;
   border-radius: var(--radius-lg-plus);

@@ -851,6 +851,10 @@ are also explicitly suppressed or collapsed to a static state.
 - No continuous background animations (particles, waves); the bounded
   foreground mascot loop is the explicit empty-home exception
 - Use a simple fade-in for loading states and limit shimmer/skeleton loops to 1s.
+  Exception: the Thinking row's whole-word `TextShimmer` sweeps the label for
+  1.2s while that reasoning is still streaming. It is not a per-glyph loop, it
+  stops when the reasoning settles or the row opens, and it stays static under
+  reduced motion.
 - No bounce effects
 - No multi-second boot theatrical sequences; splash exits as soon as ready (+ min dwell)
 
@@ -1073,9 +1077,12 @@ query still ranks relevance first and uses recency only as a tiebreaker.
   toggle owns the disclosure and remains effective through later deltas and
   completion.
 - The header shows a single-line excerpt in muted text beside the Thinking
-  label. It starts with an ellipsis when prior reasoning is omitted. A live
-  commit rises once over 300ms. Settled excerpts and reduced-motion mode
-  display the text statically.
+  label. It claims the row's free width, so a wide message column reads more of
+  the newest reasoning than a narrow one, and it starts with an ellipsis when
+  prior reasoning is omitted. The excerpt rises once over 300ms when it appears;
+  later commits move the text without motion. Settled excerpts and
+  reduced-motion mode display the text statically. An open row keeps the
+  excerpt's slot but stops painting it, because the body already shows the text.
 - The trigger is a button with `aria-expanded`, `aria-controls`, and localized
   Show/Hide labels. The compact live row with `Show thinking` off uses a status
   element without a disclosure control. Hidden reasoning is excluded from focus

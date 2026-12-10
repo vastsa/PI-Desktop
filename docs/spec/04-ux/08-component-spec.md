@@ -1113,11 +1113,18 @@ count.
 With `Show thinking` on, streaming Thinking rows start expanded and finished rows
 follow `Auto-fold finished thinking` in every display mode. Each header shows a
 single-line excerpt, and an expanded row also shows the full reasoning markdown.
-The live excerpt advances in blocks of 24 Unicode code points. The first full
-block starts a 100 ms merge window, and the newest full block in that window is
-the one shown. The excerpt rises once per commit and stays still between commits.
-When reasoning settles the header shows the final 24 code points, including any
-partial block, without motion.
+The excerpt is a live status, not a summary: it claims the row's free width, so a
+wide message column reads more of the newest reasoning than a narrow one instead
+of stopping at a fixed character budget. A delta opens a 100 ms merge window, and
+the newest reasoning in that window is the one shown; the text is then trimmed to
+the width the row actually has, and a dropped start is marked with an ellipsis, so
+resizing the column refits it. The excerpt rises once when it appears and stays
+still between commits. When reasoning settles the header keeps the newest
+reasoning without motion. While the reasoning streams, the `Thinking` label
+carries a whole-word shimmer: it is the live cue that does not depend on the
+excerpt changing, and it stops when the reasoning settles or the row opens.
+Opening the row hands the text to the body: the excerpt keeps its slot but is not
+painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
@@ -3454,9 +3461,10 @@ reasoning-level control.
   resolved plugin-launcher shortcut, the launcher's purpose, and `/` commands
   plus `@` file references. Each change uses a vertical in/out motion; reduced
   motion keeps the copy change with near-zero duration. While the session is
-  running, the placeholder shows the current turn's Time to First Token and
-  tokens per second, updated at most once per second. Streaming TPS is labeled
-  as estimated when no exact provider output usage is available. The native
+  running, the placeholder shows TTFT immediately after the first assistant
+  response. Until a TPS sample is available, it shows TTFT with a separate TPS
+  measuring state; TPS then refreshes at most once per second. Streaming TPS is
+  labeled as estimated when no exact provider output usage is available. The native
   `aria-placeholder` stays synchronized for assistive technology.
 - Queue rows: while a session is running, each accepted prompt is held in a
   renderer-owned FIFO list above the shell. Rows show the visible prompt (or
