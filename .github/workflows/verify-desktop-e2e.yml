@@ -1,0 +1,69 @@
+name: Verify PI-Desktop PRs in Electron
+on:
+  push:
+    branches: ['verify/desktop-e2e-2679-2845']
+permissions:
+  contents: read
+jobs:
+  e2e:
+    name: "Electron E2E #${{ matrix.pr }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 2679
+            base: 3dc506e117638183656aa8cef7916968d2c78b63
+            head: 0b7baab3b9ceb2bf9cab4a4489b93e44d2978148
+          - pr: 2845
+            base: 65448521608a8f7ae136c138682a510f7763e47a
+            head: 9128dfc165aca7ce4f3da6a294e5b99a46cdad28
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Apply exact reviewed PR diff
+        env:
+          PR_BASE: ${{ matrix.base }}
+          PR_HEAD: ${{ matrix.head }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$PR_BASE" "$PR_HEAD"
+          git diff --binary "$PR_BASE" "$PR_HEAD" | git apply --index
+          git diff --cached --check
+          git diff --cached --stat
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install virtual display
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth
+      - run: pnpm install --frozen-lockfile
+      - name: Install Electron
+        run: |
+          pnpm --filter @pi-desktop/desktop exec install-electron
+          sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+      - name: Shallow Git history and real File Manager UI
+        if: matrix.pr == 2679
+        run: |
+          node --test apps/desktop/test/file-manager-git-history.test.mjs
+          xvfb-run -a pnpm test:e2e:file-manager-directory
+          xvfb-run -a pnpm test:e2e:file-manager-theme
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.pr == 2845
+      - name: Build desktop and host for plugin lifecycle
+        if: matrix.pr == 2845
+        run: |
+          pnpm --filter "@pi-desktop/desktop^..." build
+          pnpm --filter @pi-desktop/desktop build
+          cargo build -p host-core --locked
+      - name: Docked view regression and real plugin panel E2E
+        if: matrix.pr == 2845
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+        run: |
+          node --test apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs
+          xvfb-run -a pnpm test:e2e:plugin-ui-slots
