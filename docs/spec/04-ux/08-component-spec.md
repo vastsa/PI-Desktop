@@ -1337,6 +1337,10 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
+  HTTP and HTTPS URLs and ordinary Markdown links open through the existing
+  Host external-link permission. URLs in code remain literal. Raw HTML
+  displays as text, and project-relative images still use scoped reads.
 - The local Git sidebar shows changes, diffs and history. Repository setup,
   staging, commits, fetch, pull and push are explicit user actions; force push
   requires confirmation and a lease for the reviewed remote commit. Remote SSH

@@ -416,6 +416,14 @@ open locations in the shipped plugin and verifies visible source coordinates,
 repeat navigation, drafts and external attachment metadata. E2E-262 in
 `e2e/tools-and-workspace.md` pairs it with the production conversation click
 journey (`scripts/e2e-file-ref-line-scroll.mjs`) and legacy fallback checks.
+For Markdown Preview, open a document with a bare HTTPS URL followed by
+punctuation, a reference link, and a named link whose target contains
+parentheses. Click or press Enter and verify that the exact targets open in
+the system browser while the view stays on the document. Verify that code
+URLs remain literal, raw HTML renders as text, unsafe protocols do not open,
+and refusal by the Host shows the address. The source `verify-markdown.mjs`
+fixture covers document read, link rendering, activation, and the plugin
+receiver with a mocked host shell.
 `e2e-remote-file-manager.mjs` checks scoped SSH reads and local/remote switches
 through the Desktop bridge. The pinned source and its document-tab, Git and
 loading checks are recorded in the bundled plugin’s `UPSTREAM.md`.
