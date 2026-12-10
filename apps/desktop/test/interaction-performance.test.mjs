@@ -394,3 +394,21 @@ test("motion feedback is composited, bounded, and accessible", () => {
     /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.work-panel\.is-exiting[\s\S]*?animation-duration:\s*0\.01ms !important/,
   );
 });
+
+test("ordinary transcript scrolling avoids synchronous scrollTo commits and per-frame DOM scans", async () => {
+  const historyPaging = await readFile(
+    new URL("../src/features/chat/transcript/hooks/useTranscriptHistoryPaging.ts", import.meta.url),
+    "utf8",
+  );
+  const readingPositionHook = await readFile(
+    new URL("../src/hooks/use-transcript-reading-position.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(transcript, /const browserScrollPendingRef = useRef\(false\)/);
+  assert.match(transcript, /if \(browserScrollPendingRef\.current\) \{\s*browserScrollPendingRef\.current = false;\s*stopSmoothScroll\(scrollRef\.current\);\s*\}/);
+  assert.match(transcript, /if \(wasPinned && !pinnedRef\.current\) trackHistoryPosition\(windowSize\);/);
+  assert.match(transcript, /scheduleRememberReadingPosition\(\);/);
+  assert.match(historyPaging, /if \(!holdRef\.current && !changed\) return false;/);
+  assert.match(readingPositionHook, /const scheduleRemember = useCallback/);
+  assert.match(readingPositionHook, /if \(rememberTimerRef\.current !== null\) \{\s*remember\(\);\s*\}/);
+});

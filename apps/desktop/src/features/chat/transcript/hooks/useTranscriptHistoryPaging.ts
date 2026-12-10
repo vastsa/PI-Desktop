@@ -135,9 +135,10 @@ export function useTranscriptHistoryPaging({ scrollRef, contentRef, visible, sou
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!held || !scroller || !content) return false;
+    const changed = layoutChanged(held, sourceHeadRef.current);
+    if (!holdRef.current && !changed) return false;
     track();
     const before = scroller.scrollTop;
-    const changed = layoutChanged(held, sourceHeadRef.current);
     const row = messageRow(content, held.position);
     const rect = held.point && resolveTranscriptTextAnchor(row, held.point);
     if (held.point && rect) {

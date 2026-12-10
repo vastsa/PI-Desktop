@@ -761,3 +761,29 @@ test("regenerate history pager and stable revision family are wired", async () =
   assert.match(sharedSource, /revisionRootId\?: string/);
   assert.match(sharedSource, /MessageRevisionSummary/);
 });
+
+test("minimap rail isolates its compositor layer and avoids scroll-driven background transitions", () => {
+  const railBlock = stylesSource.match(/\.minimap-rail\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(railBlock, /transform:\s*translateZ\(0\);/);
+  assert.match(railBlock, /contain:\s*layout style;/);
+
+  const markerBefore = stylesSource.match(/\.minimap-marker::before\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(markerBefore, /transition:\s*width\s+90ms\s+var\(--motion-ease-out\);/);
+  assert.doesNotMatch(markerBefore, /transition:[^;]*background/);
+});
+
+test("composer and jump-to-latest entrance animations use backwards fill-mode to release GPU layers", () => {
+  for (const selector of [
+    /\.jump-latest-btn\s*\{[^}]*\}/,
+    /\.composer-placeholder\s*\{[^}]*\}/,
+    /\.composer-placeholder-rotation\s*\{[^}]*\}/,
+    /\.composer-placeholder-rotate-out\s*\{[^}]*\}/,
+    /\.composer-placeholder-rotation-in\s*\{[^}]*\}/,
+    /\.composer-mode-chip-face\s*\{[^}]*\}/,
+  ]) {
+    const block = stylesSource.match(selector)?.[0] ?? "";
+    assert.ok(block.length > 0, `expected style block matching ${selector}`);
+    assert.match(block, /animation:[\s\S]*?backwards;/);
+    assert.doesNotMatch(block, /animation:[\s\S]*?\b(?:both|forwards);/);
+  }
+});

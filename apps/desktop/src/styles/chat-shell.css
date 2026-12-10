@@ -262,7 +262,7 @@
     0 3px 7.5px rgba(0, 0, 0, 0.039),
     0 0 20px rgba(0, 0, 0, 0.051);
   animation: jump-latest-in var(--motion-duration-normal) var(--motion-ease-out)
-    both;
+    backwards;
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -541,6 +541,10 @@
     calc(4px - var(--minimap-marker-count) * 0.05px),
     2px
   );
+  /* Isolate the narrow rail onto its own compositor layer so active-dash
+   * updates never squash into and invalidate a viewport-wide overlap layer. */
+  transform: translateZ(0);
+  contain: layout style;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -564,8 +568,9 @@
   width: calc(var(--dash-w) * var(--magnify, 1));
   border-radius: var(--radius-full);
   background: color-mix(in oklab, var(--ds-text-primary) 14%, transparent);
-  transition: width 90ms var(--motion-ease-out),
-    background var(--motion-duration-fast) var(--motion-ease-out);
+  /* Animate hover magnification only; transitioning background on every active
+   * marker change repaints the rail across 120Hz scroll frames. */
+  transition: width 90ms var(--motion-ease-out);
 }
 
 .minimap-marker.user {
