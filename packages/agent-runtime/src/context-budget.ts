@@ -36,9 +36,17 @@ export const COMPACTION_KEEP_RECENT_RATIO = 0.2;
 export const COMPACTION_MIN_KEEP_RECENT_TOKENS = 8_000;
 export const COMPACTION_MAX_KEEP_RECENT_TOKENS = 64_000;
 /**
+ * Fraction of the safe budget the checkpoint may claim for retention. The
+ * retained tail and the carried user messages draw from this one pool instead
+ * of each taking its own half: two independent 50% clamps could sum to the
+ * entire safe budget, leaving nothing for the summary or the re-composed
+ * request.
+ */
+export const COMPACTION_RETENTION_SHARE = 0.5;
+/**
  * Cap on the user messages carried across a compaction boundary, matching
- * Codex's `COMPACT_USER_MESSAGE_MAX_TOKENS`. Clamped against the safe budget so
- * a small model window is not filled by retention alone.
+ * Codex's `COMPACT_USER_MESSAGE_MAX_TOKENS`. Clamped against the shared
+ * retention pool so a small model window is not filled by retention alone.
  */
 export const COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS = 20_000;
 
@@ -122,18 +130,10 @@ export function contextBudgetLimitsFor(
     Math.max(reserveFloor, modelOutputBudget, Math.ceil(contextWindow * 0.05)),
   );
   const hardLimit = Math.max(1, contextWindow - requestHeadroom);
-  const keepRecentTokens = Math.min(
-    Math.max(
-      COMPACTION_MIN_KEEP_RECENT_TOKENS,
-      Math.min(
-        COMPACTION_MAX_KEEP_RECENT_TOKENS,
-        Math.floor(hardLimit * COMPACTION_KEEP_RECENT_RATIO),
-      ),
-    ),
-    // A retained tail wider than half the safe budget would leave the summary
-    // no room, so the min/max clamp above never wins on a small window.
-    Math.max(1, Math.floor(hardLimit * 0.5)),
-  );
+  // The retained tail and the carried user message must together stay inside
+  // one pool, otherwise two independent 50% clamps can sum to the whole safe
+  // budget and leave the summary and the re-composed request no room.
+  const { keepRecentTokens } = retentionSplitFor(hardLimit);
   return { hardLimit, requestHeadroom, keepRecentTokens };
 }
 
@@ -169,17 +169,57 @@ export function contextBudgetFor(
 
 /**
  * Cap on the active user message a checkpoint carries forward. Codex uses a
- * flat 20k; the clamp keeps a small model window from being filled by
- * retention alone, which would leave the summary no room.
+ * flat 20k, clamped against the shared retention pool so a small model window
+ * is not filled by retention alone, which would leave the summary no room.
  */
 export function retainedUserMessageBudget(
   budget: Pick<ContextBudget, "hardLimit">,
 ): number {
-  return Math.max(
-    1,
-    Math.min(
-      COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS,
-      Math.floor(budget.hardLimit * 0.5),
+  return retentionSplitFor(budget.hardLimit).retainedUserMessages;
+}
+
+/**
+ * The retention pool: the share of the safe budget a checkpoint may claim for
+ * retention. The retained tail and the carried user message are both clamped
+ * against this one pool, which is what makes their sum bounded rather than
+ * able to reach the entire safe budget.
+ *
+ * The floor is two, not one: the tail and the user message each need a minimum
+ * of one token, and two independent minimums only fit inside a pool of at
+ * least two. That floor is only load-bearing below a four-token safe budget,
+ * where the pool is larger than half the budget.
+ */
+export function retentionPoolFor(
+  budget: Pick<ContextBudget, "hardLimit">,
+): number {
+  return Math.max(2, Math.floor(budget.hardLimit * COMPACTION_RETENTION_SHARE));
+}
+
+/**
+ * How one retention pool is divided between the preserved recent tail and the
+ * carried user message.
+ *
+ * The tail is reserved first: preserved recent conversation is what keeps a
+ * session usable, while the carried user message is a convenience. Taking the
+ * user message first would let it claim the entire pool on a small window and
+ * collapse the tail to a single token, which is unusable.
+ */
+function retentionSplitFor(hardLimit: number): {
+  keepRecentTokens: number;
+  retainedUserMessages: number;
+} {
+  const pool = retentionPoolFor({ hardLimit });
+  const tailRatio = Math.min(
+    COMPACTION_MAX_KEEP_RECENT_TOKENS,
+    Math.max(
+      COMPACTION_MIN_KEEP_RECENT_TOKENS,
+      Math.floor(hardLimit * COMPACTION_KEEP_RECENT_RATIO),
     ),
   );
+  const keepRecentTokens = Math.min(tailRatio, Math.max(1, pool - 1));
+  const retainedUserMessages = Math.min(
+    COMPACTION_RETAINED_USER_MESSAGE_MAX_TOKENS,
+    Math.max(1, pool - keepRecentTokens),
+  );
+  return { keepRecentTokens, retainedUserMessages };
 }
