@@ -1,0 +1,200 @@
+/*
+  Demo stage geometry.
+
+  Every rule is written from `.demo-stage` downward, so nothing here can reach a
+  card, a rail or the copy column. Product components keep their own stylesheet
+  untouched; this file only sizes the crop, hides a pane that has not been
+  reached yet, and gives the two panels that must not be squeezed (the launcher
+  grid and the plugin document) their real width so the camera can crop them
+  instead of the layout reflowing them.
+
+  Tokens only for colour, radius and type: the stage must follow the app's theme
+  in both light and dark, exactly like the card it sits in.
+*/
+
+.demo-stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+}
+
+/* A roomy card gives the stage its own full box, so the crop owns the gutter. */
+.update-card-stage.is-roomy .demo-stage {
+  padding: 14px 18px;
+}
+
+/* ------------------------------------------------------------------ composer */
+
+.demo-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.demo-composer-metric {
+  justify-content: center;
+  height: 100%;
+}
+
+.demo-composer-shell {
+  flex: 0 0 auto;
+}
+
+/*
+  The answer pane keeps its box in every phase. The director measures framing
+  once, at establish time, and a region that mounted only after the send could
+  not be framed — so the box stays and only its ink fades in.
+*/
+.demo-answer {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 92px;
+  overflow: hidden;
+  padding: 2px 4px 0;
+  opacity: 1;
+  transition: opacity var(--motion-duration-normal) var(--motion-ease-out);
+}
+
+.demo-answer[data-state="empty"] {
+  opacity: 0;
+}
+
+.demo-answer .prose-chat {
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+/* ------------------------------------------------------------------ postcard */
+
+.demo-slider {
+  align-self: center;
+  width: min(368px, 96%);
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated-opaque);
+}
+
+/* -------------------------------------------------------------- keybindings */
+
+.demo-stage[data-demo="closeup"], .demo-stage[data-demo="shortcut"], .demo-stage[data-demo="text"], .demo-stage[data-demo="interaction"] {justify-content:center;overflow:visible}
+.demo-stage[data-demo="text"] .demo-text {height:auto;padding:16px 22px}
+.demo-stage[data-demo="text"] .prose-chat {font-size:var(--text-lg);line-height:var(--leading-relaxed)}
+/* Crop the original settings map to the shortcut and its neighbors, not the first unrelated rows. */
+.demo-shortcut .shortcut-group:not(:first-child), .demo-shortcut .shortcut-row:not(:nth-child(8)):not(:nth-child(9)):not(:nth-child(10)) {display:none}
+.demo-shortcut {
+  overflow:visible!important;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The section is a settings page block; in a crop it is only its rows. */
+.demo-shortcut .settings-card-block {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.demo-shortcut .settings-card-heading-row {
+  padding: 0 2px 4px;
+}
+
+.demo-shortcut .settings-panel {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* ---------------------------------------------------------- plugin launcher */
+
+.demo-launcher {
+  padding-top: 4px;
+}
+
+/* The grid is eight columns wide in the app; keep it, let the camera crop. */
+.demo-launcher .plugin-launcher-group,
+.demo-plugin-entry .plugin-launcher-group {
+  width: 540px;
+}
+
+.demo-launcher .plugin-launcher-group-header,
+.demo-plugin-entry .plugin-launcher-group-header {
+  padding: 0 0 6px;
+}
+
+.demo-launcher .plugin-launcher-grid,
+.demo-plugin-entry .plugin-launcher-grid {
+  gap: 6px;
+}
+
+/* ------------------------------------------------------- plugin destination */
+
+.demo-plugin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.demo-plugin-entry {
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.demo-plugin-destination {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Kept in layout before the entry is used, so framing can be measured. */
+  visibility: visible;
+  opacity: 1;
+  transition: opacity var(--motion-duration-normal) var(--motion-ease-out);
+}
+
+.demo-plugin-destination[data-open="false"] {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.demo-plugin-destination .work-plugin-view {
+  height: 100%;
+  min-height: 0;
+}
+
+/* The vendored document is sized for a panel; the camera frames a part of it. */
+.demo-plugin-surface {
+  width: 520px;
+  height: 300px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.demo-plugin-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--ds-bg-inset);
+  color-scheme: normal;
+}
+
+/* --------------------------------------------------------------------- text */
+
+.demo-text {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.demo-text .prose-chat {
+  font-size: var(--text-sm-plus);
+  line-height: var(--leading-relaxed);
+}
