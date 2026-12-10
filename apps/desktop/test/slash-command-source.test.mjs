@@ -101,13 +101,95 @@ test("standalone /compact clears its submitted draft before the compaction RPC s
         assert.equal(text, "");
         text = "Next prompt";
       } finally {
-        completion.resolve();
+        completion.resolve({ accepted: true });
         await pending;
       }
       assert.equal(text, "Next prompt");
     },
   );
 });
+
+for (const outcome of ["success", "edited", "failed", "switched", "send rejected"]) {
+  test(`/compact with a prompt waits for the checkpoint and handles ${outcome}`, async (t) => {
+    const sessionId = "compact-source";
+    const initial = useAppStore.getState();
+    const originalCompact = api.compact;
+    const started = Promise.withResolvers();
+    const completion = Promise.withResolvers();
+    t.after(() => {
+      api.compact = originalCompact;
+      useAppStore.setState(initial);
+    });
+    useWorkspace(`/composer-compact-follow-up/${outcome}`);
+    useAppStore.setState({ activeSessionId: sessionId, isRunning: false });
+    api.compact = (request) => {
+      started.resolve(request);
+      return completion.promise;
+    };
+
+    const prompt = "Continue the remaining validation checks";
+    const combined = outcome === "success" ? `/compact ${prompt}` : `/compact\n${prompt}`;
+    let text = combined;
+    const sent = [];
+    const { submit } = useComposerSubmit({
+      value: combined,
+      draftKey: sessionId,
+      activeSessionId: sessionId,
+      modelReady: true,
+      sendBlocked: false,
+      invalidateComposerTransforms() {},
+      pasting: false,
+      activeFileReferences: [],
+      showToast: assert.fail,
+      sendPrompt: async (content, draft, target) => {
+        sent.push({ content, draft, target });
+        return outcome !== "send rejected";
+      },
+      draft: {
+        ref: { current: null },
+        draftRevision: () => 1,
+        draftSnapshot: (value) => ({ text: value.trim(), fileReferences: [] }),
+        clearDraftForKey: (key, revision, snapshot) => {
+          assert.equal(key, sessionId);
+          assert.equal(revision, 1);
+          assert.equal(snapshot.text, combined);
+          if (text === snapshot.text) text = "";
+        },
+        restoreDraftForKey: (_key, snapshot) => { text = snapshot.text; },
+      },
+    });
+
+    await withCommandSource(
+      async () => ({
+        commands: [{ name: "compact", kind: "builtin", title: "Compact", id: "builtin.agent.compact" }],
+      }),
+      async () => {
+        const pending = submit();
+        const request = await Promise.race([started.promise, pending.then(() => undefined)]);
+        try {
+          assert.deepEqual(request, { sessionId });
+          assert.deepEqual(sent, []);
+          assert.equal(text, combined);
+          if (outcome === "edited") text = "New draft";
+          if (outcome === "switched") useAppStore.setState({ activeSessionId: "other" });
+        } finally {
+          if (outcome === "failed" && request) {
+            completion.reject(Object.assign(new Error("No checkpoint"), { code: "CONTEXT_COMPACTION_FAILED" }));
+          } else {
+            completion.resolve({ accepted: true });
+          }
+          await pending;
+        }
+      },
+    );
+
+    const sendsFollowUp = outcome !== "failed" && outcome !== "switched";
+    assert.deepEqual(sent, sendsFollowUp
+      ? [{ content: prompt, draft: { text: prompt, fileReferences: [] }, target: sessionId }]
+      : []);
+    assert.equal(text, outcome === "success" ? "" : (outcome === "edited" ? "New draft" : combined));
+  });
+}
 
 test("an unreadable command source refuses the submission instead of sending it", async () => {
   useWorkspace("/pi-795-source-unavailable");
