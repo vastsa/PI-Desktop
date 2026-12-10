@@ -25,6 +25,10 @@ export function createLiveCallWorkHandlers(deps: Dependencies) {
         throw liveError("LIVE_PROTOCOL_ERROR");
       }
       const id = request.delegationId.trim();
+      if (slot.awaitHumanBeforeWork && !slot.userTurnCount) {
+        await deliverReceipt(slot, id, { status: "rejected", providerRequestId: id, code: "LIVE_WORK_CLARIFICATION_REQUIRED" }, deps);
+        return { accepted: false };
+      }
       const prior = slot.delegationInstructions.get(id);
       if (prior !== undefined) {
         if (prior !== request.instruction) throw liveError("LIVE_PROTOCOL_ERROR");
@@ -40,6 +44,7 @@ export function createLiveCallWorkHandlers(deps: Dependencies) {
             workSessionId: slot.workBinding?.workSessionId ?? `live-work-unselected:${slot.callId}`,
             providerRequestId: id,
             instruction: request.instruction,
+            ...(slot.jarvisQueueContext?.delivery === "sent" && slot.jarvisQueueContext.replyContext ? {queueContext: slot.jarvisQueueContext.replyContext} : {}),
           },
           (receipt) => deliverReceipt(slot, id, receipt, deps),
         ).catch(() => undefined);
@@ -80,7 +85,7 @@ export function createLiveCallWorkHandlers(deps: Dependencies) {
           : { status: "not-sent", deliveryId: input.actionId, code: input.errorCode ?? "LIVE_WORK_FEEDBACK_UNDELIVERED" });
         return;
       }
-      if (pending.kind === "work-feedback") {
+      if (pending.kind === "work-feedback" || pending.kind === "session-context") {
         pending.resolve?.(input.applied
           ? { status: "sent", deliveryId: input.actionId }
           : { status: "not-sent", deliveryId: input.actionId, code: input.errorCode ?? "LIVE_WORK_FEEDBACK_UNDELIVERED" });

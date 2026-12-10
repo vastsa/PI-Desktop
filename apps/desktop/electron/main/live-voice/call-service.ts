@@ -54,6 +54,9 @@ import { LiveWorkFeedbackManager } from "./call-service-feedback";
 import { createLiveCallSlot } from "./call-service-slot";
 import { toLiveCallView } from "./call-service-view";
 import { pushLiveTranscript } from "./call-service-transcript";
+import { noteUserSpeech, noteUserTurn } from "./call-presence";
+import { jarvisQueueContinuation } from "../jarvis/queue-context";
+import { dispatchJarvisQueueContext } from "./jarvis-queue-control";
 
 export type { LiveCallServiceDeps, LiveOwner } from "./call-service-internals";
 
@@ -232,6 +235,7 @@ export class LiveCallService {
         break;
       case "activity":
         if (report.userSpeaking !== undefined) slot.userSpeaking = report.userSpeaking;
+        if (report.userSpeaking === true) noteUserSpeech(slot, this.now());
         if (report.assistantSpeaking !== undefined) slot.assistantSpeaking = report.assistantSpeaking;
         break;
       case "playback-activity":
@@ -250,6 +254,7 @@ export class LiveCallService {
         slot.resolveMediaReleased = null;
         break;
     }
+    this.dispatchQueueContext(slot);
     this.publish(slot);
     this.feedback.pump(slot);
     return toLiveCallView(slot);
@@ -259,6 +264,13 @@ export class LiveCallService {
     const slot = this.requireCurrent(owner, input.callId);
     if (!Array.isArray(input.cursors) || input.cursors.length > 64) throw liveError("LIVE_PROTOCOL_ERROR");
     slot.bridge?.reportPlayback(input.cursors);
+  }
+
+  reportUserTurn(owner: LiveOwner, input: { callId: string; itemId: string }): { ok: true } {
+    const slot = this.requireCurrent(owner, input.callId);
+    if (slot.binding?.adapterId !== "codex-live" || typeof input.itemId !== "string" || !input.itemId.trim() || input.itemId.length > 256) throw liveError("LIVE_PROTOCOL_ERROR");
+    noteUserTurn(slot, input.itemId, this.now()); this.dispatchQueueContext(slot); this.publish(slot);
+    return { ok: true };
   }
 
   getWorkContextConsent(callId: string): boolean {
@@ -345,6 +357,9 @@ export class LiveCallService {
       return { ok: true };
     }
     const slot = this.requireCurrent(owner, request.callId, true);
+    if (request.errorCode && /^LIVE_[A-Z0-9_]{1,70}$/.test(request.errorCode) && ["network-error", "protocol-error"].includes(request.reason)) {
+      slot.error = { code: request.errorCode, stage: "renderer", retriable: false };
+    }
     await this.endSlot(slot, request.reason);
     return { ok: true };
   }
@@ -511,6 +526,14 @@ export class LiveCallService {
         slot.workScopeOpened = true;
       }
       const workEnabled = slot.workScopeOpened && Boolean(this.deps.receiveWorkCandidate);
+      const startupContext = workEnabled
+        ? await this.deps.loadWorkStartupContext?.({ callId: slot.callId, signal: slot.abort.signal })
+        : undefined;
+      this.assertCurrent(slot);
+      slot.jarvisQueueContext = jarvisQueueContinuation(startupContext);
+      if (slot.awaitHumanBeforeWork && slot.jarvisQueueContext?.state === "unavailable") {
+        throw liveError("LIVE_QUEUE_UNAVAILABLE");
+      }
       const context: LiveAdapterContext = {
         callId: slot.callId,
         binding: slot.binding,
@@ -518,7 +541,7 @@ export class LiveCallService {
         auth: result.auth as LiveResolvedAuth,
         signal: slot.abort.signal,
         onEvent: (event) => this.onAdapterEvent(slot, event),
-        ...(workEnabled ? { workProfile: createLiveWorkProfile(slot.workBinding, slot.workContextConsent) } : {}),
+        ...(workEnabled ? { workProfile: createLiveWorkProfile(slot.workBinding, slot.workContextConsent, startupContext) } : {}),
         ...(workEnabled && this.deps.receiveWorkCandidate
           ? {
               onWorkCandidate: async (candidate, deliverReceipt) => {
@@ -586,6 +609,10 @@ export class LiveCallService {
     }
   }
 
+  private dispatchQueueContext(slot: Slot): void {
+    dispatchJarvisQueueContext(slot, { current: () => this.current, send: this.deps.sendControl, publish: value => this.publish(value) });
+  }
+
   private onInput(slot: Slot, bytes: Uint8Array, epoch: number): void {
     if (this.current !== slot || slot.phase !== "connected" || slot.muted || slot.desiredMuted || epoch !== slot.captureEpoch || !slot.adapter?.sendInputPcm) return;
     try { slot.adapter.sendInputPcm(bytes); }
@@ -605,10 +632,13 @@ export class LiveCallService {
         } catch (error) { void this.failAndCleanup(slot, error, "playback"); }
         return;
       case "transcript":
+        if (event.role === "user" && event.text.trim()) { noteUserTurn(slot, event.id, this.now()); this.dispatchQueueContext(slot); }
         pushLiveTranscript(slot, event, this.deps.sendTranscript, this.now);
+        if (event.role === "user") this.publish(slot);
         return;
       case "activity":
         if (event.userSpeaking !== undefined) slot.userSpeaking = event.userSpeaking;
+        if (event.userSpeaking === true) noteUserSpeech(slot, this.now());
         if (event.assistantSpeaking !== undefined) slot.assistantSpeaking = event.assistantSpeaking;
         this.publish(slot);
         this.feedback.pump(slot);
@@ -654,6 +684,7 @@ export class LiveCallService {
 
   private async endSlot(slot: Slot, reason: LiveEndReason, ownerGone = false): Promise<void> {
     if (slot.phase === "ended" || slot.phase === "failed") return;
+    this.deps.log?.("info", "live call ending", { callId: slot.callId, reason, ownerGone, ...(slot.error ? { code: slot.error.code } : {}) });
     if (slot.phase !== "closing") transition(slot, "closing");
     slot.muted = true;
     slot.desiredMuted = true;

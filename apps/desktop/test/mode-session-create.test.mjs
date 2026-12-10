@@ -2,16 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as jarvisExecutionPolicy from "../electron/main/jarvis/execution-policy.ts";
 import { IPC, ErrorCodes, isModeId } from "@pi-desktop/shared";
 
 // Execute the production registrar with only external services replaced.
 const source = readFileSync(new URL("../electron/main/ipc/session-ipc.ts", import.meta.url), "utf8");
 const module = { exports: {} };
 const imports = {
+  "../codex/codex-chat-bridge": { getCodexChatBridge: () => undefined },
   electron: { shell: {} }, "node:fs": {}, "node:path": {},
   "@pi-desktop/shared": { IPC, ErrorCodes, isModeId }, "../importers": {},
   "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {},
   "../services/session-search": {},
+  "../jarvis/execution-policy": jarvisExecutionPolicy,
 };
 new Function("require", "exports", "module", ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
