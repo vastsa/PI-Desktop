@@ -1,4 +1,4 @@
-name: Compare plugin UI E2E against main
+name: Compare plugin UI with a window manager
 on:
   push:
     branches: ['verify/desktop-e2e-2679-2845']
@@ -34,7 +34,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - name: Install virtual display
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth openbox x11-utils
       - run: pnpm install --frozen-lockfile
       - name: Install Electron
         run: |
@@ -50,5 +50,7 @@ jobs:
       - name: Docked view regression and real plugin panel E2E
         env:
           PI_SCRATCH_DIR: ${{ runner.temp }}
+          DEBUG_E2E: "1"
         run: |
-          xvfb-run -a pnpm test:e2e:plugin-ui-slots
+          (cd apps/desktop/out/renderer && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | sed 's/^/BUILT_RENDERER_SHA /'
+          xvfb-run -a sh scripts/e2e/with-openbox.sh pnpm test:e2e:plugin-ui-slots
