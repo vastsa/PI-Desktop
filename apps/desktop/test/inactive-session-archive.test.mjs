@@ -10,7 +10,7 @@ const session = (id, age) => ({ id, title: id, updatedAt: new Date(now - age).to
 test("strict four-week threshold and invalid timestamps preserve recent/unknown chats", () => {
   assert.deepEqual(inactiveSessionIds([session("ten-days",10*24*60*60*1000),session("twenty-nine-days",29*24*60*60*1000)],{},new Set(),now),["twenty-nine-days"]);
   const sessions = [session("old", CHAT_INACTIVITY_MS + 1), session("boundary", CHAT_INACTIVITY_MS),
-    session("recent", 1000), { id: "unknown", updatedAt: "invalid" }];
+    session("recent", 8 * 24 * 60 * 60 * 1000), session("three-weeks", 21 * 24 * 60 * 60 * 1000), { id: "unknown", updatedAt: "invalid" }];
   assert.deepEqual(inactiveSessionIds(sessions, {}, new Set(), now), ["old"]);
 });
 test("running, selected, voice and draft protections leave their histories untouched", () => {
