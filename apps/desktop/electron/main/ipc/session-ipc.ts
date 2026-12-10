@@ -31,6 +31,8 @@ import { readSessionCollaboration } from "../services/session-collaboration";
 import { localNativeProjectPaths, searchSessionsAcrossSources } from "../services/session-search";
 import type { IpcRegistrar } from "./types";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts.js";
+import { getCodexChatBridge } from "../codex/codex-chat-bridge";
+import { jarvisSessionPolicy } from "../jarvis/execution-policy";
 
 type RuntimeSession = {
   id?: string;
@@ -224,15 +226,18 @@ export function registerSessionIpc({
           .call<{ sessions: RuntimeSession[] }>("native.session.list", { projectPaths })
           .catch(() => ({ sessions: [] as RuntimeSession[] }))
       : { sessions: [] as RuntimeSession[] };
+    const codex = getCodexChatBridge();
+    for (const session of [...result.sessions, ...native.sessions]) codex?.registerPiSession(session as any);
     return {
       ...result,
-      runningSessionIds: [...activeTurns.keys()],
+      runningSessionIds: [...activeTurns.keys(), ...(codex?.runningSessionIds() ?? [])],
       sessions: [
-        ...result.sessions.map((session) => ({
+        ...result.sessions.filter(session => !codex?.ownsPiSession(session.id!)).map((session) => ({
           ...enrichSession(session, providers, defaults),
           source: "desktop",
         })),
-        ...native.sessions,
+        ...native.sessions.filter(session => !codex?.ownsPiSession(session.id!)),
+        ...(codex?.summaries() ?? []),
         ...(getActiveRemoteHostsBoot()?.sessionSummaries() ?? []),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
     };
@@ -249,11 +254,14 @@ export function registerSessionIpc({
     const { providers, defaults } = await sessionCapabilityContext();
     const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>(
       "session.create",
-      { ...input, mode, modeSnapshot },
+      { ...jarvisSessionPolicy(input, defaults), mode, modeSnapshot },
     );
     logger.app("session", "info", "session created", { sessionId: res.session?.id });
     if (!res.session) return res;
-    return { ...res, session: enrichSession(res.session, providers, defaults) };
+    const session = enrichSession(res.session, providers, defaults);
+    const codex = getCodexChatBridge();
+    codex?.registerPiSession(session);
+    return { ...res, session: codex?.summaries().find(value => value.id === session.id) ?? session };
   });
   handle(
     IPC.invoke.sessionFork,
@@ -707,12 +715,12 @@ export function registerSessionIpc({
       // Every mode other than the builtin Agent and Plan carries the parsed
       // definition; the Host persists it as the session's policy snapshot.
       const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
+      const { providers, defaults } = await sessionCapabilityContext();
       const result = await host.call<{ session?: RuntimeSession | null }>(
         "session.configure",
-        { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) },
+        { id, ...jarvisSessionPolicy(config, defaults, false), ...(modeSnapshot ? { modeSnapshot } : {}) },
       );
       if (!result.session) return result;
-      const { providers, defaults } = await sessionCapabilityContext();
       const session = enrichSession(result.session, providers, defaults);
       if (
         config.providerId !== undefined ||

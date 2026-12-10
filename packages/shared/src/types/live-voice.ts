@@ -1,5 +1,83 @@
 /** Public, secret-free contracts for the app-owned real-time voice feature. */
+export type SessionCleanupRequest = {
+  requestId: string;
+  sessionId: string;
+  phase: "observe" | "prepare" | "commit" | "release";
+  deleted?: boolean;
+};
+export type SessionCleanupResponse = Pick<SessionCleanupRequest, "requestId" | "sessionId" | "phase"> & { ready: boolean };
 import type { SessionSource } from "./sessions.js";
+export type LiveGreetingEvidence = {
+  providerReady: boolean; requestSent: boolean; transcriptReceived: boolean;
+  transcriptMatches: boolean; measuredAudio: boolean; playbackActive: boolean;
+  turnComplete: boolean; contextState: "running" | "suspended" | "closed" | "interrupted" | "unavailable";
+};
+
+/** Authenticated local control; media still belongs to the real main renderer. */
+export type LiveCallInput = { kind: "virtual-cable"; label: string };
+export type LiveAutomationControl = {
+  requestId: string;
+  action: "start" | "toggle" | "wake" | "new-chat" | "end";
+  /** Ordered desired-state commands from one persistent wake listener. */
+  intentId?: string;
+  intentSequence?: number;
+  workSessionId?: string;
+  /** Main reads this completed native turn; callers cannot supply speech text. */
+  resultSource?: { sessionId: string; turnId: string };
+  /** Create an independent coordinator; never reuse the selected draft. */
+  freshCoordinator?: boolean;
+  initialMuted?: boolean;
+  /** Fixed presence invitation after a verified connection; never arbitrary speech. */
+  presenceGreeting?: boolean;
+  /** Automatic invitation deadline, 5–60 seconds after verified playback receipt. */
+  presenceTimeoutSeconds?: number;
+  expectedCallId?: string;
+  /** Cancel only the start request belonging to this same intent owner. */
+  expectedRequestId?: string;
+  /** Call-local capture selection; never changes the saved default. */
+  input?: LiveCallInput;
+  /** Timeout of a verified automatic invitation, not manual End. */
+  cleanupUnanswered?: boolean;
+};
+export type LiveAutomationRequest = {
+  requestId: string;
+  input?: LiveCallInput;
+  action: "start" | "cancel";
+  workSessionId?: string;
+  initialMuted?: boolean;
+  presenceGreeting?: boolean;
+  /** Bounded, verified result data supplied only by Main. */
+  resultBriefing?: string;
+};
+export type LiveAutomationResponse = {
+  requestId: string;
+  callId?: string;
+  cancelled?: boolean;
+  errorCode?: string;
+  greetingPlayed?: boolean;
+  greetingFinishedAt?: number;
+  greetingEvidence?: LiveGreetingEvidence;
+  resultBriefingPlayed?: boolean;
+  resultBriefingFinishedAt?: number;
+  resultBriefingEvidence?: LiveGreetingEvidence;
+};
+export type LiveAutomationResult = {
+  requestId: string;
+  state: "connected" | "ended" | "cancelled" | "already-ended" | "already-on" | "superseded";
+  callId?: string;
+  muted?: boolean;
+  playbackBlocked?: boolean;
+  coordinatorSessionId?: string;
+  coordinatorCleanup?: "deleted" | "deferred";
+  /** Positive timeout-retry evidence, never a generic refusal or emptiness proof. */
+  invitationDeadlinePending?: true;
+  greetingPlayed?: boolean;
+  greetingFinishedAt?: number;
+  greetingEvidence?: LiveGreetingEvidence;
+  resultBriefingPlayed?: boolean;
+  resultBriefingFinishedAt?: number;
+  resultBriefingEvidence?: LiveGreetingEvidence;
+};
 
 export const LIVE_ADAPTER_IDS = [
   "codex-live",
@@ -167,6 +245,10 @@ export type LiveCallView = {
   adapterId: LiveAdapterId;
   phase: LivePhase;
   muted: boolean;
+  /** Sticky call-local presence markers; mouse activity never updates these. */
+  lastUserSpeechAt?: number;
+  lastUserTurnAt?: number;
+  userTurnCount?: number;
   microphoneActive: boolean;
   userSpeaking: boolean;
   assistantSpeaking: boolean;
@@ -177,6 +259,7 @@ export type LiveCallView = {
   notice?: LiveError;
   workBinding?: LiveWorkBinding;
   workOperations?: LiveWorkOperationView[];
+  jarvisQueue?: { state: "ready" | "unavailable"; delivery: "pending" | "sent" | "not-sent" | "unknown" };
 };
 
 export type LiveWorkStopOperationResult = {
@@ -241,6 +324,8 @@ export type LivePrepareRequest = {
   workTarget?: { workSessionId: string };
   /** Independent, call-scoped consent to share bounded text from the current work session. */
   shareSelectedSessionContext?: boolean;
+  /** Result data cannot authorize work before an actual human transcript. */
+  awaitHumanBeforeWork?: boolean;
 };
 
 export type LivePreparedCall = {
@@ -277,7 +362,7 @@ export type LiveMediaReport =
   | { callId: string; kind: "released" };
 
 export type LiveEndRequest =
-  | { callId: string; reason: LiveEndReason }
+  | { callId: string; reason: LiveEndReason; errorCode?: string }
   | { requestId: string; reason: "user-cancelled-start" };
 
 export type LiveDelegationRequest = {
@@ -304,6 +389,7 @@ export type LivePlaybackCursor = {
 
 export type LiveControlEvent =
   | { callId: string; kind: "release-media" }
+  | { callId: string; kind: "session-context"; actionId: string; content: string }
   | { callId: string; kind: "reject-delegation"; actionId: string; delegationId: string; reason: "EXECUTION_NOT_CONNECTED" }
   | { callId: string; kind: "work-receipt"; actionId: string; delegationId: string; receipt: LiveProviderReceipt }
   | { callId: string; kind: "work-navigation"; actionId: string; sessionId: string }

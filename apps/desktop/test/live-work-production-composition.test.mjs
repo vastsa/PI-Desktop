@@ -8,16 +8,61 @@ import { createProductionWorkHarness, settleUntil, WORK_INSTRUCTION, WORK_RESULT
 
 const callId = "live-work-production-call";
 
+test("a clear ordinal resolves the bound native ask once and delivery refusal never becomes acceptance", async t => {
+  const server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),configFile:false,resolve:{alias:{'@pi-desktop/host-runtime':fileURLToPath(new URL('../../../packages/host-runtime/src/index.ts',import.meta.url))}},server:{middlewareMode:true,hmr:false,ws:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+  t.after(()=>server.close());
+  const {createLiveWorkBridge}=await server.ssrLoadModule('/electron/main/live-voice/work-bridge.ts');
+  const updates=[],resolved=[];let refuse=false;
+  const backend={agentHost:{workSnapshot:async()=>({sessionId:'worker',mode:'agent',state:'waiting-input',activeTurnId:'worker-turn',queue:[]})},
+    openAsk:()=>({inputId:'actual-input',turnId:'worker-turn',questions:[{question:'Which content?',options:['Přepis mého povelu','Dosavadní historie chatu']}]}),
+    onSessionEvent:()=>()=>{},observeWorkTarget:()=> 'worker-turn',
+    resolveOpenAsk:async request=>{if(refuse)throw new Error('native resolution refused');resolved.push(request);}};
+  const bridge=createLiveWorkBridge({getHost:()=>({call:async method=>method==='session.list'?{sessions:[{id:'worker',source:'desktop',mode:'agent'}]}:{}}),getAgentHostBridge:()=>backend,vendorOAuth:{},navigateSession:async()=>{},resolveCompletionProvider:async()=>{throw new Error('an explicit single-question ordinal needs no model round trip');},onOperation:(_call,update)=>updates.push(update)});
+  t.after(()=>bridge.closeCall('ordinal-call'));
+  bridge.openCall({callId:'ordinal-call',workSessionId:'worker',workBindingRevision:1,label:'worker',sessionSource:'desktop',contextEnabled:false},null);
+  const receive=id=>bridge.receiveCandidate({callId:'ordinal-call',workSessionId:'worker',workBindingRevision:1,providerRequestId:id,instruction:'beru první možnost'},async()=>({status:'sent',deliveryId:id}));
+  await receive('ordinal-1');
+  assert.deepEqual(resolved,[{sessionId:'worker',inputId:'actual-input',answers:[['Přepis mého povelu']]}]);
+  assert.equal(updates.at(-1).operation.admission,'accepted');
+  refuse=true;await receive('ordinal-2');
+  assert.equal(resolved.length,1);
+  assert.equal(updates.at(-1).operation.admission,'rejected');
+  assert.match(updates.at(-1).operation.summary,/could not be delivered/);
+});
+
+test("spoken chat creation reaches the existing AgentHost with its full workspace request", async (t) => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    resolve: { alias: { "@pi-desktop/host-runtime": fileURLToPath(new URL("../../../packages/host-runtime/src/index.ts", import.meta.url)) } },
+    server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  t.after(() => server.close());
+  const fixture = await createProductionWorkHarness(t, server, { intent: { kind: "create-session", title: "Výzkum" } });
+  fixture.openCall("create-call");
+  const request = { callId: "create-call", workBindingRevision: 3, workSessionId: WORK_SESSION_ID,
+    providerRequestId: "create-request", instruction: "Vytvoř nový chat Výzkum ve workspace Omega. Nezapínej další hovor." };
+  const receipt = async () => ({ status: "sent", deliveryId: "create-receipt" });
+  await fixture.bridge.receiveCandidate(request, receipt);
+  await fixture.bridge.receiveCandidate(request, receipt);
+  assert.equal(fixture.prompts.length, 1);
+  assert.equal(fixture.prompts[0].content, request.instruction);
+  assert.equal(fixture.persistedMessages[0].content, request.instruction);
+  assert.equal(fixture.updates.at(-1).operation.workSessionId, WORK_SESSION_ID);
+  assert.equal(fixture.updates.at(-1).operation.execution, "running");
+  assert.equal(fixture.updates.at(-1).operation.selections, undefined);
+});
+
 test("production Live WorkBridge reaches AgentHost admission, explicit queue, and exact terminal result", async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
+    resolve: { alias: { "@pi-desktop/host-runtime": fileURLToPath(new URL("../../../packages/host-runtime/src/index.ts", import.meta.url)) } },
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   t.after(() => server.close());
-  const fixture = await createProductionWorkHarness(t, server);
+  const fixture = await createProductionWorkHarness(t, server, { progressBeforeFinal: true });
   const { bridge, agentHostBridge, prompts, persistedMessages, updates, invocationLog } = fixture;
   fixture.openCall(callId);
 
@@ -67,7 +112,8 @@ test("production Live WorkBridge reaches AgentHost admission, explicit queue, an
   assert.equal(terminal.execution, "completed");
   assert.equal(terminal.resultState, "available");
   assert.equal(terminal.resultSummary, WORK_RESULT);
-  assert.ok(fixture.historyReadsAfterTerminal >= 2, "an empty first history read is retried before falling back");
+  assert.ok(fixture.historyReadsAfterTerminal >= 2, "progress-only history is retried until the final answer persists");
+  assert.equal(updates.some((update) => update.operation.resultSummary === "I will inspect the login flow."), false);
   assert.equal(prompts[1].voiceOrigin.callId, callId);
   assert.equal(agentHostBridge.agentHost.queueEntries(WORK_SESSION_ID).length, 0);
   const resultWire = codexWorkFeedbackMessage("codex-production-request-1", {
@@ -76,4 +122,20 @@ test("production Live WorkBridge reaches AgentHost admission, explicit queue, an
   });
   assert.match(JSON.parse(resultWire).content[0].text, /The login flow correctly rejects expired credentials/u);
   assert.equal(invocationLog.filter((item) => item.channel === IPC.invoke.agentPrompt).length, 2);
+});
+
+test('queue replies keep the real question identity in classifier context and the actual worker prompt',async(t)=>{
+ const server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),configFile:false,resolve:{alias:{'@pi-desktop/host-runtime':fileURLToPath(new URL('../../../packages/host-runtime/src/index.ts',import.meta.url))}},server:{middlewareMode:true,hmr:false,ws:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+ t.after(()=>server.close());let classified;
+ const fixture=await createProductionWorkHarness(t,server,{onClassifierInput:context=>classified=context});
+ fixture.openCall('queue-call');
+ const item={id:'fixture-queue-item',revision:2,kind:'question',origin:{kind:'codex',threadId:'source-chat',hostId:'local'},question:{id:'0',text:'Which label?',options:['Orion','Vega']}};
+ await fixture.bridge.receiveCandidate({callId:'queue-call',workBindingRevision:3,workSessionId:WORK_SESSION_ID,providerRequestId:'actual-reply',instruction:'Orion',queueContext:JSON.stringify(item)},async()=>({status:'sent',deliveryId:'queue-receipt'}));
+ assert.deepEqual(JSON.parse(classified.messages[0].content).queuedItem,item);
+ assert.match(classified.systemPrompt,/Never use respond-input for an external queued item/);
+ assert.equal(fixture.prompts.length,1);
+ assert.match(fixture.prompts[0].content,/"Orion"/);
+ assert.match(fixture.prompts[0].content,/fixture-queue-item/);
+ assert.match(fixture.prompts[0].content,/source-chat/);
+ assert.match(fixture.prompts[0].content,/read the current revision/);
 });
