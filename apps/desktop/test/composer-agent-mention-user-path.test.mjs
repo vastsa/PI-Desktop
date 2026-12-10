@@ -192,17 +192,33 @@ window.agentMentionProbe = async () => {
   const followUp = "Continue the remaining validation checks";
   const combined = "/compact " + followUp;
   let compactRequest;
-  const checkpoint = Promise.withResolvers();
+  let checkpoint = Promise.withResolvers();
   api.compact = (request) => {
     compactRequest = request;
     return checkpoint.promise;
   };
+  const submitByKeyboard = () => {
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  };
   sent = undefined;
   await type(combined);
-  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  submitByKeyboard();
   await until(() => compactRequest || sent, "compact submission did not start");
   check(compactRequest?.sessionId === "s1" && !sent, "the task was sent before compaction");
   check(draft.value === combined, "the draft was cleared before compaction finished");
+
+  checkpoint.reject(new Error("sidecar RPC timeout: agent.compact"));
+  await until(() => !useAppStore.getState().isRunning, "the compaction timeout did not settle");
+  await settle();
+  check(!sent, "the task was sent after compaction timed out");
+  check(draft.value === combined && editor().textContent === combined,
+    "compaction timeout did not preserve the full composer draft");
+
+  checkpoint = Promise.withResolvers();
+  compactRequest = undefined;
+  submitByKeyboard();
+  await until(() => compactRequest || sent, "retrying the draft did not start compaction");
+  check(compactRequest?.sessionId === "s1" && !sent, "the task was sent before the retry completed");
   checkpoint.resolve({ accepted: true });
   await until(() => sent && !draft.value, "the compact follow-up was not submitted");
   check(sent.content === followUp && sent.snapshot.text === followUp && sent.sessionId === "s1",
@@ -213,7 +229,7 @@ window.agentMentionProbe = async () => {
 };
 `;
 
-test("the composer sends canonical mentions and waits for compaction before a follow-up", {
+test("the composer sends canonical mentions and preserves the follow-up draft on compaction timeout", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));

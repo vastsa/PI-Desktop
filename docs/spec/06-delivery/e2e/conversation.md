@@ -3763,17 +3763,20 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: An idle desktop session has a configured model and history
   that can be compacted.
 - **Steps**: Submit `/compact Continue the remaining validation checks` with a
-  delayed checkpoint reply. Repeat with a failed checkpoint, a session switch
-  during compaction, and a newer draft typed while compaction is pending.
+  delayed checkpoint reply. Repeat with a failed checkpoint, an RPC timeout
+  without a new checkpoint, a session switch during compaction, and a newer
+  draft typed while compaction is pending.
 - **Expected**: The checkpoint finishes before the task is sent, and the visible
-  user message contains only the task. A failed checkpoint sends no task. If a
-  different session is active at completion, the original draft remains available
-  and no prompt is sent. A newer draft remains available after the task is sent.
+  user message contains only the task. A failed checkpoint or an RPC timeout
+  without a new checkpoint keeps the full draft in the composer and sends no
+  task. If a different session is active at completion, the original draft
+  remains available and no prompt is sent. A newer draft remains available
+  after the task is sent.
 - **Specs linked**: `04-ux/04-builtin-commands.md` §7.
 - **Status**: The composer Electron fixture in
   `apps/desktop/test/composer-agent-mention-user-path.test.mjs` verifies the
-  keyboard submission and checkpoint order. The integration tests in
-  `apps/desktop/test/slash-command-source.test.mjs` cover draft recovery.
+  keyboard submission, timeout recovery, and checkpoint order. The integration
+  tests in `apps/desktop/test/slash-command-source.test.mjs` cover draft recovery.
 
 ## E2E-164: Context compaction preserves the active task boundary
 
