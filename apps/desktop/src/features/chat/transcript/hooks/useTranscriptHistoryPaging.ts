@@ -130,13 +130,13 @@ export function useTranscriptHistoryPaging({ scrollRef, contentRef, visible, sou
     }
     held.top = scroller.scrollTop;
   }, [captureHold, contentRef, readingHold, scrollRef]);
-  const restore = useCallback(() => {
+  const restore = useCallback((rowResized = false) => {
     const held = readingHold();
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!held || !scroller || !content) return false;
     const changed = layoutChanged(held, sourceHeadRef.current);
-    if (!holdRef.current && !changed) return false;
+    if (!holdRef.current && !changed && !rowResized) return false;
     track();
     const before = scroller.scrollTop;
     const row = messageRow(content, held.position);
@@ -233,11 +233,12 @@ export function useTranscriptHistoryPaging({ scrollRef, contentRef, visible, sou
     const content = contentRef.current;
     const scroller = scrollRef.current;
     if (!content || !scroller) return;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
       const held = readingHold();
       if (!held) return;
       const before = scroller.scrollTop;
-      restore();
+      // Opposing row resizes can move the anchor without changing scrollHeight.
+      restore(entries.some(({ target }) => target !== content && target !== scroller));
       if (Math.abs(scroller.scrollTop - before) > 1) held.stableFrames = 0;
     });
     observer.observe(content, { box: "border-box" });
