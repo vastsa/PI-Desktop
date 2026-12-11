@@ -146,3 +146,40 @@ export async function closeGoalAfterRun(
     return null;
   }
 }
+
+/**
+ * Pause the goal an intentionally stopped Goal run carried.
+ *
+ * Stop is the user saying "not this now". Leaving the goal `active` would keep
+ * the composer carrying an objective nothing continues and the bar claiming
+ * work that is not happening, so the goal moves to `paused` and the user can
+ * lift it again. Only an active goal moves, only the run the session still
+ * holds decides, and a failure here never fails the stop.
+ */
+export async function pauseGoalAfterStop(
+  deps: GoalLandingDeps,
+  input: { sessionId: string; runId: string },
+): Promise<SessionGoal | null> {
+  const host = deps.getHost();
+  if (!host) return null;
+  try {
+    const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+    if (!run || run.id !== input.runId || run.modeId !== "goal") return null;
+    const { goal } = await host.call<GoalResult>("goals.get", { sessionId: input.sessionId });
+    if (!goal || goal.status !== "active") return goal ?? null;
+    const { goal: paused } = await host.call<GoalResult>("goals.setStatus", {
+      sessionId: goal.sessionId,
+      status: "paused",
+      expectedRevision: goal.revision,
+    });
+    return paused ?? goal;
+  } catch (error) {
+    // The run stopped either way; an unpaced goal only keeps the bar claiming
+    // The run stopped either way; an unpaused goal only keeps the bar claiming
+    deps.logger.app("session", "warn", "the stopped goal run did not pause the session goal", {
+      sessionId: input.sessionId,
+      data: errorCode(error) ?? String(error),
+    });
+    return null;
+  }
+}

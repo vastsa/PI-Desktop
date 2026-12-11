@@ -25,7 +25,7 @@ import type {
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
-import { closeGoalAfterRun, landGoalAfterStart } from "./goal-landing";
+import { closeGoalAfterRun, landGoalAfterStart, pauseGoalAfterStop } from "./goal-landing";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -269,7 +269,7 @@ export function createModeRunCoordinator(deps: {
         const { run } = await this.get(sessionId);
         if (!run || run.modeId !== "goal") return;
         try {
-          await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" });
+          await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" }, { internal: true });
           return;
         } catch (error) {
           const code = (error as { errorCode?: string; data?: { errorCode?: string } }).errorCode ??
@@ -307,9 +307,19 @@ export function createModeRunCoordinator(deps: {
       return host().call<ModeRunResult>("modes.get", { sessionId });
     },
 
-    async control(request: ModeControlRequest): Promise<ModeSettleResult> {
+    async control(request: ModeControlRequest, options?: { internal?: boolean }): Promise<ModeSettleResult> {
       const active = [...turnRuns.entries()].find(([, entry]) => entry.sessionId === request.sessionId && entry.runId === request.runId);
       const result = await host().call<ModeSettleResult>("modes.control", request);
+      // Stop is the user's own "not this now": the goal that run carried stops
+      // claiming to be worked on, so the bar shows it paused instead of active
+      // while nothing continues it. An internal stop - a new goal replacing the
+      // run it started - is not that decision and leaves the goal alone.
+      if (request.action === "stop" && !options?.internal && result.run?.modeId === "goal") {
+        await pauseGoalAfterStop(
+          { getHost: deps.getHost, logger: deps.logger },
+          { sessionId: request.sessionId, runId: request.runId },
+        );
+      }
       const warn = (message: string) => (error: unknown) => {
         deps.logger.app("session", "warn", message, { sessionId: request.sessionId, data: String(error) });
       };

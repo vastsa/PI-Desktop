@@ -570,3 +570,27 @@ test("a late event never closes a run the session no longer holds", async () => 
   await f.coordinator.settleReturn("s1", run({ id: "run1", modeId: "goal", state: "finished" }));
   assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
 });
+
+test("stopping a Goal run pauses the goal it carried, so the bar stops claiming work", async () => {
+  const stopped = run({ modeId: "goal", state: "stopped", revision: 4 });
+  const f = fixture({ open: stopped, goal: goalRecord(), settle: { run: stopped, continue: false } });
+  await f.coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "stop" });
+  const setStatus = f.calls.find((call) => call.method === "goals.setStatus");
+  assert.equal(setStatus.params.status, "paused");
+  // The pause is a compare-and-set against the revision this stop just read.
+  assert.equal(setStatus.params.expectedRevision, 2);
+});
+
+test("an internal stop that replaces a Goal run leaves the goal alone", async () => {
+  const goalRun = run({ modeId: "goal" });
+  const f = fixture({ open: goalRun, goal: goalRecord({ objective: "build it" }), settle: { run: goalRun, continue: false } });
+  await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "new", sessionMode: "agent", content: "second goal", origin: "user", startGoal: true });
+  assert.ok(f.calls.some((call) => call.method === "modes.control" && call.params.action === "stop"));
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
+});
+
+test("stopping a run of another mode touches no goal", async () => {
+  const f = fixture({ open: run(), goal: goalRecord(), settle: { run: run(), continue: false } });
+  await f.coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "stop" });
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
+});
