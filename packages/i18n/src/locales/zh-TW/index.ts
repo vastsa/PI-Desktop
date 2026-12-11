@@ -1916,6 +1916,9 @@ sklm: {
     largePasteThresholdDesc:
       "純文本貼上超過此字元數後，會轉換為當前會話的臨時檔案。",
     largePasteThresholdSaveError: "無法儲存貼上閾值。",
+    maxQueuedTurns: "最多排隊訊息數",
+    maxQueuedTurnsDesc: "會話已在工作時，最多允許多少則訊息排隊。超過此限制傳送的訊息不會排隊。",
+    maxQueuedTurnsSaveError: "無法儲存排隊上限。",
     modeDesc: "新會話模式。",
     modeAgent: "智慧體",
     modePlan: "規劃",

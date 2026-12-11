@@ -209,6 +209,17 @@ export class AgentHost {
     this.hub.startExpiring();
   }
 
+  /**
+   * Apply the configured per-session queue depth (Settings). Admission reads
+   * `limits.maxQueuedTurnsPerSession`, so the limit object and the queue move
+   * together: the new depth governs the next admission, with no restart, and
+   * records that are already queued are left alone.
+   */
+  setMaxQueuedTurnsPerSession(maxQueuedTurnsPerSession: number): void {
+    this.limits.maxQueuedTurnsPerSession = maxQueuedTurnsPerSession;
+    this.queue.setMaxPerSession(maxQueuedTurnsPerSession);
+  }
+
   dispose(): void {
     this.hub.dispose();
   }

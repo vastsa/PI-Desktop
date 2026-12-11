@@ -1925,6 +1925,10 @@ sklm: {
     "largePasteThreshold": "Seuil de collage élevé",
     "largePasteThresholdDesc": "Les collages de texte uniquement dépassant ce nombre de caractères deviennent un fichier de session temporaire.",
     "largePasteThresholdSaveError": "Impossible d'enregistrer le seuil de collage.",
+    "maxQueuedTurns": "Messages en attente max.",
+    "maxQueuedTurnsDesc":
+      "Nombre de messages qui peuvent attendre dans une conversation pendant qu'elle travaille déjà. Un message envoyé au-delà de cette limite n'est pas mis en attente.",
+    "maxQueuedTurnsSaveError": "Impossible d'enregistrer la limite de la file d'attente.",
     "modeDesc": "Mode pour les nouvelles sessions.",
     "modeAgent": "Agent",
     "modePlan": "Plan",

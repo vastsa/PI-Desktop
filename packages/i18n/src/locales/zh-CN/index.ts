@@ -1916,6 +1916,9 @@ sklm: {
     largePasteThresholdDesc:
       "纯文本粘贴超过此字符数后，会转换为当前会话的临时文件。",
     largePasteThresholdSaveError: "无法保存粘贴阈值。",
+    maxQueuedTurns: "最多排队消息数",
+    maxQueuedTurnsDesc: "会话已在工作时，最多允许多少条消息排队。超过此限制发送的消息不会排队。",
+    maxQueuedTurnsSaveError: "无法保存排队上限。",
     modeDesc: "新会话模式。",
     modeAgent: "智能体",
     modePlan: "规划",

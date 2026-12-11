@@ -64,10 +64,24 @@ export class TurnQueue {
   private readonly bySession = new Map<string, QueuedTurnRecord[]>();
   private readonly held = new Set<string>();
 
+  /** The current queue depth limit. Settings can change it without a restart. */
+  private maxPerSession: number;
+
   constructor(
     private readonly store: QueueStore,
-    private readonly maxPerSession: number,
-  ) {}
+    maxPerSession: number,
+  ) {
+    this.maxPerSession = maxPerSession;
+  }
+
+  /**
+   * Change how many turns one session may hold in its queue. Records that are
+   * already queued stay: a smaller limit only refuses the next admission, so
+   * lowering it in Settings never discards a message the user already sent.
+   */
+  setMaxPerSession(maxPerSession: number): void {
+    this.maxPerSession = maxPerSession;
+  }
 
   /** Load persisted records and hold every session that has any. */
   async restore(): Promise<number> {

@@ -20,6 +20,7 @@ import {
   ContextUsageDisplayRow,
   LargePasteThresholdRow,
   LinkOpenTargetRow,
+  MaxQueuedTurnsRow,
   SettingsCard,
   SettingsRow,
 } from "../primitives";
@@ -87,6 +88,7 @@ export function ConversationSettings({
           />
         </SettingsRow>
         <LargePasteThresholdRow settings={settings} saveSettings={saveSettings} />
+        <MaxQueuedTurnsRow settings={settings} saveSettings={saveSettings} />
         <LinkOpenTargetRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
     </div>

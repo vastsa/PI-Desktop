@@ -40,6 +40,7 @@ export type SettingsIpcDependencies = {
   applyDeveloperMode: (settings?: { developerMode?: unknown } | null) => void;
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
+  applyMaxQueuedTurnsPerSession: (settings?: { maxQueuedTurnsPerSession?: unknown } | null) => void;
   applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
   applyUpdatePreference: (preference: UpdatePreference) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
@@ -62,6 +63,7 @@ export function registerSettingsIpc({
   applyDeveloperMode,
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
+  applyMaxQueuedTurnsPerSession,
   applyForegroundCacheWarming,
   applyUpdatePreference,
   resolveEffectiveCommandShell,
@@ -129,6 +131,13 @@ export function registerSettingsIpc({
     if (typeof (validatedSettings as { preventScreenSleep?: unknown })
       .preventScreenSleep === "boolean") {
       applyPreventScreenSleep(validatedSettings as { preventScreenSleep: boolean });
+    }
+    // The queue limit is enforced in this process, so a successful write is
+    // applied immediately instead of waiting for the next launch.
+    const maxQueuedTurns = (validatedSettings as { maxQueuedTurnsPerSession?: unknown } | null)
+      ?.maxQueuedTurnsPerSession;
+    if (typeof maxQueuedTurns !== "undefined") {
+      applyMaxQueuedTurnsPerSession({ maxQueuedTurnsPerSession: maxQueuedTurns });
     }
     await applyNetworkProxyFromAppSettings(validatedSettings);
     if (sidecar) {

@@ -1928,6 +1928,10 @@ sklm: {
     largePasteThresholdDesc:
       "Bu karakter sayısından uzun salt metin yapıştırmalar geçici bir oturum dosyası olur.",
     largePasteThresholdSaveError: "Yapıştırma eşiği kaydedilemedi.",
+    maxQueuedTurns: "En kuyruğundaki en fazla ileti",
+    maxQueuedTurnsDesc:
+      "Bir sohbet zaten çalışırken en fazla kaç iletinin bekleyebileceği. Bu sınırın üzerinde gönderilen ileti kuyruğa alınmaz.",
+    maxQueuedTurnsSaveError: "Kuyruk sınırı kaydedilemedi.",
     modeDesc: "Yeni oturumların kipi.",
     modeAgent: "Ajan",
     modePlan: "Plan",

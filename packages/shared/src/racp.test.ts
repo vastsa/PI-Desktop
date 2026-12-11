@@ -4,6 +4,8 @@ import * as Value from "typebox/value";
 import { ErrorCodes } from "./errors.js";
 import {
   LOCAL_AGENT_EVENT_TYPES,
+  MAX_QUEUED_TURNS_PER_SESSION,
+  MIN_QUEUED_TURNS_PER_SESSION,
   RACP_DEFAULT_LIMITS,
   RACP_DEFAULT_POLICY,
   RACP_EPHEMERAL_EVENT_KINDS,
@@ -24,6 +26,7 @@ import {
   eventEnvelopeSequencingIsValid,
   formatRacpCursor,
   isDurableEventKind,
+  normalizeMaxQueuedTurnsPerSession,
   parseRacpCursor,
   protocolVersionsCompatible,
   racpErrorIsRegistered,
@@ -360,6 +363,24 @@ describe("versions and errors", () => {
     expect(RACP_DEFAULT_LIMITS.maxAttachmentBytes).toBe(52428800);
     expect(RACP_DEFAULT_LIMITS.replayWindowEvents).toBe(10000);
     expect(RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession).toBe(8);
+  });
+
+  it("normalizes the queued-turns setting into the supported range", () => {
+    expect(MIN_QUEUED_TURNS_PER_SESSION).toBe(1);
+    expect(MAX_QUEUED_TURNS_PER_SESSION).toBe(50);
+    // Missing, non-numeric and out-of-range values all fall back to the default
+    // rather than silently widening the queue.
+    expect(normalizeMaxQueuedTurnsPerSession(undefined)).toBe(8);
+    expect(normalizeMaxQueuedTurnsPerSession("12")).toBe(8);
+    expect(normalizeMaxQueuedTurnsPerSession(0)).toBe(8);
+    expect(normalizeMaxQueuedTurnsPerSession(1.5)).toBe(8);
+    expect(normalizeMaxQueuedTurnsPerSession(51)).toBe(8);
+    expect(normalizeMaxQueuedTurnsPerSession(1)).toBe(1);
+    expect(normalizeMaxQueuedTurnsPerSession(12)).toBe(12);
+    expect(normalizeMaxQueuedTurnsPerSession(50)).toBe(50);
+  });
+
+  it("keeps the default policy", () => {
     expect(RACP_DEFAULT_POLICY).toEqual({
       remoteMaxPermissionMode: "ask",
       applyCeilingToPairedDevices: false,

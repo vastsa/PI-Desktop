@@ -1897,6 +1897,10 @@ export const ptBR = {
     largePasteThreshold: "Limite para colagem de textos longos",
     largePasteThresholdDesc: "Textos colados que ultrapassarem este limite de caracteres serão salvos como um arquivo temporário da sessão.",
     largePasteThresholdSaveError: "Não foi possível salvar o limite de colagem grande.",
+    maxQueuedTurns: "Máximo de mensagens na fila",
+    maxQueuedTurnsDesc:
+      "Quantas mensagens podem aguardar em uma conversa enquanto ela já está trabalhando. Uma mensagem enviada além deste limite não entra na fila.",
+    maxQueuedTurnsSaveError: "Não foi possível salvar o limite da fila.",
     modeDesc: "Modo usado em novas sessões.",
     modeAgent: "Agente",
     modePlan: "Plano",

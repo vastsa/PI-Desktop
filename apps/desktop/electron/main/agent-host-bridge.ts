@@ -30,7 +30,7 @@ import type {
   RacpEventEnvelope,
   RacpPermissionMode,
 } from "@pi-desktop/shared";
-import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
+import { IPC, isGlobalPermissionMode, normalizeMaxQueuedTurnsPerSession } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
@@ -569,6 +569,14 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     },
     markAborting(sessionId: string): void {
       abortingSessions.add(sessionId);
+    },
+    /**
+     * Apply the persisted queue depth from Settings. The Host admits against its
+     * own limit, so boot and every later write go through here; an unusable
+     * value reads as the released default rather than disabling admission.
+     */
+    setMaxQueuedTurnsPerSession(value: unknown): void {
+      agentHost.setMaxQueuedTurnsPerSession(normalizeMaxQueuedTurnsPerSession(value));
     },
   };
 }

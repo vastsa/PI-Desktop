@@ -367,6 +367,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
           preventScreenSleep?: unknown;
           keepAwakeWhileRunning?: unknown;
           foregroundCacheWarmingEnabled?: unknown;
+          maxQueuedTurnsPerSession?: unknown;
         } | null;
         applyApplicationMenuSettings(stored);
         applyDeveloperMode(stored);
@@ -374,6 +375,11 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         applyPreventScreenSleep(stored);
         applyKeepAwakeWhileRunning(stored);
         applyForegroundCacheWarming(stored);
+        // The bridge is constructed synchronously above at the compiled
+        // default, so the persisted queue limit is applied here once settings
+        // are readable. The normalizer keeps an unreadable or missing value at
+        // the default rather than widening the queue.
+        state.agentHostBridge?.setMaxQueuedTurnsPerSession(stored?.maxQueuedTurnsPerSession);
         storedStartupAnimationSettings = stored;
         await applyNetworkProxyFromAppSettings(stored);
       } catch {

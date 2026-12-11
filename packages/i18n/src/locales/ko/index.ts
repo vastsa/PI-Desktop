@@ -1933,6 +1933,10 @@ sklm: {
     largePasteThresholdDesc:
       "이 글자 수보다 긴 텍스트만 붙여넣으면 임시 세션 파일이 됩니다.",
     largePasteThresholdSaveError: "붙여넣기 기준을 저장할 수 없습니다.",
+    maxQueuedTurns: "최대 대기 메시지 수",
+    maxQueuedTurnsDesc:
+      "대화가 이미 작업하는 동안 메시지가 몇 개까지 대기할 수 있는지 설정합니다. 이 한도를 초과해 보낸 메시지는 대기열에 넣지 않습니다.",
+    maxQueuedTurnsSaveError: "대기 한도를 저장하지 못했습니다.",
     modeDesc: "새 세션의 모드입니다.",
     modeAgent: "에이전트",
     modePlan: "계획",

@@ -1943,6 +1943,10 @@ sklm: {
     largePasteThresholdDesc:
       "Text-only pastes longer than this many characters become a temporary session file.",
     largePasteThresholdSaveError: "Couldn't save the paste threshold.",
+    maxQueuedTurns: "Max queued messages",
+    maxQueuedTurnsDesc:
+      "How many messages may wait in a chat while it is already working. A message sent past this limit is not queued.",
+    maxQueuedTurnsSaveError: "Couldn't save the queue limit.",
     modeDesc: "Mode for new sessions.",
     modeAgent: "Agent",
     modePlan: "Plan",

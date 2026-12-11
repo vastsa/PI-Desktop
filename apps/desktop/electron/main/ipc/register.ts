@@ -335,6 +335,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyDeveloperMode,
     applyPreventScreenSleep,
     applyKeepAwakeWhileRunning,
+    applyMaxQueuedTurnsPerSession: (settings) => {
+      getAgentHostBridge()?.setMaxQueuedTurnsPerSession(settings?.maxQueuedTurnsPerSession);
+    },
     applyForegroundCacheWarming,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
     resolveEffectiveCommandShell,

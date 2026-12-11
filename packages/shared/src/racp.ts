@@ -511,6 +511,31 @@ export const RACP_DEFAULT_LIMITS: RacpLimits = {
   maxOpenTerminalsPerSession: 2,
 };
 
+/**
+ * The user-facing per-session queue depth.
+ *
+ * `RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession` stays the default, so an
+ * installation that never touched the setting keeps the released behaviour. The
+ * persisted override is clamped here — the same shape as the paste threshold —
+ * because the renderer row and the Host normalizer both read it and must not
+ * drift into admitting more turns than the Host will queue.
+ */
+export const MIN_QUEUED_TURNS_PER_SESSION = 1;
+export const MAX_QUEUED_TURNS_PER_SESSION = 50;
+
+/** Clamp the configured queue depth; an unusable value reads as the default. */
+export function normalizeMaxQueuedTurnsPerSession(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < MIN_QUEUED_TURNS_PER_SESSION ||
+    value > MAX_QUEUED_TURNS_PER_SESSION
+  ) {
+    return RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession;
+  }
+  return value;
+}
+
 export const RacpPolicySchema = Type.Object({
   remoteMaxPermissionMode: RacpPermissionModeSchema,
   applyCeilingToPairedDevices: Type.Boolean(),

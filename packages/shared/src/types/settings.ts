@@ -237,6 +237,16 @@ export type AppSettings = {
   /** Text length above which a plain-text paste becomes a session file reference. */
   largePasteThreshold?: number;
   /**
+   * How many messages may wait in one chat's queue while it is already working.
+   *
+   * Absent means 8, the released RACP limit, so an existing installation keeps
+   * the queue depth it has always had. The value is an integer in 1..50; a
+   * persisted value that is not a number or falls outside that range reads as 8
+   * rather than failing the settings read. Lowering it never discards messages
+   * that are already queued — it only stops the next one from being admitted.
+   */
+  maxQueuedTurnsPerSession?: number;
+  /**
    * @deprecated No longer read. Compaction derives its budgets from the model
    * window instead of exposing knobs; persisted values are ignored so a
    * session disabled long ago is not stuck without a switch to re-enable it.

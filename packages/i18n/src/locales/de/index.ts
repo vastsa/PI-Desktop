@@ -1925,6 +1925,10 @@ sklm: {
     "largePasteThreshold": "Großer Einfügeschwellenwert",
     "largePasteThresholdDesc": "Nur-Text-Einfügungen, die länger als diese Anzahl von Zeichen sind, werden zu einer temporären Sitzungsdatei.",
     "largePasteThresholdSaveError": "Der Einfügeschwellenwert konnte nicht gespeichert werden.",
+    "maxQueuedTurns": "Max. wartende Nachrichten",
+    "maxQueuedTurnsDesc":
+      "Wie viele Nachrichten in einem Chat warten können, während bereits geantwortet wird. Nachrichten, die über dieses Limit gesendet werden, werden nicht eingereiht.",
+    "maxQueuedTurnsSaveError": "Die Grenze der Warteschlange konnte nicht gespeichert werden.",
     "modeDesc": "Modus für neue Sitzungen.",
     "modeAgent": "Agent",
     "modePlan": "Plan",

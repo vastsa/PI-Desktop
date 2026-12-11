@@ -1924,6 +1924,10 @@ sklm: {
     "largePasteThreshold": "Umbral de pegado grande",
     "largePasteThresholdDesc": "Los pegados de solo texto de más de esta cantidad de caracteres se convierten en un archivo de sesión temporal.",
     "largePasteThresholdSaveError": "No se pudo guardar el umbral de pegado.",
+    "maxQueuedTurns": "Máximo de mensajes en cola",
+    "maxQueuedTurnsDesc":
+      "Cuántos mensajes pueden esperar en un chat mientras ya está trabajando. Un mensaje enviado por encima de este límite no se pone en cola.",
+    "maxQueuedTurnsSaveError": "No se pudo guardar el límite de la cola.",
     "modeDesc": "Modo para nuevas sesiones.",
     "modeAgent": "Agente",
     "modePlan": "Plan",

@@ -21,8 +21,18 @@ pub struct VoiceOrigin {
     pub operation_id: String,
 }
 
-/// Initial target from the RACP limits table (spec §12).
+/// Initial target from the RACP limits table (spec §12). Settings can raise the
+/// per-session chat queue depth; Agent Host applies the configured value before
+/// it ever reaches this backstop.
 pub const MAX_QUEUED_TURNS_PER_SESSION: i64 = 8;
+
+/// Absolute backstop for the user-facing chat queue. `MAX_QUEUED_TURNS_PER_SESSION`
+/// stays the default, so an installation that never touched the setting keeps the
+/// released behaviour. Keep this in step with `MAX_QUEUED_TURNS_PER_SESSION` in
+/// packages/shared/src/racp.ts: Agent Host refuses beyond it first, so this only
+/// guards direct RPC callers. The collaboration inbox cap in
+/// session_collaboration is a separate concern and still uses the default.
+pub const MAX_QUEUED_TURNS_PER_SESSION_CEILING: i64 = 50;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,7 +210,9 @@ pub fn push(db: &Database, mut input: QueuedTurnInput) -> Result<QueuedTurn> {
         params![input.session_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    if count >= MAX_QUEUED_TURNS_PER_SESSION {
+    // The configured depth is enforced by Agent Host before this call, so the
+    // queue itself only guards the absolute ceiling.
+    if count >= MAX_QUEUED_TURNS_PER_SESSION_CEILING {
         return Err(anyhow!("QUEUE_FULL"));
     }
     let id = input
@@ -509,7 +521,7 @@ mod tests {
         assert!(remove(&db, &first.id).unwrap());
         assert!(!remove(&db, &first.id).unwrap());
         assert_eq!(list(&db, None).unwrap().len(), 1);
-        for index in 0..MAX_QUEUED_TURNS_PER_SESSION - 1 {
+        for index in 0..MAX_QUEUED_TURNS_PER_SESSION_CEILING - 1 {
             push(&db, input(&session_id, &format!("fill {index}"), None)).unwrap();
         }
         let full = push(&db, input(&session_id, "overflow", None)).unwrap_err();
