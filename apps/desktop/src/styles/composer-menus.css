@@ -46,6 +46,17 @@
 /* Permission-mode chip menu (D115): anchored left above the mode chips. */
 .composer-permission {
   position: relative;
+  /* The toolbar squeezes both sides; without this the trigger keeps its
+     content width and overflows onto .composer-right (#2874). */
+  min-width: 0;
+}
+
+.composer-permission .mode-chip {
+  /* min-width: 0 lifts the floor, but the inline-flex trigger still
+     shrink-to-fits to its content: cap it at the slot width so the label
+     ellipsis in `.mode-chip > span` engages (#2874). */
+  min-width: 0;
+  max-width: 100%;
 }
 
 .composer-permission-menu,
