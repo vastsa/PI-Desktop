@@ -1,0 +1,32 @@
+{
+  "electronVersion": "43.6.0",
+  "sourceArchive": "electron-v43.6.0-win32-x64.zip",
+  "sourceArchiveSha256": "4140545d6ed47b59c35900f266dea6c02f4a5496069ece7f6e7bc825e0d959c2",
+  "machine": 34404,
+  "sections": [
+    {
+      "name": ".text",
+      "rva": 4096,
+      "size": 187286016,
+      "sha256": "da675546bed8e69b8aaedc65422b6d4bc10ab7e1979ff0891ebca918f74c6a9a"
+    },
+    {
+      "name": ".rodata",
+      "rva": 239431680,
+      "size": 4608,
+      "sha256": "2cd74dc2428070610f1787934299e9339905d090959773b8a5c093dacfa8e52c"
+    },
+    {
+      "name": "LZMADEC",
+      "rva": 239448064,
+      "size": 4608,
+      "sha256": "caf8ae633e0f04bd3d5bd49c4b30a5ab0bde47e1d3b1a3540d65dea6223c9329"
+    },
+    {
+      "name": "malloc_h",
+      "rva": 239460352,
+      "size": 2048,
+      "sha256": "d6484fe204f5bec1a1a3038891f5f54c23ab9f7f0dc638bcac95b8fc9423548e"
+    }
+  ]
+}

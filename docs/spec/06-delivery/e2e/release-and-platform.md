@@ -1349,3 +1349,19 @@
 ## E2E-ISSUE-1707
 
 Use synthetic Darwin x64/arm64 uname responses through production SSH bootstrap, serialize its code/details as IPC does, and resolve the renderer error. The platform explanation appears, no checksum or upload occurs. Linux and other bootstrap failures keep existing messages. Coverage: remote-host-ssh-bootstrap.test.mjs and remote-host-errors.test.mjs.
+
+## E2E-WINDOWS-RUNTIME-INTEGRITY: Reject corrupted runtime code
+
+- **Preconditions:** The locked Windows x64 Electron baseline and existing
+  electron-builder toolset are available. Use isolated packaging output and
+  prepackaged fixture data, without installing or starting the user's app.
+- **Steps:** Build a package with the verified runtime. Extract its executable and
+  confirm the gate passes. In a separate fixture, flip bit six of one code byte,
+  then build an otherwise valid archive/NSIS installer with valid archive CRCs.
+- **Expected:** The normal artifact passes. The corrupted executable is rejected
+  despite valid archive checksums, electron-builder fails, and its rejected
+  installer and blockmap are absent. Version resources may change without failing.
+- **Coverage:** `windows-runtime-integrity.test.mjs` covers code mutation, metadata
+  changes and malformed images. Native NSIS packaging is a separate acceptance
+  check; no live application reinstall is required.
+- **Specs linked:** `06-release-runbook.md`, Windows runtime machine-code integrity.
