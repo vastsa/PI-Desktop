@@ -1,5 +1,5 @@
 /**
- * Goal restart recovery.
+ * Goal restart recovery and deadline re-arming.
  *
  * host-core persists both the goal and its mode run, so an app restart leaves
  * an active goal behind with whatever deadline its last checkpoint wrote. A
@@ -10,13 +10,19 @@
  * due list so the scheduled runner's single tick owns the resumption exactly
  * like it does during a session.
  *
- * It never creates a run, never changes a goal's status and never touches a
- * session whose goal is not active or whose run cannot carry the goal. An
+ * The same rule covers the transition the sweep cannot see. `goals.setStatus`
+ * clears a pending resumption on every status change, so lifting a goal out of
+ * `paused` leaves it active, its run resumed and no deadline anywhere; the due
+ * list only returns active goals that carry one. `armGoalDeadline` is what the
+ * resume path calls to close that gap, under exactly the same guards.
+ *
+ * Neither path creates a run, changes a goal's status or touches a session
+ * whose goal is not active or whose run cannot carry the goal. An
  * unrecoverable goal is reported and left to the user rather than paused or
  * silently retried, because pausing it here would hide a run this sweep is not
  * allowed to recreate.
  */
-import type { GoalResult, ModeRunResult } from "@pi-desktop/shared";
+import type { GoalResult, ModeRunResult, SessionGoal } from "@pi-desktop/shared";
 
 /** The builtin Goal mode id; only its runs carry a goal. */
 const GOAL_MODE_ID = "goal";
@@ -35,13 +41,14 @@ export type GoalRecoveryReport = {
 
 export type GoalRecovery = { sweep: () => Promise<GoalRecoveryReport> };
 
-/** `null` when there is nothing to do, `"recovered"` when the deadline was armed. */
-async function recoverSession(host: Host, sessionId: string): Promise<string | null> {
-  const { goal } = await host.call<GoalResult>("goals.get", { sessionId });
-  if (!goal || goal.status !== "active") return null;
-  // An existing deadline belongs to the tick: re-arming it would move the
-  // delay the last checkpoint chose and could dispatch the goal early.
-  if (goal.nextDueAt !== null) return null;
+/** Whether the goal already consumed the budget another turn would need. */
+export function goalBudgetSpent(goal: SessionGoal): boolean {
+  if (typeof goal.maxTurns === "number" && goal.turnsUsed >= goal.maxTurns) return true;
+  return typeof goal.maxTokens === "number" && goal.tokensUsed >= goal.maxTokens;
+}
+
+/** Why the session's open run cannot carry the goal; `null` when it can. */
+async function runBlocker(host: Host, sessionId: string): Promise<string | null> {
   const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
   if (!run || run.modeId !== GOAL_MODE_ID) {
     return run
@@ -51,8 +58,50 @@ async function recoverSession(host: Host, sessionId: string): Promise<string | n
   if (!RECOVERABLE_RUN_STATES.has(run.state)) {
     return `the goal run is ${run.state}`;
   }
-  // Due now, so the next tick of the existing runner picks it up; a dispatch
-  // that cannot start yet fails retriable and the tick keeps the deadline.
+  return null;
+}
+
+export type GoalArmOutcome = { armed: boolean; reason?: string };
+
+/**
+ * Arm a deadline for an active goal the Host left without one.
+ *
+ * `current` is the goal a caller already read; without it the goal is fetched.
+ * Due now, so the next tick of the existing runner picks it up; a dispatch
+ * that cannot start yet fails retriable and the tick keeps the deadline. The
+ * goal is never resumed, created or status-changed here.
+ */
+export async function armGoalDeadline(
+  host: Host,
+  sessionId: string,
+  current?: SessionGoal | null,
+): Promise<GoalArmOutcome> {
+  const goal = current ?? (await host.call<GoalResult>("goals.get", { sessionId })).goal;
+  if (!goal || goal.status !== "active") return { armed: false, reason: "the goal is not active" };
+  // An existing deadline belongs to whoever set it: moving it could dispatch
+  // the goal earlier than the last checkpoint intended.
+  if (goal.nextDueAt !== null) return { armed: false, reason: "the goal already has a deadline" };
+  if (goalBudgetSpent(goal)) return { armed: false, reason: "the goal spent its budget" };
+  const blocker = await runBlocker(host, sessionId);
+  if (blocker) return { armed: false, reason: blocker };
+  // A turn already working the goal continues it; a second timer would only
+  // make the tick reject its own dispatch.
+  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+  if (run?.activeTurnId) return { armed: false, reason: "a turn is already working the goal" };
+  await host.call("goals.setNextDue", { sessionId, nextDueAt: Date.now() });
+  return { armed: true };
+}
+
+/** `null` when there is nothing to do, `"recovered"` when the deadline was armed. */
+async function recoverSession(host: Host, sessionId: string): Promise<string | null> {
+  const { goal } = await host.call<GoalResult>("goals.get", { sessionId });
+  if (!goal || goal.status !== "active") return null;
+  // An existing deadline belongs to the tick: re-arming it would move the
+  // delay the last checkpoint chose and could dispatch the goal early.
+  if (goal.nextDueAt !== null) return null;
+  if (goalBudgetSpent(goal)) return "the goal spent its budget";
+  const blocker = await runBlocker(host, sessionId);
+  if (blocker) return blocker;
   await host.call("goals.setNextDue", { sessionId, nextDueAt: Date.now() });
   return "recovered";
 }

@@ -228,3 +228,114 @@ test("a host replaced mid-sweep finishes the session in flight and stops", async
     "the next session is not started on a replaced host"
   );
 });
+
+test("a resumed goal without a deadline is armed for the next tick", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const before = Date.now();
+  const hostStub = host({ "modes.get": goalRun({ state: "running" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", {
+    sessionId: "s1",
+    status: "active",
+    nextDueAt: null,
+  });
+
+  assert.equal(outcome.armed, true);
+  assert.equal(outcome.reason, undefined);
+  const armed = hostStub.calls.find((call) => call.method === "goals.setNextDue");
+  assert.equal(armed.params.sessionId, "s1");
+  assert.ok(armed.params.nextDueAt >= before, "the goal is due now, not later");
+  assert.equal(
+    hostStub.calls.some((call) => call.method === "goals.get"),
+    false,
+    "the caller's goal is not read again"
+  );
+});
+
+test("arming skips a goal that already carries a deadline", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "modes.get": goalRun({ state: "running" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", {
+    sessionId: "s1",
+    status: "active",
+    nextDueAt: 1_900_000_000_000,
+  });
+
+  assert.deepEqual(outcome, { armed: false, reason: "the goal already has a deadline" });
+  assert.equal(
+    hostStub.calls.some((call) => call.method === "goals.setNextDue"),
+    false,
+    "a deadline the user chose is not moved"
+  );
+});
+
+test("arming skips a goal that is not active", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "modes.get": goalRun({ state: "running" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", { sessionId: "s1", status: "paused" });
+
+  assert.deepEqual(outcome, { armed: false, reason: "the goal is not active" });
+  assert.deepEqual(hostStub.calls, [], "a paused goal needs no run inspection");
+});
+
+test("arming skips a goal that spent its budget", async () => {
+  const { armGoalDeadline, goalBudgetSpent } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "modes.get": goalRun({ state: "running" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", {
+    sessionId: "s1",
+    status: "active",
+    nextDueAt: null,
+    maxTurns: 20,
+    turnsUsed: 20,
+    maxTokens: null,
+    tokensUsed: 0,
+  });
+
+  assert.deepEqual(outcome, { armed: false, reason: "the goal spent its budget" });
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+  assert.equal(
+    goalBudgetSpent({ maxTurns: null, maxTokens: 100, turnsUsed: 99, tokensUsed: 99 }),
+    false,
+    "an unlimited limit is never spent"
+  );
+  assert.equal(goalBudgetSpent({ maxTurns: 3, maxTokens: null, turnsUsed: 3, tokensUsed: 0 }), true);
+});
+
+test("arming skips a session with no open goal run to carry the goal", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "modes.get": goalRun({ state: "finished" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", { sessionId: "s1", status: "active", nextDueAt: null });
+
+  assert.deepEqual(outcome, { armed: false, reason: "the goal run is finished" });
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+});
+
+test("arming skips a goal a turn is already working", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "modes.get": goalRun({ state: "running", activeTurnId: "turn-1" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1", { sessionId: "s1", status: "active", nextDueAt: null });
+
+  assert.deepEqual(outcome, { armed: false, reason: "a turn is already working the goal" });
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+});
+
+test("arming reads the goal itself when the caller has none", async () => {
+  const { armGoalDeadline } = await import("../electron/main/runtime/goal-recovery.ts");
+  const hostStub = host({ "goals.get": goal(), "modes.get": goalRun({ state: "running" }) });
+  const outcome = await armGoalDeadline(hostStub, "s1");
+
+  assert.equal(outcome.armed, true);
+  assert.equal(hostStub.calls[0].method, "goals.get");
+  assert.equal(hostStub.calls[0].params.sessionId, "s1");
+});
+
+test("the sweep reports a goal that spent its budget instead of arming it", async () => {
+  const { recovery } = sweep({
+    "session.list": { sessions: [{ id: "s1" }] },
+    "goals.get": goal({ maxTurns: 5, turnsUsed: 5 }),
+    "modes.get": goalRun(),
+  });
+  const report = await recovery.sweep();
+
+  assert.deepEqual(report.recovered, []);
+  assert.deepEqual(report.unrecoverable, [{ sessionId: "s1", reason: "the goal spent its budget" }]);
+});

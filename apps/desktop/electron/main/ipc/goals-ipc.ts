@@ -10,17 +10,21 @@ import {
   IPC,
   SESSION_GOAL_CLOSED_STATUSES,
   type GoalBudget,
+  type GoalResult,
   type GoalSetStatusRequest,
   type GoalStartRequest,
   type GoalUpdateRequest,
   type SessionGoalStatus,
 } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
+import { armGoalDeadline } from "../runtime/goal-recovery";
 import type { IpcRegistrar } from "./types";
 
 export type GoalsIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
+  /** Reports a resume that could not be scheduled; never fails the resume. */
+  report?: (message: string, data?: string) => void;
 };
 
 const STATUSES: readonly SessionGoalStatus[] = ["active", "paused", ...SESSION_GOAL_CLOSED_STATUSES];
@@ -122,7 +126,7 @@ export function goalSetStatusArg(value: unknown): GoalSetStatusRequest {
   };
 }
 
-export function registerGoalsIpc({ registrar, getHost }: GoalsIpcDependencies): void {
+export function registerGoalsIpc({ registrar, getHost, report }: GoalsIpcDependencies): void {
   const callHost = (method: string, params?: unknown) => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("host unavailable"), { errorCode: "HOST_UNAVAILABLE" });
@@ -134,9 +138,28 @@ export function registerGoalsIpc({ registrar, getHost }: GoalsIpcDependencies): 
   );
   registrar.handle(IPC.invoke.goalsStart, async (value: unknown) => callHost("goals.start", goalStartArg(value)));
   registrar.handle(IPC.invoke.goalsUpdate, async (value: unknown) => callHost("goals.update", goalUpdateArg(value)));
-  registrar.handle(IPC.invoke.goalsSetStatus, async (value: unknown) =>
-    callHost("goals.setStatus", goalSetStatusArg(value)),
-  );
+  registrar.handle(IPC.invoke.goalsSetStatus, async (value: unknown) => {
+    const request = goalSetStatusArg(value);
+    const result = (await callHost("goals.setStatus", request)) as GoalResult;
+    if (request.status === "active") {
+      // Every status change clears the pending resumption, so a goal the user
+      // lifts out of `paused` is active with no deadline anywhere, and the due
+      // list — which only returns goals that carry one — never sees it again.
+      // Arm the tick instead. The resume the user asked for is already
+      // committed, so a scheduling failure is only reported.
+      const host = getHost();
+      const outcome = host
+        ? await armGoalDeadline(host, request.sessionId, result.goal).catch((error: unknown) => ({
+            armed: false,
+            reason: String(error),
+          }))
+        : { armed: false, reason: "host unavailable" };
+      if (!outcome.armed && outcome.reason) {
+        report?.("the resumed goal was not scheduled", `${request.sessionId}: ${outcome.reason}`);
+      }
+    }
+    return result;
+  });
   registrar.handle(IPC.invoke.goalsClear, async (sessionId: unknown) =>
     callHost("goals.clear", { sessionId: sessionIdArg(sessionId) }),
   );
