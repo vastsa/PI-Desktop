@@ -14,6 +14,14 @@ export const SERVICE_RESTART_MAX_DELAY_MS = 30_000;
 export const MAX_SERVICE_RESTARTS = 5;
 /** A host process that stays up this long is healthy; the backoff resets. */
 export const SERVICE_HEALTHY_MS = 60_000;
+/**
+ * Exit status a plugin host uses when it gave up on an unresponsive parent
+ * (EX_TEMPFAIL). The parent seeing it is, by definition, alive again: the host
+ * timed out on a stalled main process, not on a bug of its own, so the plugin
+ * is reloaded even without a resident service. Must match
+ * PARENT_UNRESPONSIVE_EXIT_CODE in plugin-host-process.mjs.
+ */
+export const PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE = 75;
 
 type RestartRecord = {
   attempts: number;
@@ -132,6 +140,9 @@ export class PluginCrashSupervisor {
     this.reloading.add(pluginId);
     try {
       await plan.reload();
+      // Plugins without resident services never reach the runtime's own
+      // healthy-reset call, so the counter must start its clock here too.
+      this.scheduleHealthyReset(pluginId);
       this.audit()?.({
         pluginId,
         api: "plugin.service.restart",

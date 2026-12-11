@@ -37,6 +37,13 @@ outrank supervision by cancelling timers and clearing attempt counters.
   killed the service already destroyed its process.
 - Declared topics keep plugin coupling reviewable, and any subscriber with a
   matching pattern sees the topic, so secrets do not belong on the bus.
+- Amendment (issue #2868): a host that exits because the main process stopped
+  answering its pings uses status `75`. That exit is not the plugin's fault and
+  the main process is evidently alive again, so the same bounded supervisor
+  reloads every such plugin, services or not, without the opt-in. Restarting on
+  every crash was rejected because it turns plugin bugs into toast and crash
+  loops; relaxing the heartbeat was rejected because orphaned hosts would then
+  outlive a dead parent for longer.
 
 ## Alternatives
 

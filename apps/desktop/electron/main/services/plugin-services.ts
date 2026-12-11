@@ -445,13 +445,14 @@ export function createPluginServices({
     onPluginSettingsChanged: () => { void invalidateCacheWarming(); },
     // A plugin host process dying is contained: contributions are already
     // deregistered by the runtime, we only have to tell the user and the UI.
-    onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {
+    onPluginCrash: ({ pluginId, exitCode, exitCodeHex, reason }) => {
       logger.app("plugin", "error", "plugin host process crashed", {
         pluginId,
         code: "PLUGIN_CRASHED",
         data: {
           exitCode,
           ...(exitCodeHex ? { exitCodeHex } : {}),
+          ...(reason ? { reason } : {}),
         },
       });
       // No toast here: the runtime already raised one through `showToast` on the

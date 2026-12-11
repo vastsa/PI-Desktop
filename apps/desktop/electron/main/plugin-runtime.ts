@@ -149,7 +149,10 @@ import {
   type PluginShortcutRegistry,
 } from "./plugin-shortcut-registry";
 import { repairImportedExtensionWrapper } from "./imported-plugin-wrapper";
-import { PluginCrashSupervisor } from "./plugin-crash-supervisor";
+import {
+  PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE,
+  PluginCrashSupervisor,
+} from "./plugin-crash-supervisor";
 import {
   type PluginDesktopConsentAnswer,
   PluginDesktopConsentGrants,
@@ -498,6 +501,8 @@ export type PluginHostServices = {
     exitCode: number;
     /** Hex form for Windows hard-fault codes, when applicable. */
     exitCodeHex?: string;
+    /** Set when the host gave up on a stalled main process, not on its own bug. */
+    reason?: "parent-unresponsive";
   }) => void;
   /** Fired when a resident service changes supervision state. */
   onServiceChange?: (status: PluginServiceStatus) => void;
@@ -2375,6 +2380,11 @@ export class PluginRuntime {
   /** Deregister contributions, run `onUnload` in the child, then stop it. */
   async unload(pluginId: string): Promise<void> {
     const loaded = this.loaded.get(pluginId);
+    // A plugin that crashed and is waiting out its restart backoff is not
+    // loaded, but disabling or removing it must still stop that restart.
+    if (!loaded && !this.crashSupervisor.isReloading(pluginId)) {
+      this.crashSupervisor.cancel(pluginId);
+    }
     if (loaded) {
       loaded.disposing = true;
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
@@ -3488,6 +3498,8 @@ export class PluginRuntime {
     const detail = childExitLabel(code);
     const exitCode = childExitUnsigned(code);
     const exitCodeHex = childExitHex(code);
+    const parentStalled = exitCode === PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE;
+    const reason = parentStalled ? ("parent-unresponsive" as const) : undefined;
     this.rejectPending(
       loaded,
       apiError(
@@ -3505,42 +3517,61 @@ export class PluginRuntime {
       errorCode: "PLUGIN_CRASHED",
       exitCode,
       ...(exitCodeHex ? { exitCodeHex } : {}),
+      ...(reason ? { reason } : {}),
       ts: Date.now(),
     });
-    this.services.showToast(`Plugin stopped unexpectedly: ${loaded.manifest.name}`, "error");
+    // A host that timed out on a stalled main process is reloaded below; the
+    // toast is only for exits the user has to act on.
+    if (!parentStalled) this.showCrashToast(loaded);
     this.services.onPluginCrash?.({
       pluginId,
       name: loaded.manifest.name,
       exitCode,
       ...(exitCodeHex ? { exitCodeHex } : {}),
+      ...(reason ? { reason } : {}),
     });
-    this.superviseCrash(loaded, code);
+    this.superviseCrash(loaded, code, parentStalled);
+  }
+
+  private showCrashToast(loaded: LoadedPlugin): void {
+    this.services.showToast(`Plugin stopped unexpectedly: ${loaded.manifest.name}`, "error");
   }
 
   /**
    * A crashed host process takes its resident services down with it. Restart it
    * with exponential backoff, and after `MAX_SERVICE_RESTARTS` leave the plugin
    * down rather than spin forever — the failed state is what the user sees.
+   *
+   * A host that exited because the main process stopped answering its pings
+   * did not fail on its own: every plugin is reloaded through the same bounded
+   * backoff, resident service or not (issue #2868).
    */
-  private superviseCrash(loaded: LoadedPlugin, code: number): void {
+  private superviseCrash(loaded: LoadedPlugin, code: number, parentStalled: boolean): void {
     const pluginId = loaded.manifest.id;
     const declared = this.declaredServices(loaded);
-    if (!declared.length) return;
+    if (!declared.length && !parentStalled) return;
     const attempts = this.crashSupervisor.noteCrash(pluginId);
     this.markServices(loaded, "failed", attempts, `plugin host process exited (${childExitLabel(code)})`);
 
     const restartable =
-      loaded.permissions.has("background.service") &&
-      declared.some((service) => service.autoRestart !== false);
+      parentStalled ||
+      (loaded.permissions.has("background.service") &&
+        declared.some((service) => service.autoRestart !== false));
     if (!restartable) return;
 
     const scheduled = this.crashSupervisor.schedule(pluginId, {
       stillNeeded: () => !this.loaded.has(pluginId) && existsSync(loaded.path),
       reload: () => this.loadFromPath(loaded.path, [...loaded.permissions]).then(() => undefined),
-      failed: (attempt, error) => this.markServices(loaded, "failed", attempt, error.message),
+      failed: (attempt, error) => {
+        this.markServices(loaded, "failed", attempt, error.message);
+        // Supervision does not retry a failed load: the plugin stays down.
+        if (parentStalled) this.showCrashToast(loaded);
+      },
     });
     if (scheduled.limitReached) {
       this.markServices(loaded, "failed", scheduled.attempts, "restart limit reached");
+      // The plugin stays down now; a stall recovery that gave up must be seen.
+      if (parentStalled) this.showCrashToast(loaded);
     }
   }
 

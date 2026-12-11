@@ -4218,3 +4218,26 @@ Coverage: `plugin-view-open-request.test.mjs`, actual IPC handler coverage in
 The shipped File Manager's own source verification covers legacy path callers
 and identity replay; the Desktop journey asserts visible content and draft
 preservation against the bundled asset, not only a stored tab path.
+
+## E2E-PLUGIN-host-recovers-after-parent-stall
+
+- **Preconditions**: A plugin without resident services and a plugin with a
+  `background.service` service are both loaded under Electron's `utilityProcess`.
+- **Steps**: 1) Block the main thread for longer than the host heartbeat
+  allows (two missed pings; shorten with `PI_PLUGIN_PING_INTERVAL_MS`). 2) Let
+  the main thread run again. 3) Repeat the stall until the restart limit is
+  reached. 4) Separately, make a plugin exit on its own with status `1`.
+  5) Disable a plugin while its recovery backoff is pending.
+- **Expected**: Each host exits with status `75` when the stall outlasts the
+  heartbeat; after the stall, both plugins load again through the bounded
+  backoff without a "stopped unexpectedly" toast, and `plugin.crash` carries
+  `reason: "parent-unresponsive"`. After 5 restarts the plugin stays down and the
+  toast appears. A plugin's own exit keeps the previous behavior (toast, no
+  reload without a restartable service). The disabled plugin is not reloaded
+  (issue #2868).
+- **Specs linked**: `07-plugins/05-plugin-lifecycle.md` §3.1 "Recovery after a
+  main-process stall"
+- **Status**: Unit / integration coverage (`apps/desktop/test/plugin-host-parent-stall.test.mjs`,
+  `apps/desktop/test/plugin-crash-supervisor.test.mjs`); the host's exit status
+  under a real `utilityProcess` stall was verified manually with Electron 43.6.0.
+  No automated Electron suite yet.

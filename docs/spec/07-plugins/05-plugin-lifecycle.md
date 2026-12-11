@@ -96,7 +96,30 @@ process. The supervisor then restarts the whole plugin:
   backoff timer was pending
 
 Manual enable / disable always wins over the supervisor: an explicit action
-clears the pending timer and the attempt counter.
+clears the pending timer and the attempt counter, including while the plugin is
+down and waiting for its restart.
+
+### Recovery after a main-process stall
+
+A host process cannot tell a dead parent from a stalled one: under Electron's
+`utilityProcess` it pings the main process every 10s and exits after two
+unanswered pings, so a main thread blocked for roughly 20–30s ends every plugin
+host at once. Such an exit uses the dedicated status `75` (EX_TEMPFAIL), and a
+broken IPC channel still exits `0`.
+
+When the main process observes status `75` it is, by definition, alive again,
+so the exit is recoverable rather than a plugin fault (issue #2868):
+
+- Every plugin is reloaded, with or without resident services and regardless of
+  `background.service` or `autoRestart`, through the same backoff, limit, and
+  healthy reset as the restart policy above
+- No "stopped unexpectedly" toast while recovery is under way; the toast appears
+  only once recovery gives up (restart limit reached or the reload failed)
+- The `plugin.crash` audit record and the `plugin` log carry
+  `reason: "parent-unresponsive"`
+
+Any other exit status keeps the behavior above: plugins without a restartable
+resident service stay down with a toast.
 
 ### App quit
 
@@ -209,6 +232,8 @@ Fields:
 - errorCode?
 - attempt? / delayMs? (service restarts)
 - exitCode? (crash), exitCodeHex? (Windows hard fault)
+- reason? (crash; `parent-unresponsive` when the host gave up on a stalled main
+  process)
 
 ## 9. Uninstall strategy
 
