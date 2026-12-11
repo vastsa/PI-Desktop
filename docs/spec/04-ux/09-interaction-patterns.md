@@ -1749,7 +1749,12 @@ Project drag/drop follows these patterns:
   latency plus `150ms` can increase the lead, capped at
   `max(base, min(12000px, 12 * clientHeight))`. Cached history mounts before Host
   IO; requests stay single-flight. The actual-message anchor tracks user
-  displacement and corrects prepend/layout changes before paint. Request
+  displacement and corrects prepend/layout changes before paint. While scroll
+  layout is unchanged, continuous scroll tracking advances cached row and line
+  bounds without querying DOM `getBoundingClientRect` or `Range` rects,
+  re-capturing only when the row or anchored line exits the viewport. Collapsed
+  disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
+  resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its
   actual message and, where available, visible prose block until follow or
   explicit navigation takes over. Row-level resize observation catches changes
