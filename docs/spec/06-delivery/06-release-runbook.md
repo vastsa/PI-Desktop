@@ -658,3 +658,24 @@ Shell smoke on each native runner:
 - Rollback, staged rollout, and prerelease channel policy remain open release
   work. Existing unsigned macOS installs may need one manual signed DMG before
   in-app updates succeed.
+
+## Windows runtime machine-code integrity
+
+Windows packages compare every executable PE section against the baseline in
+`apps/desktop/build/windows-runtime-baseline.json`. The baseline comes from the
+locked Electron package's checksum-verified official Windows x64 ZIP. Metadata,
+icons, signatures and the embedded ASAR hash may change; runtime code may not.
+The `afterPack` and `afterSign` hooks reject code changes before packaging, and
+`artifactBuildCompleted` extracts and checks the executable from each NSIS, ZIP
+and portable artifact using the existing builder toolset. A rejected generated
+artifact and its blockmap are removed and the build fails.
+
+When intentionally updating Electron, obtain its official ZIP, update the
+lockfile, then run `node scripts/update-windows-runtime-baseline.cjs PATH_TO_ZIP`.
+The helper checks the ZIP against `electron/checksums.json` for the installed
+locked version before replacing the baseline. Review that baseline with the
+version change. Never derive it from a packaged application or disable the gate
+to accept a mismatch. Run `node --test apps/desktop/test/windows-runtime-integrity.test.mjs`.
+For read-only inspection, use `node apps/desktop/build/windows-runtime-integrity.cjs
+PATH_TO_EXE`, or add `--archive` to inspect an installer/ZIP. These checks do not
+prove UI startup or diagnose the physical source of a transient bit flip.
