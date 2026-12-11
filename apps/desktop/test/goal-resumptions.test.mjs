@@ -263,6 +263,50 @@ test("a permanent failure pauses the goal so later ticks skip it", async () => {
   assert.equal(reported.length, 1, "the same error is not reported twice");
 });
 
+test("a session busy with a user turn retries instead of pausing the goal", async () => {
+  let nextDueAt = 1;
+  let status = "active";
+  const continued = [];
+  const reported = [];
+  const hostStub = host({
+    "goals.due": () => ({ goals: nextDueAt === null ? [] : [{ sessionId: "s1", revision: 7 }] }),
+    "modes.get": goalRun(),
+    "goals.setNextDue": (params) => { nextDueAt = params.nextDueAt; },
+    "goals.setStatus": (params) => {
+      status = params.status;
+      nextDueAt = null;
+      return { goal: { sessionId: params.sessionId, status, revision: params.expectedRevision + 1 } };
+    },
+  });
+  let attempts = 0;
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async (sessionId) => {
+      attempts += 1;
+      if (attempts === 1) {
+        // What the Agent Host raises while the user's own turn still holds the
+        // session: it passes on its own, so the goal must outlive it.
+        throw Object.assign(new Error("the session already has an active or queued turn"), {
+          errorCode: "AGENT_BUSY",
+        });
+      }
+      continued.push(sessionId);
+    },
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+
+  await runner.tick();
+  assert.equal(status, "active", "a busy session is not a reason to stop the goal");
+  assert.deepEqual(hostStub.calls.filter((c) => c.method === "goals.setStatus"), []);
+  assert.ok(nextDueAt > 0, "the goal stays due and the deadline is backfilled to now");
+
+  await runner.tick();
+  assert.deepEqual(continued, ["s1"]);
+  assert.equal(nextDueAt, null);
+  assert.equal(reported.length, 1, "the busy turn is still reported once");
+});
+
 test("a failed pause still clears the deadline on a permanent failure", async () => {
   const reported = [];
   const hostStub = host({

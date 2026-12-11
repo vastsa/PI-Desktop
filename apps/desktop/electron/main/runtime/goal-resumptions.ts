@@ -17,11 +17,17 @@ export const GOAL_RESUME_CONTENT =
 /** The builtin Goal mode id; only its runs are resumed. */
 const GOAL_MODE_ID = "goal";
 
-/** Failures that another tick may fix: the session, not the goal, is in the way. */
+/**
+ * Failures that another tick may fix: the session, not the goal, is in the
+ * way. `AGENT_BUSY` belongs here because the Agent Host raises it while a user
+ * turn or a queued prompt still holds the session; the goal must not be
+ * paused for a second, it waits for the next tick.
+ */
 const RETRIABLE_ERRORS = new Set([
   "MODE_CLAIM_REJECTED",
   "MODE_REVISION_CONFLICT",
   "MODE_RUN_ACTIVE",
+  "AGENT_BUSY",
   "HOST_UNAVAILABLE",
   "AGENT_UNAVAILABLE",
 ]);
