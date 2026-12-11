@@ -194,3 +194,66 @@ test("failure of one task does not suppress another due task", async () => {
   assert.deepEqual(executed, ["a", "b"]);
   assert.deepEqual(errors, ["failed"]);
 });
+
+test("the goal watchdog re-arms a due-less goal from the shared tick", async () => {
+  const host = { async call() { return { ids: [] }; } };
+  const watched = [];
+  const resumed = [];
+  const runner = createScheduledRunner({
+    getHost: () => host,
+    execute: async () => {},
+    resumeGoals: async () => { resumed.push(1); },
+    watchGoals: async () => { watched.push(1); },
+    report: () => {},
+  });
+  await runner.tick();
+  await runner.tick();
+  runner.stop();
+  // The watch runs at most once a minute, the due poll every tick: the goal the
+  // watch armed is what makes the tick that follows resume it.
+  assert.equal(watched.length, 1);
+  assert.equal(resumed.length, 2);
+});
+
+test("a failing goal watch is reported and cannot stop the tasks", async () => {
+  const host = { async call() { return { ids: ["task"] }; } };
+  const executed = [];
+  const errors = [];
+  let watches = 0;
+  const runner = createScheduledRunner({
+    getHost: () => host,
+    execute: async (id) => { executed.push(id); },
+    watchGoalsIntervalMs: 0,
+    watchGoals: async () => {
+      watches++;
+      throw new Error("sweep failed");
+    },
+    report: (error) => errors.push(error.message),
+  });
+  await runner.tick();
+  await runner.tick();
+  runner.stop();
+  assert.equal(watches, 2);
+  assert.deepEqual(executed, ["task", "task"]);
+  assert.deepEqual(errors, ["sweep failed", "sweep failed"]);
+});
+
+test("the goal watch follows the current host and stops with the runner", async () => {
+  const firstHost = { async call() { return { ids: [] }; } };
+  const secondHost = { async call() { return { ids: [] }; } };
+  let host = firstHost;
+  const watched = [];
+  const runner = createScheduledRunner({
+    getHost: () => host,
+    execute: async () => {},
+    watchGoalsIntervalMs: 0,
+    watchGoals: async () => { watched.push(1); },
+    report: () => {},
+  });
+  await runner.tick();
+  host = secondHost;
+  await runner.tick();
+  runner.stop();
+  await runner.tick();
+  assert.deepEqual(watched, [1, 1]);
+});

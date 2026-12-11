@@ -1186,8 +1186,9 @@ const goalResumptions = createGoalResumptions({
 
 /**
  * Goals an app restart left without a deadline (issue #1995). host-core has no
- * goal listing RPC, so this walks the known sessions once per launch and hands
- * each due-less active goal back to the same tick that resumes it later.
+ * goal listing RPC, so this walks the known sessions at launch and again on the
+ * runner's throttled tick, handing each due-less active goal back to the same
+ * tick that resumes it later.
  */
 const goalRecovery = createGoalRecovery({
   getHost,
@@ -1221,6 +1222,7 @@ registerApplicationStartup({
   planUiProbe,
   resumeDueGoals: goalResumptions.tick,
   recoverGoals: goalRecovery.sweep,
+  watchGoals: goalRecovery.sweep,
   applyApplicationMenuSettings,
   applyDeveloperMode,
   applyMacosWindowTranslucency,

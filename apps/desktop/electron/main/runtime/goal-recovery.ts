@@ -5,10 +5,10 @@
  * an active goal behind with whatever deadline its last checkpoint wrote. A
  * checkpoint without a window, or a crash before the dispatch cleared it,
  * leaves `nextDueAt` null and no timer exists to wake the goal: nothing would
- * ever continue it. This sweep runs once per launch: for every session that
- * still holds an active goal without a deadline, it re-arms the Host's existing
- * due list so the scheduled runner's single tick owns the resumption exactly
- * like it does during a session.
+ * ever continue it. The scheduled runner calls this sweep at launch and again on
+ * its own throttled tick, so a goal that loses its deadline mid-session is armed
+ * too: for every session that still holds an active goal without one, it re-arms
+ * the Host's existing due list and the tick that follows dispatches it.
  *
  * The same rule covers the transition the sweep cannot see. `goals.setStatus`
  * clears a pending resumption on every status change, so lifting a goal out of

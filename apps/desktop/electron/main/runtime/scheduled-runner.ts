@@ -1,6 +1,9 @@
 type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string };
 
+/** How often the tick re-checks active goals that carry no deadline. */
+const GOAL_WATCH_INTERVAL_MS = 60_000;
+
 /** Runs through the same prompt entry point as an interactive desktop turn. */
 export async function executeScheduledTask(options: {
   host: Host;
@@ -40,12 +43,20 @@ export function createScheduledRunner(options: {
    * timer exists; a goal failure is reported and never stops the tasks.
    */
   resumeGoals?: () => Promise<unknown>;
+  /**
+   * Goal watchdog: an active goal no timer owns is re-armed from this tick at
+   * most once per `watchGoalsIntervalMs`, so a stopped chat cannot leave its
+   * goal active and silent forever. The sweep itself stays the only writer.
+   */
+  watchGoals?: () => Promise<unknown>;
+  watchGoalsIntervalMs?: number;
   report: (error: unknown) => void;
 }) {
   let stopped = false;
   let polling = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   const dispatches = new Map<string, { host: Host }>();
+  let lastGoalWatchAt = 0;
   const tick = async () => {
     if (stopped || polling) return;
     const host = options.getHost();
@@ -83,6 +94,21 @@ export function createScheduledRunner(options: {
           await options.resumeGoals();
         } catch (error) {
           options.report(error);
+        }
+      }
+      // The watchdog shares this tick. A goal the Host left without a deadline
+      // is armed here again, so the tick above resumes it on its next pass;
+      // without it a restart, a windowless checkpoint or a dispatch that could
+      // not start leaves the goal active and silent until the user types.
+      if (options.watchGoals && !stopped && options.getHost() === host) {
+        const now = Date.now();
+        if (now - lastGoalWatchAt >= (options.watchGoalsIntervalMs ?? GOAL_WATCH_INTERVAL_MS)) {
+          lastGoalWatchAt = now;
+          try {
+            await options.watchGoals();
+          } catch (error) {
+            options.report(error);
+          }
         }
       }
     } finally {

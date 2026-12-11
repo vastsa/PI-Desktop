@@ -137,6 +137,11 @@ export type StartupDependencies = {
    * answers. The scheduled runner's tick then owns their resumption.
    */
   recoverGoals?: () => Promise<unknown>;
+  /**
+   * The same sweep on every tick, throttled inside the runner: a goal the Host
+   * left without a deadline mid-session is re-armed too, not only at launch.
+   */
+  watchGoals?: () => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -376,6 +381,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       getHost,
       execute: (id) => invokeIpc(IPC.invoke.scheduledExecute, [id, true]),
       ...(deps.resumeDueGoals ? { resumeGoals: deps.resumeDueGoals } : {}),
+      ...(deps.watchGoals ? { watchGoals: deps.watchGoals } : {}),
       report: (error) => logger.app("runtime", "warn", "scheduled task dispatch failed", { data: String(error) }),
     });
     scheduledRunner.start();
