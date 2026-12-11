@@ -449,7 +449,12 @@ to later refresh and inference; the vendor picker does not collect them.
   invalid modes or levels return
   `INVALID_PARAMS`; mode is `plan | goal | agent` and changing any session
   configuration is allowed only while idle and without a pending/queued/running
-  Plan or Goal record
+  Plan or Goal record. An internal model-only caller may pass
+  `expectedAgentModel: { projectPath, providerId, modelId }` (all three keys
+  required, with `null` for unset values). The Host checks that the session is
+  a local, non-scheduled Agent session matching these values under the same
+  lock as the write. A mismatch is `CONFLICT`; guarded requests cannot also
+  update its mode, permissions, thinking level, or fast mode.
 - `session.moveProject({ sessionId, projectPath })` moves an idle session to a
   project and returns `{ session }` carrying the canonical project path. It
   upserts the project row and updates only `sessions.project_id` and
@@ -524,12 +529,14 @@ to later refresh and inference; the vendor picker does not collect them.
   last archive is lost. When the family is present in the durable transcript,
   the prefix in front of the restored branch is taken from there rather than
   from the caller. Surviving messages keep their owning `turn_id`
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId? })` —
-  starts one durable turn. When `sessionMessageId` is present, host-core
-  atomically verifies that the queued collaboration delivery targets this
-  session, rechecks its permission ceiling, claims the delivery, and binds the
-  new turn to its message id. A collaboration turn cannot be started from
-  caller-supplied replacement text.
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, permissionCeiling? })` —
+  starts one durable turn. For a collaboration dispatch, host-core checks the
+  target and permission bound, freezes the queued members, binds them to the
+  turn and removes its queue entry in one transaction. It returns `turnId`,
+  the recorded `permissionCeiling`, and `sessionMessage: { content, origin }`.
+  The runtime uses that input for both transcript and model, never an earlier
+  queue preview or caller-supplied replacement. Ordinary turns have no
+  `sessionMessage` payload.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
   (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
@@ -577,29 +584,42 @@ Electron main after plugin permission and manifest-source checks:
   `sessionsChanged` renderer event; the renderer refreshes the session list,
   and plugins do not emit this UI synchronization event.
 
+`worktree.sessionContext({ sessionId })` is a local, read-only checkout identity
+for the message pane. It accepts no path or revision, returns `null` without a
+project or Git working tree, and never substitutes the parent checkout for a
+missing isolated worktree. The bounded result is `{ branch, head }`: `branch` is
+null for detached HEAD and `head` is null for an unborn branch. Reads have a
+five-second deadline and never mutate, fetch, or return commit history.
+
+`review.sessionFiles({ sessionId })` returns `{ total, files }` for the context card: the latest recorded round per execution-root/file identity, up to 64 rows with counts and a snapshot navigation anchor. It uses Review's canonical turn ownership and deduplication, never a mutable Git diff, and transports no hunks or tool output.
+
 Host-internal session collaboration methods are additive to protocol v11 and
 are called by Electron main only after the reviewed plugin gateway has checked
 the plugin permission and active Agent tool invocation. They are not renderer
 or general MCP operations:
 
 - `session.collaboration.spawn` — create a bounded Agent worker session that
-  inherits the source project's, thinking, and permission configuration, create
-  its first `task` delivery, and return the real target `sessionId` plus the
-  message record. Worker creation is limited per parent and plugin; a worker
-  cannot create another worker.
+  inherits the source project's and permission configuration, create its first
+  `task` delivery, and return the real target `sessionId`, message record, and
+  effective `modelKey` / `thinkingLevel`. Omitting `thinkingLevel` preserves
+  the source session's existing inherited value. An explicit canonical level is
+  validated against the selected model's configured thinking levels before
+  creation; unsupported levels fail without clamping. Worker creation is limited
+  per parent and plugin; a worker cannot create another worker.
 - `session.collaboration.send` — enqueue a `task` or `message` delivery to an
   existing Agent session. The host binds `sourceSessionId` and `sourceTurnId`
   to the current plugin tool invocation, enforces idempotency, a target inbox
   bound, the source permission ceiling, and a bounded autonomous hop count.
-- `session.collaboration.message` — read one durable delivery by message id for
-  Electron's dispatch and provenance paths.
+- `session.collaboration.message` — read one durable delivery by its own id;
+  a read does not claim the delivery.
 - `session.collaboration.status` / `session.collaboration.result` — return a
   bounded status/result projection without loading a complete worker
   transcript. `result` may select a delivery by `messageId` or `turnId`.
-- `session.collaboration.pending` — list queued completion callbacks for the
-  Electron drain; `fail` records a dispatch failure and creates the requested
-  failure callback once; `settle` derives the result from the persisted turn
-  and creates at most one completion callback.
+- `session.collaboration.pending` — return one queued representative per
+  completion batch. Use `dispatchId ?? id` for admission: the dispatch key
+  stays valid if the first receipt is cancelled. `fail` records a dispatch
+  failure; `settle` derives results from the persisted turn and creates at
+  most one receipt per original delivery, never a receipt for a completion.
 - `session.collaboration.cancel` — cancel queued deliveries or interrupt their
   exact currently-bound turns while retaining the target session and history.
 
@@ -1347,9 +1367,10 @@ execution budgets still apply after approval.
 `permissions.pending` returns the open requests as Host state (D374/D375):
 `{ requests: PendingPermission[] }`, oldest first, optionally scoped by
 `sessionId`. Each entry carries the same fields as the `permissions.request`
-notification plus `createdAt`. Requests remain listed until settled. A client
-that attaches after the notification was emitted reads this list and answers through the unchanged
-`permissions.resolve`; the notification path itself does not change.
+notification plus `createdAt`. Both include an optional `turnId` copied from
+the originating `tools.execute` call. It is not inferred from the active turn;
+requests without an originating id omit it. Requests remain listed until
+settled through the unchanged `permissions.resolve`.
 
 ## 7. Error codes
 
@@ -1390,6 +1411,7 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1024 | PLUGIN_MARKET_NO_SOURCE | no distribution target can serve the package |
 | 1025 | WORKTREE_* | every isolated-session worktree failure (`WORKTREE_NOT_GIT`, `WORKTREE_CONFLICT`, `WORKTREE_PROJECT_DIRTY`, `WORKTREE_MISSING`, …) shares this slot; the string code distinguishes them |
 | -32029 | HOST_OVERLOADED | RPC dispatcher capacity exhausted |
+| -32030 | HOST_RPC_TIMEOUT | host RPC deadline elapsed |
 | -32601 | — | unknown method |
 | -32700 | — | unparseable request line |
 | 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |
@@ -1652,6 +1674,15 @@ backgroundTasks methods remain outside the model proxy.
 | backgroundJobs.list | sessionId | {tasks: BackgroundJobSummary[]} |
 | backgroundJobs.wait | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
 | backgroundJobs.stop | sessionId, id, timeoutMs? | BackgroundJobSnapshot |
+
+For a local parent Agent, the runtime can send `yieldAfterInitialWait: true`
+on a `tools.execute` Bash request when no later tool in the same batch is
+waiting behind it. If the process is still running at the 10s wait boundary,
+Host can return a `running` background-job snapshot without an `exitCode`.
+The snapshot also contains `backgroundTaskId` and `commandShellId`. The
+existing `backgroundJobs.*` methods observe and stop the same process. The
+original command timeout still applies, and a timeout after handoff appears
+as a failed job with the timeout diagnostic in its stderr tail.
 
 Each method requires an existing local Agent-mode session. Foreign and missing
 job IDs both return NOT_FOUND. Invalid parameters return INVALID_PARAMS; a

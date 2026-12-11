@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { installComposerDeletionGuard } from "./native-deletion";
 import type {
   ClipboardEvent,
@@ -28,6 +28,8 @@ export type ComposerInputProps = {
   value: string;
   placeholderText: string;
   placeholderKey: string;
+  placeholderRotating?: boolean;
+  placeholderIndex?: number;
   inputBlocked: boolean;
   pasting: boolean;
   enterToSend: boolean;
@@ -68,6 +70,8 @@ export function ComposerInput({
   value,
   placeholderText,
   placeholderKey,
+  placeholderRotating = false,
+  placeholderIndex = 0,
   inputBlocked,
   pasting,
   enterToSend,
@@ -86,9 +90,16 @@ export function ComposerInput({
   onFocus,
   onBlur,
 }: ComposerInputProps) {
+  // The guard installs native listeners once; the break callback stays current
+  // through a ref so a re-render does not reset its redo bookkeeping.
+  const insertNewlineRef = useRef(onInsertNewline);
+  insertNewlineRef.current = onInsertNewline;
   useLayoutEffect(() => {
     const editor = inputRef.current;
-    return editor ? installComposerDeletionGuard(editor) : undefined;
+    if (!editor) return;
+    // Enter is owned here, not by React: the native beforeinput handler replaces
+    // Chromium's break-plus-placeholder insertion with one newline.
+    return installComposerDeletionGuard(editor, () => insertNewlineRef.current());
   }, [inputRef]);
   const navigation = suggestion?.navigation;
   return (
@@ -126,16 +137,6 @@ export function ComposerInput({
           autoCapitalize="off"
           translate="no"
           onPaste={onPaste}
-          onBeforeInput={(event) => {
-            const native = event.nativeEvent as InputEvent;
-            if (
-              native.inputType === "insertParagraph" ||
-              native.inputType === "insertLineBreak"
-            ) {
-              event.preventDefault();
-              onInsertNewline();
-            }
-          }}
           onInput={(event) => {
             const element = event.currentTarget;
             const source = readEditorValue(element);
@@ -280,10 +281,18 @@ export function ComposerInput({
           ) : (
             <span
               key={placeholderKey}
-              className="composer-placeholder"
+              className={`composer-placeholder${placeholderRotating ? " composer-placeholder-rotation" : ""}`}
+              data-placeholder-index={placeholderRotating ? placeholderIndex : undefined}
               aria-hidden="true"
             >
-              {placeholderText}
+              {placeholderRotating ? (
+                <>
+                  <span className="composer-placeholder-rotate-out">{placeholderText}</span>
+                  <span className="composer-placeholder-rotation-in">{placeholderText}</span>
+                </>
+              ) : (
+                placeholderText
+              )}
             </span>
           )
         ) : null}

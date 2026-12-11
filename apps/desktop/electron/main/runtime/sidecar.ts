@@ -7,6 +7,7 @@ import {
   classifySidecarCrash,
   sidecarCrashErrorCode,
 } from "@pi-desktop/agent-runtime";
+import { publishLanAgentEvent } from "../lan-webui/agent-tap";
 import {
   assertBuiltinSkillEnabled,
   loadBuiltinSkillBody,
@@ -70,6 +71,12 @@ export type SidecarRuntimeDependencies = {
     projectPath: string | null,
   ) => Promise<LoadedSkillDocument | null>;
   activeUserSkills: (projectPath: string | undefined) => Promise<any[]>;
+  /**
+   * Load a mode-private skill for the `Skill` tool. `null` means "not a mode
+   * skill"; a stale selection (mode switched, skill disabled or moved) throws so
+   * the model cannot fall back to a same-named global skill (issue #2544 §3).
+   */
+  loadModeSkillBody?: (id: string, sessionId: string) => Promise<LoadedSkillDocument | null>;
   disabledBuiltinSkills: () => Promise<string[]>;
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   currentNetworkProxy: () => any;
@@ -108,6 +115,7 @@ export function createSidecarRuntime({
   sessionProjects,
   loadUserSkillBody,
   activeUserSkills,
+  loadModeSkillBody,
   disabledBuiltinSkills,
   pluginActiveInProject,
   currentNetworkProxy,
@@ -128,6 +136,7 @@ export function createSidecarRuntime({
     const delivery=deliverCapturedEvent(envelope,{ingest:event=>runtimeState.agentHostBridge?.ingest(event),
       capture:observeJarvisEvent,deliver:event=>sendToRenderer(IPC.event.agentMessage,event)});
     void delivery?.catch(()=>logger.app("runtime","warn","question card delivery failed",{sessionId:envelope.sessionId}));
+    publishLanAgentEvent(envelope);
   };
   const activeToolCalls = new Map<
     string,
@@ -170,6 +179,8 @@ export function createSidecarRuntime({
     errorCode: string,
   ): Promise<void> => {
     const executionId = approvedExecutionIdsBySession.get(sessionId);
+    agentExtensions.cancelPrompts(sessionId);
+    plugins.cancelSessionTools(sessionId, "Agent sidecar exited unexpectedly");
     if (runtimeState.host) {
       await runtimeState.host.call("plans.abort", { sessionId }).catch(() => undefined);
     }
@@ -194,6 +205,7 @@ export function createSidecarRuntime({
     await finishTurn(sessionId, "aborted", errorCode, {
       recoverInflight: true,
       turnId: crashedTurnId,
+      interruptionError: { code: errorCode, message: "Agent sidecar exited unexpectedly" },
     });
     if (executionId) {
       await finishApprovedExecution(
@@ -387,7 +399,7 @@ export function createSidecarRuntime({
   wireSidecar(s);
   if (readPluginModelContext) {
     s.setPluginModelContextReader((params) => runtimeState.sidecar === s && !isQuitting()
-      ? readPluginModelContext(params) : Promise.resolve([]));
+      ? readPluginModelContext(params) : Promise.resolve({ contributions: [], hasProviders: true }));
   }
   // The directory a session's file tools work in: its isolated worktree
   // (ADR 0329), project, or host-owned scratch directory (ADR 0124).
@@ -673,10 +685,15 @@ export function createSidecarRuntime({
     const projectPath = sessionProjects.get(sessionId) ?? null;
     try {
       await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
+      // A mode-private id resolves against the session's *current* mode, so a
+      // selection made before a disable, a move or a mode switch is refused
+      // here instead of loading another document (issue #2544 §3).
+      const modeSkill = await loadModeSkillBody?.(id, sessionId);
       // Bundled skills answer first; they are not owned by any plugin. A user
       // skill is looked up next, and only then a plugin's — the ids cannot
       // collide, since a plugin skill id always carries a `<pluginId>/` prefix.
       const skill: LoadedSkillDocument =
+        modeSkill ??
         loadBuiltinSkillBody(id) ??
         (await loadUserSkillBody(id, projectPath)) ??
         plugins.loadSkillBody(id);

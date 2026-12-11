@@ -22,7 +22,7 @@ builtin command contracts.
 
 | id | title | keywords | category | risk | behavior |
 |---|---|---|---|---|---|
-| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the latest empty session in the temporary group or create a durable empty session, then focus the composer |
+| `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
 | `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
 | `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
 | `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
@@ -35,12 +35,15 @@ builtin command contracts.
   palette results and are not renderer dispatch cases; plugin commands remain
   independently discoverable.
 - `New Task` starts in the temporary group, never the project the user happens
-  to be viewing (issue #2455). It selects that group's most recent empty
-  session when present; otherwise it reveals the empty home on the first frame
-  and creates the durable empty session. The action is idempotent within the
-  temporary group. Project-scoped actions — a project row's `+`, the empty-home
-  project switcher, the project index, and worktree sessions — pass their
-  target path explicitly and stay in that project. An active remote session
+  to be viewing (issue #2455). Within the target group it reuses the selected
+  eligible empty session, then that group's most recent empty session;
+  otherwise it reveals the empty home on the first frame and creates the
+  durable empty session. The selected empty slot also leads the Recent list
+  while it stays empty and composing, so a background append cannot displace
+  it (#2405). The action is idempotent within the temporary group.
+  Project-scoped actions — a project row's `+`, the empty-home project
+  switcher, the project index, and worktree sessions — pass their target path
+  explicitly and stay in that project. An active remote session
   keeps creating in its remote project.
 - `Compact Conversation Context` is available while the active session is idle;
   an active turn or checkpoint remains busy according to the existing compaction
@@ -118,11 +121,14 @@ Prompt-template arguments preserve explicitly quoted empty strings (`""` or
 default without shifting later `$2` / slice substitutions. Ordinary quoting,
 literal argument content, and the stored original slash command are unchanged.
 
-When a command completes, it clears only the submitted draft if that draft has
-not been edited since submission. Any newer edit remains—even if the user
-changes the text or attachments back to exactly the submitted values—including
-when the user switches sessions before completion. An unchanged command draft
-still clears on success; failed dispatch preserves the draft.
+For an idle active session, `/compact` clears its submitted draft when
+dispatching the checkpoint. Completion leaves the next draft available. If the
+session is busy or changes during command lookup, the draft stays available.
+
+Other commands clear the submitted draft on successful completion. Clearing
+affects only the submitted revision, so newer edits survive even if the user
+restores exactly the submitted text and attachments or switches sessions.
+A failed dispatch keeps the draft available.
 
 ## 8. Composer skill entries
 
@@ -133,7 +139,9 @@ display name and description in a separate **Skills** group after extension
 commands. This group is always last; a Skill with the same unprefixed name as a
 command or template remains independently addressable.
 
-Selecting a Skill inserts `/skill:<skill-id> `. After the first token, typing `/`
+Selecting a Skill inserts a non-editable inline chip followed by an editable space.
+The chip shows the catalog title, deletes as a unit, and sends `/skill:<skill-id>`.
+Typing the slash form by hand still works as plain text. After the first token, typing `/`
 offers Skills only; app commands and templates remain first-token actions.
 Multiple Skills may be selected in one message. Sending keeps each validated
 Skill as its own transcript chip, with ordinary prompt text between chips, and

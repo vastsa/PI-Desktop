@@ -1,5 +1,4 @@
 import type {
-  ContextCompactionMark,
   HostedSearchRound,
   MessageUsage,
   UiMessage,
@@ -11,6 +10,7 @@ import {
 } from "@pi-desktop/shared";
 import { getToolAction, isDelegationStartTool } from "./tool-display";
 import { messageContentFacts } from "./transcript-summary";
+import { compactionMarksEqual, type TranscriptCompactionMark } from "./transcript-compaction";
 
 export type AssistantActivityItem =
   | { kind: "thinking"; message: UiMessage }
@@ -64,7 +64,7 @@ export type AssistantTurnEntry = {
 
 export type TranscriptEntry =
   | { kind: "message"; message: UiMessage }
-  | { kind: "compaction"; mark: ContextCompactionMark }
+  | { kind: "compaction"; mark: TranscriptCompactionMark }
   | AssistantTurnEntry;
 
 export function messageThinking(message: UiMessage): string {
@@ -206,51 +206,12 @@ function chainLatestCalls(
   };
 }
 
-/**
- * Group provider-level assistant fragments and tool rows into user-level turns.
- * Providers end an assistant message before each tool call, but that transport
- * boundary is not a separate conversational response.
- *
- * `compactions` (oldest first) each produce a divider row right after the
- * message they cover, mirroring how the runtime splices its checkpoint entry
- * after the same anchor. A mark whose anchor is no longer in the transcript —
- * rewritten, forked away — has nowhere to sit and is dropped.
- */
-export function buildTranscriptEntries(
-  messages: UiMessage[],
-  compactions: readonly ContextCompactionMark[] = [],
-): {
-  entries: TranscriptEntry[];
-  visible: UiMessage[];
-} {
-  const runs = collectSubagentRuns(messages);
-  // Delegate rows are not transcript rows of their own: they hang off their
-  // `Task` call, so they stay out of the turn stream and the minimap.
-  const visible = messages.filter(
-    (message) => !message.parentToolCallId && isVisibleMessage(message),
-  );
-  const anchored = new Map<string, ContextCompactionMark[]>();
-  for (const mark of compactions) {
-    const marks = anchored.get(mark.throughMessageId);
-    if (marks) marks.push(mark);
-    else anchored.set(mark.throughMessageId, [mark]);
-  }
-  const entries: TranscriptEntry[] = [];
-  let turn: AssistantTurnEntry | undefined;
-
-  const ensureTurn = (message: UiMessage) => {
-    if (turn) return turn;
-    turn = {
-      kind: "assistant-turn",
-      id: message.id,
-      parts: [],
-    };
-    entries.push(turn);
-    return turn;
-  };
-
+function appendAssistantTurnMessage(
+  current: AssistantTurnEntry,
+  message: UiMessage,
+  delegate?: SubagentRun,
+) {
   const pushActivity = (item: AssistantActivityItem) => {
-    const current = ensureTurn(item.message);
     const last = current.parts[current.parts.length - 1];
     const standalone = isStandaloneRunActivity(item);
     const lastStandalone =
@@ -274,6 +235,97 @@ export function buildTranscriptEntries(
     current.parts.push({ kind: "activity", items: [item] });
   };
 
+  if (message.role === "tool") {
+    pushActivity({
+      kind: "tool",
+      message,
+      ...(delegate ? { delegate } : {}),
+    });
+    return;
+  }
+  const thinking = messageThinking(message);
+  if (thinking) pushActivity({ kind: "thinking", message });
+  for (const round of hostedSearchRounds(message.hostedSearch)) {
+    pushActivity({ kind: "hostedSearch", message, round });
+  }
+  const hasContent = messageContentFacts(message).hasContent;
+  if (hasContent || !thinking || message.error) {
+    current.parts.push({ kind: "message", message });
+    if (!current.anchorId && hasContent) {
+      current.anchorId = message.id;
+    }
+  }
+}
+
+function finishAssistantTurn(entry: AssistantTurnEntry) {
+  for (let index = 0; index < entry.parts.length; index += 1) {
+    const part = entry.parts[index];
+    const next = entry.parts[index + 1];
+    if (
+      part.kind === "activity" &&
+      next?.kind === "message" &&
+      !part.items.some((item) => item.message.id === next.message.id)
+    ) {
+      part.endedAt = next.message.createdAt;
+    }
+  }
+}
+
+/** Project the already scoped child messages of one Task call as one turn. */
+export function buildDelegationReply(callId: string, messages: readonly UiMessage[]): AssistantTurnEntry {
+  const entry: AssistantTurnEntry = { kind: "assistant-turn", id: callId, parts: [] };
+  for (const message of messages) {
+    if ((message.role === "assistant" || message.role === "tool") && isVisibleMessage(message)) {
+      appendAssistantTurnMessage(entry, message);
+    }
+  }
+  finishAssistantTurn(entry);
+  return entry;
+}
+
+/**
+ * Group provider-level assistant fragments and tool rows into user-level turns.
+ * Providers end an assistant message before each tool call, but that transport
+ * boundary is not a separate conversational response.
+ *
+ * `compactions` (oldest first) each produce a divider row right after the
+ * message they cover, mirroring how the runtime splices its checkpoint entry
+ * after the same anchor. A mark whose anchor is no longer in the transcript —
+ * rewritten, forked away — has nowhere to sit and is dropped.
+ */
+export function buildTranscriptEntries(
+  messages: UiMessage[],
+  compactions: readonly TranscriptCompactionMark[] = [],
+): {
+  entries: TranscriptEntry[];
+  visible: UiMessage[];
+} {
+  const runs = collectSubagentRuns(messages);
+  // Delegate rows are not transcript rows of their own: they hang off their
+  // `Task` call, so they stay out of the turn stream and the minimap.
+  const visible = messages.filter(
+    (message) => !message.parentToolCallId && isVisibleMessage(message),
+  );
+  const anchored = new Map<string, TranscriptCompactionMark[]>();
+  for (const mark of compactions) {
+    const marks = anchored.get(mark.throughMessageId);
+    if (marks) marks.push(mark);
+    else anchored.set(mark.throughMessageId, [mark]);
+  }
+  const entries: TranscriptEntry[] = [];
+  let turn: AssistantTurnEntry | undefined;
+
+  const ensureTurn = (message: UiMessage) => {
+    if (turn) return turn;
+    turn = {
+      kind: "assistant-turn",
+      id: message.id,
+      parts: [],
+    };
+    entries.push(turn);
+    return turn;
+  };
+
   const appendMessage = (message: UiMessage) => {
     if (message.role === "user" || message.role === "system") {
       turn = undefined;
@@ -281,31 +333,9 @@ export function buildTranscriptEntries(
       return;
     }
 
-    if (message.role === "tool") {
-      const delegate = message.toolCallId
-        ? runs.get(message.toolCallId)
-        : undefined;
-      pushActivity({
-        kind: "tool",
-        message,
-        ...(delegate ? { delegate } : {}),
-      });
-      return;
-    }
-
-    const current = ensureTurn(message);
-    const thinking = messageThinking(message);
-    if (thinking) pushActivity({ kind: "thinking", message });
-    for (const round of hostedSearchRounds(message.hostedSearch)) {
-      pushActivity({ kind: "hostedSearch", message, round });
-    }
-    const hasContent = messageContentFacts(message).hasContent;
-    if (hasContent || !thinking || message.error) {
-      current.parts.push({ kind: "message", message });
-      if (!current.anchorId && hasContent) {
-        current.anchorId = message.id;
-      }
-    }
+    const delegate = message.role === "tool" && message.toolCallId
+      ? runs.get(message.toolCallId) : undefined;
+    appendAssistantTurnMessage(ensureTurn(message), message, delegate);
   };
 
   let previousRootTurnId: string | undefined;
@@ -325,18 +355,7 @@ export function buildTranscriptEntries(
   }
 
   for (const entry of entries) {
-    if (entry.kind !== "assistant-turn") continue;
-    for (let index = 0; index < entry.parts.length; index += 1) {
-      const part = entry.parts[index];
-      const next = entry.parts[index + 1];
-      if (
-        part.kind === "activity" &&
-        next?.kind === "message" &&
-        !part.items.some((item) => item.message.id === next.message.id)
-      ) {
-        part.endedAt = next.message.createdAt;
-      }
-    }
+    if (entry.kind === "assistant-turn") finishAssistantTurn(entry);
   }
 
   return { entries, visible };
@@ -447,15 +466,7 @@ function reuseTranscriptEntry(
     return previous.message === next.message ? previous : next;
   }
   if (previous.kind === "compaction" && next.kind === "compaction") {
-    return previous.mark === next.mark ||
-      (previous.mark.id === next.mark.id &&
-        previous.mark.throughMessageId === next.mark.throughMessageId &&
-        previous.mark.generation === next.mark.generation &&
-        previous.mark.summaryTokens === next.mark.summaryTokens &&
-        previous.mark.summarized === next.mark.summarized &&
-        previous.mark.fallback === next.mark.fallback)
-      ? previous
-      : next;
+    return compactionMarksEqual(previous.mark, next.mark) ? previous : next;
   }
   if (previous.kind === "assistant-turn" && next.kind === "assistant-turn") {
     if (previous.id !== next.id) return next;

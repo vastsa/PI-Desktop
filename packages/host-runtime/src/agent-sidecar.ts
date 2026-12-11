@@ -62,6 +62,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.abort",
   "tools.list",
   "session.get",
+  "session.restoreContext",
   "session.appendMessage",
   "session.appendCompaction",
   "session.replaceMessages",
@@ -73,9 +74,13 @@ const HOST_PROXY_ALLOWED = new Set([
   // Host validates the live session/run/turn claim; user controls stay private.
   "modes.completeStage",
   "modes.gateResult",
+  // The model's own "come back later" signal for a Goal run; the Host owns the
+  // goal, its deadline and the run pause (issue #1995).
+  "goals.checkpoint",
   "project.instructions.resolve",
   "provider.resolveAuth",
   "provider.resolveSubagentModel",
+  "delegation.validateRole",
   "app.health",
   "plugins.modelContext.read",
   // Trusted extensions (D387): answered by the embedding host, plus the
@@ -446,6 +451,12 @@ export class AgentSidecar {
    * user's configured providers and the model catalog, respecting the
    * `availableForSubagents` gate on each model binding.
    */
+  private roleValidator?: (sessionId: string, mode: string, role: unknown) => Promise<boolean>;
+
+  setRoleValidator(validate: (sessionId: string, mode: string, role: unknown) => Promise<boolean>): void {
+    this.roleValidator = validate;
+  }
+
   private subagentModelResolver:
     | ((key: string) => Promise<unknown>)
     | null = null;
@@ -538,6 +549,11 @@ export class AgentSidecar {
           );
           return;
         }
+        if (method === "delegation.validateRole") {
+          const allowed = await this.roleValidator?.(String(params.sessionId), String(params.mode), params.role);
+          this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { allowed: allowed === true } }) + "\n");
+          return;
+        }
         if (method === "provider.resolveSubagentModel") {
           const result = await this.resolveSubagentModel(params);
           this.writeToChild(
@@ -546,7 +562,7 @@ export class AgentSidecar {
           return;
         }
         if (method === "plugins.modelContext.read") {
-          const result = await this.pluginModelContextReader?.(params) ?? [];
+          const result = await this.pluginModelContextReader?.(params) ?? { contributions: [], hasProviders: true };
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;
         }

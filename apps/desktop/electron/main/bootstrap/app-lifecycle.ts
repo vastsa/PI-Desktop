@@ -22,7 +22,6 @@ import { installApplicationMenu } from "../application-menu";
 import { isWindowFullScreen, setWindowFullScreen } from "../window-fullscreen";
 import { planMaximizeToggle, windowedRestoreBounds } from "../window-maximize";
 import { createTraySessions } from "../tray-sessions";
-import { createTaskbarUnreadBadge } from "../taskbar-unread-badge";
 import { createWindow, type WindowLifecycleState } from "./window";
 import { windowToggleAction } from "./window-visibility";
 import type { BrowserHost } from "../browser-host";
@@ -33,6 +32,7 @@ import type { HostProcess } from "../host-process";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
+import { resolvePluginAppearance } from "../plugin-appearance";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -45,6 +45,8 @@ export type ApplicationAppearanceState = {
   updaterLocale: string;
   pluginPanelTheme: "light" | "dark";
   appThemePreference: string;
+  /** Appearance type scale the app is painting (D343 / ADR 0180). */
+  fontScale: number;
   broadcastAppearanceSignature: string;
 };
 
@@ -120,13 +122,8 @@ export function createApplicationLifecycle({
     onChanged: () => updateTrayMenu(),
     logger,
   });
-  const taskbarUnreadBadge = createTaskbarUnreadBadge({
-    getHost,
-    getMainWindow: () => state.mainWindow,
-    isQuitting: () => state.quitting,
-    logger,
-  });
   let trayActivationGeneration = 0;
+  let trayIconSizePx = 0;
 
   function applyDevelopmentBranding() {
     if (process.platform !== "darwin" || !isDevelopmentBuild || !app.dock) return;
@@ -147,14 +144,28 @@ export function createApplicationLifecycle({
     const resourceRoot = app.isPackaged
       ? process.resourcesPath
       : join(app.getAppPath(), "build");
+    // tray-icon.png is icon.png cropped to its tile so the mark fills the
+    // tray slot like neighboring icons (issue #2818).
     const candidates =
       process.platform === "darwin"
-        ? [
-          join(resourceRoot, "tray-icon-mac.png"),
-          join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png"),
-          ]
-        : [join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png")];
+        ? [join(resourceRoot, "tray-icon-mac.png"), join(resourceRoot, "tray-icon.png")]
+        : [join(resourceRoot, "tray-icon.png")];
     return candidates.find((candidate) => existsSync(candidate)) ?? null;
+  }
+
+  /**
+   * Tray icon size in physical pixels. Windows renders the tray at the
+   * primary display's DPI, so a fixed 16px bitmap gets stretched blurry at
+   * high display scaling; resize the source to the physical size instead
+   * (issue #2784). macOS status items and Linux status notifiers take a
+   * logical size, so they keep the fixed px below.
+   */
+  function trayIconSize() {
+    if (process.platform === "darwin") return { width: 18, height: 18 };
+    if (process.platform !== "win32") return { width: 16, height: 16 };
+    const factor = screen.getPrimaryDisplay().scaleFactor;
+    const size = Math.max(16, Math.round(16 * factor));
+    return { width: size, height: size };
   }
 
   function hasVisibleWindow(): boolean {
@@ -250,30 +261,51 @@ export function createApplicationLifecycle({
     );
   }
 
-  function createTray() {
-    if (state.tray) return;
+  function loadTraySource() {
     const iconPath = trayIconPath();
     if (!iconPath) {
-    logger.app("lifecycle", "warn", "tray icon missing", {
+      logger.app("lifecycle", "warn", "tray icon missing", {
         data: { packaged: app.isPackaged, resourcesPath: process.resourcesPath },
       });
-      return;
+      return null;
     }
 
     const source = nativeImage.createFromPath(iconPath);
     if (source.isEmpty()) {
-    logger.app("lifecycle", "warn", "tray icon could not be loaded", {
+      logger.app("lifecycle", "warn", "tray icon could not be loaded", {
         data: { iconPath },
       });
-      return;
+      return null;
     }
-    const icon = source.resize({
-      width: process.platform === "darwin" ? 18 : 16,
-      height: process.platform === "darwin" ? 18 : 16,
-    });
+    return source;
+  }
+
+  /**
+   * Rebuild the tray bitmap when the primary display's scale changes at
+   * runtime (user changes Windows display scaling, or the primary display
+   * itself changes). Without this the shell keeps stretching the icon created
+   * at startup scale (issue #2784). The size check makes repeated topology
+   * events cheap no-ops while the effective size is unchanged.
+   */
+  function refreshTrayIconOnDpiChange() {
+    const size = trayIconSize();
+    if (!state.tray || size.width === trayIconSizePx) return;
+    const source = loadTraySource();
+    if (!source) return;
+    state.tray.setImage(source.resize(size));
+    trayIconSizePx = size.width;
+  }
+
+  function createTray() {
+    if (state.tray) return;
+    const source = loadTraySource();
+    if (!source) return;
+    const size = trayIconSize();
+    const icon = source.resize(size);
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);
+    trayIconSizePx = size.width;
     state.tray.setToolTip(APP_NAME);
     // macOS single-click opens its attached menu without focusing/reading a conversation.
     // mouse-enter/move/leave replace the native NSStatusItem with a custom view,
@@ -286,9 +318,15 @@ export function createApplicationLifecycle({
     state.tray.on("double-click", restoreMainWindow);
     updateTrayMenu();
     void traySessions.refresh();
-    void taskbarUnreadBadge.refresh();
-    // Window is live here; force-paint any count learned before the BrowserWindow existed.
-    taskbarUnreadBadge.replay();
+    if (process.platform === "win32") {
+      // Same topology events as the window minimum-size reconciliation: a
+      // scale change fires display-metrics-changed, a primary-display switch
+      // fires display-added/removed. The refresh no-ops when the size is
+      // unchanged. The tray lives for the app lifetime, so no removal.
+      screen.on("display-metrics-changed", refreshTrayIconOnDpiChange);
+      screen.on("display-added", refreshTrayIconOnDpiChange);
+      screen.on("display-removed", refreshTrayIconOnDpiChange);
+    }
   }
 
 
@@ -711,12 +749,18 @@ export function createApplicationLifecycle({
         // a language change into an unhandled rejection.
         .catch(() => {});
     }
+    // One read of the Appearance type scale feeds both consumers: the docked
+    // plugin views (as their page zoom) and the `PluginAppearance` payload
+    // plugins read. It is stored before the theme push below so a scale-only
+    // change still reaches plugins inside that single `appearance:changed`.
+    const fontScale = resolveFontScale({ fontScale: settings?.fontScale });
+    appearanceState.fontScale = fontScale;
     applyAppThemePreference(settings?.theme);
     // A docked plugin view is its own web page, so the renderer's `--font-scale`
     // cannot reach it. The host repeats the Appearance type scale as that page's
     // zoom, which is what keeps the bundled Browser and Files panels in
     // proportion with the app (D343 / ADR 0180).
-    pluginViews.setFontScale(resolveFontScale({ fontScale: settings?.fontScale }));
+    pluginViews.setFontScale(fontScale);
     // Persisted keybindings can still carry the retired window ids (D438); the
     // main process is the only reader when the window never opens, so it folds
     // them itself instead of relying on a renderer write-back.
@@ -748,21 +792,17 @@ export function createApplicationLifecycle({
    * The resolved `base` mirrors the window-chrome logic in `applyApplicationMenuSettings`:
    * an explicit light/dark preference wins, a `plugin:` preference resolves through
    * the contributed theme registry (falling back to `system` when the theme is gone),
-   * and anything else follows the OS.
+   * and anything else follows the OS. `fontScale` is the Appearance type scale, not
+   * the docked page's composed zoom, because plugins use it as a logical factor.
    */
   function resolveAppearance(): PluginAppearance {
-    let base: PluginAppearance["base"] = appearanceState.pluginPanelTheme;
-    let pluginTheme: PluginAppearance["pluginTheme"] = null;
-    if (appearanceState.appThemePreference.startsWith("plugin:")) {
-      const theme = plugins.getThemes().find((item) => item.id === appearanceState.appThemePreference);
-      if (theme) {
-        base = theme.base;
-        pluginTheme = { id: theme.id, base: theme.base, css: theme.css };
-      } else {
-        base = "system";
-      }
-    }
-    return { theme: appearanceState.appThemePreference, base, locale: appearanceState.updaterLocale, pluginTheme };
+    return resolvePluginAppearance({
+      themePreference: appearanceState.appThemePreference,
+      panelTheme: appearanceState.pluginPanelTheme,
+      locale: appearanceState.updaterLocale,
+      fontScale: appearanceState.fontScale,
+      themes: plugins.getThemes(),
+    });
   }
 
   /**
@@ -802,7 +842,6 @@ export function createApplicationLifecycle({
 
   return {
     traySessions,
-    taskbarUnreadBadge,
     applyDevelopmentBranding,
     hasVisibleWindow,
     restoreMainWindow,

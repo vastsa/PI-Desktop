@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { api } from "../lib/api";
-import { Button, TooltipButton, SegmentedControl, cx } from "../components/ui";
+import { Button, TooltipButton, SegmentedControl } from "../components/ui";
 import {
   IconArchive,
   IconArchiveRestore,
@@ -67,6 +67,7 @@ export function ProjectsPage() {
   const showToast = useAppStore((s) => s.showToast);
   const [recents, setRecents] = useState<RecentProject[]>(() => loadRecentProjects());
   const [durableProjects, setDurableProjects] = useState<ProjectGroupRecord[]>([]);
+  const [durableRefreshNonce, setDurableRefreshNonce] = useState(0);
   // The host listing is the slow half of the index; until it settles an empty
   // index means "not loaded yet" rather than "no projects".
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -89,6 +90,8 @@ export function ProjectsPage() {
   const [deleteFor, setDeleteFor] = useState<{
     name: string;
     path: string;
+    groupId?: string;
+    legacy?: boolean;
     sessionCount: number;
     roots: ProjectGroupRecord["roots"];
   } | null>(null);
@@ -122,7 +125,7 @@ export function ProjectsPage() {
     return () => {
       canceled = true;
     };
-  }, [sessions]);
+  }, [sessions, durableRefreshNonce]);
 
   const items = useMemo(
     () =>
@@ -232,6 +235,8 @@ export function ProjectsPage() {
     setDeleteFor({
       name: project.name,
       path: project.path,
+      groupId: project.groupId,
+      legacy: project.legacy,
       sessionCount: totalSessions,
       roots: project.roots,
     });
@@ -667,7 +672,13 @@ export function ProjectsPage() {
       ) : null}
       {deleteFor ? (
         <ProjectDeleteDialog
-          project={deleteFor}
+          project={{
+            name: deleteFor.name,
+            path: deleteFor.path,
+            sessionCount: deleteFor.sessionCount,
+            paths: deleteFor.roots.map((root) => root.path),
+            deleteGroup: !deleteFor.legacy && deleteFor.roots.length > 1,
+          }}
           runningSessionIds={sessions
             .filter(
               (session) =>
@@ -677,7 +688,23 @@ export function ProjectsPage() {
             .map((session) => session.id)}
           onClose={() => setDeleteFor(null)}
           onDeleted={() => {
+            const removedKeys = new Set(
+              [deleteFor.path, ...deleteFor.roots.map((root) => root.path)]
+                .map((candidate) => normalizeProjectPath(candidate))
+                .filter((candidate): candidate is string => Boolean(candidate)),
+            );
+            setDurableProjects((current) =>
+              current.filter(
+                (group) =>
+                  group.id !== deleteFor.groupId &&
+                  !removedKeys.has(normalizeProjectPath(group.primaryPath) ?? ""),
+              ),
+            );
+            setOpenPath((current) =>
+              current && removedKeys.has(normalizeProjectPath(current) ?? "") ? null : current,
+            );
             setDeleteFor(null);
+            setDurableRefreshNonce((nonce) => nonce + 1);
             setRecents(loadRecentProjects());
             showToast(t("project.deleted", { name: deleteFor.name }), { variant: "success" });
           }}

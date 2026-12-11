@@ -34,6 +34,24 @@ describe("TurnQueue", () => {
     expect(queue.size("s1")).toBe(0);
   });
 
+  it("applies a lowered queue bound to the next admission, keeping what is queued", async () => {
+    const queue = new TurnQueue(new MemoryQueueStore(), 8);
+    expect(await queue.push(record("a", "s1", 1))).toBe(1);
+    expect(await queue.push(record("b", "s1", 2))).toBe(2);
+    // Lowering the limit below the current occupancy never discards the records
+    // already held; it only refuses the next admission.
+    queue.setMaxPerSession(2);
+    expect(queue.size("s1")).toBe(2);
+    await expect(queue.push(record("c", "s1", 3))).rejects.toMatchObject({
+      code: "AGENT_BUSY",
+      details: { queueFull: true },
+    });
+    expect(queue.peek("s1")?.id).toBe("a");
+    // Raising it again admits immediately.
+    queue.setMaxPerSession(3);
+    expect(await queue.push(record("c", "s1", 3))).toBe(3);
+  });
+
   it("restores persisted records held until a controller resumes them", async () => {
     const store = new MemoryQueueStore();
     await store.push({ ...record("late", "s1", 5), sessionMessageId: "message-late" });

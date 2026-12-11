@@ -22,6 +22,8 @@ const scheduledModelPickerSource = await readFile(
 );
 const transcriptSource = await readTranscriptSource();
 const transcriptSharedSource = await readTranscriptModule("shared.tsx");
+const thinkingRowSource = await readTranscriptModule("ThinkingRow.tsx");
+const thinkingExcerptSource = await readTranscriptModule("use-thinking-excerpt.ts");
 const transcriptToolRowSource = await readTranscriptModule("ToolRow.tsx");
 const transcriptDisclosureSource = await readTranscriptModule("disclosure.tsx");
 const transcriptActivityGroupSource = await readTranscriptModule("ActivityGroup.tsx");
@@ -245,17 +247,56 @@ test("main resolves reasoning from each session's exact selected model", () => {
 });
 
 test("transcript keeps assistant thinking in a separate disclosure", () => {
-  assert.match(transcriptSource, /tool-row thinking/);
-  assert.match(transcriptSource, /className="tool-row-header"/);
-  assert.match(transcriptSource, /aria-expanded=\{open\}/);
-  assert.match(transcriptSharedSource, /\{open \? \(\s*<div className="tool-row-body"/);
-  assert.match(transcriptSource, /IconSparkles/);
-  assert.match(transcriptSource, /messageThinking as thinkingText/);
-  assert.match(transcriptSource, /thinking-prose[\s\S]*?Markdown source=\{text\}/);
+  assert.match(thinkingRowSource, /tool-row thinking/);
+  assert.match(thinkingRowSource, /className="tool-row-header"/);
+  assert.match(thinkingRowSource, /aria-expanded=\{open\}/);
+  assert.match(thinkingRowSource, /\{open \? \(\s*<div className="tool-row-body"/);
+  assert.match(thinkingRowSource, /IconSparkles/);
+  assert.match(thinkingRowSource, /messageThinking\(message\)/);
+  assert.match(thinkingRowSource, /thinking-prose[\s\S]*?Markdown source=\{text\}/);
   assert.match(transcriptSource, /CopyButton text=\{content\}/);
-  assert.match(transcriptSource, /messageThinking as thinkingText/);
   assert.match(transcriptSource, /onlyThinking = useMemo\(\(\) => items\.every/);
   assert.match(stylesSource, /\.thinking-prose/);
+});
+
+test("the thinking excerpt spends the row's free width", () => {
+  // The collapsed excerpt is a live status, not a summary: it claims the row's
+  // free width and the fit drops the oldest characters, so a wide message
+  // column never stops at a fixed character budget.
+  assert.match(thinkingRowSource, /useThinkingExcerpt\(text, active\)/);
+  assert.match(thinkingRowSource, /useFittedThinkingExcerpt\(candidate, excerptRef\)/);
+  assert.doesNotMatch(thinkingRowSource, /blockSize|DEFAULT_BLOCK_SIZE/);
+  assert.match(thinkingExcerptSource, /ResizeObserver/);
+  assert.match(thinkingExcerptSource, /context\.measureText\(text\)\.width/);
+  assert.match(
+    stylesSource,
+    /\.thinking-excerpt\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?text-overflow:\s*ellipsis;[\s\S]*?white-space:\s*nowrap;/,
+  );
+  // An open body already shows the text, so the header unpaints the excerpt
+  // instead of repeating it (the slot stays, so the caret does not move).
+  assert.match(thinkingRowSource, /className=\{`thinking-excerpt\$\{expanded \? " is-unpainted" : ""\}`\}/);
+  assert.match(
+    stylesSource,
+    /\.thinking-excerpt\.is-unpainted\s*\{[\s\S]*?visibility:\s*hidden;/,
+  );
+
+test("the live thinking label shimmers until the reasoning stops", () => {
+  assert.match(
+    thinkingRowSource,
+    /<TextShimmer text=\{t\("chat\.thinking"\)\} active=\{active && !expanded\} \/>/,
+  );
+  assert.match(
+    stylesSource,
+    /\.text-shimmer-peak\s*\{[\s\S]*?animation:\s*text-shimmer-sweep 1\.2s linear infinite;/,
+  );
+  assert.match(stylesSource, /@keyframes text-shimmer-sweep/);
+  // The resting label paints, the sweep hides; reduced motion keeps it static.
+  assert.match(stylesSource, /\.text-shimmer\[data-active="true"\] \.text-shimmer-base\s*\{[\s\S]*?opacity: 0;/);
+  assert.match(
+    stylesSource,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.text-shimmer-peak \{\s*animation: none !important;/,
+  );
+});
 });
 
 test("expanded assistant activity rails collapse their disclosures", () => {
@@ -285,7 +326,7 @@ test("tool and search rows stay collapsed while reasoning follows its own switch
   assert.match(transcriptDisclosureSource, /const setManualOpen = useCallback/);
   assert.match(
     transcriptSource,
-    /const automaticallyOpen = activityGroupStartsOpen\(\{\s*turnActive,\s*groupActive: live,\s*collapseSettled: collapseSettledGroups,\s*\}\);/,
+    /const automaticallyOpen = activityGroupStartsOpen\(\{\s*groupActive: live \|\| runningOperation,\s*collapseSettled: collapseSettledGroups,\s*\}\);/,
   );
   assert.match(
     transcriptSource,

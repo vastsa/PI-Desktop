@@ -10,8 +10,8 @@ import test from "node:test";
  *
  * The point of shipping a panel surface as a plugin rather than host code is
  * that it proves the public contribution channel is sufficient. The file view
- * is now a vendored third-party plugin — the artifact the marketplace also
- * publishes — so these assertions guard both halves of that claim: it must be
+ * is a vendored third-party plugin, so these assertions guard two properties:
+ * it must be
  * an ordinary plugin any third party could have written, and the copy in this
  * repository must stay traceable to the release it came from.
  */
@@ -30,8 +30,17 @@ test("the file view ships as an ordinary plugin, not a privileged one", () => {
   assert.equal(manifest.id, "pi.file-manager");
   assert.deepEqual(manifest.contributes.views.map((v) => v.id), ["manager"]);
   // Exactly the permissions a third party would have to declare for the same
-  // capability — nothing host-only.
-  assert.deepEqual([...manifest.permissions].sort(), ["fs.read", "ui.view"]);
+  // capability — nothing host-only. `ui.contextCards` and `shell.openExternal`
+  // arrived with the 0.14.0 re-vendor (ADR 0348); the host still gates and
+  // re-validates both.
+  assert.deepEqual(
+    [...manifest.permissions].sort(),
+    ["fs.read", "shell.openExternal", "ui.contextCards", "ui.view"],
+  );
+  // The context-card contribution only exists because the permission is
+  // declared, so the two cannot drift apart.
+  assert.equal(manifest.contributes.contextCards.length, 1);
+  assert.equal(manifest.contributes.contextCards[0].id, "history");
   assert.equal(manifest.fs.read.root, "workspace");
   assert.deepEqual(manifest.fs.read.scope, ["**"]);
   // A localized title, because the panel menu shows it to the user.
@@ -71,16 +80,17 @@ test("the file manager search panel remains readable in both themes", () => {
   assert.ok(buttons?.includes("color:var(--fg)"));
 });
 
-test("the vendored copy stays traceable to its upstream tag and Desktop patches", () => {
+test("the vendored copy stays traceable to its pinned upstream commit and Desktop patches", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
-  assert.match(upstream, /90cfc010a3f9d02ac612055eea065d3c822d4977/);
-  const tag = upstream.match(/`v(\d+\.\d+\.\d+)`/);
-  assert.ok(tag, "UPSTREAM.md must name the vendored base tag");
-  assert.equal(tag[1], "0.9.1");
-  assert.equal(manifest.version, tag[1]);
+  assert.match(upstream, /Source commit \| `f60a62b04e43223ad6cf99141205c0e0df1d9fee`/);
+  assert.match(upstream, /Bundled version \| `0\.14\.0-pi\.2`/);
+  assert.equal(manifest.version, "0.14.0-pi.2");
   // Every upstream or locally rebuilt file hashes to its recorded value.
   for (const file of [
     "main.js",
+    "git-batch.js",
+    "git-history.js",
+    "git-sync.js",
     "remote-workspace.js",
     "README.md",
     "CHANGELOG.md",

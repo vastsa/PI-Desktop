@@ -8,7 +8,10 @@ import type {
 import {
   MAX_LARGE_PASTE_THRESHOLD,
   MIN_LARGE_PASTE_THRESHOLD,
+  MAX_QUEUED_TURNS_PER_SESSION,
+  MIN_QUEUED_TURNS_PER_SESSION,
   normalizeLargePasteThreshold,
+  normalizeMaxQueuedTurnsPerSession,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { resolveContextUsageDisplay } from "../../lib/context-usage";
@@ -350,6 +353,74 @@ export function LargePasteThresholdRow({
           inputMode="numeric"
           value={draft}
           aria-label={t("settings.largePasteThreshold")}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+export function MaxQueuedTurnsRow({
+  settings,
+  saveSettings,
+}: {
+  settings: AppSettings;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  // The host clamps with the same shared helper, so the draft resyncs to what
+  // was actually stored instead of to what was typed.
+  const currentLimit = normalizeMaxQueuedTurnsPerSession(
+    settings.maxQueuedTurnsPerSession,
+  );
+  const [draft, setDraft] = useState(String(currentLimit));
+  const showToast = useAppStore((state) => state.showToast);
+
+  useEffect(() => {
+    setDraft(String(currentLimit));
+  }, [currentLimit]);
+
+  const commit = async () => {
+    const parsed = Number(draft.trim());
+    const next =
+      Number.isInteger(parsed) &&
+      parsed >= MIN_QUEUED_TURNS_PER_SESSION &&
+      parsed <= MAX_QUEUED_TURNS_PER_SESSION
+        ? parsed
+        : currentLimit;
+    setDraft(String(next));
+    if (next === currentLimit) {
+      return;
+    }
+    try {
+      await saveSettings({ maxQueuedTurnsPerSession: next });
+    } catch {
+      setDraft(String(currentLimit));
+      showToast(t("settings.maxQueuedTurnsSaveError"), { variant: "error" });
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={t("settings.maxQueuedTurns")}
+      description={t("settings.maxQueuedTurnsDesc")}
+    >
+      <div className="settings-number-control">
+        <Input
+          type="number"
+          min={MIN_QUEUED_TURNS_PER_SESSION}
+          max={MAX_QUEUED_TURNS_PER_SESSION}
+          step={1}
+          inputMode="numeric"
+          value={draft}
+          aria-label={t("settings.maxQueuedTurns")}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => void commit()}
           onKeyDown={(event) => {

@@ -201,7 +201,9 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
   views?: PluginViewContrib[];
+  contextCards?: PluginContextCardContrib[]; // up to 8 groups; nonempty requires ui.contextCards
   sessionSources?: PluginSessionSourceContrib[];
+  sessionCollaborationSidebar?: true; // host-rendered worker hierarchy while loaded and active in the row's project; no plugin callbacks or data access
   globalShortcuts?: PluginGlobalShortcutContrib[]; // needs `keyboard.globalShortcut`
   launcherTriggers?: PluginLauncherTriggerContrib[]; // claims launcher input; needs `ui.panel` (spec 18)
 };
@@ -241,6 +243,18 @@ type PluginSettingContrib = {
  secret?: boolean;
 };
 
+// Exact fields: this is host-rendered data, not a page or command contribution.
+type PluginContextCardContrib = {
+  id: string; // [A-Za-z][A-Za-z0-9_-]{0,63}, unique within the plugin
+  title: string | { en: string; "zh-CN": string }; // nonblank, single line, ≤256 UTF-8 bytes per label
+  previewCount?: number; // integer 1..10; default 3; does not limit the returned rows
+  layout?: "inlineList"; // omit for the existing preview and full-list behavior
+  maxVisibleRows?: number; // inlineList only; 3..8 in half-row steps; default 5.5
+  rowStyle?: "compact" | "collaboration" | "fileChange" | "activity" | "checklist" | "keyValue"; // inlineList only
+  onAction?: string; // same grammar as id; sent only to the declaring plugin
+  order?: number; // integer -10000..10000, ascending; default 0
+};
+
 type PluginViewContrib = {
  id: string; // ^[a-zA-Z][a-zA-Z0-9_-]{0,63}$, unique within the plugin
  title: string | { en: string; "zh-CN": string };
@@ -248,6 +262,8 @@ type PluginViewContrib = {
  entry: string; // relative path to the view's HTML entry
   order?: number; // ascending sort key in the plugin-views menu group, default 0
   acceptsTranscriptSelection?: boolean; // add a selected-text action to the transcript menu
+  placement?: "workPanel" | "sidebar"; // where the view lives, default "workPanel"
+  scope?: "global" | "project" | "session"; // one page per app / project / conversation, default "global"
 };
 
 type PluginSessionSourceContrib = {
@@ -388,8 +404,16 @@ type PluginProviderModelContrib = {
  thinkingLevels?: string[];
  /** New sessions use this level when it is present in `thinkingLevels`. */
  defaultThinkingLevel?: string;
+ /** Chat Completions reasoning_effort support; omit to use host compatibility defaults. */
+ supportsReasoningEffort?: boolean;
+ /** Preserve unsigned reasoning blocks when the Anthropic endpoint accepts them. */
+ allowEmptyThinkingSignature?: boolean;
 };
 ```
+The opt-in is copied into the Host-owned model binding and survives provider
+reloads. It is only used when constructing Anthropic Messages requests;
+omitting it preserves the adapter default. Manifest validation rejects
+non-boolean values.
 To materialize these fields, the Host trims entries, drops unknown canonical
 names, removes duplicates, and preserves the remaining declaration order. An
 absent or unusable list becomes an empty binding. `defaultThinkingLevel` is kept
@@ -398,6 +422,11 @@ dropped and normal binding normalization selects the first available level.
 Manifest validation rejects a non-array `thinkingLevels`, any non-string entry, or
 an explicitly non-string `defaultThinkingLevel`; unknown string names are
 accepted and dropped during normalization.
+
+`supportsReasoningEffort` is an optional boolean copied into the model binding.
+It overrides the host's Chat Completions compatibility default for whether to
+send `reasoning_effort`; omission preserves that default. Non-boolean values
+are rejected. `thinkingLevels` alone does not declare wire-protocol support.
 
 ## 5. permissions enum
 
@@ -709,7 +738,12 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
 16. `views[].title` is required and, when localized, must carry both `en` and
     `zh-CN`. `views[].icon` is **not** validated against the token list: an
     unknown token degrades to a letter tile, so refusing one would break a
-    plugin over a cosmetic detail. The packaging check warns about it instead
+    plugin over a cosmetic detail. The packaging check warns about it instead.
+    `views[].placement`, when present, must be `workPanel` or `sidebar`, and
+    `views[].scope` must be `global`, `project`, or `session`; any other value
+    rejects the manifest. A `sidebar` view cannot set
+    `acceptsTranscriptSelection: true`, since the transcript is not on screen
+    beside it
 
 18. `contributes.globalShortcuts` allows at most 8 entries and needs
    `keyboard.globalShortcut`. Each `id` matches

@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { parseContextCardItems } from "@pi-desktop/plugin-sdk";
 
 const parentPort = process.parentPort;
 
@@ -330,6 +331,7 @@ function buildApi() {
       openPanel: (options) => call("ui.openPanel", [options]),
       closePanel: () => call("ui.closePanel"),
       showToast: (message, level) => call("ui.showToast", [message, level]),
+      refreshContextCard: (id, sessionId) => call("ui.refreshContextCard", [id, sessionId]),
       // The work panel is the shell's own surface: the plugin names one of its
       // declared views and the subject, and the main process refuses a session
       // that stopped being the one the user is looking at.
@@ -632,8 +634,26 @@ async function handleInit(message) {
   return { pluginId };
 }
 
+// Even a hook that ignores a host timeout cannot accumulate unbounded calls.
+let pendingCardHooks = 0;
+
 async function handleParentCall(method, payload, invocationId, callId) {
   switch (method) {
+    case "contextCards.items":
+    case "contextCards.action": {
+      const items = method === "contextCards.items";
+      const handler = items ? pluginModule?.onContextCardItems : pluginModule?.onContextCardAction;
+      if (typeof handler !== "function" || pendingCardHooks >= 16) throw new Error("Context card hook unavailable");
+      pendingCardHooks++;
+      try {
+        const answer = await handler(payload);
+        return items ? parseContextCardItems(answer) : null;
+      } catch {
+        throw new Error("Context card hook failed");
+      } finally {
+        pendingCardHooks--;
+      }
+    }
     case "panel.invoke": {
       const invoke = pluginModule?.onPanelInvoke;
       if (typeof invoke !== "function") {

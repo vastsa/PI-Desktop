@@ -27,7 +27,7 @@ fn manifest() -> PluginManifest {
                 "apiStyle": "chat_completions",
                 "authKind": "api_key",
                 "models": [
-                    { "id": "demo-large", "name": "Demo Large", "contextWindow": 200000, "maxTokens": 8192 },
+                    { "id": "demo-large", "name": "Demo Large", "contextWindow": 200000, "maxTokens": 8192, "allowEmptyThinkingSignature": true },
                     { "id": "demo-small" }
                 ]
             }]
@@ -142,11 +142,24 @@ fn declared_providers_reads_the_manifest() {
         ["demo-large", "demo-small"]
     );
     assert_eq!(provider.models[0].context_window, 200_000);
-    // A model that declares no limits falls back to the runtime default
-    // instead of storing a zero window.
     assert_eq!(provider.models[1].context_window, 0);
+    assert_eq!(
+        provider.models[0].allow_empty_thinking_signature,
+        Some(true)
+    );
+    assert_eq!(provider.models[1].allow_empty_thinking_signature, None);
 }
 
+#[test]
+fn plugin_provider_rejects_non_boolean_empty_signature_opt_in() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut value = serde_json::to_value(manifest()).unwrap();
+    value["contributes"]["providers"][0]["models"][0]["allowEmptyThinkingSignature"] = json!("yes");
+    write_plugin(temp.path(), value);
+    assert!(
+        read_manifest_err(temp.path()).contains("allowEmptyThinkingSignature must be a boolean")
+    );
+}
 #[test]
 fn provider_declarations_have_no_eight_row_cap() {
     let ids: Vec<String> = (0..18).map(|index| format!("site-{index}")).collect();
@@ -879,28 +892,49 @@ fn manifest_with_thinking_levels() -> PluginManifest {
 }
 
 #[test]
-fn declared_thinking_levels_survive_into_the_row() {
+fn declared_thinking_configuration_survives_into_the_row() {
     let (_dir, db, secrets) = test_context();
-    let declared = declared_providers(&manifest_with_thinking_levels());
-    assert_eq!(
-        declared[0].models[0].thinking_levels,
-        ["off", "low", "high"]
-    );
-    assert_eq!(
-        declared[0].models[0].default_thinking_level.as_deref(),
-        Some("high")
-    );
-    // The second model declares nothing, so it keeps offering no menu.
-    assert!(declared[0].models[1].thinking_levels.is_empty());
-    assert!(declared[0].models[1].default_thinking_level.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("plugin");
+    for supports_reasoning_effort in [Some(true), Some(false), None] {
+        let mut value = serde_json::to_value(manifest_with_thinking_levels()).unwrap();
+        if let Some(supported) = supports_reasoning_effort {
+            value["contributes"]["providers"][0]["models"][0]["supportsReasoningEffort"] =
+                json!(supported);
+        }
+        write_plugin(&root, value);
+        let manifest = PluginManager::read_manifest(&root).unwrap();
+        let declared = declared_providers(&manifest);
+        assert_eq!(
+            declared[0].models[0].thinking_levels,
+            ["off", "low", "high"]
+        );
+        assert_eq!(
+            declared[0].models[0].default_thinking_level.as_deref(),
+            Some("high")
+        );
+        // The second model declares nothing, so it keeps offering no menu.
+        assert!(declared[0].models[1].thinking_levels.is_empty());
+        assert!(declared[0].models[1].default_thinking_level.is_none());
+        assert_eq!(
+            declared[0].models[0].supports_reasoning_effort,
+            supports_reasoning_effort
+        );
+        assert!(declared[0].models[1].supports_reasoning_effort.is_none());
 
-    sync_plugin_providers(&db, &secrets, "demo.provider", &declared, true).unwrap();
-    let row = &providers::list_providers(&db, &secrets, true).unwrap()[0];
-    assert_eq!(row.models[0].thinking_levels, ["off", "low", "high"]);
-    assert_eq!(
-        row.models[0].default_thinking_level.as_deref(),
-        Some("high")
-    );
+        sync_plugin_providers(&db, &secrets, "demo.provider", &declared, true).unwrap();
+        let row = &providers::list_providers(&db, &secrets, true).unwrap()[0];
+        assert_eq!(row.models[0].thinking_levels, ["off", "low", "high"]);
+        assert_eq!(
+            row.models[0].default_thinking_level.as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            row.models[0].supports_reasoning_effort,
+            supports_reasoning_effort
+        );
+        assert!(row.models[1].supports_reasoning_effort.is_none());
+    }
 }
 
 #[test]
@@ -946,6 +980,11 @@ fn malformed_thinking_level_fields_are_rejected_by_manifest_validation() {
 
     value["contributes"]["providers"][0]["models"][0]["thinkingLevels"] = json!(["high"]);
     value["contributes"]["providers"][0]["models"][0]["defaultThinkingLevel"] = json!(7);
-    write_plugin(&root, value);
+    write_plugin(&root, value.clone());
     assert!(read_manifest_err(&root).contains("defaultThinkingLevel must be a string"));
+
+    value["contributes"]["providers"][0]["models"][0]["defaultThinkingLevel"] = json!("high");
+    value["contributes"]["providers"][0]["models"][0]["supportsReasoningEffort"] = json!("true");
+    write_plugin(&root, value);
+    assert!(read_manifest_err(&root).contains("supportsReasoningEffort must be a boolean"));
 }

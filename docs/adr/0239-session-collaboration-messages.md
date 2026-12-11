@@ -61,3 +61,30 @@ target session, nonempty message and reply-to IDs) can enable it, so no
 protocol field or caller authority is added. Main persists an accepted silent
 reply as an empty completed row that the runtime keeps out of its entries and
 pi's transcript state, so the next request carries no empty assistant message.
+
+## Amendment: separate receipt identity from dispatch identity
+
+Starting a recipient turn for every worker report made a busy coordinator
+process one burst of results across several turns. Waiting for a timer would
+delay an idle coordinator; merging the ledger rows would erase the identity
+needed for cancellation, result lookup and restart. Instead, the Host groups
+only compatible, unclaimed completion receipts and freezes their ordered
+membership when it starts the recipient turn. Each original delivery and
+receipt stays independently addressable. Queue previews are not model input:
+the transcript and model consume the same Host claim, with readable text and
+separate provenance. This adds no plugin operation or authority.
+
+## Amendment: explicit thinking level for a spawned session
+
+The official plugin may request an optional canonical `thinkingLevel` when it
+spawns a worker, but the value is a host-owned session setting rather than a
+prompt instruction. Omission preserves the existing source-session inheritance
+behavior. For an explicit request, Electron validates the public model catalog
+and host-core independently verifies the selected provider/model binding before
+creating a session; `off` is valid for every model, while an unsupported
+reasoning level is rejected without clamping, fallback, or session creation.
+The host persists the selected value before admitting the first task and returns
+the effective model key and thinking level from durable session state. Status
+exposes the same persisted level for later verification. The existing plugin
+permission, model delegation opt-in, session provenance, and worker recursion
+guards remain authoritative.

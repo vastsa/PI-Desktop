@@ -1,4 +1,8 @@
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
+import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
+import type { PluginLocalizedString } from "./localized-string.js";
+export * from "./context-cards.js";
+export * from "./localized-string.js";
 import {
   parseFsPolicy,
   resolveFsAccess,
@@ -189,6 +193,8 @@ export type PluginManifest = {
     bus?: PluginBusContrib;
     /** Surfaces the plugin docks inside the host's work panel. */
     views?: PluginViewContrib[];
+    /** Host-rendered rows for the selected local session. Requires ui.contextCards. */
+    contextCards?: PluginContextCardContrib[];
     /** External session namespaces this plugin may import and own. */
     sessionSources?: PluginSessionSourceContrib[];
     /**
@@ -201,6 +207,8 @@ export type PluginManifest = {
     composerTransforms?: PluginComposerTransformContrib[];
     /** Opt into the process-only `onModelContext` hook (`agent.modelContext`). */
     modelContext?: true;
+    /** Opt in to a native worker hierarchy; no session data is sent to the plugin. */
+    sessionCollaborationSidebar?: true;
     /**
      * Launcher triggers: the plugin claims launcher input that matches its
      * pattern. Each `pattern` is matched against the *whole* trimmed launcher
@@ -232,16 +240,6 @@ export type PluginManifest = {
   net?: { domains?: PluginNetDomain[] };
   engines?: { piDesktop?: string };
   activationEvents?: string[];
-};
-
-/**
- * Host-owned chrome labels (`ui.title`, views, destinations, session sources).
- * Do not use this for plugin-owned copy; read `pi.app.getLocale` instead
- * (ADR 0280). Shell UI may add locales; plugins still ship en + zh-CN.
- */
-export type PluginLocalizedString = {
-  en: string;
-  "zh-CN": string;
 };
 
 export type PluginSessionSourceContrib = {
@@ -562,27 +560,6 @@ export type PluginSessionTruncateResult = {
   discardedCount: number;
 };
 
-/** Resolve a plugin label using the active PI-Desktop locale. */
-export function resolvePluginLocalizedString(
-  value: string | PluginLocalizedString | undefined,
-  locale: string | undefined,
-  fallback = "",
-): string {
-  if (typeof value === "string") return value || fallback;
-  if (!value) return fallback;
-  const normalized = locale?.replaceAll("_", "-").toLowerCase();
-  const simplifiedChinese =
-    normalized === "zh" ||
-    normalized === "zh-cn" ||
-    normalized?.startsWith("zh-cn-") ||
-    normalized === "zh-hans" ||
-    normalized?.startsWith("zh-hans-") ||
-    normalized === "zh-sg" ||
-    normalized?.startsWith("zh-sg-");
-  const preferred = simplifiedChinese ? value["zh-CN"] : value.en;
-  return preferred || value.en || value["zh-CN"] || fallback;
-}
-
 export type PluginSettingType =
   | "string"
   | "number"
@@ -759,6 +736,10 @@ export type PluginProviderModelContrib = {
    * one of them. Omit to let the runtime pick the first available level.
    */
   defaultThinkingLevel?: string;
+  /** Chat Completions reasoning_effort support; omit to use host compatibility defaults. */
+  supportsReasoningEffort?: boolean;
+  /** Whether Anthropic Messages requests can replay unsigned thinking blocks. */
+  allowEmptyThinkingSignature?: boolean;
 };
 
 /**
@@ -927,7 +908,28 @@ export type PluginViewContrib = {
   entry: string;
   /** Ascending sort key within the plugin-views menu group. Defaults to 0. */
   order?: number;
+  /**
+   * Where the host offers the view. `"workPanel"` (default) docks it in a
+   * conversation's work panel; `"sidebar"` adds an entry to the sidebar's
+   * primary navigation and shows the view as a full page in the main area.
+   */
+  placement?: PluginViewPlacement;
+  /**
+   * How many live instances of the view exist, and so which context one
+   * instance serves. `"global"` (default) keeps one page for the whole app;
+   * `"project"` keeps one page per project, so switching between
+   * conversations of the same project neither swaps nor reloads it;
+   * `"session"` keeps one page per conversation. The host names the
+   * instance's context in the entry URL: `piViewScope`, plus `piProjectPath`
+   * for project and session scope and `piSessionId` for session scope.
+   */
+  scope?: PluginViewScope;
 };
+
+export const PLUGIN_VIEW_PLACEMENTS = ["workPanel", "sidebar"] as const;
+export const PLUGIN_VIEW_SCOPES = ["global", "project", "session"] as const;
+export type PluginViewScope = (typeof PLUGIN_VIEW_SCOPES)[number];
+export type PluginViewPlacement = (typeof PLUGIN_VIEW_PLACEMENTS)[number];
 
 export type PluginCommand = {
   id: string;
@@ -1060,8 +1062,8 @@ export type PluginActiveSession = {
 /** What `pi.ui.revealView` accepts: which of the plugin's views, showing what. */
 export type PluginRevealViewInput = {
   /**
-   * One of the plugin's own `contributes.views`. Omitting it names the view only
-   * when the plugin contributes exactly one.
+   * One of the plugin's own work panel views. Omitting it names the view only
+   * when the plugin contributes exactly one (sidebar views are not counted).
    */
   readonly viewId?: string;
   /** Opaque subject for the view, the same value `piViewOpen` carries. */
@@ -1303,6 +1305,16 @@ export type PluginAppearance = {
   base: "light" | "dark" | "system";
   /** Active app language tag (e.g. "en", "zh-CN"). */
   locale: string;
+  /**
+   * The host's Appearance type scale (D343 / ADR 0180); `1` is the product
+   * default and the field is absent on hosts older than it.
+   *
+   * A docked plugin view page is already zoomed by this factor by the host, so
+   * do NOT multiply CSS font sizes or page zoom by it — that scales the same
+   * content twice. Use it only for logic that needs the number itself: canvas,
+   * PDF, image, or any other surface that is not sized by CSS.
+   */
+  fontScale?: number;
   /** The active contributed theme, when the preference selects one. */
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null;
 };
@@ -1413,6 +1425,8 @@ export type PluginHostApi = {
     openPanel: (opts?: { title?: string }) => Promise<void>;
     closePanel: () => Promise<void>;
     showToast: (message: string, level?: "info" | "warn" | "error") => Promise<void>;
+    /** Invalidate one declared card for the selected local session; this does not open UI. */
+    refreshContextCard: (id: string, sessionId: string) => Promise<void>;
     notify: (input: { title: string; body?: string }) => Promise<void>;
     getNotificationPermission: () => Promise<PluginNotificationPermission>;
     requestNotificationPermission: () => Promise<PluginNotificationPermission>;
@@ -1428,6 +1442,10 @@ export type PluginHostApi = {
      * Rejects with `INVALID_ARGUMENT` when no session is active, when the named
      * `sessionId` is no longer the one the user is looking at, or when `viewId`
      * does not name exactly one of the plugin's views.
+     *
+     * Only `placement: "workPanel"` views can be revealed: a plugin cannot take
+     * over the main area by opening its sidebar page. Sidebar views are ignored
+     * when `viewId` is omitted, and naming one rejects with `NOT_FOUND`.
      */
     revealView: (input?: PluginRevealViewInput) => Promise<void>;
   };
@@ -1703,7 +1721,7 @@ export type PluginHostApi = {
   };
 };
 
-export type PluginModule = {
+export type PluginModule = PluginContextCardHooks & {
   onLoad?: () => Promise<void> | void;
   onUnload?: () => Promise<void> | void;
   /** Performs OAuth login or refresh for one `contributes.providers` entry. */
@@ -1738,6 +1756,7 @@ export const MAX_GLOBAL_SHORTCUTS_PER_PLUGIN = 8;
 export const PLUGIN_PERMISSIONS = [
   "ui.panel",
   "ui.view",
+  "ui.contextCards",
   "ui.microphone",
   "ui.theme",
   "ui.settings",
@@ -1899,6 +1918,9 @@ export function validateManifest(raw: unknown): {
     }
   }
   const contributesError = validateContributions(m.contributes);
+  if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
+    return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
+  }
   if (m.contributes?.modelContext !== undefined && m.contributes.modelContext !== true) {
     return { ok: false, error: "contributes.modelContext must be true" };
   }
@@ -2001,7 +2023,12 @@ export function validateContributions(
   if (typeof contributes !== "object" || contributes === null || Array.isArray(contributes)) {
     return "manifest.contributes must be an object";
   }
+  const cardsError = validateContextCardDeclarations(contributes.contextCards);
+  if (cardsError) return cardsError;
 
+  if (contributes.sessionCollaborationSidebar !== undefined && contributes.sessionCollaborationSidebar !== true) {
+    return "contributes.sessionCollaborationSidebar must be true when present";
+  }
   const settings = contributes.settings ?? [];
   const settingKeys = new Set<string>();
   const commands = contributes.commands ?? [];
@@ -2343,6 +2370,15 @@ export function validateContributions(
       if (model.defaultThinkingLevel !== undefined && typeof model.defaultThinkingLevel !== "string") {
         return `provider "${provider.id}" model ${modelId} defaultThinkingLevel must be a string`;
       }
+      if (model.supportsReasoningEffort !== undefined && typeof model.supportsReasoningEffort !== "boolean") {
+        return `provider "${provider.id}" model ${modelId} supportsReasoningEffort must be a boolean`;
+      }
+      if (
+        model.allowEmptyThinkingSignature !== undefined &&
+        typeof model.allowEmptyThinkingSignature !== "boolean"
+      ) {
+        return `provider "${provider.id}" model ${modelId} allowEmptyThinkingSignature must be a boolean`;
+      }
     }
   }
 
@@ -2476,6 +2512,16 @@ export function validateContributions(
     }
     if (view.acceptsTranscriptSelection !== undefined && typeof view.acceptsTranscriptSelection !== "boolean") {
       return `view "${view.id}" acceptsTranscriptSelection must be a boolean`;
+    }
+    if (view.placement !== undefined && !(PLUGIN_VIEW_PLACEMENTS as readonly unknown[]).includes(view.placement)) {
+      return `view "${view.id}" placement must be one of: ${PLUGIN_VIEW_PLACEMENTS.join(", ")}`;
+    }
+    if (view.scope !== undefined && !(PLUGIN_VIEW_SCOPES as readonly unknown[]).includes(view.scope)) {
+      return `view "${view.id}" scope must be one of: ${PLUGIN_VIEW_SCOPES.join(", ")}`;
+    }
+    // A sidebar page is not in the transcript's "send selection" menu.
+    if (view.placement === "sidebar" && view.acceptsTranscriptSelection === true) {
+      return `view "${view.id}" cannot accept transcript selection in the sidebar`;
     }
     // `icon` is intentionally unchecked: an unknown token degrades to a letter
     // tile, so rejecting one would break a plugin over a cosmetic detail.

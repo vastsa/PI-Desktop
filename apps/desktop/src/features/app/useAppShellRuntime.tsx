@@ -1,12 +1,13 @@
 import {
   type AppMenuCommand,
-  isActiveInProject,
+  isActiveInProject, isSubagentStyle,
   isThemeColorScheme,
   KEYBOARD_SHORTCUTS,
   type KeyboardShortcutId,
   keybindingDisplayParts,
   keybindingMatchesEvent,
   resolveFontScale,
+  resolveFontScaleReply,
   resolveKeybinding,
   type ShortcutPlatform,
 } from "@pi-desktop/shared";
@@ -21,6 +22,7 @@ import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
+import { startGoalsSync } from "../goals/goals-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
   clampSidebarWidth,
@@ -28,6 +30,7 @@ import {
   saveSidebarWidth,
 } from "../../lib/sidebar-preferences";
 import { DEFAULT_SETTINGS_TAB } from "../../lib/settings-search";
+import { applyFontFamilyOverride } from "../../lib/fonts";
 import { sidebarWidthBudget } from "../../lib/sidebar-resize";
 import { commitWorkPanelPresentation } from "../../lib/work-panel-presentation";
 import {
@@ -41,10 +44,12 @@ import {
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
+import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
 import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
+import { usePluginPageGuard } from "../plugin-pages/use-plugin-page-guard";
 import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -63,6 +68,7 @@ export function useAppShellRuntime() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const ready = useAppStore((s) => s.ready);
   const page = useAppStore((s) => s.page);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const acknowledgeSessionOutcome = useAppStore(
     (s) => s.acknowledgeSessionOutcome,
@@ -77,6 +83,7 @@ export function useAppShellRuntime() {
       useAppStore.getState().setPage("chat", { record: false });
     }
   }, [page, settings?.scheduledTasksEnabled]);
+  usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
   const workPanelWidth = useAppStore((s) => s.workPanelWidth);
   const workPanelYieldedWidth = useAppStore((s) => s.workPanelYieldedWidth);
@@ -349,7 +356,8 @@ export function useAppShellRuntime() {
   }, []);
 
   useEffect(() => {
-    const pageHidesWorkPanel = page === "plugins" || page === "scheduled";
+    const pageHidesWorkPanel =
+      page === "plugins" || page === "scheduled" || page === "pluginView";
     const shouldPresent =
       ready && !pageHidesWorkPanel && workPanelOpen;
     const request = ++workPanelReservationRequest.current;
@@ -492,9 +500,9 @@ export function useAppShellRuntime() {
   useEffect(() => {
     const viewingSessionId = page === "chat" ? activeSessionId ?? null : null;
     void api
-      .setNotificationViewingSession(viewingSessionId)
+      .setNotificationViewingSession(viewingSessionId, !settingsOpen)
       .catch(() => undefined);
-  }, [activeSessionId, page]);
+  }, [activeSessionId, page, settingsOpen]);
 
   /**
    * The selected session is shell state, so the shell publishes it. Plugin
@@ -543,11 +551,17 @@ export function useAppShellRuntime() {
     // Host-originated settings writes (plugin `app.setTheme`) must reach the
     // renderer store or the shell keeps painting the previous preference.
     return api.onSettingsChanged((patch) => {
-      if (patch.theme === undefined) return;
+      const style = patch.subagentStyle;
+      const stylePatch = isSubagentStyle(style) ? { subagentStyle: style } : undefined;
+      if (patch.theme === undefined && !stylePatch) return;
       const current = useAppStore.getState().settings;
       if (!current) return;
       useAppStore.setState({
-        settings: { ...current, theme: String(patch.theme) as typeof current.theme },
+        settings: {
+          ...current,
+          ...(patch.theme === undefined ? {} : { theme: String(patch.theme) as typeof current.theme }),
+          ...stylePatch,
+        },
       });
     });
   }, [ready]);
@@ -620,25 +634,54 @@ export function useAppShellRuntime() {
     return () => mq.removeEventListener("change", onChange);
   }, [settings?.theme, pluginThemes]);
 
-  // Global UI font: the Settings picker stores a CSS `font-family` stack in
-  // `AppSettings.fontFamily`; absent means the built-in token stack.
+  // Global font: the Settings pickers store CSS `font-family` stacks in
+  // `AppSettings.fontFamily` (interface) and `AppSettings.codeFontFamily`
+  // (code). Each field owns one token and an absent stack means the built-in
+  // one, so the code font can differ from the interface font.
   useEffect(() => {
-    const root = document.documentElement;
-    if (settings?.fontFamily) {
-      root.style.setProperty("--font-sans", settings.fontFamily);
-    } else {
-      root.style.removeProperty("--font-sans");
-    }
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "fontFamily",
+      settings?.fontFamily,
+    );
   }, [settings?.fontFamily]);
 
-  // Global type scale: Settings persists a multiplier in
-  // `AppSettings.fontScale`; the `--text-*` ramp multiplies from `--font-scale`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "codeFontFamily",
+      settings?.codeFontFamily,
+    );
+  }, [settings?.codeFontFamily]);
+
+  // Reading surface font: its own axis, so the transcript and user bubbles can
+  // use a different family from chrome. An empty value clears the override and
+  // `--font-reply` falls back to `var(--font-sans)`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "replyFontFamily",
+      settings?.replyFontFamily,
+    );
+  }, [settings?.replyFontFamily]);
+
+  // Interface type scale: `AppSettings.fontScale` drives the `--text-*` ramp on
+  // `:root`, which is every piece of chrome.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale",
       String(resolveFontScale(settings ?? {})),
     );
   }, [settings?.fontScale, settings?.fontSize]);
+
+  // Reply type scale: `.prose-chat` and `.message-bubble` re-scope
+  // `--font-scale` to this value, so body copy moves without moving chrome.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--font-scale-reply",
+      String(resolveFontScaleReply(settings ?? {})),
+    );
+  }, [settings?.fontScaleReply, settings?.fontScale, settings?.fontSize]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
@@ -662,6 +705,10 @@ export function useAppShellRuntime() {
   // Mode catalog (Electron main) and run pushes (host-core) for the picker,
   // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
+
+  // The session's durable goal (issue #1995) is pushed by host-core; the
+  // composer's goal bar follows it for whichever session is on screen.
+  useEffect(() => startGoalsSync(), []);
 
   // The Host owns the prompt queue (D375); mirror it whenever the visible
   // session changes so a reload or a switch shows the durable entries.
@@ -812,6 +859,7 @@ export function useAppShellRuntime() {
         .catch(() => undefined);
     });
     const offRemoteInteractions = subscribeRemoteInteractions();
+    const offLanCatalog = subscribeLanCatalogSync();
     let settingsReadVersion = 0;
     const offSessionsChanged = api.onSessionsChanged((event) => {
       if (event.reason === "mcp.settings") {
@@ -954,7 +1002,7 @@ export function useAppShellRuntime() {
             break;
           case "openWorkPanel": {
             const p = useAppStore.getState().page;
-            if (p !== "plugins" && p !== "scheduled") {
+            if (p !== "plugins" && p !== "scheduled" && p !== "pluginView") {
               useAppStore.getState().toggleWorkPanel();
             }
             break;
@@ -999,6 +1047,7 @@ export function useAppShellRuntime() {
       settingsReadVersion += 1;
       offSessionsChanged();
       offRemoteInteractions();
+      offLanCatalog();
       offNotificationActivated();
       window.removeEventListener("keydown", onKey);
     };

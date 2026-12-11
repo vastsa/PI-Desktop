@@ -1,22 +1,27 @@
 //! Durable provenance, idempotent delivery and turn-bound outcomes. Execution
 //! remains owned by Agent Host; this module never starts a runtime.
 use anyhow::{anyhow, Result};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
     db::{ms_to_ts, now_ms, Database},
-    sessions,
+    providers, sessions,
 };
+mod batches;
 mod permissions;
 mod projections;
 mod provenance;
+mod report_text;
 mod repository;
 mod settlement;
+pub(crate) use batches::{cancel_entry, queue_content};
 pub use provenance::{prepare_append, validate_replacement};
 pub use repository::{get, Message};
-pub use settlement::{begin_turn, recover, settle_turn};
+#[cfg(test)]
+use settlement::begin_turn;
+pub use settlement::{begin_delivery, recover, settle_turn};
 pub const SCHEMA: &str = include_str!("schema.sql");
 
 pub(super) fn string<'a>(input: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
@@ -58,22 +63,22 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
             "INVALID_ARGUMENT: cannot send a session message to itself"
         ));
     }
-    if sessions::session_mode(db, source)?.as_deref() != Some("agent")
-        || sessions::session_mode(db, target)?.as_deref() != Some("agent")
-    {
-        return Err(anyhow!(
-            "PERMISSION_DENIED: session communication requires Agent mode"
-        ));
-    }
-    let permission_ceiling = permissions::effective_mode(db, source)?;
+    permissions::require_agent_permission(db, source)?;
+    permissions::require_agent_permission(db, target)?;
+    // A message sent during a ceiling-bound turn carries that turn's ceiling.
+    let permission_ceiling = crate::turn_permissions::clamp(
+        permissions::effective_mode(db, source)?,
+        crate::turn_permissions::for_call(db.conn(), source, None)?.as_deref(),
+    );
     permissions::check_target(db, target, &permission_ceiling)?;
     let pending: i64 = db.conn().query_row(
-        "SELECT COUNT(*) FROM session_collaboration_messages
-        WHERE target_session_id=?1 AND status='queued'",
+        "SELECT COUNT(DISTINCT COALESCE(b.batch_id,m.id)) FROM session_collaboration_messages m
+         LEFT JOIN completion_batch_members b ON b.receipt_id=m.id
+         WHERE m.target_session_id=?1 AND m.status='queued'",
         params![target],
         |row| row.get(0),
     )?;
-    if pending >= 8 {
+    if pending >= crate::turn_queue::MAX_QUEUED_TURNS_PER_SESSION {
         return Err(anyhow!("AGENT_BUSY: target session inbox is full"));
     }
     let at = ms_to_ts(now_ms());
@@ -90,6 +95,7 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
         notify_on_completion: notify,
         turn_id: None,
         reply_to_message_id: None,
+        dispatch_id: None,
         result: None,
         error: None,
         created_at: at.clone(),
@@ -105,16 +111,109 @@ fn send_record(db: &Database, input: &Value, target: &str, kind: &str) -> Result
     Ok(message)
 }
 
+fn spawn_response(db: &Database, message: Message) -> Result<Value> {
+    let session = sessions::get_session_with_options(
+        db,
+        &message.target_session_id,
+        sessions::SessionReadOptions {
+            message_limit: Some(1),
+            content_limit: Some(1),
+            ..Default::default()
+        },
+    )?
+    .ok_or_else(|| anyhow!("NOT_FOUND: spawned session"))?;
+    let mut response = json!({
+        "sessionId": session.summary.id,
+        "message": message,
+        "thinkingLevel": session.summary.thinking_level,
+    });
+    if let (Some(provider), Some(model)) = (session.summary.provider_id, session.summary.model_id) {
+        response["modelKey"] = json!(format!("{provider}/{model}"));
+    }
+    Ok(response)
+}
+
+fn validate_spawn_thinking_level(
+    db: &Database,
+    provider_id: &str,
+    model_id: &str,
+    level: &str,
+) -> Result<()> {
+    if !sessions::is_valid_thinking_level(level) || level == "omit" {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: thinkingLevel must be a canonical thinking level"
+        ));
+    }
+    let configured: Option<(String, Option<String>)> = db
+        .conn()
+        .query_row(
+            "SELECT config_json,default_model_id FROM providers WHERE id=?1",
+            params![provider_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((raw, default_model_id)) = configured else {
+        return Err(anyhow!("MODEL_NOT_CONFIGURED: provider is unavailable"));
+    };
+    let bindings = providers::config_model_bindings(&raw, default_model_id, provider_id);
+    let binding = bindings
+        .iter()
+        .find(|binding| binding.id.eq_ignore_ascii_case(model_id))
+        .ok_or_else(|| anyhow!("MODEL_NOT_CONFIGURED: model is unavailable for provider"))?;
+    let configured_levels = if binding.thinking_levels.is_empty() {
+        providers::config_thinking_levels_override(&raw).unwrap_or_default()
+    } else {
+        binding.thinking_levels.clone()
+    };
+    // `off` is valid for every model. Any reasoning level must be explicitly
+    // supported by the selected model/provider binding; never clamp a request.
+    if level != "off" && !configured_levels.iter().any(|supported| supported == level) {
+        return Err(anyhow!(
+            "UNSUPPORTED_THINKING_LEVEL: model does not support thinkingLevel {level}"
+        ));
+    }
+    Ok(())
+}
+
 fn spawn(db: &Database, input: &Value) -> Result<Value> {
     let source = string(input, "sourceSessionId", 256)?;
     let plugin = string(input, "pluginId", 256)?;
     let key = string(input, "idempotencyKey", 256)?;
     let content = string(input, "content", 65_536)?;
+    let requested_thinking_level = match input.get("thinkingLevel") {
+        None => None,
+        Some(Value::String(level)) => Some(level.as_str()),
+        Some(_) => return Err(anyhow!("INVALID_ARGUMENT: thinkingLevel must be a string")),
+    };
+    if requested_thinking_level
+        .is_some_and(|level| !sessions::is_valid_thinking_level(level) || level == "omit")
+    {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: thinkingLevel must be a canonical thinking level"
+        ));
+    }
     if let Some(existing) = repository::existing(db, plugin, source, key)? {
         if existing.content != content || existing.kind != "task" {
             return Err(anyhow!("IDEMPOTENCY_CONFLICT"));
         }
-        return Ok(json!({"message":existing,"sessionId":existing.target_session_id}));
+        let response = spawn_response(db, existing)?;
+        let requested_model_key = match (
+            input.get("providerId").and_then(Value::as_str),
+            input.get("modelId").and_then(Value::as_str),
+        ) {
+            (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+            _ => None,
+        };
+        if requested_model_key
+            .as_deref()
+            .is_some_and(|model| response["modelKey"] != model)
+            || requested_thinking_level.is_some_and(|level| response["thinkingLevel"] != level)
+        {
+            return Err(anyhow!(
+                "IDEMPOTENCY_CONFLICT: thinkingLevel differs from the original spawn"
+            ));
+        }
+        return Ok(response);
     }
     // Any further worker creation is refused below, so recursion cannot grow.
     // How many workers may run at once is the orchestrating plugin's call: the
@@ -139,6 +238,21 @@ fn spawn(db: &Database, input: &Value) -> Result<Value> {
         },
     )?
     .ok_or_else(|| anyhow!("NOT_FOUND: parent session"))?;
+    if let Some(level) = requested_thinking_level {
+        let provider_id = input
+            .get("providerId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                anyhow!("MODEL_NOT_CONFIGURED: explicit thinkingLevel requires a selected model")
+            })?;
+        let model_id = input
+            .get("modelId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                anyhow!("MODEL_NOT_CONFIGURED: explicit thinkingLevel requires a selected model")
+            })?;
+        validate_spawn_thinking_level(db, provider_id, model_id, level)?;
+    }
     let created = sessions::create_session_with_options(
         db,
         sessions::SessionCreateOptions {
@@ -159,7 +273,11 @@ fn spawn(db: &Database, input: &Value) -> Result<Value> {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             project_path: parent.summary.project_path,
-            thinking_level: Some(parent.summary.thinking_level),
+            thinking_level: Some(
+                requested_thinking_level
+                    .unwrap_or(&parent.summary.thinking_level)
+                    .to_string(),
+            ),
             permission_mode: Some(parent.summary.permission_mode),
             // Delegated workers keep the default tier (ADR 0334).
             fast_mode: false,
@@ -168,7 +286,7 @@ fn spawn(db: &Database, input: &Value) -> Result<Value> {
     db.conn().execute("INSERT INTO session_collaboration_links(session_id,created_by_session_id,plugin_id,created_at) VALUES(?1,?2,?3,?4)",params![created.id,source,plugin,now_ms()])?;
     let message = send_record(db, input, &created.id, "task")?;
     tx.commit()?;
-    Ok(json!({"sessionId":created.id,"message":message}))
+    spawn_response(db, message)
 }
 
 pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
@@ -201,8 +319,27 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
         ),
         "session.collaboration.fail" => {
             let id = string(input, "messageId", 256)?;
+            let scope = match input.get("scope") {
+                None => repository::FailureScope::Dispatch,
+                Some(Value::String(scope)) if scope == "dispatch" => {
+                    repository::FailureScope::Dispatch
+                }
+                Some(Value::String(scope)) if scope == "receipt" => {
+                    repository::FailureScope::Receipt
+                }
+                _ => return Err(anyhow!("INVALID_ARGUMENT: invalid failure scope")),
+            };
             let tx = db.conn().unchecked_transaction()?;
-            repository::fail_queued(db, id, string(input, "error", 2000)?)?;
+            repository::fail_queued(
+                db,
+                id,
+                string(input, "error", 2000)?,
+                input
+                    .get("sessionId")
+                    .map(|_| string(input, "sessionId", 256))
+                    .transpose()?,
+                scope,
+            )?;
             if let Some(message) = get(db, id)?.filter(|message| message.status == "failed") {
                 settlement::callback(db, &message)?;
             }

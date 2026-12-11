@@ -106,7 +106,8 @@
 
 .sidebar-session-groups {
   display: flex;
-  min-height: 0;
+  /* Keep room for a project header and one conversation row with their insets. */
+  min-height: 60px;
   /* Basis 0, not auto: with a content-derived basis the scroller's resolved
      height is re-solved from its own content, so collapsing the first project
      nudges the whole list up a few pixels before it settles back. */
@@ -119,7 +120,6 @@
   gap: 1px;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
   padding-top: 2px;
 }
 
@@ -242,6 +242,71 @@
   overflow: hidden;
 }
 
+.sidebar-collaboration-attention { display: flex; flex: none; }
+
+.sidebar-collaboration-count,
+.sidebar-collaboration-toggle {
+  display: inline-flex;
+  min-width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--radius-2xs);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* More and the last-reply date share their existing grid cell. */
+.thread-item-meta > .sidebar-collaboration-toggle { grid-area: 1 / 2; }
+
+.sidebar-collaboration-count:hover,
+.sidebar-collaboration-count:focus-visible,
+.sidebar-collaboration-toggle:hover,
+.sidebar-collaboration-toggle:focus-visible {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.sidebar-collaboration-count[data-attention="failed"] svg { color: var(--ds-error); }
+.sidebar-collaboration-count[data-attention="permission"] svg { color: var(--ds-purple); }
+
+.sidebar-collaboration-picker { max-width: min(320px, calc(100vw - 16px)); }
+.sidebar-collaboration-picker:not(.is-open) { visibility: hidden; }
+.sidebar-collaboration-picker .sidebar-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-collaboration-workers:not([hidden]) {
+  --sidebar-worker-row-height: max(28px, calc(var(--leading-row) + 10px));
+  --sidebar-worker-row-gap: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sidebar-worker-row-gap);
+  padding-top: 1px;
+  /* Show half of the seventh row, including the six gaps and top inset. */
+  max-height: calc(var(--sidebar-worker-row-height) * 6.5 + var(--sidebar-worker-row-gap) * 6 + 1px);
+  overflow-y: auto;
+}
+
+.sidebar-collaboration-workers:has(> .thread-item:nth-child(7)) { overscroll-behavior-y: contain; }
+.sidebar-collaboration-workers > .thread-item { flex: 0 0 var(--sidebar-worker-row-height); }
+
+/* The decorative elbow itself is the single indent. Keep the ordinary row's
+   leading status gutter and trailing actions aligned with the creator. */
+.sidebar-collaboration-workers .thread-item-main::before {
+  content: "";
+  flex: 0 0 9px;
+  height: 9px;
+  margin-top: -4px;
+  border-inline-start: 1px solid var(--ds-text-muted);
+  border-bottom: 1px solid var(--ds-text-muted);
+  border-end-start-radius: var(--radius-2xs);
+  pointer-events: none;
+}
+
 /* Nested session rows read as children through the indent alone; the tree
    rail is gone (D297). */
 .sidebar-session-group-body.project {
@@ -303,30 +368,30 @@
   /* Ten compact 28px rows plus the nine 1px gaps between them, and the 2px
      label inset, before the Recent list starts scrolling internally. */
   max-height: 291px;
-  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
   /* 2px below the section label, matching every label-to-content pair. */
   padding: 2px 2px 0;
 }
 
-.sidebar-standalone-sessions {
+.sidebar-standalone-sessions,
+.sidebar-pinned-sessions {
+  display: grid;
   min-width: 0;
-  flex: 0 0 auto;
+  /* Allow shrinking below the list's intrinsic height while keeping its label
+     and a compact row reachable. */
+  min-height: 60px;
+  flex: 0 1 auto;
+  grid-template-rows: auto minmax(30px, 1fr);
 }
 
 /* Projects hidden in Settings: the session list takes the freed height. */
 .sidebar-standalone-sessions.is-fill {
-  display: flex;
-  min-height: 0;
   flex: 1 1 auto;
-  flex-direction: column;
 }
 
 .sidebar-standalone-sessions.is-fill .sidebar-session-group-body.standalone {
   max-height: none;
-  flex: 1 1 auto;
 }
 
 .sidebar-session-empty {
@@ -336,18 +401,12 @@
   line-height: var(--leading-compact);
 }
 
-.sidebar-pinned-sessions {
-  min-width: 0;
-  flex: 0 0 auto;
-}
-
 .sidebar-session-group-body.pinned {
   /* Eight compact 28px rows plus their seven 1px gaps, and the 2px label
      inset. */
   max-height: min(233px, 30vh);
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
   /* 2px below the section label, matching every label-to-content pair. */
   padding: 2px 2px 0;
 }
@@ -366,6 +425,12 @@
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Recent rows share one line between task and project identity. Let a long
+   task title take only the space left after the project label. */
+.thread-item.recent-project-session .thread-item-project {
+  flex: 0 0 auto;
 }
 
 /* Multi-select highlight: visually distinct from the single active row. */

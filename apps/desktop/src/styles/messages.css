@@ -703,63 +703,6 @@
   }
 }
 
-.text-shimmer {
-  display: inline-grid;
-  min-width: 0;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.text-shimmer > span {
-  grid-area: 1 / 1;
-  white-space: pre;
-}
-.text-shimmer-base {
-  color: inherit;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-}
-.text-shimmer-peak {
-  color: transparent;
-  background-image:
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 5.2ch),
-      var(--ds-text-primary) 50%,
-      transparent calc(50% + 5.2ch)
-    ),
-    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
-  background-size: 360% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-  will-change: background-position;
-}
-.text-shimmer[data-active="true"] .text-shimmer-base {
-  opacity: 0;
-}
-.text-shimmer[data-active="false"] .text-shimmer-peak {
-  animation: none;
-  opacity: 0;
-}
-@keyframes text-shimmer-sweep {
-  from { background-position: 100% 0, 0 0; }
-  to { background-position: 0 0, 0 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .text-shimmer-peak {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-  .text-shimmer-base {
-    opacity: 1 !important;
-  }
-}
-
 @keyframes planning-state-in {
   from {
     opacity: 0;
@@ -1845,26 +1788,60 @@
   font-weight: var(--font-weight-medium);
 }
 
-/* One transcript row per compaction: a quiet centred label the eye can skip.
- * The flanking pseudo-elements only centre it — no rule is drawn (D297). */
+/* One quiet, centered line per checkpoint; spacing, not a hairline, marks it (D297). */
 .transcript-compaction-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin: 14px 0;
   color: var(--ds-text-muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
-.transcript-compaction-row::before,
-.transcript-compaction-row::after {
-  flex: 1;
-  content: "";
+.transcript-compaction-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .transcript-compaction-detail {
   color: var(--ds-text-secondary);
+}
+
+/* The ghost button is inline copy, not a toolbar-sized control. */
+.btn.transcript-compaction-toggle {
+  padding: 0;
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.transcript-compaction-row[data-expanded] .transcript-compaction-head {
+  justify-content: space-between;
+}
+
+.transcript-compaction-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 4px;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.transcript-compaction-meta > * + *::before {
+  content: "·" / "";
+  margin-inline-end: 8px;
+}
+
+.transcript-compaction-summary {
+  margin-top: 8px;
+  max-height: min(50vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-sm);
+  background: var(--ds-tile);
+  padding: 8px 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2003,6 +1980,35 @@
   word-break: normal;
   min-width: 0;
   line-height: inherit;
+}
+
+.user-text-disclosure {
+  --user-message-preview-height: 6lh;
+}
+
+.user-text-preview {
+  position: relative;
+}
+
+.user-text-preview-limit {
+  position: absolute;
+  inset-block-start: 0;
+  block-size: var(--user-message-preview-height);
+  inline-size: 0;
+  pointer-events: none;
+}
+
+.user-text-disclosure[data-collapsed="true"] .user-text-preview {
+  max-block-size: var(--user-message-preview-height);
+  overflow: clip;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1lh), transparent);
+}
+
+.user-text-toggle {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  margin: 2px auto 0;
 }
 
 /* #2388: inline chips and links inside a message are isolated runs — the
@@ -3839,6 +3845,99 @@
 /* The nested process levels share the base header row: no level-specific
    width, label or caret overrides are needed now that the row claims the
    band itself (see `.tool-activity-header`). */
+
+.thinking .tool-row-name {
+  white-space: nowrap;
+}
+
+/* The collapsed excerpt is a live status, not a summary: it claims the row's
+   free width, so a wide message column reads more of the newest reasoning than a
+   narrow one instead of stopping at a fixed character budget. */
+.thinking-excerpt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* An open reasoning body already shows the text, so the header keeps the slot
+   but stops painting it: visibility rather than display keeps the caret, the
+   measured width and the row height where they were. */
+.thinking-excerpt.is-unpainted {
+  visibility: hidden;
+}
+
+/* The Thinking label's live cue: one gradient sweeps across the whole word
+   instead of animating per glyph, so the row still reads as running while a
+   section of reasoning holds its text. It stops when reasoning stops or the row
+   opens, and stays static under reduced motion. */
+.text-shimmer {
+  display: inline-grid;
+  min-width: 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.text-shimmer > span {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+
+.text-shimmer-base {
+  color: inherit;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+}
+
+.text-shimmer-peak {
+  color: transparent;
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent calc(50% - 5.2ch),
+      var(--ds-text-primary) 50%,
+      transparent calc(50% + 5.2ch)
+    ),
+    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
+  background-size: 360% 100%, 100% 100%;
+  background-position: 100% 0, 0 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: text-shimmer-sweep 1.2s linear infinite;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+  will-change: background-position;
+}
+
+.text-shimmer[data-active="true"] .text-shimmer-base {
+  opacity: 0;
+}
+
+.text-shimmer[data-active="false"] .text-shimmer-peak {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes text-shimmer-sweep {
+  from { background-position: 100% 0, 0 0; }
+  to { background-position: 0 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer-peak {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  .text-shimmer-base {
+    opacity: 1 !important;
+  }
+}
 
 .thinking-compact {
   display: flex;

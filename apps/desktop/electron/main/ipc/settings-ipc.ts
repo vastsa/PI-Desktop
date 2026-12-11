@@ -1,4 +1,4 @@
-import { IPC, type UpdatePreference } from "@pi-desktop/shared";
+import { IPC, isSubagentStyle, type UpdatePreference } from "@pi-desktop/shared";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { IpcRegistrar } from "./types";
@@ -7,8 +7,22 @@ import type { AppSettings } from "@pi-desktop/shared";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
 import { validateGeneralSettingsPatch } from "../general-settings";
 
+const CACHE_WARMING_SETTINGS = [
+  "codemodeEnabled", "computerUse", "scheduledTasksEnabled", "inlineVisualizations",
+  "backgroundJobContinuationEnabled", "defaultCommandShell", "jevEnabled",
+  "defaultProviderId", "defaultModelId", "defaultMode", "language",
+  "imageGeneration", "imageGenerationModels",
+] as const satisfies readonly (keyof AppSettings)[];
+
+function cacheWarmingSettingsChanged(patch: unknown, before: AppSettings, after: AppSettings): boolean {
+  if (!patch || typeof patch !== "object") return false;
+  return CACHE_WARMING_SETTINGS.some(key => Object.hasOwn(patch, key) &&
+    JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+}
+
 export type SettingsIpcDependencies = {
   registrar: IpcRegistrar;
+  sendToRenderer: (channel: string, payload: unknown) => void;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
   dataDir: string;
@@ -27,6 +41,8 @@ export type SettingsIpcDependencies = {
   applyDeveloperMode: (settings?: { developerMode?: unknown } | null) => void;
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
+  applyMaxQueuedTurnsPerSession: (settings?: { maxQueuedTurnsPerSession?: unknown } | null) => void;
+  applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
   applyUpdatePreference: (preference: UpdatePreference) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
   liveCallService?: Pick<LiveCallService, "beginSettingsWrite" | "settingsWritten">;
@@ -35,6 +51,7 @@ export type SettingsIpcDependencies = {
 /** Register app settings and command-shell channels. */
 export function registerSettingsIpc({
   registrar,
+  sendToRenderer,
   getHost,
   getSidecar,
   dataDir,
@@ -47,6 +64,8 @@ export function registerSettingsIpc({
   applyDeveloperMode,
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
+  applyMaxQueuedTurnsPerSession,
+  applyForegroundCacheWarming,
   applyUpdatePreference,
   resolveEffectiveCommandShell,
   liveCallService,
@@ -72,19 +91,33 @@ export function registerSettingsIpc({
   });
 
   const applySettings = async (settings: unknown) => {
-    if (!host) throw new Error("host unavailable");
+    const owner = host;
+    if (!owner) throw new Error("host unavailable");
     const validatedSettings = validateSettingsWrite(settings);
-    const currentSettings = await host.call<AppSettings>("settings.get");
+    const currentSettings = await owner.call<AppSettings>("settings.get");
     const prospectiveSettings = validatedSettings && typeof validatedSettings === "object" && !Array.isArray(validatedSettings)
       ? { ...currentSettings, ...(validatedSettings as Partial<AppSettings>) }
       : currentSettings;
     const releaseSettingsWrite = liveCallService?.beginSettingsWrite(prospectiveSettings);
     let result: AppSettings;
     try {
+      await owner.call("settings.set", validatedSettings);
+      if (getHost() === owner) {
+        const invalidation = cacheWarmingSettingsChanged(validatedSettings, currentSettings, prospectiveSettings)
+          ? getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined)
+          : undefined;
+        if (typeof validatedSettings?.foregroundCacheWarmingEnabled === "boolean") {
+          applyForegroundCacheWarming(validatedSettings);
+        }
+        await invalidation;
+      }
       // Host settings.set returns only {ok:true}; call state and the renderer
       // need persisted settings, never that acknowledgement as a snapshot.
-      await host.call("settings.set", validatedSettings);
-      result = await host.call<AppSettings>("settings.get");
+      result = await owner.call<AppSettings>("settings.get");
+      const style = validatedSettings?.subagentStyle;
+      if (isSubagentStyle(style)) {
+        sendToRenderer(IPC.event.settingsChanged, { subagentStyle: style });
+      }
       await liveCallService?.settingsWritten(result);
     } finally {
       releaseSettingsWrite?.();
@@ -102,11 +135,18 @@ export function registerSettingsIpc({
       .preventScreenSleep === "boolean") {
       applyPreventScreenSleep(validatedSettings as { preventScreenSleep: boolean });
     }
+    // The queue limit is enforced in this process, so a successful write is
+    // applied immediately instead of waiting for the next launch.
+    const maxQueuedTurns = (validatedSettings as { maxQueuedTurnsPerSession?: unknown } | null)
+      ?.maxQueuedTurnsPerSession;
+    if (typeof maxQueuedTurns !== "undefined") {
+      applyMaxQueuedTurnsPerSession({ maxQueuedTurnsPerSession: maxQueuedTurns });
+    }
     await applyNetworkProxyFromAppSettings(validatedSettings);
     if (sidecar) {
       try {
         await sidecar.call("sidecar.configure", {
-          hostBinary: host.binaryPath,
+          hostBinary: owner.binaryPath,
           dataDir,
           networkProxy: currentNetworkProxy(),
           systemProxyRelayUrl: currentSystemProxyRelayUrl(),

@@ -2670,6 +2670,16 @@
   color: var(--ds-error);
 }
 
+/*
+  Over the active-server cap (#2734): the server's configuration is intact and
+  it may even be connected for another workspace; what it lost is admission to
+  this project's session, so it warns instead of reporting a failure.
+*/
+.agent-capability-badge.is-over-cap {
+  background: color-mix(in oklab, var(--ds-warning) 13%, transparent);
+  color: var(--ds-warning);
+}
+
 .agent-capability-description {
   display: -webkit-box;
   margin: 0;
@@ -2720,16 +2730,20 @@
  * always visible because enablement is the state the list is read for.
  */
 .agent-capability-row-actions > .settings-icon-button,
+.agent-capability-row-actions > .agent-capability-locked-action,
 .agent-capability-row-actions .agent-capability-menu-wrap {
   opacity: 0;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .agent-capability-row:hover .agent-capability-row-actions > .settings-icon-button,
+.agent-capability-row:hover .agent-capability-row-actions > .agent-capability-locked-action,
 .agent-capability-row:hover .agent-capability-row-actions .agent-capability-menu-wrap,
 .agent-capability-row:focus-within .agent-capability-row-actions > .settings-icon-button,
+.agent-capability-row:focus-within .agent-capability-row-actions > .agent-capability-locked-action,
 .agent-capability-row:focus-within .agent-capability-row-actions .agent-capability-menu-wrap,
 .agent-capability-row.menu-open .agent-capability-row-actions > .settings-icon-button,
+.agent-capability-row.menu-open .agent-capability-row-actions > .agent-capability-locked-action,
 .agent-capability-row.menu-open .agent-capability-row-actions .agent-capability-menu-wrap {
   opacity: 1;
 }
@@ -2737,9 +2751,26 @@
 /* Without hover there is nothing to reveal them with. */
 @media (hover: none) {
   .agent-capability-row-actions > .settings-icon-button,
+  .agent-capability-row-actions > .agent-capability-locked-action,
   .agent-capability-row-actions .agent-capability-menu-wrap {
     opacity: 1;
   }
+}
+
+/*
+ * A builtin's edit button is drawn but inert, so its wrapper owns the tooltip
+ * anchor and the pointer: a disabled button never receives the hover events the
+ * tooltip needs, and it must read as unavailable rather than broken.
+ */
+.agent-capability-locked-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.agent-capability-locked-action .settings-icon-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 .agent-capability-row-actions > .settings-icon-button.is-action-highlight {

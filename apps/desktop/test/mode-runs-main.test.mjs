@@ -14,6 +14,7 @@ const { createModeRunCoordinator, modeContinuationOrigin, modeContinuationReques
 const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
+const { parseModeTurnNotice } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
 
 const staged = {
   version: 1,
@@ -50,7 +51,21 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent" } = {}) {
+function goalRecord(overrides = {}) {
+  return {
+    sessionId: "s1",
+    objective: "ship the goal",
+    status: "active",
+    revision: 2,
+    maxTurns: 20,
+    maxTokens: null,
+    createdAt: "t",
+    updatedAt: "t",
+    ...overrides,
+  };
+}
+
+function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, goal = null } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -64,6 +79,10 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
       if (method === "modes.resetGoalInput") return { ok: true };
+      if (method === "goals.get") return { goal };
+      if (method === "goals.setStatus") {
+        return { goal: goal ? { ...goal, status: params.status, revision: goal.revision + 1 } : null };
+      }
       if (method === "modes.settleTurn") return settle;
       if (method === "modes.control" || method === "modes.resolve" || method === "modes.update") return settle;
       if (method === "modes.settleReturn") {
@@ -78,7 +97,7 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
       if (catalogModes && !catalogModes.includes(id)) return undefined;
       if (id === "feature") return { ...staged, returnTo: featureReturnTo };
       if (id === "goal") return { ...staged, id: "goal", source: "builtin" };
-      if (id === "review") return { ...staged, id: "review", stages: [] };
+      if (id === "review") return reviewDefinition ?? { ...staged, id: "review", stages: [] };
       return undefined;
     },
   };
@@ -365,7 +384,8 @@ test("an open run or a settled session asks the Host nothing more (#2204)", asyn
   assert.deepEqual(open.calls, []);
   const settled = fixture();
   assert.equal(await settled.coordinator.settleReturn("s1", run({ state: "finished" })), false);
-  assert.equal(settled.calls.length, 1);
+  // A finished settle re-reads the run once before it settles the return mode.
+  assert.equal(settled.calls.length, 2);
 });
 
 test("remove releases the turn to agent when the return mode was deleted (#2204)", async () => {
@@ -377,6 +397,23 @@ test("remove releases the turn to agent when the return mode was deleted (#2204)
   await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
   await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
   assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "agent" }]);
+});
+
+test("remove releases the active turn to a YAML return mode without discarding the Host snapshot", async () => {
+  const bundle = { subagents: [], includeGlobalSubagents: false, disabledSkills: [] };
+  const expected = { ...staged, id: "review", permission: "contract", prompt: "Review only.", stages: [] };
+  const reviewDefinition = { ...expected, bundle };
+  const stopped = run({ state: "stopped", revision: 4, finishedAt: "t" });
+  const { coordinator, calls, notices } = fixture({
+    settle: { run: stopped, continue: false }, featureReturnTo: "review", pendingReturn: "review", reviewDefinition,
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(parseModeTurnNotice(notices[0]), {
+    turnId: "t1", runId: "run1", action: "release", mode: "review", modeDefinition: expected,
+  });
+  assert.equal(await coordinator.settleReturn("s1", stopped), true);
+  assert.deepEqual(calls.at(-1).params.modeSnapshot, reviewDefinition);
 });
 
 test("a user mode whose name differs from its directory is read, saved and deleted in place (#2202)", async () => {
@@ -404,7 +441,8 @@ test("a user mode whose name differs from its directory is read, saved and delet
 
     const removed = await catalog.remove("review");
     assert.ok(!removed.modes.some((mode) => mode.id === "review"));
-    assert.deepEqual(await readdir(dir), []);
+    assert.deepEqual(await readdir(join(dir, "my-review")), ["templates"]);
+    assert.equal(await readFile(join(dir, "my-review", "templates", "notes.md"), "utf8"), "notes\n");
     await assert.rejects(catalog.remove("review"), { errorCode: "MODE_NOT_FOUND" });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -475,7 +513,8 @@ test("an explicit second Goal starts a new run instead of claiming the previous 
 test("ordinary queued input cannot acquire Goal identity from a later input selection", async () => {
   const f = fixture({ open: run({ modeId: "goal" }) });
   assert.equal(await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "plain", sessionMode: "goal", content: "ordinary", origin: "user", startGoal: false }), undefined);
-  assert.equal(f.calls.length, 0);
+  // Only the two reads a plain prompt now costs; nothing claims a run.
+  assert.deepEqual(f.calls.map((call) => call.method), ["goals.get", "modes.get"]);
 });
 
 test("Goal startup validates user intent without granting runtime origin", async () => {
@@ -485,4 +524,73 @@ test("Goal startup validates user intent without granting runtime origin", async
   for (const input of [{ content: "x", startGoal: "true" }, { content: " ", startGoal: true }, { content: "中".repeat(40_000), startGoal: true }, { content: "x", startGoal: true, sessionMessageId: "delegated" }]) {
     assert.throws(() => goalStartRequested(input), { errorCode: "INVALID_ARGUMENT" });
   }
+});
+
+test("an ordinary prompt keeps working the session's open goal instead of dropping it", async () => {
+  const f = fixture({ goal: goalRecord() });
+  const prepared = await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "plain", sessionMode: "agent", content: "keep going", origin: "user", startGoal: false });
+  const started = f.calls.find((call) => call.method === "modes.startGoal");
+  assert.ok(started);
+  // The carried objective is the goal's own; the prompt is this turn's input.
+  assert.equal(started.params.input, "ship the goal");
+  assert.equal(started.params.modeSnapshot.id, "goal");
+  assert.equal(prepared.modeTurn.runId, "run1");
+  // Carrying never re-lands the goal, so the user's objective and budget stay.
+  assert.equal(f.calls.filter((call) => call.method.startsWith("goals.") && call.method !== "goals.get").length, 0);
+});
+
+test("an ordinary prompt changes nothing when no goal is open or a run already carries it", async () => {
+  const closed = fixture({ goal: goalRecord({ status: "achieved" }) });
+  assert.equal(await closed.coordinator.prepareTurn({ sessionId: "s1", turnId: "t", sessionMode: "agent", content: "x", origin: "user", startGoal: false }), undefined);
+  assert.deepEqual(closed.calls.map((call) => call.method), ["goals.get", "modes.get"]);
+  const paused = fixture({ goal: goalRecord({ status: "paused" }) });
+  assert.equal(await paused.coordinator.prepareTurn({ sessionId: "s1", turnId: "t", sessionMode: "agent", content: "x", origin: "user", startGoal: false }), undefined);
+  assert.equal(paused.calls.some((call) => call.method === "modes.startGoal"), false);
+  const running = fixture({ open: run({ modeId: "goal" }), goal: goalRecord() });
+  assert.equal(await running.coordinator.prepareTurn({ sessionId: "s1", turnId: "t", sessionMode: "agent", content: "x", origin: "user", startGoal: false }), undefined);
+  assert.deepEqual(running.calls.map((call) => call.method), ["goals.get", "modes.get"]);
+});
+
+test("a finished Goal run closes the goal it carried, so stickiness ends", async () => {
+  const f = fixture({ open: run({ modeId: "goal", state: "finished" }), goal: goalRecord() });
+  assert.equal(await f.coordinator.settleReturn("s1", run({ modeId: "goal", state: "finished" })), false);
+  const setStatus = f.calls.find((call) => call.method === "goals.setStatus");
+  assert.ok(setStatus);
+  assert.deepEqual(setStatus.params, { sessionId: "s1", status: "achieved", expectedRevision: 2 });
+});
+
+test("a stopped Goal run leaves the goal open for resumption", async () => {
+  const f = fixture({ goal: goalRecord() });
+  await f.coordinator.settleReturn("s1", run({ modeId: "goal", state: "stopped" }));
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
+});
+
+test("a late event never closes a run the session no longer holds", async () => {
+  const f = fixture({ open: run({ id: "run9", modeId: "goal", state: "finished" }), goal: goalRecord() });
+  await f.coordinator.settleReturn("s1", run({ id: "run1", modeId: "goal", state: "finished" }));
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
+});
+
+test("stopping a Goal run pauses the goal it carried, so the bar stops claiming work", async () => {
+  const stopped = run({ modeId: "goal", state: "stopped", revision: 4 });
+  const f = fixture({ open: stopped, goal: goalRecord(), settle: { run: stopped, continue: false } });
+  await f.coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "stop" });
+  const setStatus = f.calls.find((call) => call.method === "goals.setStatus");
+  assert.equal(setStatus.params.status, "paused");
+  // The pause is a compare-and-set against the revision this stop just read.
+  assert.equal(setStatus.params.expectedRevision, 2);
+});
+
+test("an internal stop that replaces a Goal run leaves the goal alone", async () => {
+  const goalRun = run({ modeId: "goal" });
+  const f = fixture({ open: goalRun, goal: goalRecord({ objective: "build it" }), settle: { run: goalRun, continue: false } });
+  await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "new", sessionMode: "agent", content: "second goal", origin: "user", startGoal: true });
+  assert.ok(f.calls.some((call) => call.method === "modes.control" && call.params.action === "stop"));
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
+});
+
+test("stopping a run of another mode touches no goal", async () => {
+  const f = fixture({ open: run(), goal: goalRecord(), settle: { run: run(), continue: false } });
+  await f.coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "stop" });
+  assert.equal(f.calls.some((call) => call.method === "goals.setStatus"), false);
 });

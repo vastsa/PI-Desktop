@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-09-17
-- Amended: 2026-10-22, 2026-11-04
-- Issues: #510, #461, #1806, #2094
+- Amended: 2026-10-22, 2026-11-04, 2026-12-04
+- Issues: #510, #461, #1806, #2094, #2690
 - Amends: D071, [ADR 0242](0242-delta-only-streaming-updates.md)
 
 ## Context
@@ -59,8 +59,10 @@ reasoning; when off, rendered reasoning rows stay open. Each is a sub-row of the
 setting that gates it (`Show thinking`, and a non-flat `Transcript display`), and
 hiding a sub-row never writes a value, so the stored choice survives toggling the
 parent. The group no longer inherits open state from contained reasoning: closing
-hides expanded reasoning, reopening restores each row's own answer. Live work never
-folds — a running turn, or a group owning a running tool or delegation, stays open.
+hides expanded reasoning, reopening restores each row's own answer. Folding
+follows the group rather than the whole turn: once a group is no longer current
+and has no running tool, search or delegation, an untouched group can fold
+before the turn ends. Manual choices and reading protection still apply.
 A folded group is one line whose header states its composition: contained actions
 joined with the locale's list wording, capped at three plus "and more", then the
 call count as a separate token that ellipsizes last (`搜索并读取文件 · 12 次操作`).
@@ -85,14 +87,18 @@ gutter — invisible at rest, a 2px bar on hover or focus. The outer fold adds n
 hierarchy, and a review-backed Write/Edit stays a single tool-level row under its
 file header.
 
-Thinking is the boolean `showThinking`. When on, visible Thinking rows expand by
-default in all modes and can be collapsed per row: expanded shows full reasoning
-markdown, collapsed shows only the indicator with no summary. When off, no
-completed reasoning row renders; a live whole-run `TextShimmer` `Thinking`
-indicator remains while reasoning streams — a 1.2s linear sweep with a 220ms fade,
-no spinner or per-character animation, static under reduced motion. Stored
-reasoning is retained, so re-enabling restores the rows, and hidden thinking never
-creates an empty group wrapper.
+Thinking is the boolean `showThinking`. The 2026-12-04 update (#2690) adds a
+bounded excerpt to the Thinking header, so a reader can follow reasoning with
+the full markdown folded. A short merge window limits how often the excerpt
+changes during bursts, and the excerpt claims the row's free width, trimming the
+oldest characters instead of stopping at a fixed character budget. The settled
+header keeps the newest reasoning, and each full reasoning disclosure retains its
+own folding state.
+When the preference is off, the active reasoning is a compact status with the
+excerpt. The other reasoning rows stay mounted and hidden, including when their
+whole process is hidden. Tools remain available through their usual disclosures.
+See [the component spec](../spec/04-ux/08-component-spec.md) for the timing and
+presentation rules.
 
 Apart from those Thinking defaults, item payloads never open themselves: a
 tool-call, hosted-search, or plan row stays a header row until the user opens it.

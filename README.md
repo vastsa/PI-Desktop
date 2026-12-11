@@ -64,7 +64,7 @@ controls and current compatibility limits are documented in
 and documentation continue below; upstream download links are not this fork's
 customized build.
 
-> **Current release line: 0.24.x.**
+> **Current release line: 0.25.x.**
 
 ---
 
@@ -403,6 +403,24 @@ You can:
 * Recover interrupted work whenever possible
 
 **A Session can continue across multiple app launches.**
+
+---
+
+## Continue from your phone
+
+Leave PI-Desktop running and pick up the same work from a phone, tablet, or another computer's browser on the same network.
+
+* Turn on **Settings → System → LAN WebUI** — it is off by default
+* Pair a browser by scanning a QR code or entering a one-time 6-digit code
+* Browse, search, and organize projects and sessions
+* Start a new session, send messages with files or images, queue prompts, or stop generation
+* Use **Attach files** in the composer; up to 5 files, 10 MiB each and 20 MiB per message
+* Switch the model for the next turn and answer the agent's ordinary questions
+* Remove a paired device or turn the service off at any time
+
+Paired browsers follow the Desktop session's permission mode. Auto runs tools under the same policy as Desktop. When approval is required, a paired browser can choose **Allow once** or **Deny** for Bash, Write, and Edit in work it started. Turn this off per device under **Settings → System → LAN WebUI → Devices**. Plan / Goal approvals stay on Desktop. Using the WebUI keeps the current Desktop project and session open.
+
+> **LAN only.** Traffic uses plain HTTP on your local network. PI-Desktop never opens router ports or sets up a tunnel.
 
 ---
 

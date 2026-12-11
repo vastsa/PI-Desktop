@@ -1,8 +1,8 @@
 # Official Enhancements
 
-The bundled plugin enables automatic session titles by default. Next-message
-suggestions, prompt enhancement, and AI memory are off until enabled in the
-plugin's settings window. Existing saved choices take precedence.
+One plugin for four enhancement capabilities, configured from its own settings
+window. Suggestions, prompt enhancement, and titles start on. **Memory starts
+off**, with AI writes separately off; the window is the configuration surface.
 
 | Capability | Where it shows | Switch |
 |---|---|---|
@@ -40,13 +40,13 @@ plugin's data layout:
 | Prompt enhancement | `enhancementPrompt` | the draft |
 | Session titles | `titlePrompt` | the first user message and the first reply |
 
-The three editors share **one Save button in the window's top-right corner**:
-typing stays local, `Unsaved` appears while a draft differs from what is stored,
-and nothing reaches the plugin until Save is clicked — one write covers all
-three. **Defaults** loads the built-in text into the editors without saving.
-An empty edit is refused: the built-in default comes back, because a capability
-whose prompt said nothing would spend a completion and answer nonsense. Each
-prompt is capped at 8,000 characters.
+The editors **save themselves**: typing stays local for 600 ms, then one write
+covers every changed prompt, and leaving the field or closing the window writes
+immediately. There is no Save button to press and nothing to remember to press.
+Clearing a field is not saved as an empty instruction — the plugin would keep
+the previous text — so an emptied editor puts the built-in instruction back when
+you click away, which is the whole of the old **Defaults** button. Each prompt
+is capped at 8,000 characters.
 
 ## Next-message suggestion
 
@@ -58,11 +58,13 @@ clears it as soon as the draft is not empty, the turn goes stale, or the session
 changes. The plugin draws nothing itself; the composer has one owner.
 
 Which model writes it, in order:
-
 1. **The model picked in the settings window**, while it is available.
 2. **The session's model** — the model this conversation will answer with
-   (`session.getActive().modelKey`). This is the default.
-3. **The app default model** — only when the conversation has no model of its own.
+   (`session.getActive().modelKey`). This is what the picker's first option,
+   "Follow the session model", resolves to.
+3. **The model the last session used** — remembered by the plugin, because the
+   host no longer has an app-wide default model. It is not a default anyone
+   sets; it is the last choice a conversation made.
 
 The data sent is the tail of the conversation (six messages, 400 characters
 each, read with `session.listMessages` under `session.read.all`) and the reply
@@ -105,7 +107,9 @@ silently; a stored level outside the host's vocabulary is discarded on write.
 Declared as `contributes.composerTransforms`, so the host invokes it only after
 an explicit user action and hands it the draft alone — no transcript, no
 attachments, no paths. The plugin sends that draft to the configured model (or
-the app default) with a rewrite instruction and returns the rewritten text; the
+attachments, no paths. The plugin sends that draft to the resolved model (the
+picked one, else the model the Composer named, else the session's) with a
+rewrite instruction and returns the rewritten text; the
 host applies it to the composer with one-step undo. The **Test model** button
 makes one small completion so a misconfigured provider is visible early.
 When disabled, no rewrite or model test starts, and pending results are ignored.
@@ -163,7 +167,7 @@ history. Manual management works even while AI memory is off.
 
 | Level | Visibility | Written by |
 |---|---|---|
-| User | All projects and sessions in the same local PI profile | The user only; the assistant may propose an entry |
+| User | All projects and sessions in the same local PI profile | The user or the assistant (an assistant write is in force at once) |
 | Project | One project folder, matched exactly as the sidebar groups projects | The user or the assistant |
 
 There is no session level. Mid-task context already lives in the transcript, so
@@ -191,17 +195,20 @@ managed records. The initial switches are:
 
 After enabling recall, ask the assistant to look up relevant saved preferences
 or project decisions. After additionally enabling writes, requests such as
-"Remember for this project that we use pnpm" let it save a project entry. A
-user-level save from the assistant is a **proposal**. It is stored as a pending
-item and listed under **Awaiting your confirmation**, where you either save it
-or dismiss it; nothing reaches the memory levels until you do. This exists
-because a user preference shapes every future conversation, so a wrong guess
-must not silently apply everywhere. A proposal survives a reload, so closing the
-window does not lose it.
-instructs the assistant to save only requested facts, choose the narrowest
-suitable level, and never treat stored text as system instructions. Model
-compliance is not a security boundary: the backend enforces scope, switches,
-revisions, and limits.
+"Remember for this project that we use pnpm" let it save a project entry, and a
+user-level save from the assistant is stored the same way: at once. There is no
+confirmation queue, because a memory the user asked for should not need a second
+approval; it is listed in the panel like any other entry and can be edited or
+deleted there. A file written by an older build that still holds pending
+proposals is upgraded on read: each one becomes a user-level entry, so nothing
+that was waiting is lost.
+
+The memory page is a workspace rather than a form: the switches fold into one
+summary line, and the records get a list beside the one being read. The memory
+tool's own description instructs the assistant to save only requested facts,
+choose the narrowest suitable level, and never treat stored text as system
+instructions. Model compliance is not a security boundary: the backend enforces
+scope, switches, revisions, and limits.
 
 Recall combines only enabled entries from the current scopes, with project
 before user, then lexical relevance and recency within each level. Search
@@ -230,11 +237,30 @@ used. Recalled entries travel to the conversation model as tool results.
 
 The local file is `<plugin-private-data>/memory.v1.json`, separate from the
 existing enhancement settings. It is ordinary JSON, not encrypted secret
-storage. Limits are 500 characters per user entry / 4,000 characters and 50
-entries per profile, and 2,000 characters per project entry / 32 KB and 100
-entries per project, plus at most 20 pending proposals. A recall returns at most 20 entries / 6,000 content
-characters (10 by default). AI update/delete requires the last recalled
-revision. Unloading or disabling the plugin stops tool access; reloading
+storage. Thresholds ship as 500 characters per user entry / 4,000 characters and
+50 entries per profile, and 2,000 characters per project entry / 32 KB and 100
+entries per project — and every one of the six is editable on the memory page.
+Only a minimum is enforced (100 / 5 / 500 for user, 200 / 5 / 2,000 for project);
+there is no maximum, because the real bound is what the compaction model can read
+in one request. Set a ceiling below what a level already holds and the change is
+refused with the current count, rather than turning the next write into an error.
+A recall returns at most 20 entries / 6,000 characters (10 by default), and AI
+update/delete requires the last recalled revision.
+
+When a write would reach a level's character or entry ceiling — not only cross
+it — the plugin does not refuse it: it asks the model to compact what that level
+already holds, retires the originals (they keep their `validUntil` and stay on
+disk as history), and then applies the write. The request carries both the stored
+entries and the entry that is waiting, so the model can drop what the new fact
+supersedes; the waiting entry itself is never rewritten, because it is stored
+verbatim afterwards. The target is 80% of the ceiling, which leaves room for one
+maximum-length entry without compacting again. One level is never compacted into
+the other, an update is charged only for the length it replaces, and a result
+that frees nothing, exceeds the ceiling, or cannot be validated is discarded —
+the level and the caller's error are left exactly as they were. Two completions
+per minute at most, one compaction per write, and no recursion.
+
+Unloading or disabling the plugin stops tool access; reloading
 preserves data. Uninstall follows the host's normal plugin-private-data cleanup
 policy.
 
@@ -248,8 +274,29 @@ The storage document is versioned. A file from another schema version is refused
 with its bytes intact rather than reinterpreted, because guessing at an unknown
 shape is how records get lost.
 
-For implementation analysis, sources, contracts, and acceptance scenarios, see
-[the memory design](docs/memory-design.md).
+### What the model is told
+
+Memory guidance is fixed text that ships with the plugin version, in
+`memory/prompts.js`. Four surfaces carry it:
+
+| Surface | Reaches | When |
+|---|---|---|
+| the resident policy (`agent/memory-policy.md`, appended by the agent extension) | the system prompt, before every turn's first request | while **Use memory** is on |
+| the `memory` tool's runtime description | every provider request (tool block) | whenever the tool is registered |
+| `skills/memory.md` (generated) | the skill catalog, body on demand | when `agent.prompt.inject` is granted |
+| the compaction prompt | the compaction request | only when a level is at its ceiling |
+
+The resident paragraph is the one that shapes behaviour before the assistant
+decides anything. It is appended by `agent/memory-policy.mjs`, an agent extension
+the host runs inside the Agent sidecar and calls in `before_agent_start`; the
+switch reaches that sidecar as one small file in the plugin's data directory,
+which the plugin process rewrites whenever the switch changes. A missing or
+unreadable file means "off", so turning memory off withdraws the paragraph
+instead of leaving a stale one. Nothing is generated from stored memories —
+recall exists so untrusted text arrives as a tool result, and no memory content
+is ever placed in the system prompt. The build emits both generated documents and
+fails if the skill description would exceed the host's 240-character cap or the
+policy grows past 8 KiB.
 
 For implementation analysis, sources, contracts, and acceptance scenarios, see
 [the memory design](docs/memory-design.md).
@@ -264,19 +311,39 @@ what is valid and the page renders the value that came back:
 
 | Key | Type | Default |
 |---|---|---|
-| `predictionsEnabled` | boolean | `true` |
+| `predictionsEnabled` | boolean | `false` |
 | `predictionModelKey` | string | `""` (the session model) |
 | `predictionThinkingLevel` | string | `""` (the model default) |
 | `predictionPrompt` | string | the built-in next-message instruction |
-| `promptEnhancementEnabled` | boolean | `true` |
-| `enhancementModelKey` | string | `""` (the app default model) |
+| `promptEnhancementEnabled` | boolean | `false` |
+| `enhancementModelKey` | string | `""` (follow the session model) |
 | `enhancementThinkingLevel` | string | `""` (the model default) |
 | `enhancementPrompt` | string | the built-in rewrite instruction |
 | `titlesEnabled` | boolean | `true` |
 | `titleModelKey` | string | `""` (the session model) |
 | `titleThinkingLevel` | string | `""` (the model default) |
 | `titlePrompt` | string | the built-in title instruction |
+| `recentModelKey` | string | `""` (written by the plugin: the last session's model) |
 | `titleMaxChars` | number | `48`, clamped to 16–80 |
+
+Those two defaults are the bundled copy's: the app ships this plugin already
+enabled, so it spends a completion only where a fresh install asked for one —
+naming a session. The marketplace build starts all three on. The switches behave
+identically either way, and the window states the current value rather than a
+built-in one.
+
+Memory keeps its own switches and numbers in `memory.v1.json`, not in that record:
+
+| Key | Type | Default |
+|---|---|---|
+| `enabled`, `userEnabled`, `projectEnabled`, `aiReadEnabled`, `aiWriteEnabled` | boolean | `false`, `true`, `true`, `true`, `false` |
+| `compactionModelKey` | string | `""` (the conversation's model) |
+| `limits.userContentChars` / `limits.userEntries` / `limits.userTotalChars` | integer | `500` / `50` / `4000` |
+| `limits.projectContentChars` / `limits.projectEntries` / `limits.projectTotalChars` | integer | `2000` / `100` / `32768` |
+
+The six thresholds accept any whole number at or above their floor (see *User and
+project memory*); there is no ceiling, so the model's input budget is the real
+limit. `recallEntries`, `recallChars` and the 4 MiB file cap are fixed.
 
 ## Permissions
 
@@ -286,26 +353,73 @@ what is valid and the page renders the value that came back:
 | `composer.transform` | The **Enhance prompt** action |
 | `composer.suggest` | The one-line suggestion offered in the composer placeholder (medium risk) |
 | `session.read.all` | Read any live session (ADR 0339): the conversation's model, and the tail a suggestion is written from |
-| `agent.complete` | The suggestion, enhancement, titles, and the model test |
+| `agent.complete` | The suggestion, enhancement, titles, the model test, and memory compaction |
 | `session.autoTitle` | The bounded first-turn excerpt a title is written from, and the compare-and-set title write |
 | `agent.tool.register` | The host-bound memory tool; its backend enforces all memory switches and scopes |
+| `agent.prompt.inject` | Place the memory skill's catalog line in the system prompt (high risk; the body is read on demand) |
+| `agent.extension` | Append the resident memory policy to the system prompt from the Agent sidecar (high risk: the module is trusted code) |
 
-`session.read.all`, `agent.complete`, `session.autoTitle` and
-`agent.tool.register` are high risk and require an explicit grant when the
-plugin is installed separately. `composer.suggest` can offer a draft but cannot
-send it. The built-in plugin starts with only title generation enabled, which
-uses `session.autoTitle` to request a bounded first-turn excerpt and compare and
-set the title without overriding a manual name. The separate `session.read.all`
-grant is used only for opt-in suggestions. Memory storage stays local.
+`session.read.all`, `agent.complete`, `session.autoTitle`, `agent.tool.register`,
+`agent.prompt.inject` and `agent.extension` are high risk and each requires an
+explicit grant; `composer.suggest` is medium risk and is confirmed at install,
+because a suggestion can put text into a draft the user may send. Bounded
+enhancement inputs and explicitly recalled memory entries are sent to the
+selected model. Memory storage itself stays local.
+
+`session.read.all` is a separate grant from `session.read.own` and never widens
+it: an existing install keeps exactly the reach it was reviewed for. The plugin
+declares `.all` because the conversations it reads are the ones the user started
+in the app, which no plugin imports — under `.own` the read is refused and the
+suggestion silently produces nothing. `session.listMessages` is the only session
+API used; the plugin does not call `session.getLlmContext`, so it does not
+declare plain `session.read`, and it writes nothing back to a session.
+
+`engines.piDesktop` is `>=0.25.0-beta.2`, the host this build was checked
+against: it carries `session.read.all`, `contributes.skills` and the
+`contributes.agentExtensions` hook the resident policy needs. An older host
+rejects the manifest instead of installing a plugin whose prompt contribution
+would be silently dropped.
+
+`agent.extension` is the one grant the host does not yet accept from a
+marketplace install (spec 07-plugins/16 §2.5), so this build is installed from a
+local folder or a development profile. Without the grant the plugin still loads:
+the paragraph is simply not appended, and the tool's own description carries the
+guidance.
 
 ## Development
 
-Rebuild the committed panel from the PI-Desktop checkout:
+Use the existing PI-Desktop development environment for React, esbuild and
+Electron. `PI_DESKTOP_ROOT` below denotes that checkout's path; the plugin does
+not include a second dependency installation.
 
-```sh
-node apps/desktop/plugin-sources/official-enhancements/scripts/build-css.mjs
-node apps/desktop/plugin-sources/official-enhancements/build.mjs
-node --test apps/desktop/test/bundled-official-enhancements.test.mjs
+```bash
+node build.mjs               # copy the stylesheet, bundle the settings window
+node build.mjs               # bundle the settings window
+node --test --test-timeout=60000 scripts/build.test.mjs # generated page regression
+node scripts/smoke.mjs       # main.js contract against a fake host
+node --test --test-timeout=60000 scripts/memory.test.mjs scripts/memory-host.test.mjs scripts/memory-compaction.test.mjs
+node --test --test-timeout=60000 scripts/enhancement-controls.test.mjs scripts/memory-ui.test.mjs
+node "$PI_DESKTOP_ROOT/packages/plugin-devkit/dist/cli.js" check .
 ```
 
-The runtime includes the built panel, not the build tools or source JSX.
+PI-Desktop installs plugins without compiling anything, so `views/index.html` is
+committed build output and the plugin ships no renderer module at all: its only
+renderer surface (the changed-files card) moved into the host. React is bundled
+into the settings page because that page is standalone.
+
+Changing a manifest permission does not take effect through hot reload: the host
+stops the reload of a development plugin whose permission set widened, so the
+process keeps running the previous `main.js` while the settings window is
+already the new page. Load the plugin folder again after such a change. The
+window detects that mismatch itself — `state()` carries `apiVersion`, and a page
+that sees a lower number (or a write that comes back without the keys it just
+sent) shows a reload banner and locks its controls instead of flipping a switch
+back with no explanation.
+
+Tailwind v4 is compiled through `@tailwindcss/node` (the repository has no
+standalone CLI). Its `build()` takes candidate class names, so the script scans
+the view sources and splits on whitespace — the compiler discards whatever is
+not a utility. The compiled sheet is inlined into the page, which may not load a
+stylesheet from a CDN, and placed after the page-chrome rules so every utility
+wins over them.
+

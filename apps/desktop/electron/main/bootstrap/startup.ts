@@ -109,6 +109,7 @@ export type StartupDependencies = {
   dispatchApplicationMenuCommand: (command: AppMenuCommand) => void;
   dispatchNativeMenuAction: (action: NativeMenuAction) => void;
   prewarmPluginLauncher: () => void;
+  prewarmBuiltinViews: () => void;
   registerIpc: () => IpcInvoker;
   bootBackends: () => Promise<void>;
   planUiProbe: { install: () => void };
@@ -125,6 +126,17 @@ export type StartupDependencies = {
   ) => void;
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
+  applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
+  /**
+   * Due autonomous goals (issue #1995); the scheduled runner's tick owns it so
+   * the app keeps a single timer.
+   */
+  resumeDueGoals?: () => Promise<unknown>;
+  /**
+   * Re-arm goals an app restart left without a deadline, once host-core
+   * answers. The scheduled runner's tick then owns their resumption.
+   */
+  recoverGoals?: () => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -187,6 +199,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       applyMacosWindowTranslucency,
       applyPreventScreenSleep,
       applyKeepAwakeWhileRunning,
+      applyForegroundCacheWarming,
       applyPluginLauncherShortcut,
       applyToggleWindowShortcut,
       ensureWindow,
@@ -362,6 +375,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     const scheduledRunner = createScheduledRunner({
       getHost,
       execute: (id) => invokeIpc(IPC.invoke.scheduledExecute, [id, true]),
+      ...(deps.resumeDueGoals ? { resumeGoals: deps.resumeDueGoals } : {}),
       report: (error) => logger.app("runtime", "warn", "scheduled task dispatch failed", { data: String(error) }),
     });
     scheduledRunner.start();
@@ -378,6 +392,17 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       // entries stay held until a controller attaches (D375).
       state.agentHostBridge.agentHost.start().catch((error) => {
         logger.app("runtime", "warn", "agent host queue restore failed", {
+          data: String(error),
+        });
+      });
+    }
+    // An app restart leaves an active goal with whatever deadline its last
+    // checkpoint wrote; a checkpoint without a window leaves none, so nothing
+    // would continue it. Re-arm those now that host-core answers and let the
+    // scheduled runner's tick own the resumption.
+    if (deps.recoverGoals && !bootError) {
+      void deps.recoverGoals().catch((error) => {
+        logger.app("runtime", "warn", "goal recovery sweep failed", {
           data: String(error),
         });
       });
@@ -400,6 +425,8 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
           startupAnimation?: unknown;
           preventScreenSleep?: unknown;
           keepAwakeWhileRunning?: unknown;
+          foregroundCacheWarmingEnabled?: unknown;
+          maxQueuedTurnsPerSession?: unknown;
           jarvisEnabled?: unknown;
         } | null;
         applyApplicationMenuSettings(stored);
@@ -407,6 +434,12 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         applyMacosWindowTranslucency(stored);
         applyPreventScreenSleep(stored);
         applyKeepAwakeWhileRunning(stored);
+        applyForegroundCacheWarming(stored);
+        // The bridge is constructed synchronously above at the compiled
+        // default, so the persisted queue limit is applied here once settings
+        // are readable. The normalizer keeps an unreadable or missing value at
+        // the default rather than widening the queue.
+        state.agentHostBridge?.setMaxQueuedTurnsPerSession(stored?.maxQueuedTurnsPerSession);
         storedStartupAnimationSettings = stored;
         storedJarvisEnabled = stored?.jarvisEnabled === true;
         await applyNetworkProxyFromAppSettings(stored);
@@ -448,6 +481,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       await applyInstallSetup(process.env.PI_DESKTOP_INSTALL_SETUP, invokeIpc);
     }
     await ensureWindow();
+    if (!bootError && getMainWindow()) {
+      try { deps.prewarmBuiltinViews(); }
+      catch { logger.app("plugin", "warn", "bundled view prewarm unavailable"); }
+    }
     if (shouldStartLocalControl(process.env.PI_DESKTOP_MCP_CONTROL, storedJarvisEnabled)) {
       try {
         state.mcpControl = new McpControlServer({

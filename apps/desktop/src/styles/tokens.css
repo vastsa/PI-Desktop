@@ -1,4 +1,31 @@
 /*
+ * Bundled code font. Only the latin subset is shipped: JetBrains Mono has no
+ * CJK coverage, and the CJK monospace tier in `--font-mono` covers those runs
+ * from the platform. Weights match the `--font-weight-*` steps the code
+ * surfaces actually use.
+ */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/*
   Design tokens — the single source of truth for the visual system.
   Dark defaults on :root, light overrides on :root[data-theme="light"], and the
   Tailwind @theme scales (type ramp, radii, weights, leading, tracking).
@@ -105,6 +132,9 @@
   --ds-accent-soft: var(--gray-300);
   /* Focus rings / resize affordances. Tied to the accent so themes stay monochrome. */
   --ds-focus: var(--ds-accent);
+  /* Cameras need the same dark modules on a light background in both themes. */
+  --ds-qr-background: var(--gray-0);
+  --ds-qr-foreground: var(--gray-1000);
   /* Settings fields and shared inset searches keep their built-in tones. */
   --ds-settings-field-bg: #212121;
   --ds-settings-nav-active: color-mix(in oklab, var(--gray-0) 10%, transparent);
@@ -221,8 +251,14 @@
   --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  /* Global type scale (D343). 1 = product ramp; Appearance multiplies --text-*. */
+  /*
+   * Type scales. `--font-scale` is the interface ramp (D343): every `--text-*`
+   * step multiplies it. `--font-scale-reply` is the reply surface only and is
+   * applied by scoping `--font-scale` inside `.prose-chat` / `.message-bubble`,
+   * which re-resolves the same ramp for that subtree. Both default to 1.
+   */
   --font-scale: 1;
+  --font-scale-reply: 1;
 }
 
 :root[data-theme="light"] {
@@ -356,9 +392,30 @@
   --radius-full: 9999px;
   --radius-round: 50%;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+  /*
+   * Interface stack. The CJK families are explicit rather than left to the
+   * generic `sans-serif` fallback, which lands on an unpredictable face on
+   * Windows and on slim Linux images. Latin families stay first so their
+   * punctuation and metrics win in mixed runs.
+   */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  /*
+   * Reply surface. This is its own axis, not `var(--font-sans)`: picking an
+   * interface font must not silently change the transcript. The literal below
+   * is the same stack the interface starts with, so out of the box the two
+   * roles render identically while staying independently configurable.
+   */
+  --font-reply: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  /*
+   * Machine text. JetBrains Mono ships with the app (assets/fonts/README.md).
+   * The platform monospace tier keeps a glyph JetBrains Mono lacks narrow
+   * instead of letting it fall into the proportional interface stack, and the
+   * CJK monospace tier keeps CJK comments on the same cell grid as ASCII.
+   */
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
+    "Liberation Mono", "Sarasa Mono SC", "Noto Sans Mono CJK SC", monospace;
 
   /* Type ramp (Codex metrics; "-plus" = half-step between named sizes) */
   --text-3xs: calc(10.5px * var(--font-scale));

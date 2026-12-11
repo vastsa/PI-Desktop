@@ -1,5 +1,29 @@
 # 文件管理器（File Manager）
 
+## Desktop file locations (0.14.0-pi.2)
+
+Desktop can open a file at a 1-based source line and column through either the
+cold `piViewOpen` URL query or a warm `view:open` payload's `path`. The location is
+`pi-file-open:v1:` followed by `encodeURIComponent(JSON.stringify({ version: 1,
+path, requestId, line?, column?, mimeType? }))`, bounded to 8192 characters.
+Paths must be nonblank and contain no NUL. Request IDs are nonblank strings of
+at most 128 characters; MIME hints are nonblank strings of at most 255 characters.
+Lines and columns are positive safe integers, and columns require a line.
+Unknown or malformed envelopes display an error without reading a file.
+Legacy literal paths and pi.1 request-ID deduplication remain supported.
+
+Positioned text opens in source mode without changing ordinary Markdown preview
+preferences. Positions clamp to the loaded document, including empty files.
+Fresh requests relocate existing tabs, preserving dirty buffers and undo history;
+late requests cannot replace the latest file or cross a workspace change.
+For extensionless external attachments, an allowlisted MIME hint selects an
+existing bounded image, media or PDF reader after normal path checks. A new MIME
+hint can refresh a clean untyped attachment; drafts typed during that read and
+their undo history are preserved. Host-selected external documents and errors
+remain accessible without an open project. Superseded root switches restore the
+committed runtime root before newer reads and cannot reset newer documents.
+Credential exclusions and SSH read-only behavior remain in force.
+
 ## SSH workspaces
 
 Remote directory browsing and text/image previews use the Host's scoped
@@ -52,12 +76,16 @@ the shipped bundle.
 
 ## 功能
 
+- **加载反馈**：首次读取时按列表、正文、差异、表格或页面显示对应的骨架。快速请求不播放动效；系统启用「减少动态效果」时使用静态占位。同一目录、文件或数据集后台刷新时优先保留已显示的内容，失败时显示错误而不是持续播放动画。
+
+- **多文件标签**：右侧可同时打开多个文档，同一路径再次打开会定位已有标签。同名文件用父目录区分。每个标签独立保留草稿和查看模式；切换标签不会触发放弃提示。保存仅写当前文件，关闭有改动的标签前可选择保存、放弃或取消。Git 差异与文件标签共用内容区，不覆盖编辑草稿。
+
 - **完整目录树**：懒加载、可按层展开、目录在前。每一行的图标随文件类型变化——文件夹、代码、JSON、Markdown、样式、HTML/Vue/Svelte、YAML/TOML、Shell、SQL、图片、压缩包、字体、锁文件等各有自己的字形与配色；`package.json`、`Dockerfile`、`LICENSE`、`.gitignore` 这类特殊文件名优先于扩展名判定。
 - **选中态与悬停态明确区分**：悬停是淡淡的中性底色（只表示鼠标位置）；选中是强调色底 + 左侧强调色竖条 + 前景色文字 + 中等字重，鼠标移开也保持，悬停到选中行上还会再加深一档，不会让人误以为选中丢了。
-- **右键菜单**：按打开方式、创建、文件管理、复制路径、查看变更/在文件夹中显示、刷新分组排序；HTML、HTM 与 XHTML 文件可在「通过…打开」里选择宿主内置浏览器。列表空白处只提供新建与刷新，文件和文件夹按类型显示操作。支持 ↑↓ / Home / End / Enter / Esc；带子菜单的项鼠标移上去即展开，`→` 进入、`←` 返回上一层。
+- **右键菜单**：文件、目录和列表空白处只显示各自适用的操作，删除放在末尾。HTML、HTM 与 XHTML 可在「通过…打开」里选择内置浏览器；菜单保留方向键、Enter 与 Esc 导航。
 - **复制相对路径 / 复制绝对路径**：右键任一文件或文件夹即可。相对路径以当前浏览的文件夹为基准（正斜杠）；绝对路径是能直接贴到别处的完整路径（基点不是主文件夹时按那个文件夹拼）。成功与失败都给一条 toast 并带上复制的内容，不会静默地什么都没发生。
 - **通过…打开（二级子菜单）**：鼠标停在菜单项上即展开，列出**这台机器上真的装了的**程序：系统默认应用，以及 VS Code、Zed、Chrome、Edge 等（装了哪几个就列哪几个），选中就用那个程序打开当前条目。**按文件类型过滤**——编辑器什么都能打开（文件与文件夹都行），浏览器只出现在它真能渲染的网页类文件上（`.html` / `.htm` / `.shtml` / `.xhtml` / `.mhtml` / `.svg` / `.pdf` / `.xml`）：拿 Chrome 打开 `App.tsx` 只会看到一个纯文本加载页，那是噪音，所以干脆不列。探测只在启动时做一次、**按天缓存**（同一台机器同一天里，第二个窗口、第二次启动都直接读那份缓存），并且**不遍历目录**：只读注册表 `App Paths` 与 `StartMenuInternet`、在 `PATH` 上按候选命令名找可执行文件、再对少数固定安装位置各做一次 `stat`，每条都是 O(候选数)。一个程序都没探到时只留「系统默认应用」这一项，不放点了没反应的条目。
-- **左右分栏，左侧列表可收起**：左侧文件列表，右侧内容。中间分隔条可拖拽，宽度会记住；工具栏最左边的按钮可以把左侧整块收起（收起时编辑器占满整个面板，重新展开按原宽度恢复，收起状态会被记住）。宿主请求打开文件时会自动收起，之后你手动展开就一直保持到下一次宿主请求。
+- **活动栏 + 单侧栏**：用左侧活动栏切换资源管理器、全项目文件名搜索或源代码管理。资源管理器的筛选只匹配已加载条目。拖动分隔条（或聚焦后按方向键）可调整宽度；更窄的面板自动为内容留出空间，不覆盖记住的宽度。点击当前活动图标、活动栏底部按钮或 `Ctrl/Cmd+B` 可收起侧栏。宿主请求打开文件时仍自动收起。
 - **项目组里的多文件夹切换**：宿主把一个项目注册成多个本地文件夹（`workspace.get` / 首次握手的 `roots`、`projectId`）时，面板左上角的文件夹名就是切换器——点开是这组 folder 的菜单，标出主文件夹、当前在看的那个打勾；键盘可达（`aria-haspopup` / `aria-expanded`，Escape 与点到外面都能关），树收起时也照常能用。**只有一个文件夹（或老宿主不送组信息）时，头部与以前完全一样**，不留一个点了没反应的入口。切换会把树、展开、选中、搜索与已打开的文件整体重来，并照旧先过「未保存改动」确认——取消就什么都不换。看的是哪个 folder **按项目记住**（宿主给了 `projectId` 就按项目 id，否则按主文件夹路径；记忆里的路径必须命中当前的 `roots` 才被信任，否则退回主文件夹；最多记 20 个项目、按最近写入淘汰），新项目从主文件夹开始。
 - **代码高亮编辑**：CodeMirror 6，行号、查找替换、多光标、括号匹配、代码折叠；查找 / 替换面板与「跳转到行」对话框的输入框、占位文本与按钮显式跟随插件的亮 / 暗调色板，不会退回 CodeMirror 的白底默认样式。按文件名加载对应语言的语法高亮，覆盖 TypeScript/TSX、JavaScript/JSX、JSON、Markdown、CSS/SCSS/Sass/Less、HTML、Vue、XML、YAML、TOML、Properties、Python、Go、Rust、Java、C/C++、C#、Kotlin、Scala、Dart、Objective-C、PHP、Ruby、Lua、Shell、PowerShell、SQL、Dockerfile、Diff。全部随包内置、离线可用，不请求网络。`Ctrl/Cmd+S` 或工具栏按钮保存；**没有改动时不写盘**，保存后光标与滚动位置留在原处（不会跳回开头），界面显示的始终是磁盘上那份内容。焦点不在编辑器里（刚点过工具栏、或停在预览 / 表格 / 树视图）时 `Ctrl/Cmd+S` 同样有效。
 - **Markdown 预览 / 编辑切换**：打开 `.md` / `.markdown` / `.mdx` 时，工具栏出现「编辑 / 预览」切换。预览支持标题、围栏代码块（带同样的语法高亮）、引用、分隔线、有序/无序/任务列表（按缩进嵌套）、表格（含对齐）、行内 code / 粗体 / 斜体 / 删除线 / 链接 / 图片。切换会记住。
@@ -71,19 +99,27 @@ the shipped bundle.
 - **SQLite 数据库（只读）**：`.db` / `.sqlite` / `.sqlite3` / `.db3` 打开即用——顶部概览（体积、页大小 × 页数、编码、SQLite 库版本、WAL 提示），「浏览」页签里选表或视图看数据（分页、点表头排序、最左 `rowid`、`NULL` 灰显、BLOB 只显示体积）、「结构」按钮看列与类型/索引/触发器/`CREATE` 原文，以及「SQL」页签里的**只读查询框**（`Ctrl/Cmd+Enter` 运行，可选行数上限，显示耗时与截断提示）。
   这是插件里**唯一能打开大文件**的预览类型：数据库的字节根本不进视图，主进程每次只取一页。
 - **二进制说清楚**：zip / apk / exe 这类没有可预览形态的文件，提示「二进制文件（zip、apk、exe 等），暂不支持预览」，不做魔法识别，也不假装能解压。
-- **文件操作**：新建文件、新建文件夹、重命名、移动到指定目录。
+- **文件操作**：右键新建或重命名，把文件或文件夹拖到目标目录即可移动；拖回根目录无需输入路径。目标同名时不覆盖。搜索框旁的「全部展开 / 全部收起」作用于目录层级，不会关闭正在编辑的文件。
 - **用默认应用打开 / 在文件夹中显示**：文件右键即可（`fs.openDefault` / `fs.reveal`）。这两个动作由宿主执行，权限与范围同内置的 Files 视图。项目里换过文件夹之后，基点不是主文件夹时改送绝对路径——宿主这两条通道只接受工作区相对路径，送相对路径会被按主文件夹解析，两个文件夹里有同名文件就会打开另一个；宿主对「本项目已注册文件夹根」下的绝对路径有对应的窄放行（ADR 0253）。
 - **按文件名搜索**：整个项目范围内分页搜索，点击结果直接跳转并展开到该文件。
 - **宿主请求打开文件**：宿主可以要求视图打开某个文件，两条投递路径（视图入口 URL 的 `?piViewOpen=` 载荷、`view:open` 推送）都已接住，同一条请求重复投递只处理一次。三种路径形态各有各的基准：**项目内相对路径**以主文件夹为基准（当前看的若不是主文件夹，会先切回主文件夹再打开）；**落在同项目另一个 root 下的绝对路径**会先切到包含它的那个 root、再按「相对该 root」打开（祖先目录照旧展开、行照旧高亮，效果与点击搜索结果一致）；**组外的绝对路径**（会话临时目录 / 附件）照旧走 0.4.0 的外部行为——不进树、不高亮任何行、基点不动。打开前照旧走「未保存改动」确认，不会静默丢弃编辑。
+
+  Hosts may attach `piViewOpenRequestId` beside the cold URL's `piViewOpen`
+  path, and send the same optional `requestId` in the live `{ path, requestId }`
+  payload. Nonblank string IDs of at most 256 characters are treated as opaque
+  identities. The view remembers distinct IDs for its subscription lifetime so duplicate
+  deliveries are ignored even when interleaved; a fresh ID reactivates the same
+  document without replacing its dirty draft. Missing or invalid IDs retain
+  legacy consecutive-path deduplication. Path decoding, external-file access,
+  save behavior and root-switch guards retain their existing rules.
 - **git 联动（状态 + 变更内容）**：文件列表里每一行带一个 git 徽标——**绿 `A` 新增**（含未跟踪的新文件）、**琥珀 `M` 已修改**、**红 `D` 已删除**、**蓝 `R` 已重命名**、**紫 `U` 冲突**——文件行尾再给出相对上次提交的增删行数（`+N` / `−N`）；**目录上给的是整棵子树的汇总**（取子树里最值得注意的那个状态 + 受影响文件数），所以不展开也能看出「哪个目录脏了」。悬停能看到完整说法（是否已暂存、是不是未跟踪）。左侧列表顶部一句话概览当前分支与各类变化的文件数（干净时显示「工作区干净」）。
   打开一个有改动的文件后，工具栏出现「变更」按钮（右键菜单里也有「查看变更」），点开是**逐行对照的 unified diff**：新增行绿底、删除行红底、两侧行号、hunk 头保留所在函数名，**已暂存（HEAD → 暂存区）与未暂存（暂存区 → 磁盘）分段标注**；未跟踪的新文件按「全文都是新增」展示，被删除的文件仍能看它删掉了什么。保存之后徽标与差异立刻跟上（主进程那边的状态快照被当场作废）。
-  状态与差异都来自**工作区里真实存在的 git**（只读子命令 `status` / `diff` / `rev-parse`，不写索引、不联网、不碰 `.git/**`）：这样索引格式、rename 检测、`.gitattributes` 的换行与 filters 归一化全都跟着用户的 git 版本走，不会和 `git status` 对不上。**没有 git、当前文件夹不是仓库、git 超时或缺失时，所有标记整体消失**，列目录 / 读 / 写 / 保存 / 删除一条都不受影响。
-- **文件监听（自动刷新）**：文件在本视图之外被改动——外部编辑器、`git checkout`、构建产物、另一个窗口——会在一秒多内被自动发现并**重新读取**，树与列表也跟着刷新（体积、mtime、git 徽标、新建与删除一起跟上），不用再点「刷新」。主进程用 Node 的 `fs.watch` 对**当前浏览的文件夹**开一只递归监听（`persistent: false`，面板不常驻后台；`.git/` 与 `node_modules/` 的事件丢弃，凭据类路径照旧不上报），变化去抖 250ms 后并入有界历史，视图每 1.2 秒取一次增量（宿主没给插件向视图推送的通道，面板不可见时跳过这一轮）。
-  三条边界写清楚：① **没有未保存改动时**才自动重新读取打开的文件；**有未保存改动时只亮一条提示条、绝不覆盖**（静默丢掉刚敲的字是最糟的一种「自动」），提示条上的「重新加载」仍走既有的未保存确认框；② 本插件自己的保存先记一笔，同名事件在 1.5 秒内不算「外部改动」——否则每按一次 `Ctrl+S` 都会把自己的文档重装一遍（光标与滚动位置一起丢）；③ 批量改动时最多顺手刷新 8 个目录，剩下的留给下一次或手动刷新。
-  顶部有一个「自动刷新」开关可以随时关掉（运行时不支持递归监听时整颗按钮禁用并说明原因），**两个手动刷新按钮原样保留**——监听只是省掉那一下点击，从来不是它的替代品。换项目 / 换文件夹时监听跟着换，插件卸载时一并关闭。
+  源代码管理侧栏可切换「更改 / 历史 / 分支」；分支列表只读，切换分支请使用 Git。更改按已暂存、工作树和未跟踪分组，单文件和批量暂存/取消暂存均可用。提交说明在切换侧栏时保留，提交成功后清空；可点击提交或按 `Ctrl/Cmd+Enter`。差异按文件、提交详情按 SHA 打开独立标签，与编辑标签共用内容区。顶栏同步菜单支持 Fetch / Fetch From、Pull（仅快进）/ Pull (Rebase)、Push / Push To 和需明确确认的 Force Push（带租约）。底部状态栏显示分支、基于本地跟踪引用的领先/落后，以及当前内容类型和源码光标位置。使用仓库配置的标准 HTTPS/SSH 远端；交互式凭据、特殊配置或冲突仍请用外部 Git。
+- **文件监听（自动刷新）**：本地项目默认开启。外部应用新增或删除文件后，可见目录会自动更新；正常情况下每 400ms 检查一次系统事件。批量改动分批消化，返回面板时重新核对，系统不支持递归监听时改为定期读取可见目录。未展开的目录在展开时读取最新内容。
+  打开的文件如有未保存改动，只提示外部更改，不覆盖编辑器。工具栏显示自动刷新的开关状态，也可随时手动刷新。
 - **编辑 / 预览 / 变更 是一组互斥页签**：打开有 git 变化的文件时，工具栏是同一个 tablist——「变更」与「编辑 / 预览」同组，因此从任何一侧都能点进去、再点回来，内容区**一次只会有一种视图**（0.8.0 时「变更」是 tablist 之外的独立开关，于是「预览 + 变更」能同时成立，两个整块高的视图会压在一起；0.8.1 把判定收进 `lib/pane.ts` 的单值 `contentKind()` 后不可能再发生）。变更页签只对文本文件给出。
 - **忽略规则**：项目里有 `.gitignore` / `.ignore` 就按规则隐藏条目（可用工具栏的眼睛按钮切回显示）；**一个规则文件都没有时，目录树展示全部条目**。
-- **跟随宿主外观**：亮/暗配色与界面语言（中文 / English）跟随 PI-Desktop 主体，编辑器与预览的高亮配色一并跟随。
+- **显示偏好**：亮/暗配色与界面语言（中文 / English）默认跟随 PI-Desktop。顶栏可切换当前视图的亮/暗配色，也可为源码开启或关闭软换行（持久化，不重置撤销历史）。
 
 ## 源码选区加入对话
 
@@ -100,6 +136,33 @@ are shown in the failure toast. `path` may belong to another registered folder
 in the project group and does not have to start with `workspace`.
 Unsaved or externally changed documents show a save/reload hint. If clipboard
 metadata cannot be attached, a toast explains the plain-text fallback.
+
+## Drag a file into the Composer
+
+On a supporting Host, drag a regular local file from the tree to the current
+session's Composer to add a removable file reference to its draft. The view
+calls `pluginBridge.startComposerFileDrag({ workspace, path })` during
+`dragstart`, with the project identity and an absolute path from the active
+folder. The Host owns drop admission and the draft. When the method is absent
+or declines the drag, the tree still supports its ordinary internal move.
+Remote files, directories and symbolic links do not start Composer drags.
+The view can still reference a visible file while tree moves are unavailable,
+for example under `node_modules` or while saving an editor tab.
+See [PI-Desktop #2579](https://github.com/vastsa/PI-Desktop/issues/2579).
+
+## Session context card
+
+On PI-Desktop hosts with session context cards (`ui.contextCards`, 0.24.0-beta.7
+or later), the card lists the latest commits of the selected session's branch.
+The rows come from the same `fm.git.history` read as the History page, so the
+same root, repository-layout and branch checks apply: a folder without Git, a
+linked worktree, a detached HEAD or a failed read leaves the group out.
+
+**All** opens Source Control → History in this view; a row also opens its commit.
+The main process asks the Host with `pi.ui.revealView` and the location
+`pi-file-manager:git/history?request=<nonce>[&commit=<oid>]`. The view treats only
+that exact prefix as a navigation request; every other location is still a
+file path. Hosts without context cards ignore the contribution.
 
 ## 安装
 
@@ -162,7 +225,7 @@ pnpm typecheck
 pnpm verify        # 项目组 / 路径限制 + 高亮 + Markdown + 查看器 + git + 监听 + PDF
 ```
 
-`pnpm verify` 跑十三个不需要 DOM 的校验脚本，用于覆盖「静默失败」的十三条链路：
+`pnpm verify` 跑无需 DOM 的校验；生产 `file://` 工作台的交互回归另见 `tests/electron/README.md`：
 
 - **`verify-roots.mjs`**：断言 `lib/roots.ts` 里那套纯规则——组形状（老宿主退化成单根、名字按
   路径末段补、`primary` 标记与顺序）、记忆键（`p:` / `r:`）、选中的 root（记忆命中才信，指向已被移出
@@ -206,14 +269,14 @@ node ../pi-file-manager-smoke-test.cjs
 
 **这个插件用自己的 Node `fs` 读写当前项目里的文件，而不是宿主的 `pi.fs` 网关。**
 
-为什么必须这样：宿主的 `manifest.fs` 在语法上就**禁止整树写入**（写入 scope 不能是 `**`），任何一个能通过校验的窄 scope 都会让「保存」变成每次都弹权限确认；而且 `pi.fs.*` 没有创建/重命名/移动，`fs.glob` 与 `fs.list` 还有条数上限、会跳过 `node_modules`、屏蔽凭据路径。与之对应的代价是：**宿主的权限网关不介入这些调用**，所以安全责任由插件自己承担。manifest 里因此没有申报 `fs.write`（写权限根本无法诚实申报），只申报了 `ui.view` 与 `fs.read`——**后者仅用于「用默认应用打开」与「在文件夹中显示」这两个只能由宿主代为执行的动作**（`fs.openDefault` / `fs.reveal`，权限与范围同内置的 Files 视图：root `workspace`、scope `**`）。这两个通道由宿主按声明的范围校验，越界会被宿主自己拒掉。
+为什么必须这样：宿主的 `manifest.fs` 在语法上就**禁止整树写入**（写入 scope 不能是 `**`），任何一个能通过校验的窄 scope 都会让「保存」变成每次都弹权限确认；而且 `pi.fs.*` 没有创建/重命名/移动，`fs.glob` 与 `fs.list` 还有条数上限、会跳过 `node_modules`、屏蔽凭据路径。与之对应的代价是：**宿主的权限网关不介入这些调用**，所以安全责任由插件自己承担。manifest 里因此没有申报 `fs.write`（写权限根本无法诚实申报），只申报了 `ui.view`（视图本身）、`ui.contextCards`（会话右上角的提交历史卡片）、`shell.openExternal`（预览里的链接交给系统浏览器，宿主只放行 http(s)/mailto 并写审计日志）与 `fs.read`——**后者仅用于「用默认应用打开」与「在文件夹中显示」这两个只能由宿主代为执行的动作**（`fs.openDefault` / `fs.reveal`，权限与范围同内置的 Files 视图：root `workspace`、scope `**`）。这些通道由宿主按声明的范围校验，越界会被宿主自己拒掉。
 
 插件自己实施的全部限制：
 
 | 限制 | 说明 |
 |---|---|
 | 路径包含 | 相对路径只接受相对**当前选中的那个已注册文件夹根**（folder root）的路径；绝对路径、`..`、以及 realpath 后落到该根之外的**符号链接 / junction** 一律拒绝。项目注册了多个文件夹时，包含基点仍然是**其中一个** root、绝不放大成整个组的并集（换基点只是换一扇门，门后的规则一条不变）；宿主请求打开的绝对路径若落在同项目的另一个 root 下，会先把基点切到包含它的那个 root、再按「相对该 root」解析，包含校验照旧全量生效。唯一的例外是宿主请求打开的项目外绝对路径（会话临时目录 / 附件）：视图带 `external: true` 时才放行，**不做根内包含校验**（它本来就在根外），黑名单与 realpath 检查照旧全量生效 |
-| 敏感路径 | `.env*`、`.ssh`、`.aws`、`.gnupg`、`.git/**`、`*.pem`、`*.key`、`*.p12` 等读写全拒；`node_modules` 可读不可写 |
+| 敏感路径 | `.ssh`、`.aws`、`.gnupg`、`.gpg`、`.git/**`、`.npmrc`、`.netrc`、`_netrc`、`.git-credentials`、`id_rsa*`、`*.pem`、`*.key`、`*.p12` 等读写全拒；`node_modules` 可读不可写。`.env` 与 `.env.*` 自 0.14.0 起不再屏蔽，是普通的可编辑项目文件（issue #14） |
 | 原子写 | 先写同目录临时文件 → `fsync` → 保留原文件权限位 → `rename` 覆盖，中断不会留下半写文件 |
 | 冲突检测 | 以 `mtimeMs` + 文件大小作为乐观锁；文件在编辑器之外被改动过时**不会静默覆盖**，会先弹对话框让你选择覆盖 / 放弃 / 重新加载 |
 | 写入审计 | 每次写入追加一行到插件数据目录的 `write-audit.jsonl`（约 1 MiB 后轮转），因为宿主审计不到这条路径 |
@@ -225,17 +288,17 @@ node ../pi-file-manager-smoke-test.cjs
 
 - `.git` 目录**不会出现在树里**（体量巨大且永远无用）。
 - 忽略规则来自 `.gitignore` 与 `.ignore`（支持 `!` 取反、末尾 `/`、前导 `/` 锚定、`*` / `?` / `**`）。这是 gitignore 的一个子集，不支持 `\` 转义和 `[a-z]` 字符类；偏差只影响「显不显示」，且随时可以用工具栏的眼睛按钮翻盘。
+- 块级解析按 CommonMark 的口径接受**0–3 个空格的缩进**：ATX 标题与围栏代码块都算，围栏的 info 串可以带空格（```` ```js title ```` 的语言取 `js`）。4 个及以上是「缩进代码块」语义，预览仍不接（issue #7）。
 
-**Markdown 预览的安全做法**：预览**不使用** `dangerouslySetInnerHTML`，而是把 Markdown 解析成 React 元素——节点由 React 转义，结构上不存在注入面，因此也不需要额外的 sanitizer。原因很直接：这个视图的 bridge 通向一个能读写项目文件的插件主进程，预览里的 XSS 就等于任意文件写入。预览中的链接也不会导航（点一下就离开插件页面回不来了），点击只会把地址显示出来。
+**Markdown 预览的安全做法**：预览**不使用** `dangerouslySetInnerHTML`，而是把 Markdown 解析成 React 元素——节点由 React 转义，结构上不存在注入面，因此也不需要额外的 sanitizer。原因很直接：这个视图的 bridge 通向一个能读写项目文件的插件主进程，预览里的 XSS 就等于任意文件写入。预览中的链接也**不会让视图导航**（点一下就离开插件页面回不来了）：点击时由主进程调宿主的 `pi.shell.openExternal`，在系统浏览器里打开，宿主只放行 http(s)/mailto 并写审计日志；`javascript:` / `data:` / `vbscript:` 这类协议在插件侧就直接挡掉，宿主拒绝或旧宿主没有这条 API 时降级成把地址显示出来（issue #2）。
 
-**不访问网络**：没有 `net.domains`，运行时不发起任何请求。插件数据目录里只放设置（分栏宽度、左侧列表是否收起、显示开关、Markdown 默认视图、每个项目在看哪个 folder）、上面那份审计日志，以及编辑器探测的当日缓存（`editors.json`，只存探测到的程序路径，一天一份）。
+**网络边界**：浏览、预览与历史查询无需网络。显式执行 Git 获取、拉取或推送时，本机 Git 子进程可连接仓库中配置的远端；这不是宿主 `net.fetch` 通道，不会自动同步。插件数据目录里只放设置（分栏宽度、左侧列表是否收起、显示开关、Markdown 默认视图、每个项目在看哪个 folder）、上面那份审计日志，以及编辑器探测的当日缓存（`editors.json`，只存探测到的程序路径，一天一份）。
 
 ## 已知限制
 
 - **删除会先弹确认框**：目录整体递归删除，路径限制与写操作一致（限在当前选中的 folder root 内、拒绝根目录本身与凭据类路径），并记入写入审计；删除不可撤销。
 - **「用默认应用打开」与「在文件夹中显示」只对文件有效**（宿主对目录返回 `INVALID_ARGUMENT`），入口在文件树的右键菜单里。
 - **Markdown 预览里的图片仍是占位块**：`![](path)` 显示成带文件名的占位符。文件级的图片查看走 data URI 已经可用，但预览里的图片要逐张按相对路径去读，本轮没做。原因还是那条：面板以 `file://` 加载，相对路径指向视图自身而不是项目。
-- **文件监听**：宿主只有一条推给视图的通道（`view:open`，用于「打开这个文件」的请求），没有文件变更事件，所以外部改动不是实时的；保存后会刷新目录，工具栏的「从磁盘重新加载」随时可点，用来把别处改动拉进来（当前有未保存改动时会先确认）。
 - **项目外路径只能靠宿主指名**：只有宿主请求打开的文件可以落在项目根之外（会话临时目录 / 附件），并且要视图显式声明 `external`；目录树本身仍然只显示当前项目，插件不会自己去翻项目之外的路径。
 - **一次只看一个文件夹根**：项目注册了多个 folder 时，目录树、搜索、SQLite 与所有路径校验都是相对**当前选中的那个 root** 解析的——要看另一个 folder 就在左上角切过去（切换会重建视图状态）。组里的文件夹不会合并成一棵树：包含基点任何时候都只有一个。
 - **二进制不可预览**：zip / apk / exe / tiff 只给提示——不解压、不列归档内容、不做十六进制查看。TIFF 单独说明：Chromium 解不了它，所以按二进制处理，而不是显示一张破图。

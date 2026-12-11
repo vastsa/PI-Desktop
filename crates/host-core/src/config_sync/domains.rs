@@ -13,7 +13,8 @@ use uuid::Uuid;
 #[path = "domains_capture.rs"]
 mod capture_impl;
 pub(crate) use capture_impl::{
-    capture, global_instruction_path_for_sync, remove_instruction_file, write_instruction_file,
+    capture, global_instruction_path_for_sync, read_instruction_file, remove_instruction_file,
+    write_instruction_file,
 };
 #[cfg(test)]
 pub(crate) use capture_impl::{capture_instructions, capture_memory};
@@ -32,6 +33,7 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "theme",
     "language",
     "fontFamily",
+    "codeFontFamily",
     "fontScale",
     "showThinking",
     "thinkingDisplayMode",
@@ -39,6 +41,7 @@ pub(crate) const PORTABLE_APPLICATION_FIELDS: &[&str] = &[
     "keepCommandsExpanded",
     "autoCollapseSettledGroups",
     "autoCollapseThinking",
+    "sessionContextDefaultOpen",
     "enterToSend",
     "largePasteThreshold",
     "defaultProviderId",
@@ -101,6 +104,7 @@ pub const DOMAIN_ADAPTERS: &[DomainAdapterSpec] = &[
             "theme",
             "language",
             "fontFamily",
+            "codeFontFamily",
             "fontScale",
             "showThinking",
             "thinkingDisplayMode",
@@ -109,6 +113,7 @@ pub const DOMAIN_ADAPTERS: &[DomainAdapterSpec] = &[
             "keepCommandsExpanded",
             "autoCollapseSettledGroups",
             "autoCollapseThinking",
+            "sessionContextDefaultOpen",
             "keybindings",
             "display bindings",
             "provider/model bindings",

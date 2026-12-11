@@ -1,11 +1,13 @@
-import type { ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
+import type { LanAdminAction, LanAdminView, LanCatalogChangedEvent, ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
 type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
+import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import type {
   ConfigSyncTestInput,
   ConfigSyncTestResult,
@@ -183,6 +185,7 @@ import {
   radialMenuWriteError,
   sidebarModulesWriteError,
   resolveFontScale,
+  resolveFontScaleReply,
   normalizeChatContentMaxWidth,
   validateNetworkPolicy,
   validateNetworkProxy,
@@ -365,7 +368,7 @@ declare global {
   }
 }
 
-async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   guardRemoteInvocation(channel, args[0]);
   if (!window.piDesktop?.invoke) {
     throw new Error("piDesktop preload bridge unavailable");
@@ -450,6 +453,14 @@ function isTranscriptDisplayModeValue(value: unknown): value is TranscriptDispla
   return value === "flat" || value === "command-first" || value === "fully-folded";
 }
 
+/**
+ * A font stack is stored as free text. Only a string can be applied, so any
+ * other type reads as the built-in stack rather than failing the settings read.
+ */
+function normalizeFontStack(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function normalizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
@@ -463,6 +474,10 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       : "fully-folded",
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
+    sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
+    // Sidebar Recent-sessions preferences, shared with the main process. An
+    // unusable persisted value reads as the shipped default (#2714, #2811).
+    ...normalizeRecentSessionsPreferences(settings),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
@@ -479,6 +494,17 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
     fontScale: resolveFontScale(settings),
+    // Only an explicit body scale is written back: absent means "inherit the
+    // interface scale", and materializing the inherited number here would cut
+    // that link the next time the interface scale changes.
+    fontScaleReply:
+      settings.fontScaleReply === undefined
+        ? undefined
+        : resolveFontScaleReply(settings),
+    // A font stack is free text; an unknown type (a hand-edited or older
+    // settings file) reads as the built-in stack instead of failing the read.
+    codeFontFamily: normalizeFontStack(settings.codeFontFamily),
+    replyFontFamily: normalizeFontStack(settings.replyFontFamily),
     radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
@@ -532,6 +558,14 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       errorCode: "INVALID_PARAMS",
     });
   }
+  if (
+    Object.prototype.hasOwnProperty.call(settings, "sessionContextDefaultOpen") &&
+    typeof settings.sessionContextDefaultOpen !== "boolean"
+  ) {
+    throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
   const radialMenuProblem = radialMenuWriteError(settings.radialMenu);
   if (radialMenuProblem) {
     throw Object.assign(new Error(radialMenuProblem), {
@@ -548,6 +582,9 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
     fontScale?: unknown;
+    fontScaleReply?: unknown;
+    codeFontFamily?: unknown;
+    replyFontFamily?: unknown;
     chatContentMaxWidth?: unknown;
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
@@ -584,6 +621,33 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     resolveFontScale({ fontScale: value.fontScale }) !== value.fontScale
   ) {
     throw Object.assign(new Error("fontScale is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&
+    value.codeFontFamily !== undefined &&
+    typeof value.codeFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("codeFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "replyFontFamily") &&
+    value.replyFontFamily !== undefined &&
+    typeof value.replyFontFamily !== "string"
+  ) {
+    throw Object.assign(new Error("replyFontFamily is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "fontScaleReply") &&
+    value.fontScaleReply !== undefined &&
+    resolveFontScaleReply({ fontScale: value.fontScaleReply }) !== value.fontScaleReply
+  ) {
+    throw Object.assign(new Error("fontScaleReply is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -793,9 +857,10 @@ export const api = {
     /** Durable task timestamp used by Main to reject pre-dismissal replays. */
     createdAt?: string;
   }) => invoke<{ shown: boolean }>(IPC.invoke.notificationShowNative, input),
-  setNotificationViewingSession: (sessionId: string | null) =>
+  setNotificationViewingSession: (sessionId: string | null, cacheWarming = false) =>
     invoke<{ ok: boolean }>(IPC.invoke.notificationSetViewingSession, {
       sessionId,
+      cacheWarming,
     }),
   /**
    * Report the session on screen to the main process. Plugin
@@ -862,8 +927,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
-  getSessionCollaboration: (sessionId: string) =>
-    invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
+  listSessionCollaborations: () => invoke<import("@pi-desktop/shared").SessionCollaborationList>(IPC.invoke.sessionCollaborationList),
+  getSessionCollaboration: (sessionId: string) => invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),
@@ -972,6 +1037,15 @@ export const api = {
   configSyncDisconnect: () => invoke<ConfigSyncState>(IPC.invoke.configSyncDisconnect),
   testNetworkProxy: (settings: unknown) =>
     invoke<{ ok: boolean; error?: string }>(IPC.invoke.networkProxyTest, settings),
+  /** Desktop administration of the LAN WebUI (pairing, devices, listener). */
+  lanWebUiAdmin: (action: LanAdminAction) => invoke<LanAdminView>(IPC.invoke.lanWebUiAdmin, action),
+  /** Organization edits made from a paired browser; apply, then acknowledge. */
+  onLanWebUiCatalogChanged: (listener: (event: LanCatalogChangedEvent) => void) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.lanWebUiCatalogChanged, (payload) =>
+      listener(payload as LanCatalogChangedEvent),
+    );
+  },
   /** Installed system font families (Electron main, cached briefly). */
   listSystemFonts: () => invoke<string[]>(IPC.invoke.systemFontsList),
   listCommandShells: () =>
@@ -1153,6 +1227,8 @@ export const api = {
     window.piDesktop?.getDroppedFilePath?.(file) ?? null,
   pickPhotos: () =>
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
+  dropPluginFile: (sessionId: string, token: string) =>
+    invoke<ComposerPastedFile | null>(IPC.invoke.composerDropPluginFile, { sessionId, token }),
   importFiles: (sessionId: string, token: string, reference = false) =>
     invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.composerImportFiles, {
       sessionId,
@@ -1167,10 +1243,10 @@ export const api = {
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
-  removeProject: (path: string) =>
-    invoke<{ removed: boolean; sessionsRemoved: number }>(
+  removeProject: (path: string, options?: { deleteGroup?: boolean }) =>
+    invoke<{ removed: boolean; sessionsRemoved: number; removedPaths?: string[] }>(
       IPC.invoke.projectRemove,
-      { path },
+      options?.deleteGroup ? { path, deleteGroup: true } : { path },
     ),
   setProject: (path: string) =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectSet, path),
@@ -1526,13 +1602,13 @@ export const api = {
    * the registry. `builtins` keeps a switched-off default in the list, flagged
    * `enabled: false`, so Settings can still show that row and its switch.
    */
-  subagentCatalog: () =>
+  subagentCatalog: (query?: { sessionId?: string; mode: string }) =>
     invoke<{
       subagents: SubagentDefinition[];
       builtins: Array<SubagentDefinition & { enabled: boolean }>;
       diagnostics: string[];
       projectPath: string | null;
-    }>(IPC.invoke.subagentCatalog),
+    }>(IPC.invoke.subagentCatalog, query),
   createUserSubagent: (subagent: UserSubagentInput) =>
     invoke<{ subagent: UserSubagentRecord }>(IPC.invoke.subagentCreate, subagent),
   updateUserSubagent: (id: string, subagent: Omit<UserSubagentInput, "id">) =>
@@ -1592,32 +1668,7 @@ export const api = {
    * entry existence, with titles resolved for the active locale (ADR 0104).
    */
   listPluginViews: () => invoke<PluginViewMeta[]>(IPC.invoke.pluginViews),
-  /** Create or reuse the view's web contents. Does not show it. */
-  pluginViewOpen: (
-    pluginId: string,
-    viewId: string,
-    extra?: { sessionId?: string; location?: string; tabId?: string; selection?: string },
-  ) => invoke(IPC.invoke.pluginViewOpen, { pluginId, viewId, ...extra }),
-  pluginViewClose: (pluginId: string, viewId: string, extra?: { sessionId: string; tabId?: string }) =>
-    invoke(IPC.invoke.pluginViewClose, { pluginId, viewId, ...extra }),
-  pluginViewSetBounds: (bounds: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }) => invoke(IPC.invoke.pluginViewSetBounds, bounds),
-  pluginViewSetVisible: (
-    pluginId: string,
-    viewId: string,
-    visible: boolean,
-    sessionId?: string,
-  ) =>
-    invoke(IPC.invoke.pluginViewSetVisible, {
-      pluginId,
-      viewId,
-      visible,
-      sessionId,
-    }),
+  ...createPluginViewApi(invoke),
   marketRefresh: (force = true) =>
     invoke<{
       providerId: string;
@@ -1796,8 +1847,15 @@ export const api = {
       ...(sessionId ? { sessionId } : {}),
       ...(options?.allowDirectory ? { allowDirectory: true } : {}),
     }),
-  composerCommands: () =>
-    invoke<{ commands: ComposerCommand[] }>(IPC.invoke.composerCommands),
+  /**
+   * The merged `/` source. `mode` asks for that mode's private skills too, so a
+   * mode switch in the composer shows the skills the new mode actually offers.
+   */
+  composerCommands: (query?: { mode?: string }) =>
+    invoke<{ commands: ComposerCommand[] }>(
+      IPC.invoke.composerCommands,
+      query?.mode ? { mode: query.mode } : undefined,
+    ),
   setWorkPanelReservation: (width: number) =>
     invoke<{ requested: number; reserved: number }>(
       IPC.invoke.windowSetWorkPanelReservation,

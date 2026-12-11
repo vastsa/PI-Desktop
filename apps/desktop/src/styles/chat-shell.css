@@ -12,6 +12,9 @@
   thread width.
 */
 .message-row.user .message-bubble {
+  /* A user prompt is reply surface too: same family and body type scale. */
+  font-family: var(--font-reply);
+  --font-scale: var(--font-scale-reply);
   width: max-content;
   max-width: 100%;
   border-radius: var(--radius-lg-plus);
@@ -29,12 +32,10 @@
 }
 
 .drag {
-  --window-drag-region: drag;
   -webkit-app-region: drag;
 }
 
 .no-drag {
-  --window-drag-region: no-drag;
   -webkit-app-region: no-drag;
 }
 
@@ -442,7 +443,6 @@
   cursor: col-resize;
   touch-action: none;
   user-select: none;
-  --window-drag-region: no-drag;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -542,7 +542,6 @@
     calc(4px - var(--minimap-marker-count) * 0.05px),
     2px
   );
-  --window-drag-region: no-drag;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

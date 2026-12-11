@@ -511,6 +511,31 @@ export const RACP_DEFAULT_LIMITS: RacpLimits = {
   maxOpenTerminalsPerSession: 2,
 };
 
+/**
+ * The user-facing per-session queue depth.
+ *
+ * `RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession` stays the default, so an
+ * installation that never touched the setting keeps the released behaviour. The
+ * persisted override is clamped here — the same shape as the paste threshold —
+ * because the renderer row and the Host normalizer both read it and must not
+ * drift into admitting more turns than the Host will queue.
+ */
+export const MIN_QUEUED_TURNS_PER_SESSION = 1;
+export const MAX_QUEUED_TURNS_PER_SESSION = 50;
+
+/** Clamp the configured queue depth; an unusable value reads as the default. */
+export function normalizeMaxQueuedTurnsPerSession(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < MIN_QUEUED_TURNS_PER_SESSION ||
+    value > MAX_QUEUED_TURNS_PER_SESSION
+  ) {
+    return RACP_DEFAULT_LIMITS.maxQueuedTurnsPerSession;
+  }
+  return value;
+}
+
 export const RacpPolicySchema = Type.Object({
   remoteMaxPermissionMode: RacpPermissionModeSchema,
   applyCeilingToPairedDevices: Type.Boolean(),
@@ -826,14 +851,25 @@ export type RacpCeilingInput = {
 };
 
 /**
+ * The ceiling the Host must hold a remote-initiated turn to, or `undefined`
+ * when the principal is exempt. Host-core applies it to every tool decision
+ * of that turn, against the session mode current at the decision.
+ */
+export function remotePermissionCeiling(
+  input: Omit<RacpCeilingInput, "sessionMode">,
+): RacpPermissionMode | undefined {
+  const exempt =
+    (input.pairedDevice && !input.policy.applyCeilingToPairedDevices) || input.approverOverride;
+  return exempt ? undefined : input.policy.remoteMaxPermissionMode;
+}
+
+/**
  * The mode a remote-initiated turn actually runs under: the lower of the
  * session mode and the ceiling, unless the principal is exempt.
  */
 export function effectiveRemotePermissionMode(input: RacpCeilingInput): RacpPermissionMode {
-  const exempt =
-    (input.pairedDevice && !input.policy.applyCeilingToPairedDevices) || input.approverOverride;
-  if (exempt) return input.sessionMode;
-  const ceiling = input.policy.remoteMaxPermissionMode;
+  const ceiling = remotePermissionCeiling(input);
+  if (!ceiling) return input.sessionMode;
   return PERMISSION_MODE_RANK[input.sessionMode] <= PERMISSION_MODE_RANK[ceiling]
     ? input.sessionMode
     : ceiling;

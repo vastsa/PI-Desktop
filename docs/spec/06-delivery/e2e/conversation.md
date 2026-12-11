@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-SUBAGENT-styles
+
+Start two delegates in a local session with the default **Topology** style.
+Select **Single rows** in Conversation settings and verify each `Task` renders
+exactly one compact card with avatar, status, model and description, not an
+expandable tool row. No strip appears above the composer in either style. Open a
+card to inspect its delegate in the Work panel. Enable reduced motion: the
+running avatar still has a distinct ring, without rotation.
+
+Switch sessions and back to verify isolation. Stop one delegate while the other
+and the coordinator continue, then stop the rest separately from the parent.
+In **Single rows**, the settled cards and their records remain available without
+Stop actions. Lifecycle tool rows stay unchanged. Switch back to **Topology**
+to restore the fan-out presentation; check the saved choice across a restart.
+
+Coverage: `apps/desktop/test/subagent-conversation-user-path.test.mjs` and
+`node scripts/e2e-subagent-stop.mjs` with a local streaming fixture. Set
+`PI_SUBAGENT_SCREENSHOT_DIR` to retain captures.
+
 ## E2E-JARVIS-local-voice-control
 
 Verify authenticated MCP start through the real trusted renderer, preserving the
@@ -70,6 +89,28 @@ Click the production Composer Stop button for a Native Pi source. Let abort succ
 > Scenario template, gates, and traceability live in the plan.
 
 ## E2E-FILE-LINES — File Manager selections in Composer
+
+For a compatible File Manager, drag a regular file from its tree to the real
+Composer across the two Electron web contents. Check that one removable file
+card appears without sending or copying bytes, existing draft text survives,
+and the source file remains in place. Cancel with Escape and drop outside the
+Composer. Neither action may add a card. Start a new drag after each attempt
+and verify it can still add the correct file. The Host regression test also
+starts two drags before redeeming either and checks that each token resolves
+only its own file once. Repeat on a local secondary project
+folder and verify native OS file drops and local tree moves still work. In a
+blocked Composer, verify the target stays inactive. Switch to an isolated
+worktree session and confirm dropping a file from the project checkout leaves
+the draft untouched. While a drop waits for the Host session read, switch
+from A to B and back to A. The old drop must not add a card or leave a stored
+reference. A new drag in A must still work. The race is covered deterministically
+by `file-manager-composer-drag.test.mjs`.
+
+On macOS, set `PI_FILE_MANAGER_TEST_NATIVE_DRAG=1` for the installed-package
+journey below. It uses the real side-panel launcher and native mouse input;
+the isolated fixture must be foregrounded and allowed to post events.
+`PI_FILE_MANAGER_DRAG_EVIDENCE_DIR` optionally captures the window before
+and after the drop and the resulting Composer card.
 
 Install the File Manager normally. In a temporary local project, open a source
 file with two distinct lines and select both. Verify **Add to chat** adds one
@@ -412,8 +453,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   image checkbox. Cancel once, repeat and Save, then reopen settings and editor.
 - **Expected:** Cancel preserves both configurations. Save removes the model and
   its image candidate and clears the image default, even when another image
-  candidate remains on this or another provider. The settings summary therefore
-  shows the unavailable state until the user explicitly chooses a new default.
+  candidate remains on this or another provider. The image model row remains
+  visible: it shows **Not configured** with a picker when another candidate is
+  runnable, or an empty-state hint without a picker when no candidates remain.
   An unaffected chat default stays unchanged; a removed chat default still falls
   back to the first configured model. Reload preserves results.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
@@ -425,27 +467,30 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Preconditions:** Isolated desktop profile and workspace, built image feature,
   local chat and OpenAI Images HTTP fixtures; no live provider credentials.
 - **Steps:** Open Models settings with no image model configured; verify the image
-  summary row is absent. Open a provider's Advanced model settings and verify
-  **Set as image model** is grouped with the image/document attachment
-  capabilities and can be checked for multiple models. Save, use the image
-  summary menu to choose one marked model as the default, then submit a
-  two-image request through the composer and edit the first output through a
+  model row shows the no-candidates hint without a picker. Open a provider's
+  Advanced model settings and verify **Set as image model** is grouped with
+  the image/document attachment capabilities and can be checked for multiple
+  models. Save, choose a marked model from the image summary menu, then submit
+  a two-image request through the composer and edit the first output through a
   follow-up message. Collapse tool details.
-- **Expected:** After saving, the image summary appears with a 12px default-row
-  gap and lists all marked candidates, the selected default is changeable
-  without changing the chat default, decoded image previews stay outside
-  collapsed process details, multipart source upload is used for editing,
+- **Expected:** After saving, the image summary keeps its 12px default-row gap
+  and lists all marked candidates in the picker. Changing the image default does
+  not change the chat default, decoded image previews stay outside collapsed
+  process details, multipart source upload is used for editing,
   originals are preserved, and no image HTTP request occurs while unconfigured.
-- **Settings interactions:** The unconfigured state renders no image summary.
-  Mark candidates in the attachment capability group, save, and select one
-  from the summary menu. An existing missing/disabled candidate shows only
-  Currently unavailable. Covered in `scripts/e2e-image-generation-ui.mjs`.
+- **Settings interactions:** Mark candidates in the attachment capability group,
+  save, and select one from the summary menu. A missing or disabled default
+  shows **Currently unavailable**; another runnable candidate remains selectable.
+  When all marked models are unavailable, the row still shows **Currently
+  unavailable**, without a picker. Covered in `scripts/e2e-image-generation-ui.mjs`
+  and `apps/desktop/test/image-generation-row-empty-state.test.mjs`.
 - **Image model deselection (#826):** With one provider and one model marked
   for images, uncheck it in the provider editor. Cancel must preserve the image
   default; Save must clear both its candidate and default binding. Reopen settings
-  and the editor: the image row stays hidden, the checkbox stays unchecked, and
-  the model can be selected as the chat default. Covered in English and Chinese
-  by `scripts/e2e-image-generation-ui.mjs` with an API-boundary fixture.
+  and the editor: the image row shows the no-candidates hint without a picker,
+  the checkbox stays unchecked, and the model can be the chat default. Covered
+  in English and Chinese by `scripts/e2e-image-generation-ui.mjs` with an
+  API-boundary fixture.
 - **Conversation selection:** Every marked image provider/model is absent from
   default and Composer candidates. Other providers retain same-ID models. An
   existing session pinned to any marked image binding is rejected before
@@ -489,17 +534,24 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Steps**: 1) Leave Enter-to-send enabled. Type a draft and press Enter.
   2) Disable Enter-to-send in Settings. 3) Type a second draft and press
   Cmd/Ctrl+Enter. 4) Press Enter and Shift+Enter in a third draft, then
-  Shift+Enter at the end and type one character.
+  Shift+Enter at the end, then type one character and press ArrowDown once.
 - **Expected**: Step 1 sends. After the setting is off, Cmd/Ctrl+Enter sends;
   plain Enter and Shift+Enter insert newlines and do not send. IME composition
-  and an open autocomplete menu still take precedence over send. The character
-  typed on the empty last line stays on that line.
+  and an open autocomplete menu still take precedence over send. The composer
+  grows by exactly one line per newline, the caret stays on the new empty line
+  instead of resolving to a neighbouring one, ArrowDown cannot move it below
+  that line, and the character typed there stays on it.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md` §11.5,
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
 - **Milestone**: M2
-- **Status**: Source-level regression (`composer-ime.test.mjs`); full UI
-  keyboard journey remains Draft. Protocol smoke does not dispatch key events.
+- **Automation**: `pnpm test:e2e:composer-tail-line` mounts the production editor in
+  Electron. Type three lines, click the end of line one, insert one break, click
+  each painted line, then type and backspace at the end. Check the exact draft,
+  line geometry, selection and caret, including an empty last line, consecutive
+  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit. On a disposable desktop with
+  its own empty clipboard, add `--isolated-clipboard` to check native copy as well.
+  The full Settings-to-send journey remains Draft; this lane needs no provider.
 
 ## E2E-008e: Host speech transcribe and speak
 
@@ -697,15 +749,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   ten seconds before its first tool call.
 - **Steps**: 1) Send a prompt and let the reply stream for ~5 s. 2) Quit the
   app (Cmd+Q / tray Quit) mid-stream, relaunch, and open the session. 3) Repeat
-  the send, then kill the agent sidecar process mid-stream and observe the
-  transcript. 4) Repeat the send, press Stop mid-stream, then reopen the
+  the send, then kill the agent sidecar process mid-stream or during a tool
+  call. Repeat with the session in the background and reselect it. 4) Repeat
+  the send, press Stop mid-stream, then reopen the
   session from the sidebar and inspect `sessions/<id>.jsonl` and
   `sessions/<id>.inflight.json`. 5) Repeat the send and let it finish normally.
 - **Expected**: 2) The session shows the user prompt followed by the streamed
   text up to at most 1.5 s before the quit, as an `aborted` assistant row under
   an `aborted` turn; nothing earlier in the session is missing or truncated. 3)
-  The streaming row settles to `aborted` in place with its text, the same row
-  is present after a reload, and no `.inflight.json` remains. 4) The partial
+  The streaming row settles to `aborted` in place with its text. The session
+  timer, running badge, and tool spinner stop, and a localized crash error
+  appears. The recovered reply and one crash card remain after a reload, and
+  no `.inflight.json` remains. A queued follow-up runs on the restarted
+  sidecar and appears after the crash card on reload. 4) The partial
   reply is visible immediately after Stop and after reopening; the transcript
   file was not rewritten (its earlier lines are byte-identical) and the
   checkpoint file is gone once the aborted final row landed. 5) The completed
@@ -779,19 +835,24 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session-message-outbox.dead-letter.json` holds that key with its payload and
   error, and that `session-message-outbox.json` drops below the cap. 5) Restart
   the app and confirm the quarantined append is not replayed. 6) Optional:
-  delete the failing session and confirm its dead letter is dropped.
+  delete the failing session and confirm its dead letter is dropped. Repeat in
+  an isolated profile with a process exit immediately before and immediately
+  after the dead-letter rename. Reopen and enqueue a new snapshot with the
+  same key.
 - **Expected**: The failing append is paused four times with a growing backoff
   and quarantined on the fifth consecutive failure, then skipped. Later
   appends from every session drain, no enqueue is rejected with `outbox is
   full`, and the queued outbox file empties. The dead letter survives a
-  restart without being replayed.
+  restart without being replayed. At either interruption point the rejected
+  snapshot is archived once, and the new snapshot still reaches the host.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, ADR 0041, D318, D444, D597, D656
 - **Acceptance**: F (persistence)
 - **Milestone**: M2
-- **Status**: Unit-covered (`persistence-outbox.test.mjs` bounded retry,
-  quarantine, dead-letter persistence and cap tests); desktop journey
-  outstanding
+- **Status**: Bounded retry, dead-letter retention and capacity are covered by
+  `persistence-outbox.test.mjs`. Process interruption and filesystem errors
+  are covered by `persistence-outbox-quarantine.test.mjs`. The full desktop
+  journey is outstanding.
 
 ## E2E-SESSION-outbox-empty-snapshot-is-atomic
 
@@ -1523,7 +1584,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
   command/file hint includes `/` and `@`. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
-  Skills group at the bottom. Selecting a Skill inserts `/skill:<id>`; sending
+  Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
+  verify the editor has one atomic Skill node, deletion removes the whole node,
+  and native undo restores it. The node serializes to `/skill:<id>` without an attachment; sending
   it keeps the typed command chip visible and the model calls `Skill` with the
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed
@@ -1709,6 +1772,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M2
 - **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
   `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
+
+For the large-scratch variant, give a disposable session a scratch tree with
+many small files. Delay the Host deletion response to verify that the same
+row displays a localized deleting label and refuses repeated deletion. Confirm
+that the row leaves after acknowledgement and that another Host read responds
+while the detached scratch tree is physically removed. Restart with a detached
+tree left on disk and verify that the Host resumes its cleanup.
 
 ## E2E-021a: Rename session title persists without changing activity
 
@@ -1973,9 +2043,8 @@ this does not claim an installed full-app settings journey.
   reports `Running`, `Finished`, `Stopped`, or `Failed` with failure and stop
   outranking a normal finish, reads `Thinking` while the live step is reasoning,
   never repeats the current command, and omits the duration when none was
-  recorded. When `Show thinking` is off, no completed reasoning row renders; only
-  the live TextShimmer `Thinking` indicator remains while reasoning streams, and
-  turning it back on restores the completed rows. Parent, child and sibling
+  recorded. With `Show thinking` off, only the live `Thinking` status and its
+  excerpt appear. Turning it back on reveals the completed reasoning rows. Parent, child and sibling
   choices are independent; closing/reopening a parent preserves descendants, and
   streaming/completion does not override user-owned choices. Retained-pane
   remounts preserve choices; renderer restart reapplies defaults while tool names,
@@ -3368,9 +3437,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   paste a screenshot and a large text selection.
 - **Expected**: Native disk files retain original paths and exact byte sizes;
   removable inline cards show human-readable size. No source contents cross
-  paste IPC or enter scratch/content-addressed snapshots. Small and large disk
-  files use the same reference flow; screenshots and generated text retain their
-  existing scratch/image behavior. Dispatch refreshes size, preserves metadata
+  paste IPC or enter scratch/content-addressed snapshots. Small and large
+  non-image disk files use the same reference flow. Native raster image files
+  within the import bounds (for example a screenshot tool's temporary PNG) are
+  copied into session scratch, attach as image chips and reach vision models as
+  image bytes even after the source is deleted; oversized images and SVGs keep
+  the reference flow. Screenshots and generated text retain their existing
+  scratch/image behavior. Dispatch refreshes size, preserves metadata
   through messages and model history, and clearly rejects unavailable or
   redirected sources. Forged ids/paths, another project and remote contexts are
   refused. Agent reads use normal permissions; referencing an external file does
@@ -3383,7 +3456,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   drives real React hooks, native disk-backed `File` objects, preload IPC,
   selection tokens, reference registration, prompt preparation and Composer
   history. A sparse 64 MiB + 1 byte source and a small file outside the project
-  retain size cards without renderer byte reads or scratch writes. The fixture
+  retain size cards without renderer byte reads or scratch writes, while a
+  native PNG in the same selection is imported to scratch and prepared as inline
+  image data. The fixture
   edits the large source before send and verifies refreshed size in model context.
   A second Electron process recalls the stored metadata and dispatches through
   the persisted reference records. Native clipboard metadata and provider
@@ -3393,6 +3468,16 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   Restore the saved selection before focusing the original control so selection
   updates cannot steal its final focus. Stale session/project previews restore
   neither focus nor selection (`composer-image-preview-focus.test.mjs`).
+- **Native pasteboard coverage (macOS)**: `pnpm test:e2e:composer-paste-image-file`
+  runs the built Desktop with a real Host, agent sidecar and preload IPC, writes
+  a temporary PNG outside the project to the general pasteboard as a file URL
+  (the PixPin/Finder shape from issue #2529), and pastes with a real paste
+  command. It asserts an image chip, deletes the source before send, then
+  verifies the local vision-capable Chat Completions fixture receives the exact
+  PNG as an `image_url` part with no local file reference context, and that the
+  transcript stores `attachments/<sha256>`. Only the model endpoint is a local
+  fixture. The pasteboard is shared with the desktop session, so the script
+  retries a paste only when Chromium saw an empty pasteboard.
 
 ## E2E-COMPOSER-deep-file-mentions: `@` reaches deep files in a large workspace
 
@@ -3714,6 +3799,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the candidate Electron gate per `AGENTS.md` §16 before landing, and validate
   additional OS/hardware combinations and real conversations manually.
 
+## E2E-CHAT-compaction-summary: Inspect a checkpoint in the transcript
+
+- **Preconditions**: A session has two summarized checkpoints, a retained-tail
+  fallback and an unsummarized checkpoint. A live mark starts without text.
+- **Steps**: Open the two summaries by pointer and keyboard. Scroll a long
+  summary while pinned and while reading older messages. Press Escape inside
+  one panel. Supply text for the live mark through normal session hydration,
+  then leave and revisit the session. Repeat in light and dark themes.
+- **Expected**: Only usable text has a disclosure. Each button controls its own
+  labelled Markdown panel; closing one returns focus without closing the other.
+  Recorded metadata is shown without placeholders. Inner scrolling does not
+  steal the transcript's position, and all summaries are collapsed on return.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.4a; `04-ux/09-interaction-patterns.md` §3A.
+- **Acceptance**: C (conversation), Quality (keyboard and scroll behavior).
+- **Milestone**: M5.
+- **Status**: Automated by `node --test apps/desktop/test/compaction-summary-user-path.test.mjs`.
+
 ## E2E-164: Context compaction preserves the active task boundary
 
 - **Preconditions**: A provider fixture can complete multiple sequential tasks,
@@ -4034,24 +4136,44 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   1. Reopen the session. Confirm the pasted image renders as a chip like any
      other attachment, continuing the body text instead of heading it, and that
      hovering or focusing it reveals its preview card.
-  2. Click the chip. Confirm the host files viewer opens on that
+  2. Click the chip. Confirm the image viewer opens on that attachment, with
+     previous/next over the message's other image attachments. Choose Preview in
+     the side panel and confirm the host files viewer opens on that
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
      outside-root path does not load file bytes.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
+  5. Right-click the inline workspace image; choose Copy image, then
+     Download image.
+  6. Click the inline workspace image, click the image in the viewer, then
+     click the dimmed area beside it. Press Enter on the image and Escape.
+     In the same reply add `![cat](https://example.com/cat.png)`; click it
+     and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
-  - Clicking a resolved image chip opens the host `file:` tab, not the OS
-    handler.
+  - Clicking a loaded image chip or inline image opens the zoom viewer over
+    that message's images instead of the side panel; Preview in the side
+    panel opens the host `file:` tab, not the OS handler. A chip whose image
+    did not load still opens the file directly.
+  - Copy image places a PNG on the system clipboard; Download image saves
+    `pixel.png`. The file actions follow in the same menu.
+  - The viewer floats over the dimmed conversation. Clicking the image keeps
+    it open; clicking beside it or pressing Escape closes it, and focus
+    returns to the image. The remote
+    image shows in the viewer with Open in browser only (no copy, download,
+    or reveal), and Open in browser follows the Link open destination. A click
+    on a linked image opens the viewer without following the wrapping link.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `04-ux/08-component-spec.md` §8.3, ADR 0172, `08-meta/decisions-log.md` (D334)
 - **Acceptance**: C (conversation & stream), D (workspace), Security, Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`fs-panel-guard.test.mjs`,
-  `message-image-display.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
+  `message-image-display.test.mjs`); the viewer steps (2, 6) run against the
+  real transcript rows in Electron with an IPC-boundary fixture
+  (`transcript-image-viewer-user-path.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
 
 ## E2E-218: An installed Composer transform preserves inline attachment chips
 
@@ -4116,10 +4238,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   successful empty response; no live credentials are required.
 - **Steps**: 1) Deliver a task through the real Host collaboration ledger and
   sidecar, read its successful result, and complete the coordinator summary.
-  2) Resolve the queued completion callback through the production Main input
-  resolver and run the recipient against an empty SSE response. 3) Run another
-  human request, copied completion framing, a ledger task, and a ledger message
-  against empty responses on the same recipient runtime.
+  2) Claim the completion by dispatch key; run the recipient against an empty SSE
+  response. 3) Run another human request, copied completion framing, a ledger
+  task, and a ledger message against empty responses. 4) Keep a parent turn
+  open, settle two compatible worker deliveries, then end the parent turn and
+  claim the queued reports. Dispose the recipient runtime and ask a follow-up.
 - **Expected**: The original result remains unchanged. The completion has one
   provider request, no error, one terminal lifecycle, completed ledger status,
   and no acknowledgement callback. Each ordinary input still retries once and
@@ -4129,6 +4252,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   on a tool batch, keeps it across a provider retry, revokes it once accepted
   user steering enters the context, and keeps the accepted silence out of the
   runtime entries and pi transcript state.
+  The two queued receipts produce one queue preview, one parent input and one
+  actual turn. The live request and restored history show the same ordered
+  worker reports as plain text without transport IDs. Each receipt remains
+  independently queryable and linked to its own originating delivery.
 - **Specs linked**: `03-runtime/02-agent-runtime.md` §5e,
   `03-runtime/08-error-codes.md`, ADR 0239 (D446 amendment)
 - **Acceptance**: C (conversation & stream), D (provenance), Quality
@@ -4173,6 +4300,30 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6+
 - **Status**: source-contract and projection tests are automated; rendered
   pointer/keyboard validation remains runner validation
+
+## E2E-SESSION-collaboration-sidebar: Open a worker from its creator
+
+- **Preconditions**: A retained project has a creator, an idle worker, a failed
+  worker and a worker waiting for permission. A second project and temporary
+  chats also have creator/worker pairs. No plugin has opted in initially.
+- **Steps**: Enable a loaded opt-in scoped to the first project. In its history,
+  inspect the folded counts and open the permission-waiting worker directly.
+  Use the disclosure with the keyboard; selecting the creator must still open
+  the creator. Pin a worker or its creator; page through Recent with the creator
+  initially outside its limit. Switch to global scope, then disable the plugin,
+  including while a list read is still in flight.
+- **Expected**: Only same-page, unpinned, in-scope pairs nest, one level deep;
+  each session occurs at most once per list. Counts distinguish failed from
+  waiting workers. Shortcuts open the correct session, and selecting a group
+  member reveals its group. The second project and temporary chats remain flat
+  until covered. Pins retain direct access; an independently visible worker
+  stays reachable when its creator is pinned, filtered or outside the page.
+  Disabling restores the flat rows and their selection immediately; no stale
+  reply restores the group and no new collaboration-list reads are issued.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.6
+- **Automation**: `apps/desktop/test/sidebar-collaboration-user-path.test.mjs`
+  (renderer interaction with fixture IPC); bounded and malformed relationship
+  cases are covered by `apps/desktop/test/sidebar-collaboration.test.mjs`.
 
 ## E2E-222: Remote turn streams ordered durable events and live deltas
 
@@ -4565,11 +4716,15 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   answer; the `Show thinking` preference on and off; the `Transcript display`
   preference at Flat, Commands first, and Fully folded; a restart with saved
   settings; legacy message-level transcript search targets.
-- **Steps:** Confirm a live active group starts open, let that same turn finish
-  without interacting, and confirm the process closes so only the final answer
-  (and any error or pending-action surface) remains. Reopen it and confirm a
-  every settled group folded and every finished reasoning row folded, and that
-  each group header names the actions it contains plus the call count
+- **Steps:** In Commands first and Fully folded, start with an expanded current
+  group. Advance past a progress paragraph into another group while the turn is
+  still active. Verify that the previous group folds and the current group
+  remains open. Repeat with a running tool left behind in the previous group; it
+  stays open until that tool settles. Let the turn finish without interacting
+  and confirm the process closes so only the final answer (and any error or
+  pending-action surface) remains. Reopen it and confirm every settled group
+  and finished reasoning row starts folded, and that each header names the actions
+  it contains plus the call count
   (`搜索并读取文件 · 12 次操作`). Confirm tool and search payloads stay closed.
   Turn `Auto-fold finished groups` off and confirm every settled group opens
   whatever its size, then turn it back on; turn `Auto-fold finished thinking`
@@ -4588,11 +4743,14 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   disclosure lists tools, commands, thinking and progress in transcript order,
   and tool details stay collapsed. In every mode confirm the turn renders exactly
   one outer disclosure and that closing it hides, then reopening restores, the
-  rows under it. Turn `Show thinking` off and confirm no completed reasoning row
-  remains and only a live whole-run TextShimmer `Thinking` indicator appears
-  while reasoning streams, with no spinner, pulsing dot or per-character
-  animation and a static presentation under reduced motion; turn it back on and
-  confirm the completed rows return. Select each `Transcript display` value,
+  rows under it. Stream one partial reasoning block, then finish it and send
+  several more blocks inside the same 100 ms window. Inspect the header at the
+  first deadline. Toggle `Show thinking` off while the turn is still reasoning,
+  click the compact status, and verify that tools keep their controls. Let the
+  turn settle with a partial block remaining, then turn the preference back on
+  and expand the final Thinking row. Repeat with a reasoning-only turn to check
+  the empty process and with reduced motion to check the static excerpt.
+  Select each `Transcript display` value,
   restart, and confirm it persists; remove the saved value and confirm it
   defaults to Fully folded. Confirm the header reads running, finished, stopped,
   or failed for each case, names compaction and recovery while those stages are
@@ -4621,10 +4779,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   stay inside their groups and only ordinary assistant progress text splits a
   group, so the middle progress paragraph ends the preceding group and the
   following activity starts a new one. A group appears only with at least two
-  visible items; a singleton has no group. Every group stays open while its turn
-  runs; after completion both nested levels fold, so every settled group and
-  every reasoning row that is no longer streaming starts closed, whatever the
-  group's size. Only the reasoning a live turn is still streaming starts
+  visible items; a singleton has no group. An untouched group folds when it is
+  no longer current and has no running tool, search, or delegation, even before
+  the turn ends. Finished reasoning also starts closed. Only the reasoning a
+  live turn is still streaming starts
   expanded when `Show thinking` is on, and a group does not inherit open state
   from the reasoning inside it, so folding a group hides expanded reasoning.
   Turning off `Auto-fold finished groups` opens every settled group; turning off
@@ -4643,9 +4801,15 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   only status, duration and direct tool/search count, with the caret immediately
   after the tool count, a hairline under the row, text-colour-only hover, and no
   issue count. Nested group headers and run rows share the turn header's left
-  edge. When `Show thinking` is off, no completed reasoning row renders, and only
-  the live whole-run TextShimmer `Thinking` indicator remains while reasoning
-  streams; turning it back on restores the rows. No item payload opens itself
+  edge. The Thinking header changes only after a full 24-code-point block and
+  one 100 ms window, showing the latest full block with a leading ellipsis when
+  earlier reasoning was omitted. Each commit rises once, with a static pass
+  under reduced motion. Turning `Show thinking` off leaves the current excerpt
+  as a status with no caret or click action and hides the other reasoning rows in
+  place. Tool rows remain available. Settling hides all reasoning with the
+  preference off and an empty process takes no space. Turning it back on restores
+  the disclosures, the final static excerpt including the partial tail, and the
+  full reasoning body when opened. No item payload opens itself
   except the display mode's Thinking default: a tool/search row stays closed until
   the user opens it.
   Parent/child/sibling states remain independent, pane-owned user choices survive
@@ -4665,15 +4829,16 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   group presentation only; precise item-level transcript search targeting is out
   of scope and keeps the existing message-level search behavior.
 - **Automation:** `pnpm test:e2e:transcript` covers the command-first and
-  fully-folded layouts, active-to-completed process disclosure behavior, the
-  automatic folding and reading-hold transitions, and the activity issue
+  fully-folded layouts, group-to-group handoff while the turn continues,
+  active-to-completed process disclosure, automatic folding and reading holds,
+  batched reasoning excerpts and preference transitions, and the activity issue
   counter's inline layout at 320/800px and 100%/150% zoom in English and
   Simplified Chinese; `pnpm test:e2e:transcript-disclosure` verifies manual-open
   retention and viewport anchoring; `apps/desktop/test/turn-process.test.mjs`
   covers mode segmentation, `apps/desktop/test/activity-group-folding.test.mjs`
   covers the settled group defaults and the issue-counter contract,
   `apps/desktop/test/transcript-display-modes-ui.test.mjs` covers
-  the renderer's mode wiring, Thinking defaults and TextShimmer,
+  the renderer's mode wiring and Thinking defaults,
   `apps/desktop/test/turn-process-header.test.mjs` covers the top-level header's
   status/duration/tool-count composition and the absence of issue counts,
   `apps/desktop/test/turn-process-header-style.test.mjs` covers its hairline and
@@ -4811,12 +4976,12 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 ## E2E-IMAGES-result-download
 
 - **Preconditions:** Agent conversation with two successful generated PNGs and a local image fixture.
-- **Steps:** Verify one selected card and two adjacent thumbnails, download the first result, select and download the second, inspect the narrow chat layout, open the selected image in the full-window viewer, navigate both directions, zoom in, close with Escape, and inspect Show in folder.
-- **Expected:** The selected card and download target follow thumbnail selection. The selected thumbnail has a light gray ring, and switching loaded images keeps the card and viewer image present with stable fit dimensions throughout. Rapid reverse navigation cancels a pending decode. Both downloaded PNGs match their saved bytes and have safe filenames. Chat and viewer thumbnails remain reachable at narrow widths; viewer selection, zoom and focus restoration work, and the selected image remains selected in chat. The originals remain available. The folder action uses the contained file reveal path.
+- **Steps:** Verify one selected card and two adjacent thumbnails, download the first result, select and download the second, inspect the narrow chat layout, open the selected image in the full-window viewer, navigate both directions, zoom in, copy the selected image from the viewer button, right-click the viewer image and choose Copy image, press Cmd/Ctrl+C, right-click a card image and choose Copy image, close with Escape, and inspect Show in folder.
+- **Expected:** The selected card and download target follow thumbnail selection. The selected thumbnail has a light gray ring, and switching loaded images keeps the card and viewer image present with stable fit dimensions throughout. Rapid reverse navigation cancels a pending decode. Both downloaded PNGs match their saved bytes and have safe filenames. Chat and viewer thumbnails remain reachable at narrow widths; viewer selection, zoom and focus restoration work, and the selected image remains selected in chat. Every copy path places a PNG on the system clipboard; the card shows a copied toast and the viewer shows an inline copied status. The image menu appears above the viewer, not behind it. The originals remain available. The folder action uses the contained file reveal path.
 - **Specs:** 03-runtime/21-image-generation.
 - **Acceptance:** Result actions and image browsing work without changing image storage or preview access.
 - **Milestone:** Post-MVP.
-- **Status:** Download and viewer interactions automated by `scripts/e2e-image-chat.mjs`; folder reveal uses the existing contained IPC path.
+- **Status:** Download and viewer interactions automated by `scripts/e2e-image-chat.mjs`; folder reveal uses the existing contained IPC path. Copy payload selection and PNG re-encoding are unit-tested in `apps/desktop/test/image-clipboard.test.mjs`, and the image menu in `apps/desktop/test/generated-image-context-menu.test.mjs`; the clipboard step itself is manual.
 
 ## E2E-CHAT-parenthesized-url: Complete URLs in user messages
 
@@ -4879,6 +5044,7 @@ renderer's durable transcript reads. No real model or provider is contacted.
 | --- | --- |
 | `/compact` typed while `composer/commands` fails | The submission is refused with `chat.slashCommandSourceUnavailable`, the draft survives, and no prompt reaches the session. The failed read is not cached, so the next submit retries it. |
 | A warm command source | A builtin still dispatches locally, while a template and an unknown alias still travel as prompt text. |
+| Submit `/compact` in an idle session while the summary response is delayed | The composer clears the command while compaction is running. A next prompt typed during compaction survives completion. |
 | A manual compaction that outlives its transport deadline | The host re-reads the durable compaction record and reports success when a new checkpoint landed, logs the mismatch, and rethrows the timeout when none did. A verdict the sidecar reported itself is never reconciled. |
 | A transcript window that reads empty for a session with history | The selection re-reads once, keeps the snapshot the user already has, and otherwise reports `chat.sessionTranscriptEmpty`; the empty page is never cached, so hover prefetch cannot re-serve it. |
 
@@ -5072,3 +5238,55 @@ Build two actual runtimes with identical configuration and different scratch dir
 - With a side-question plugin, verify the quote preview can be removed
   atomically and the first explicitly sent prompt contains only the excerpt
   and the new question. The main conversation and its input remain intact.
+
+## E2E-CHAT-long-user-message-preview
+
+- **Steps**: Send a six-line message and a seven-line message. Expand the
+  longer message, then collapse it. Narrow the conversation until an
+  otherwise short message wraps beyond six lines. Search for content after
+  line six. Copy or edit the message, then restart the app.
+- **Expected**: Six lines or fewer have no button. Longer text starts folded
+  with a six-line preview, a bottom fade, and a centered text-and-chevron
+  button. Search reveals the matching message. Copy and edit use the full
+  text, and restart restores the default.
+- **Specs linked**: `04-ux/08-component-spec.md`
+- **Status**: Renderer interactions and resize covered by
+  `apps/desktop/test/subagent-conversation-user-path.test.mjs`.
+
+## E2E-CHAT-large-session-isolation
+
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page. Stop the Host and leave an interrupted
+  checkpoint append in the compacted session and an interrupted message
+  append in the uncheckpointed session. Restart the Host, append a prompt to
+  each session, and continue with a fresh sidecar. The provider receives the
+  preceding valid checkpoint summary, recent Unicode content, and a single
+  copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.
+
+## E2E-CONV-COMPOSER-FUNCTIONAL-PLACEHOLDER: Composer placeholder runs functional hints and throttled metrics
+
+- **Preconditions**: A provider/model is configured, the composer draft is empty, and the plugin launcher shortcut is available.
+- **Steps**: 1) With no active turn, observe the composer placeholder over several rotation intervals and confirm it cycles through the resolved plugin-launcher shortcut, the launcher's purpose, and `/`/`@` guidance with a vertical motion. 2) Enable reduced motion and confirm the wording still changes without a visible long animation. 3) Send a prompt that streams output and observe the placeholder while the draft stays empty. 4) Confirm assistant rows carrying the Host-assigned `turn_...` id show TTFT and TPS, TPS updates no more than once per second, and estimated TPS is labeled when exact output usage is unavailable. 5) Complete or stop the turn and switch to another session; confirm no stale metrics remain. 6) Type into the draft and confirm the placeholder is hidden.
+- **Expected**: The empty composer acts as a rotating functional guide while idle. While running, it immediately shows measured TTFT after the first assistant response, then shows TPS when the throttled sample is available; accessible placeholder text, locale copy, suggestion/Plan-revision precedence, and draft editing behavior are unchanged.
+- **Specs linked**: `docs/spec/04-ux/07-ui-design-system.md`, `docs/spec/04-ux/08-component-spec.md`
+- **Acceptance criterion**: C (composer)
+- **Milestone**: M6
+- **Status**: Documented (the Electron user-path regression test `composer-placeholder-metrics-user-path.test.mjs` verifies Host-assigned `turn_...` ids, immediate TTFT, one-second TPS sampling, and lifecycle clearing; source-contract coverage remains in `composer-placeholder-context.test.mjs`)

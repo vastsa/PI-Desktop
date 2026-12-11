@@ -128,6 +128,11 @@ marks high; a devkit test keeps the two lists equal), permissions
 declared but never used by the code, `contributes.skills` without
 `agent.prompt.inject` (the skills would be inert), and an empty `contributes`.
 
+`check` accepts `contributes.contextCards` with `ui.contextCards` and an
+ordinary `main`; a panel or renderer entry is not required. Out-of-bounds or
+unknown fields, duplicate group IDs and a missing grant declaration fail
+manifest validation, matching the Rust installer.
+
 `pack` writes `dist/<id>-<version>.piplug`, skipping `.git` and `node_modules`
 and root `dist/`, omits credential files with warnings, and prints the sha256. It runs `check`
 first and refuses to pack a plugin with errors. **Entries are stored

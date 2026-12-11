@@ -3,6 +3,64 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-SESSION-CONTEXT — Inspect the active conversation from one card
+
+- Enter an empty local conversation: no entry or popup, even with Git metadata.
+  Enter one with historical groups: entry only. Add a new file snapshot or an
+  explicitly refreshed plugin item: reveal once without stealing focus. Repeat
+  while editing or after manual collapse: indicate new content without showing
+  the overlay or replaying it later. Measure the nav gap and unchanged
+  transcript/composer geometry at both widths.
+- Toggle groups independently; More / All must not double as disclosure. The
+  branch is a text label. No native commit history appears with extensions
+  disabled. With a compatible File Manager in a supported local repository,
+  verify its contribution lists recent commits; **All** opens Source Control →
+  History without a host dialog, and a row opens that commit in File Manager.
+- Seed more than 64 changed files. The preview reports the full count and its
+  action opens the session's right-side Review tab without a modal. The card
+  remains open. A file opens its latest recorded snapshots.
+- Seed seven subagents with running, failed and completed outcomes. Verify
+  distinct avatars and a running ring that stops animating with reduced motion.
+  Each row shows its model and recorded elapsed time, total tokens and output
+  speed where available. Only five and a half rows fit before inline scrolling;
+  the group has no All button. A row opens that delegate's recorded transcript.
+- Seed 23 collaboration sessions with a running session outside the preview.
+  Verify all 23 are in one group, the running session moves to the top, no All
+  button is present, and scrolling the 5.5-row list reaches a clickable last row.
+- A plugin group with `onAction` runs it directly via **All**; otherwise overflow
+  opens the host list with source, count, rows and available details and status.
+  A failing source/action leaves its peers usable. Closing a modal returns to
+  its original control. Opening Review or a delegate does not dismiss the card.
+- Test the card's Collapse chevron and toolbar toggle. Escape, outside pointer
+  and outside focus must not close it. Switch during reads/actions, change
+  scope, leave chat or select a remote/imported session: no stale data.
+- In Recent and Projects, assert nine other roots plus one creator and all of
+  its workers, including families larger than eight when in the discovery window.
+  Verify the expanded worker list scrolls after 6.5 rows and reveals a selected
+  worker below the fold. Start and settle multiple workers: the creator shows
+  running while any remain active, in both folded and expanded states. Check
+  load more, pin, orphan and disabled plugin.
+- Before opening any work panel, check eligible bundled Files and Browser chrome
+  prewarm without attachment, a session, location or access to workspace data.
+  Open two files and revisit one; preserve editor drafts and view identity.
+  Disabled/out-of-scope plugins stay inactive and slow loads cannot pop back.
+- Renderer path: `apps/desktop/test/session-context-user-path.test.mjs`.
+- Prewarm path: `apps/desktop/test/builtin-view-warmup.test.mjs` (eligibility)
+  and `apps/desktop/test/plugin-standby-user-path.test.mjs` (sandbox inertness,
+  two opens, retained draft, unload cleanup, cold load).
+- Plugin history routing: File Manager's `tests/electron/verify-history-location.cjs`.
+- Spec: [MainChat / Session context](../../04-ux/08-component-spec.md#session-context).
+
+## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#2607)
+
+- Leave Review selected and the dock collapsed in B. Open File Manager from the
+  launcher in same-project A. Return to B: the dock stays collapsed; expanding it
+  shows both tabs with Review still selected. No second launcher pick is needed.
+- Close the entry locally and switch twice: it stays closed there, not elsewhere.
+  Close the final entry in A. A fresh same-project C still gets the tab with a
+  collapsed dock; a session in another project does not.
+- Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
+
 ## E2E-SIDEBAR-upgrade-layout-recovery
 
 - In an isolated profile, retain two synthetic Projects and organize metadata.
@@ -22,13 +80,19 @@
 - **Preconditions:** Isolated Electron renderer with synthetic todos and a running
   task; production TaskDock, hook and store, with only host IPC stubbed.
 - **Steps:** Expand the dock, select Todo, select Background tasks, open its log,
-  switch to Todo and back. Repeat with completed todos.
+  switch to Todo and back. Repeat with completed todos. Then choose Todo, remove
+  every todo so the panel falls back to Background tasks without changing the
+  choice, open the log, and let the running task finish.
 - **Expected:** Only the selected panel appears. Todo contains no task rows,
   Stop control or log; Background tasks contains no checklist. The shared live
   count remains visible, switching never sends Stop, and the open log survives.
+  A read opened on the panel a remembered Todo fell back to stays a visible
+  read: the log stays on screen through the task ending instead of being
+  dropped mid-read.
 - **Entry:** `node scripts/e2e-task-dock-tabs.mjs`.
 - **Specs:** `03-runtime/03-tools-and-permissions.md`, shared task container.
-- **Acceptance:** Both switch directions preserve task state and log selection.
+- **Acceptance:** Both switch directions preserve task state and log selection,
+  and a fallback-panel read survives the task ending.
 - **Milestone:** Maintenance. **Status:** Automated renderer interaction test.
 
 ## E2E-SETTINGS-ai-tab-pickers-use-in-app-menus
@@ -302,6 +366,30 @@
 - **Status**: Unit-covered (`user-select.test.mjs`, `thinking-ui.test.mjs`,
   `markdown-prose-style.test.mjs`); full visual scenario Draft
 
+## E2E-060d: Assistant markdown follows logical alignment and list gutters
+
+- **Preconditions**: A completed assistant answer that includes an Arabic-only
+  paragraph, an Arabic unordered list, and an ordinary LTR ordered list;
+  Chromium available for `scripts/e2e-bidi.mjs`.
+- **Steps**: 1) Render the answer in the chat transcript. 2) Inspect computed
+  `direction` and `text-align` on the Arabic paragraph, list items, and a
+  heading. 3) Measure glyph placement under an inherited `text-align: left`
+  ancestor. 4) Measure list gutter geometry for the RTL unordered list and
+  the LTR ordered list (use distinct list markers so CommonMark does not
+  merge them).
+- **Expected**: The Arabic paragraph, items, and heading compute
+  `direction: rtl` and `text-align: start` (used value `right`). Glyphs sit
+  on the right under a left-aligned ancestor. The RTL list gutter is on the
+  right; the LTR list gutter is on the left.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.3
+- **Acceptance**: C (chat stream), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`markdown-bidi-alignment.test.mjs`,
+  `text-direction.test.mjs`); Chromium probe `scripts/e2e-bidi.mjs` covers
+  inherited-alignment glyph placement and RTL/LTR list gutters. The probe
+  applies `text-align: left` on its own ancestor and does not itself confirm
+  the reported Windows chat path in #2635.
+
 ## E2E-061: User message plaintext layout survives wrapping and reload
 
 - **Preconditions**: Provider configured; composer can accept multi-line input
@@ -352,28 +440,25 @@
   outcome is acknowledged. 5) Abort a fourth turn. 6) Repeat each terminal
   RPC. 7) Confirm neither the main titlebar nor the sidebar has a bell
   (issue #2431); the remaining steps verify durable inbox state through the
-  host fixture rather than a visible inbox. 8) Mark one
-  row read and confirm its session has no terminal sidebar mark, then
-  close/reopen the popover and restart the app. 9) Select the other session
+  host fixture. 8) Mark one row read through the fixture, refresh the session
+  list, and restart the app. 9) Select the other session
   from its terminal-marked sidebar row. 10) Generate a host fixture with 205
-  eligible terminal turns. 11) Use Mark all read, then Clear. 12) While a
+  eligible terminal turns. 11) Call `notification.markAllRead`, then
+  `notification.clear` through the fixture. 12) While a
   native task banner and a renderer refresh are still in flight, deliver a
   delayed `notification.changed` payload for a cleared/read durable id and a
-  duplicate payload for an id that is already present. 13) On Windows, create
-  one unread successful outcome while the bell has no failure rows. Open the
-  empty bell popover, use Mark all read, then create another success and use
-  Clear. 14) Create enough unread outcomes for a two-digit count and inspect
-  the taskbar overlay before and after marking all outcomes read.
+  duplicate payload for an id that is already present. 13) Create enough unread
+  completions and failures for a two-digit count. Inspect the application icon
+  in the Dock or taskbar, then restart the app with the unread records intact
+  and inspect the icon again.
 - **Expected**: A's visible-current completion creates no row or terminal
   sidebar mark. Restoring/focusing the app with A already visible clears A's
-  matching durable outcome and taskbar count without clearing B. Exactly two
+  matching durable outcome while B stays unread. Exactly two
   rows exist, newest first: the unfocused A completion and background B failure,
   with localized labels, snapshotted session titles, and B's stable code.
   Abort/repeated terminal calls create no row. No bell is rendered.
-  Badge and Unread show the exact unread count without opening implicitly
-  reading rows. Read state and both
-  records survive restart. Row selection marks it read and activates its bound
-  project/session. The fixture retains exactly the newest 200 rows. Mark all
+  The host query reports the exact unread count. Read state and both records
+  survive restart. The fixture retains exactly the newest 200 rows. Mark all
   preserves rows with zero unread. Selecting the other session clears its
   terminal sidebar mark and marks its task notification read; neither mark
   returns after refresh or restart. Clear empties only the inbox and leaves
@@ -382,14 +467,9 @@
   banner or row, and a delayed pre-clear event cannot resurrect the cleared
   item; a genuinely new post-clear turn still produces exactly one row and
   banner. Each newly accepted task notification plays one soft in-app chime;
-  duplicate, delayed, and historical rows do not replay it. On Windows, the
-  taskbar overlay is a smooth black circular badge with a centered white system-font numeral. Its visual weight matches common
-  Windows taskbar badges for both single- and two-digit counts. A success-only
-  outcome increments the taskbar badge without adding a bell row or bell
-  count; both toolbar actions remain enabled when relevant and clear the
-  taskbar badge. The badge also clears when no unread outcomes remain. The
-  underlying taskbar button keeps the
-  PI-Desktop `P` icon and PI-Desktop name while the overlay is present.
+  duplicate, delayed, and historical rows do not replay it. Unread results
+  appear on their session rows. The application icon has no unread badge after
+  tasks finish or after restart.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `03-runtime/01-ipc-protocol.md`,
   `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`,
@@ -1261,10 +1341,14 @@
   plugin is authorized.
 
 ## US-UI-11 Empty draft reuse
-- Click New task twice.
-- Expect only one empty "New task" draft in the current project or Temporary
-  group and the home hero remains visible. Empty drafts in another scope are
-  not reused.
+- With an empty task B selected, let another session A in the same group
+  receive a background update so A's updated time is newer.
+- Expect B to stay the first row under Recent while it is empty and composing;
+  A and the other empty rows keep their ordinary updated-time order.
+- Click New task (or the project row's `+` for B's project). Expect the same
+  empty B to be reused rather than a second draft; after B's first message is
+  sent, New task creates a new durable empty slot. Empty drafts in another
+  scope are not reused.
 
 ## US-UI-12 Composer without workspace rail
 - On empty home, project home, and in a thread, expect no project / Local /
@@ -1428,13 +1512,38 @@
   next launch still shows no guide.
 - The chat home shows no first-run checklist.
 
-## US-UI-24b Release announcement and modal priority
-- With `RELEASE_ANNOUNCEMENT` null (default) nothing extra appears.
-- With an announcement enabled (fixture build): first launch shows the guide,
-  then the announcement (Markdown text + bundled image), then nothing.
-  Relaunch: the announcement does not reappear for the same release.
-- Press `Mod+,` while the guide or announcement is open: Settings does not
-  cover it and opens once both are closed.
+## US-UI-24b Release update cards and modal cooperation
+- With `RELEASE_UPDATE_CARDS` empty (default) nothing extra appears, and
+  Settings → About shows no release-notes group.
+- With a release that ships cards (fixture build): first launch shows the
+  startup guide first; the cards appear after the guide is closed. The card
+  group is a dialog: a scrim blocks the shell (window controls stay usable) and
+  Tab stays inside. *Up* is disabled on the first card, *Down* walks forward and
+  only becomes *Close* on the last card, and `Escape` does nothing before then.
+- Stepping to the next card swaps the content in place: the frame, rail and
+  scrim do not move, no second card peeks out, and nothing flashes.
+- Press `Mod+,` while a card is up: Settings opens, the cards step aside, and
+  closing Settings brings back the same card. A card's *Open settings* link
+  does the same and lands on the anchored row.
+- A card that links to a page or a plugin page navigates and retires the
+  stack; a credit or action link to GitHub opens the system browser.
+- Relaunch: the cards do not reappear for the same release.
+- Press `Mod+,` while the startup guide is open: Settings waits until it ends.
+- The shell stays interactive throughout: the cards never block input, never
+  loop on their own, and an unknown release id leaves the app untouched.
+
+## US-UI-24c Release-notes group in Settings → About
+- Open Settings → About: above the update-method row there is a group listing
+  each release that ships cards — version number, card count, *Open* — newest
+  first, and at most five rows. A release without cards has no row.
+- The newest entry of the shipped build is marked *Upcoming* when the registry
+  says so (0.25.0-beta.3 today).
+- Click *Open* on a row: Settings closes and that version's cards appear at
+  their first card. Walking to the last card and closing returns to the app;
+  the seeded release is not shown automatically again on the next launch.
+- Open a second row afterwards: it opens its own cards, so versions coexist.
+- Pressing *Open* twice in a row does not open two stacks and does not freeze
+  the app: the request is one id and it clears itself.
 
 ## US-UI-27 Dark destination pages
 - Force dark theme and open Plugins and Settings → Project archive.
@@ -1781,6 +1890,28 @@
   supported window size. Existing hover cards, context menus, drag/drop, and
   project pinning retain their normal behavior.
 
+## E2E-SIDEBAR-recent-project-label-width
+
+- **Preconditions**: Sidebar contains an unpinned project conversation and a
+  path-less Temporary conversation in Recent; at least one project session has
+  a title much longer than its project display name. The same project also has
+  a pinned conversation and a visible project-group row.
+- **Steps**: 1) Open the chat sidebar at its default width and inspect the
+  Recent rows. 2) Focus the session row and hover the project label.
+  3) Open the row menu and select the conversation. 4) Repeat at the minimum
+  supported sidebar width, then compare the Pinned, Temporary, and project
+  history rows.
+- **Expected**: The long Recent session title ellipsizes before it needlessly
+  consumes the project label's width; the full project name remains available
+  on hover. The session row remains selectable and its existing actions open.
+  Temporary rows have no Recent project-label sizing, and Pinned and
+  project-history row presentation and semantics are unchanged.
+- **Specs linked**: `04-ux/08-component-spec.md` §6.6.
+- **Acceptance**: Quality (sidebar layout and navigation).
+- **Milestone**: M5.
+- **Status**: Documented; SSR regression coverage in
+  `sidebar-pinned-rendering.test.mjs`.
+
 ## US-UI-59 Session-rooted background tools
 - Start a visible turn in project A, switch to project B while it runs, and
   inspect both sidebar status indicators.
@@ -1856,24 +1987,12 @@
 - Short windows scroll the content region rather than stacking the composer over
   the checklist; when the checklist is absent, no empty spacer remains.
 
-## US-UI-65 Durable notification inbox (D117/D130)
-- Verify a focused-current completion leaves the inbox unchanged, then
-  populate it through background/unfocused completed and failed task rows,
-  including one long session title. Inspect the expanded sidebar footer and
-  popover in light/dark themes at default and narrow supported widths.
-- Expect no titlebar bell, a stable 32px footer bell in the former Help position,
-  a non-overlapping `1`–`99` / `99+` badge,
-  dense 360px-or-narrower list, localized kind/session/time/error content, and
-  distinct text/icon/unread-dot semantics without nested cards or clipped text.
-- Switch All/Unread; use Tab, arrow keys, Home/End, Enter/Space, Escape, and
-  outside click. Focus order remains predictable, row activation opens the
-  correct session, and Escape restores focus to the bell.
-- Mark all read and Clear expose icon tooltips/accessible names, disabled and
-  empty states remain understandable, and reduced-motion mode changes the
-  popover instantly without suppressing focus or unread state.
-- While a task banner is pending, mark its row read and then clear the inbox;
-  inject a delayed duplicate event afterwards. The old row, sidebar mark, and
-  native banner stay dismissed, while a new post-clear task appears once.
+## US-UI-65 Session outcome indicators (D117)
+- Complete a turn in the focused session, then create a background completion
+  and failure. Confirm that only the background sessions have unread outcome
+  indicators and that the Dock or taskbar displays the standard app icon.
+- Restart and reopen one of the marked sessions from the sidebar. Its unread
+  indicator clears and the other session stays marked.
 
 ## US-UI-66 Application update notice layout
 - In a conversation with the docked composer visible, exercise manual
@@ -2689,12 +2808,16 @@ Native gesture regression: run `node scripts/e2e-window-native-behavior.mjs`
 with the pinned Electron in an interactive desktop. The isolated fixture uses
 production minimum-size and maximize-guard logic. On macOS test both opaque
 and translucent windows: a 1440 DIP display's half-width minimum must allow a
-window below 800 DIP, maximize must preserve native zoom/green controls,
-and restore must re-enable edge resizing. `node scripts/e2e-window-controls.mjs`
-then covers the built shell: maximized caption regions must compute to no-drag,
-and a double-click must restore through the real preload/IPC and unlock the
-normal caption. `maximized-window-chrome.test.mjs` covers late-query/event races,
-repeated clicks, no-drag controls and unmount cleanup.
+window below 800 DIP. Zoom/Restore must return the window to its original
+position and size, and AppKit must be able to resize its edges.
+`node scripts/e2e-window-controls.mjs`
+checks the built shell's caption and button drag regions while zoomed. Starting
+from zoomed, non-fullscreen state, drag empty titlebar space down on the same
+display. Repeat across two displays and verify the window stays where it is
+dropped. With system titlebar double-click set to zoom, double-click to zoom
+and restore. Titlebar buttons remain clickable. Native fullscreen enter/exit
+must still report the settled maximize state when the native event precedes
+the final flag (`window-state-sync.test.mjs`).
 Windows covers maximize/restore with the same production guard; Linux keeps
 its compositor-owned geometry. Unit tests cover cancellable edge events and
 listener cleanup (`window-native-behavior.test.mjs`).
@@ -3547,6 +3670,24 @@ PowerShell-launched fixture; activation must not restore the native outline.
   styling checks; this is not a native focus/drag test. Unit coverage:
   `sidebar-navigation.test.mjs`, `sidebar-pinned-rendering.test.mjs`, and
   `sidebar-project-sessions.test.mjs`.
+
+## E2E-LAYOUT-sidebar-height
+
+- **Preconditions**: Pinned sessions, Recent sessions, and Projects are visible.
+  Seed one pinned conversation, at least seventeen unpinned conversations, and
+  an expanded project containing a conversation.
+- **Steps**: Click Load more in Recent sessions. Zoom in until the effective
+  viewport height is roughly 490 CSS px. Click a conversation in the project.
+  Zoom in further until the sidebar's minimum sizes overflow the viewport.
+  Scroll to the Projects list and the Settings footer, then reset zoom.
+- **Expected**: Recent and Pinned sessions can scroll within their lists.
+  The project conversation opens at 490 CSS px. At extreme zoom the sidebar
+  body scrolls and both Projects and Settings stay reachable. Resetting zoom
+  restores space without resetting the loaded Recent sessions.
+- **Specs linked**: `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md` §9.2
+- **Acceptance**: C, D, Quality
+- **Status**: Renderer coverage in `apps/desktop/test/sidebar-height.test.mjs`.
+  The application menu shortcut and installed Windows build are manual checks.
 
 ## E2E-LAYOUT-sidebar-settings
 

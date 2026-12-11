@@ -20,9 +20,13 @@ import type {
   ModeTurnContext,
   ModeTurnOrigin,
   ModeUpdateRequest,
+  GoalResult,
+  SessionGoal,
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
+import { closeGoalAfterRun, landGoalAfterStart, pauseGoalAfterStop } from "./goal-landing";
+import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
 
@@ -63,7 +67,7 @@ function totalTokens(usage: MessageUsage | undefined): number {
 /** Sidecar `agent.modeTurnNotice` payload (without session and turn ids). */
 export type ModeTurnNotice =
   | { runId: string; action: "closeout" }
-  | { runId: string; action: "release"; mode: string; modeDefinition?: ModeDefinition };
+  | { runId: string; action: "release"; mode: string; modeDefinition?: SidecarModeDefinition };
 
 export type ModeRunCoordinator = ReturnType<typeof createModeRunCoordinator>;
 
@@ -140,21 +144,51 @@ export function createModeRunCoordinator(deps: {
       origin: ModeTurnOrigin;
       startGoal?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
-      const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
-      const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
-      if (isPlainMode(sessionMode) && input.origin === "user" && !newGoal) return undefined;
+      const requestedMode = goalPromptMode(input.sessionMode, input.startGoal);
+      const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && requestedMode === "goal"));
+      // An ordinary prompt keeps carrying the session's open goal. The goal bar
+      // still shows the goal as active and nothing else continues it once the
+      // run that started it closed, so dropping the prompt out of the goal here
+      // would silently end the goal the user asked for.
+      const carriedGoal = input.origin === "user" && !newGoal && isPlainMode(requestedMode)
+        ? await this.openGoal(input.sessionId)
+        : undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      // An open run already carries the goal, so its prompt keeps the claim path
+      // it has today instead of starting a second run.
+      const carryGoal = Boolean(carriedGoal && !run);
+      const plainPrompt = isPlainMode(requestedMode) && input.origin === "user" && !newGoal;
+      if (plainPrompt && !carryGoal) return undefined;
+      const sessionMode = carryGoal ? "goal" : requestedMode;
       let selected: ModeDefinition | undefined;
       let claim: ModeClaimResult;
-      if (newGoal) {
+      if (newGoal || carryGoal) {
         if (run && run.modeId !== "goal") throw Object.assign(new Error("another staged mode run is active"), { errorCode: "MODE_RUN_ACTIVE" });
         selected = await this.definitionForPrompt("goal");
         if (!selected) throw Object.assign(new Error("Goal is unavailable"), { errorCode: "MODE_NOT_FOUND" });
         if (run) await this.replaceGoal(input.sessionId);
         claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
-          sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
+          sessionId: input.sessionId,
+          // A carried goal keeps the objective the user set; this message is the
+          // turn's input, not a replacement objective.
+          input: carryGoal && carriedGoal ? carriedGoal.objective : input.content,
+          turnId: input.turnId, modeSnapshot: selected,
         });
+        // The run is what the user started; the session's durable goal — what
+        // the composer bar shows and a resumption resumes — is recorded right
+        // after it, from the same objective and budget (#1995).
+        if (claim.claimed && claim.run && !carryGoal) {
+          await landGoalAfterStart(
+            { getHost: deps.getHost, logger: deps.logger },
+            {
+              sessionId: input.sessionId,
+              objective: claim.run.input,
+              maxTurns: claim.run.maxTurns,
+              maxTokens: claim.run.maxTokens,
+            },
+          );
+        }
       } else if (!run) {
         if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         selected = await this.definitionForPrompt(sessionMode);
@@ -205,6 +239,25 @@ export function createModeRunCoordinator(deps: {
       };
     },
 
+    /**
+     * The session's open goal an ordinary prompt should keep working on, or
+     * `undefined` when it has none, when the goal is closed, or when the Host
+     * cannot answer. A paused goal belongs to the resumption loop, not to this
+     * prompt, and goal bookkeeping never decides whether a prompt runs.
+     */
+    async openGoal(sessionId: string): Promise<SessionGoal | undefined> {
+      try {
+        const { goal } = await host().call<GoalResult>("goals.get", { sessionId });
+        return goal && goal.status === "active" ? goal : undefined;
+      } catch (error) {
+        deps.logger.app("session", "warn", "the session goal was not read for the prompt", {
+          sessionId,
+          data: String((error as { errorCode?: string })?.errorCode ?? error),
+        });
+        return undefined;
+      }
+    },
+
     /** Accepted input preference is independent from the Goal run's claim. */
     async resetGoalInput(sessionId: string): Promise<void> {
       await host().call("modes.resetGoalInput", { sessionId });
@@ -216,7 +269,7 @@ export function createModeRunCoordinator(deps: {
         const { run } = await this.get(sessionId);
         if (!run || run.modeId !== "goal") return;
         try {
-          await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" });
+          await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" }, { internal: true });
           return;
         } catch (error) {
           const code = (error as { errorCode?: string; data?: { errorCode?: string } }).errorCode ??
@@ -254,9 +307,19 @@ export function createModeRunCoordinator(deps: {
       return host().call<ModeRunResult>("modes.get", { sessionId });
     },
 
-    async control(request: ModeControlRequest): Promise<ModeSettleResult> {
+    async control(request: ModeControlRequest, options?: { internal?: boolean }): Promise<ModeSettleResult> {
       const active = [...turnRuns.entries()].find(([, entry]) => entry.sessionId === request.sessionId && entry.runId === request.runId);
       const result = await host().call<ModeSettleResult>("modes.control", request);
+      // Stop is the user's own "not this now": the goal that run carried stops
+      // claiming to be worked on, so the bar shows it paused instead of active
+      // while nothing continues it. An internal stop - a new goal replacing the
+      // run it started - is not that decision and leaves the goal alone.
+      if (request.action === "stop" && !options?.internal && result.run?.modeId === "goal") {
+        await pauseGoalAfterStop(
+          { getHost: deps.getHost, logger: deps.logger },
+          { sessionId: request.sessionId, runId: request.runId },
+        );
+      }
       const warn = (message: string) => (error: unknown) => {
         deps.logger.app("session", "warn", message, { sessionId: request.sessionId, data: String(error) });
       };
@@ -276,7 +339,7 @@ export function createModeRunCoordinator(deps: {
             const returnDefinition = await deps.catalog.definition(returnTo);
             // A deleted return mode falls back to Agent, as settleReturn does.
             const mode = returnDefinition || isPlainMode(returnTo) ? returnTo : "agent";
-            const modeDefinition = mode === returnTo ? returnDefinition : undefined;
+            const modeDefinition = mode === returnTo && returnDefinition ? toSidecarModeDefinition(returnDefinition) : undefined;
             await deps.notifyTurn(request.sessionId, turnId, {
               runId: request.runId,
               action: "release",
@@ -310,6 +373,14 @@ export function createModeRunCoordinator(deps: {
     async settleReturn(sessionId: string, run: { id: string; state: string }): Promise<boolean> {
       if (run.state !== "finished" && run.state !== "stopped") return false;
       const hostCaller = host();
+      // A Goal run that reached its last stage achieved the goal it carried.
+      // Closing it here is what ends the composer carrying that goal.
+      if (run.state === "finished") {
+        await closeGoalAfterRun(
+          { getHost: deps.getHost, logger: deps.logger },
+          { sessionId, runId: run.id },
+        );
+      }
       const { pending } = await hostCaller.call<ModeSettleReturnResult>("modes.settleReturn", { sessionId, runId: run.id });
       if (!pending) return false;
       const modeSnapshot = await deps.catalog.definition(pending);

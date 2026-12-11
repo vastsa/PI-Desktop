@@ -13,9 +13,12 @@ the page underneath keeps its state.
   dialog that handles it keeps the dialog open. Navigating to a page
   (`setPage`), selecting a session, creating a project, or **New task** closes
   the dialog, as leaving the former full-window page did.
-- Settings is the lowest of the three app-level modals. It waits while the
-  startup guide or the release announcement is open and appears after them
-  (priority guide > announcement > settings, see `05-onboarding.md`).
+- Settings is the lower of the two app-level modals. It waits while the
+  startup guide is open and appears after it (priority guide > settings, see
+  `05-onboarding.md` §5). The release update cards are not modal: they hide
+  while Settings is open and return on the same card afterwards.
+- Settings → About carries the startup-guide replay and the release-notes group
+  (one row per shipped version, newest first).
 - The dialog is up to 1080 × 760px inside a 24px viewport margin (12px below
   760px wide), portaled to the `#pi-desktop-overlays` host on the dialog layer
   (z 40). Native plugin views beneath are hidden while it is open.
@@ -49,7 +52,12 @@ the page underneath keeps its state.
   the dialog's close button sits at its top-right corner.
 - The dialog is not a window drag region.
 - Info (About) carries a **Startup guide** row that replays the startup guide
-  (`05-onboarding.md` §3) without resetting its first-launch marker.
+  (`05-onboarding.md` §3) without resetting its first-launch marker, and above
+  the update-method row a **release-notes group**: one row per release that
+  ships update cards (version number, card count, *Open*), newest first, at most
+  five, with an *Upcoming* note on a release that has not shipped yet. A row
+  closes Settings and opens that version's cards, because they are not a modal
+  (`05-onboarding.md` §4–§5).
 - A compact navigation directory with short, parallel labels and icons, in this
   exact order. **One destination owns one subject** (D684 / ADR 0345): a
   destination is never the landing place for whatever did not fit elsewhere,
@@ -364,10 +372,18 @@ so no row repeats it.
 - **Display** card, in rendered order: the **Show thinking** toggle with its
   **Auto-fold finished thinking** sub-row, the **Transcript display** segmented
   control with its **Auto-fold finished groups** sub-row, **Context usage
-  display** (remaining or used), **Smooth streaming**, and **Inline
-  visualizations**. Context usage display controls whether the composer toolbar
-  context ring and its popover lead with the remaining or the used capacity
-  figure; the default is remaining.
+  display** (remaining or used), **Open the session context card by default**
+  (on; manual open/close does not change the preference), **Smooth streaming**, **Inline
+  visualizations**, and **Subagent style**. Context usage display controls whether
+  the composer toolbar context ring and its popover lead with the remaining or
+  the used capacity figure; the default is remaining.
+- **Subagent style** defaults to **Topology** (`transcript`, also used for an
+  absent or unknown `subagentStyle`). **Single rows** (`rows`) renders one compact
+  card per `Task` with the delegate's avatar, status, model and description. The
+  former `bar` preference resolves to **Single rows** without rewriting saved
+  settings. Neither style adds a bar above the composer. Both preserve lifecycle
+  rows and the delegate's Work panel record; clicking a single row opens that
+  record, and its Stop action is available while the delegate is stoppable.
 - **Input & links** card: the **Enter-to-send** control, the large text paste
   threshold, and the **Link open destination**. The threshold controls when a
   text-only paste becomes a temporary session-scratch file; it defaults to 600
@@ -386,10 +402,10 @@ so no row repeats it.
   prompt-enhancement preferences is specified in
   `04-ux/12-prompt-enhancement.md`.
 - **Show thinking** is a toggle that persists as the optional `showThinking`
-  boolean in host-owned settings. Off hides completed reasoning rows and, while
-  reasoning is actively streaming, leaves only the whole-run TextShimmer
-  `Thinking` indicator; a collapsed row shows that indicator without an excerpt.
-  Stored reasoning is retained and reappears when the toggle is turned back on.
+  boolean in host-owned settings. Off leaves the current `Thinking` row as a
+  non-interactive status with its live excerpt. Completed reasoning is hidden
+  in place, and tool rows remain available. Turning the toggle back on restores
+  completed rows and full reasoning disclosures.
   With it on, a Thinking row starts folded once it is no longer streaming; the row
   the live turn is still generating stays open, and the **Auto-fold finished
   thinking** sub-row below can keep every row open instead. It affects
@@ -429,11 +445,11 @@ so no row repeats it.
   **Transcript display**, and appears only for **Commands first** and **Fully
   folded**; **Flat** renders no activity groups, so the row is hidden there and
   has no effect. It persists the optional `autoCollapseSettledGroups` boolean,
-  absent and `true` both meaning fold: a group whose turn has settled starts
-  closed whatever its size, while a running turn, or a group that still owns a
-  running tool or delegation, stays open. Turning it off leaves every settled
-  group open - there is no size tier. Hiding the sub-row by switching to **Flat**
-  never writes a value, so the stored choice survives and returns with the mode.
+  absent and `true` both meaning fold: a group closes as soon as it is no
+  longer current and has no live work. The current group and groups still
+  running a tool, search, or delegation stay open by default. Turning it off
+  leaves every group open by default - there is no size tier. Hiding the sub-row
+  by switching to **Flat** never writes a value, so the choice survives.
   Settings search indexes both the row and its description.
 
 ### Agent behavior (`behavior` tab)
@@ -943,8 +959,10 @@ system while preserving their different data ownership:
   by provider and every option comes from the configured catalog, so there is
   no hand-typed pin entry (issue #60). With no providers configured it shows
   an empty state whose action opens Models. A builtin keeps its Built-in row,
-  which is switched but never edited; the picker is for new and user-owned
-  subagents only.
+  which carries its own switch and an edit button that is shown but disabled:
+  a builtin is never edited in place, and the button's tooltip says so and
+  points at **Copy as mine**, whose copy is the only editable document. The
+  picker is for new and user-owned subagents only.
   The create/edit sheet stays compact at desktop sizes: form controls are
   local filled wells with restrained padding, the prompt editor is the only
   intentionally tall control, and Advanced remains a compact disclosure. Hover
