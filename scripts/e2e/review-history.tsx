@@ -20,6 +20,7 @@ declare global {
     reviewFixture: { action(name: string, input?: unknown): Promise<unknown> };
     reviewProbe(): Promise<{ checks: string[] }>;
     reviewReloadProbe(): Promise<{ checks: string[] }>;
+    reviewSyntaxProbe(): Promise<{ checks: string[] }>;
   }
 }
 await i18n.use(initReactI18next).init({ lng: "zh-CN", fallbackLng: "en", keySeparator: false,
@@ -398,6 +399,45 @@ window.reviewProbe = async () => {
   checks.push('real-turn-summary-focus-is-scoped-across-returning-session-and-history-cycle');
   await mount(seed.session);
   return { checks };
+};
+
+window.reviewSyntaxProbe = async () => {
+  const { session } = await action('seed') as { session: SessionSummary };
+  await action('syntaxExample');
+  await mount(session);
+  const syntaxFile = headers().find(button => button.textContent?.includes('format-status.ts'));
+  assert(syntaxFile, 'Latest Review lists the recorded TypeScript change');
+  syntaxFile.click();
+  const syntaxDiff = () => syntaxFile.closest('.review-history-file')?.querySelector('.review-change-diff');
+  await until(() => syntaxDiff()?.textContent?.includes('Format the label') === true &&
+    !syntaxFile.closest('.review-history-file')?.querySelector('.review-change-note[role="status"]'),
+  'The requested three-line context settles before measuring the diff');
+  const colors = (side: 'add' | 'del') => [...(syntaxDiff()?.querySelectorAll(
+    `.diff-line.${side} .diff-line-text > span[style]`,
+  ) ?? [])].map(token => getComputedStyle(token).color);
+  await until(() => new Set(colors('add')).size > 1 && new Set(colors('del')).size > 1,
+    'Added and removed code both get distinct syntax colors');
+  const light = colors('add').join(',');
+  const text = syntaxDiff()?.textContent;
+  assert(text?.includes('"Offline"') && text.includes('"N/A"'), 'The captured before and after source remain visible');
+  assert(!syntaxDiff()?.querySelector('.diff-line.hunk .diff-line-text > span'), 'The hunk header remains plain');
+  // DOM assertions can settle before Chromium composites a new frame.
+  const capture = async (theme: 'light' | 'dark') => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await action('screenshot', `review-syntax-${theme}.png`);
+  };
+  await capture('light');
+  try {
+    document.documentElement.dataset.theme = 'dark';
+    await until(() => new Set(colors('add')).size > 1 && colors('add').join(',') !== light,
+      'Existing diff tokens recolor when the theme changes');
+    assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
+      'Changing theme preserves the open diff and its text');
+    await capture('dark');
+  } finally {
+    document.documentElement.dataset.theme = 'light';
+  }
+  return { checks: ['review-typescript-syntax-preserves-diff-through-theme-change'] };
 };
 
 // A fresh renderer module graph must read the same choice from the profile.
