@@ -226,6 +226,14 @@ test("an unclaimed turn settles nothing", async () => {
   assert.equal(calls.some(call => call.method === "modes.settleTurn"), false);
 });
 
+test("a goal run the Host resumed is continued from the host", async () => {
+  const { coordinator, calls, continuations } = fixture();
+  coordinator.continueResumedGoal("s1");
+  await tick();
+  assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
+  assert.equal(calls.length, 0, "the Host already resumed the run; nothing is asked of it");
+});
+
 test("stop aborts the claimed turn; approval continues with the approval origin", async () => {
   const { coordinator, aborts, continuations } = fixture({ settle: { run: run(), continue: true } });
   await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
