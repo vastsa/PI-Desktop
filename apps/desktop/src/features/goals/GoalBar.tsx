@@ -113,6 +113,13 @@ export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionG
     void refreshSessionGoal(goal.sessionId).catch(() => undefined);
   };
 
+  // While a mode run carries this goal, the run's own bar is the single
+  // source of truth: it already reports the round budget, elapsed time and
+  // pause/edit/remove for the very same objective. Stacking the durable bar
+  // above it showed one goal twice, in two vocabularies ("Active" vs
+  // "Running") and with two identical counters ("0/20 turns" vs
+  // "Rounds 0/20"). The durable bar returns once the run closes.
+  if (run) return null;
   return (
     <section
       className="goal-bar"
