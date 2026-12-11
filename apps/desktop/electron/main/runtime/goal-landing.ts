@@ -8,7 +8,7 @@
  * composer's goal bar has something to show and a resumption has a deadline
  * owner. Nothing here may block or fail the turn the user just sent.
  */
-import { isSessionGoalClosed, type GoalResult, type SessionGoal } from "@pi-desktop/shared";
+import { isSessionGoalClosed, type GoalResult, type ModeRunResult, type SessionGoal } from "@pi-desktop/shared";
 
 type Host = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
 
@@ -101,6 +101,45 @@ export async function landGoalAfterStart(
     // The run is already claimed: the goal record is bookkeeping the next turn
     // or the goal bar can recover, so this failure never fails the send.
     deps.logger.app("session", "warn", "session goal was not recorded for the goal run", {
+      sessionId: input.sessionId,
+      data: errorCode(error) ?? String(error),
+    });
+    return null;
+  }
+}
+
+/**
+ * Close the goal a finished Goal run carried.
+ *
+ * An open goal makes the composer carry it: while the session's durable goal is
+ * active, an ordinary prompt keeps working it instead of dropping it. Closing
+ * the goal when its run reached its last stage is what ends that stickiness, so
+ * a finished goal never pulls every later message into Goal mode.
+ *
+ * Only the run the session still holds decides: a goal a later prompt replaced
+ * is left alone.
+ */
+export async function closeGoalAfterRun(
+  deps: GoalLandingDeps,
+  input: { sessionId: string; runId: string },
+): Promise<SessionGoal | null> {
+  const host = deps.getHost();
+  if (!host) return null;
+  try {
+    const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+    if (!run || run.id !== input.runId || run.modeId !== "goal" || run.state !== "finished") return null;
+    const { goal } = await host.call<GoalResult>("goals.get", { sessionId: input.sessionId });
+    if (!goal || isSessionGoalClosed(goal.status)) return goal ?? null;
+    const { goal: closed } = await host.call<GoalResult>("goals.setStatus", {
+      sessionId: goal.sessionId,
+      status: "achieved",
+      expectedRevision: goal.revision,
+    });
+    return closed ?? goal;
+  } catch (error) {
+    // The run is closed either way; an unclosed goal only keeps the composer
+    // carrying it, so this never fails the settle.
+    deps.logger.app("session", "warn", "the finished goal run did not close the session goal", {
       sessionId: input.sessionId,
       data: errorCode(error) ?? String(error),
     });
