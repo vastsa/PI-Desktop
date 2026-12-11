@@ -69,6 +69,7 @@ import { registerApplicationActivation } from "./bootstrap/app-activation";
 import { createHostRuntime } from "./runtime/host";
 import { createSidecarRuntime } from "./runtime/sidecar";
 import { createForegroundCacheWarming } from "./runtime/foreground-cache-warming";
+import { createJarvisInboxProducer } from "./jarvis/inbox-producer-port";
 import { createComputerCursorOverlay } from "./computer-use/cursor-overlay";
 import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
@@ -829,8 +830,15 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
   if (!grant || grant.state !== "active") computerCursorOverlay.close();
 }
 
+const jarvisInboxProducer=createJarvisInboxProducer({
+  dataDir,sessionProjects,userMcp,refreshUserMcp,
+  settings:async()=>{const host=getHost();if(!host)throw new Error("host unavailable");return host.call("settings.get");},
+  failure:metadata=>logger.app("runtime","warn","Jarvis queue capture failed",{data:metadata}),
+  notifyFailure:()=>sendToRenderer(IPC.event.toast,{message:"Jarvis could not save an update to the shared queue. Check the source chat; its work and question remain available."}),
+});
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
+  observeJarvisEvent: envelope=>jarvisInboxProducer.observe(envelope),
   runtimeState,
   steeringReplies,
   logger,
@@ -943,6 +951,7 @@ const liveVoiceWidget = createLiveVoiceWidget({
 });
 
 const liveCallService = createLiveCallService({
+  userMcp, refreshUserMcp,
   getHost,
   getMainWindow,
   getAgentHostBridge: () => mainState.agentHostBridge,
@@ -951,12 +960,9 @@ const liveCallService = createLiveCallService({
   getRemoteHosts: () => getActiveRemoteHostsBoot(),
   vendorOAuth,
   microphoneLeases,
-  resolveAgentRuntimeLaunch: (sessionId, session, settings, overrides) => {
+  resolveCompletionProvider: (session, settings, overrides) => {
     if (!sessionLaunchRuntime) return Promise.reject(new Error("session launch runtime is not initialized"));
-    return sessionLaunchRuntime.resolveAgentRuntimeLaunch(sessionId, session, settings, {
-      ...overrides,
-      mode: "agent",
-    });
+    return sessionLaunchRuntime.resolveCompletionProvider(session, settings, overrides);
   },
   log: (level, message, data) => logger.app("provider", level, message, { data }),
   onCallView: (view) => liveVoiceWidget.publish(view),
@@ -1024,6 +1030,7 @@ function registerIpc() {
     activeTurns,
     completionNoticeTurns,
     isTurnDispatchable,
+    isSessionBusy,
     sessionProjects,
     persistenceOutbox,
     logger,
@@ -1111,6 +1118,7 @@ function registerIpc() {
     voiceService,
     liveCallService,
     liveVoiceWidget,
+    jarvisCaptureStatus:()=>jarvisInboxProducer.status(),
   });
 }
 
@@ -1189,6 +1197,7 @@ const goalRecovery = createGoalRecovery({
 });
 
 registerApplicationStartup({
+  onInputResolved:(request,resolution)=>{void jarvisInboxProducer.recordNativeAnswer(request,resolution);},
   hasSingleInstanceLock,
   state: startupState,
   dataDir,
@@ -1198,6 +1207,7 @@ registerApplicationStartup({
   plugins,
   isSessionBusy,
   getHost,
+  getSidecar,
   getMainWindow,
   sendToRenderer,
   applyDevelopmentBranding,

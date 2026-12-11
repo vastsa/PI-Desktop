@@ -1,3 +1,22 @@
+## HoppeStudios Jarvis fork
+
+**[Donate to HoppeStudios](https://ko-fi.com/hoppestudios)** ·
+[Shared chat integration](https://github.com/HoppeStudios/codex-pi-chat-sync) ·
+[Installation](integrations/jarvis/README.md) ·
+[Fork releases](https://github.com/HoppeStudios/jarvis-desktop/releases)
+
+The opt-in shared chat candidate lets Pi continue Codex-owned chats through one
+native owner. [Architecture and limits](docs/adr/codex-shared-chat-owner.md).
+Optional donations do not affect downloads or upstream licensing.
+
+This fork contains the Pi Desktop Jarvis integration. Start with the
+[installation requirements and setup](integrations/jarvis/README.md),
+[wake listener](integrations/jarvis/wake/README.md),
+[local MCP server](integrations/jarvis/mcp/README.md) and
+[history import](integrations/jarvis/history/README.md). The independent Codex
+Mini implementation remains in [jarvis-codex](https://github.com/HoppeStudios/jarvis-codex).
+Upstream downloads below do not contain this fork's Jarvis changes.
+
 <div align="center">
 
 <img src="docs/public/readme/logo.png" alt="PI-Desktop" width="108" />
@@ -36,6 +55,14 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 **Your projects stay local · Your models stay replaceable · Your workspace stays yours**
 
 </div>
+
+## HoppeStudios Jarvis fork
+
+The maintained Jarvis integration, installation requirements, native Live/MCP
+controls and current compatibility limits are documented in
+[integrations/jarvis/README.md](integrations/jarvis/README.md). Upstream features
+and documentation continue below; upstream download links are not this fork's
+customized build.
 
 > **Current release line: 0.25.x.**
 

@@ -31,6 +31,8 @@ import { readSessionCollaboration } from "../services/session-collaboration";
 import { localNativeProjectPaths, searchSessionsAcrossSources } from "../services/session-search";
 import type { IpcRegistrar } from "./types";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts.js";
+import { getCodexChatBridge } from "../codex/codex-chat-bridge";
+import { jarvisSessionPolicy } from "../jarvis/execution-policy";
 
 type RuntimeSession = {
   id?: string;
@@ -233,23 +235,30 @@ export function registerSessionIpc({
           .call<{ sessions: RuntimeSession[] }>("native.session.list", { projectPaths })
           .catch(() => ({ sessions: [] as RuntimeSession[] }))
       : { sessions: [] as RuntimeSession[] };
+    const codex = getCodexChatBridge();
+    for (const session of [...result.sessions, ...native.sessions]) codex?.registerPiSession(session as any);
     return {
       ...result,
       // Native Pi turns run in the sidecar and are absent from activeTurns; a
-      // reloaded renderer must still see them as running to offer Stop.
+      // reloaded renderer must still see them as running to offer Stop. A Codex
+      // owned chat reports its own running id through the chat bridge.
       runningSessionIds: [
-        ...activeTurns.keys(),
-        ...native.sessions.flatMap((session) =>
-          typeof session.id === "string" && !activeTurns.has(session.id) && nativeTurnRunning(session)
-            ? [session.id]
-            : []),
+        ...new Set([
+          ...activeTurns.keys(),
+          ...(codex?.runningSessionIds() ?? []),
+          ...native.sessions.flatMap((session) =>
+            typeof session.id === "string" && !activeTurns.has(session.id) && nativeTurnRunning(session)
+              ? [session.id]
+              : []),
+        ]),
       ],
       sessions: [
-        ...result.sessions.map((session) => ({
+        ...result.sessions.filter(session => !codex?.ownsPiSession(session.id!)).map((session) => ({
           ...enrichSession(session, providers, defaults),
           source: "desktop",
         })),
-        ...native.sessions,
+        ...native.sessions.filter(session => !codex?.ownsPiSession(session.id!)),
+        ...(codex?.summaries() ?? []),
         ...(getActiveRemoteHostsBoot()?.sessionSummaries() ?? []),
       ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
     };
@@ -266,11 +275,14 @@ export function registerSessionIpc({
     const { providers, defaults } = await sessionCapabilityContext();
     const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>(
       "session.create",
-      { ...input, mode, modeSnapshot },
+      { ...jarvisSessionPolicy(input, defaults), mode, modeSnapshot },
     );
     logger.app("session", "info", "session created", { sessionId: res.session?.id });
     if (!res.session) return res;
-    return { ...res, session: enrichSession(res.session, providers, defaults) };
+    const session = enrichSession(res.session, providers, defaults);
+    const codex = getCodexChatBridge();
+    codex?.registerPiSession(session);
+    return { ...res, session: codex?.summaries().find(value => value.id === session.id) ?? session };
   });
   handle(
     IPC.invoke.sessionFork,
@@ -725,13 +737,13 @@ export function registerSessionIpc({
       // Every mode other than the builtin Agent and Plan carries the parsed
       // definition; the Host persists it as the session's policy snapshot.
       const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
+      const { providers, defaults } = await sessionCapabilityContext();
       const result = await host.call<{ session?: RuntimeSession | null }>(
         "session.configure",
-        { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) },
+        { id, ...jarvisSessionPolicy(config, defaults, false), ...(modeSnapshot ? { modeSnapshot } : {}) },
       );
       if (!result.session) return result;
       await sidecar?.call("agent.invalidateCacheWarming", { sessionId: id }).catch(() => undefined);
-      const { providers, defaults } = await sessionCapabilityContext();
       const session = enrichSession(result.session, providers, defaults);
       if (
         config.providerId !== undefined ||

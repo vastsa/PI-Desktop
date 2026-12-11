@@ -1,0 +1,21 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { fingerprintExecutable, extractFile } = require('../apps/desktop/build/windows-runtime-integrity.cjs');
+(async () => {
+  const archive = process.argv[2];
+  if (!archive) throw new Error('Usage: node update-windows-runtime-baseline.cjs OFFICIAL_ELECTRON_ZIP');
+  const project = path.resolve(__dirname, '../apps/desktop');
+  const electronPackage = require.resolve('electron/package.json', { paths: [project] });
+  const { version } = JSON.parse(await fs.readFile(electronPackage, 'utf8'));
+  const name = 'electron-v' + version + '-win32-x64.zip';
+  if (path.basename(archive) !== name) throw new Error('Archive must match locked Electron ' + version);
+  const checksums = JSON.parse(await fs.readFile(path.join(path.dirname(electronPackage), 'checksums.json'), 'utf8'));
+  const hash = createHash('sha256').update(await fs.readFile(archive)).digest('hex');
+  if (!checksums[name] || hash !== checksums[name]) throw new Error('Official Electron archive checksum mismatch');
+  const image = await extractFile(archive, 'electron.exe', project, fingerprintExecutable);
+  if (image.machine !== 0x8664) throw new Error('Expected the Windows x64 runtime');
+  const baseline = { electronVersion: version, sourceArchive: name, sourceArchiveSha256: hash, ...image };
+  await fs.writeFile(path.join(project, 'build/windows-runtime-baseline.json'), JSON.stringify(baseline, null, 2) + '\n');
+  console.log('Baseline updated from checksum-verified Electron ' + version + '; review and commit with the lockfile.');
+})().catch(error => { console.error(error.message); process.exitCode = 1; });

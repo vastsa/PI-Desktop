@@ -5,6 +5,7 @@ import type { IpcRegistrar } from "./types";
 import type { LiveCallService } from "../live-voice/call-service";
 import type { AppSettings } from "@pi-desktop/shared";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
+import { validateGeneralSettingsPatch } from "../general-settings";
 
 const CACHE_WARMING_SETTINGS = [
   "codemodeEnabled", "computerUse", "scheduledTasksEnabled", "inlineVisualizations",
@@ -89,7 +90,7 @@ export function registerSettingsIpc({
     return testNetworkProxy(settings);
   });
 
-  handle(IPC.invoke.settingsSet, async (settings: unknown) => {
+  const applySettings = async (settings: unknown) => {
     const owner = host;
     if (!owner) throw new Error("host unavailable");
     const validatedSettings = validateSettingsWrite(settings);
@@ -98,9 +99,9 @@ export function registerSettingsIpc({
       ? { ...currentSettings, ...(validatedSettings as Partial<AppSettings>) }
       : currentSettings;
     const releaseSettingsWrite = liveCallService?.beginSettingsWrite(prospectiveSettings);
-    let result: { ok: true };
+    let result: AppSettings;
     try {
-      result = await owner.call<{ ok: true }>("settings.set", validatedSettings);
+      await owner.call("settings.set", validatedSettings);
       if (getHost() === owner) {
         const invalidation = cacheWarmingSettingsChanged(validatedSettings, currentSettings, prospectiveSettings)
           ? getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined)
@@ -110,12 +111,14 @@ export function registerSettingsIpc({
         }
         await invalidation;
       }
-      // settings.set acknowledges the write; it does not return the stored settings.
+      // Host settings.set returns only {ok:true}; call state and the renderer
+      // need persisted settings, never that acknowledgement as a snapshot.
+      result = await owner.call<AppSettings>("settings.get");
       const style = validatedSettings?.subagentStyle;
       if (isSubagentStyle(style)) {
         sendToRenderer(IPC.event.settingsChanged, { subagentStyle: style });
       }
-      await liveCallService?.settingsWritten(prospectiveSettings);
+      await liveCallService?.settingsWritten(result);
     } finally {
       releaseSettingsWrite?.();
     }
@@ -165,6 +168,11 @@ export function registerSettingsIpc({
     );
     applyDeveloperMode(validatedSettings as { developerMode?: unknown } | null);
     return result;
+  };
+  handle(IPC.invoke.settingsSet, applySettings);
+  handle(IPC.invoke.settingsConfigureGeneral, async (settings: unknown) => {
+    const patch = validateGeneralSettingsPatch(settings);
+    return normalizeSettings(await applySettings(patch));
   });
 
   handle(IPC.invoke.commandShellList, async () => resolveEffectiveCommandShell());

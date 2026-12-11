@@ -304,6 +304,9 @@
     ],
     "asar": {
       "smartUnpack": false
-    }
+    },
+    "afterPack": "./build/windows-runtime-integrity.cjs",
+    "afterSign": "./build/windows-runtime-integrity.cjs",
+    "artifactBuildCompleted": "./build/windows-runtime-integrity.cjs"
   }
 }

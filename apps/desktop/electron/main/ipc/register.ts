@@ -27,6 +27,7 @@ import { enabledModeSkills } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
 import { registerSessionIpc } from "./session-ipc";
+import { getCodexChatBridge } from "../codex/codex-chat-bridge";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
 import { registerStorageIpc } from "../storage/ipc";
@@ -44,7 +45,12 @@ import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
 import { registerVoiceIpc } from "./voice-ipc";
 import { registerLiveVoiceIpc } from "./live-voice-ipc";
+import { readCompletedResult } from "../live-voice/completed-result";
 import type { LiveCallService } from "../live-voice/call-service";
+import { createJarvisCoordinator } from "../jarvis/coordinator";
+import { JarvisCoordinatorCleanup, RendererCleanupProbe, createCleanupDocumentWatcher } from "../jarvis/coordinator-cleanup";
+import { ComposerDraftStatusProbe } from "../jarvis/composer-draft-status";
+import { liveOwnerFrame, liveOwnerFromWebContents } from "../live-voice/owner";
 import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
 import type { LiveVoiceWidget } from "../live-voice/widget-window";
 import type { IpcRegistrar } from "./types";
@@ -90,6 +96,8 @@ export type RegisterIpcDependencies = {
   modeServices: ModeServices;
   liveCallService?: LiveCallService;
   liveVoiceWidget?: LiveVoiceWidget;
+  jarvisCaptureStatus?: () => unknown;
+  isSessionBusy: (sessionId: string) => boolean;
   restartForStorage: () => void;
   mcpOAuth?: McpOAuthManager;
   markLifecycleDialogRendererReady: (window: BrowserWindow) => boolean;
@@ -221,22 +229,21 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   const ipcHandlers = new Map<string, (...args: any[]) => Promise<any>>();
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
     const handler = async (...args: any[]) => {
+      await getCodexChatBridge()?.prepareCall(channel, args);
+      const router = getBackendRouter?.();
+      if (router) {
+        const outcome = await router.route(channel, args);
+        if (outcome !== ROUTE_LOCAL) return outcome.value;
+      }
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
       return result;
     };
     ipcHandlers.set(channel, handler);
-    // The interception seam for remote-host routing: a renderer call whose
-    // session is owned by a paired remote host is served over RACP-WS; every
-    // other call (and every internal invoke, which never reaches this wrapper)
-    // runs the existing local handler byte-for-byte unchanged.
+    // Renderer and native-control callers use the same ownership routing.
+    // Unbound local sessions retain their existing domain handlers.
     ipcMain.handle(channel, async (_event, ...args) =>
       wrap(async () => {
-        const router = getBackendRouter?.();
-        if (router) {
-          const outcome = await router.route(channel, args);
-          if (outcome !== ROUTE_LOCAL) return outcome.value;
-        }
         return handler(...args);
       }),
     );
@@ -599,7 +606,52 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registerVoiceIpc({ registrar, voiceService });
   }
   if (liveCallService && liveVoiceWidget) {
-    registerLiveVoiceIpc({ registrar, service: liveCallService, getMainWindow, widget: liveVoiceWidget });
+    const draftProbe = new ComposerDraftStatusProbe((owner, request) => {
+      const frame = liveOwnerFrame(getMainWindow(), owner);
+      if (!frame) throw new Error("composer renderer unavailable");
+      frame.send(IPC.event.composerDraftStatusRequest, request);
+    });
+    const refreshDraftOwner = createCleanupDocumentWatcher(
+      () => getMainWindow()?.webContents ?? null, () => draftProbe.invalidate(),
+    );
+    const cleanupProbe = new RendererCleanupProbe((owner, request) => {
+      const frame = liveOwnerFrame(getMainWindow(), owner);
+      if (!frame) throw new Error("cleanup renderer unavailable");
+      frame.send(IPC.event.sessionCleanupRequest, request);
+    });
+    const refreshCleanupOwner = createCleanupDocumentWatcher(
+      () => getMainWindow()?.webContents ?? null, () => cleanupProbe.invalidate(),
+    );
+    const coordinatorCleanup = new JarvisCoordinatorCleanup({
+      probe: cleanupProbe, refreshOwner: refreshCleanupOwner, host: getHost, acquireSessionOperation,
+      isBusy: id => dependencies.isSessionBusy(id),
+      drain: async id => {
+        const host = getHost();
+        if (!host) throw new Error("host unavailable");
+        await persistenceOutbox.prepareSessionMutation(id, () => host);
+      },
+      forget: id => { forgetTranscriptRewriteHistory(id); sessionProjects.delete(id); },
+      warn: () => logger.app("jarvis", "warn", "coordinator cleanup deferred"),
+    });
+    registerLiveVoiceIpc({ registrar, service: liveCallService, getMainWindow, widget: liveVoiceWidget,
+      automationEnabled: async () => (await getHost()?.call<{ jarvisEnabled?: boolean }>("settings.get"))?.jarvisEnabled === true,
+      captureStatus: dependencies.jarvisCaptureStatus,
+      readCompletedResult: source => readCompletedResult(async value => {
+        const bridge = getCodexChatBridge();
+        if (!bridge) throw Object.assign(new Error("Result owner unavailable"), { errorCode: "LIVE_WORK_NOT_READY" });
+        return bridge.readCompletedResultSource(value.sessionId, value.turnId);
+      }, source),
+      cleanupProbe, coordinatorCleanup,
+      composerDraftStatus: async () => {
+        refreshDraftOwner();
+        const window = getMainWindow();
+        return draftProbe.read(window ? liveOwnerFromWebContents(window, window.webContents) : null);
+      },
+      completeComposerDraftStatus: (owner, raw) => draftProbe.complete(owner, raw),
+      createCoordinator: () => createJarvisCoordinator({ dataDir,
+        settings: async () => { const host = getHost(); if (!host) throw new Error("host unavailable"); return host.call("settings.get"); },
+        invoke: invokeRegistered, createChannel: IPC.invoke.sessionCreate, configureChannel: IPC.invoke.sessionConfigure }),
+    });
   }
 
   registerRemoteHostIpc({ registrar });
@@ -624,7 +676,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   });
 
   registerStartupAnimationIpc({ registrar, dataDir, stripWinLongPrefix });
-  const invokeInternal = async (channel: string, args: readonly unknown[] = []) => {
+
+
+  async function invokeRegistered(channel: string, args: readonly unknown[] = []) {
     const handler = ipcHandlers.get(channel);
     if (!handler) {
       throw Object.assign(new Error(`IPC channel is not available to external agents: ${channel}`), {
@@ -632,7 +686,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       });
     }
     return handler(...args);
-  };
+  }
 
   registerLanWebUiIpc({
     registrar,
@@ -642,10 +696,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     workspace: {
       getHost,
       getBridge: () => getAgentHostBridge(),
-      invoke: (channel, args) => invokeInternal(channel, args),
+      invoke: (channel, args) => invokeRegistered(channel, args),
       acquireSessionOperation,
       readCachedModels: async (providerId) => {
-        const result: { models: ModelInfo[] } = await invokeInternal(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]);
+        const result: { models: ModelInfo[] } = await invokeRegistered(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]);
         return result.models;
       },
       channels: {
@@ -661,5 +715,5 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     },
   });
 
-  return invokeInternal;
+  return invokeRegistered;
 }

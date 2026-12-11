@@ -1,7 +1,138 @@
 # E2E Scenarios: Live Sessions and Remote Control
 
+## E2E-JARVIS-workspace-chat-create
+
+- Submit an actual new-chat request through native Live delegation into a bound
+  coordinator. Verify the full original workspace/title/constraints reach normal
+  AgentHost admission once, including a duplicate provider receipt.
+- With busy work, verify independent creation queues without steering/stopping
+  that work. With no bound Agent, retain project choices without inventing a target.
+- In the installed client, resolve a registered project and create a labeled
+  disposable empty chat through native MCP. Read it back and verify its real ID,
+  project path and empty transcript, then delete only that fixture. Preserve the
+  current call/account/voice and global project selection throughout.
+- Automated production composition tests use real WorkBridge/Coordinator/AgentHost
+  wiring with only classifier and external RPC/model edges simulated. Installed
+  native creation/readback is separate from a human microphone acceptance test.
+
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Live Voice, Live Work, speech, and Remote Agent Control.
 > Scenario template, gates, and traceability live in the plan.
+
+## E2E-JARVIS-briefing-reliability
+
+- **Preconditions:** Opted-in Jarvis, due persistent items, healthy native queue
+  operations and no unrelated call. Existing voice/account/device are preserved.
+- **Steps:** Invite for one queue state, end it, poll unchanged state again,
+  update a pending item after the cooldown, acknowledge presence and listen.
+- **Expected:** The unchanged state does not reopen voice. A new eligible state
+  may invite once. Cursor save succeeds before ready startup context; after
+  presence the actual question is asked without a worker prelude, retaining
+  partial answers. Failed queue readiness prevents an automatic call.
+- **Audio acceptance:** During assistant playback a transient sound does not
+  interrupt; sustained speech is admitted with its onset/tail. Ordinary idle
+  input remains immediate. Mute/cancel releases both capture streams and buffers.
+- **Automation:** Queue pages/identity/cursor tests, invitation lifecycle,
+  synthetic worklet signals, renderer/Main path and late-creation cancellation.
+  Hardware listening and human speech are separate installed acceptance checks.
+
+## E2E-JARVIS-native-computer-interface
+
+- **Status:** Installed native API/UI acceptance passed; natural microphone
+  command acceptance remains a separate, unmeasured interaction check.
+- **Acceptance:** C / E / Security / Quality. **Milestone:** M6+.
+- **Preconditions:** Explicit persisted Jarvis enablement, reviewed selected Pi
+  installation, actual native session metadata and pinned computer/browser tools.
+- **Steps:** Start normally without the launcher-only MCP variable; inspect the
+  authenticated endpoint. Find a known chat using reordered words, missing accents
+  and a small typo. Repeat with duplicate titles, project filter and archived chat.
+  Open only the actual chosen ID. Try invalid queries and explicit environment
+  disable. Use a filtered Windows read and a supported bounded batch on a fixture.
+  Repeat with original Codex and imported Pi history sharing a title; explicit
+  owner=codex selects only the native original, while the unscoped lookup keeps
+  distinct exact-name records ambiguous.
+  Bind a Pi view to a verified native owner and confirm it stays discoverable,
+  with duplicate proven views collapsed but unbound snapshots retained. Open an
+  actual target and observe its selected UI: a bare-OK receipt is not navigation.
+- **Expected:** One metadata inventory call, bounded candidates and explicit
+  ambiguity; no transcripts, duplicate chat, message, call mutation or false live
+  status. Explicit startup disable wins. Existing authentication, profiles, account,
+  voice, drafts, isolation and refusal boundaries remain intact. Actual effects
+  are verified without moving the real pointer, keyboard, clipboard or foreground.
+- **Evidence:** `jarvis-interface-fastpath.test.mjs`, existing MCP gateway/wiring
+  tests, installed named-tool discovery, native timings and observed target state.
+  Synthetic matching speed alone is not end-to-end spoken latency proof. See
+  [native-interface spec](../jarvis-computer-interface.md).
+
+## E2E-JARVIS-persistent-local-control
+
+- **Preconditions:** Installed reviewed Pi build, persisted Jarvis enabled, no
+  explicit MCP launch override, idle app with real drafts/work preserved.
+- **Steps:** Launch Pi through its ordinary executable rather than the Jarvis
+  wrapper. Read the new private endpoint metadata and use the pinned authenticated
+  worker for status. Restart again without the launcher flag. Repeat in a private
+  fixture with Jarvis disabled, unreadable settings, and explicit `0`/`1` overrides.
+- **Expected:** Enabled Jarvis reconnects after ordinary launches; explicit
+  disable and default-off behavior remain. Authentication and existing operation
+  confirmations remain enforced. Inactive/missing endpoints yield distinct fixed
+  helper diagnostics without exposing tokens or blaming the shared queue. Busy or
+  unknown calls/work defer installation rather than being stopped to repair MCP.
+- **Automation:** Local-control opt-in/server integration, MCP wiring/auth tests
+  and Python worker diagnostics tests. Installed ordinary-launch status is a
+  separate check; it never starts a test voice call.
+
+## E2E-1176: Complete addressed command with native voice preservation
+
+- **Status:** Draft; deterministic and installed file/text slices verified,
+  natural Czech microphone acceptance and human listening remain manual.
+- **Acceptance:** C / E / Security / Quality. **Milestone:** M6+.
+- **Preconditions:** Selected Pi Jarvis runtime, enabled shared Codex owner,
+  pinned local multilingual ASR and the selected native voice, idle/unpaused listener.
+- **Steps:** Speak the wake and complete Czech request in one utterance. Verify
+  the onset/tail and terminal marker, actual Codex-owned text admission and exact
+  turn result. Verify no Windows speech is created and the native voice/account
+  remain unchanged. Repeat with rapid toggle, Pause, wrong source,
+  stale intent, missing native ASR dependency and uncertain admission.
+- **Expected:** Full actual text, no native call start during task admission, no
+  unrelated draft/work mutation, no duplicate dispatch or fabricated receipt.
+  No local reply voice is substituted. Startup,
+  paused state, shared queue and selected native account/voice are preserved.
+- **Result briefing:** With matching app/helper versions, completion of the same
+  unchanged explicit capture intent starts one native result call while idle.
+  Verify actual source IDs, selected account/voice, measured matching speech and
+  no task execution before human input. Repeat with another active call, End,
+  Pause, stale/missing source, unsupported adapter, repeated request and interrupted
+  playback. Generic greetings/dispatch receipts must not count as result speech;
+  uncertain attempts never replay automatically and Inbox items stay pending.
+- **Automation/evidence:** `test-capture.mjs`, `test-capture.ps1`, Python worker
+  tests, real SAPI retained-audio fixture, copied-runtime native loading, installed
+  ASR smoke test, native shared-Codex `JARVIS_CAPTURE_OK` receipt/result and
+  native voice preservation and absence of Windows reply speech. See [capture spec](../jarvis-spoken-command-capture.md).
+- **Limits:** File fixtures are not acoustic/user acceptance. No unsolicited Live
+  call, real speaker playback or foreground takeover is part of those checks.
+
+## E2E-JARVIS-whole-task-follow-up
+
+- **Preconditions:** Fresh Jarvis Live call and durable GPT-6.1 Sol low/Fast
+  work session, existing selected account and voice, no unrelated active call.
+- **Steps:** Speak a complete harmless task with constraints, await its result,
+  then give a refinement without naming another chat.
+- **Expected:** Full instructions and refinement reach the same work session;
+  Live summarizes actual results, not admission receipts. Fast preference reaches
+  the classifier. No unrelated history is read and native permission gates remain.
+- **Automation:** Coordinator, backend-port and current-call context tests cover
+  the deterministic contracts. Provider-backed spoken acceptance is separate.
+
+## E2E-JARVIS-phone-input-reservation
+
+- **Preconditions:** Authenticated enrolled phone, idle Pi Live and one exact
+  virtual-cable microphone. Pairing identity remains unchanged.
+- **Steps:** Start a phone call, then end normally and reconnect.
+- **Expected:** Main reserves the microphone before device enumeration/capture;
+  no physical-microphone fallback. The phone hears replies and its speech reaches
+  Live. Failed reservation performs no enumeration/capture and retains only a
+  bounded native `LIVE_*` startup error code.
+- **Automation:** Call-input/controller tests cover reservation ordering and
+  failure. Physical phone listening and reconnect remain device acceptance.
 
 ## E2E-LIVE-VOICE-gemini-work-schema
 
@@ -987,3 +1118,107 @@ fixtures; do not use a user's running instance.
   only; Desktop uses its ordinary attachment display and permission policy.
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
+
+## Jarvis fork acceptance
+
+- With Jarvis enabled, start a fresh coordinator from native Live settings or
+  authenticated MCP. Verify a new independent durable session, selected account
+  and voice, GPT-6.1 Sol/low/Fast/Auto, and unchanged selected busy chat/draft.
+- Retry one request ID: exactly one coordinator. Toggle again during startup:
+  startup is cancelled and media is released; no second coordinator is created.
+- Create ordinary work through UI and MCP: GPT-6.1 Sol/medium/Fast. Configure high
+  effort with Fast false: high persists, Fast stays on. Disable Jarvis and verify
+  ordinary model/Fast selection remains available. Existing tool/OS permissions
+  are never elevated by this policy.
+- Deliver two distinct legacy Codex input transcripts without item IDs: both
+  appear independently and both update user presence. Repeated identified final
+  transcripts remain deduplicated.
+
+### E2E-JARVIS-EMPTY-COORDINATOR: Unanswered automatic invitation cleanup
+
+- Run `node scripts/e2e-jarvis-empty-cleanup.mjs` against this candidate's
+  built Rust Host. It uses real stdio/persistence, Main automation and operation
+  admission, and renderer readiness; greeting/media are explicit fixtures, not
+  installed playback or human speech evidence. Temporary data is isolated under
+  `PI_SCRATCH_DIR` when available. No account, microphone, voice call or Inbox
+  data participates.
+- Automatic fresh coordinator -> verified greeting receipt -> controlled timeout
+  -> exact call End -> confirmed release -> renderer reservation -> Host
+  conditional delete. Only this owned, untouched, empty session disappears.
+- Manual wake/End, actual/sticky/partial speech, cached text/attachments, current
+  editor ownership, prior/ongoing selection, pending prefill, stale/unknown
+  acknowledgement, active turn and queued prompt preserve the session. The
+  focused Node/Rust tests cover admission races, changed revisions and dependent
+  data, invalid owner/document, early timeout and unconfirmed/missing call state.
+- Run `node --test apps/desktop/test/jarvis-invitation-deadline.test.mjs` for
+  real Main results plus actual PowerShell listener folds. Reproduce an end
+  submitted just before Main expiry: retain the in-flight invitation, accept only
+  an explicit pending-deadline receipt, require a poll begun after that receipt,
+  and eventually end once after expiry. Preserve the original greeting time.
+  Speech, newer manual intent/disable, stale evidence and errors must prevent
+  retries; no duplicate in-flight ends or real voice/recognizer is involved.
+- Selection before final reservation cancels cleanup. Navigation after that
+  reservation waits without mounting a target composer; Host refusal releases
+  it, while unknown deletion outcome remains reserved until conclusive release
+  or reload. Other chats and their drafts remain unchanged.
+- Restart the fixture Host and verify unrelated history is retained. Queue
+  acknowledgements/reports are never part of cleanup.
+- Before deployment, the owning idle installer must verify no active app work or
+  call, then perform installed-client acceptance. This fixture does not prove
+  real human listening/speech, OS media release or actual renderer IPC delivery.
+
+## E2E-JARVIS-composer-draft-metadata
+
+- Launch the built desktop with an isolated home/profile, private loopback MCP
+  and background startup. No user account, provider, microphone or live queue
+  is used. Query native `app/composerDraftStatus` on an empty shell.
+- Type fixture text only through the isolated renderer DOM. Query metadata,
+  switch to another fixture chat and verify the inactive cache still blocks
+  emptiness. Restore/clear the draft, switch away and verify an empty result.
+  Focus an empty fixture editor through page-local focus emulation and verify
+  busy status. No fixture draft is submitted as a message.
+- Check replies contain counts only. Unit coverage additionally checks unknown
+  readers, attachment-only and whitespace drafts, thrown readers, nonce reuse,
+  owner mismatch, malformed counts, document invalidation and timeouts.
+- Automation: `node scripts/e2e-composer-draft-status.mjs` plus desktop
+  `composer-draft-status.test.mjs`. This verifies real Main/renderer/MCP delivery
+  with fixture drafts, not a shutdown lease or installed-client acceptance.
+
+
+## E2E-CODEX-shared-chat
+
+- Start the exact pinned native executable in a private fixture home with a
+  fake local Responses model. Connect Desktop proxies and the real Pi Main
+  adapter. Send from both clients, observe streaming and compare native history.
+- Import full synthetic Pi history through the actual owner, retain its real Pi
+  ID, continue it, reconnect and verify one binding with no duplicated messages.
+  Verified original-Codex provenance reconnects its original ID. A divergent
+  branch retains both histories and gains a visible Pi continuation suffix.
+- Launch the built Pi app or the staged packaged archive with isolated profile,
+  background startup, private MCP and a loopback renderer test connection.
+  Select an existing native Codex chat and continue through the actual composer.
+  Verify exactly two user/assistant pairs in the same native thread.
+- Check unregistered local IDs remain local and unsupported bound actions fail
+  closed. Check the private Desktop-tool relay authenticates and deduplicates
+  without changing native parameters or receipts. Check a changed installation
+  is preserved by the installer.
+- Automation: `scripts/e2e-codex-chat-bridge.mjs` and
+  `scripts/e2e-codex-chat-app.mjs`, orchestrated by the sync repository's native
+  transport tests. No live model account, microphone or user conversations are
+  used. Installed two-app/account acceptance after restart remains a distinct
+  required deployment check. No GUI process is stopped by installation.
+
+
+### Installed shared-chat acceptance, 2026-11-26
+
+The staged archive was installed and its hash verified in the ordinary Windows
+Pi Desktop installation. The real Codex chat's current request, live replies
+and prior completed turn were readable through Pi. After that turn completed,
+the installed Pi MCP control plane submitted one labeled new turn into the same
+existing native Codex chat. The actual model continued that conversation; both
+native Codex and Pi returned identical user/assistant item IDs, turn identity
+and reply text. No extra chat was created, no transcript was rewritten and no
+unrelated task or call was interrupted. This verifies live account continuation
+through the installed control plane, separate from the earlier isolated UI
+composer tests. Advanced approval variants, attachment presentation and terminal
+Pi CLI remain outside the verified slice.
