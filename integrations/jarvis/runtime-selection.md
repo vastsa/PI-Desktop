@@ -24,7 +24,6 @@ a Codex thread ID or call chat navigation a voice transfer.
 Pi coding work uses GPT-6.1 Sol with Fast requested. Routine established actions
 use low, the actual lowest supported effort; creation/modification uses medium
 or high according to complexity. Create independent work sessions when the
-concrete request needs them. Current-user Auto permissions do not elevate the OS
-or remove independent tool/service boundaries. Do not repeat confirmations for
+concrete request needs them. Do not repeat confirmations for
 already authorized reversible work or review-branch publication.
 <!-- jarvis-runtime-selection:end -->

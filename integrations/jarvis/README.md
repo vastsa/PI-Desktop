@@ -27,8 +27,7 @@ Do not install one fork's runtime over the other's active call.
   needs SQLite support (the current installation uses Node 24). The desktop never
   creates a replacement queue when the original is unavailable.
 - Optional PC/browser/GitHub MCPs retain their own pinned runtimes, credentials,
-  dedicated profiles and isolation policies. Auto permission mode means the
-  current Windows account's privileges, without OS elevation or tool-policy bypass.
+  dedicated profiles and isolation policies.
 
 ## Configure and use
 
