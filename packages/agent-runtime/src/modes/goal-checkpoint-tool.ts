@@ -9,7 +9,7 @@
  */
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import type { ModeTurnContext } from "@pi-desktop/shared";
+import type { GoalCheckpointResult, ModeTurnContext, SessionGoal } from "@pi-desktop/shared";
 import type { RuntimeHost } from "../host-client.js";
 
 export const GOAL_CHECKPOINT_TOOL_NAME = "GoalCheckpoint";
@@ -19,6 +19,12 @@ export const GOAL_CHECKPOINT_NOTE_MAX_CHARS = 2_000;
 /** Bounds of `resumeInMinutes`, mirrored by host-core. */
 export const GOAL_CHECKPOINT_MIN_MINUTES = 1;
 export const GOAL_CHECKPOINT_MAX_MINUTES = 1_440;
+/**
+ * The Host's single scheduled tick runs every 30 s. When the model omits
+ * `resumeInMinutes` and the goal still has budget, the checkpoint arms that
+ * tick instead of leaving an active goal waiting for a human forever.
+ */
+export const GOAL_CHECKPOINT_DEFAULT_RESUME_DELAY_MS = 30_000;
 
 /** Host errors after which the turn no longer holds the run. */
 const TERMINAL_HOST_ERRORS = new Set(["GOAL_NOT_FOUND", "MODE_RUN_NOT_FOUND", "MODE_RUN_CLOSED"]);
@@ -88,13 +94,62 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Whether the goal's own budget is spent: no further turn can be counted. */
+export function isGoalBudgetSpent(goal: SessionGoal): boolean {
+  if (goal.maxTurns !== null && goal.maxTurns > 0 && goal.turnsUsed >= goal.maxTurns) return true;
+  if (goal.maxTokens !== null && goal.maxTokens > 0 && goal.tokensUsed >= goal.maxTokens) return true;
+  return false;
+}
+
+/** Why a checkpoint did (or did not) leave the Host with a resumption to run. */
+export type CheckpointSchedule =
+  | { kind: "requested"; minutes: number }
+  | { kind: "armed"; at: number }
+  | { kind: "budget_spent" }
+  | { kind: "not_armed" };
+
 /** Model-facing text of a successful checkpoint. */
-export function describeCheckpoint(minutes: number | undefined): string {
-  if (minutes === undefined) {
-    return "Checkpoint recorded. This turn ends now and the goal stays active without a timer: it resumes when the user or the Host starts the next turn.";
+export function describeCheckpoint(schedule: CheckpointSchedule): string {
+  switch (schedule.kind) {
+    case "requested": {
+      const unit = schedule.minutes === 1 ? "minute" : "minutes";
+      return `Checkpoint recorded. This turn ends now; the Host resumes the goal in about ${schedule.minutes} ${unit} unless the user acts first.`;
+    }
+    case "armed":
+      return "Checkpoint recorded. This turn ends now; the Host resumes the goal at its next scheduled tick (about 30 seconds) unless the user acts first.";
+    case "budget_spent":
+      return "Checkpoint recorded. This turn ends now and the goal stays active without a timer: it spent its budget, so only the user can start another turn of it.";
+    default:
+      return "Checkpoint recorded. This turn ends now and the goal stays active without a timer: it resumes when the user or the Host starts the next turn.";
   }
-  const unit = minutes === 1 ? "minute" : "minutes";
-  return `Checkpoint recorded. This turn ends now; the Host resumes the goal in about ${minutes} ${unit} unless the user acts first.`;
+}
+
+/**
+ * The resumption a checkpoint leaves behind. An explicit `resumeInMinutes` is
+ * the model's own instruction and is passed through unchanged; without one the
+ * goal is armed for the Host's next tick, except when its budget is already
+ * spent, where a timer would only produce a rejected turn.
+ */
+async function scheduleCheckpointResume(
+  deps: GoalCheckpointToolDeps,
+  params: CheckpointParams,
+  checkpointed: GoalCheckpointResult | undefined,
+): Promise<CheckpointSchedule> {
+  if (params.resumeInMinutes !== undefined) {
+    return { kind: "requested", minutes: params.resumeInMinutes };
+  }
+  const goal = checkpointed?.goal;
+  if (!goal) return { kind: "not_armed" };
+  if (isGoalBudgetSpent(goal)) return { kind: "budget_spent" };
+  const at = Date.now() + GOAL_CHECKPOINT_DEFAULT_RESUME_DELAY_MS;
+  try {
+    await deps.host.call("goals.setNextDue", { sessionId: deps.sessionId, nextDueAt: at });
+  } catch {
+    // A failed arming must not fail the checkpoint: the note and the paused run
+    // are already committed, and the user can still resume the goal by hand.
+    return { kind: "not_armed" };
+  }
+  return { kind: "armed", at };
 }
 
 export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentTool {
@@ -102,7 +157,7 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
     name: GOAL_CHECKPOINT_TOOL_NAME,
     label: "Checkpoint goal",
     description:
-      "Park the current goal run until a condition you cannot observe yet is likely to be true: a build or test suite you already started, an external state change, or a decision only the user can make. Pass a short note of what this turn got done and, when waiting will help, resumeInMinutes so the Host comes back on its own. Ends this turn without completing the goal; the run stays open. Do not call it to report ordinary progress you can keep working on, or instead of CompleteStage once the acceptance criteria are met.",
+      "Park the current goal run until a condition you cannot observe yet is likely to be true: a build or test suite you already started, an external state change, or a decision only the user can make. Pass a short note of what this turn got done and, when a concrete delay is known, resumeInMinutes so the Host comes back on its own. Without resumeInMinutes the Host resumes the goal at its next scheduled tick (about 30 seconds) while the goal still has budget, and leaves it without a timer once the budget is spent. Ends this turn without completing the goal; the run stays open. Do not call it to report ordinary progress you can keep working on, or instead of CompleteStage once the acceptance criteria are met.",
     parameters: Type.Object({
       note: Type.Optional(
         Type.String({ description: "Short summary of the progress this turn made." }),
@@ -112,7 +167,7 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
           minimum: GOAL_CHECKPOINT_MIN_MINUTES,
           maximum: GOAL_CHECKPOINT_MAX_MINUTES,
           description:
-            "Minutes after which the Host may resume the goal on its own. Omit it to wait for the user.",
+            "Minutes after which the Host may resume the goal on its own. Omit it to let the Host resume at its next scheduled tick while the goal has budget left.",
         }),
       ),
     }),
@@ -133,8 +188,9 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
         });
       }
       const { turnId, modeTurn } = context;
+      let checkpointed: GoalCheckpointResult | undefined;
       try {
-        await deps.host.call("goals.checkpoint", {
+        checkpointed = await deps.host.call<GoalCheckpointResult>("goals.checkpoint", {
           sessionId: deps.sessionId,
           runId: modeTurn.runId,
           turnId,
@@ -156,9 +212,14 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
           { isError: true, ...(terminal ? { terminate: true } : {}) },
         );
       }
+      const schedule = await scheduleCheckpointResume(deps, params, checkpointed);
       deps.endTurn();
-      return textResult(describeCheckpoint(params.resumeInMinutes), {
-        checkpoint: { runId: modeTurn.runId, resumeInMinutes: params.resumeInMinutes ?? null },
+      return textResult(describeCheckpoint(schedule), {
+        checkpoint: {
+          runId: modeTurn.runId,
+          resumeInMinutes: params.resumeInMinutes ?? null,
+          resumeAt: schedule.kind === "armed" ? schedule.at : null,
+        },
       }, { terminate: true });
     },
   };

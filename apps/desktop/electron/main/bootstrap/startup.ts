@@ -125,6 +125,11 @@ export type StartupDependencies = {
    * the app keeps a single timer.
    */
   resumeDueGoals?: () => Promise<unknown>;
+  /**
+   * Re-arm goals an app restart left without a deadline, once host-core
+   * answers. The scheduled runner's tick then owns their resumption.
+   */
+  recoverGoals?: () => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -345,6 +350,17 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       // entries stay held until a controller attaches (D375).
       state.agentHostBridge.agentHost.start().catch((error) => {
         logger.app("runtime", "warn", "agent host queue restore failed", {
+          data: String(error),
+        });
+      });
+    }
+    // An app restart leaves an active goal with whatever deadline its last
+    // checkpoint wrote; a checkpoint without a window leaves none, so nothing
+    // would continue it. Re-arm those now that host-core answers and let the
+    // scheduled runner's tick own the resumption.
+    if (deps.recoverGoals && !bootError) {
+      void deps.recoverGoals().catch((error) => {
+        logger.app("runtime", "warn", "goal recovery sweep failed", {
           data: String(error),
         });
       });

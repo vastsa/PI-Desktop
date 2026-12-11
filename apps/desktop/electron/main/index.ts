@@ -74,6 +74,7 @@ import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
 import { createModeServices } from "./runtime/mode-services";
 import { GOAL_RESUME_CONTENT, createGoalResumptions } from "./runtime/goal-resumptions";
+import { createGoalRecovery } from "./runtime/goal-recovery";
 import { createRuntimeLifecycle } from "./runtime/lifecycle";
 import {
   createProviderCatalogRuntime,
@@ -1175,6 +1176,18 @@ const goalResumptions = createGoalResumptions({
   isQuitting: () => mainState.quitting,
 });
 
+/**
+ * Goals an app restart left without a deadline (issue #1995). host-core has no
+ * goal listing RPC, so this walks the known sessions once per launch and hands
+ * each due-less active goal back to the same tick that resumes it later.
+ */
+const goalRecovery = createGoalRecovery({
+  getHost,
+  report: (message, data) =>
+    logger.app("runtime", "warn", message, { ...(data ? { data } : {}) }),
+  isQuitting: () => mainState.quitting,
+});
+
 registerApplicationStartup({
   hasSingleInstanceLock,
   state: startupState,
@@ -1197,6 +1210,7 @@ registerApplicationStartup({
   bootBackends,
   planUiProbe,
   resumeDueGoals: goalResumptions.tick,
+  recoverGoals: goalRecovery.sweep,
   applyApplicationMenuSettings,
   applyDeveloperMode,
   applyMacosWindowTranslucency,
