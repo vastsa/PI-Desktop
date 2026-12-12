@@ -5053,8 +5053,8 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Preconditions: candidate JavaScript and Rust Host built; isolated temporary
   profile/data/workspace; no provider or running user instance.
 - Command: `node scripts/e2e-review-history.mjs` with `PI_DESKTOP_HOST_BIN` pointing
-  at this candidate's Host binary. The runner writes controlled-data preview PNGs
-  under `docs/public/screenshots/review-history/`.
+  at this candidate's Host binary. Set `PI_REVIEW_SCREENSHOTS_DIR` to direct
+  controlled-data preview PNGs outside the default `docs/public/screenshots/review-history/`.
 - Actions: create modified, newer modified and no-edit rounds through real Host
   RPC; add delegated evidence; select rounds, expand a multi-operation file,
   choose Last round/History, hover the context submenu (only 1/3/5), toggle word
@@ -5064,6 +5064,11 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   isolated profile; verify both the checked menu option and actual diff context
   retain that choice. Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
+- Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only` Expand a
+  recorded TypeScript change from Last round and check distinct token colors on
+  added and deleted lines. Switch themes without re-expanding the file; confirm
+  the colors change, the diff text is identical, and the hunk header remains
+  plain. Capture both themes.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;
   B must immediately retain its own recorded files. Cycling Last round → History

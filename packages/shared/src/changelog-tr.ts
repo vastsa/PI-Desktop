@@ -5,6 +5,7 @@ export const trEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Yerel inceleme, kaydedilen farklarda kod sözdizimini açık veya koyu temaya uygun şekilde vurgular.",
       "Computer use artık Windows'ta UI Automation ile çalışıyor; erişilebilirlik eylemi sunmayan denetimlerde gerçek fare ve klavye girdisine geçiyor.",
       "Sohbetteki bir görsele tıklayınca sohbetin üzerinde bir ışık kutusunda açılır: o mesajın görselleri arasında gezinin, iki parmakla ya da yakınlaştırma düğmeleriyle yakınlaştırın, sürükleyerek veya tekerlekle kaydırın.",
       "Ajanlar ekran görüntülerini ve kaydedilen görselleri yalnızca dosyaya bağlantı vermek yerine sohbetin içinde gösterebilir.",

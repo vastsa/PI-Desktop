@@ -11,9 +11,10 @@ import { IPC } from "../packages/shared/dist/index.js";
 import { repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 const root = repositoryRoot(), hostBinary = resolveHostBinary();
+const syntaxOnly = process.argv.includes("--syntax-only");
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "review-e2e-"));
-const screenshots = join(root, "docs/public/screenshots/review-history");
+const screenshots = process.env.PI_REVIEW_SCREENSHOTS_DIR || join(root, "docs/public/screenshots/review-history");
 await mkdir(screenshots, { recursive: true });
 try {
   await build({ entryPoints: [join(root, "scripts/e2e/review-history.tsx")], outfile: join(temp, "renderer.js"), bundle: true,
@@ -36,13 +37,15 @@ let host,win,seed,copied='',runningTurn,hold=false,blocked,notifyBlocked,gate,re
 app.whenReady().then(async()=>{let watchdog;try{
 const {Host}=await import(${JSON.stringify(pathToFileURL(join(root, "scripts/e2e/host.mjs")).href)});
 const {seedReviewHistory}=await import(${JSON.stringify(pathToFileURL(join(root, "scripts/e2e/review-history-fixture.mjs")).href)});
-host=new Host(${JSON.stringify(hostBinary)},path.join(__dirname,'data'));await host.start();
-win=new BrowserWindow({show:false,width:920,height:760,useContentSize:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+const agentsDir=path.join(__dirname,'agents');await fs.mkdir(agentsDir);
+host=new Host(${JSON.stringify(hostBinary)},path.join(__dirname,'data'),{env:{PI_DESKTOP_AGENTS_DIR:agentsDir}});await host.start();
+win=new BrowserWindow({show:false,width:${syntaxOnly ? 720 : 920},height:${syntaxOnly ? 380 : 760},useContentSize:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
 win.webContents.on('console-message',event=>console.error(event.message));
 ipcMain.handle('fixture:invoke',async(_event,channel,input)=>{if(channel===${JSON.stringify(IPC.invoke.pluginViews)})return {ok:true,data:[{pluginId:"pi.file-manager",viewId:"manager"}]};if(channel===${JSON.stringify(IPC.invoke.fsResolveRef)}){const target=path.toNamespacedPath(path.resolve(input.ref)),base=path.toNamespacedPath(path.join(__dirname,"workspace"));const rel=path.relative(base,target);if(rel.startsWith("..")||path.isAbsolute(rel))throw new Error("Outside fixture workspace");const stat=await fs.stat(target).catch(()=>null);return {ok:true,data:{match:stat?.isFile()?{root:"workspace",relativePath:rel.replaceAll(String.fromCharCode(92),"/"),absolutePath:target,matchedBy:"exact-absolute",projectRoot:{primary:true}}:null}};}if(channel===${JSON.stringify(IPC.invoke.fsOpen)}){opened.push(input);return {ok:true,data:{}};}if(channel===${JSON.stringify(IPC.invoke.fsReveal)}){revealed.push(input);return {ok:true,data:{}};}if(channel===${JSON.stringify(IPC.invoke.workspaceReviewOpenFile)}){const {openReviewedFile}=require('./reviewed-file-open.cjs');return {ok:true,data:await openReviewedFile(input,{target:(sessionId,snapshotId)=>host.call('review.fileTarget',{sessionId,snapshotId}),isCurrent:()=>true,stripPrefix:p=>p.replace(/^\\\\\\\\\\?\\\\(?=[A-Za-z]:\\\\)/,''),openPath:async path=>{opened.push({path,sessionId:input.sessionId,review:true});return '';},reveal:path=>revealed.push({path,sessionId:input.sessionId,review:true})})};}const method=${JSON.stringify(channels)}[channel];if(!method)throw new Error('Unexpected IPC '+channel);if(hold&&method==='review.changes'){notifyBlocked();await gate;}try{return {ok:true,data:await host.call(method,input)}}catch(error){return {ok:false,error:{code:error.errorCode||'INTERNAL',message:error.message}}}});
 ipcMain.handle('fixture:action',async(_event,name,input)=>{switch(name){
 case 'seed':seed=await seedReviewHistory(host,__dirname);return {session:seed.session,other:seed.other,populated:seed.populated,round:seed.round,latest:seed.latest,firstSnapshot:seed.firstSnapshot,late:seed.lateMessage};
 case 'currentSeed':return {session:seed.session,firstSnapshot:seed.firstSnapshot};
+case 'syntaxExample':return seed.appendSyntaxExample();
 case 'hoverReviewFile': {win.showInactive();const rect=await win.webContents.executeJavaScript("document.querySelector("+JSON.stringify(input?'.review-history-file-header':'.fixture-label')+").getBoundingClientRect().toJSON()");win.webContents.debugger.attach('1.3');try{await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:rect.x+rect.width/2,y:rect.y+rect.height/2});}finally{win.webContents.debugger.detach();}return;}
 case 'late':return seed.appendLate();
 case 'runningStart':runningTurn=await seed.startRunning();return;
@@ -59,14 +62,19 @@ case 'clipboard':return copied;
 case 'opened':return opened;
 case 'revealed':return revealed;
 case 'resize':win.setContentSize(input,760);return;
-case 'screenshot':if(!/^review-(normal|narrow|overview|latest|menu)\\.png$/.test(input))throw new Error('Invalid screenshot');await fs.writeFile(path.join(${JSON.stringify(screenshots)},input),(await win.webContents.capturePage()).toPNG());return;
+case 'screenshot':if(!/^review-(normal|narrow|overview|latest|menu|syntax-light|syntax-dark)\\.png$/.test(input))throw new Error('Invalid screenshot');await fs.writeFile(path.join(${JSON.stringify(screenshots)},input),(await win.webContents.capturePage()).toPNG());return;
 default:throw new Error('Unknown action '+name)}});
 watchdog=setTimeout(()=>{console.error('Review fixture timed out');host.stop().finally(()=>app.exit(1))},90000);
 await win.loadFile(path.join(__dirname,'index.html'));
-const result=await win.webContents.executeJavaScript('window.reviewProbe().catch(error=>{console.error(error.stack);throw error})');
-await win.loadFile(path.join(__dirname,'index.html'));
-const restored=await win.webContents.executeJavaScript('window.reviewReloadProbe().catch(error=>{console.error(error.stack);throw error})');
-result.checks.push(...restored.checks);console.log('REVIEW_HISTORY '+JSON.stringify(result));clearTimeout(watchdog);await host.stop();app.exit(0);
+if(${syntaxOnly})win.showInactive();
+const runProbe=(name)=>win.webContents.executeJavaScript('window.'+name+'().catch(error=>{console.error(error.stack);throw error})');
+const result=await runProbe(${JSON.stringify(syntaxOnly ? "reviewSyntaxProbe" : "reviewProbe")});
+if(!${syntaxOnly}){
+  await win.loadFile(path.join(__dirname,'index.html'));
+  const restored=await runProbe('reviewReloadProbe');
+  result.checks.push(...restored.checks);
+}
+console.log('REVIEW_HISTORY '+JSON.stringify(result));clearTimeout(watchdog);await host.stop();app.exit(0);
 }catch(error){console.error(error);clearTimeout(watchdog);await host?.stop();app.exit(1)}});
 `);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;

@@ -5098,6 +5098,11 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks use the normal code block's light and dark syntax
+themes, selecting the language from the recorded file path. Each hunk highlights
+its old and new sides independently using only recorded lines. Context displays
+the new-side coloring; headers, EOF markers and unsupported or over-limit source
+remain plain text. Diff backgrounds, line numbers and copied patch text stay intact.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

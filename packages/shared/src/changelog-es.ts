@@ -5,6 +5,7 @@ export const esEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "La revisión local resalta la sintaxis del código en los cambios registrados y se adapta al tema claro u oscuro.",
       "Computer use ya funciona en Windows mediante UI Automation y recurre a la entrada real de ratón y teclado cuando un control no ofrece una acción de accesibilidad.",
       "Haz clic en una imagen de la conversación para verla en un visor superpuesto al chat: recorre las imágenes de ese mensaje, amplía con el gesto de pellizco o los controles de zoom y desplázate arrastrando o con la rueda.",
       "Los agentes pueden mostrar capturas de pantalla e imágenes guardadas dentro de la conversación en lugar de solo enlazar el archivo.",
