@@ -874,6 +874,8 @@
   color: var(--ds-text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
+  /* Short verb labels: wrap looks broken, truncation is never needed. */
+  white-space: nowrap;
 }
 
 .composer-directory-drop-action:nth-of-type(1) {
