@@ -209,6 +209,10 @@ filesystem, network, timer, or module access.
   tools plus tools activated through `ToolSearch`, allowed in the current mode.
   `ToolSearch`, `asktool`, mode/stage control, `new_context`, `Task`,
   `TaskWait`, `TaskList`, `TaskStop`, and `codemode` are never callable.
+- `api(name, ...)` renders signatures for tools in that same set.
+  `api({ query })` searches those tools. `ALL_TOOLS`, `searchTools()` and
+  `describeTool()` remain available to scripts written for earlier versions.
+  A script still uses ToolSearch before starting to activate on-demand tools.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are

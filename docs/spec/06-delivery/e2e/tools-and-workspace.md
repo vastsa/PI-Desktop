@@ -2957,13 +2957,16 @@ session data is used.
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
 - Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
-  run a script that reads a file, calls a never-activated on-demand tool, lists
-  models and requests a sub-model completion. Activate a plugin tool with
+  run a script that uses `api()` to inspect a callable file tool and an
+  unavailable control tool, then reads a file. Run a script that calls a
+  never-activated on-demand tool, lists models and requests a sub-model
+  completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
   whose nested Bash call is held by Host. Replay a transcript that contains a
   nested row. Toggle the Settings switch.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only; the inactive tool is absent from the sandbox; Host denial rejects inside
+  only. `api()` shows the callable tool's signature and excludes the
+  unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
   the script; Stop sends `tools.abort` for the nested call; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows

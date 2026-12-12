@@ -16,7 +16,9 @@ export const deEntries: ChangelogEntry[] = [
       "Sehr lange Konversationen öffnen schneller, weil zuerst der aktuelle Kontext und ältere Verläufe erst bei Bedarf geladen werden, und erholen sich sauber nach einem unterbrochenen Speichervorgang.",
       "Der Arbeitsbereich-Browser zeigt den aktuellen Seitenzustand, sobald seine Symbolleiste erscheint.",
       "Dock und Taskleiste zeigen keinen Ungelesen-Zähler mehr; Aufgabenergebnisse erscheinen in der Sitzungsseitenleiste und in Systembenachrichtigungen.",
-      "Die Pi-Laufzeit ist auf 1.8.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
+      "Die Pi-Laufzeit ist auf 1.10.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
+      "Wähle GPT-6.3 Astra in OpenAI-API- und ChatGPT-Konten, die das Modell anbieten.",
+      "Codemode-Skripte können mit api() die in der aktuellen Sitzung verfügbaren Werkzeuge und Argumente nachschlagen.",
     ],
   },
   {
