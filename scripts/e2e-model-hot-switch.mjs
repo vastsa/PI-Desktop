@@ -7,6 +7,7 @@ import { createServer as createNetServer } from "node:net";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { repositoryRoot, resolveElectronBinary, assertDesktopBuild } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
@@ -103,6 +104,8 @@ const env = { ...systemEnv, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join
   TEMP: scratch, TMP: scratch, TMPDIR: scratch, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1",
   PI_CODING_AGENT_DIR: join(home, ".pi", "agent"), PI_DESKTOP_AGENTS_DIR: join(home, ".agents"),
   PI_DESKTOP_DATA_DIR: join(scratch, "data"), PI_DESKTOP_HOST_BIN: resolveHostBinary(),
+  // A missing local catalog selects the Host's bundled fallback without a network request.
+  PI_DESKTOP_PLUGIN_MARKET_URL: pathToFileURL(join(scratch, "missing-marketplace-catalog.json")).href,
   PI_DESKTOP_START_MAXIMIZED: "0", ELECTRON_RENDERER_URL: "" };
 if (process.platform === "win32") { env.APPDATA = join(scratch, "roaming"); env.LOCALAPPDATA = join(scratch, "local"); }
 const child = spawn(resolveElectronBinary(root).electronBinary, [
