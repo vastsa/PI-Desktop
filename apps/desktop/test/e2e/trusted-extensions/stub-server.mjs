@@ -57,6 +57,17 @@ createServer((req, res) => {
       { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
     ];
     const toolNamesNow = new Set((payload.tools ?? []).map((t) => t.function?.name));
+    const action = lastUserText(payload.messages).match(/\[ACP-TEST (\w+) (\{[^\n]*\})\]/);
+    if (action) {
+      const [, name, json] = action;
+      const args = JSON.parse(json);
+      if (name === "record") return sse(res, text(`${args.tag}: ${"shipment checked. ".repeat(340)}`));
+      const previous = payload.messages.findLast(m => m.role === "assistant" && m.tool_calls)?.tool_calls.at(-1);
+      if (toolResult && previous?.function.name === name) return sse(res, text("ACP action complete."));
+      if (toolNamesNow.has(name)) return sse(res, call(name, args));
+      if (!toolResult && toolNamesNow.has("ToolSearch")) return sse(res, call("ToolSearch", { query: name }));
+      return sse(res, text("ACP tool unavailable."));
+    }
     if (toolResult && user.includes("add") && toolNamesNow.has("fx_add") && !/42|\(replaced\)/.test(JSON.stringify(toolResult.content))) {
       return sse(res, call("fx_add", { a: 20, b: 22 }));
     }

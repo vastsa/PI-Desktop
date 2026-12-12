@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "demo.billion-context",
+  "name": "Billion Context (ACP Kernel)",
+  "version": "0.1.0",
+  "description": "Fold completed work and recover it on demand using acp-kernel.",
+  "author": "PI-Desktop",
+  "main": "main.cjs",
+  "permissions": ["agent.extension"],
+  "contributes": { "agentExtensions": ["index.js"] }
+}

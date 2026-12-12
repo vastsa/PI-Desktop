@@ -622,6 +622,9 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   ) {
     return result("TURN_ABORTED", false);
   }
+  if (rawMessage.startsWith("CONTEXT_TOO_LARGE:")) {
+    return result("CONTEXT_TOO_LARGE", false, { origin: "local" });
+  }
   if (/CONTEXT_COMPACTION_FAILED/i.test(rawMessage)) {
     // The checkpoint guard fails before any provider request is sent, so the
     // stream timings and last HTTP status of the previous request say nothing

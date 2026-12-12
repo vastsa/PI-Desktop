@@ -555,6 +555,12 @@ describe("classifyAgentError", () => {
     ).toMatchObject({ code: "PROVIDER_ERROR", retriable: false });
   });
 
+  it("does not retry a local projected context rejection as a provider failure", () => {
+    expect(classifyAgentError({ role: "assistant", stopReason: "error",
+      errorMessage: "CONTEXT_TOO_LARGE: projected context exceeds the safe model budget" }))
+      .toMatchObject({ code: "CONTEXT_TOO_LARGE", retriable: false, details: { origin: "local" } });
+  });
+
   it("detects context overflow from 400 bodies and bare messages", () => {
     expect(
       classifyAgentError(

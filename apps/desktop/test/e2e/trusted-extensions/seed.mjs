@@ -223,7 +223,8 @@ module.exports = {
   }, null, 2));
   return dir;
 }
-const pluginDirs = Object.fromEntries(["fx", "greet", "tui", "bad", "queue", "proj", "agent"].map((n) => [n, pluginFor(n)]));
+const pluginDirs = process.env.E2E_PROVIDER_ONLY === "1" ? {} :
+  Object.fromEntries(["fx", "greet", "tui", "bad", "queue", "proj", "agent"].map((n) => [n, pluginFor(n)]));
 
 // --- provider row through host-core ---
 const host = spawn(hostBin, [], { env: { ...process.env, PI_DESKTOP_DATA_DIR: dataDir }, stdio: ["pipe", "pipe", "inherit"] });
@@ -245,18 +246,20 @@ const call = (method, params = {}) => new Promise((resolve, reject) => {
 });
 
 await call("app.handshake", { protocolVersion: 11 });
+const relay = process.env.E2E_DEEPSEEK_RELAY;
+const model = relay ? "deepseek-v4-flash" : "stub-1";
 const created = await call("providers.create", {
-  name: "E2E stub",
+  name: relay ? "DeepSeek live E2E" : "E2E stub",
   type: "openai_compatible",
   baseUrl: `http://127.0.0.1:${stubPort}/v1`,
   apiStyle: "chat_completions",
   authKind: "api_key",
-  secretValue: "sk-e2e",
-  models: [{ id: "stub-1", contextWindow: 128000, maxTokens: 4096, thinkingLevels: ["off"] }],
-  defaultModelId: "stub-1",
+  secretValue: relay ?? "sk-e2e",
+  models: [{ id: model, contextWindow: 128000, maxTokens: relay ? 512 : 4096, thinkingLevels: ["off"] }],
+  defaultModelId: model,
 });
 const providerId = created.provider?.id ?? created.id;
-await call("settings.set", { language: "en", defaultProviderId: providerId, defaultModelId: "stub-1", defaultMode: "agent" });
+await call("settings.set", { language: "en", defaultProviderId: providerId, defaultModelId: model, defaultMode: "agent" });
 // Register the fixture plugins as development plugins; dev loads enable them
 // with their declared permissions. `proj` is limited to the fixture project.
 for (const [name, dir] of Object.entries(pluginDirs)) {

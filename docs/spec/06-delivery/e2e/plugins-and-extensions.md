@@ -7,6 +7,36 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-EXTENSION-session-context-strategy
+
+Enable the trusted Billion Context sample with a local fixture provider. Use
+`ToolSearch` to activate `compress`, fold a completed assistant response, then
+activate `decompress` and restore it. Check the wire requests for original text,
+summary, then original text again. No native `new_context` declaration or budget
+reminder should be active. Restart between fold and restore; verify search,
+session isolation, invalidation after an edit and recovery of native tools when
+disabled. No projection may replace the source transcript. With a test strategy,
+verify raw history above the hard limit can project below it on both first and
+continuation requests; an oversized projection must cause zero provider calls.
+Exercise duplicate registration, timeout, cancellation and failed transforms.
+See `billion-context.integration.test.ts`, `context-event.test.ts`,
+`runner.test.ts`, `sidecar-session-storage.test.ts` and `session_storage_tests.rs`.
+
+Run `node scripts/e2e-trusted-extensions.mjs --billion-context` with the locked
+sample dependency, built Desktop and Host Core. Confirm the development plugin
+through renderer IPC first without and then with `agent.extension`. Reject an
+oversized summary and an ambiguous duplicate reference without allocating a
+block or hiding the source. Restart Electron with the same isolated profile.
+Verify that a fork has the source but no parent blocks, a missing block ID
+does not affect the live fold, and uninstall restores native context management.
+
+Only with explicit paid-provider authorization, add `--deepseek` to that command
+and inject `DEEPSEEK_API_KEY` in the test process. Both Electron launches share
+a 12-request limit. Require model-issued tool calls, an intact local source,
+a folded first request after restart and exact recovery of a random code from
+the restored source. Reject leakage of the code before restoration. No local
+provider result can satisfy this check.
+
 ## E2E-PLUGIN-local-session-context-cards
 
 Load a process-only plugin with `ui.contextCards` and a localized group. Select

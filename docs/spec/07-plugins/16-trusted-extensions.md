@@ -283,7 +283,8 @@ unsupported ones.
 |---|---|
 | Supported | `registerTool`, `registerCommand`, `registerAgent`, `registerProvider` (plugin-owned compatibility alias; same shape as `registerAgent`), `unregisterAgent`, `unregisterProvider`, `on(...)` for every event in §6, `exec`, `getActiveTools`, `getAllTools`, `setActiveTools`, `getCommands`, `setModel` (configured models and plugin agents; idle-only; persists the current session binding), `getThinkingLevel`, `setThinkingLevel`, `setSessionName`, `getSessionName`, `sendUserMessage` (Host-owned queue, D386), `getFlag` |
 | Supported on context | `ui.notify`, `ui.confirm`, `ui.select`, `ui.input`, `ui.setStatus`, `ui.setWorkingMessage`, `cwd`, `modelRegistry`, `isIdle`, `abort`, `hasPendingMessages`, `getContextUsage`, `compact`, `getSystemPrompt`, `waitForIdle`, `newSession`, `fork` |
-| Deferred to v2 | `sendMessage`, `appendEntry`, `setLabel`, `sessionManager` read API, `switchSession`, `registerShortcut`, `registerMarkdownTransformer`, `ui.setEditorText`, `ui.getEditorText`, `ui.addAutocompleteProvider`, `registerFlag` value editing |
+| Desktop session extensions | `registerContextStrategy`, `ctx.sessionManager` read API and `ctx.sessionStorage` (section 5.1) |
+| Deferred to v2 | `sendMessage`, `appendEntry`, `setLabel`, `switchSession`, `registerShortcut`, `registerMarkdownTransformer`, `ui.setEditorText`, `ui.getEditorText`, `ui.addAutocompleteProvider`, `registerFlag` value editing |
 | Unsupported | `ui.setWidget`, `ui.setFooter`, `ui.setHeader`, `ui.setTitle`, `ui.custom`, `ui.overlay`, `ui.onTerminalInput`, `ui.setWorkingVisible`, `ui.setWorkingIndicator`, `ui.setHiddenThinkingLabel`, `ui.pasteToEditor`, `ui.editor`, `registerMessageRenderer`, `registerEntryRenderer`, `navigateTree`, `shutdown` |
 
 `getActiveTools` describes the model-facing declarations, not execution grants.
@@ -311,10 +312,52 @@ not persisted.
 
 Neutral values: `getFlag` returns the declared default; `registerFlag` records
 the declaration so `getFlag` works but exposes no CLI or UI in v1;
-`sessionManager` accessors return empty results; UI setters return a no-op
+`sessionManager.getSessionFile()` returns `undefined`; UI setters return a no-op
 `dispose`. `getContextUsage()` returns `{ tokens, contextWindow, percent, autoCompactAt }`,
 where `contextWindow` is the session's hard input budget and `autoCompactAt` is
 the active automatic compaction threshold (`null` when automatic compaction is disabled).
+
+### 5.1 Desktop session context strategies
+
+`pi.registerContextStrategy({ id, transform })` returns a boolean. Register in
+the trusted extension factory, before installing strategy-specific tools. The
+first successful factory in load order wins for this session. Invalid IDs
+(use 1-128 ASCII letters, digits, `_`, `-` or `.`), missing callbacks and
+conflicts return `false` with a diagnostic. A failed factory claims no slot.
+
+```js
+export default function activate(pi) {
+  if (typeof pi.registerContextStrategy !== "function") return;
+  const accepted = pi.registerContextStrategy({
+    id: "example",
+    async transform(messages, ctx) {
+      ctx.signal.throwIfAborted();
+      return { messages }; // Replace with a request-only projection.
+    },
+  });
+  if (!accepted) return;
+}
+```
+
+The transform runs once per model turn, after the ordinary `context` event,
+including the first request and tool continuations. It receives detached
+messages. Preserve system messages and their order, and keep calls paired
+with results. A rejection, invalid projection or handler timeout retires the
+strategy for this runner, publishes a diagnostic and checks the unprojected
+request against the hard budget. Stop cancels the wait without authorizing
+a fallback request. Native automatic compaction resumes at the next boundary.
+See [request budgets](../03-runtime/02-agent-runtime.md) for the guard.
+
+`ctx.sessionManager.getEntries()` and `getBranch()` return independent copies
+of the current loaded model history, not the UI archive or other branches.
+Entries contain `type: "message"`, `id`, `parentId`, ISO `timestamp` and the
+original `message`. `getBranch(id)` includes that entry, or returns `[]` for an
+unknown ID. `getEntry(id)` returns `undefined` on a miss; `getLeafId()` returns
+`null` when empty. Native checkpoints can limit the history available on reload.
+
+`await ctx.sessionStorage.get(key)`, `set(key, value)` and `delete(key)` are
+scoped to the session and extension module. See [storage limits and invalidation](../03-runtime/04-data-storage.md).
+These capabilities do not grant transcript writes or access to another session.
 
 ## 6. Event mapping
 

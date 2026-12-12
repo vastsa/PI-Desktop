@@ -10,7 +10,9 @@
  * never throws into extension code.
  */
 import { managedExec } from "./managed-exec.js";
-import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { ContextStrategies, type ExtensionSessionBridge } from "./context-strategy.js";
+import { createExtensionContext } from "./extension-context.js";
 import {
   createAssistantMessageEventStream,
   type Api,
@@ -139,7 +141,7 @@ export type RegisteredTrustedExtensionAgent = {
 };
 
 /** What the desktop runtime provides to extensions. All methods may be sync or async. */
-export interface TrustedExtensionBridge {
+export interface TrustedExtensionBridge extends ExtensionSessionBridge {
   sessionId: string;
   cwd: string;
   /** Workspace is remote; implicit workspace exec must never spawn locally. */
@@ -319,6 +321,7 @@ export class TrustedExtensionRunner {
   private closing = false;
   private disposal?: Promise<void>;
   private readonly lifecycle = new HandlerLifecycle();
+  private readonly strategies = new ContextStrategies(this.lifecycle, this.report.bind(this));
   private readonly processes = new Set<Promise<ExtensionExecResult>>();
 
   constructor(options: TrustedExtensionRunnerOptions) {
@@ -329,6 +332,14 @@ export class TrustedExtensionRunner {
 
   get extensionIds(): string[] {
     return this.specs.map((spec) => spec.id);
+  }
+
+  get contextStrategyId(): string | undefined {
+    return this.closing ? undefined : this.strategies.id;
+  }
+
+  async transformContext(messages: AgentMessage[]): Promise<AgentMessage[] | undefined> {
+    if (!this.closing) return this.strategies.transform(messages);
   }
 
   /** Load every entry. A failing entry is reported and skipped (spec §4.4). */
@@ -389,9 +400,13 @@ export class TrustedExtensionRunner {
       }
       try {
         const loadedFactory = factory;
-        await this.lifecycle.run(
-          () => loadedFactory(this.createApi(extension)), signal, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS,
-        );
+        const registration = await this.lifecycle.run(async () => {
+          const strategy = this.strategies.registration(spec.id, () => this.createContext(extension));
+          await loadedFactory({ ...this.createApi(extension), registerContextStrategy: strategy.register });
+          return strategy;
+        }, signal, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS);
+        if (this.closing || signal.aborted) break;
+        registration.commit();
       } catch (err) {
         if (signal.aborted) break;
         this.report(spec.id, "factory_error", errorMessage(err), undefined, errorStack(err));
@@ -764,32 +779,9 @@ export class TrustedExtensionRunner {
   }
 
   private createContext(extension: LoadedExtension): Record<string, unknown> {
-    const bridge = this.operationBridge(this.lifecycle.operationSignal);
-    return {
-      signal: this.lifecycle.operationSignal,
-      ui: this.createUi(extension),
-      hasUI: true,
-      cwd: bridge.cwd,
-      sessionManager: {
-        getEntries: () => [],
-        getBranch: () => [],
-        getLeafId: () => null,
-        getSessionFile: () => undefined,
-        getSessionId: () => bridge.sessionId,
-        getCwd: () => bridge.cwd,
-      },
-      modelRegistry: bridge.modelRegistry ?? {},
-      get model() {
-        return bridge.getModel();
-      },
-      isIdle: () => bridge.isIdle(),
-      abort: () => bridge.abort(),
-      hasPendingMessages: () => bridge.hasPendingMessages(),
-      shutdown: this.inert(extension, "shutdown"),
-      getContextUsage: () => bridge.getContextUsage(),
-      compact: (options?: { customInstructions?: string }) => bridge.compact(options),
-      getSystemPrompt: () => bridge.getSystemPrompt(),
-    };
+    const signal = this.lifecycle.operationSignal;
+    return createExtensionContext(this.operationBridge(signal), extension.spec.id, signal,
+      this.createUi(extension), this.inert(extension, "shutdown"));
   }
 
   private createCommandContext(extension: LoadedExtension): Record<string, unknown> {

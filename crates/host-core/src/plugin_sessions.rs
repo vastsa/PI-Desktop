@@ -1330,29 +1330,25 @@ pub fn delete(
     if !matches!(mode, "trash" | "purge") {
         return Err(invalid("mode must be trash or purge"));
     }
-    // A trashed row is still addressable: trash then purge is the documented
-    // lifecycle of the same session.
+    // Keep the ownership check and metadata cleanup in the deletion transaction.
+    let tx = db.conn().unchecked_transaction()?;
     if !deletable_session(db, plugin_id, &session_id, scope)? {
         return Err(not_found("session not found"));
     }
-    // The ownership predicate is the scope's job; the statement must not embed a
-    // second copy of it or an `All` delete would match zero rows.
     let changed = if mode == "purge" {
         match scope {
-            SessionScope::Own => db.conn().execute(
+            SessionScope::Own => tx.execute(
                 "DELETE FROM sessions WHERE id = ?1 AND EXISTS (
                     SELECT 1 FROM session_import_origins
                     WHERE session_id = ?1 AND plugin_id = ?2
                  )",
                 params![session_id, plugin_id],
             )?,
-            SessionScope::All => db
-                .conn()
-                .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?,
+            SessionScope::All => tx.execute("DELETE FROM sessions WHERE id = ?1", [&session_id])?,
         }
     } else {
         match scope {
-            SessionScope::Own => db.conn().execute(
+            SessionScope::Own => tx.execute(
                 "UPDATE sessions SET deleted_at = ?1
                  WHERE id = ?2 AND EXISTS (
                     SELECT 1 FROM session_import_origins
@@ -1360,7 +1356,7 @@ pub fn delete(
                  )",
                 params![now_ms(), session_id, plugin_id],
             )?,
-            SessionScope::All => db.conn().execute(
+            SessionScope::All => tx.execute(
                 "UPDATE sessions SET deleted_at = ?1 WHERE id = ?2",
                 params![now_ms(), session_id],
             )?,
@@ -1369,6 +1365,8 @@ pub fn delete(
     if changed == 0 {
         return Err(not_found("session not found"));
     }
+    db.clear_extension_storage(&session_id)?;
+    tx.commit()?;
     if mode == "purge" {
         transcripts::remove_session_files(db.data_dir(), &session_id);
     }

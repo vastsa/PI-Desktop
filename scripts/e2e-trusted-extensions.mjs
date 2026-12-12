@@ -2,9 +2,9 @@
 /**
  * Trusted extensions E2E runner (E2E-241..244).
  *
- * This is intentionally a protocol-driven desktop journey: it launches the
- * real Electron app and renderer, but uses a local deterministic provider stub
- * instead of a cloud model. The fixture seed and driver remain reusable for
+ * This launches Electron and the renderer with a deterministic local provider
+ * by default. Only --billion-context --deepseek makes paid requests.
+ * The fixture seed and driver remain reusable for
  * manual debugging; this runner owns their lifecycle for CI.
  *
  * Prerequisites: built JS packages, the desktop bundle, Electron, and a
@@ -18,6 +18,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,9 +26,22 @@ import { join, resolve } from "node:path";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 
 const root = repositoryRoot();
+const args = process.argv.slice(2);
+const acp = args.includes("--billion-context");
+const live = args.includes("--deepseek");
+if (args.length !== Number(acp) + Number(live) || (live && !acp)) {
+  throw new Error("Usage: node scripts/e2e-trusted-extensions.mjs [--billion-context [--deepseek]]");
+}
+const apiKey = live ? process.env.DEEPSEEK_API_KEY?.trim() : undefined;
+delete process.env.DEEPSEEK_API_KEY;
+if (live && !apiKey) throw new Error("Set DEEPSEEK_API_KEY for the paid Desktop test");
+if (live && (process.env.E2E_ROOT || process.env.E2E_KEEP_ARTIFACTS === "1" || process.env.DEBUG_E2E === "1")) {
+  throw new Error("Live tests require a new temporary profile and disabled debug logging");
+}
 const harness = join(root, "apps", "desktop", "test", "e2e", "trusted-extensions");
 const configuredRoot = process.env.E2E_ROOT?.trim();
-const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(tmpdir(), "pi-ext-e2e-"));
+// Mode definitions reject symlinked ancestors (including /var on macOS).
+const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(realpathSync(tmpdir()), "pi-ext-e2e-"));
 const ownsRoot = !configuredRoot;
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
@@ -248,19 +262,35 @@ async function main() {
   rmSync(requestLog, { force: true });
   const allocatedPorts = new Set();
   const stubPort = await freePort(allocatedPorts);
-  const mcpPort = await freePort(allocatedPorts);
-  const cdpPort = await freePort(allocatedPorts);
+  if (live) {
+    const { startDeepSeek } = await import("./e2e/billion-context-deepseek.mjs");
+    const relay = await startDeepSeek(apiKey, stubPort, requestLog);
+    try {
+      await seed(hostBin, stubPort, { E2E_DEEPSEEK_RELAY: relay.token });
+      for (const phase of ["fold", "recover"]) await runDesktop(hostBin, allocatedPorts, phase);
+      relay.verify();
+    } finally {
+      await relay.close();
+    }
+    return;
+  }
+  await seed(hostBin, stubPort);
+  await runLocalProvider(hostBin, allocatedPorts, stubPort);
+}
 
+async function seed(hostBin, stubPort, extra = {}) {
   await runCommand(
     "trusted-extension-seed",
     process.execPath,
     [join(harness, "seed.mjs")],
     {
-      env: isolatedEnv({ E2E_ROOT: runRoot, HOST_BIN: hostBin, STUB_PORT: String(stubPort) }),
+      env: isolatedEnv({ E2E_ROOT: runRoot, HOST_BIN: hostBin, STUB_PORT: String(stubPort), E2E_PROVIDER_ONLY: acp ? "1" : "0", ...extra }),
       timeoutMs: 60_000,
     },
   );
+}
 
+async function runLocalProvider(hostBin, allocatedPorts, stubPort) {
   spawnChild(
     "trusted-extension-stub",
     process.execPath,
@@ -275,6 +305,16 @@ async function main() {
   const stubStatus = await waitForHttp(`http://127.0.0.1:${stubPort}/health`, "provider stub", 30_000);
   if (stubStatus !== 404) throw new Error(`provider stub readiness returned HTTP ${stubStatus}`);
 
+  for (const phase of acp ? ["fold", "recover"] : ["default"]) {
+    await runDesktop(hostBin, allocatedPorts, phase);
+  }
+}
+
+async function runDesktop(hostBin, allocatedPorts, phase) {
+  const electronBin = findElectron();
+  // Fresh ports keep the previous launch's control file from satisfying readiness.
+  const mcpPort = await freePort(allocatedPorts);
+  const cdpPort = await freePort(allocatedPorts);
   const electron = spawnChild(
     "trusted-extension-electron",
     electronBin,
@@ -308,7 +348,7 @@ async function main() {
   const driverResult = await runCommand(
     "trusted-extension-driver",
     process.execPath,
-    [join(harness, "drive.mjs")],
+    [join(harness, live ? "deepseek.mjs" : acp ? "billion-context.mjs" : "drive.mjs"), phase],
     {
       env: isolatedEnv({ E2E_ROOT: runRoot, E2E_PROJECT: resolve(project), E2E_CDP_PORT: String(cdpPort) }),
       timeoutMs,
@@ -321,6 +361,7 @@ async function main() {
   if (summary[1] !== summary[2]) {
     throw new Error(`trusted-extension-driver reported ${summary[1]}/${summary[2]} passed`);
   }
+  if (phase === "fold") await terminateProcess(electron, "first Desktop launch");
 }
 
 async function cleanup() {
