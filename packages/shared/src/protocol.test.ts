@@ -14,6 +14,7 @@ import {
   isCommandShellCatalog,
   isCommandShellOption,
   isGlobalPermissionMode,
+  isSessionGoalClosed,
   isToolsOutputParams,
   AGENT_COMPACT_RPC_TIMEOUT_MS,
   COMMAND_RPC_BUFFER_MS,
@@ -29,6 +30,10 @@ import {
   type ScheduledTask,
   type CommandShellCatalog,
   type ToolsOutputParams,
+  type SessionGoal,
+  type GoalStartRequest,
+  type GoalUpdateRequest,
+  type GoalSetStatusRequest,
 } from "./index.js";
 
 describe("Browser recovery IPC", () => {
@@ -328,5 +333,76 @@ describe("Plan protocol contracts", () => {
   it("waits for the Host to finish a marketplace install after the write begins", () => {
     expect(rpcTimeoutMs("market.install", { id: "demo.hello" })).toBeUndefined();
     expect(rpcTimeoutMs("market.cancelInstall", { id: "demo.hello" })).toBe(130_000);
+  });
+});
+
+describe("Durable session goal protocol", () => {
+  const goal: SessionGoal = {
+    sessionId: "session-1",
+    objective: "Ship the goal layer",
+    acceptance: null,
+    status: "active",
+    revision: 1,
+    maxTurns: 20,
+    maxTokens: null,
+    turnsUsed: 0,
+    tokensUsed: 0,
+    elapsedMs: 0,
+    nextDueAt: null,
+    lastRunId: null,
+    lastNote: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("admits the additive goals channels", () => {
+    expect(IPC.invoke.goalsGet).toBe("pi-desktop/goals/get");
+    expect(IPC.invoke.goalsStart).toBe("pi-desktop/goals/start");
+    expect(IPC.invoke.goalsUpdate).toBe("pi-desktop/goals/update");
+    expect(IPC.invoke.goalsSetStatus).toBe("pi-desktop/goals/setStatus");
+    expect(IPC.invoke.goalsClear).toBe("pi-desktop/goals/clear");
+    for (const channel of [
+      IPC.invoke.goalsGet,
+      IPC.invoke.goalsStart,
+      IPC.invoke.goalsUpdate,
+      IPC.invoke.goalsSetStatus,
+      IPC.invoke.goalsClear,
+    ]) {
+      expect(IPC_WHITELIST.has(channel)).toBe(true);
+    }
+    expect(IPC.event.goalsChanged).toBe("pi-desktop/goals/event/changed");
+    expect(IPC_WHITELIST.has(IPC.event.goalsChanged)).toBe(true);
+  });
+
+  it("keeps closed goals final and every nullable field explicit", () => {
+    expect(isSessionGoalClosed("achieved")).toBe(true);
+    expect(isSessionGoalClosed("abandoned")).toBe(true);
+    expect(isSessionGoalClosed("active")).toBe(false);
+    expect(isSessionGoalClosed("paused")).toBe(false);
+
+    const start: GoalStartRequest = {
+      sessionId: goal.sessionId,
+      objective: goal.objective,
+      budget: { maxTurns: 20, maxTokens: null },
+    };
+    // An explicit null clears a nullable field; omitting it leaves it alone.
+    const update: GoalUpdateRequest = {
+      sessionId: goal.sessionId,
+      expectedRevision: goal.revision,
+      acceptance: null,
+      maxTurns: null,
+    };
+    const status: GoalSetStatusRequest = {
+      sessionId: goal.sessionId,
+      status: "paused",
+      expectedRevision: goal.revision,
+    };
+    expect([start.budget?.maxTurns, update.acceptance, status.status]).toEqual([
+      20,
+      null,
+      "paused",
+    ]);
+    expect(goal.nextDueAt).toBeNull();
+    expect(goal.lastNote).toBeNull();
   });
 });

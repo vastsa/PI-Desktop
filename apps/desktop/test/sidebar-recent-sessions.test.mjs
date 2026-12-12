@@ -9,7 +9,7 @@ import {
 } from "../src/lib/sidebar-recent-sessions.ts";
 import {
   normalizeRecentSessionsPreferences,
-  resolveSidebarRecentSessionsCollapsed,
+  resolveRecentSessionsFoldable,
 } from "../src/lib/sidebar-recent-sessions-settings.ts";
 
 const at = (minutes) => new Date(Date.UTC(2026, 0, 1, 0, minutes)).toISOString();
@@ -118,39 +118,40 @@ test("an unusable page size falls back to the released ten-row page", () => {
   assert.equal(nextRecentSessionsLimit(0, 4.6), 5);
 });
 
-test("the fold preference reads as expanded until it is explicitly set", () => {
-  for (const unset of [undefined, null, false, 0, "true", 1, {}]) {
-    assert.equal(resolveSidebarRecentSessionsCollapsed(unset), false, String(unset));
+test("folding is allowed unless it is explicitly forbidden", () => {
+  // Absent, unusable, or older values keep the released fold control.
+  for (const unset of [undefined, null, true, 0, "false", 1, {}]) {
+    assert.equal(resolveRecentSessionsFoldable(unset), true, String(unset));
   }
-  assert.equal(resolveSidebarRecentSessionsCollapsed(true), true);
+  assert.equal(resolveRecentSessionsFoldable(false), false);
 });
 
 test("the shared settings normalizer fills both fields from one unusable document", () => {
   assert.deepEqual(normalizeRecentSessionsPreferences({}), {
     recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-    sidebarRecentSessionsCollapsed: false,
+    sidebarRecentSessionsFoldable: true,
   });
   assert.deepEqual(normalizeRecentSessionsPreferences(null), {
     recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-    sidebarRecentSessionsCollapsed: false,
+    sidebarRecentSessionsFoldable: true,
   });
   assert.deepEqual(
     normalizeRecentSessionsPreferences({
       recentSessionsPageSize: 12,
-      sidebarRecentSessionsCollapsed: true,
+      sidebarRecentSessionsFoldable: false,
     }),
-    { recentSessionsPageSize: 12, sidebarRecentSessionsCollapsed: true },
+    { recentSessionsPageSize: 12, sidebarRecentSessionsFoldable: false },
   );
-  // Out-of-range and non-numeric values read as the default; the fold only
-  // takes an explicit `true`.
+  // Out-of-range and non-numeric values read as the default; the permission
+  // only goes away on an explicit `false`.
   assert.deepEqual(
     normalizeRecentSessionsPreferences({
       recentSessionsPageSize: 4000,
-      sidebarRecentSessionsCollapsed: "yes",
+      sidebarRecentSessionsFoldable: "yes",
     }),
     {
       recentSessionsPageSize: RECENT_SESSIONS_PAGE_SIZE,
-      sidebarRecentSessionsCollapsed: false,
+      sidebarRecentSessionsFoldable: true,
     },
   );
 });

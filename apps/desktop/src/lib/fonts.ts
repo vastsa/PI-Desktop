@@ -11,11 +11,13 @@ import type { AppSettings } from "@pi-desktop/shared";
  * fixed-width in code.
  */
 /**
- * CJK fallback tier appended to every custom interface stack. All three
+ * CJK fallback tier appended to every custom interface stack. All of these
  * families are provided by the platform; the app bundles no CJK face of its
- * own.
+ * own. `Microsoft YaHei UI` and `Noto Sans CJK SC` are listed explicitly so a
+ * Windows install does not land on a legacy face and a slim Linux image still
+ * finds a sans face for Chinese instead of falling through to `sans-serif`.
  */
-const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`;
 
 /**
  * Monospace fallback tier appended to every custom code-font stack: the
@@ -89,11 +91,13 @@ export function buildFontOptions(
 
 /**
  * CSS variables the appearance settings drive, keyed by the settings field
- * that owns them. The interface font styles `--font-sans`; the code font is
- * independent and styles `--font-mono`.
+ * that owns them. Three independent axes: `fontFamily` styles `--font-sans`
+ * (chrome), `replyFontFamily` styles `--font-reply` (transcript + user bubbles),
+ * and `codeFontFamily` styles `--font-mono` (code, paths, diffs, terminal).
  */
 export const FONT_FAMILY_VARIABLES = {
   fontFamily: "--font-sans",
+  replyFontFamily: "--font-reply",
   codeFontFamily: "--font-mono",
 } as const;
 
@@ -102,6 +106,7 @@ export type FontFamilyField = keyof typeof FONT_FAMILY_VARIABLES;
 /** Fallback tier each font field's generated stacks end in. */
 export const FONT_FAMILY_KINDS: Record<FontFamilyField, FontStackKind> = {
   fontFamily: "sans",
+  replyFontFamily: "sans",
   codeFontFamily: "mono",
 };
 
@@ -129,9 +134,14 @@ export function fontFamilyPatch(
   field: FontFamilyField,
   value: string,
 ): Partial<AppSettings> {
-  return field === "codeFontFamily"
-    ? { codeFontFamily: value }
-    : { fontFamily: value };
+  switch (field) {
+    case "replyFontFamily":
+      return { replyFontFamily: value };
+    case "codeFontFamily":
+      return { codeFontFamily: value };
+    default:
+      return { fontFamily: value };
+  }
 }
 
 let cachedSystemFonts: string[] | null = null;

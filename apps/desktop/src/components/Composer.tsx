@@ -38,6 +38,7 @@ import { AskToolCard } from "./AskToolCard";
 import { PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
+import { GoalBar } from "../features/goals/GoalBar";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -304,17 +305,21 @@ export function Composer({
   const placeholderText = revisionPlan
     ? t("plan.revisionPrompt")
     : isRunning
-      ? runtimeMetrics?.ttftMs === undefined || runtimeMetrics.tps === undefined
+      ? runtimeMetrics?.ttftMs === undefined
         ? t("chat.placeholderRuntimeWaiting")
-        : t(
-            runtimeMetrics.estimated
-              ? "chat.placeholderRuntimeMetricsEstimated"
-              : "chat.placeholderRuntimeMetrics",
-            {
+        : runtimeMetrics.tps === undefined
+          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
               seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
-              tps: runtimeMetrics.tps,
-            },
-          )
+            })
+          : t(
+              runtimeMetrics.estimated
+                ? "chat.placeholderRuntimeMetricsEstimated"
+                : "chat.placeholderRuntimeMetrics",
+              {
+                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
+                tps: runtimeMetrics.tps,
+              },
+            )
       : compactHintText;
   const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
@@ -602,6 +607,9 @@ export function Composer({
             header, so the gate now covers both the way it already covered the
             todo dock. */}
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
+        {/* The durable goal sits above the run that carries it: the goal is the
+            longer-lived thing, the run reports on this execution of it. */}
+        {activeSessionId ? <GoalBar sessionId={activeSessionId} /> : null}
         {activeSessionId ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />

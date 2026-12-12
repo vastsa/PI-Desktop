@@ -16,7 +16,9 @@ export const esEntries: ChangelogEntry[] = [
       "Las conversaciones muy largas se abren más rápido al cargar primero el contexto reciente y el historial anterior bajo demanda, y se recuperan correctamente tras un guardado interrumpido.",
       "El navegador del panel de trabajo muestra el estado de la página actual en cuanto aparece su barra de herramientas.",
       "El Dock y la barra de tareas ya no muestran un contador de no leídos; los resultados de las tareas aparecen en la barra lateral de sesiones y en las notificaciones del sistema.",
-      "El runtime de Pi se actualiza a la 1.8.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
+      "El runtime de Pi se actualiza a la 1.10.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
+      "Elige GPT-6.3 Astra en las cuentas de la API de OpenAI y de ChatGPT que lo ofrezcan.",
+      "Los scripts de Codemode pueden usar api() para consultar las herramientas y los argumentos disponibles en la sesión actual.",
     ],
   },
   {

@@ -1113,11 +1113,18 @@ count.
 With `Show thinking` on, streaming Thinking rows start expanded and finished rows
 follow `Auto-fold finished thinking` in every display mode. Each header shows a
 single-line excerpt, and an expanded row also shows the full reasoning markdown.
-The live excerpt advances in blocks of 24 Unicode code points. The first full
-block starts a 100 ms merge window, and the newest full block in that window is
-the one shown. The excerpt rises once per commit and stays still between commits.
-When reasoning settles the header shows the final 24 code points, including any
-partial block, without motion.
+The excerpt is a live status, not a summary: it claims the row's free width, so a
+wide message column reads more of the newest reasoning than a narrow one instead
+of stopping at a fixed character budget. A delta opens a 100 ms merge window, and
+the newest reasoning in that window is the one shown; the text is then trimmed to
+the width the row actually has, and a dropped start is marked with an ellipsis, so
+resizing the column refits it. The excerpt rises once when it appears and stays
+still between commits. When reasoning settles the header keeps the newest
+reasoning without motion. While the reasoning streams, the `Thinking` label
+carries a whole-word shimmer: it is the live cue that does not depend on the
+excerpt changing, and it stops when the reasoning settles or the row opens.
+Opening the row hands the text to the body: the excerpt keeps its slot but is not
+painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
@@ -3345,6 +3352,29 @@ reasoning-level control.
   The run status bar remains visible and its controls target the Host run.
   A newer picker selection is not overwritten by a delayed send response;
   queued model/thinking/permission changes are retained.
+- The session's goal bar is the first row of the composer stack, above the
+  mode-run status bar: the goal outlives the run that carries it. It renders
+  nothing when the session has no goal, so every non-Goal session keeps the
+  composer it had. Collapsed it is one line: a status dot and badge
+  (`active` / `paused` / `achieved` / `abandoned`), the objective on one line
+  with the full text in `title`, `turns_used` (or `used/max` once the goal has
+  a turn budget), then Expand, Pause or Resume, Edit and Clear.
+- Expanded, the goal bar adds the full objective, the acceptance criteria when
+  the goal has any, both budget limits, the usage so far, and one sentence that
+  stays literal in every locale: completion evidence is self-reported by the
+  model, the host only audits its structure, and that is not an independent
+  verification.
+- A final goal (`achieved` / `abandoned`) shows its status and Clear only, never
+  an edit, pause or resume: the Host's status machine cannot reopen it. Clear
+  asks for confirmation in the row before the goal is removed.
+- Edit opens the inline editor for the objective, the acceptance criteria and
+  both budget limits, and saves with the revision that was on screen. A conflict
+  says the goal changed and offers Reload instead of retrying silently. When the
+  session has an open Goal run, the same save also gives that run the new
+  objective, so the next turn works on it.
+- Every goal control is keyboard reachable and named by a localized label; the
+  details toggle carries `aria-expanded` and `aria-controls`, and no label is
+  hard-coded.
 - The mode-run status bar shows elapsed immediately after completed/max rounds.
   Show every nonzero day/hour/minute/second unit, or zero seconds; do not wrap
   days into a clock or pad unused units. Visible units are always `d`, `h`, `m`
@@ -3424,9 +3454,10 @@ reasoning-level control.
   resolved plugin-launcher shortcut, the launcher's purpose, and `/` commands
   plus `@` file references. Each change uses a vertical in/out motion; reduced
   motion keeps the copy change with near-zero duration. While the session is
-  running, the placeholder shows the current turn's Time to First Token and
-  tokens per second, updated at most once per second. Streaming TPS is labeled
-  as estimated when no exact provider output usage is available. The native
+  running, the placeholder shows TTFT immediately after the first assistant
+  response. Until a TPS sample is available, it shows TTFT with a separate TPS
+  measuring state; TPS then refreshes at most once per second. Streaming TPS is
+  labeled as estimated when no exact provider output usage is available. The native
   `aria-placeholder` stays synchronized for assistive technology.
 - Queue rows: while a session is running, each accepted prompt is held in a
   renderer-owned FIFO list above the shell. Rows show the visible prompt (or

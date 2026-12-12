@@ -1,18 +1,25 @@
 /*
-  Markdown prose — the .prose-chat reading surface (headings, lists, quotes,
+  Markdown prose — the .prose-chat reply surface (headings, lists, quotes,
   links, tables, math), fenced code blocks, Mermaid diagrams, and the quieter
   thinking-prose variant.
 */
 
 /*
   Chat prose — refined markdown typography for the assistant transcript.
-  Goal: calm reading surface with clear hierarchy — headings without rules,
+  Goal: calm reply surface with clear hierarchy — headings without rules,
   links always discoverable, borderless inline code, quotes as soft tiles, and
   code/table shells that sit in the same family as the rest of the UI. No block
   draws a stroke (D297): tone and spacing carry the structure.
   Blocks render as direct children of .prose-chat.
 */
 .prose-chat {
+  /*
+    Reply surface: its own family and its own type scale. Overriding
+    `--font-scale` here re-resolves every `--text-*` step for this subtree only,
+    so body copy can grow or shrink without moving chrome.
+  */
+  font-family: var(--font-reply);
+  --font-scale: var(--font-scale-reply);
   color: var(--ds-text-primary);
   font-size: var(--text-base);
   line-height: var(--leading-prose);

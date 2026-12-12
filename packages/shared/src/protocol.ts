@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 36 as const;
+export const SCHEMA_VERSION = 37 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.0-beta.2";
+export const APP_VERSION = "0.25.0-beta.4";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -284,6 +284,15 @@ export const IPC = {
     modesBundleSettings: "pi-desktop/modes/bundle/settings",
     modesSkills: "pi-desktop/modes/skills",
     modesSkillsOpen: "pi-desktop/modes/skills/open",
+    /**
+     * The session's durable autonomous goal (issue #1995). `goals.changed`
+     * announces every committed goal write.
+     */
+    goalsGet: "pi-desktop/goals/get",
+    goalsStart: "pi-desktop/goals/start",
+    goalsUpdate: "pi-desktop/goals/update",
+    goalsSetStatus: "pi-desktop/goals/setStatus",
+    goalsClear: "pi-desktop/goals/clear",
     /**
      * List every paired remote `pi-host` this desktop knows, redacted so no
      * device token reaches the renderer. See ADR 0286 (R2b pairing UX).
@@ -572,6 +581,7 @@ export const IPC = {
     notificationSound: "pi-desktop/notification/event/sound",
     plansChanged: "pi-desktop/plans/event/changed",
     modesChanged: "pi-desktop/modes/event/changed",
+    goalsChanged: "pi-desktop/goals/event/changed",
     modesCatalogChanged: "pi-desktop/modes/event/catalogChanged",
     todosChanged: "pi-desktop/todos/event/changed",
     providersOauth: "pi-desktop/providers/oauth/event",
