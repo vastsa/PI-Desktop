@@ -14,7 +14,8 @@ const { createModeRunCoordinator, modeContinuationOrigin, modeContinuationReques
 const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
-const { parseModeTurnNotice } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { parseModeTurnNotice, parseModeLaunchParams } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
 const staged = {
   version: 1,
@@ -280,6 +281,35 @@ test("continuation authority survives only on the registered object", () => {
   assert.equal(modeContinuationOrigin(request), "host");
   assert.equal(modeContinuationOrigin(structuredClone(request)), undefined);
   assert.equal(modeContinuationOrigin(JSON.parse(JSON.stringify(request))), undefined);
+});
+
+test("a saved Agent prompt override reaches sidecar validation and restore removes it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-agent-prompt-override-"));
+  try {
+    const catalog = createModeCatalogService({ dir });
+    const original = await catalog.read("agent");
+    const promptLine = "Please keep answers concise.";
+    const edited = `${original.source}\n${promptLine}\n`;
+    assert.equal((await catalog.validate("agent", edited)).ok, true);
+    await catalog.write("agent", edited);
+
+    const coordinator = createModeRunCoordinator({
+      catalog, getHost: () => null, startContinuation: async () => {}, abortTurn: async () => {},
+      notifyTurn: async () => {}, logger: { app() {} }, isQuitting: () => false,
+    });
+    const selected = await coordinator.definitionForPrompt("agent");
+    assert.equal(selected.source, "user");
+    assert.ok(selected.prompt.includes(promptLine));
+    const sidecarDefinition = toSidecarModeDefinition(selected);
+    const launch = parseModeLaunchParams({ mode: "agent", modeDefinition: sidecarDefinition });
+    assert.equal(launch.modeDefinition.prompt, selected.prompt);
+
+    await catalog.remove("agent");
+    assert.equal(await coordinator.definitionForPrompt("agent"), undefined);
+    assert.equal(parseModeLaunchParams({ mode: "agent" }).modeDefinition, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the catalog reads, validates, writes and deletes user modes in its own directory", async () => {
