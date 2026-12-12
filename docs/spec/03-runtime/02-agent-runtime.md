@@ -748,7 +748,11 @@ starts. The user row and error remain visible, and the most recent valid
 checkpoint stays in effect. A rejected plugin projection is a local,
 non-retryable `CONTEXT_COMPACTION_FAILED` on both ordinary and manual requests.
 The message directs the user to Conversation settings, never exposing plugin
-exceptions. Plugin strategies do not invoke native overflow recovery.
+exceptions. Plugin strategies do not invoke native overflow recovery. The
+hard-limit guard thrown when automatic compaction is disabled
+(`CONTEXT_TOO_LARGE: …`) is classified the same way: terminal and local, so the
+transient retry budget cannot re-send a prompt that cannot shrink (issue
+#2879).
 
 For the native strategies, provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow

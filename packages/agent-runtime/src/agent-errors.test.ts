@@ -4,7 +4,10 @@ import {
   classifyAgentError,
   describeNetworkFailure,
 } from "./agent-errors.js";
-import { classifyProviderError } from "./provider-retry.js";
+import {
+  classifyProviderError,
+  isTransientProviderRetryCode,
+} from "./provider-retry.js";
 
 describe("classifyAgentError", () => {
   it.each(["context-validation", "context-estimation", "request-preparation"])(
@@ -1078,6 +1081,23 @@ describe("classifyAgentError", () => {
       retriable: false,
       details: { origin: "local" },
     });
+  });
+
+  // #2879: the hard-limit guard thrown with automatic compaction disabled
+  // must not land in the retryable PROVIDER_ERROR bucket.
+  it("keeps the thrown local context hard-limit failure terminal", () => {
+    expect(
+      classifyAgentError(
+        new Error(
+          "CONTEXT_TOO_LARGE: context exceeds the safe model budget while automatic compaction is disabled",
+        ),
+      ),
+    ).toMatchObject({
+      code: "CONTEXT_TOO_LARGE",
+      retriable: false,
+      details: { origin: "local" },
+    });
+    expect(isTransientProviderRetryCode("CONTEXT_TOO_LARGE")).toBe(false);
   });
 
   it("classifies network failures via the cause chain", () => {
