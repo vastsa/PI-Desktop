@@ -1,6 +1,7 @@
 # ADR: Trusted extensions can project a session request
 
-Status: Proposed (#2879). Related: ADR 0064, ADR 0214, ADR 0215.
+- Status: Proposed (#2879)
+- Related: ADR 0064, ADR 0214, ADR 0215
 
 ## Context
 
