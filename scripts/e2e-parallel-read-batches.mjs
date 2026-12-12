@@ -67,6 +67,8 @@ let barrierTimeout = setTimeout(releaseReads, 10_000);
 /** Host dispatch timeline and results of every tools.execute, by call id. */
 const dispatch = [];
 const hostResults = new Map();
+/** Provider tool-call ids the Runtime registered in a Host file batch. */
+const registered = new Set();
 /** Calls whose Host response waits until all of them have been dispatched. */
 let gated = new Set();
 let gatedEntered = new Set();
@@ -95,6 +97,7 @@ try {
   turnId = await beginTurn(host, session.id);
   const call = host.call.bind(host);
   host.call = async (method, args, timeout) => {
+    if (method === "tools.fileBatchRegister") registered.add(args.toolCallId);
     if (method !== "tools.execute") return call(method, args, timeout);
     dispatch.push(`${args.toolCallId}:start`);
     const result = await call(method, args, timeout);
@@ -290,6 +293,29 @@ try {
   assert.equal(await readFile(join(workspace, "c.txt"), "utf8"), "gamma-marker\n");
   assert.equal(await readFile(join(workspace, "d.txt"), "utf8"), "delta-marker\n");
 
+  // #2870: OpenAI Responses-style composite ids (`call_<id>|<item_id>`) exceed
+  // the Host's 256-byte internal id budget. An all-file-tool message is still
+  // registered as a Host file batch and must execute, not fail registration.
+  // pi treats the `call_` part as the call identity, so it must differ per call.
+  const composite = call => `call_${call.repeat(32)}|${"i".repeat(420)}`;
+  const longIds = [
+    { id: composite("c"), name: "Read", arguments: { path: "c.txt" } },
+    { id: composite("d"), name: "Read", arguments: { path: "d.txt" } },
+  ];
+  assert.ok(longIds.every(({ id }) => Buffer.byteLength(id) === 458));
+  let longIdsServed = false;
+  respond = () => longIdsServed ? undefined : (longIdsServed = true, longIds);
+  const longIdRequests = await runTurn(session, "Read c and d.");
+  // This turn's results are the final request's trailing tool messages.
+  const longIdResults = JSON.stringify(toolMessages(longIdRequests.at(-1)).slice(-longIds.length));
+  for (const { id } of longIds) {
+    assert.ok(registered.has(id), "the long-id Read was not registered in a Host file batch");
+    assert.equal(hostResults.get(id)?.ok, true, `long-id Read did not execute: ${longIdResults}`);
+  }
+  assert.match(longIdResults, /gamma-marker/);
+  assert.match(longIdResults, /delta-marker/);
+  assert.doesNotMatch(longIdResults, /invalid file batch call/);
+
   // Ask mode: both same-batch Writes wait for approval at the same time;
   // denying one does not affect the other.
   await configureSession(host, session, "agent", "ask");
@@ -317,7 +343,7 @@ try {
   assert.equal(hostResults.get("ask-write-e")?.ok, false);
   assert.equal(hostResults.get("ask-write-f")?.ok, true);
   assert.equal(events.some(event => event.type === "error"), false);
-  console.log("PASS parallel-file E2E: parent/delegate Runtime/pi with real Host, concurrent dispatch, source-order results, alias Read/Write both orders, real-tag Edit, two-Write rollback, concurrent ask-mode approvals");
+  console.log("PASS parallel-file E2E: parent/delegate Runtime/pi with real Host, concurrent dispatch, source-order results, alias Read/Write both orders, real-tag Edit, two-Write rollback, 458-byte provider tool-call ids, concurrent ask-mode approvals");
 } finally {
   releaseReads();
   releaseGate();
