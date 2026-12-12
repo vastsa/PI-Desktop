@@ -364,6 +364,8 @@ export const es = {
       "collapse": "Contraer", "allAction": "Ver todo", "tokens": "{{tokens}} tokens",
     },
     fileLineReferenceLimit: "Puedes añadir hasta {{count}} referencias a líneas de archivo por mensaje.",
+    browserElementFileLabel: "selección-de-página",
+    browserElementUnavailable: "Ahora no se puede añadir el elemento seleccionado a esta conversación.",
     promptRetractionFailed: "No se pudo restaurar el borrador de forma segura. Se ha conservado la conversación.",
     "tableActions": "Acciones de tabla",
     "markdownPlainTextFallback": "La respuesta extensa se muestra como texto sin formato para mantener la fluidez.",

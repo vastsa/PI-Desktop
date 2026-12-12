@@ -7,7 +7,7 @@ import {
   type DragEvent as ReactDragEvent,
 } from "react";
 import type { TFunction } from "i18next";
-import { COMPOSER_FILE_DRAG_TYPE, FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, parseFileLineReference, parseSessionLinks, sessionLinkSpans, type FileLineReference } from "@pi-desktop/shared";
+import { COMPOSER_FILE_DRAG_TYPE, FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, browserElementFileName, parseFileLineReference, parseSessionLinks, sessionLinkSpans, type BrowserElementAttachment, type FileLineReference } from "@pi-desktop/shared";
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import {
@@ -36,6 +36,7 @@ import {
 } from "../editor";
 import type { ComposerDraftController } from "./useComposerDraft";
 import { normalizeProjectPath } from "../../../../lib/sidebar-session-groups";
+import { onComposerBrowserElement } from "../browser-element-attachment";
 
 type UseComposerAttachmentsOptions = {
   inputBlocked: boolean;
@@ -560,6 +561,49 @@ export function useComposerAttachments({
       if (isCurrent()) showErrorToast(error);
     }
   };
+
+  /** A Browser element added from the work panel becomes an HTML file card at the caret (#2393). */
+  const attachBrowserElement = async ({ sessionId, markup }: BrowserElementAttachment) => {
+    const editor = draft.ref.current;
+    const state = useAppStore.getState();
+    if (!editor || sessionId !== activeSessionId || state.activeSessionId !== sessionId) return;
+    if (isInputBlocked) {
+      state.showToast(t("chat.browserElementUnavailable"), { variant: "error" });
+      return;
+    }
+    const projectPath = state.activeProjectPath;
+    const isCurrent = () => {
+      const target = pluginDropTarget.current;
+      const current = useAppStore.getState();
+      return draft.ref.current === editor && target.activeSessionId === sessionId && target.draftKey === draftKey &&
+        current.activeSessionId === sessionId && current.activeProjectPath === projectPath;
+    };
+    setPasting(true);
+    try {
+      const name = browserElementFileName(t("chat.browserElementFileLabel"), new Date());
+      const data = new TextEncoder().encode(markup).buffer;
+      const { files: [file] } = await api.pasteFiles(sessionId, [{ name, mimeType: "text/html", data }]);
+      if (!file || !isCurrent()) return;
+      const caret = editorSelectionRange(editor).end;
+      const source = readEditorValue(editor);
+      const token = nextChipToken();
+      const references = [
+        ...snapshotReferences(sessionId).map(item => createFileReference(item.path, item.name, sessionId, item)),
+        createFileReference(file.path, file.name, sessionId, { ...file, token }),
+      ];
+      const value = source.slice(0, caret) + token + source.slice(caret);
+      writeComposerDraft(draftKey, { text: value, fileReferences: references.map(draftFileReference) }, projectPath ?? undefined);
+      draft.applyEditorDraft(value, references, caret + token.length);
+      editor.focus();
+    } catch (error) {
+      if (isCurrent()) showErrorToast(error);
+    } finally {
+      setPasting(false);
+    }
+  };
+  const browserElementInput = useRef(attachBrowserElement);
+  browserElementInput.current = attachBrowserElement;
+  useEffect(() => onComposerBrowserElement(attachment => void browserElementInput.current(attachment)), []);
 
   const onComposerDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!hasComposerReferenceDrag(event.dataTransfer) && !hasComposerFileDrag(event.dataTransfer)) return;

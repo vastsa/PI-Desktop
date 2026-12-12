@@ -421,6 +421,8 @@ export const tr = {
     addFiles: "Dosya ekle",
     filesAttached: "Taslağa {{count}} öğe eklendi",
     fileLineReferenceLimit: "Her mesaja en fazla {{count}} dosya satırı başvurusu ekleyebilirsiniz.",
+    browserElementFileLabel: "sayfa-seçimi",
+    browserElementUnavailable: "Seçilen öğe şu anda bu sohbete eklenemiyor.",
     filesPasted: "Yapıştırılan {{count}} dosya oturum klasörüne kaydedildi",
     largeTextPasted: "Uzun yapıştırılan metin @{{name}} olarak kaydedildi",
     slashMenu: "Komutlar",
