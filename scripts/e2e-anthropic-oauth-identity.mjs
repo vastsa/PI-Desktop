@@ -22,6 +22,10 @@ const REPLY = "Fixture reply from Claude.";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-anthropic-oauth-identity-e2e-")));
 const dataDir = join(root, "data");
 const project = join(root, "project");
+const agentPaths = {
+  PI_DESKTOP_AGENTS_DIR: join(root, "agents"),
+  PI_CODING_AGENT_DIR: join(root, "pi-agent"),
+};
 mkdirSync(project);
 
 const requests = [];
@@ -42,6 +46,11 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const url = new URL(req.url ?? "/", "http://fixture");
   requests.push({ method: req.method, path: url.pathname, headers: req.headers });
+  if (req.method === "GET" && url.pathname === "/v1/models") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: MODEL_ID }], has_more: false }));
+    return;
+  }
   if (req.method !== "POST" || url.pathname !== "/v1/messages") {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: "fixture" } }));
@@ -92,7 +101,7 @@ Object.defineProperty(globalThis, "fetch", {
 });
 `);
 
-const host = new Host(resolveHostBinary(), dataDir);
+const host = new Host(resolveHostBinary(), dataDir, { env: agentPaths });
 await host.start();
 await host.call("workspace.set", { path: project });
 const { provider } = await host.call("providers.create", {
@@ -129,6 +138,7 @@ const { appDir, electronBinary } = resolveElectronBinary();
 const port = Number(process.env.PI_ANTHROPIC_OAUTH_CDP_PORT || 9391);
 const env = {
   ...process.env,
+  ...agentPaths,
   PI_DESKTOP_DATA_DIR: dataDir,
   PI_DESKTOP_START_MAXIMIZED: "0",
   ELECTRON_RENDERER_URL: "",
@@ -195,7 +205,7 @@ try {
 
   try {
     await waitFor(() => evaluate(`document.body.innerText.includes(${JSON.stringify(REPLY)})
-      || /claude_code_version_too_old/.test(document.body.innerText)`), 60_000, "assistant reply or provider error");
+      || /claude_code_version_too_old|MODEL_NOT_CONFIGURED/.test(document.body.innerText)`), 60_000, "assistant reply or provider error");
   } catch (error) {
     console.error("WINDOW_TEXT", (await evaluate("document.body.innerText")).slice(-3000));
     throw error;

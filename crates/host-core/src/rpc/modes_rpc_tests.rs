@@ -561,6 +561,181 @@ async fn goal_input_reset_and_replacement_keep_claims_accounting_and_plan_policy
     assert_eq!(current["run"]["roundsCompleted"], 0);
 }
 
+/// A resumed goal has no deadline left and its run no turn, so the answer of
+/// `goals.setStatus` is the only thing that can tell Main to start one.
+#[tokio::test]
+async fn resuming_a_goal_whose_run_no_turn_holds_asks_main_to_continue_it() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let started = h.start("t1").await;
+    let run = started["run"]["id"].as_str().unwrap();
+    h.call(
+        "goals.start",
+        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
+    )
+    .await
+    .unwrap();
+    // The model checkpoints and its turn ends: the run is paused and the
+    // resumption is 30 minutes out.
+    h.call(
+        "goals.checkpoint",
+        json!({
+            "sessionId": h.session_id, "runId": run, "turnId": "t1",
+            "note": "waiting for the build", "resumeInMinutes": 30,
+        }),
+    )
+    .await
+    .unwrap();
+    h.call("modes.settleTurn", json!({
+        "sessionId": h.session_id, "runId": run, "turnId": "t1", "tokens": 7, "outcome": "completed",
+    }))
+    .await
+    .unwrap();
+
+    // The user pauses the goal and resumes it before the resumption is due.
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    let paused = h
+        .call(
+            "goals.setStatus",
+            json!({
+                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
+            }),
+        )
+        .await
+        .unwrap();
+    assert_ne!(paused["continue"], json!(true), "a pause continues nothing");
+    let resumed = h
+        .call("goals.setStatus", json!({
+            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
+        }))
+        .await
+        .unwrap();
+    assert_eq!(resumed["goal"]["status"], "active");
+    assert_eq!(
+        resumed["goal"]["nextDueAt"],
+        Value::Null,
+        "the old deadline is not inherited"
+    );
+    let current = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        current["run"]["state"], "running",
+        "the goal resumes its run"
+    );
+    assert!(
+        current["run"]["activeTurnId"].is_null(),
+        "but no turn holds it"
+    );
+    assert_eq!(resumed["continue"], true, "nothing else continues the goal");
+}
+
+/// A turn that still runs carries the run; its own settlement continues it.
+#[tokio::test]
+async fn resuming_a_goal_whose_turn_still_runs_asks_main_for_nothing() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let started = h.start("t1").await;
+    let run = started["run"]["id"].as_str().unwrap();
+    h.call(
+        "goals.start",
+        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
+    )
+    .await
+    .unwrap();
+    h.call(
+        "goals.checkpoint",
+        json!({"sessionId": h.session_id, "runId": run, "turnId": "t1", "resumeInMinutes": 30}),
+    )
+    .await
+    .unwrap();
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    let paused = h
+        .call(
+            "goals.setStatus",
+            json!({
+                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
+            }),
+        )
+        .await
+        .unwrap();
+    let resumed = h
+        .call("goals.setStatus", json!({
+            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
+        }))
+        .await
+        .unwrap();
+    let current = h
+        .call("modes.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        current["run"]["activeTurnId"], "t1",
+        "the turn outlives the pause"
+    );
+    assert_eq!(
+        resumed["continue"], false,
+        "its settlement continues the run"
+    );
+}
+
+/// The user's way there: Pause while a goal turn runs, the turn ends, Resume.
+#[tokio::test]
+async fn resuming_a_goal_paused_mid_turn_asks_main_to_continue_it() {
+    let h = Harness::new("agent");
+    h.configure("goal", Some(goal_definition())).await.unwrap();
+    let started = h.start("t1").await;
+    let run = started["run"]["id"].as_str().unwrap();
+    h.call(
+        "goals.start",
+        json!({"sessionId": h.session_id, "objective": "Make the suite pass"}),
+    )
+    .await
+    .unwrap();
+    let goal = h
+        .call("goals.get", json!({"sessionId": h.session_id}))
+        .await
+        .unwrap()["goal"]
+        .clone();
+    let paused = h
+        .call(
+            "goals.setStatus",
+            json!({
+                "sessionId": h.session_id, "status": "paused", "expectedRevision": goal["revision"],
+            }),
+        )
+        .await
+        .unwrap();
+    // The turn runs to its end, and a paused run's settlement continues nothing.
+    let settled = h
+        .call(
+            "modes.settleTurn",
+            json!({
+                "sessionId": h.session_id, "runId": run, "turnId": "t1", "tokens": 7, "outcome": "completed",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(settled["continue"], false);
+    assert_eq!(settled["run"]["state"], "paused");
+    let resumed = h
+        .call("goals.setStatus", json!({
+            "sessionId": h.session_id, "status": "active", "expectedRevision": paused["goal"]["revision"],
+        }))
+        .await
+        .unwrap();
+    assert_eq!(resumed["continue"], true, "nothing else continues the goal");
+}
+
 #[tokio::test]
 async fn completion_report_rpc_rejects_invalid_content_without_state_or_notifications() {
     let mut h = Harness::new("agent");
