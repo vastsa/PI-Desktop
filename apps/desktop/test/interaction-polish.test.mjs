@@ -34,25 +34,25 @@ test("empty-home stack gap stays within the 24px workstation ceiling", () => {
   assert.doesNotMatch(block, /gap:\s*2[5-9]px|gap:\s*[3-9]\dpx/);
 });
 
-test("scrollbars are transparent at rest and reveal on hover, focus, or scrolling", () => {
+test("scrollbars use native macOS overlay bars and compact reveal rules on other platforms", () => {
   assert.match(
     styles,
-    /::-webkit-scrollbar\s*\{[\s\S]*?width:\s*6px;[\s\S]*?height:\s*6px;/,
+    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar\s*\{[\s\S]*?width:\s*6px;[\s\S]*?height:\s*6px;/,
   );
-  // Rest state: the bare thumb rule paints nothing.
+  // Rest state: the bare thumb rule paints nothing on non-macOS platforms.
   assert.match(
     styles,
-    /\n::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent;/,
+    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent;/,
   );
   // Revealed by the owning scroller's hover/focus state or scroll-reveal mark.
   assert.match(
     styles,
-    /:hover::-webkit-scrollbar-thumb,\s*\n:focus-within::-webkit-scrollbar-thumb,\s*\n\[data-scrolling\]::-webkit-scrollbar-thumb\s*\{[^}]*color-mix\([^;]*16%/,
+    /:root:not\(\[data-platform="darwin"\]\) :hover::-webkit-scrollbar-thumb,\s*\n:root:not\(\[data-platform="darwin"\]\) :focus-within::-webkit-scrollbar-thumb,\s*\n:root:not\(\[data-platform="darwin"\]\) \[data-scrolling\]::-webkit-scrollbar-thumb\s*\{[^}]*color-mix\([^;]*16%/,
   );
   // Strengthens under the pointer and while dragged.
   assert.match(
     styles,
-    /::-webkit-scrollbar-thumb:hover,\s*::-webkit-scrollbar-thumb:active\s*\{[^}]*color-mix\([^;]*28%/,
+    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb:hover,\s*\n:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb:active\s*\{[^}]*color-mix\([^;]*28%/,
   );
 });
 
@@ -62,10 +62,13 @@ test("no partial sets scrollbar-width or scrollbar-color (they disable the pseud
   assert.doesNotMatch(declarations, /scrollbar-color\s*:/);
 });
 
-test("the renderer entry installs the scroll-reveal mark", async () => {
+test("the renderer entry installs the scroll-reveal mark only on non-macOS platforms", async () => {
   const main = await readFile(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.match(main, /import \{ installScrollbarReveal \} from "\.\/lib\/scrollbar-reveal";/);
-  assert.match(main, /installScrollbarReveal\(document\);/);
+  assert.match(
+    main,
+    /if \(document\.documentElement\.dataset\.platform !== "darwin"\) \{\s*installScrollbarReveal\(document\);\s*\}/,
+  );
 });
 
 test("all renderer scrollbars share the compact reveal contract", () => {

@@ -108,6 +108,7 @@ export function useTranscriptScroll({
   // Read by `reachTop`, which must stay referentially stable for the scroll
   // listener; the projection it describes is only known later in this render.
   const historyLengthRef = useRef(0);
+  const browserScrollPendingRef = useRef(false);
   const latestNavigation = useTranscriptLatestNavigation({ scrollRef, visible: paneVisible });
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
@@ -143,12 +144,23 @@ export function useTranscriptScroll({
   const {
     pendingRef: readingPositionPendingRef,
     remember: rememberReadingPosition,
+    scheduleRemember: scheduleRememberReadingPosition,
     cancel: cancelReadingPosition,
   } = useTranscriptReadingPosition({
     sessionId, scrollRef, contentRef, pinnedRef, visible: paneVisible,
     windowSize, contentVersion: messages, onPosition: recordScrollPosition,
     onRestore: onRestoreReading, onMissing: readingPositionMissing,
   });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const clearBrowserScroll = (event: Event) => {
+      if (event.target === el) browserScrollPendingRef.current = false;
+    };
+    el.addEventListener("scrollend", clearBrowserScroll, { passive: true });
+    return () => el.removeEventListener("scrollend", clearBrowserScroll);
+  }, []);
 
   // State transition only: completion calls this after starting its own
   // prompt navigation, which must be allowed to finish.
@@ -167,6 +179,7 @@ export function useTranscriptScroll({
   */
   const releaseFollow = useCallback(() => {
     latestNavigation.cancel();
+    browserScrollPendingRef.current = false;
     stopSmoothScroll(scrollRef.current);
     leaveFollow();
   }, [latestNavigation, leaveFollow]);
@@ -206,6 +219,7 @@ export function useTranscriptScroll({
   const releaseNavigationFollow = useCallback(() => {
     cancelHistoryPaging();
     releaseFollow();
+    browserScrollPendingRef.current = true;
   }, [cancelHistoryPaging, releaseFollow]);
   const notifyDisclosure = useCallback<typeof disclosureAnchorNotifier>((title) => {
     cancelHistoryPaging();
@@ -244,9 +258,12 @@ export function useTranscriptScroll({
       restoreHistoryAnchor();
       if (!(event instanceof WheelEvent) || (!event.ctrlKey && event.deltaY !== 0)) retryHistoryPaging();
       // Minimap / jump navigation runs in the browser, independently of our
-      // follow rAF. Real input must retire that animation at its current offset
-      // before its queued frames can overwrite the reader's next movement.
-      stopSmoothScroll(scrollRef.current);
+      // follow rAF. Real input must retire an active browser animation
+      // at its current offset without interrupting ordinary wheel scrolling.
+      if (browserScrollPendingRef.current) {
+        browserScrollPendingRef.current = false;
+        stopSmoothScroll(scrollRef.current);
+      }
       cancelReadingPosition();
       lastScrollGestureAtRef.current = performance.now();
       // Real input takes the viewport back from a held disclosure position.
@@ -447,7 +464,7 @@ export function useTranscriptScroll({
       pinnedRef.current = false;
       lastScrollTopRef.current = el.scrollTop;
       setShowJump(true);
-      rememberReadingPosition();
+      scheduleRememberReadingPosition();
       return;
     }
     const wasPinned = pinnedRef.current;
@@ -487,9 +504,9 @@ export function useTranscriptScroll({
       pinnedRef.current = transition.pinned;
       setShowJump(transition.showJump);
     }
-    trackHistoryPosition(windowSize);
-    rememberReadingPosition();
-  }, [cancelFollowScroll, historyReadLatency, latestNavigation, reachTop, readingPositionPendingRef, readingWindow, recordScrollPosition, rememberReadingPosition, scheduleFollowScroll, trackHistoryPosition, windowSize]);
+    if (wasPinned && !pinnedRef.current) trackHistoryPosition(windowSize);
+    scheduleRememberReadingPosition();
+  }, [cancelFollowScroll, historyReadLatency, latestNavigation, reachTop, readingPositionPendingRef, readingWindow, recordScrollPosition, scheduleFollowScroll, scheduleRememberReadingPosition, trackHistoryPosition, windowSize]);
 
   // Send / retry / regenerate always re-pins follow mode so the new prompt and
   // its stream stay in view, even if the user had scrolled up through history.
@@ -761,6 +778,7 @@ export function useTranscriptScroll({
     const reduceMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
+    if (!reduceMotion) browserScrollPendingRef.current = true;
     el.scrollTo({
       top: 0,
       behavior: reduceMotion ? "auto" : "smooth",

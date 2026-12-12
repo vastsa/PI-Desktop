@@ -104,7 +104,7 @@ test("holding a disclosure leaves follow without a delayed grab-back", () => {
     /const leaveFollow = useCallback\(\(\) => \{\s*cancelReadingPosition\(\);\s*cancelFollowScroll\(\);\s*pinnedRef\.current = false;\s*setShowJump\(true\);/,
   );
   assert.match(transcript,
-    /const releaseFollow = useCallback\(\(\) => \{\s*latestNavigation\.cancel\(\);\s*stopSmoothScroll\(scrollRef\.current\);\s*leaveFollow\(\);/);
+    /const releaseFollow = useCallback\(\(\) => \{\s*latestNavigation\.cancel\(\);\s*browserScrollPendingRef\.current = false;\s*stopSmoothScroll\(scrollRef\.current\);\s*leaveFollow\(\);/);
   assert.match(transcript, /onAnchored: leaveFollow/);
   assert.match(
     transcript,

@@ -156,38 +156,56 @@ globalThis.themeSurfacesProbe = async (theme, custom) => {
     elevatedRgba: rgba(getComputedStyle(document.documentElement).getPropertyValue("--ds-bg-elevated-primary").trim()) };
 };
 
-// D624 replaced the opaque dock band with a mask on the transcript scrollport,
-// so this mode asserts the occlusion regression from both ends and needs
-// neither the theme-surface table nor the keyboard-focus checks: the dock must
-// paint nothing, and `.thread-scroll` must fade its content out across the
-// reserve `.thread-content` holds below the Composer's measured height.
+// Built-in solid themes fade transcript rows via `.composer-dock-docked::before`
+// so `.thread-scroll` avoids a full-viewport offscreen render pass on every
+// scroll/streaming frame. Plugin themes (`data-plugin-theme`) hide that scrim
+// and keep `.thread-scroll`'s two-stop mask (issue #728, D624).
 globalThis.themeDockMaskProbe = async (theme, custom) => {
   const failures = [];
   const root = document.documentElement;
+  root.dataset.theme = theme;
+  if (custom) root.dataset.pluginTheme = "plugin:test:custom";
+  else delete root.dataset.pluginTheme;
+  await settle();
+  const dockEl = document.querySelector(".composer-dock-docked");
   const dock = sample(".composer-dock-docked");
   if (dock.rgba[3] !== 0) failures.push("dock paints a backing band again");
+  const scrimStyle = getComputedStyle(dockEl, "::before");
   const scroller = document.querySelector(".thread-scroll");
   const previous = root.style.getPropertyValue("--composer-dock-height");
   const masks = [];
-  for (const height of [120, 200]) {
-    root.style.setProperty("--composer-dock-height", `${height}px`);
-    await settle();
+  if (!custom) {
     const style = getComputedStyle(scroller);
     const image = style.maskImage !== "none" ? style.maskImage : style.webkitMaskImage;
-    // Stop positions are authored as `calc(100% - <height>px - 16px)`; read how
-    // far each one sits above the scrollport's bottom edge.
-    const offsets = [...image.matchAll(/calc\(100%((?:\s*[+-]\s*[\d.]+px)+)\)/g)].map((match) =>
-      -[...match[1].matchAll(/([+-])\s*([\d.]+)px/g)].reduce(
-        (total, [, sign, value]) => total + (sign === "-" ? -1 : 1) * Number(value),
-        0,
-      ),
-    );
-    masks.push({ height, image, offsets });
-    if (offsets.length !== 2) failures.push(`transcript mask is not a two-stop fade at ${height}px: ${image}`);
-    else if (String(offsets) !== String([height + 16, height - 2]))
-      failures.push(`transcript mask ignores --composer-dock-height at ${height}px: ${offsets}`);
+    if (image !== "none") failures.push(`built-in theme applies full-viewport scroller mask: ${image}`);
+    if (scrimStyle.display === "none" || !scrimStyle.backgroundImage.includes("linear-gradient")) {
+      failures.push(`built-in theme missing bottom dock fade scrim: display=${scrimStyle.display} bg=${scrimStyle.backgroundImage}`);
+    }
+  } else {
+    if (scrimStyle.display !== "none") {
+      failures.push(`plugin theme kept opaque dock scrim: display=${scrimStyle.display}`);
+    }
+    for (const height of [120, 200]) {
+      root.style.setProperty("--composer-dock-height", `${height}px`);
+      await settle();
+      const style = getComputedStyle(scroller);
+      const image = style.maskImage !== "none" ? style.maskImage : style.webkitMaskImage;
+      // Stop positions are authored as `calc(100% - <height>px - 16px)`; read how
+      // far each one sits above the scrollport's bottom edge.
+      const offsets = [...image.matchAll(/calc\(100%((?:\s*[+-]\s*[\d.]+px)+)\)/g)].map((match) =>
+        -[...match[1].matchAll(/([+-])\s*([\d.]+)px/g)].reduce(
+          (total, [, sign, value]) => total + (sign === "-" ? -1 : 1) * Number(value),
+          0,
+        ),
+      );
+      masks.push({ height, image, offsets });
+      if (offsets.length !== 2) failures.push(`transcript mask is not a two-stop fade at ${height}px: ${image}`);
+      else if (String(offsets) !== String([height + 16, height - 2]))
+        failures.push(`transcript mask ignores --composer-dock-height at ${height}px: ${offsets}`);
+    }
   }
   if (previous) root.style.setProperty("--composer-dock-height", previous);
   else root.style.removeProperty("--composer-dock-height");
+  delete root.dataset.pluginTheme;
   return { ok: failures.length === 0, theme, custom, dock, masks, failures };
 };

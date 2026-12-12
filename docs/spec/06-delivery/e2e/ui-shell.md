@@ -1041,6 +1041,10 @@
     existing shadows/focus rings. Prose ink mixes follow `--ds-text-primary`,
     and the `one-dark-pro` / `one-light` Shiki plate and its ink stay with the
     Shiki theme by design. This batch does not change plugin APIs.
+  - On built-in themes (no `data-plugin-theme`), `.thread-scroll` has no
+    full-viewport `mask-image` and `.composer-dock-docked::before` paints the
+    bottom fade scrim; when `data-plugin-theme` is active, the scrim hides and
+    `.thread-scroll` restores its two-stop `--composer-dock-height` mask.
 - **Specs linked**: `04-ux/07-ui-design-system.md`, `04-ux/08-component-spec.md`
 - **Acceptance**: D148
 - **Milestone**: M5

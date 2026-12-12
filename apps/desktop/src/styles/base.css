@@ -124,38 +124,37 @@ html {
 }
 
 /*
-  Scrollbars are quiet at rest: 6px, trackless, thumb transparent. The thumb
-  appears only while the pointer is over the owning scroll region (`:hover`),
-  the region contains keyboard focus (`:focus-within`), or the region is
-  scrolling (`[data-scrolling]`, set by
-  lib/scrollbar-reveal.ts for a short hold after the last scroll event), then
-  strengthens under the pointer. Everything goes through the
-  ::-webkit-scrollbar pseudo-elements: WebKit and Chromium ignore them on any
-  element that also sets `scrollbar-width` or `scrollbar-color`, so partials
-  must not use those standard properties (a per-surface width override on
-  `::-webkit-scrollbar` is fine).
+  Scrollbars are quiet at rest: on macOS (`[data-platform="darwin"]`) Chromium
+  renders native GPU-composited overlay scrollbars with zero main-thread
+  repaints, so custom `::-webkit-scrollbar` pseudo-elements are scoped to
+  non-macOS platforms where classic bars would otherwise stay visible. On those
+  platforms scrollbars stay 6px, trackless, and transparent at rest, revealing
+  on `:hover`, `:focus-within`, or `[data-scrolling]` (set by
+  lib/scrollbar-reveal.ts for a short hold after the last scroll event) and
+  strengthening under the pointer. Partials must not set `scrollbar-width` or
+  `scrollbar-color`.
 */
-::-webkit-scrollbar {
+:root:not([data-platform="darwin"]) ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-::-webkit-scrollbar-track {
+:root:not([data-platform="darwin"]) ::-webkit-scrollbar-track {
   background: transparent;
 }
-::-webkit-scrollbar-thumb {
+:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: var(--radius-full);
   border: 1px solid transparent;
   background-clip: content-box;
 }
-:hover::-webkit-scrollbar-thumb,
-:focus-within::-webkit-scrollbar-thumb,
-[data-scrolling]::-webkit-scrollbar-thumb {
+:root:not([data-platform="darwin"]) :hover::-webkit-scrollbar-thumb,
+:root:not([data-platform="darwin"]) :focus-within::-webkit-scrollbar-thumb,
+:root:not([data-platform="darwin"]) [data-scrolling]::-webkit-scrollbar-thumb {
   background: color-mix(in oklab, var(--ds-text-primary) 16%, transparent);
   background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover,
-::-webkit-scrollbar-thumb:active {
+:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb:hover,
+:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb:active {
   background: color-mix(in oklab, var(--ds-text-primary) 28%, transparent);
   background-clip: content-box;
 }

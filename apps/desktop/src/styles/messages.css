@@ -4,20 +4,15 @@
   tool activity/tool row disclosures.
 */
 
+/* Mounted transcript history is already bounded by the trailing window (D261)
+   and offscreen Markdown release (`TranscriptProse`). Avoid `content-visibility:
+   auto` on live transcript rows: toggling skipped state as rows cross the
+   viewport margin forces ~4x more full-layer repaints, per-row ResizeObserver
+   height-flip storms, and Metal tile re-uploads on every scroll gesture. */
 .message-row {
   display: flex;
   gap: 12px;
   padding: 12px 0;
-  /* Skip layout/paint for far-offscreen rows in long transcripts. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 140px;
-  /* Paint containment clips descendants to the padding box, which squared off
-     the deliberate bleed of the disclosure row chrome: both disclosure headers
-     pull their hover fill 4px past the column edge, and the two collapse-rail
-     controls occupy separate 14px lanes in the gutter. 34px covers the outer
-     lane. .tool-activity-group keeps its own clip for the subagent card
-     chrome. */
-  overflow-clip-margin: 34px;
 }
 
 .message-row.user {
@@ -2326,13 +2321,6 @@
   width: 100%;
   min-width: 0;
   margin: 7px 0;
-  /* Skip layout/paint for collapsed groups far offscreen (D247). */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 40px;
-  /* Clips the same disclosure chrome as .message-row — at the column's left
-     edge, and at its right for a run row's head — so it relaxes its clip by
-     the same amount; with either one left tight the fill is squared off. */
-  overflow-clip-margin: 8px;
 }
 
 /*

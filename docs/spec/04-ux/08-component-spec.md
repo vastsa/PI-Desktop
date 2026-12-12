@@ -2608,9 +2608,14 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   `target="_blank"` so main routes through `shell.openExternal` after the
   http(s)/mailto allowlist (D330); in-window navigation stays blocked.
 - **Long transcript behavior**: `.thread-scroll` sets `overflow-anchor: none`
-  (pinned-follow owns the scroll position), `.message-row` and
-  `.tool-activity-group` use `content-visibility: auto` with an intrinsic size so
-  far-offscreen rows skip layout and paint, and offscreen Mermaid diagrams defer
+  (pinned-follow owns the scroll position) and paints an opaque
+  `background: var(--ds-bg-primary)` on built-in solid themes (restoring
+  `background: transparent` + `mask-image` when `[data-plugin-theme]` is
+  active). Mounted `.message-row` and `.tool-activity-group` elements avoid
+  `content-visibility: auto` (history is bounded by D261 windowing and
+  `TranscriptProse` offscreen release; hidden background session panes retain
+  `content-visibility: hidden`), preventing per-scroll layer repaints and
+  height-flip `ResizeObserver` storms. Offscreen Mermaid diagrams still defer
   loading and layout until they approach the viewport.
 - **Bounded first commit**: activating a session whose history exceeds the
   initial mount budget mounts only the newest entries in that commit, with a
@@ -3437,12 +3442,14 @@ reasoning-level control.
   `.composer-toolbar` spacing, minimum heights, theme surfaces, and controls.
   Only the parent placement and the localized placeholder copy differ between
   the empty home and a recorded conversation. In a recorded conversation,
-  `.composer-dock-docked` paints no backing of its own: `.thread-scroll` masks
-  its own content out across the trailing reserve the transcript holds below
-  the Composer's measured height, so rows fade at the Composer boundary instead
-  of remaining visible beneath the floating shell or through its rounded outer
-  corners, and the conversation pane's own surface stays visible behind the
-  dock (issue #728, D624).
+  `.composer-dock-docked` keeps a transparent container background. On built-in
+  solid themes, `.composer-dock-docked::before` paints a bottom gradient fade to
+  `--ds-bg-primary` across the composer reserve so `.thread-scroll` avoids a
+  full-viewport `mask-image` offscreen render pass during scrolling and
+  streaming. When a plugin theme (`[data-plugin-theme]`) is active, the scrim
+  hides and `.thread-scroll` masks its own content out across the trailing
+  reserve so custom conversation surfaces stay visible behind the dock (issue
+  #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,

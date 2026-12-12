@@ -210,8 +210,11 @@
 }
 
 .thread-scroll {
-  /* Promote to own compositing layer for smooth scrolling */
+  /* Promote to own compositing layer for smooth scrolling and paint an opaque
+   * surface so Chromium marks the scrolling layer `contents_opaque = true`
+   * instead of alpha-blending the whole viewport over `.main-pane` per frame. */
   will-change: scroll-position;
+  background: var(--ds-bg-primary);
   min-height: 0;
   flex: 1;
   overflow: auto;
@@ -220,16 +223,15 @@
   scrollbar-gutter: stable;
   /* Pinned-follow drives the scroll position; native anchoring fights it. */
   overflow-anchor: none;
-  /* Hide the transcript across the Composer reserve instead of covering it with
-   * an opaque dock band (issue #728, revised by D624). The gradient resolves
-   * against this scrollport's own box, so it stays anchored to the pane while
-   * the rows move through it. `- 16px` is exactly the trailing reserve
-   * `.thread-content` adds below the Composer's measured height, so a
-   * transcript pinned to its end keeps its last row fully opaque and only the
-   * rows crossing the boundary fade.
-   * The mask belongs here rather than on `.thread-wrap`: its other children -
-   * the minimap rail, the jump-to-latest button, the settle veil, and the
-   * navigation status - must stay fully painted. */
+}
+
+/* Full-viewport scroll masks force an offscreen render pass on every scroll
+ * and streaming frame in Chromium/Metal. Default solid themes fade transcript
+ * rows via `.composer-dock-docked::before` instead; plugin themes that may
+ * paint custom surfaces behind the conversation keep a transparent scrollport
+ * and the scroller mask (issue #728, D624). */
+:root[data-plugin-theme] .thread-scroll {
+  background: transparent;
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 calc(100% - var(--composer-dock-height, 168px) - 16px),
@@ -263,7 +265,7 @@
     0 3px 7.5px rgba(0, 0, 0, 0.039),
     0 0 20px rgba(0, 0, 0, 0.051);
   animation: jump-latest-in var(--motion-duration-normal) var(--motion-ease-out)
-    both;
+    backwards;
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -542,6 +544,10 @@
     calc(4px - var(--minimap-marker-count) * 0.05px),
     2px
   );
+  /* Isolate the narrow rail onto its own compositor layer so active-dash
+   * updates never squash into and invalidate a viewport-wide overlap layer. */
+  transform: translateZ(0);
+  contain: layout style;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -565,8 +571,9 @@
   width: calc(var(--dash-w) * var(--magnify, 1));
   border-radius: var(--radius-full);
   background: color-mix(in oklab, var(--ds-text-primary) 14%, transparent);
-  transition: width 90ms var(--motion-ease-out),
-    background var(--motion-duration-fast) var(--motion-ease-out);
+  /* Animate hover magnification only; transitioning background on every active
+   * marker change repaints the rail across 120Hz scroll frames. */
+  transition: width 90ms var(--motion-ease-out);
 }
 
 .minimap-marker.user {

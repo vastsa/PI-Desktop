@@ -11,18 +11,41 @@
   width: 100%;
 }
 
-/* Thread mode: floating bottom dock. The transcript reserves the composer's
- * measured height for scrolling and fades its own paint out across that
- * reserve (see `.thread-scroll` in chat-shell.css), so the dock paints no
- * backing at all. Painting an opaque `--ds-bg-primary` band here did clip that
- * paint, but it also hid whatever a theme had drawn on the conversation pane
- * behind it (issue #728, D603, revised by D624). */
+/* Thread mode: floating bottom dock. Default solid themes fade transcript rows
+ * across the composer reserve using a lightweight bottom scrim (`::before`),
+ * avoiding a full-viewport `mask-image` offscreen render pass on every scroll
+ * and streaming frame. Plugin themes hide the scrim and fall back to
+ * `.thread-scroll`'s mask so custom conversation backgrounds stay visible
+ * behind the shell (issue #728, D603, revised by D624). */
 .composer-dock-docked {
   position: absolute;
   inset-inline: 0;
   bottom: 0;
   padding: 0 24px 16px;
   background: transparent;
+}
+
+.composer-dock-docked::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: calc(100% + 16px);
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--ds-bg-primary) 18px,
+    var(--ds-bg-primary) 100%
+  );
+  pointer-events: none;
+}
+
+.composer-dock-docked > .composer-stack {
+  position: relative;
+}
+
+:root[data-plugin-theme] .composer-dock-docked::before {
+  display: none;
 }
 
 /* Home mode: the shell is owned by the bottom-reserved home composer region. */
@@ -211,7 +234,7 @@
   text-overflow: ellipsis;
   user-select: none;
   white-space: nowrap;
-  animation: composer-placeholder-fade-in var(--motion-duration-fast) var(--motion-ease-out) both;
+  animation: composer-placeholder-fade-in var(--motion-duration-fast) var(--motion-ease-out) backwards;
 }
 
 @keyframes composer-placeholder-fade-in {
@@ -224,7 +247,7 @@
   }
 }
 .composer-placeholder-rotation {
-  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) both;
+  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) backwards;
 }
 
 .composer-placeholder-rotate-out {
@@ -232,11 +255,11 @@
   inset: 0;
   overflow: hidden;
   opacity: 0;
-  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) backwards;
 }
 .composer-placeholder-rotation-in {
   display: inline-block;
-  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) both;
+  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) backwards;
 }
 
 @keyframes composer-placeholder-rotate-out {
@@ -275,16 +298,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-placeholder-rotate-out,
   .composer-placeholder-rotation,
-  .composer-placeholder-rotate-out {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  opacity: 0;
-  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
-}
-.composer-placeholder-rotation-in {
+  .composer-placeholder-rotate-out,
+  .composer-placeholder-rotation-in {
     animation-duration: 1ms;
   }
 }
@@ -363,7 +379,7 @@
   align-items: center;
   gap: 6px;
   animation: composer-mode-face-in var(--motion-duration-fast)
-    var(--motion-ease-out) both;
+    var(--motion-ease-out) backwards;
 }
 
 .composer-mode-chip[data-planning="true"] {
