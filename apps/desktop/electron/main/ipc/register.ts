@@ -337,6 +337,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
+    applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
     liveCallService,
   });

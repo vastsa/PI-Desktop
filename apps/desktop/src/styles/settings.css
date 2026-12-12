@@ -4367,3 +4367,38 @@
     padding: 24px 20px 32px;
   }
 }
+
+/*
+  Preview program (#2846). The join dialog's risk copy is the consent itself,
+  so it sits above the actions in the warning tone; the joined row shows the
+  same state the updater follows.
+*/
+.preview-program-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.preview-program-dialog-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--ds-warning);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.preview-program-dialog-risk svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.preview-program-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-success);
+  font-size: var(--text-xs-plus);
+}

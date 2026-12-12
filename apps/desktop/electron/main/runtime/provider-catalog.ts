@@ -233,6 +233,7 @@ export function createProviderCatalogRuntime({
       jevEnabled?: unknown;
       codemodeEnabled?: unknown;
       updatePreference?: unknown;
+      updateChannel?: unknown;
       lastNotifiedUpdateVersion?: unknown;
       networkProxy?: unknown;
       macosWindowTranslucency?: unknown;
@@ -378,6 +379,15 @@ export function createProviderCatalogRuntime({
       value.updatePreference !== "manual"
     ) {
       throw Object.assign(new Error("updatePreference is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "updateChannel") &&
+      value.updateChannel !== "stable" &&
+      value.updateChannel !== "beta"
+    ) {
+      throw Object.assign(new Error("updateChannel is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
     }
