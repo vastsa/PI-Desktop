@@ -1756,3 +1756,18 @@ user messages; this metadata is not an execution credential.
 ### Background continuation control plane
 
 Main-only methods: `backgroundContinuations.list {}` returns ready `{id, sessionId}` entries in job start order; `claim {sessionId,id,turnId}` atomically starts one intent and returns the original bounded BackgroundJobSnapshot; `consume {sessionId,id}` records terminal tool-result receipt; `cancel {id? ,sessionId?,turnId?}` withdraws matching pending entries (id or sessionId required); `fail {sessionId,id}` records failed dispatch. None is in the model-side proxy allowlist. Only Bash `notifyOnExit: true` creates an intent, with a live source turn, enabled setting and local parent Agent identity. `backgroundTasks.list` adds optional `continuation: pending|started|consumed|cancelled|failed`. Settings writes that disable continuation revoke pending entries atomically. No persisted database schema changes are needed.
+
+## Scheduled Goal resumption
+
+Desktop passes `{ sessionId, expectedDue: { revision, nextDueAt, lastRunId } }`
+from `goals.due` to `goals.resumeDue`. Host Core checks the current goal and
+resumes its carrying run under one state lock. A paused, closed, missing,
+changed or no-longer-due goal returns `{ continue: false }` without a write
+or notification. Only an idle, matching Goal run may continue. A resumed
+run emits `modes.changed` once. Retrying a dispatch needs no state change
+when the run is already running and has no active turn. Agent Host still checks the turn claim.
+
+Desktop includes the same `expectedDue` in scheduler calls to
+`goals.setNextDue` and `goals.setStatus`. A changed or inactive goal rejects
+the write with `GOAL_REVISION_CONFLICT`. Calls without this optional guard
+keep their existing semantics. See the [scheduled Goal resumption decision](../../adr/scheduled-goal-resume.md).

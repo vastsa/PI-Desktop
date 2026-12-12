@@ -114,6 +114,9 @@ pub(super) async fn handle(
         }
         "goals.setStatus" => {
             let p: session_goals::SetStatusParams = parse(params)?;
+            if let Some(due) = &p.expected_due {
+                due.check(&st.db, &p.session_id).map_err(error)?;
+            }
             // `continue` is the run controller's answer, as in `modes.control`:
             // a resumed run that no turn holds needs Main to start its next turn.
             let change = session_goals::change_goal_status(
@@ -155,6 +158,9 @@ pub(super) async fn handle(
         }
         "goals.setNextDue" => {
             let p: session_goals::SetDueParams = parse(params)?;
+            if let Some(due) = &p.expected_due {
+                due.check(&st.db, &p.session_id).map_err(error)?;
+            }
             let goal = session_goals::set_goal_next_due(&st.db, &p.session_id, p.next_due_at)
                 .map_err(error)?;
             let announce = Announce {
@@ -162,6 +168,14 @@ pub(super) async fn handle(
                 goal: Some(goal.clone()),
             };
             (json!({ "goal": goal.wire() }), announce)
+        }
+        "goals.resumeDue" => {
+            let result = session_goals::resume_due(&st.db, parse(params)?).map_err(error)?;
+            drop(guard);
+            if let Some(run) = result.changed_run {
+                super::modes_rpc::notify(tx, &run).await;
+            }
+            return Ok(json!({ "continue": result.continue_run }));
         }
         "goals.due" => {
             // Read-only: Main polls this from its existing tick and owns the

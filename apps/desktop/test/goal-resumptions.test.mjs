@@ -21,15 +21,18 @@ function host(answers, onCall = () => {}) {
   };
 }
 
-function goalRun(overrides = {}) {
-  return { run: { id: "run-1", modeId: "goal", state: "running", revision: 3, ...overrides } };
+const expectedDue = { revision: 3, nextDueAt: 1, lastRunId: "run-1" };
+const dueGoal = { sessionId: "s1", ...expectedDue };
+
+function failure(errorCode) {
+  return Object.assign(new Error(errorCode), { errorCode });
 }
 
 test("a due goal is dispatched first and cleared only afterwards", async () => {
   const events = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
-    "modes.get": goalRun(),
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": { continue: true },
   }, (method) => { events.push(["call", method]); });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -41,19 +44,19 @@ test("a due goal is dispatched first and cleared only afterwards", async () => {
 
   assert.deepEqual(events, [
     ["call", "goals.due"],
-    ["call", "modes.get"],
+    ["call", "goals.resumeDue"],
     ["continue", "s1"],
     ["call", "goals.setNextDue"],
   ]);
   const cleared = hostStub.calls.find((call) => call.method === "goals.setNextDue");
-  assert.deepEqual(cleared.params, { sessionId: "s1", nextDueAt: null });
+  assert.deepEqual(cleared.params, { sessionId: "s1", expectedDue, nextDueAt: null });
 });
 
-test("a paused goal run is resumed through modes.control first", async () => {
+test("the Host checks the full checkpoint before a continuation", async () => {
   const calls = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
-    "modes.get": goalRun({ state: "paused" }),
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": { continue: true },
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -63,18 +66,16 @@ test("a paused goal run is resumed through modes.control first", async () => {
   });
   await runner.tick();
 
-  const control = hostStub.calls.find((call) => call.method === "modes.control");
-  assert.deepEqual(control.params, {
-    sessionId: "s1", runId: "run-1", expectedRevision: 3, action: "resume",
-  });
+  const resume = hostStub.calls.find((call) => call.method === "goals.resumeDue");
+  assert.deepEqual(resume.params, { sessionId: "s1", expectedDue });
   assert.deepEqual(calls, ["s1"]);
 });
 
 test("a busy goal run is reported and retried on the next tick", async () => {
   const reported = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
-    "modes.get": goalRun({ activeTurnId: "turn-9" }),
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": failure("MODE_CLAIM_REJECTED"),
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -88,13 +89,14 @@ test("a busy goal run is reported and retried on the next tick", async () => {
   const reschedules = hostStub.calls.filter((call) => call.method === "goals.setNextDue");
   assert.equal(reschedules.length, 1, "the deadline was never cleared, only backfilled");
   assert.ok(reschedules[0].params.nextDueAt > 0);
+  assert.deepEqual(reschedules[0].params.expectedDue, expectedDue);
 });
 
 test("a goal without an open goal run is left for the user", async () => {
   const reported = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
-    "modes.get": { run: null },
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": failure("MODE_RUN_NOT_FOUND"),
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -117,8 +119,8 @@ test("one failing goal does not stop the next one", async () => {
   const continued = [];
   const reported = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "a" }, { sessionId: "b" }] },
-    "modes.get": (params) => goalRun(params.sessionId === "a" ? { state: "finished" } : {}),
+    "goals.due": { goals: [{ ...dueGoal, sessionId: "a" }, { ...dueGoal, sessionId: "b" }] },
+    "goals.resumeDue": (params) => params.sessionId === "a" ? failure("MODE_RUN_CLOSED") : { continue: true },
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -134,7 +136,7 @@ test("one failing goal does not stop the next one", async () => {
 });
 
 test("a quitting app dispatches nothing", async () => {
-  const hostStub = host({ "goals.due": { goals: [{ sessionId: "s1" }] }, "modes.get": goalRun() });
+  const hostStub = host({ "goals.due": { goals: [dueGoal] }, "goals.resumeDue": { continue: true } });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
     startContinuation: async () => { throw new Error("must not dispatch while quitting"); },
@@ -147,27 +149,32 @@ test("a quitting app dispatches nothing", async () => {
 });
 
 test("a replaced host stops the loop before it dispatches", async () => {
-  const hostStub = host({ "goals.due": { goals: [{ sessionId: "s1" }] }, "modes.get": goalRun() });
+  const hostStub = host({
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": () => {
+      currentHost = null;
+      return { continue: true };
+    },
+  });
   let currentHost = hostStub;
   const runner = createGoalResumptions({
     getHost: () => currentHost,
     startContinuation: async () => { throw new Error("must not dispatch on a replaced host"); },
-    report: () => {},
+    report: (error) => { throw error; },
     isQuitting: () => false,
   });
-  currentHost = null;
   await runner.tick();
 
-  assert.deepEqual(hostStub.calls, []);
+  assert.deepEqual(hostStub.calls.map(({ method }) => method), ["goals.due", "goals.resumeDue"]);
 });
 
 test("a failed deadline clear keeps the goal due after dispatch", async () => {
   const continued = [];
   const reported = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1" }] },
+    "goals.due": { goals: [dueGoal] },
     "goals.setNextDue": new Error("host unavailable"),
-    "modes.get": goalRun(),
+    "goals.resumeDue": { continue: true },
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -191,8 +198,8 @@ test("a failed dispatch keeps the deadline and the next tick retries", async () 
   const continued = [];
   const reported = [];
   const hostStub = host({
-    "goals.due": () => ({ goals: nextDueAt === null ? [] : [{ sessionId: "s1" }] }),
-    "modes.get": goalRun(),
+    "goals.due": () => ({ goals: nextDueAt === null ? [] : [dueGoal] }),
+    "goals.resumeDue": { continue: true },
     "goals.setNextDue": (params) => { nextDueAt = params.nextDueAt; },
   });
   let attempts = 0;
@@ -225,8 +232,8 @@ test("a permanent failure pauses the goal so later ticks skip it", async () => {
   let status = "active";
   let due = 1;
   const hostStub = host({
-    "goals.due": () => ({ goals: due === null ? [] : [{ sessionId: "s1", revision: 7 }] }),
-    "modes.get": { run: null },
+    "goals.due": () => ({ goals: due === null ? [] : [{ ...dueGoal, revision: 7 }] }),
+    "goals.resumeDue": failure("MODE_RUN_NOT_FOUND"),
     "goals.setStatus": (params) => {
       status = params.status;
       due = null; // the real Host clears nextDueAt when it pauses the goal
@@ -243,7 +250,7 @@ test("a permanent failure pauses the goal so later ticks skip it", async () => {
   await runner.tick();
   assert.equal(status, "paused");
   assert.deepEqual(hostStub.calls.find((c) => c.method === "goals.setStatus").params, {
-    sessionId: "s1", status: "paused", expectedRevision: 7,
+    sessionId: "s1", status: "paused", expectedRevision: 7, expectedDue: { ...expectedDue, revision: 7 },
   });
   assert.equal(
     hostStub.calls.filter((c) => c.method === "goals.setNextDue").length,
@@ -253,22 +260,22 @@ test("a permanent failure pauses the goal so later ticks skip it", async () => {
   assert.equal(reported.length, 1);
   assert.equal(reported[0].errorCode, "MODE_RUN_NOT_FOUND");
 
-  const attemptCount = hostStub.calls.filter((c) => c.method === "modes.get").length;
+  const attemptCount = hostStub.calls.filter((c) => c.method === "goals.resumeDue").length;
   await runner.tick();
   assert.equal(
-    hostStub.calls.filter((c) => c.method === "modes.get").length,
+    hostStub.calls.filter((c) => c.method === "goals.resumeDue").length,
     attemptCount,
     "the paused goal is absent from the due list on the next tick"
   );
   assert.equal(reported.length, 1, "the same error is not reported twice");
 });
 
-test("a failed pause still clears the deadline on a permanent failure", async () => {
+test("a newer decision prevents a stale fallback clear", async () => {
   const reported = [];
   const hostStub = host({
-    "goals.due": { goals: [{ sessionId: "s1", revision: 3 }] },
-    "modes.get": { run: null },
-    "goals.setStatus": Object.assign(new Error("revision conflict"), { errorCode: "GOAL_REVISION_CONFLICT" }),
+    "goals.due": { goals: [dueGoal] },
+    "goals.resumeDue": failure("MODE_RUN_NOT_FOUND"),
+    "goals.setStatus": failure("GOAL_REVISION_CONFLICT"),
   });
   const runner = createGoalResumptions({
     getHost: () => hostStub,
@@ -279,6 +286,37 @@ test("a failed pause still clears the deadline on a permanent failure", async ()
 
   await runner.tick();
   const clears = hostStub.calls.filter((c) => c.method === "goals.setNextDue");
-  assert.deepEqual(clears.map((c) => c.params), [{ sessionId: "s1", nextDueAt: null }]);
-  assert.equal(reported.length, 2, "the original failure and the failed pause are both visible");
+  assert.deepEqual(clears, []);
+  assert.equal(reported.length, 1, "the original failure is visible");
+});
+
+test("a confirmed pause invalidates a later entry in the same due list", async () => {
+  const starts = [];
+  const due = { revision: 3, nextDueAt: 1, lastRunId: "run-b" };
+  let paused = false;
+  const hostStub = host({
+    "goals.due": { goals: [
+      { sessionId: "a", ...due, lastRunId: "run-a" },
+      { sessionId: "b", ...due },
+    ] },
+    "goals.resumeDue": ({ sessionId, expectedDue }) => {
+      if (sessionId === "a") return { continue: true };
+      assert.deepEqual(expectedDue, due);
+      return { continue: !paused };
+    },
+  });
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async (sessionId) => {
+      starts.push(sessionId);
+      if (sessionId === "a") paused = true;
+    },
+    report: (error) => { throw error; },
+    isQuitting: () => false,
+  });
+  await runner.tick();
+
+  assert.deepEqual(starts, ["a"]);
+  assert.deepEqual(hostStub.calls.filter(({ params }) => params?.sessionId === "b")
+    .map(({ method }) => method), ["goals.resumeDue"]);
 });

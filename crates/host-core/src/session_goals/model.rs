@@ -152,11 +152,29 @@ pub struct UpdateParams {
     pub max_tokens: Option<Option<i64>>,
 }
 
+/// Identity of the checkpoint observed by the scheduler. Setting a deadline
+/// or recording the carrying run does not bump the goal revision.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DueSnapshot {
+    pub revision: i64,
+    pub next_due_at: i64,
+    pub last_run_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeDueParams {
+    pub session_id: String,
+    pub expected_due: DueSnapshot,
+}
+
 /// `goals.setStatus`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetStatusParams {
     pub session_id: String,
+    pub expected_due: Option<DueSnapshot>,
     pub status: GoalStatus,
     pub expected_revision: i64,
 }
@@ -193,6 +211,7 @@ pub struct CheckpointParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetDueParams {
     pub session_id: String,
+    pub expected_due: Option<DueSnapshot>,
     #[serde(default)]
     pub next_due_at: Option<i64>,
 }

@@ -76,6 +76,7 @@ export type GoalSetStatusRequest = {
   sessionId: string;
   status: SessionGoalStatus;
   expectedRevision: number;
+  expectedDue?: GoalDueSnapshot;
 };
 
 /**
@@ -112,7 +113,22 @@ export type GoalCheckpointRequest = {
 export type GoalCheckpointResult = { goal: SessionGoal; run: ModeRun };
 
 /** `goals.setNextDue`: schedule (`number`) or cancel (`null`) a resumption. */
-export type GoalSetNextDueRequest = { sessionId: string; nextDueAt: number | null };
+export type GoalSetNextDueRequest = {
+  sessionId: string;
+  nextDueAt: number | null;
+  expectedDue?: GoalDueSnapshot;
+};
+
+/** A deadline and its carrying run can change independently of the revision. */
+export type GoalDueSnapshot = {
+  revision: number;
+  nextDueAt: number;
+  lastRunId: string | null;
+};
+
+/** `goals.resumeDue` checks the polled checkpoint before resuming its idle run. */
+export type GoalResumeDueRequest = { sessionId: string; expectedDue: GoalDueSnapshot };
+export type GoalResumeDueResult = { continue: boolean };
 
 /** `goals.due`: active goals whose resumption is due now. */
 export type GoalDueResult = { goals: SessionGoal[] };
