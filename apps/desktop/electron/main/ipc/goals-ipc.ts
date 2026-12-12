@@ -23,7 +23,7 @@ export type GoalsIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
   /** Starts the next turn of a goal run the Host just resumed; `GoalSetStatusResult` says when. */
-  continueRun?: (sessionId: string) => void;
+  continueRun?: (sessionId: string, result: GoalSetStatusResult) => Promise<void>;
 };
 
 const STATUSES: readonly SessionGoalStatus[] = ["active", "paused", ...SESSION_GOAL_CLOSED_STATUSES];
@@ -126,9 +126,13 @@ export function goalSetStatusArg(value: unknown): GoalSetStatusRequest {
 }
 
 export function registerGoalsIpc({ registrar, getHost, continueRun }: GoalsIpcDependencies): void {
-  const callHost = (method: string, params?: unknown) => {
+  const requireHost = () => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("host unavailable"), { errorCode: "HOST_UNAVAILABLE" });
+    return host;
+  };
+  const callHost = (method: string, params?: unknown) => {
+    const host = requireHost();
     return params === undefined ? host.call(method) : host.call(method, params);
   };
 
@@ -139,10 +143,14 @@ export function registerGoalsIpc({ registrar, getHost, continueRun }: GoalsIpcDe
   registrar.handle(IPC.invoke.goalsUpdate, async (value: unknown) => callHost("goals.update", goalUpdateArg(value)));
   registrar.handle(IPC.invoke.goalsSetStatus, async (value: unknown) => {
     const request = goalSetStatusArg(value);
-    const result = (await callHost("goals.setStatus", request)) as GoalSetStatusResult;
+    const owner = requireHost();
+    const result = await owner.call<GoalSetStatusResult>("goals.setStatus", request);
     // The Host resumed a run that no turn holds. Nothing else continues it:
     // the same change cleared the goal's deadline, so the due tick skips it.
-    if (result.continue) continueRun?.(request.sessionId);
+    if (owner !== getHost()) {
+      throw Object.assign(new Error("Host changed during goal update"), { errorCode: "HOST_UNAVAILABLE" });
+    }
+    if (result.continue) await continueRun?.(request.sessionId, result);
     return result;
   });
   registrar.handle(IPC.invoke.goalsClear, async (sessionId: unknown) =>

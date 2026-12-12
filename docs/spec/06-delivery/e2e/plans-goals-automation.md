@@ -509,6 +509,17 @@ being fetched on every subsequent poll.
 - **Milestone**: M5
 - **Status**: Documented; provider/UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-GOAL-manual-resume-admission
+
+1. Pause a Goal after its checkpoint turn settles. Click Resume while the
+   first Host turn request fails with `AGENT_UNAVAILABLE`. Allow the retry.
+   Verify exactly one turn starts and the previous deadline stays cleared.
+2. Fail both attempts. Verify the Goal bar reports the error and shows
+   Paused. Restore availability and confirm Resume starts one turn.
+3. During the retry delay, pause again, replace the run, restart the Host
+   or start a user turn. Verify no stale retry starts. Claim the run before
+   a delayed recovery write and confirm the user turn remains active.
+
 ## E2E-121: Goal approval resumes autonomous acceptance-criteria execution
 
 - **Preconditions**: A project-bound session has a configured provider and is

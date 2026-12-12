@@ -21,6 +21,8 @@ use anyhow::{anyhow, Result};
 use crate::db::{now_ms, Connection, Database};
 use crate::mode_runs::{self, claimed_run_only, ControlAction, ControlParams, ModeRun, RunState};
 
+use model::ResumedGoalRun;
+
 pub use audit::{audit_goal_artifact, GoalAudit};
 pub use model::{
     CheckpointParams, GoalBudget, GoalStatus, SessionGoal, SessionParams, SetDueParams,
@@ -243,7 +245,7 @@ pub fn update_goal(
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoalStatusChange {
     pub goal: SessionGoal,
-    pub continue_run: bool,
+    pub resumed_run: Option<ResumedGoalRun>,
 }
 
 /// `goals.setStatus`: pause, resume or close the goal.
@@ -263,17 +265,35 @@ pub fn change_goal_status(
     session_id: &str,
     status: GoalStatus,
     expected_revision: i64,
+    expected_idle_run: Option<ResumedGoalRun>,
 ) -> Result<GoalStatusChange> {
     let conn = db.conn();
     let mut goal = require_goal(conn, session_id)?;
     check_revision(&goal, expected_revision)?;
+    // A failed manual dispatch may only restore the pause it just undid.
+    // A turn claim changes the run revision without changing the goal.
+    if let Some(expected) = expected_idle_run {
+        if status != GoalStatus::Paused
+            || goal.status != GoalStatus::Active
+            || goal.next_due_at.is_some()
+            || !mode_runs::open_run(db, session_id)?.is_some_and(|run| {
+                run.mode_id == "goal"
+                    && run.id == expected.id
+                    && run.revision == expected.revision
+                    && run.state == RunState::Running
+                    && run.active_turn_id.is_none()
+            })
+        {
+            return Err(goal_error("GOAL_REVISION_CONFLICT"));
+        }
+    }
     if goal.status.is_terminal() {
         return Err(goal_error("GOAL_CLOSED"));
     }
     if goal.status == status {
         return Ok(GoalStatusChange {
             goal,
-            continue_run: false,
+            resumed_run: None,
         });
     }
     goal.status = status;
@@ -284,7 +304,7 @@ pub fn change_goal_status(
     // The goal is committed first: a run-control failure must not leave the
     // user's pause unreported. The next tick cannot resume a paused goal, so
     // the run controller is the only remaining continuation path.
-    let mut continue_run = false;
+    let mut resumed_run = None;
     if let Some(run) = mode_runs::open_run(db, session_id)? {
         if run.mode_id == "goal" {
             let action = match status {
@@ -303,7 +323,13 @@ pub fn change_goal_status(
                     },
                 );
                 match result {
-                    Ok(result) => continue_run = result.continue_run,
+                    Ok(result) if result.continue_run => {
+                        resumed_run = Some(ResumedGoalRun {
+                            id: result.run.id,
+                            revision: result.run.revision,
+                        });
+                    }
+                    Ok(_) => {}
                     Err(error) => tracing::warn!(session_id, run_id = %run.id, %error,
                         "goal status changed but the goal run could not follow it"),
                 }
@@ -313,7 +339,7 @@ pub fn change_goal_status(
             }
         }
     }
-    Ok(GoalStatusChange { goal, continue_run })
+    Ok(GoalStatusChange { goal, resumed_run })
 }
 
 /// [`change_goal_status`] without the continuation, for a test that only reads
@@ -325,7 +351,7 @@ pub fn set_goal_status(
     status: GoalStatus,
     expected_revision: i64,
 ) -> Result<SessionGoal> {
-    Ok(change_goal_status(db, session_id, status, expected_revision)?.goal)
+    Ok(change_goal_status(db, session_id, status, expected_revision, None)?.goal)
 }
 
 /// `goals.clear`: forget the goal entirely. Returns whether there was one.
