@@ -716,6 +716,14 @@ compaction injection.
   legacy grouping and fixed Latin duration symbols with localized elapsed labels. Paid live-model checks below
   remain opt-in and are not a prerequisite for this offline repair suite.
 
+### Goal deadline cleanup after dispatch (offline)
+
+With a due goal and an idle run, let Agent Host accept the continuation.
+Make `goals.setNextDue` fail with `INTERNAL` when clearing `nextDueAt`.
+Repeat with `HOST_UNAVAILABLE`. Verify that Desktop reports each failure
+without pausing the goal or scheduling a retry. While the turn is active,
+poll the still-due goal again and verify that no second turn starts.
+
 ### Goal run controls with a live model (opt-in, paid)
 
 Command: `PI_LIVE_BASE_URL=<url> PI_LIVE_MODEL=<model> PI_LIVE_API_KEY=<key>
