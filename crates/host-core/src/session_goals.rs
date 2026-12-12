@@ -238,6 +238,14 @@ pub fn update_goal(
     Ok(goal)
 }
 
+/// The committed goal of `goals.setStatus`, and whether Main must start the
+/// next turn of the goal's run now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoalStatusChange {
+    pub goal: SessionGoal,
+    pub continue_run: bool,
+}
+
 /// `goals.setStatus`: pause, resume or close the goal.
 ///
 /// `active` and `paused` convert freely into each other; either may close the
@@ -246,12 +254,16 @@ pub fn update_goal(
 /// pausing also pauses the session's open goal run through the run controller,
 /// and resuming restores a run paused by the goal. Closing leaves an open run
 /// as it is, but logs the fact that it is out of step with the goal.
-pub fn set_goal_status(
+///
+/// A resumed run that no turn holds has nothing else to continue it: the same
+/// transition cleared the goal's deadline, so the due tick will not resume it.
+/// Main starts that turn, as it does for `modes.control`.
+pub fn change_goal_status(
     db: &Database,
     session_id: &str,
     status: GoalStatus,
     expected_revision: i64,
-) -> Result<SessionGoal> {
+) -> Result<GoalStatusChange> {
     let conn = db.conn();
     let mut goal = require_goal(conn, session_id)?;
     check_revision(&goal, expected_revision)?;
@@ -259,7 +271,10 @@ pub fn set_goal_status(
         return Err(goal_error("GOAL_CLOSED"));
     }
     if goal.status == status {
-        return Ok(goal);
+        return Ok(GoalStatusChange {
+            goal,
+            continue_run: false,
+        });
     }
     goal.status = status;
     goal.next_due_at = None;
@@ -269,6 +284,7 @@ pub fn set_goal_status(
     // The goal is committed first: a run-control failure must not leave the
     // user's pause unreported. The next tick cannot resume a paused goal, so
     // the run controller is the only remaining continuation path.
+    let mut continue_run = false;
     if let Some(run) = mode_runs::open_run(db, session_id)? {
         if run.mode_id == "goal" {
             let action = match status {
@@ -286,9 +302,10 @@ pub fn set_goal_status(
                         action,
                     },
                 );
-                if let Err(error) = result {
-                    tracing::warn!(session_id, run_id = %run.id, %error,
-                        "goal status changed but the goal run could not follow it");
+                match result {
+                    Ok(result) => continue_run = result.continue_run,
+                    Err(error) => tracing::warn!(session_id, run_id = %run.id, %error,
+                        "goal status changed but the goal run could not follow it"),
                 }
             } else if status.is_terminal() {
                 tracing::warn!(session_id, run_id = %run.id, state = run.state.as_str(),
@@ -296,7 +313,19 @@ pub fn set_goal_status(
             }
         }
     }
-    Ok(goal)
+    Ok(GoalStatusChange { goal, continue_run })
+}
+
+/// [`change_goal_status`] without the continuation, for a test that only reads
+/// the goal.
+#[cfg(test)]
+pub fn set_goal_status(
+    db: &Database,
+    session_id: &str,
+    status: GoalStatus,
+    expected_revision: i64,
+) -> Result<SessionGoal> {
+    Ok(change_goal_status(db, session_id, status, expected_revision)?.goal)
 }
 
 /// `goals.clear`: forget the goal entirely. Returns whether there was one.

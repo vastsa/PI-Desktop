@@ -114,7 +114,9 @@ pub(super) async fn handle(
         }
         "goals.setStatus" => {
             let p: session_goals::SetStatusParams = parse(params)?;
-            let goal = session_goals::set_goal_status(
+            // `continue` is the run controller's answer, as in `modes.control`:
+            // a resumed run that no turn holds needs Main to start its next turn.
+            let change = session_goals::change_goal_status(
                 &st.db,
                 &p.session_id,
                 p.status,
@@ -122,10 +124,13 @@ pub(super) async fn handle(
             )
             .map_err(error)?;
             let announce = Announce {
-                session_id: goal.session_id.clone(),
-                goal: Some(goal.clone()),
+                session_id: change.goal.session_id.clone(),
+                goal: Some(change.goal.clone()),
             };
-            (json!({ "goal": goal.wire() }), announce)
+            (
+                json!({ "goal": change.goal.wire(), "continue": change.continue_run }),
+                announce,
+            )
         }
         "goals.clear" => {
             let p: session_goals::SessionParams = parse(params)?;

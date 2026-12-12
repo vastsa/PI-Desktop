@@ -189,7 +189,10 @@ stage, gate index, action, result, evidence and timestamp, and existing
 
 - `agent`: a simple mode. Agent and Plan prompts come from the runtime builtins unless
   an override is in effect, in which case its definition is sent with the turn; the
-  Host never needs a snapshot for either.
+  Host never needs a snapshot for either. The sidecar accepts the builtin
+  Agent's self-returning `returnTo: agent` only when the definition remains a
+  simple Agent with Agent permission; staged Agent, Plan, and user-defined
+  self-returning modes remain invalid.
 - `plan`: a simple `contract` mode keeping the ADR 0053 proposal pipeline unchanged
   (EnterPlanMode, SubmitPlan, approval, queued execution) with the same behavior, tool
   names and stored approvals; a staged Plan would rewrite a released approval flow.
