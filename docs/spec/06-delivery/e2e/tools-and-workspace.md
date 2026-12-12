@@ -2676,6 +2676,16 @@ indicator, Stop aborting the turn, the drawn cursor, and the loop against a real
 model — is still `NOT RUN`, and so is anything needing Screen Recording. The
 permission-request UI below has isolated fixture automation.
 
+## E2E-COMPUTER-USE-composer-grant-layout
+
+- With an active grant for the current session, a running turn and a follow-up
+  draft, set the composer to 500px and 450px at 150% font size. Check English
+  and Simplified Chinese, then repeat at 768px and 100%.
+- Verify that the target, capture mode and remaining steps sit above the
+  toolbar. Hit-test the grant's Stop and the draft's Send independently.
+- Press the grant's Stop. Verify that the grant is revoked, the current turn
+  stops and the status row disappears without leaving a gap.
+
 ## E2E-COMPUTER-USE-request-accessibility-from-settings
 
 - **Layout regression**: Open Settings → Behavior. Computer use is the final card,
