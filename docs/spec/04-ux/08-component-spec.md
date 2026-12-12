@@ -3406,6 +3406,9 @@ reasoning-level control.
   title and shows a spinner while its callback runs. The callback receives only
   the draft and optional model key; the host strips and restores inline file
   reference tokens, including pasted image chips, around the transform.
+- An active computer-use grant appears above the single-row composer toolbar.
+  The target, capture mode and remaining steps can flow onto another line while
+  Stop keeps its own space at the end of the row. Inactive grants take no space.
 - MainPane and the chat surface keep a 450px hard minimum. The composer toolbar
   remains a single, non-wrapping row as its container narrows: the mode and
   permission labels stay on one line and ellipsize within their chips, while
