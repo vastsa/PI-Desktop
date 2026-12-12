@@ -108,6 +108,12 @@ function positiveIntEnv(name, fallback) {
 }
 const PING_INTERVAL_MS = positiveIntEnv("PI_PLUGIN_PING_INTERVAL_MS", 10_000);
 const PING_MISSES = positiveIntEnv("PI_PLUGIN_PING_MISSES", 2);
+// Exit status for "the parent stopped answering pings" (EX_TEMPFAIL). The
+// parent may only have been stalled — a long synchronous task on the main
+// thread looks the same from here — so this exit is recoverable: when the
+// parent is alive after all, it sees this code and loads the plugin again.
+// Must match PLUGIN_HOST_PARENT_UNRESPONSIVE_EXIT_CODE in plugin-crash-supervisor.ts.
+const PARENT_UNRESPONSIVE_EXIT_CODE = 75;
 let missedPings = 0;
 let nextPingId = 1;
 
@@ -859,7 +865,16 @@ function onHostMessage(handler) {
 if (parentPort) {
   const heartbeat = setInterval(() => {
     missedPings += 1;
-    if (missedPings > PING_MISSES || !trySend({ t: "ping", id: nextPingId++ })) {
+    if (missedPings > PING_MISSES) {
+      clearInterval(heartbeat);
+      try {
+        process.stderr.write(`plugin host: parent unresponsive after ${PING_MISSES} missed pings\n`);
+      } catch {
+        // A closed stderr must not keep the orphan alive.
+      }
+      process.exit(PARENT_UNRESPONSIVE_EXIT_CODE);
+    }
+    if (!trySend({ t: "ping", id: nextPingId++ })) {
       clearInterval(heartbeat);
       process.exit(0);
     }

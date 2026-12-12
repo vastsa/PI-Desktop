@@ -452,18 +452,11 @@ test("autoRestart:false leaves a crashed service down", async (t) => {
 });
 
 test("supervision gives up after a bounded number of restarts", () => {
-  const supervise = runtimeSrc.slice(
-    runtimeSrc.indexOf("private superviseCrash"),
-    runtimeSrc.indexOf("private restartAfterCrash"),
-  );
-  assert.match(runtimeSrc, /MAX_SERVICE_RESTARTS = 5/);
-  assert.match(runtimeSrc, /SERVICE_RESTART_MAX_DELAY_MS = 30_000/);
-  assert.match(supervise, /record\.attempts > MAX_SERVICE_RESTARTS/);
+  const supervise = runtimeSrc.slice(runtimeSrc.indexOf("private superviseCrash"));
+  // Backoff, limit, and healthy reset are covered in plugin-crash-supervisor.test.mjs.
+  assert.match(supervise, /crashSupervisor\.schedule\(/);
   assert.match(supervise, /restart limit reached/);
-  assert.match(supervise, /SERVICE_RESTART_MAX_DELAY_MS/);
-  // A healthy run clears the counter so old crashes never shorten a later life.
-  assert.match(runtimeSrc, /SERVICE_HEALTHY_MS = 60_000/);
-  assert.match(runtimeSrc, /private scheduleHealthyReset/);
+  assert.match(runtimeSrc, /crashSupervisor\.scheduleHealthyReset\(/);
   assert.match(runtimeSrc, /MAX_SERVICES_PER_PLUGIN = 4/);
 });
 
