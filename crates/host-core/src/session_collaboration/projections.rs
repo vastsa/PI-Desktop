@@ -78,20 +78,29 @@ fn available_sessions(db: &Database, session_ids: &[String]) -> Result<HashSet<S
 fn model_fields(
     db: &Database,
     session_id: &str,
-) -> Result<(Option<String>, Option<String>, Option<String>)> {
-    let (provider_id, model_id, provider_name, model_name): (
+) -> Result<(Option<String>, Option<String>, Option<String>, String)> {
+    let (provider_id, model_id, provider_name, model_name, thinking_level): (
         Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
+        String,
     ) = db.conn().query_row(
-        "SELECT s.provider_id,s.model_id,p.name,m.display_name
+        "SELECT s.provider_id,s.model_id,p.name,m.display_name,s.thinking_level
         FROM sessions s
         LEFT JOIN providers p ON p.id=s.provider_id
         LEFT JOIN models m ON m.provider_id=s.provider_id AND m.model_id=s.model_id
         WHERE s.id=?1",
         params![session_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
     )?;
     let model_key = match (provider_id.as_deref(), model_id.as_deref()) {
         (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
@@ -100,7 +109,7 @@ fn model_fields(
         _ => None,
     };
     let model_name = model_name.or(model_id);
-    Ok((model_key, provider_name, model_name))
+    Ok((model_key, provider_name, model_name, thinking_level))
 }
 
 fn status(db: &Database, session_id: &str) -> Result<String> {
@@ -197,7 +206,7 @@ pub(super) fn summary(db: &Database, id: &str) -> Result<Value> {
             status = message.status.clone();
         }
     }
-    let (model_key, provider_name, model_name) = model_fields(db, id)?;
+    let (model_key, provider_name, model_name, thinking_level) = model_fields(db, id)?;
     // Peer references come from the ledger, so resolve their availability with
     // one bounded lookup for the at most five distinct referenced sessions.
     let current_task = current.filter(|message| {
@@ -226,7 +235,7 @@ pub(super) fn summary(db: &Database, id: &str) -> Result<Value> {
             "peer":{"sessionId":peer_id,"title":peer_title,"available":peer_available},
             "kind":message.kind,"status":message.status,"preview":repository::bounded(&message.content,240),"createdAt":message.created_at})
     }).collect();
-    let mut value = json!({"sessionId":id,"title":title,"status":status,"observedAt":ms_to_ts(now_ms()),"recentExchanges":exchanges});
+    let mut value = json!({"sessionId":id,"title":title,"status":status,"observedAt":ms_to_ts(now_ms()),"thinkingLevel":thinking_level,"recentExchanges":exchanges});
     if let Some(model) = model_key {
         value["modelKey"] = json!(model);
     }

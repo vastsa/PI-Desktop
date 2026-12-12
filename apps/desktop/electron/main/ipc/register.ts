@@ -33,6 +33,7 @@ import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
 import { registerStorageIpc } from "../storage/ipc";
 import { registerConfigSyncIpc } from "./config-sync-ipc";
 import { registerBackgroundTasksIpc } from "./background-tasks-ipc";
+import { registerGoalsIpc } from "./goals-ipc";
 import { registerSkillsIpc } from "./skills-ipc";
 import { registerAgentImportIpc } from "./agent-import-ipc";
 import { registerRemoteHostIpc } from "./remote-host-ipc";
@@ -318,7 +319,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
-    onSessionDeleted: (sessionId) => pluginViews.closeContext({ sessionId }),
+    onSessionDeleted: (sessionId) => {
+      pluginViews.closeContext({ sessionId });
+      getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+    },
   });
   registerSettingsIpc({
     registrar,
@@ -348,6 +352,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerBackgroundTasksIpc({
     registrar,
     getHost,
+  });
+  // The session's durable goal (issue #1995): the Host owns every rule and its
+  // `goals.changed` push keeps the bar current. A goal resumed while its run
+  // has no turn is the one answer Main acts on.
+  registerGoalsIpc({
+    registrar,
+    getHost,
+    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
   });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);

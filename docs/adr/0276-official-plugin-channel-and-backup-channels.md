@@ -102,6 +102,11 @@ tried, and at the last safe point before the package is written, because stoppin
 after unpacking would leave a state no later step can describe. A cancelled
 install fails with `PLUGIN_CANCELLED` and the dialog closes quietly.
 
+The Host owns the install deadline up to the last safe point. The deadline
+stops the worker from entering the write phase. After that phase begins, the
+RPC waits for the result so a timeout cannot be reported while the plugin is
+being installed.
+
 ## Consequences
 
 - The official channel gains per-mirror fallback, withdrawal and archive signals,

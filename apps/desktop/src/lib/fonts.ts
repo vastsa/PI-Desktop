@@ -1,16 +1,34 @@
+import type { AppSettings } from "@pi-desktop/shared";
+
 /**
- * Global UI font model for the Settings picker.
+ * Global font model for the Settings pickers.
  *
  * A selection is stored as a CSS `font-family` stack string in
- * `AppSettings.fontFamily`. Only installed system families are offered — the
- * app ships no fonts of its own — and every stack keeps system CJK fallbacks
- * so Chinese text stays readable when the selected family has no CJK glyphs.
+ * `AppSettings.fontFamily` (interface) or `AppSettings.codeFontFamily` (code).
+ * Only installed system families are offered — the app ships no fonts of its
+ * own — and every generated stack keeps a platform fallback tier, so Chinese
+ * text stays readable in the interface and a missing glyph still renders
+ * fixed-width in code.
  */
 /**
- * CJK fallback tier appended to every custom stack. All three families are
- * provided by the platform; the app bundles no CJK face of its own.
+ * CJK fallback tier appended to every custom interface stack. All of these
+ * families are provided by the platform; the app bundles no CJK face of its
+ * own. `Microsoft YaHei UI` and `Noto Sans CJK SC` are listed explicitly so a
+ * Windows install does not land on a legacy face and a slim Linux image still
+ * finds a sans face for Chinese instead of falling through to `sans-serif`.
  */
-const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`;
+
+/**
+ * Monospace fallback tier appended to every custom code-font stack: the
+ * selected family first, then the platform fixed-width faces, so a family that
+ * lacks a glyph still renders narrow instead of falling into the proportional
+ * interface stack. Mirrors the built-in `--font-mono` token.
+ */
+const MONO_FALLBACK = `ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`;
+
+/** Which fallback tier a generated stack ends in. */
+export type FontStackKind = "sans" | "mono";
 
 export type FontOption = {
   /** CSS stack persisted on selection; `""` selects the system default. */
@@ -33,8 +51,8 @@ export function readableFontFamily(stack: string): string {
   return first.replace(/^['"]|['"]$/g, "").replace(/\\'/g, "'");
 }
 
-function systemStack(family: string): string {
-  return `${cssFamilyForName(family)}, ${CJK_FALLBACK}`;
+function systemStack(family: string, kind: FontStackKind): string {
+  return `${cssFamilyForName(family)}, ${kind === "mono" ? MONO_FALLBACK : CJK_FALLBACK}`;
 }
 
 /**
@@ -42,16 +60,18 @@ function systemStack(family: string): string {
  * families. The current stored stack is re-added first when it no longer
  * matches any known option — the family was uninstalled, or the stack names
  * one of the bundled faces an earlier build shipped and this one no longer
- * does.
+ * does. `kind` picks the fallback tier the generated stacks end in, so the
+ * code font keeps a monospace fallback instead of the interface stack.
  */
 export function buildFontOptions(
   systemFonts: readonly string[],
   selected: string | undefined,
+  kind: FontStackKind = "sans",
 ): FontOption[] {
   const options: FontOption[] = [
     { value: "", label: "System default", family: "", group: "default" },
     ...systemFonts.map((family) => ({
-      value: systemStack(family),
+      value: systemStack(family, kind),
       label: family,
       family,
       group: "system" as const,
@@ -67,6 +87,61 @@ export function buildFontOptions(
     });
   }
   return options;
+}
+
+/**
+ * CSS variables the appearance settings drive, keyed by the settings field
+ * that owns them. Three independent axes: `fontFamily` styles `--font-sans`
+ * (chrome), `replyFontFamily` styles `--font-reply` (transcript + user bubbles),
+ * and `codeFontFamily` styles `--font-mono` (code, paths, diffs, terminal).
+ */
+export const FONT_FAMILY_VARIABLES = {
+  fontFamily: "--font-sans",
+  replyFontFamily: "--font-reply",
+  codeFontFamily: "--font-mono",
+} as const;
+
+export type FontFamilyField = keyof typeof FONT_FAMILY_VARIABLES;
+
+/** Fallback tier each font field's generated stacks end in. */
+export const FONT_FAMILY_KINDS: Record<FontFamilyField, FontStackKind> = {
+  fontFamily: "sans",
+  replyFontFamily: "sans",
+  codeFontFamily: "mono",
+};
+
+/**
+ * Apply a stored font stack to a document style: a non-empty stack overrides
+ * the token variable, and an absent or empty stack removes the override so the
+ * built-in token stack applies again.
+ */
+export function applyFontFamilyOverride(
+  style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty">,
+  field: FontFamilyField,
+  value: string | undefined,
+): void {
+  const variable = FONT_FAMILY_VARIABLES[field];
+  if (value) style.setProperty(variable, value);
+  else style.removeProperty(variable);
+}
+
+/**
+ * Settings patch that persists a picked stack for `field`. Clearing the picker
+ * writes an empty stack rather than a removed field: both mean the built-in
+ * token stack, and the explicit write is what re-applies it.
+ */
+export function fontFamilyPatch(
+  field: FontFamilyField,
+  value: string,
+): Partial<AppSettings> {
+  switch (field) {
+    case "replyFontFamily":
+      return { replyFontFamily: value };
+    case "codeFontFamily":
+      return { codeFontFamily: value };
+    default:
+      return { fontFamily: value };
+  }
 }
 
 let cachedSystemFonts: string[] | null = null;

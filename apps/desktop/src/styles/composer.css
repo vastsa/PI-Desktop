@@ -223,6 +223,71 @@
     opacity: 0.72;
   }
 }
+.composer-placeholder-rotation {
+  animation: composer-placeholder-rotate-in var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+.composer-placeholder-rotate-out {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+.composer-placeholder-rotation-in {
+  display: inline-block;
+  animation: composer-placeholder-rotate-text-in var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+
+@keyframes composer-placeholder-rotate-out {
+  from {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes composer-placeholder-rotate-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+}
+
+@keyframes composer-placeholder-rotate-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-placeholder-rotate-out,
+  .composer-placeholder-rotation,
+  .composer-placeholder-rotate-out {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  animation: composer-placeholder-rotate-out var(--motion-duration-normal) var(--motion-ease-out) both;
+}
+.composer-placeholder-rotation-in {
+    animation-duration: 1ms;
+  }
+}
 
 /*
  * A plugin suggestion (`pi.composer.suggest`, ADR 0333) rides in the same

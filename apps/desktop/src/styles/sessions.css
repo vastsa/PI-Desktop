@@ -747,6 +747,43 @@
   text-transform: uppercase;
 }
 
+/* A section label that is also its own fold control. It keeps the label's
+   typography and gains the disclosure chevron the project groups use, so the
+   Recent sessions header folds with the same gesture as a project row. */
+.sidebar-list-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  user-select: none;
+}
+
+/* Without the fold permission the caption keeps the label typography but is
+   not a control: no chevron, no hover, no focus ring. */
+.sidebar-list-disclosure.is-static {
+  cursor: default;
+}
+
+.sidebar-list-disclosure:hover .sidebar-list-label,
+.sidebar-list-disclosure:focus-visible .sidebar-list-label {
+  color: var(--ds-text-primary);
+}
+
+.sidebar-list-disclosure:focus-visible {
+  outline: 1px solid var(--ds-accent);
+  outline-offset: 1px;
+}
+
+.sidebar-list-disclosure svg {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+}
+
 /* CJK has no case and wide tracking splits glyphs unnaturally. */
 :lang(zh-CN) .sidebar-list-label,
 :lang(zh-CN) .dest-section-label,

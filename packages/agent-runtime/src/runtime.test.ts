@@ -557,19 +557,112 @@ describe("ordered read preparation", () => {
       // Both entered before either result is released: no timing-based assertion.
       expect(host.call.mock.calls.filter(([method]) => method === "project.instructions.resolve").map(([, args]) => args.path))
         .toEqual(["a/file.ts", "b/file.ts"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:a/file.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
       resolvers.get("b")!({ ok: true, content: "B" });
       await Promise.resolve();
       resolvers.get("a")!({ ok: true, content: "A" });
       await pending;
-      expect(requests[1].filter((message) => message.role === "toolResult").map((message: any) => message.toolCallId))
-        .toEqual(["a", "b"]);
-      expect(internal.agent.state.systemPrompt).toContain("rules:b/file.ts");
+      const results = requests[1].filter((message) => message.role === "toolResult");
+      expect(results.map((message: any) => message.toolCallId)).toEqual(["a", "b"]);
+      // Both chains reach the model once, with the batch's results.
+      const delivered = JSON.stringify(results.map((message: any) => message.content));
+      expect(delivered.split("rules:a/file.ts")).toHaveLength(2);
+      expect(delivered.split("rules:b/file.ts")).toHaveLength(2);
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
     } finally {
       for (const resolve of resolvers.values()) resolve({ ok: true, content: "cleanup" });
       await runtime.dispose();
     }
+  });
+
+  it("keeps the system prompt when a file tool loads new or edited instructions (#2795)", async () => {
+    const requests: AgentMessage[][] = [];
+    let rootRules = "Old root rules.";
+    const host = {
+      call: vi.fn(async (method: string, args: any) => {
+        if (method === "project.instructions.resolve") {
+          return { entries: [
+            { source: "AGENTS.md", content: rootRules },
+            ...(args.path.startsWith("pkg/") ? [{ source: "pkg/AGENTS.md", content: "Package rules." }] : []),
+          ] };
+        }
+        if (method === "tools.execute") {
+          // The root file is rewritten while the turn is running.
+          rootRules = "New root rules.";
+          return { ok: true, content: "file contents" };
+        }
+        return undefined;
+      }),
+    };
+    const runtime = createRuntime({ host, projectInstructions: { entries: [{ source: "AGENTS.md", content: "Old root rules." }] } });
+    const internal = runtime as any;
+    const replies = [
+      [{ type: "toolCall", id: "pkg-read", name: "Read", arguments: { path: "pkg/a.ts" } }],
+      [{ type: "toolCall", id: "docs-read", name: "Read", arguments: { path: "docs/b.md" } }],
+      [{ type: "text", text: "done" }],
+    ];
+    internal.models = {
+      streamSimple: (_model: unknown, context: { messages: AgentMessage[] }) => {
+        requests.push([...context.messages]);
+        const content = replies[requests.length - 1];
+        const reason = content[0].type === "toolCall" ? "toolUse" : "stop";
+        const message = assistantMessage({ content, stopReason: reason }) as AssistantMessage;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: "start", partial: message });
+          stream.push({ type: "done", reason, message });
+          stream.end(message);
+        });
+        return stream;
+      },
+    };
+    try {
+      await runtime.prompt("Read the package and the docs.", "user-2795", "turn-2795");
+      expect(requests).toHaveLength(3);
+      const systems = requests.map((messages) => messages.filter((message) => message.role === "system"));
+      // No system-prompt change, so providers that fold system messages into
+      // the first block keep the cached prefix.
+      expect(systems[1]).toEqual(systems[0]);
+      expect(systems[2]).toEqual(systems[0]);
+      const resultText = (messages: AgentMessage[], id: string) => JSON.stringify(
+        messages.find((message: any) => message.role === "toolResult" && message.toolCallId === id),
+      );
+      const pkg = resultText(requests[1], "pkg-read");
+      expect(pkg).toContain("Package rules.");
+      expect(pkg).not.toContain("root rules.");
+      const docs = resultText(requests[2], "docs-read");
+      expect(docs).toContain("New root rules.");
+      expect(docs).not.toContain("Package rules.");
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("leaves instruction updates for the agent's own result and never re-delivers a fallback", async () => {
+    const host = { call: vi.fn(async (method: string, args: any) => {
+      if (method !== "project.instructions.resolve") return { ok: true, content: "read" };
+      if (args.path.startsWith("slow/")) throw new Error("parent host proxy timeout");
+      return { entries: [{ source: "AGENTS.md", content: "Edited root rules." }] };
+    }) };
+    const runtime = createRuntime({ host, projectInstructions: { entries: [{ source: "AGENTS.md", content: "Startup root rules." }] } });
+    const internal = runtime as any;
+    try {
+      await runtimeTool(runtime, "Read").execute("inner-read", { path: "src/a.ts" });
+      // Codemode inner calls and Composer prefetches finish through
+      // afterToolCall too; their results are not what the model reads.
+      const inner = await internal.afterToolCall({
+        toolCall: { type: "toolCall", id: "inner-read", name: "Read", arguments: { path: "src/a.ts" } },
+        args: { path: "src/a.ts" },
+        result: { content: [{ type: "text", text: "read" }], details: undefined },
+        isError: false,
+      });
+      expect(JSON.stringify(inner ?? {})).not.toContain("Edited root rules.");
+      expect(internal.projectInstructionUpdates.take()).toContain("Edited root rules.");
+
+      await runtimeTool(runtime, "Read").execute("slow-read", { path: "slow/b.ts" });
+      // The fallback is the startup chain; it must not undo the delivered edit.
+      expect(internal.projectInstructionUpdates.take()).toBeUndefined();
+    } finally { await runtime.dispose(); }
   });
 
   it("keeps a delegate's direct-call instruction updates out of the parent", async () => {
@@ -584,8 +677,10 @@ describe("ordered read preparation", () => {
       await runtimeTool(runtime, "Read").execute("parent-read", { path: "parent/a.ts" });
       await childTools[0].execute("child-read", { path: "child/b.ts" });
       expect(apply).toHaveBeenCalledWith({ entries: [{ source: "AGENTS.md", content: "rules:child/b.ts" }] });
-      expect(internal.agent.state.systemPrompt).toContain("rules:parent/a.ts");
-      expect(internal.agent.state.systemPrompt).not.toContain("rules:child/b.ts");
+      expect(internal.agent.state.systemPrompt).not.toContain("rules:");
+      const update = internal.projectInstructionUpdates.take();
+      expect(update).toContain("rules:parent/a.ts");
+      expect(update).not.toContain("rules:child/b.ts");
     } finally { await runtime.dispose(); }
   });
 
@@ -1020,8 +1115,11 @@ describe("foreground cache warming through the normal turn", () => {
         expect(stream).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(180_000);
         if (change === "validation timeout") await vi.advanceTimersByTimeAsync(16_000);
-        const resumes = change === "unchanged" || change === "nested instructions" || selectedDuringResponse;
-        if (resumes || change === "instruction file" || change === "edited nested instructions" || change === "validation timeout") {
+        // Nested rules never enter the system prompt (#2795), so editing one
+        // leaves the warmed prefix intact.
+        const resumes = change === "unchanged" || change === "nested instructions"
+          || change === "edited nested instructions" || selectedDuringResponse;
+        if (resumes || change === "instruction file" || change === "validation timeout") {
           expect(fileCheck).toHaveBeenCalledOnce();
           await fileCheck.mock.results[0].value;
         } else {
@@ -1698,7 +1796,7 @@ function runtimeMatches(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as any).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -1721,7 +1819,7 @@ function runtimeFirstMismatch(
     thinkingLevel: (runtime as any).thinkingLevel,
     pluginTools: (runtime as any).pluginTools,
     pluginSkills: (runtime as any).pluginSkills,
-    projectInstructions: (runtime as any).baseProjectInstructions,
+    projectInstructions: (runtime as any).projectInstructions,
     customSystemPrompt: (runtime as any).customSystemPrompt,
     projectMemory: (runtime as any).projectMemory,
     projectPath: (runtime as any).projectPath,
@@ -2874,10 +2972,12 @@ describe("DesktopAgentRuntime configuration matching", () => {
         const read = (runtime as any).agent.state.tools.find(
           (tool: any) => tool.name === "Read",
         );
+        const updates = (runtime as any).projectInstructionUpdates;
         await read.execute("tool-in", { path: join(root, "nested", "file.ts") });
-        expect((runtime as any).agent.state.systemPrompt).toContain("Use nested rules.");
+        expect(updates.take()).toContain("Use nested rules.");
 
         await read.execute("tool-out", { path: join(outside, "attached.txt") });
+        expect(updates.take()).toBeUndefined();
         expect((runtime as any).agent.state.systemPrompt).toContain("Use root rules.");
         expect((runtime as any).agent.state.systemPrompt).not.toContain("Use nested rules.");
         expect(host.call.mock.calls.filter(([method]) => method === "project.instructions.resolve"))
@@ -2913,10 +3013,10 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await read.execute("tool-1", { path: "packages/api/handler.ts" });
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain(
-      "packages/api/AGENTS.md",
-    );
-    expect((runtime as any).agent.state.systemPrompt).toContain("Run API tests.");
+    expect((runtime as any).agent.state.systemPrompt).not.toContain("Run API tests.");
+    const update = (runtime as any).projectInstructionUpdates.take();
+    expect(update).toContain("## packages/api/AGENTS.md");
+    expect(update).toContain("Run API tests.");
     await runtime.dispose();
   });
 
@@ -2956,11 +3056,12 @@ describe("DesktopAgentRuntime configuration matching", () => {
     await tool.execute(`tool-${toolName}`, params);
 
     expect(host.call.mock.calls[0][0]).toBe("project.instructions.resolve");
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use API rules.");
+    expect((runtime as any).agent.state.systemPrompt).not.toContain("Use API rules.");
+    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use API rules.");
     await runtime.dispose();
   });
 
-  it("replaces sibling-directory instructions for each file path", async () => {
+  it("delivers each directory's new instructions once without touching the system prompt", async () => {
     const host = {
       call: vi
         .fn()
@@ -2984,12 +3085,19 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
+    const updates = (runtime as any).projectInstructionUpdates;
+    const prompt = (runtime as any).agent.state.systemPrompt;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
+    const first = updates.take();
+    expect(first).toContain("Use root rules.");
+    expect(first).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use B rules.");
-    expect((runtime as any).agent.state.systemPrompt).not.toContain("Use A rules.");
+    const second = updates.take();
+    expect(second).toContain("Use B rules.");
+    expect(second).not.toContain("Use A rules.");
+    expect(second).not.toContain("Use root rules.");
+    expect((runtime as any).agent.state.systemPrompt).toBe(prompt);
     await runtime.dispose();
   });
 
@@ -3078,10 +3186,13 @@ describe("DesktopAgentRuntime configuration matching", () => {
       (tool: any) => tool.name === "Read",
     );
 
+    const updates = (runtime as any).projectInstructionUpdates;
     await read.execute("tool-a", { path: "packages/a/file.ts" });
-    expect((runtime as any).agent.state.systemPrompt).toContain("Use A rules.");
+    expect(updates.take()).toContain("Use A rules.");
 
     await read.execute("tool-b", { path: "packages/b/file.ts" });
+    // The fallback is the chain already in the system prompt: nothing new.
+    expect(updates.take()).toBeUndefined();
 
     expect(host.call.mock.calls[2]).toEqual([
       "project.instructions.resolve",
@@ -10497,7 +10608,8 @@ describe("DesktopAgentRuntime plugin skills (D174)", () => {
 
     const prompt = (runtime as any).agent.state.systemPrompt;
     expect(prompt).toContain("# Skills");
-    expect(prompt).toContain("Use tabs.");
+    expect(prompt).not.toContain("Use tabs.");
+    expect((runtime as any).projectInstructionUpdates.take()).toContain("Use tabs.");
 
     await runtime.dispose();
   });
@@ -11044,6 +11156,88 @@ describe("DesktopAgentRuntime subagents", () => {
     expect(subagentRuns.calls[0].thinkingLevel).toBe("omit");
     await runtime.dispose();
   });
+  it("advertises Task.thinkingLevel and applies it over definition and session levels", async () => {
+    const remote: RuntimeProviderConfig = {
+      ...provider,
+      id: "remote",
+      name: "Remote",
+      modelId: "remote-model",
+      modelConfig: undefined,
+    };
+    const runtime = createRuntime({
+      subagents: [{ ...pinned, thinkingLevel: "medium" }],
+      subagentProviders: { "remote/remote-model": remote },
+      thinkingLevel: "low",
+    });
+    const tool = taskTool(runtime);
+    const schema = tool.parameters as { properties?: Record<string, unknown> };
+    expect(Object.keys(schema.properties ?? {})).toContain("thinkingLevel");
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    subagentRuns.result = undefined;
+
+    const result = await tool.execute("task-thinking", {
+      agent: "reviewer",
+      task: "Review with high reasoning.",
+      thinkingLevel: "high",
+    });
+
+    expect(subagentRuns.calls[0]).toMatchObject({
+      thinkingLevel: "high",
+      thinkingOverride: "high",
+    });
+    expect(result.details).toMatchObject({ thinkingLevel: "high" });
+    await runtime.dispose();
+  });
+
+  it("clamps Task.thinkingLevel and keeps omit as an explicit no-override", async () => {
+    const runtime = createRuntime({ subagents: [explorer], thinkingLevel: "low" });
+    const tool = taskTool(runtime);
+    subagentRuns.calls.length = 0;
+    subagentRuns.deferred = false;
+    subagentRuns.result = undefined;
+
+    await tool.execute("task-max", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "max",
+    });
+    expect(subagentRuns.calls[0].thinkingLevel).toBe("high");
+    expect(subagentRuns.calls[0].thinkingOverride).toBe("max");
+
+    subagentRuns.calls.length = 0;
+    await tool.execute("task-omit", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "omit",
+    });
+    expect(subagentRuns.calls[0].thinkingLevel).toBe("omit");
+    expect(subagentRuns.calls[0].thinkingOverride).toBe("omit");
+    await runtime.dispose();
+  });
+
+  it("rejects invalid thinking overrides and forbids changing one on resume", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    const tool = taskTool(runtime);
+
+    const invalid = await tool.execute("task-bad-thinking", {
+      agent: "explorer",
+      task: "Inspect the project.",
+      thinkingLevel: "extreme",
+    });
+    expect(invalid.content[0].text).toContain('Unknown thinking level "extreme"');
+
+    const resumed = await tool.execute("task-resume-thinking", {
+      agent: "explorer",
+      task: "Continue the inspection.",
+      resume: "missing-chain",
+      thinkingLevel: "high",
+    });
+    expect(resumed.content[0].text).toContain(
+      "Resuming a subagent cannot change its thinking level",
+    );
+    await runtime.dispose();
+  });
 
   it("starts the delegate in the background and returns a delegation id", async () => {
     const remote: RuntimeProviderConfig = {
@@ -11442,7 +11636,15 @@ describe("DesktopAgentRuntime subagents", () => {
     subagentRuns.deferred = true;
     subagentRuns.result = undefined;
     const onEvent = vi.fn();
-    const runtime = createRuntime({ subagents: [explorer], onEvent, thinkingLevel: "off" });
+    const projectPath = await mkdtemp(join(tmpdir(), "pi-wait-cache-prefix-"));
+    await mkdir(join(projectPath, ".pi"));
+    await writeFile(join(projectPath, ".pi", "APPEND_SYSTEM.md"), "Stable instructions for the wait fixture.");
+    // Match the startup snapshot that the replay guard re-reads before warming.
+    const runtime = createRuntime({
+      subagents: [explorer], onEvent, thinkingLevel: "off", projectPath,
+      projectInstructions: await loadInstructionChain(projectPath),
+      customSystemPrompt: await loadCustomSystemPrompt(projectPath),
+    });
     const models = (runtime as unknown as { models: Models }).models;
     let normalRequests = 0;
     const stream = vi.spyOn(models, "streamSimple").mockImplementation((_model, _context, options) => {
@@ -11458,6 +11660,7 @@ describe("DesktopAgentRuntime subagents", () => {
       const stopReason = content[0].type === "toolCall" && !refresh ? "toolUse" : "stop";
       const result = assistantMessage({ content, stopReason }) as AssistantMessage;
       result.usage.cacheRead = 2_048;
+      result.usage.totalTokens = result.usage.input + result.usage.output + result.usage.cacheRead;
       const events = createAssistantMessageEventStream();
       events.push({ type: "start", partial: result });
       events.push({ type: "done", reason: stopReason, message: result });
@@ -11482,7 +11685,9 @@ describe("DesktopAgentRuntime subagents", () => {
       });
       expect(subagentRuns.calls).toHaveLength(1);
       expect(onEvent.mock.calls.map(([event]) => event)).toEqual([
-        expect.objectContaining({ turnId: "active-turn", event: expect.objectContaining({ type: "usage" }) }),
+        expect.objectContaining({ turnId: "active-turn", event: expect.objectContaining({
+          type: "usage", usage: expect.objectContaining({ cacheReadTokens: 2_048 }),
+        }) }),
       ]);
 
       subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "Fixture inspected.", turns: 1, toolCalls: 0 });
@@ -11496,6 +11701,7 @@ describe("DesktopAgentRuntime subagents", () => {
       await runtime.dispose();
       vi.useRealTimers();
       subagentRuns.deferred = false;
+      await rm(projectPath, { recursive: true, force: true });
     }
   });
 

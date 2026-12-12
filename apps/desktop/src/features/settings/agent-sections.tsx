@@ -124,8 +124,7 @@ export function UpdatesRow({
   const preferenceLocked =
     !update ||
     update.mode === "disabled" ||
-    !settings ||
-    update.status === "downloading";
+    !settings;
 
   let action: ReactNode;
   if (update?.status === "downloaded") {
@@ -135,6 +134,15 @@ export function UpdatesRow({
         onClick={() => void api.updatesInstall().catch(() => undefined)}
       >
         {t("updates.restart")}
+      </Button>
+    );
+  } else if (update?.status === "available" && update.mode === "in-app") {
+    action = (
+      <Button
+        variant="primary"
+        onClick={() => void api.updatesDownload().catch(() => undefined)}
+      >
+        {t("updates.download")}
       </Button>
     );
   } else if (update?.status === "available" && update.mode === "manual") {
@@ -308,7 +316,7 @@ export function UpdatesRow({
                 },
               ]}
               disabled={preferenceLocked}
-              busy={preferenceSaving || update?.status === "downloading"}
+              busy={preferenceSaving}
               onChange={(value) => void savePreference(value)}
             />
             {update?.automaticSupported === false ? (

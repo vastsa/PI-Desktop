@@ -9,12 +9,13 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.8.0`; Desktop's `pi-ai` and `pi-mcp`
+`pi-coding-agent` together at exactly `1.10.0`; Desktop's `pi-ai` and `pi-mcp`
 development dependencies use the same release. Target-release package patches
 remain narrow compatibility deltas and are listed with their audited behavior
 in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
 `docs/project/pi-152-adoption.md` and for 1.8.0 in
-`docs/project/pi-180-adoption.md`.
+`docs/project/pi-180-adoption.md`. See `docs/project/pi-1100-adoption.md`
+for the current patches and upstream feature coverage.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
   event, and tool types. Agent Runtime owns desktop-specific compaction,
@@ -27,8 +28,8 @@ in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
   detailed versioned `User-Agent`, while `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
   OpenCode requests.
-- `@earendil-works/pi-codemode` (same release) supplies only the QuickJS-WASI
-  sandbox behind the opt-in `codemode` tool. Agent Runtime's own adapter
+- `@earendil-works/pi-codemode` (same release) supplies the QuickJS-WASI
+  sandbox and `api()` declaration rendering for the opt-in `codemode` tool. Agent Runtime's own adapter
   dispatches every nested call through the session's tool pipeline; the
   coding-agent codemode extension and `AgentSession` are not used (ADR
   codemode-sandbox-boundary).
@@ -47,7 +48,7 @@ in `docs/project/pi-150-adoption.md`, updated for 1.5.2 in
   install-telemetry setting. The Desktop-owned main and delegated Agent paths
   use the explicit identity above.
 
-The extension shim is a versioned compatibility subset, not the full 1.8.0
+The extension shim is a versioned compatibility subset of the current
 coding-agent API. Its legacy `VERSION` marker remains sourced from
 `TRUSTED_EXTENSION_KERNEL_VERSION` and intentionally identifies the modeled
 0.87.1 extension surface.
@@ -67,7 +68,7 @@ is selected can qualify if the user selects it before the turn ends.
 Before resuming, the sidecar rebuilds the
 original input locally and checks the route, system instructions, and ordered
 messages and tool declarations. The check excludes the appended answer and
-rechecks the most recent path-scoped instruction chain before sending. It does not invoke a provider
+rechecks the instruction chain in the system prompt before sending. It does not invoke a provider
 or run plugin hooks. If the prefix changed or depends on a
 plugin hook the local check cannot evaluate, a new normal request is required.
 Plugin settings, transcript edits, and session deletion through the SDK

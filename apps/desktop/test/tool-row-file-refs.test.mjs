@@ -5,6 +5,9 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { isRemoteSession, safeSessionSummary, sessionAllows } from "../src/lib/remote-session-safety.ts";
+import * as workPanelTabs from "../src/lib/work-panel-tabs.ts";
+import { createFileManagerLoader } from "../src/lib/file-manager-open.ts";
+import { FILE_MANAGER_LOCATION_PREFIX } from "../src/lib/file-manager-location.ts";
 
 /*
  * The opener a tool row's summary and a tool result's file/match list call.
@@ -65,7 +68,8 @@ let pluginSummary = {
   bundled: true,
   enabled: true,
   status: "ready",
-  permissions: ["ui.view"],
+  version: "0.14.0-pi.2",
+  permissions: ["ui.view", "fs.read"],
   scope: { mode: "global", projects: [] },
 };
 let listedPluginViews = [];
@@ -76,7 +80,6 @@ let nextReason = null;
 let resolveFails = false;
 let pluginOperationFails = false;
 
-const workPanelTabs = loadModule("../src/lib/work-panel-tabs.ts", {});
 const shared = await import("@pi-desktop/shared");
 const { useOpenPreviewTarget } = loadModule("../src/hooks/use-preview-target.ts", {
   react: React,
@@ -116,6 +119,7 @@ const { useOpenPreviewTarget } = loadModule("../src/hooks/use-preview-target.ts"
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },
   "../lib/work-panel-tabs": workPanelTabs,
+  "../lib/file-manager-open": { createFileManagerLoader },
   "./use-chat-session-capability": { useChatSessionCapability: () => true },
   "../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
   "../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "" },
@@ -138,7 +142,8 @@ function reset({ pluginView = false, browserPluginView = false } = {}) {
     bundled: true,
     enabled: true,
     status: "ready",
-    permissions: ["ui.view"],
+    version: "0.14.0-pi.2",
+    permissions: ["ui.view", "fs.read"],
     scope: { mode: "global", projects: [] },
   };
   listedPluginViews = pluginView
@@ -188,20 +193,25 @@ function projectMatch(overrides = {}) {
   };
 }
 
+function assertOpenedFileManager(location) {
+  assert.equal(calls.tabs.length, 1);
+  const { openRequest, ...tab } = calls.tabs[0];
+  assert.deepEqual(tab, {
+    id: "plugin:pi.file-manager/manager",
+    kind: "plugin",
+    resource: "pi.file-manager/manager",
+    location,
+  });
+  assert.ok(openRequest?.id, "the click carries an explicit open request");
+}
+
 test("a project file a tool surface names opens in the bundled file view", async () => {
   reset({ pluginView: true });
   nextMatch = projectMatch();
   await click({ kind: "file", path: "src/dir/a.ts" });
   // The reference is completed by the main process, not trusted as written.
   assert.deepEqual(calls.resolved, ["src/dir/a.ts"]);
-  assert.deepEqual(calls.tabs, [
-    {
-      id: "plugin:pi.file-manager/manager",
-      kind: "plugin",
-      resource: "pi.file-manager/manager",
-      location: "src/dir/a.ts",
-    },
-  ]);
+  assertOpenedFileManager("src/dir/a.ts");
   assert.deepEqual(calls.files, [], "the host file tab is not also opened");
   assert.deepEqual(calls.toasts, []);
 });
@@ -233,14 +243,7 @@ test("a project file click enables the bundled file manager before opening it", 
   nextMatch = projectMatch();
   await click({ kind: "file", path: "src/dir/a.ts" });
   assert.deepEqual(calls.enabled, ["pi.file-manager"]);
-  assert.deepEqual(calls.tabs, [
-    {
-      id: "plugin:pi.file-manager/manager",
-      kind: "plugin",
-      resource: "pi.file-manager/manager",
-      location: "src/dir/a.ts",
-    },
-  ]);
+  assertOpenedFileManager("src/dir/a.ts");
   assert.deepEqual(calls.files, []);
 });
 
@@ -258,7 +261,8 @@ test("simultaneous file clicks share one bundled view startup", async () => {
   nextMatch = projectMatch();
   await clickTwice({ kind: "file", path: "src/dir/a.ts" });
   assert.deepEqual(calls.reloaded, ["pi.file-manager"]);
-  assert.equal(calls.tabs.length, 2);
+  assert.equal(calls.tabs.length, 1, "the newer click supersedes the older pending open");
+  assert.ok(calls.tabs[0].openRequest?.id);
 });
 
 test("a project-scoped file manager is not enabled outside its selected projects", async () => {
@@ -298,7 +302,7 @@ test("a failed file-manager start reports the fallback and opens the host viewer
   assert.equal(calls.files[0][0], "src/dir/a.ts");
 });
 
-test("a scratch or attachment file a tool surface names opens on the host file tab", async () => {
+test("a scratch or attachment file a tool surface names opens in File Manager", async () => {
   reset({ pluginView: true });
   nextMatch = {
     root: "scratch",
@@ -307,8 +311,32 @@ test("a scratch or attachment file a tool surface names opens on the host file t
     matchedBy: "exact-relative",
   };
   await click({ kind: "file", path: "notes.md" });
-  assert.deepEqual(calls.tabs, [], "a file outside the project root is not the view's to show");
-  assert.equal(calls.files[0][0], "C:/data/scratch/session-1/notes.md");
+  assertOpenedFileManager("C:/data/scratch/session-1/notes.md");
+  assert.deepEqual(calls.files, []);
+});
+
+test("a positioned tool reference opens the exact line and column in File Manager", async () => {
+  reset({ pluginView: true });
+  nextMatch = projectMatch();
+  await click({ kind: "file", path: "src/dir/a.ts", line: 311, column: 8 });
+  assert.equal(calls.tabs.length, 1);
+  const tab = calls.tabs[0];
+  const location = JSON.parse(decodeURIComponent(tab.location.slice(FILE_MANAGER_LOCATION_PREFIX.length)));
+  assert.deepEqual(location, {
+    version: 1, path: "src/dir/a.ts", requestId: tab.openRequest.id, line: 311, column: 8,
+  });
+  assert.deepEqual(calls.files, []);
+  assert.deepEqual(calls.toasts, []);
+});
+
+test("a positioned tool reference retains host fallback with an older File Manager", async () => {
+  reset({ pluginView: true });
+  pluginSummary.version = "0.14.0-pi.1";
+  nextMatch = projectMatch();
+  await click({ kind: "file", path: "src/dir/a.ts", line: 311, column: 8 });
+  assert.deepEqual(calls.tabs, []);
+  assert.deepEqual(calls.files, [["src/dir/a.ts", undefined, { line: 311, column: 8 }]]);
+  assert.equal(calls.toasts[0][0], "chat.fileManagerUnavailable:");
 });
 
 test("a file from a sibling project folder opens in the view by absolute path", async () => {

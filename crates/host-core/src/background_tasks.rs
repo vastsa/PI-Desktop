@@ -409,6 +409,11 @@ fn register_task(
     (task, stop_rx)
 }
 
+/// A daemon descendant may keep the launcher's output pipes open long after a
+/// normal exit. Once the launcher has exited and its job is released, output
+/// draining is bounded instead of waiting forever for EOF.
+const OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Drain pipes into the shared rings, honour the stop signal, and record the
 /// terminal state. Detached from any turn: only a stop request or host
 /// shutdown ends it.
@@ -427,10 +432,14 @@ async fn supervise(
 
     let mut wait = runner.wait_task;
     let mut exit = None;
+    // Fixed post-exit drain deadline: set once from the observed exit so
+    // continuous output cannot keep resetting the clock (#2738 review).
+    let mut drain_deadline: Option<tokio::time::Instant> = None;
     let mut output_closed = false;
     let mut stopping = false;
     let mut stop_signal_sent = false;
     let mut lifecycle_failed = false;
+    let mut output_abandoned = false;
     let mut stdout_decoder = tools::Utf8Decoder::default();
     let mut stderr_decoder = tools::Utf8Decoder::default();
     // Reaping the process and draining its output are separate completion
@@ -444,10 +453,31 @@ async fn supervise(
             waited = &mut wait, if exit.is_none() => {
                 let cleanup = if stop_signal_sent && matches!(waited, Ok(Ok(_))) {
                     runner.ownership.cleanup_after_stopped_exit(runner.pid).await
-                } else {
+                } else if stop_signal_sent
+                    || stopping
+                    || lifecycle_failed
+                    || !matches!(waited, Ok(Ok(_)))
+                {
+                    // Only a confirmed normal launcher exit outside any stop
+                    // or failure path may release the containment. A wait
+                    // JoinError/IO error, a failed stop request, or a stop
+                    // already in flight must fail closed instead (#2738
+                    // review): releasing here would drop kill-on-close and
+                    // mark the job Failed with no way to recover it.
                     runner.ownership.terminate_fail_closed(runner.pid)
+                } else {
+                    // A normal exit must not kill detached descendants the
+                    // launcher left behind (daemons, orphaned grandchildren):
+                    // drop the job's kill-on-close containment instead of
+                    // terminating the tree. Stop, host shutdown, and a failed
+                    // stop keep the fail-closed semantics above.
+                    runner.ownership.release()
                 };
                 exit = Some(waited);
+                if drain_deadline.is_none() {
+                    drain_deadline =
+                        Some(tokio::time::Instant::now() + OUTPUT_DRAIN_AFTER_EXIT_TIMEOUT);
+                }
                 if let Err(error) = cleanup {
                     tracing::error!(task_id = %task.id, %error, "background task exit cleanup failed");
                     lifecycle_failed = true;
@@ -465,7 +495,30 @@ async fn supervise(
                     }
                 }
             }
-            chunk = chunk_rx.recv(), if !output_closed => {
+            chunk = async {
+                if exit.is_some() {
+                    // The launcher is gone and its containment settled: a
+                    // daemon descendant may hold the pipes forever, so bound
+                    // the wait instead of blocking the supervisor on EOF.
+                    // The deadline is fixed at the observed exit (#2738
+                    // review): continuous output must not keep resetting the
+                    // clock, and once the deadline has passed it wins over
+                    // further output.
+                    let Some(deadline) = drain_deadline else {
+                        output_abandoned = true;
+                        return None;
+                    };
+                    match tokio::time::timeout_at(deadline, chunk_rx.recv()).await {
+                        Ok(chunk) => chunk,
+                        Err(_) => {
+                            output_abandoned = true;
+                            None
+                        }
+                    }
+                } else {
+                    chunk_rx.recv().await
+                }
+            }, if !output_closed => {
                 let Some((is_stdout, bytes)) = chunk else {
                     output_closed = true;
                     continue;
@@ -485,6 +538,14 @@ async fn supervise(
         }
     }
     for reader in [stdout_reader, stderr_reader] {
+        if output_abandoned {
+            // The readers keep the abandoned pipes' read ends; aborting drops
+            // them so a daemon descendant's next write fails instead of
+            // buffering unbounded. This is an expected post-exit drain give-up,
+            // not a lifecycle failure.
+            reader.abort();
+            continue;
+        }
         match reader.await {
             Ok(Ok(())) => {}
             result => {
@@ -667,6 +728,154 @@ mod tests {
             serde_json::json!(registry.summaries()[0].elapsed_ms),
             elapsed
         );
+    }
+
+    #[tokio::test]
+    async fn an_aborted_wait_fails_closed_and_reaps_the_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = crate::tools::shell::default_shell_id();
+        let config = resolve_runner_config(shell, "sleep 30", dir.path(), None).unwrap();
+        let runner = tools::spawn_tool_runner(&config).await.unwrap();
+        let pid = runner.pid;
+        let mut registry = BackgroundTaskRegistry::default();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let notify = changed.clone();
+        let (task, stop_rx) = register_task(
+            &mut registry,
+            "session-wait-failure",
+            "sleep 30",
+            shell,
+            Instant::now(),
+        );
+        // Simulate the wait failing without a stop signal: the launcher's
+        // wait JoinHandle dies (JoinError). The containment must fail closed
+        // — terminate the tree and settle the task — instead of releasing
+        // the job and leaving it unrecoverable (#2738 review).
+        runner.wait_task.abort();
+        let supervisor = tokio::spawn(supervise(
+            task.clone(),
+            runner,
+            stop_rx,
+            Arc::new(move || notify.notify_one()),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), changed.notified())
+            .await
+            .expect("the task must settle after the wait failed");
+        supervisor.await.unwrap();
+        let output = task_output(&registry, &task.id).await.unwrap().unwrap();
+        assert_eq!(output["state"], "failed");
+        // The fail-closed path must have reclaimed the process, not released
+        // it. The aborted wait means nobody reaps the child, so a surviving
+        // zombie (kernel state Z, SIGKILL delivered) counts as reclaimed.
+        // A vanished /proc/<pid> also counts: ENOENT means the kernel no
+        // longer lists the PID, which only happens after SIGKILL landed and
+        // someone reaped it (tokio's orphan reaper can beat this poll loop
+        // on a loaded CI runner).
+        // Linux only: the kernel state file is the proof; on macOS no
+        // equivalent in-process liveness read exists, so this platform
+        // carries no assertion here (the Windows job-handle paths have their
+        // own tests in background_tasks/windows_tests.rs).
+        #[cfg(target_os = "linux")]
+        {
+            let mut reclaimed = false;
+            for _ in 0..40 {
+                // A failed read only counts as reclaimed when the kernel
+                // reports the PID gone (ENOENT): that is proof the SIGKILL
+                // landed and the entry was reaped. Other read errors prove
+                // nothing and must not count.
+                match std::fs::File::open(format!("/proc/{pid}/stat")) {
+                    Ok(mut file) => {
+                        use std::io::Read as _;
+                        let mut stat = String::new();
+                        if file.read_to_string(&mut stat).is_ok() {
+                            let state = stat.rsplit(')').next().unwrap_or("").trim();
+                            if state.starts_with('Z') || state.starts_with('X') {
+                                reclaimed = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        reclaimed = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(
+                reclaimed,
+                "the process must be SIGKILLed after a failed wait"
+            );
+        }
+    }
+
+    /// A detached descendant that keeps writing after a normal launcher exit
+    /// must not keep the supervisor alive forever: the post-exit drain uses a
+    /// deadline fixed at the observed exit, so continuous output cannot reset
+    /// the clock (#2738 review).
+    /// Kills exactly the detached writer PID recorded by the
+    /// continuous-output test — even when an assertion fails before the
+    /// explicit cleanup runs. Killing by recorded PID (not a command-line
+    /// pattern) cannot touch concurrent tests or unrelated processes.
+    struct WriterGuard(std::path::PathBuf);
+    impl Drop for WriterGuard {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(&self.0) {
+                if let Ok(pid) = pid.trim().parse::<u32>() {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-9", &pid.to_string()])
+                        .status();
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn continuous_output_settles_on_the_fixed_post_exit_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = crate::tools::shell::default_shell_id();
+        let pid_path = dir.path().join("writer.pid");
+        let command = format!(
+            "printf started; sh -c 'echo $$ > {}; while :; do echo background-tick; sleep 0.05; done' &",
+            pid_path.display(),
+        );
+        let command = command.as_str();
+        let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
+        let runner = tools::spawn_tool_runner(&config).await.unwrap();
+        let mut registry = BackgroundTaskRegistry::default();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let notify = changed.clone();
+        let task = register_spawned_task(
+            &mut registry,
+            "session-continuous-output",
+            command,
+            shell,
+            runner,
+            Arc::new(move || notify.notify_one()),
+        );
+        // Armed before any assertion: the recorded writer PID is reclaimed
+        // even when a check below panics.
+        let writer = WriterGuard(pid_path.clone());
+        tokio::time::timeout(Duration::from_secs(15), changed.notified())
+            .await
+            .expect("continuous output must not keep the task unsettled past the fixed deadline");
+        let output = task_output(&registry, &task.id).await.unwrap().unwrap();
+        assert_eq!(output["state"], "exited");
+        assert_eq!(output["exitCode"], serde_json::json!(0));
+        assert!(
+            String::from(output["stdout"].as_str().unwrap_or_default()).contains("started"),
+            "pre-exit output must be preserved"
+        );
+        // The detached writer may legitimately outlive the task: a normal
+        // exit releases the job's kill-on-close containment on purpose, so
+        // no supervisor teardown is asserted here. This test only verifies
+        // that the task still settles on the fixed deadline; the writer is
+        // reclaimed solely by the guard on every path (success, assertion
+        // failure, or panic). Abnormal-exit reclamation is covered separately
+        // by an_aborted_wait_fails_closed_and_reaps_the_process.
+        drop(writer);
     }
 
     #[tokio::test]

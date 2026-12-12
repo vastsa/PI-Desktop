@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { SessionSummary } from "@pi-desktop/shared";
 import { IconDiff, IconListChecks, IconPlug } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
-import { useTranscriptView } from "../../../hooks/use-transcript-view";
+import { selectTranscriptView } from "../../../hooks/use-transcript-view";
 import { reviewFilePathLabel } from "../../../lib/review-history";
 import { requestReviewFocus } from "../../../lib/review-focus-request";
 import { toolWorkPanelTab } from "../../../lib/work-panel-tabs";
@@ -17,7 +17,8 @@ import { ContextGroupDialog } from "./ContextGroupDialog";
 import { DelegateGroup } from "./DelegateGroup";
 import { InlineContextGroup, isOfficialCollaborationGroup } from "./InlineContextGroup";
 import { useContextPane } from "./context-pane";
-import { canAutoRevealContext, cardGroupKey, hasNewContext, type RevealSnapshot } from "./context-visibility";
+import { stableContextRows } from "./context-rows";
+import { canAutoRevealContext, cardGroupKey, forgetManualClose, hasManualClose, hasNewContext, rememberManualClose, type RevealSnapshot } from "./context-visibility";
 import { supportsSessionContext, useSessionContext } from "./use-session-context";
 import "../../../styles/session-context.css";
 
@@ -40,19 +41,24 @@ function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLEle
   const trigger = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<"closed" | "auto" | "manual">("closed");
   const [unread, setUnread] = useState(false);
-  const autoHandled = useRef(false);
+  // A previous session switch already applied a user close; honor it on mount.
+  const autoHandled = useRef(hasManualClose(session.id));
   const previous = useRef<RevealSnapshot | undefined>(undefined);
   const hintsSeen = useRef<readonly { pluginId: string; id: string }[] | undefined>(undefined);
-  const { messages } = useTranscriptView(session.id);
+  // Delegates read the pane's reading range. Keep that range's reference while
+  // only rows the card never reads change, as a streaming reply does.
+  const messages = useAppStore(useMemo(() => stableContextRows(
+    (state: ReturnType<typeof useAppStore.getState>) => selectTranscriptView(state, session.id)), [session.id]));
   const running = useAppStore(state => !!state.runningSessions[session.id]);
   const context = useSessionContext(session, messages, running);
   const { files, contributed, delegates, ready, failed, hints, reviewRevision } = context;
   const hasContent = !!(files?.files.length || delegates.length || contributed?.some(group => group.items.length));
   const close = useCallback((restore: boolean) => {
     autoHandled.current = true;
+    rememberManualClose(session.id);
     setMode("closed");
     if (restore) trigger.current?.focus({ preventScroll: true });
-  }, []);
+  }, [session.id]);
   useLayoutEffect(() => {
     if (!ready || reviewRevision === undefined) return;
     const freshHints = hintsSeen.current !== hints ? hints ?? [] : [];
@@ -77,7 +83,7 @@ function OwnedToggle({ session, pane }: { session: SessionSummary; pane: HTMLEle
   return <>
     <TooltipButton ref={trigger} type="button" className="ct-icon-btn session-context-toggle" tooltip={t("chat.contextCard.title")}
       data-new-content={unread || undefined} aria-expanded={visible} aria-controls={visible ? id : undefined} aria-haspopup="dialog"
-      onClick={() => { if (visible) close(true); else { setUnread(false); setMode("manual"); } }}><IconListChecks size={15} /></TooltipButton>
+      onClick={() => { if (visible) close(true); else { forgetManualClose(session.id); setUnread(false); setMode("manual"); } }}><IconListChecks size={15} /></TooltipButton>
     {createPortal(<SessionContextCard session={session} id={id} trigger={trigger} visible={visible}
       context={context} focusOnOpen={mode === "manual"} onClose={close} />, pane)}
   </>;

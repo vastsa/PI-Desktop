@@ -95,6 +95,32 @@ test("pair, browse all local projects, create, chat and organize from a phone", 
   assert.equal((await phone.request("GET", "/v1/projects")).status, 401);
 });
 
+test("only a turn the WebUI admitted re-reads Desktop's open conversation when it ends", async (t) => {
+  const { phone, calls, workspace, activeTurns, queue } = await setup(t);
+  const rereads = () => calls.filter(([channel, sessionId]) => channel === "notify" && sessionId === "s-a1").length;
+  const end = () => workspace.ingest({ sessionId: "s-a1", event: { type: "agent_end", messageIds: [] } });
+
+  // Desktop's own turn already holds its live rows; its end reloads nothing.
+  end();
+  assert.equal(rereads(), 0);
+
+  // A WebUI turn and a second WebUI send queued behind it. Each admission
+  // already notified Desktop; their ends must re-read the open transcript.
+  assert.equal((await phone.request("POST", "/v1/sessions/s-a1/turns", { text: "first" })).status, 200);
+  assert.equal((await phone.request("POST", "/v1/sessions/s-a1/turns", { text: "second", queue: true })).status, 200);
+  const admitted = rereads();
+  end();
+  assert.equal(rereads(), admitted + 1, "the first WebUI turn ended");
+  activeTurns.delete("s-a1");
+  queue.set("s-a1", []);
+  end();
+  assert.equal(rereads(), admitted + 2, "the queued WebUI turn ended");
+
+  // With no WebUI turn left, later Desktop turns stop re-reading again.
+  end();
+  assert.equal(rereads(), admitted + 2);
+});
+
 test("remote projects, unregistered sessions and transport guards stay restricted", async (t) => {
   const { phone, origin, server } = await setup(t);
 

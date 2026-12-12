@@ -36,6 +36,17 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Provider setup, credentials, OAuth, model catalogs, wire protocols, usage, and hosted search.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROVIDER-tool-argument-replay-order
+
+- Use a loopback Chat Completions provider that returns a tool call with
+  deliberately unsorted keys, including objects inside a two-element array.
+  Capture the next request while the runtime is live.
+- Restart the runtime, resume the same session, and capture the next request.
+  Compare the earlier call's `tool_calls[].function.arguments` strings byte
+  for byte. Verify both array elements stay in order and the historical tool
+  call is paired with its result without running again.
+- The focused wire regression is in `transcript-payload.test.ts`.
+
 ## E2E-PROVIDER-foreground-cache-warming
 
 - Open two ordinary conversations backed by a synthetic provider that reports
@@ -68,8 +79,9 @@ Render the normal Composer toolbar for an active remote session that denies Stop
   warming. Check that a short wait sends nothing and a long wait stops by the
   original 30-minute limit.
 - Select a conversation while its first response is streaming. Verify it
-  qualifies for idle warming after a local prefix check. Verify unchanged
-  nested instructions allow warming and an edit stops it. Verify SDK session
+  qualifies for idle warming after a local prefix check. Verify nested
+  instructions, unchanged or edited, allow warming because they are not part of
+  the system prompt, and a root instruction edit stops it. Verify SDK session
   deletion, an offscreen new turn, and successful project memory, group
   instruction, or MCP configuration writes discard the old request.
 - Verify Copilot sends no refresh. In an isolated worktree using Host-owned
@@ -1775,6 +1787,9 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
      mappings.
   6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
      IDs with the owner records absent; repeat after a catalog refresh.
+  7. Sign in to the ChatGPT fixture and discover `gpt-6.3-astra` from a versioned
+     `/codex/models` response. Select Astra for OpenAI and ChatGPT, then send a
+     turn at `max` thinking through each real adapter to intercepted HTTP.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1786,6 +1801,10 @@ Desktop model-only changes use E2E-MODEL-active-request-switch.
   relay without borrowing prices or routing, inventing variants, or adding IDs
   to a named provider's model list. Current catalog matches and endpoint-reported
   limits still take precedence.
+  GPT-6.3 Astra is offered when the account lists it. Both routes send the exact
+  model ID and `max` effort without offering `off` or `minimal`. The OpenAI API
+  shows its published 1.05M token window and the native ChatGPT deployment
+  shows its 272k default window.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security

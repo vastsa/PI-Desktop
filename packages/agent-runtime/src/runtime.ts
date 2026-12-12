@@ -142,6 +142,7 @@ import {
   normalizeAskToolOption,
   normalizeSubagentName,
   proposalKindForMode,
+  SUBAGENT_THINKING_LEVELS,
   resolveSubagentToolNames,
   splitInlineContent,
   subagentModelKey,
@@ -279,6 +280,10 @@ import {
   type ModeGateRunResult,
 } from "./modes/complete-stage-tool.js";
 import { createHostModeArtifactReader } from "./modes/mode-artifact-reader.js";
+import {
+  GOAL_CHECKPOINT_TOOL_NAME,
+  createGoalCheckpointTool,
+} from "./modes/goal-checkpoint-tool.js";
 import type { ModeArtifactReader } from "./modes/stage-brief.js";
 import { agentThinkingLevel, clampThinkingLevel, omitThinkingModel } from "./thinking-level.js";
 import {
@@ -290,6 +295,7 @@ import { genericModelConfig, visionFromModelConfig } from "./model-capabilities.
 import type { ProjectInstructions } from "./project-instructions.js";
 import { matchesCacheWarmingInstructions } from "./cache-warming-instructions.js";
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
+import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
@@ -1969,9 +1975,9 @@ export class DesktopAgentRuntime {
   /** Set only for an isolated session; see `RuntimeConfig.workspaceRoot`. */
   private workspaceRoot?: string;
   private commandShell: CommandShellOption;
-  private baseProjectInstructions?: ProjectInstructions;
-  private projectInstructionPath?: string;
+  /** The chain in the system prompt; later chains arrive as tool-result updates. */
   private projectInstructions?: ProjectInstructions;
+  private projectInstructionUpdates = new ProjectInstructionUpdates();
   /** Weak argument identity binds preparation to the exact validated call, without retained IDs. */
   private preparedPathToolArgs = new WeakMap<object, unknown>();
   private builtinTools = new WeakSet<AgentTool>();
@@ -2184,8 +2190,8 @@ export class DesktopAgentRuntime {
     // Remote workspaces are never isolated (ADR 0329).
     this.workspaceRoot = opts.remoteWorkspace ? undefined : opts.workspaceRoot?.trim() || undefined;
     this.customSystemPrompt = opts.customSystemPrompt;
-    this.baseProjectInstructions = opts.projectInstructions;
     this.projectInstructions = opts.projectInstructions;
+    this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
@@ -2512,7 +2518,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         await this.prepareUpcomingModelRequest((turn.toolResults.length || turn.message.stopReason === "toolUse") ? "active_turn" : "completed_turn", [], signal);
         return { context: this.rebuiltAgentContext() };
       },
-      afterToolCall: async (context) => this.afterToolCall(context),
+      afterToolCall: async (context) => this.projectInstructionUpdates.deliver(context, await this.afterToolCall(context)),
       initialState: {
         model,
         tools: [],
@@ -2785,7 +2791,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (this.remoteWorkspace) return Promise.resolve(false);
     const root = this.workspaceRoot ?? this.projectPath;
     return matchesCacheWarmingInstructions(
-      root, this.projectInstructionPath, this.projectPath, this.projectInstructions, this.customSystemPrompt,
+      root, undefined, this.projectPath, this.projectInstructions, this.customSystemPrompt,
     );
   }
 
@@ -3089,7 +3095,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ["thinkingLevel", this.thinkingLevel === clampThinkingLevel(config.provider, config.thinkingLevel)],
       ["pluginTools", current === next],
       ["commandShell", safeJson(this.commandShell) === safeJson(config.commandShell)],
-      ["projectInstructions", safeJson(this.baseProjectInstructions ?? null) === safeJson(config.projectInstructions ?? null)],
+      ["projectInstructions", safeJson(this.projectInstructions ?? null) === safeJson(config.projectInstructions ?? null)],
       // Editing SYSTEM.md / APPEND_SYSTEM.md retires the runtime so the next
       // prompt recomposes from the fresh content.
       ["customSystemPrompt", safeJson(this.customSystemPrompt ?? null) === safeJson(config.customSystemPrompt ?? null)],
@@ -4514,6 +4520,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
+      // Only the builtin Goal may park its own run: the checkpoint pauses the
+      // run and asks the Host to come back later (issue #1995).
+      ...(this.mode === "goal" && this.modeState.modeTurn
+        ? [this.buildGoalCheckpointTool()]
+        : []),
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
@@ -4729,6 +4740,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name === SUBAGENT_SEND_TOOL_NAME ||
       // A stage's completion must never hide behind ToolSearch.
       name === COMPLETE_STAGE_TOOL_NAME ||
+      // Parking a goal must not hide behind ToolSearch either.
+      name === GOAL_CHECKPOINT_TOOL_NAME ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
       (this.modeState.isAgentLevel()
@@ -4894,6 +4907,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const error = { ...classifyAgentError(new Error(failure.message)), code: failure.code, retriable: false };
         this.finalizeCurrentAssistant("error", error);
         this.emit({ type: "error", error });
+      },
+    });
+  }
+
+  /** `GoalCheckpoint` for the goal run turn this prompt claimed (issue #1995). */
+  private buildGoalCheckpointTool(): AgentTool {
+    return createGoalCheckpointTool({
+      host: this.host,
+      sessionId: this.sessionId,
+      context: () => {
+        const modeTurn = this.modeState.activeTurn;
+        return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
+      },
+      endTurn: () => {
+        this.gracefulStopRequested = true;
       },
     });
   }
@@ -5361,7 +5389,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
         "Use `scope.write` on a new Task to enforce a one-off write boundary. It only narrows the role's existing access; tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
-        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model` and `scope`; its original role and restrictions still apply.",
+        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model`, `thinkingLevel`, and `scope`; its original role and restrictions still apply.",
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
       parameters: Type.Object({
@@ -5386,6 +5414,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           Type.String({
             description:
               "Override the delegate's model for this run, e.g. 'anthropic/claude-sonnet-4-20250514'. Omit to use the subagent's default. Repeating the definition's own Default model key is the same as omitting this parameter. Only choose a different override from the available delegation model catalog. Forbidden when `resume` is set.",
+          }),
+        ),
+        thinkingLevel: Type.Optional(
+          Type.Union([...SUBAGENT_THINKING_LEVELS.map((level) => Type.Literal(level))], {
+            description:
+              "Override the delegate's thinking level for this run, e.g. 'high'; use 'omit' to leave the provider default untouched. Omit to inherit from the subagent definition or parent session. Forbidden when `resume` is set.",
           }),
         ),
         resume: Type.Optional(
@@ -5414,6 +5448,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const task = typeof args.task === "string" ? args.task.trim() : "";
         const resume = typeof args.resume === "string" ? args.resume.trim() : "";
         const modelOverride = typeof args.model === "string" ? args.model.trim() : "";
+        const thinkingOverride = typeof args.thinkingLevel === "string" ? args.thinkingLevel : undefined;
         const fail = (message: string) => this.subagentToolError(toolCallId, message);
         const launchEpoch = this.turnEpoch;
         const launchMode = this.mode;
@@ -5428,6 +5463,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         if (!task) return fail(`Delegating to ${definition.name} needs a non-empty \`task\` brief.`);
         if (resume && modelOverride) return fail("Resuming a subagent cannot change its model. Omit `model` or start a new delegation.");
+        if (args.thinkingLevel !== undefined && (thinkingOverride === undefined || !(SUBAGENT_THINKING_LEVELS as readonly string[]).includes(thinkingOverride))) {
+          return fail(`Unknown thinking level "${String(args.thinkingLevel)}". Use one of: ${SUBAGENT_THINKING_LEVELS.join(", ")}.`);
+        }
+        if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
         if (resume || args.userRequest !== undefined) await this.loadArchivedTaskHistory();
@@ -5595,7 +5634,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const startedAt = Date.now();
         const controller = new AbortController();
         const inheritedThinkingLevel = resumedChain?.policy?.inheritedThinkingLevel ?? this.thinkingLevel;
-        const thinkingLevel = thinkingForDelegationModel({ role: definition, provider, model: selected, inherited: inheritedThinkingLevel });
+        const thinkingLevel = thinkingForDelegationModel({
+          role: definition,
+          provider,
+          model: selected,
+          inherited: inheritedThinkingLevel,
+          ...(thinkingOverride !== undefined ? { override: thinkingOverride as SubagentThinkingLevel } : {}),
+        });
         policy.inheritedThinkingLevel = inheritedThinkingLevel;
         // Only TaskStop, user Stop, dispose, and a parent fatal error abort a
         // delegate (D328 / D352). The Task tool call returns immediately; tying
@@ -5675,6 +5720,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
             thinkingLevel,
+            ...(thinkingOverride !== undefined ? { thinkingOverride: thinkingOverride as SubagentThinkingLevel } : {}),
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
               key: subagentModelKey(pin),
               provider: this.subagentProviders[subagentModelKey(pin)],
@@ -7124,18 +7170,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.pathInstructionClaims.set(key, resolution);
     }
     const resolved = await resolution;
-    // Rules are scoped to the file currently being accessed. Rebuild the
-    // complete chain so sibling-directory rules never leak into one another
-    // and edits to an existing instruction file take effect immediately.
-    const instructions = resolved.fallback ? this.baseProjectInstructions : resolved.instructions;
+    // Resolve the complete chain for the accessed file. A delegate replaces its
+    // own prompt; the parent keeps its prompt and receives entries it has not
+    // seen with this call's result, so its cached prefix survives (#2795).
+    const instructions = resolved.fallback ? this.projectInstructions : resolved.instructions;
     if (apply) apply(instructions);
-    else this.applyProjectInstructions(instructions, resolved.fallback ? undefined : path);
-  }
-
-  private applyProjectInstructions(resolved: ProjectInstructions | undefined, path?: string): void {
-    this.projectInstructionPath = path;
-    this.projectInstructions = resolved;
-    this.setAgentSystemPrompt(this.composeSystemPrompt());
+    else if (!resolved.fallback) this.projectInstructionUpdates.resolved(path, instructions);
   }
 
   /**
@@ -7465,8 +7505,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * appended. The nudge goes on `agent.state.systemPrompt` rather than through
    * `prepareNextTurn`, because that hook only shapes turns inside a live run
    * and this run has already ended; `continue()` rebuilds its context from
-   * state. It is restored afterwards unless a path-scoped instruction reload
-   * rewrote the prompt in the meantime — that rebuild is newer, so it wins.
+   * state. It is restored afterwards unless something rewrote the prompt in
+   * the meantime — that rebuild is newer, so it wins.
    */
   private async rerunSilentTurn(): Promise<void> {
     if (!this.pendingSilentTurnRerun) return;
@@ -7913,6 +7953,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (decision?.cancel) return false;
       }
       const compacted = await this.performCompaction(reason, willRetry, retentionMode, binding);
+      if (compacted) this.projectInstructionUpdates.reset(this.projectInstructions);
       // A run stage re-reads its `on.compaction` context into the prompt of
       // the new window (ADR mode-definitions).
       if (compacted && await this.modeState.afterCompaction(this.modeArtifactReader())) {
@@ -9741,6 +9782,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Claims are message-scoped: a later prompt must observe edited or newly
     // created instruction files instead of reusing a previous chain.
     this.pathInstructionClaims.clear();
+    this.projectInstructionUpdates.clearPending();
     this.turnId = durableTurnId;
     this.acceptingSteering = true;
     this.pendingUserMessageId = undefined;
@@ -9926,6 +9968,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Capabilities and path-scoped instruction claims belong to one prompt.
     this.subagentOverrideProviders = {};
     this.pathInstructionClaims.clear();
+    this.projectInstructionUpdates.clearPending();
     this.pendingUserMessageId = userMessageId;
     this.delegationPrompt = undefined;
     if (typeof input === "string") {
@@ -10308,7 +10351,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options: { keepProviderState?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
     this.invalidateCacheWarming();
     this.modelSwitch.clear();
@@ -10343,8 +10386,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (this.compactionInProgress) this.compactionAborted = true;
     this.compactionAbort?.abort();
     await closingExtensions;
-    // Release pi-ai's per-session provider state (Anthropic message-thread
-    // continuation, strict-tool downgrades) once nothing can send for it.
-    cleanupSessionResources(this.sessionId);
+    // Release pi-ai's per-session provider state (Anthropic message-thread continuation, strict-tool
+    // downgrades) once nothing can send for it; an idle release keeps it for the rebuilt runtime (#2798).
+    if (!options.keepProviderState) cleanupSessionResources(this.sessionId);
   }
 }

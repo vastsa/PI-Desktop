@@ -16,7 +16,8 @@
  *
  * 因此本插件自己承担全部安全责任：
  *   ① 路径包含：规范化 + realpath 双重校验，拒绝 .. 与符号链接 / junction 逃逸
- *   ② 敏感路径黑名单：.env* / .ssh / *.pem / .git/** 等读写全拒
+ *   ② 敏感路径黑名单：.ssh / .aws / .gnupg / .git/** / *.pem / id_rsa* 等读写全拒；
+ *      `.env` 与 `.env.*` 自 0.14.0 起不再屏蔽（它们是项目自己的配置，见下）
  *   ③ 原子写：临时文件 → fsync → chmod → rename，中断不留半写文件
  *   ④ 冲突检测：mtimeMs + size 作为乐观锁，外部改动过的文件不静默覆盖
  *   ⑤ 写入审计：追加到插件数据目录 write-audit.jsonl（宿主审计不到这条路径）
@@ -116,7 +117,12 @@ const MEDIA_MIME = new Map([
 ]);
 
 // ── 敏感路径黑名单（读与写都拒绝） ──────────────────────────────────────────
-
+//
+// 0.14.0 起 `.env` 与 `.env.*` 不再屏蔽（issue #14）：它们是项目自己的配置，跟
+// 编辑器里其它被 .gitignore 忽略的文件一样应该能看能改。真正装着凭据的东西照旧
+// 全拒——私钥材料（id_rsa* / *.pem / *.key / *.p12 / *.pfx / *.keystore / *.jks）、
+// 凭据目录（.ssh / .aws / .gnupg / .gpg）、凭据文件（.npmrc / .netrc / _netrc /
+// .git-credentials）与 .git 内部。
 const DENY_SEGMENTS = new Set([
   ".git",
   ".ssh",
@@ -128,8 +134,7 @@ const DENY_SEGMENTS = new Set([
   ".netrc",
   "_netrc",
 ]);
-const DENY_EXACT_NAMES = new Set([".env"]);
-const DENY_NAME_PREFIXES = [".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+const DENY_NAME_PREFIXES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
 const DENY_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"]);
 
 /** 写入额外拒绝：依赖目录体量巨大且几乎不可能手改。 */
@@ -148,6 +153,7 @@ const IGNORE_FILE_NAMES = [".gitignore", ".ignore"];
 let dataPath = null;
 let prefs = {
   splitRatio: 0.32,
+  sidebarWidth: null,
   /** 左侧文件列表是否收起；宿主请求打开文件时视图会强制收起并持久化。 */
   treeCollapsed: false,
   showIgnored: false,
@@ -159,6 +165,7 @@ let prefs = {
   mdPreview: false,
   csvTable: true,
   jsonTree: false,
+  wrapLines: true,
   tablePageSize: 1000,
   /**
    * 项目组里「当前在看哪个 folder root」的记忆：projectKey → 绝对路径。
@@ -209,7 +216,6 @@ function isDenied(relPath, mode) {
   for (const segment of segmentsOf(relPath)) {
     const lower = segment.toLowerCase();
     if (DENY_SEGMENTS.has(lower)) return true;
-    if (DENY_EXACT_NAMES.has(lower)) return true;
     if (DENY_NAME_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
     if (DENY_EXTENSIONS.has(path.extname(lower))) return true;
     if (mode === "write" && WRITE_DENY_SEGMENTS.has(lower)) return true;
@@ -1215,6 +1221,7 @@ async function handleGitDiff(payload) {
   const root = await currentRoot();
   if (!root) throw fail("NO_WORKSPACE", "No project is open.");
   const rootPath = root.path;
+  if (payload?.expectedRoot && !samePath(rootPath, payload.expectedRoot)) throw staleGit();
   const rel = normalizeRelative(payload?.path);
   if (payload?.external || !(await gitFileAllowed(rootPath, rel, "read", (root.roots || []).map(r => r.path).filter(p => isInside(rootPath, p))))) throw fail("DENIED_PATH", "Select a regular, non-protected file.");
   const abs = path.join(rootPath, rel);
@@ -1468,8 +1475,11 @@ async function panelState(ctx) {
 async function handleGitChanges(payload) {
   const ctx = await gitContext(payload);
   const s = await panelState(ctx);
+  const refs = gitText(await panelCommand(ctx, ["for-each-ref", "--count=101", "--format=%(refname)", "refs/heads/"]));
+  const branches = refs ? refs.split(/\r?\n/).map(ref => ref.slice("refs/heads/".length)) : [];
   if ((await gitContext(payload)).key !== ctx.key) throw staleGit();
-  return { ok: true, entries: s.entries, revision: s.revision, branch: s.ref.replace(/^refs\/heads\//, "") || "HEAD", hidden: s.hidden, blocked: s.blocked };
+  return { ok: true, entries: s.entries, revision: s.revision, branch: s.ref.replace(/^refs\/heads\//, "") || "HEAD", hidden: s.hidden,
+    blocked: s.blocked, branches: branches.slice(0, 100), branchesTruncated: branches.length > 100 };
 }
 
 async function handleGitAction(action, payload) {
@@ -1546,7 +1556,7 @@ async function handleGitAction(action, payload) {
 //     与滚动位置一起丢）。所以本插件每次写盘 / 新建 / 改名 / 移动 / 删除都先记一笔
 //     （noteSelfWrite），这一笔在 SELF_WRITE_SUPPRESS_MS 内到达的事件被丢掉。
 //   ② **不盯噪声**：.git/ 与 node_modules/ 的变化量极大且与本视图无关；凭据类路径
-//     （.env* / .ssh / *.pem…）照旧不报——监听不是绕过黑名单的后门。
+//     （.ssh / *.pem / id_rsa*…）照旧不报——监听不是绕过黑名单的后门。
 //   ③ **不丢事件、也不无限增长**：去抖窗口内的事件合并成一次；增量历史有界，
 //     视图拿着很旧的游标回来时只可能拿到「最近这些」，它据此做的是保守刷新，
 //     不会因为少看到一次就出错。
@@ -2835,7 +2845,14 @@ async function handleRead(payload) {
     mtimeMs: stat.mtimeMs,
     git: await gitInfoFor(abs, rel),
   };
-  const extension = path.extname(rel).toLowerCase();
+  let extension = path.extname(rel).toLowerCase();
+  // Host attachment MIME only selects an existing bounded reader after path validation.
+  // Never reinterpret ordinary project files or expand the supported MIME allowlist.
+  if (!extension && payload?.external === true && typeof payload.mimeType === "string" && payload.mimeType.length <= 255) {
+    const mime = payload.mimeType.split(";", 1)[0].trim().toLowerCase();
+    extension = mime === "application/pdf" ? ".pdf" :
+      [...IMAGE_MIME, ...MEDIA_MIME].find(([, type]) => type === mime)?.[0] ?? "";
+  }
 
   // 数据库：只读 100 字节的头部就能认出它，所以这一支**不做体积限制**——
   // 几百 MB 的 .db 也会在这里秒开（真正的取数走 fm.sqlite.*，一次只拿一页）。
@@ -3797,11 +3814,15 @@ function sanitizePrefs(partial) {
     if (typeof partial.splitRatio === "number" && Number.isFinite(partial.splitRatio)) {
       next.splitRatio = Math.min(Math.max(partial.splitRatio, 0.15), 0.7);
     }
+    if (typeof partial.sidebarWidth === "number" && Number.isFinite(partial.sidebarWidth)) {
+      next.sidebarWidth = Math.round(Math.max(220, Math.min(520, partial.sidebarWidth)));
+    }
     if (typeof partial.treeCollapsed === "boolean") next.treeCollapsed = partial.treeCollapsed;
     if (typeof partial.showIgnored === "boolean") next.showIgnored = partial.showIgnored;
     if (typeof partial.watchFiles === "boolean") next.watchFiles = partial.watchFiles;
     if (typeof partial.mdPreview === "boolean") next.mdPreview = partial.mdPreview;
     if (typeof partial.csvTable === "boolean") next.csvTable = partial.csvTable;
+    if (typeof partial.wrapLines === "boolean") next.wrapLines = partial.wrapLines;
     if (typeof partial.jsonTree === "boolean") next.jsonTree = partial.jsonTree;
     // 表格每页行数：夹到 100–5000 并对齐到 100。视图的下拉框只提供几档固定值，
     // 这里不跟着枚举走（main.js 不该知道视图的选项表），夹紧就够了。
@@ -3871,6 +3892,32 @@ async function handleHello() {
   };
 }
 
+/**
+ * 预览里的链接交给系统浏览器（issue #2）。
+ *
+ * 视图是沙箱页，既不能导航也不能调起系统程序；宿主给了 `pi.shell.openExternal`，
+ * 它会自己按 `shell.openExternal` 权限校验、只放行 http(s)/mailto 并写审计日志。
+ * 这里再拦一次协议是纵深防御（视图递上来的东西一律当作不可信输入），失败按
+ * rpc 的 Failure 形态回给视图，由视图降级成「把地址告诉用户」的提示。
+ */
+const SAFE_LINK = /^(?:https?:|mailto:)/i;
+
+async function handleLinkOpen(payload) {
+  const url = typeof payload?.url === "string" ? payload.url.trim() : "";
+  if (!url) throw fail("INVALID_ARGUMENT", "no url");
+  if (!SAFE_LINK.test(url)) throw fail("INVALID_ARGUMENT", "only http(s) and mailto links are opened");
+  if (typeof pi?.shell?.openExternal !== "function") {
+    throw fail("UNSUPPORTED", "this host cannot open external links");
+  }
+  try {
+    await pi.shell.openExternal(url);
+  } catch (error) {
+    // 宿主拒绝（未授权 / 协议不收）与宿主缺这条 API 都只是「打不开」，不是内部错误。
+    throw fail(typeof error?.code === "string" ? error.code : "UNSUPPORTED", String(error?.message ?? error));
+  }
+  return { ok: true };
+}
+
 // ── 通道路由 ────────────────────────────────────────────────────────────────
 
 const CHANNELS = {
@@ -3902,6 +3949,8 @@ const CHANNELS = {
   // 后者只认探测结果里的 id，视图指定不了可执行文件。
   "fm.editors": handleEditors,
   "fm.openWith": handleOpenWith,
+  // 链接：预览里的 http(s)/mailto 交给宿主开在系统浏览器（issue #2）。
+  "fm.link.open": handleLinkOpen,
 };
 
 async function onPanelInvoke(channel, payload) {
@@ -3915,13 +3964,88 @@ async function onPanelInvoke(channel, payload) {
     if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
-    if (isRemoteWorkspace(workspace) && !["fm.hello", "fm.prefs.get", "fm.prefs.set"].includes(channel)) {
+    if (isRemoteWorkspace(workspace) && !["fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel)) {
       return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied, maxListEntries: MAX_LIST_ENTRIES });
     }
     return await handler(payload ?? {});
   } catch (error) {
     return toFailure(error);
   }
+}
+
+// ── 会话上下文卡片：提交历史（ui.contextCards） ──────────────────────────────
+//
+// 宿主右上角的会话上下文卡片只渲染数据行：这里交出当前分支最近的提交，点「全部」
+// 或某一行时，用 pi.ui.revealView 把文件管理器打开到「源代码管理 → 历史」。
+// 读与历史页同一条 fm.git.history 路径，因此根内包含、仓库形态与分支检查完全一致；
+// 不是本地普通仓库、分离 HEAD 或读失败时整组不出现（返回 []），不额外报错。
+
+const HISTORY_CARD = "history";
+const HISTORY_CARD_ROWS = 10;
+/** 视图位置：源代码管理的历史页。不是文件路径，见 views-src/src/lib/hostOpen.ts。 */
+const GIT_HISTORY_LOCATION = "pi-file-manager:git/history";
+const CARD_TITLE_BYTES = 256;
+const CARD_DETAIL_BYTES = 1024;
+let historyReveals = 0;
+
+/** 卡片文本：单行、去控制字符、按 UTF-8 字节截断（宿主会拒绝越界的整组）。 */
+function cardText(value, maxBytes) {
+  const chars = Array.from(String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim());
+  let bytes = 0;
+  let end = 0;
+  for (; end < chars.length; end++) {
+    bytes += Buffer.byteLength(chars[end]);
+    if (bytes > maxBytes) break;
+  }
+  return chars.slice(0, end).join("");
+}
+
+function cardDate(value, locale) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  try {
+    return date.toLocaleDateString(locale || "en", { dateStyle: "medium" });
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+async function onContextCardItems(input) {
+  if (input?.id !== HISTORY_CARD) return [];
+  const ws = await pi.workspace.get();
+  // 卡片属于一个会话：工作区已经跟着另一个会话走了，就不拿它的历史冒充。
+  if (!ws?.path || isRemoteWorkspace(ws) || (ws.sessionId && ws.sessionId !== input.sessionId)) return [];
+  const root = selectedRootOf(ws);
+  if (!root?.path) return [];
+  let history;
+  try {
+    history = await CHANNELS["fm.git.history"]({ workspacePath: ws.path, projectId: ws.projectId, rootPath: root.path });
+  } catch (error) {
+    // 插件自己的 Git 状态（非仓库、链接工作树、分离 HEAD、超限）只是「没有这一组」。
+    if (typeof error?.code === "string" && error.code.startsWith("GIT_")) return [];
+    if (error?.code === "WORKSPACE_CHANGED") return [];
+    throw error;
+  }
+  return history.commits.slice(0, HISTORY_CARD_ROWS).map((commit) => ({
+    id: commit.oid,
+    title: cardText(commit.subject, CARD_TITLE_BYTES) || commit.oid.slice(0, 7),
+    detail: cardText([commit.oid.slice(0, 7), commit.author, cardDate(commit.date, input.locale)].filter(Boolean).join(" · "), CARD_DETAIL_BYTES),
+    onSelect: "openCommit",
+  }));
+}
+
+/** 历史页的位置；每次请求都带新的 request，重复点击也会再次投递。 */
+function historyLocation(commit) {
+  const query = new URLSearchParams({ request: `${Date.now().toString(36)}.${++historyReveals}` });
+  if (commit) query.set("commit", commit);
+  return `${GIT_HISTORY_LOCATION}?${query}`;
+}
+
+async function onContextCardAction(input) {
+  if (input?.id !== HISTORY_CARD) return;
+  const commit = input.action === "openCommit" && typeof input.itemId === "string" && gitOid(input.itemId) ? input.itemId : null;
+  if (input.action !== "openHistory" && !commit) return;
+  await pi.ui.revealView({ viewId: "manager", sessionId: input.sessionId, location: historyLocation(commit) });
 }
 
 // ── 生命周期 ────────────────────────────────────────────────────────────────
@@ -3956,6 +4080,8 @@ module.exports = {
   onLoad,
   onUnload,
   onPanelInvoke,
+  onContextCardItems,
+  onContextCardAction,
   // 纯解析函数：verify-git.mjs 直接拿它们单测（porcelain / numstat / unified
   // diff 的形态很容易在 git 升级时悄悄变一次，解析必须能被断言）。
   internals: {

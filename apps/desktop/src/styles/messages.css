@@ -703,63 +703,6 @@
   }
 }
 
-.text-shimmer {
-  display: inline-grid;
-  min-width: 0;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.text-shimmer > span {
-  grid-area: 1 / 1;
-  white-space: pre;
-}
-.text-shimmer-base {
-  color: inherit;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-}
-.text-shimmer-peak {
-  color: transparent;
-  background-image:
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 5.2ch),
-      var(--ds-text-primary) 50%,
-      transparent calc(50% + 5.2ch)
-    ),
-    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
-  background-size: 360% 100%, 100% 100%;
-  background-position: 100% 0, 0 0;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
-  opacity: 1;
-  transition: opacity 220ms ease-out;
-  will-change: background-position;
-}
-.text-shimmer[data-active="true"] .text-shimmer-base {
-  opacity: 0;
-}
-.text-shimmer[data-active="false"] .text-shimmer-peak {
-  animation: none;
-  opacity: 0;
-}
-@keyframes text-shimmer-sweep {
-  from { background-position: 100% 0, 0 0; }
-  to { background-position: 0 0, 0 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .text-shimmer-peak {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-  .text-shimmer-base {
-    opacity: 1 !important;
-  }
-}
-
 @keyframes planning-state-in {
   from {
     opacity: 0;
@@ -3860,7 +3803,8 @@
 }
 
 .turn-process-body[hidden],
-.process-activity-body[hidden] {
+.process-activity-body[hidden],
+.tool-activity-collapse[hidden] {
   display: none;
 }
 
@@ -3902,6 +3846,99 @@
 /* The nested process levels share the base header row: no level-specific
    width, label or caret overrides are needed now that the row claims the
    band itself (see `.tool-activity-header`). */
+
+.thinking .tool-row-name {
+  white-space: nowrap;
+}
+
+/* The collapsed excerpt is a live status, not a summary: it claims the row's
+   free width, so a wide message column reads more of the newest reasoning than a
+   narrow one instead of stopping at a fixed character budget. */
+.thinking-excerpt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* An open reasoning body already shows the text, so the header keeps the slot
+   but stops painting it: visibility rather than display keeps the caret, the
+   measured width and the row height where they were. */
+.thinking-excerpt.is-unpainted {
+  visibility: hidden;
+}
+
+/* The Thinking label's live cue: one gradient sweeps across the whole word
+   instead of animating per glyph, so the row still reads as running while a
+   section of reasoning holds its text. It stops when reasoning stops or the row
+   opens, and stays static under reduced motion. */
+.text-shimmer {
+  display: inline-grid;
+  min-width: 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.text-shimmer > span {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+
+.text-shimmer-base {
+  color: inherit;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+}
+
+.text-shimmer-peak {
+  color: transparent;
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent calc(50% - 5.2ch),
+      var(--ds-text-primary) 50%,
+      transparent calc(50% + 5.2ch)
+    ),
+    linear-gradient(var(--ds-text-secondary), var(--ds-text-secondary));
+  background-size: 360% 100%, 100% 100%;
+  background-position: 100% 0, 0 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: text-shimmer-sweep 1.2s linear infinite;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+  will-change: background-position;
+}
+
+.text-shimmer[data-active="true"] .text-shimmer-base {
+  opacity: 0;
+}
+
+.text-shimmer[data-active="false"] .text-shimmer-peak {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes text-shimmer-sweep {
+  from { background-position: 100% 0, 0 0; }
+  to { background-position: 0 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer-peak {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  .text-shimmer-base {
+    opacity: 1 !important;
+  }
+}
 
 .thinking-compact {
   display: flex;

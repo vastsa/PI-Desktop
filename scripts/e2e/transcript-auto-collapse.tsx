@@ -276,8 +276,8 @@ export async function transcriptAutoCollapseProbe() {
 
       configure({ transcriptDisplayMode: mode, showThinking: false });
       check(
-        container.querySelector(".tool-row.thinking") === null,
-        `${mode}: hidden completed reasoning leaves no empty row`,
+        container.querySelector<HTMLElement>(".tool-row.thinking")?.hidden === true,
+        `${mode}: completed reasoning stays mounted without taking space`,
       );
       configure({ transcriptDisplayMode: mode });
       check(

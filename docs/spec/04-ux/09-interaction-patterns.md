@@ -701,6 +701,11 @@ no eligible rows the sidebar does not request the collaboration list.
 - Settings → Info adds a persisted Automatic / Manual update preference.
   Automatic preserves the existing in-app flow where supported; Manual keeps
   scheduled checks but never starts an automatic download or install-on-quit.
+  Switching to Manual also cancels a download already in progress and clears
+  its progress indicator; switching back to Automatic can resume delivery of
+  the same version without treating it as dismissed.
+  The preference selector stays usable during downloads; it is busy only
+  while saving a preference, so the user can actually select Manual to cancel.
   Installed Windows NSIS, packaged macOS, and Linux AppImage default to
   Automatic. Windows ZIP/portable defaults to Manual, with a warning before an
   explicit Automatic opt-in; packages without an automatic installer remain
@@ -1178,11 +1183,11 @@ no eligible rows the sidebar does not request the collaboration list.
   call stays a header row until the user opens it, including the literal final
   item of the last activity group. With `Show thinking` on, only the reasoning a
   live turn is still streaming starts expanded; completed rows start folded and
-  open on user action, or stay open when `Auto-fold finished thinking` is off. A
-  folded row shows only the Thinking indicator, with no excerpt.
-  With `Show thinking` off, no completed reasoning row renders; only a live
-  whole-run TextShimmer `Thinking` indicator remains while reasoning streams.
-  Stored reasoning is retained and reappears when the preference is turned back on.
+  open on user action, or stay open when `Auto-fold finished thinking` is off.
+  Both states show the latest excerpt in the header. With `Show thinking` off,
+  only the active reasoning row appears as a non-interactive status with the
+  live excerpt. Other reasoning rows are hidden in place and reappear when the
+  preference is turned back on. Tool rows keep their own visibility and controls.
   A group and its reasoning answer to their own switches: neither inherits the
   other's state, so folding a group hides the expanded reasoning inside it.
 - Activating a group or item header toggles only that level. Closing a parent
@@ -1635,12 +1640,12 @@ Project drag/drop follows these patterns:
   persisted message and model context stay canonical `@path` text. Clicking a
   chip completes the reference through `pi-desktop/fs/resolveRef`, which
   searches the whole open project — its group's folders, primary first
-  (ADR 0263) — and then opens where it resolved: a project file in the bundled
-  `pi.file-manager` work-panel view (the host `file:` tab when that view is not
-  available), a session-scratch or attachment file in the host `file:` tab, and
-  an unpositioned `.html`/`.htm` page from any project folder or the current
-  session's scratch directory in the side browser. HTML navigation uses the
-  resolved absolute path after file-reference resolution checks its roots.
+  (ADR 0263) — and then prefers the bundled `pi.file-manager` work-panel view
+  for local project, scratch, attachment and exact external files. Compatible
+  File Manager versions accept source positions and MIME metadata; unavailable
+  views or older versions use the host `file:` fallback. An unpositioned
+  `.html`/`.htm` page from a project folder or the current session's scratch
+  directory stays in the side browser, using the resolved absolute path.
   No project is required to open a scratch artifact. Missing workspace state
   is normalized consistently across asynchronous session-change guards.
   Local `file:` Markdown URLs are converted to file references before
@@ -1649,6 +1654,12 @@ Project drag/drop follows these patterns:
   from plain text, inline code and Markdown links, including HTML; ranges open
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
+  Source coordinates come from the actual link destination, independent of its
+  displayed label. Positioned files activate source mode and reveal the requested
+  line/column in File Manager without changing ordinary Markdown preview preferences.
+  Repeated clicks reveal the position again and retain unsaved document drafts.
+  Plugin read refusals remain visible and do not trigger a host read workaround.
+  See [the location protocol decision](../../adr/positioned-chat-files-in-file-manager.md).
   The address handed to
   the work panel follows the folder that answered: a file of the primary folder
   travels as a project-relative path, a file of a sibling folder of the same
@@ -1738,7 +1749,12 @@ Project drag/drop follows these patterns:
   latency plus `150ms` can increase the lead, capped at
   `max(base, min(12000px, 12 * clientHeight))`. Cached history mounts before Host
   IO; requests stay single-flight. The actual-message anchor tracks user
-  displacement and corrects prepend/layout changes before paint. Request
+  displacement and corrects prepend/layout changes before paint. While scroll
+  layout is unchanged, continuous scroll tracking advances cached row and line
+  bounds without querying DOM `getBoundingClientRect` or `Range` rects,
+  re-capturing only when the row or anchored line exits the viewport. Collapsed
+  disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
+  resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its
   actual message and, where available, visible prose block until follow or
   explicit navigation takes over. Row-level resize observation catches changes
@@ -1940,7 +1956,9 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at ten compact rows.
+- When Projects is shown, Recent sessions is capped at one page of compact rows
+  (ten by default, configurable in Appearance → Sidebar). The section header
+  folds that list away; a folded section renders no rows.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights

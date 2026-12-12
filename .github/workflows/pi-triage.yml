@@ -36,8 +36,8 @@ jobs:
         with:
           triage: "true"
           issue_number: ${{ inputs.issue_number }}
-          provider: deepseek
-          model: deepseek-v4.1-flash
+          provider: custom
+          model: hy4-flash
           base_url: https://platform.aimom.net/v1
           api_style: openai-completions
           api_key: ${{ secrets.API_KEY }}

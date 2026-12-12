@@ -22,6 +22,10 @@ const rpcSources = await readFile(
   new URL("../../../crates/host-core/src/rpc/mod.rs", import.meta.url),
   "utf8",
 );
+const projectRemoveRpcSources = await readFile(
+  new URL("../../../crates/host-core/src/rpc/project_remove_rpc.rs", import.meta.url),
+  "utf8",
+);
 const backgroundTasks = await readFile(
   new URL("../../../crates/host-core/src/background_tasks.rs", import.meta.url),
   "utf8",
@@ -204,8 +208,9 @@ test("deleting a session signals its tasks from the shared cleanup path only", (
   assert.equal(rpcSources.match(/st\.background_tasks\.stop_session_running\(id\);/g)?.length, 1,
     "only the shared deletion cleanup signals background tasks");
   // Deleting is the only caller of that cleanup, and no archive method exists.
+  // Project removal lives in its own RPC module, so count both sources.
   assert.equal(
-    rpcSources.match(/drop_session_side_data\(&mut st, id\);/g)?.length,
+    (rpcSources + projectRemoveRpcSources).match(/drop_session_side_data\(&mut st, id\);/g)?.length,
     2,
     "both deletion paths reach the shared cleanup",
   );

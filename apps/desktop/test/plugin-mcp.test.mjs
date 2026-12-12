@@ -275,7 +275,7 @@ test("a slow server times out instead of hanging the load", async () => {
 });
 
 /** Streamable-HTTP stub: JSON for the handshake, SSE for discovery. */
-async function startHttpServer(t, { slowToolDelayMs } = {}) {
+async function startHttpServer(t, { slowToolDelayMs, failingTool = false } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     const chunks = [];
@@ -309,7 +309,7 @@ async function startHttpServer(t, { slowToolDelayMs } = {}) {
           `event: message\ndata: ${JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
-            result: { tools: [{ name: "headers" }, ...(slowToolDelayMs ? [{ name: "slow" }] : [])] },
+            result: { tools: [{ name: "headers" }, ...(slowToolDelayMs ? [{ name: "slow" }] : []), ...(failingTool ? [{ name: "unavailable" }] : [])] },
           })}\n\n`,
         );
         return;
@@ -379,13 +379,15 @@ test("a remote mcp server negotiates over http and keeps its session", async (t)
 });
 
 test("a remote MCP tool can run longer than the connection timeout", async (t) => {
-  const { url } = await startHttpServer(t, { slowToolDelayMs: 80 });
+  // The connect budget must cover a real loopback handshake on a loaded CI
+  // runner; the tool still runs well past it.
+  const { url } = await startHttpServer(t, { slowToolDelayMs: 1_500 });
   const client = new McpServerClient({
     rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-http-")),
     server: { id: "remote", transport: "http", url },
     values: {},
-    connectTimeoutMs: 20,
-    callTimeoutMs: 500,
+    connectTimeoutMs: 1_000,
+    callTimeoutMs: 10_000,
   });
   t.after(() => client.close());
 
@@ -604,7 +606,7 @@ test("aborting a tool waiting for a shared handshake does not send tools/call", 
 });
 
 test("an http failure is reported as HTTP_ERROR", async (t) => {
-  const { url } = await startHttpServer(t);
+  const { url } = await startHttpServer(t, { failingTool: true });
   const client = new McpServerClient({
     pluginId: "com.example.remote",
     rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-http-")),
@@ -615,7 +617,7 @@ test("an http failure is reported as HTTP_ERROR", async (t) => {
   });
   t.after(() => client.close());
   await client.connect();
-  await assert.rejects(client.callTool("nope", {}), (error) => {
+  await assert.rejects(client.callTool("unavailable", {}), (error) => {
     assert.equal(error.code, "HTTP_ERROR");
     assert.match(error.message, /503/);
     return true;

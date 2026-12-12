@@ -341,7 +341,7 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
     (resource) => resource.to === "tray-icon.png",
   );
   assert.deepEqual(trayResource, {
-    from: "build/icon.png",
+    from: "build/tray-icon.png",
     to: "tray-icon.png",
   });
   assert.deepEqual(packageJson.build.mac.extraResources, [

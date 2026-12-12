@@ -106,6 +106,9 @@ import {
   type PluginComposerTransformMeta,
   type PluginWorkspaceInfo,
   BUILTIN_SPEECH_PROTOCOL_IDS,
+  DEFAULT_FONT_SCALE,
+  isBrowserAction,
+  type BrowserAction,
   workPanelViews,
 } from "@pi-desktop/shared";
 import {
@@ -285,6 +288,8 @@ export type PluginPanelRequest = {
 };
 
 export type PluginPanelBridgeContext = {
+  /** Web contents identity supplied by the Main IPC handler. */
+  senderId?: number;
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
 };
@@ -510,7 +515,8 @@ export type PluginHostServices = {
       sessionId?: string,
       tabId?: string,
     ) => Promise<unknown>;
-    action: (action: "back" | "forward" | "reload" | "stop", sessionId?: string, tabId?: string) => void;
+    action: (action: BrowserAction, sessionId?: string, tabId?: string) => void;
+    setAudioMutedFromChrome: (senderId: number | undefined, payload?: Record<string, unknown>) => { ok: boolean };
     setBounds: (pluginId: string, hole: unknown) => unknown;
     setVisible: (pluginId: string, visible: boolean) => void;
     getState: (sessionId?: string, tabId?: string) => unknown;
@@ -524,7 +530,11 @@ export type PluginHostServices = {
     click: (uid: string, sessionId?: string, tabId?: string) => Promise<void>;
     fill: (uid: string, text: string, sessionId?: string, tabId?: string) => Promise<void>;
     evaluate: (expression: string, sessionId?: string, tabId?: string) => Promise<unknown>;
-    console: (limit?: number, sessionId?: string, tabId?: string) => unknown;
+    console: (
+      limit?: number,
+      sessionId?: string,
+      tabId?: string,
+    ) => Promise<{ messages: unknown[] }>;
     cdp: (method: string, params?: unknown, sessionId?: string, tabId?: string) => Promise<unknown>;
   };
   onPluginUnload?: (pluginId: string) => void;
@@ -1446,12 +1456,13 @@ function resolveWindowCornerRadius(value: unknown): number | undefined {
 }
 
 /** Default spawner: an Electron utilityProcess per plugin. */
-const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry }) => {
-  const { utilityProcess } = await import("electron");
+const spawnUtilityProcess: PluginProcessSpawner = async ({ pluginId, entry, pluginPath }) => {
+  const { app, utilityProcess } = await import("electron");
+  const env = pluginChildEnv(pluginId, pluginPath, app.isPackaged ? process.resourcesPath : undefined);
   const child = utilityProcess.fork(entry, [], {
     serviceName: `pi-plugin-${pluginId.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
     stdio: "pipe",
-    env: pluginChildEnv(pluginId),
+    env,
   });
   return {
     postMessage: (message) => child.postMessage(message),
@@ -2727,6 +2738,9 @@ export class PluginRuntime {
         return this.invokeBrowser(loaded, "navigate", payload);
       case "browser.action":
         return this.invokeBrowser(loaded, "action", payload);
+      case "pi.browser.setAudioMuted":
+        this.assertPermission(loaded, "browser.cdp");
+        return this.services.browser?.setAudioMutedFromChrome(context?.senderId, payload);
       case "browser.setBounds":
         return this.invokeBrowser(loaded, "setBounds", payload);
       case "browser.setVisible":
@@ -5037,15 +5051,8 @@ export class PluginRuntime {
           path: payload?.path != null ? String(payload.path) : undefined,
         });
       case "action": {
-        const action = String(payload?.action ?? "");
-        if (
-          action === "back" ||
-          action === "forward" ||
-          action === "reload" ||
-          action === "stop"
-        ) {
-          api.action(action);
-        }
+        const action = payload?.action;
+        if (isBrowserAction(action)) api.action(action);
         return { ok: true };
       }
       case "setBounds":
@@ -5713,6 +5720,9 @@ export class PluginRuntime {
             base: "system",
             locale: this.services.getLocale?.() ?? "en",
             pluginTheme: null,
+            // The host always fills `fontScale`; this fallback serves a services
+            // object that predates the field, so plugin math keeps a sane 1×.
+            fontScale: DEFAULT_FONT_SCALE,
           },
         setTheme: async (themeId: string) => {
           this.assertPermission(loaded, "ui.theme");
@@ -6744,18 +6754,13 @@ export class PluginRuntime {
           });
           return result;
         },
-        action: (input: "back" | "forward" | "reload" | "stop" | { action?: string }) => {
+        action: (input: BrowserAction | { action?: string }) => {
           this.assertPermission(loaded, "browser.cdp");
           if (!this.services.browser) {
             throw apiError("UNAVAILABLE", "browser host missing");
           }
-          const action = typeof input === "string" ? input : String(input?.action ?? "");
-          if (
-            action === "back" ||
-            action === "forward" ||
-            action === "reload" ||
-            action === "stop"
-          ) {
+          const action = typeof input === "string" ? input : input?.action;
+          if (isBrowserAction(action)) {
             this.services.browser.action(action, this.browserSessionId(pluginId) ?? browserContext?.sessionId, browserContext?.tabId);
           }
         },
@@ -6846,7 +6851,7 @@ export class PluginRuntime {
           });
           return this.services.browser.evaluate(expression, this.browserSessionId(pluginId) ?? browserContext?.sessionId, browserContext?.tabId);
         },
-        console: (input?: number | { limit?: number }) => {
+        console: async (input?: number | { limit?: number }) => {
           this.assertPermission(loaded, "browser.cdp");
           if (!this.services.browser) {
             throw apiError("UNAVAILABLE", "browser host missing");
