@@ -35,6 +35,22 @@ const RETRIABLE_ERRORS = new Set([
   "AGENT_UNAVAILABLE",
 ]);
 
+/**
+ * Failures that no later tick can fix: the Host closed or cannot open the run
+ * at all, so retrying would rediscover the same refusal forever.
+ */
+const PERMANENT_ERRORS = new Set(["MODE_RUN_CLOSED", "MODE_RUN_NOT_FOUND"]);
+
+/**
+ * Consecutive failures of one goal before an unrecognised error is treated as
+ * permanent. The Agent Host refuses operations with codes this module never
+ * enumerates — an admission refusal, a rejected prompt — and those are often
+ * transient: a goal that was paused for one of them lost work the user could
+ * not recover. An unknown code therefore stays retriable for a bounded number
+ * of attempts, which still ends a genuine deadlock.
+ */
+const UNKNOWN_ERROR_ATTEMPTS = 3;
+
 type Host = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
 
 function failure(code: string, message: string): Error {
@@ -67,6 +83,11 @@ export function createGoalResumptions(options: {
   isQuitting: () => boolean;
 }): GoalResumptions {
   const inFlight = new Set<string>();
+  /**
+   * Consecutive failures per session. Only a successful resumption clears it,
+   * so an unknown error gets its bounded set of attempts and nothing more.
+   */
+  const failures = new Map<string, number>();
 
   async function resume(host: Host, sessionId: string): Promise<void> {
     const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
@@ -80,7 +101,11 @@ export function createGoalResumptions(options: {
       const restored = await options.restore({ sessionId });
       if (restored.dispatched) {
         // The restored run is already working the goal: the deadline is spent.
-        await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
+        // A failed clear is bookkeeping and keeps the deadline, exactly as the
+        // dispatch path below does.
+        await host
+          .call("goals.setNextDue", { sessionId, nextDueAt: null })
+          .catch(options.report);
         return;
       }
       // A retriable failure keeps the deadline so the next tick may restore
@@ -107,10 +132,13 @@ export function createGoalResumptions(options: {
       throw failure("MODE_RUN_CLOSED", `the goal run is ${run.state}`);
     }
     await options.startContinuation(sessionId);
-    // Only a successful dispatch clears the deadline. Until then the goal
-    // stays due, so a crash or a busy session cannot silently lose it; another
-    // tick may dispatch again and the run claim rejects a duplicate.
-    await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
+    // The dispatch worked, so the deadline is spent — unless clearing it fails.
+    // That failure is bookkeeping, not a failed resumption: it is reported and
+    // the deadline stays, so a later tick may dispatch again and the run claim
+    // rejects a duplicate. A goal that is already working is never paused for it.
+    await host
+      .call("goals.setNextDue", { sessionId, nextDueAt: null })
+      .catch(options.report);
   }
 
   return {
@@ -125,9 +153,13 @@ export function createGoalResumptions(options: {
         inFlight.add(goal.sessionId);
         try {
           await resume(host, goal.sessionId);
+          failures.delete(goal.sessionId);
         } catch (error) {
           options.report(error);
-          if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {
+          const code = errorCode(error) ?? "";
+          const attempts = (failures.get(goal.sessionId) ?? 0) + 1;
+          failures.set(goal.sessionId, attempts);
+          if (RETRIABLE_ERRORS.has(code) || (!PERMANENT_ERRORS.has(code) && attempts < UNKNOWN_ERROR_ATTEMPTS)) {
             // A retriable failure keeps the deadline and is backfilled to now
             // so an old deadline does not depend on the due-list threshold.
             await host

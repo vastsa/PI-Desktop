@@ -452,3 +452,123 @@ test("a restore hook that itself fails keeps the goal due", async () => {
   assert.equal(reported[0].errorCode, "HOST_UNAVAILABLE");
   assert.ok(hostStub.calls.find((call) => call.method === "goals.setNextDue").params.nextDueAt > 0);
 });
+
+/*
+ * The Agent Host refuses operations with codes this module never enumerated, so
+ * an unknown code is not proof that the goal can never continue. It stays
+ * retriable for a bounded number of attempts, which ends a real deadlock.
+ */
+
+function unknownCodeRunner(answers, code = "AGENT_ADMISSION_REFUSED") {
+  const reported = [];
+  const continued = [];
+  const hostStub = host(answers);
+  let attempts = 0;
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async (sessionId) => {
+      attempts += 1;
+      throw Object.assign(new Error("operation was refused"), { errorCode: code });
+    },
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+  return { runner, hostStub, reported, continued, attempts: () => attempts };
+}
+
+test("an unknown failure is retried before it pauses the goal", async () => {
+  let due = 1;
+  const { runner, hostStub, reported } = unknownCodeRunner({
+    "goals.due": () => ({ goals: due === null ? [] : [{ sessionId: "s1", revision: 7 }] }),
+    "modes.get": goalRun(),
+    "goals.setNextDue": (params) => { due = params.nextDueAt; },
+    "goals.setStatus": (params) => {
+      due = null;
+      return { goal: { sessionId: params.sessionId, status: params.status } };
+    },
+  });
+
+  await runner.tick();
+  await runner.tick();
+  assert.equal(
+    hostStub.calls.filter((call) => call.method === "goals.setStatus").length,
+    0,
+    "two refusals are not yet proof the goal is dead",
+  );
+  assert.ok(due > 0, "the goal stays due and the deadline is backfilled");
+
+  await runner.tick();
+  assert.equal(reported.length, 3, "every refusal is still reported");
+  assert.deepEqual(hostStub.calls.find((call) => call.method === "goals.setStatus").params, {
+    sessionId: "s1", status: "paused", expectedRevision: 7,
+  }, "the third refusal ends the loop");
+});
+
+test("a successful resumption resets the unknown-failure counter", async () => {
+  let due = 1;
+  let dueAgain = false;
+  const reported = [];
+  const continued = [];
+  const hostStub = host({
+    "goals.due": () => ({ goals: due === null && !dueAgain ? [] : [{ sessionId: "s1", revision: 7 }] }),
+    "modes.get": goalRun(),
+    "goals.setNextDue": (params) => { due = params.nextDueAt; },
+    "goals.setStatus": (params) => {
+      due = null;
+      return { goal: { sessionId: params.sessionId, status: params.status } };
+    },
+  });
+  let refusals = 2;
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async (sessionId) => {
+      if (refusals > 0) {
+        refusals -= 1;
+        throw Object.assign(new Error("operation was refused"), {
+          errorCode: "AGENT_ADMISSION_REFUSED",
+        });
+      }
+      continued.push(sessionId);
+    },
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+
+  await runner.tick();
+  await runner.tick();
+  await runner.tick();
+  assert.deepEqual(continued, ["s1"], "the goal was dispatched after two refusals");
+  assert.equal(reported.length, 2);
+
+  // The same session becomes due again: the counter restarted, so the two
+  // refusals below are attempts 1 and 2 and must not pause the goal.
+  refusals = 2;
+  dueAgain = true;
+  due = 1;
+  continued.length = 0;
+  await runner.tick();
+  await runner.tick();
+  assert.equal(
+    hostStub.calls.filter((call) => call.method === "goals.setStatus").length,
+    0,
+    "a later success clears the attempts of earlier refusals",
+  );
+});
+
+test("a known permanent failure pauses on the first refusal", async () => {
+  let due = 1;
+  const { runner, hostStub } = unknownCodeRunner({
+    "goals.due": () => ({ goals: due === null ? [] : [{ sessionId: "s1", revision: 7 }] }),
+    "modes.get": goalRun({ state: "finished" }),
+    "goals.setNextDue": (params) => { due = params.nextDueAt; },
+    "goals.setStatus": (params) => {
+      due = null;
+      return { goal: { sessionId: params.sessionId, status: params.status } };
+    },
+  }, "MODE_RUN_CLOSED");
+
+  await runner.tick();
+  assert.deepEqual(hostStub.calls.find((call) => call.method === "goals.setStatus").params, {
+    sessionId: "s1", status: "paused", expectedRevision: 7,
+  }, "a closed run is not worth retrying");
+});
