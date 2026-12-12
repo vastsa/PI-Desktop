@@ -16,7 +16,9 @@ export const trEntries: ChangelogEntry[] = [
       "Çok uzun sohbetler önce son bağlamı, eski geçmişi ise gerektiğinde yükleyerek daha hızlı açılır ve yarıda kalan bir kaydetmeden sonra sorunsuz toparlanır.",
       "Çalışma paneli tarayıcısı, araç çubuğu göründüğü anda geçerli sayfanın durumunu gösterir.",
       "Dock ve görev çubuğu artık okunmamış sayısı göstermez; görev sonuçları oturum kenar çubuğunda ve sistem bildirimlerinde görünür.",
-      "Pi çalışma zamanı 1.8.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
+      "Pi çalışma zamanı 1.10.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
+      "Modeli sunan OpenAI API ve ChatGPT hesaplarında GPT-6.3 Astra’yı seçin.",
+      "Codemode betikleri, geçerli oturumda kullanılabilen araçları ve bağımsız değişkenleri api() ile sorgulayabilir.",
     ],
   },
   {
