@@ -326,3 +326,129 @@ test("a failed pause still clears the deadline on a permanent failure", async ()
   assert.deepEqual(clears.map((c) => c.params), [{ sessionId: "s1", nextDueAt: null }]);
   assert.equal(reported.length, 2, "the original failure and the failed pause are both visible");
 });
+
+/*
+ * A Stop closes the goal's run for good while the goal itself survives it, so a
+ * due goal that lost its run gets that run back here — the one path where a
+ * timer, and not the user, may ask for a run. A foreign open run and a failure
+ * the restore cannot fix still leave the goal to the user.
+ */
+
+function dueRunner(hostStub, options = {}) {
+  const restored = [];
+  const reported = [];
+  const continued = [];
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async (sessionId) => { continued.push(sessionId); },
+    restore: options.restore
+      ? async (input) => {
+          restored.push(input);
+          return options.restore(input);
+        }
+      : undefined,
+    report: (error) => reported.push(error),
+    isQuitting: () => false,
+  });
+  return { runner, restored, reported, continued };
+}
+
+test("a due goal whose run a Stop closed is restored before it is dispatched", async () => {
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1" }] },
+    "modes.get": { run: null },
+  });
+  const { runner, restored, reported, continued } = dueRunner(hostStub, {
+    restore: async () => ({ restored: true, dispatched: true, retriable: false }),
+  });
+  await runner.tick();
+
+  assert.deepEqual(restored, [{ sessionId: "s1" }]);
+  assert.deepEqual(continued, [], "the restored run is already working the goal");
+  assert.deepEqual(reported, []);
+  assert.deepEqual(
+    hostStub.calls.filter((call) => call.method === "goals.setNextDue").map((call) => call.params),
+    [{ sessionId: "s1", nextDueAt: null }],
+    "the deadline is spent once the restored run carries the goal",
+  );
+});
+
+test("a retriable restore failure keeps the goal due for the next tick", async () => {
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1", revision: 7 }] },
+    "modes.get": { run: null },
+  });
+  const { runner, reported } = dueRunner(hostStub, {
+    restore: async () => ({
+      restored: true,
+      dispatched: false,
+      retriable: true,
+      reason: "the restored run was not dispatched: AGENT_BUSY",
+    }),
+  });
+  await runner.tick();
+
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].errorCode, "AGENT_BUSY");
+  assert.deepEqual(
+    hostStub.calls.filter((call) => call.method === "goals.setStatus"),
+    [],
+    "a session that cannot be claimed yet is not a reason to stop the goal",
+  );
+  assert.ok(hostStub.calls.find((call) => call.method === "goals.setNextDue").params.nextDueAt > 0);
+});
+
+test("a permanent restore failure leaves the due list by pausing the goal", async () => {
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1", revision: 7 }] },
+    "modes.get": { run: null },
+    "goals.setStatus": { goal: { sessionId: "s1", status: "paused" } },
+  });
+  const { runner, reported, continued } = dueRunner(hostStub, {
+    restore: async () => ({
+      restored: false,
+      dispatched: false,
+      retriable: false,
+      reason: "the Agent Host is unavailable",
+    }),
+  });
+  await runner.tick();
+
+  assert.deepEqual(continued, []);
+  assert.equal(reported[0].errorCode, "MODE_RUN_NOT_FOUND");
+  assert.match(reported[0].message, /Agent Host is unavailable/);
+  assert.deepEqual(hostStub.calls.find((call) => call.method === "goals.setStatus").params, {
+    sessionId: "s1", status: "paused", expectedRevision: 7,
+  });
+});
+
+test("a restore hook cannot rescue a foreign open run", async () => {
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1" }] },
+    "modes.get": { run: { id: "run-9", modeId: "plan", state: "running" } },
+  });
+  const { runner, restored, reported } = dueRunner(hostStub, {
+    restore: async () => { throw new Error("must not restore over another mode's run"); },
+  });
+  await runner.tick();
+
+  assert.deepEqual(restored, []);
+  assert.equal(reported[0].errorCode, "MODE_RUN_NOT_FOUND");
+});
+
+test("a restore hook that itself fails keeps the goal due", async () => {
+  const hostStub = host({
+    "goals.due": { goals: [{ sessionId: "s1" }] },
+    "modes.get": { run: null },
+  });
+  const { runner, reported } = dueRunner(hostStub, {
+    restore: async () => {
+      throw Object.assign(new Error("bridge unavailable"), { errorCode: "HOST_UNAVAILABLE" });
+    },
+  });
+  await runner.tick();
+
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].errorCode, "HOST_UNAVAILABLE");
+  assert.ok(hostStub.calls.find((call) => call.method === "goals.setNextDue").params.nextDueAt > 0);
+});

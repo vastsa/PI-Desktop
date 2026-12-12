@@ -17,12 +17,17 @@ import {
   type SessionGoalStatus,
 } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
-import { armGoalDeadline } from "../runtime/goal-recovery";
+import { resumeGoalSession, type GoalRestoreHook } from "../runtime/goal-recovery";
 import type { IpcRegistrar } from "./types";
 
 export type GoalsIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
+  /**
+   * Restores the run a resumed goal lost when its session was stopped; without
+   * it, a goal whose run a Stop closed is only reported.
+   */
+  restore?: GoalRestoreHook;
   /** Reports a resume that could not be scheduled; never fails the resume. */
   report?: (message: string, data?: string) => void;
 };
@@ -126,7 +131,7 @@ export function goalSetStatusArg(value: unknown): GoalSetStatusRequest {
   };
 }
 
-export function registerGoalsIpc({ registrar, getHost, report }: GoalsIpcDependencies): void {
+export function registerGoalsIpc({ registrar, getHost, restore, report }: GoalsIpcDependencies): void {
   const callHost = (method: string, params?: unknown) => {
     const host = getHost();
     if (!host) throw Object.assign(new Error("host unavailable"), { errorCode: "HOST_UNAVAILABLE" });
@@ -143,17 +148,14 @@ export function registerGoalsIpc({ registrar, getHost, report }: GoalsIpcDepende
     const result = (await callHost("goals.setStatus", request)) as GoalResult;
     if (request.status === "active") {
       // Every status change clears the pending resumption, so a goal the user
-      // lifts out of `paused` is active with no deadline anywhere, and the due
-      // list — which only returns goals that carry one — never sees it again.
-      // Arm the tick instead. The resume the user asked for is already
-      // committed, so a scheduling failure is only reported.
-      const host = getHost();
-      const outcome = host
-        ? await armGoalDeadline(host, request.sessionId, result.goal).catch((error: unknown) => ({
-            armed: false,
-            reason: String(error),
-          }))
-        : { armed: false, reason: "host unavailable" };
+      // lifts out of `paused` is active with no deadline anywhere; and a Stop
+      // closed its run for good, so nothing carries it either. Give the goal a
+      // run again, then arm the tick that continues it. The resume the user
+      // asked for is already committed, so a failure here is only reported.
+      const outcome = await resumeGoalSession({ getHost, restore }, {
+        sessionId: request.sessionId,
+        current: result.goal,
+      }).catch((error: unknown) => ({ armed: false, restored: false, reason: String(error) }));
       if (!outcome.armed && outcome.reason) {
         report?.("the resumed goal was not scheduled", `${request.sessionId}: ${outcome.reason}`);
       }

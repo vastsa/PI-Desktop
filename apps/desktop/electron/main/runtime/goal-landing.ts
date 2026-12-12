@@ -158,13 +158,17 @@ export async function closeGoalAfterRun(
  */
 export async function pauseGoalAfterStop(
   deps: GoalLandingDeps,
-  input: { sessionId: string; runId: string },
+  input: { sessionId: string; run: ModeRunResult["run"] },
 ): Promise<SessionGoal | null> {
   const host = deps.getHost();
-  if (!host) return null;
+  const stopped = input.run;
+  // Only the run this stop settled is this stop's decision.
+  if (!host || !stopped || stopped.modeId !== "goal") return null;
   try {
+    // Stopping closes the run for good and `modes.get` no longer returns it,
+    // so an open run here is a different one the stop must not touch.
     const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
-    if (!run || run.id !== input.runId || run.modeId !== "goal") return null;
+    if (run && run.id !== stopped.id) return null;
     const { goal } = await host.call<GoalResult>("goals.get", { sessionId: input.sessionId });
     if (!goal || goal.status !== "active") return goal ?? null;
     const { goal: paused } = await host.call<GoalResult>("goals.setStatus", {
@@ -174,7 +178,6 @@ export async function pauseGoalAfterStop(
     });
     return paused ?? goal;
   } catch (error) {
-    // The run stopped either way; an unpaced goal only keeps the bar claiming
     // The run stopped either way; an unpaused goal only keeps the bar claiming
     deps.logger.app("session", "warn", "the stopped goal run did not pause the session goal", {
       sessionId: input.sessionId,

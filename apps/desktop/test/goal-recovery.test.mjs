@@ -339,3 +339,204 @@ test("the sweep reports a goal that spent its budget instead of arming it", asyn
   assert.deepEqual(report.recovered, []);
   assert.deepEqual(report.unrecoverable, [{ sessionId: "s1", reason: "the goal spent its budget" }]);
 });
+
+/*
+ * The user's own Resume is the one path allowed to give a goal a run back: a
+ * Stop closes that run for good, so arming a deadline for a goal nothing
+ * carries would only produce a dispatch the tick must fail. The sweep and the
+ * tick stay arming-only, and nothing here changes a goal's status or counters.
+ */
+
+const { resumeGoalSession } = await import("../electron/main/runtime/goal-recovery.ts");
+
+/** A resume of `s1` against `answers`, with an optional restore hook. */
+function resume(answers, options = {}) {
+  const hostStub = host(answers, options.onCall ?? (() => {}));
+  const restored = [];
+  const outcome = resumeGoalSession(
+    {
+      getHost: options.getHost ?? (() => hostStub),
+      restore: options.restore
+        ? async (input) => {
+            restored.push(input);
+            return options.restore(input);
+          }
+        : undefined,
+    },
+    { sessionId: "s1", current: options.current?.goal ?? options.current },
+  );
+  return { hostStub, restored, outcome };
+}
+
+test("a resumed goal whose Stop closed its run is restored and continued", async () => {
+  const { hostStub, restored, outcome } = resume(
+    { "modes.get": { run: null } },
+    {
+      current: goal(),
+      restore: async () => ({ restored: true, dispatched: true, retriable: false }),
+    },
+  );
+
+  assert.deepEqual(await outcome, { armed: true, restored: true });
+  assert.deepEqual(restored, [{ sessionId: "s1", goal: { sessionId: "s1", status: "active", nextDueAt: null } }]);
+  assert.equal(
+    hostStub.calls.some((call) => call.method === "goals.setNextDue"),
+    false,
+    "the restored run is already working the goal, so no deadline is needed",
+  );
+});
+
+test("a goal that still holds a run is only armed", async () => {
+  const { hostStub, restored, outcome } = resume(
+    { "modes.get": goalRun({ state: "running" }) },
+    { current: goal(), restore: async () => ({ restored: true, dispatched: true, retriable: false }) },
+  );
+
+  assert.deepEqual(await outcome, { armed: true, restored: false });
+  assert.deepEqual(restored, [], "a pause loses no run, so there is nothing to restore");
+  assert.equal(hostStub.calls.find((call) => call.method === "goals.setNextDue").params.sessionId, "s1");
+});
+
+test("a resumed goal that already carries a deadline is left to the tick", async () => {
+  const { hostStub, restored, outcome } = resume(
+    { "modes.get": goalRun() },
+    {
+      current: goal({ nextDueAt: 1_900_000_000_000 }),
+      restore: async () => ({ restored: true, dispatched: true, retriable: false }),
+    },
+  );
+
+  assert.deepEqual(await outcome, { armed: false, restored: false });
+  assert.deepEqual(restored, []);
+  assert.equal(
+    hostStub.calls.some((call) => call.method === "goals.setNextDue"),
+    false,
+    "re-arming would dispatch earlier than the last checkpoint intended",
+  );
+});
+
+test("without a restore hook a goal that lost its run is reported, not invented", async () => {
+  const { hostStub, outcome } = resume({ "modes.get": { run: null } }, { current: goal() });
+
+  assert.deepEqual(await outcome, {
+    armed: false,
+    restored: false,
+    reason: "the session has no open run to carry the goal",
+  });
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+});
+
+test("a retriable restore failure still leaves the goal due", async () => {
+  const before = Date.now();
+  let reads = 0;
+  const { hostStub, outcome } = resume(
+    {
+      // The resume sees no run; the run the restore just started is what
+      // arming reads next.
+      "modes.get": () => (reads++ === 0 ? { run: null } : goalRun({ state: "running" })),
+    },
+    {
+      current: goal(),
+      restore: async () => ({
+        restored: true,
+        dispatched: false,
+        retriable: true,
+        reason: "the restored run was not dispatched: AGENT_BUSY",
+      }),
+    },
+  );
+
+  const result = await outcome;
+  assert.equal(result.armed, true);
+  assert.equal(result.restored, true, "the goal is not reported as lost");
+  assert.match(result.reason ?? "", /AGENT_BUSY/);
+  assert.ok(hostStub.calls.find((call) => call.method === "goals.setNextDue").params.nextDueAt >= before);
+});
+
+test("a permanent restore failure leaves the goal to the user", async () => {
+  const { hostStub, outcome } = resume(
+    { "modes.get": { run: null } },
+    {
+      current: goal(),
+      restore: async () => ({
+        restored: false,
+        dispatched: false,
+        retriable: false,
+        reason: "the Goal mode is not staged",
+      }),
+    },
+  );
+
+  assert.deepEqual(await outcome, {
+    armed: false,
+    restored: false,
+    reason: "the Goal mode is not staged",
+  });
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+});
+
+test("a restored goal a turn already holds is armed for the tick instead", async () => {
+  const { outcome } = resume(
+    { "modes.get": goalRun({ state: "running", activeTurnId: "turn-1" }) },
+    { current: goal() },
+  );
+
+  assert.deepEqual(await outcome, {
+    armed: false,
+    restored: false,
+    reason: "a turn is already working the goal",
+  }, "arming rules are not duplicated here");
+});
+
+test("a resumed goal that spent its budget is reported", async () => {
+  const { hostStub, restored, outcome } = resume(
+    { "modes.get": goalRun() },
+    { current: goal({ maxTurns: 5, turnsUsed: 5 }), restore: async () => ({ restored: true, dispatched: true, retriable: false }) },
+  );
+
+  assert.deepEqual(await outcome, { armed: false, restored: false, reason: "the goal spent its budget" });
+  assert.deepEqual(restored, []);
+  assert.equal(hostStub.calls.some((call) => call.method === "goals.setNextDue"), false);
+});
+
+test("a goal that is not active is left alone without a run lookup", async () => {
+  const { hostStub, restored, outcome } = resume(
+    {},
+    {
+      current: goal({ status: "paused" }),
+      restore: async () => ({ restored: true, dispatched: true, retriable: false }),
+    },
+  );
+
+  assert.deepEqual(await outcome, { armed: false, restored: false, reason: "the goal is not active" });
+  assert.deepEqual(restored, []);
+  assert.deepEqual(hostStub.calls, []);
+});
+
+test("a resumed goal is read from the Host when the caller has none", async () => {
+  const { hostStub, outcome } = resume({ "goals.get": goal(), "modes.get": goalRun({ state: "running" }) });
+
+  assert.equal((await outcome).armed, true);
+  assert.equal(hostStub.calls[0].method, "goals.get");
+});
+
+test("a foreign open run does not carry a resumed goal", async () => {
+  const { outcome } = resume({ "modes.get": goalRun({ modeId: "plan" }) }, { current: goal() });
+
+  assert.deepEqual(await outcome, {
+    armed: false,
+    restored: false,
+    reason: "the session's open run is plan, not the Goal mode",
+  });
+});
+
+test("an unavailable host is reported without touching the goal", async () => {
+  const { restored, outcome } = resume({}, { getHost: () => null });
+
+  assert.deepEqual(await outcome, {
+    armed: false,
+    restored: false,
+    reason: "the host is unavailable",
+  });
+  assert.deepEqual(restored, []);
+});

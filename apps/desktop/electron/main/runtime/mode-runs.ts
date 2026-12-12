@@ -317,7 +317,9 @@ export function createModeRunCoordinator(deps: {
       if (request.action === "stop" && !options?.internal && result.run?.modeId === "goal") {
         await pauseGoalAfterStop(
           { getHost: deps.getHost, logger: deps.logger },
-          { sessionId: request.sessionId, runId: request.runId },
+          // The stop settled this run: `modes.get` no longer returns it, so the
+          // settled result is what the stop closed.
+          { sessionId: request.sessionId, run: result.run },
         );
       }
       const warn = (message: string) => (error: unknown) => {

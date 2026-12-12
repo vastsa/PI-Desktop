@@ -176,3 +176,75 @@ test("an unavailable Host or a Host failure only logs a warning", async () => {
   assert.equal(failedWarnings.length, 1);
   assert.equal(failedWarnings[0].level, "warn");
 });
+
+/*
+ * Stop is the user saying "not this now". The run it settles is closed for
+ * good, so the goal that run carried moves to `paused` — and only that run may
+ * decide it: a run the session opened afterwards, or one of another mode, is
+ * none of this stop's business.
+ */
+const { pauseGoalAfterStop } = await import("../electron/main/runtime/goal-landing.ts");
+
+const stoppedRun = { id: "run-1", modeId: "goal", state: "stopped", revision: 4 };
+
+function stop(hostStub, warnings = [], run = stoppedRun) {
+  return pauseGoalAfterStop(deps(hostStub, warnings), { sessionId: "s1", run });
+}
+
+test("a stop pauses the active goal its run carried", async () => {
+  const hostStub = host({
+    // Stopping closed the run, so the Host no longer returns it.
+    "modes.get": { run: null },
+    "goals.get": { goal: goal() },
+    "goals.setStatus": { goal: goal({ status: "paused", revision: 4 }) },
+  });
+  const paused = await stop(hostStub);
+
+  assert.equal(paused.status, "paused");
+  assert.deepEqual(hostStub.calls.map((call) => call.method), ["modes.get", "goals.get", "goals.setStatus"]);
+  assert.deepEqual(hostStub.calls[2].params, { sessionId: "s1", status: "paused", expectedRevision: 3 });
+});
+
+test("a stop of another mode's run leaves the session goal alone", async () => {
+  const hostStub = host({});
+  const result = await stop(hostStub, [], { id: "run-2", modeId: "plan", state: "stopped" });
+
+  assert.equal(result, null);
+  assert.deepEqual(hostStub.calls, [], "another mode's run is not this stop's decision");
+});
+
+test("a stop without a settled run changes nothing", async () => {
+  const hostStub = host({});
+  assert.equal(await stop(hostStub, [], null), null);
+  assert.deepEqual(hostStub.calls, []);
+});
+
+test("a run the session opened after the stop is left working", async () => {
+  const hostStub = host({ "modes.get": { run: { id: "run-2", modeId: "goal", state: "running" } } });
+  assert.equal(await stop(hostStub), null);
+  assert.deepEqual(hostStub.calls.map((call) => call.method), ["modes.get"]);
+});
+
+test("a goal that is not active is returned unchanged", async () => {
+  const hostStub = host({
+    "modes.get": { run: null },
+    "goals.get": { goal: goal({ status: "achieved" }) },
+  });
+  assert.equal((await stop(hostStub)).status, "achieved");
+  assert.deepEqual(hostStub.calls.filter((call) => call.method === "goals.setStatus"), []);
+});
+
+test("a session with no goal has none invented for it", async () => {
+  const hostStub = host({ "modes.get": { run: null }, "goals.get": { goal: null } });
+  assert.equal(await stop(hostStub), null);
+});
+
+test("an unavailable Host or a failing pause only logs a warning", async () => {
+  assert.equal(await stop(null), null);
+
+  const warnings = [];
+  const failing = host({ "modes.get": new Error("host unavailable") });
+  assert.equal(await stop(failing, warnings), null);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].level, "warn");
+});

@@ -75,7 +75,8 @@ import { createEventPersistence } from "./runtime/event-persistence";
 import { createPlanRuntime } from "./runtime/plans";
 import { createModeServices } from "./runtime/mode-services";
 import { GOAL_RESUME_CONTENT, createGoalResumptions } from "./runtime/goal-resumptions";
-import { createGoalRecovery } from "./runtime/goal-recovery";
+import { createGoalRecovery, type GoalRestoreHook } from "./runtime/goal-recovery";
+import { GOAL_RESTORE_CONTENT, restoreGoalRun } from "./runtime/goal-restore";
 import { createRuntimeLifecycle } from "./runtime/lifecycle";
 import {
   createProviderCatalogRuntime,
@@ -1169,12 +1170,39 @@ void app.whenReady().then(() => {
 app.once("will-quit", () => liveVoiceWidget.close());
 
 /**
+ * The run a resumed or due goal lost when its session was stopped (#1995). The
+ * Agent Host admission is what continues it, and a host that is not up yet is
+ * a reason to try again, not a goal to give up on.
+ */
+const restoreStoppedGoalRun: GoalRestoreHook = (input) => {
+  const bridge = mainState.agentHostBridge;
+  if (!bridge) {
+    return Promise.resolve({
+      restored: false,
+      dispatched: false,
+      retriable: true,
+      reason: "the Agent Host is unavailable",
+    });
+  }
+  return restoreGoalRun(
+    {
+      getHost,
+      goalDefinition: () => modeServices.catalog.definition("goal"),
+      startContinuation: (sessionId) => bridge.startModeContinuation(sessionId, "host", GOAL_RESTORE_CONTENT),
+      report: (message, data) => logger.app("runtime", "warn", message, data === undefined ? undefined : { data }),
+    },
+    input,
+  );
+};
+
+/**
  * Due autonomous goals (issue #1995). host-core decides what is due; this only
  * starts the turn through the same admission a user turn uses, from the
  * scheduled runner's tick so the app keeps a single timer.
  */
 const goalResumptions = createGoalResumptions({
   getHost,
+  restore: restoreStoppedGoalRun,
   startContinuation: async (sessionId) => {
     const bridge = mainState.agentHostBridge;
     if (!bridge) throw Object.assign(new Error("Agent Host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });

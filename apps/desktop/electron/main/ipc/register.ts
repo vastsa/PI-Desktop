@@ -24,6 +24,8 @@ import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import type { ModeServices } from "../runtime/mode-services";
 import { enabledModeSkills } from "../runtime/mode-skills";
+import { GOAL_RESTORE_CONTENT, restoreGoalRun } from "../runtime/goal-restore";
+import type { GoalRestoreHook } from "../runtime/goal-recovery";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
 import { registerSessionIpc } from "./session-ipc";
@@ -359,11 +361,39 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
   });
+  // The run a resumed goal lost when its session was stopped (#1995): the Goal
+  // mode's own definition carries it again, and the Agent Host admission is
+  // what continues it. A host that is not up yet is a reason to try again, not
+  // a goal to give up on.
+  const restoreStoppedGoalRun: GoalRestoreHook = (input) => {
+    const bridge = getAgentHostBridge();
+    if (!bridge) {
+      return Promise.resolve({
+        restored: false,
+        dispatched: false,
+        retriable: true,
+        reason: "the Agent Host is unavailable",
+      });
+    }
+    return restoreGoalRun(
+      {
+        getHost,
+        goalDefinition: () => dependencies.modeServices.catalog.definition("goal"),
+        startContinuation: (sessionId) => bridge.startModeContinuation(sessionId, "host", GOAL_RESTORE_CONTENT),
+        report: (message, data) =>
+          logger.app("runtime", "warn", message, data === undefined ? undefined : { data }),
+      },
+      input,
+    );
+  };
   // The session's durable goal (issue #1995): five pass-through channels; the
   // Host owns every rule and its `goals.changed` push keeps the bar current.
   registerGoalsIpc({
     registrar,
     getHost,
+    // Lifting a goal out of `paused` after a Stop gives it the run that Stop
+    // closed back, through the admission a user turn uses.
+    restore: restoreStoppedGoalRun,
     report: (message, data) =>
       logger.app("runtime", "warn", message, data === undefined ? undefined : { data }),
   });

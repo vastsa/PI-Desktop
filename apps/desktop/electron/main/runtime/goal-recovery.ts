@@ -16,13 +16,20 @@
  * list only returns active goals that carry one. `armGoalDeadline` is what the
  * resume path calls to close that gap, under exactly the same guards.
  *
- * Neither path creates a run, changes a goal's status or touches a session
- * whose goal is not active or whose run cannot carry the goal. An
- * unrecoverable goal is reported and left to the user rather than paused or
- * silently retried, because pausing it here would hide a run this sweep is not
- * allowed to recreate.
+ * The resume path is the exception. A Stop closes a goal's run for good, so
+ * `resumeGoalSession` — what the user's own Resume calls — may meet an active
+ * goal with neither a run nor a deadline; arming that one would only produce a
+ * dispatch the tick cannot run. It restores the run first
+ * (`runtime/goal-restore`) and only then arms the deadline. The sweep and the
+ * tick stay arming-only.
+ *
+ * Nothing here changes a goal's status, its objective or its counters, and no
+ * session is touched whose goal is not active. An unrecoverable goal is
+ * reported and left to the user rather than paused or silently retried,
+ * because pausing it would hide a run this module is not allowed to invent.
  */
 import type { GoalResult, ModeRunResult, SessionGoal } from "@pi-desktop/shared";
+import type { GoalRestoreOutcome } from "./goal-restore";
 
 /** The builtin Goal mode id; only its runs carry a goal. */
 const GOAL_MODE_ID = "goal";
@@ -47,18 +54,20 @@ export function goalBudgetSpent(goal: SessionGoal): boolean {
   return typeof goal.maxTokens === "number" && goal.tokensUsed >= goal.maxTokens;
 }
 
-/** Why the session's open run cannot carry the goal; `null` when it can. */
-async function runBlocker(host: Host, sessionId: string): Promise<string | null> {
-  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+/** Why an open run cannot carry the goal; `null` when it can. */
+function blockerFor(run: ModeRunResult["run"]): string | null {
   if (!run || run.modeId !== GOAL_MODE_ID) {
     return run
       ? `the session's open run is ${run.modeId}, not the Goal mode`
       : "the session has no open run to carry the goal";
   }
-  if (!RECOVERABLE_RUN_STATES.has(run.state)) {
-    return `the goal run is ${run.state}`;
-  }
+  if (!RECOVERABLE_RUN_STATES.has(run.state)) return `the goal run is ${run.state}`;
   return null;
+}
+
+async function runBlocker(host: Host, sessionId: string): Promise<string | null> {
+  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+  return blockerFor(run);
 }
 
 export type GoalArmOutcome = { armed: boolean; reason?: string };
@@ -90,6 +99,66 @@ export async function armGoalDeadline(
   if (run?.activeTurnId) return { armed: false, reason: "a turn is already working the goal" };
   await host.call("goals.setNextDue", { sessionId, nextDueAt: Date.now() });
   return { armed: true };
+}
+
+/**
+ * Restores the run a resumed goal needs. The resume path supplies it; without
+ * one, a goal whose run a Stop closed can only be reported, not continued.
+ */
+export type GoalRestoreHook = (input: {
+  sessionId: string;
+  goal?: SessionGoal | null;
+}) => Promise<GoalRestoreOutcome>;
+
+export type GoalSessionResume = { armed: boolean; restored: boolean; reason?: string };
+
+/** Keeps an absent reason out of the outcome the caller reads and logs. */
+function withReason(outcome: { armed: boolean; restored: boolean }, reason?: string): GoalSessionResume {
+  return reason === undefined ? { ...outcome } : { ...outcome, reason };
+}
+
+/**
+ * Continue the goal the user just resumed, from its own durable record.
+ *
+ * A Stop closes the goal's run for good and a status change clears its
+ * deadline, so the resume path can meet an active goal that has neither: the
+ * run is restored before the deadline that lets the tick continue it is armed.
+ * A goal that still holds a run — a pause, or a deadline the last checkpoint
+ * left — is only armed, and a goal whose budget is spent or whose run cannot
+ * carry it is reported and left to the user.
+ *
+ * `current` is the goal a caller already read; without it the goal is fetched.
+ * Nothing here changes a goal's status, its objective or its counters.
+ */
+export async function resumeGoalSession(
+  deps: { getHost: () => Host | null; restore?: GoalRestoreHook },
+  input: { sessionId: string; current?: SessionGoal | null },
+): Promise<GoalSessionResume> {
+  const host = deps.getHost();
+  if (!host) return { armed: false, restored: false, reason: "the host is unavailable" };
+  const goal = input.current ?? (await host.call<GoalResult>("goals.get", { sessionId: input.sessionId })).goal;
+  if (!goal || goal.status !== "active") return { armed: false, restored: false, reason: "the goal is not active" };
+  // An existing deadline belongs to the tick: re-arming it would dispatch the
+  // goal earlier than the last checkpoint intended.
+  if (goal.nextDueAt !== null) return { armed: false, restored: false };
+  if (goalBudgetSpent(goal)) return { armed: false, restored: false, reason: "the goal spent its budget" };
+  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+  if (!run && deps.restore) {
+    const restored = await deps.restore({ sessionId: input.sessionId, goal });
+    if (restored.dispatched) return { armed: true, restored: true };
+    if (restored.retriable) {
+      // The goal has a run again but nothing may claim it yet — a busy
+      // session, most likely — so the deadline stays alive and the tick
+      // continues it instead of the resume reporting the goal as lost.
+      const armed = await armGoalDeadline(host, input.sessionId, goal);
+      return withReason({ armed: armed.armed, restored: true }, restored.reason);
+    }
+    return withReason({ armed: false, restored: restored.restored }, restored.reason);
+  }
+  const blocker = blockerFor(run);
+  if (blocker) return { armed: false, restored: false, reason: blocker };
+  const armed = await armGoalDeadline(host, input.sessionId, goal);
+  return withReason({ armed: armed.armed, restored: false }, armed.reason);
 }
 
 /** `null` when there is nothing to do, `"recovered"` when the deadline was armed. */

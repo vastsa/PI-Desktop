@@ -6,9 +6,12 @@
  * mode-run admission, so the scheduled runner's single 30 s tick owns it and no
  * second timer exists. The deadline is cleared only after the dispatch has
  * succeeded: a crash before then leaves the goal due for another tick, while a
- * repeated dispatch is rejected by the run claim.
+ * repeated dispatch is rejected by the run claim. A goal whose run a Stop
+ * closed for good has that run restored first, so every goal the due list
+ * returns is one a run can carry.
  */
 import type { GoalDueResult, ModeRunResult } from "@pi-desktop/shared";
+import type { GoalRestoreHook } from "./goal-recovery";
 
 /** Model-facing content of a Host-started resumption; the stage brief carries the rest. */
 export const GOAL_RESUME_CONTENT =
@@ -55,6 +58,11 @@ export function createGoalResumptions(options: {
   getHost: () => Host | null;
   /** Starts a Host-origin turn through the Agent Host admission. */
   startContinuation: (sessionId: string) => Promise<unknown>;
+  /**
+   * Restores the run a due goal lost when its session was stopped. Without it
+   * a goal that lost its run is left for the user.
+   */
+  restore?: GoalRestoreHook;
   report: (error: unknown) => void;
   isQuitting: () => boolean;
 }): GoalResumptions {
@@ -63,7 +71,24 @@ export function createGoalResumptions(options: {
   async function resume(host: Host, sessionId: string): Promise<void> {
     const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
     if (!run || run.modeId !== GOAL_MODE_ID) {
-      throw failure("MODE_RUN_NOT_FOUND", "the session has no open goal run");
+      // A Stop closes the run for good while the goal survives it, so a due
+      // goal that lost its run is restored before it can be continued. An open
+      // run of another mode is not that case and stays the user's.
+      if (run || !options.restore) {
+        throw failure("MODE_RUN_NOT_FOUND", "the session has no open goal run");
+      }
+      const restored = await options.restore({ sessionId });
+      if (restored.dispatched) {
+        // The restored run is already working the goal: the deadline is spent.
+        await host.call("goals.setNextDue", { sessionId, nextDueAt: null });
+        return;
+      }
+      // A retriable failure keeps the deadline so the next tick may restore
+      // again; a permanent one leaves the due list through the catch below.
+      throw failure(
+        restored.retriable ? "AGENT_BUSY" : "MODE_RUN_NOT_FOUND",
+        restored.reason ?? "the goal run could not be restored",
+      );
     }
     if (run.activeTurnId) throw failure("MODE_CLAIM_REJECTED", "the goal run is busy");
     if (run.state === "budget_exhausted") {
