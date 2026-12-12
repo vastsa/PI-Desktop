@@ -109,7 +109,13 @@ function validProjection(input: AgentMessage[], messages: unknown): messages is 
 /** A failed factory must never claim a session; commit only after it returns. */
 export class ContextStrategies {
   private owner?: Owner;
-  constructor(private lifecycle: HandlerLifecycle, private report: Report) {}
+  private lifecycle: HandlerLifecycle;
+  private report: Report;
+  // Explicit fields: desktop tests load this file through Node's strip-only TypeScript.
+  constructor(lifecycle: HandlerLifecycle, report: Report) {
+    this.lifecycle = lifecycle;
+    this.report = report;
+  }
 
   get id() { return this.owner?.strategy.id; }
 
