@@ -141,6 +141,7 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./chat-link-scanner.ts": loadModule("../src/lib/chat-link-scanner.ts", {
       "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
     }),
+    "./markdown-windows-paths.ts": loadModule("../src/lib/markdown-windows-paths.ts", {}),
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },

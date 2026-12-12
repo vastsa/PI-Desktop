@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { absoluteImagePath, remarkLocalImagePaths } from "../src/lib/markdown-image-paths.ts";
 
 test("absolute image paths survive URL encoding without enabling URL protocols", () => {
@@ -27,4 +29,34 @@ test("the image transformer preserves ordinary links, relative and remote images
   const original = structuredClone(tree);
   remarkLocalImagePaths()(tree);
   assert.deepEqual(tree, original);
+});
+
+test("Windows image destinations keep backslashes before ASCII punctuation (issue #2859)", () => {
+  const processor = unified().use(remarkParse).use(remarkLocalImagePaths);
+
+  for (const [markdown, expected] of [
+    [
+      String.raw`![cup](C:\Users\Alice\.pi-desktop\scratch\cup.png)`,
+      String.raw`C:\Users\Alice\.pi-desktop\scratch\cup.png`,
+    ],
+    [
+      String.raw`![cup](<C:\Users\Alice\.pi-desktop\dir name\cup 1.png> "t")`,
+      String.raw`C:\Users\Alice\.pi-desktop\dir name\cup 1.png`,
+    ],
+    [
+      String.raw`![cup](C:\\Users\\Alice\\.pi-desktop\\scratch\\cup.png)`,
+      String.raw`C:\Users\Alice\.pi-desktop\scratch\cup.png`,
+    ],
+  ]) {
+    const tree = processor.runSync(processor.parse(markdown), markdown);
+    const image = tree.children[0].children[0];
+    assert.equal(image.type, "image");
+    assert.equal(decodeURIComponent(image.url), expected, markdown);
+  }
+
+  // UNC paths remain excluded from local image encoding.
+  const uncMarkdown = String.raw`![net](\\server\share\.hidden\cup.png)`;
+  const uncTree = processor.runSync(processor.parse(uncMarkdown), uncMarkdown);
+  const uncImage = uncTree.children[0].children[0];
+  assert.equal(uncImage.url, String.raw`\server\share.hidden\cup.png`);
 });

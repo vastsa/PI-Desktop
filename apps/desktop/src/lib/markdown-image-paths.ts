@@ -1,6 +1,11 @@
-interface ImagePathNode {
-  type: string;
-  url?: string;
+import {
+  markdownSourceOf,
+  restoreWindowsMarkdownDestination,
+  type MarkdownDestinationNode,
+  type MarkdownFileLike,
+} from "./markdown-windows-paths.ts";
+
+interface ImagePathNode extends MarkdownDestinationNode {
   children?: ImagePathNode[];
 }
 
@@ -18,10 +23,12 @@ export function absoluteImagePath(source: string): string | null {
 
 /** Encode drive letters before URL sanitization without allowing new protocols. */
 export function remarkLocalImagePaths() {
-  return (tree: ImagePathNode) => {
+  return (tree: ImagePathNode, file?: MarkdownFileLike) => {
+    const source = markdownSourceOf(file);
     const visit = (node: ImagePathNode) => {
       if (node.type === "image" && typeof node.url === "string") {
-        const path = absoluteImagePath(node.url);
+        const restored = restoreWindowsMarkdownDestination(node, source) ?? node.url;
+        const path = absoluteImagePath(restored);
         if (path) node.url = encodeURIComponent(path);
       }
       node.children?.forEach(visit);
