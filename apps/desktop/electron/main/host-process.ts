@@ -89,6 +89,10 @@ export function diagnoseHostFailure({
       errorCode: ErrorCodes.HOST_UNAVAILABLE,
     });
   }
+  // A Windows policy block is NOT decided here: `spawn UNKNOWN` text without
+  // concrete Code Integrity evidence is only a candidate, so diagnosis stays
+  // neutral and the fatal naming happens in the lifecycle after evidence
+  // (findCodeIntegrityBlockEvidence) confirms the block (#2744 review).
   return null;
 }
 

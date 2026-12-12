@@ -3189,6 +3189,7 @@ export const ptBR = {
     restored: "Conexão restaurada",
     fatal: "Não é possível conectar ao serviço local",
     unsupportedGlibc: "Esta versão para Linux requer glibc 2.35 ou superior (Ubuntu 22.04, Debian 12, Fedora 36+).",
+    windowsExecutableBlocked: "O Windows bloqueou a inicialização do serviço local do PI-Desktop (Smart App Control ou antivírus). Verifique se o PI-Desktop está assinado e é confiável, ou contate o administrador. O aplicativo não pode iniciar o serviço local até que o executável seja permitido.",
     dbSchemaTooNew: "Este PI-Desktop é mais antigo do que seus dados locais (esquema de dados {{found}}, esta versão suporta {{supported}}). Instale a versão mais recente do PI-Desktop que abriu estes dados pela última vez ou uma versão posterior.",
     archMismatch: "Esta versão {{buildArch}} está sendo executada por emulação em uma máquina {{machineArch}} e terá desempenho mais lento. Instale a versão para {{machineArch}}.",
     dismissArchMismatch: "Dispensar",

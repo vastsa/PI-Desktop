@@ -3255,6 +3255,8 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     fatal: "Yerel servise ulaşılamıyor",
     unsupportedGlibc:
       "Bu Linux sürümü glibc 2.35 veya daha yenisini gerektirir (Ubuntu 22.04, Debian 12, Fedora 36+).",
+    windowsExecutableBlocked:
+      "Windows, PI-Desktop’ın yerel hizmetini başlatmayı engelledi (Smart App Control veya antivirüs). PI-Desktop’ın imzalı ve güvenilir olduğunu doğrulayın veya yöneticinizle iletişime geçin. Çalıştırılabilir dosya izin verilene kadar uygulama yerel hizmetini başlatamaz.",
     dbSchemaTooNew:
       "Bu PI-Desktop sürümü yerel verilerinizden daha eski (veri şeması {{found}}, bu sürüm {{supported}} destekliyor). Bu verileri en son açan daha yeni PI-Desktop sürümünü veya sonrasını yükleyin.",
     archMismatch:

@@ -3218,6 +3218,8 @@ sklm: {
     fatal: "無法連線本地服務",
     unsupportedGlibc:
       "目前 Linux 建置需要 glibc 2.35 或更新版本（Ubuntu 22.04、Debian 12、Fedora 36+）。",
+    windowsExecutableBlocked:
+      "Windows 已封鎖 PI-Desktop 本機服務的啟動（Smart App Control 或防毒軟體）。請確認 PI-Desktop 已簽署且受信任，或聯絡您的系統管理員。在可執行檔獲得允許之前，應用程式無法啟動其本機服務。",
     dbSchemaTooNew:
       "目前的 PI-Desktop 比本機資料更舊（資料庫 schema {{found}}，此版本僅支援 {{supported}}）。請安裝上次開啟這些資料的較新版本，或更高版本。",
     archMismatch:

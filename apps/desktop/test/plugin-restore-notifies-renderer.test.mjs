@@ -56,12 +56,20 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
       isGlibcUnsupportedError: () => false,
       GLIBC_UNSUPPORTED_STATUS: "unsupported glibc",
     },
+    "../host-process": { resolveHostBinary: () => "pi-desktop-host-core" },
     "../host-boot-diagnostics": {
       DB_SCHEMA_TOO_NEW_STATUS: "schema too new",
       detectRuntimeArch: () => ({ mismatch: false }),
       schemaTooNewOf: () => null,
     },
     "../plugin-display-locale": { syncPluginDisplayLocale: async () => {} },
+    "../windows-app-control": {
+      WINDOWS_EXECUTABLE_BLOCKED_STATUS: "windows executable blocked",
+      WindowsExecutableBlockedError: class extends Error {},
+      findCodeIntegrityBlockEvidence: async () => null,
+      isWindowsSpawnBlocked: () => false,
+      isWindowsExecutableBlockedError: () => false,
+    },
     "@pi-desktop/host-runtime": {
       RuntimeSupervisor: class {
         superviseRestart() {

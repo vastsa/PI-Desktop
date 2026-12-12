@@ -3227,6 +3227,8 @@ sklm: {
     "fatal": "Kann den lokalen Dienst nicht erreichen",
     "unsupportedGlibc":
       "Diese Linux-Version benötigt glibc 2.35 oder neuer (Ubuntu 22.04, Debian 12, Fedora 36+).",
+    "windowsExecutableBlocked":
+      "Windows hat den Start des lokalen Dienstes von PI-Desktop blockiert (Smart App Control oder Antivirus). Pruefen Sie, ob PI-Desktop signiert und vertrauenswuerdig ist, oder wenden Sie sich an Ihre Administration. Die App kann ihren lokalen Dienst erst starten, wenn die Datei zugelassen ist.",
     "dbSchemaTooNew":
       "Diese PI-Desktop-Version ist älter als Ihre lokalen Daten (Datenschema {{found}}, diese Version unterstützt {{supported}}). Installieren Sie die neuere PI-Desktop-Version, die diese Daten zuletzt geöffnet hat, oder eine spätere.",
     "archMismatch":
