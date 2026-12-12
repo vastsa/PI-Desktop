@@ -5232,3 +5232,12 @@ Build two actual runtimes with identical configuration and different scratch dir
 - **Acceptance criterion**: C (composer)
 - **Milestone**: M6
 - **Status**: Documented (the Electron user-path regression test `composer-placeholder-metrics-user-path.test.mjs` verifies Host-assigned `turn_...` ids, immediate TTFT, one-second TPS sampling, and lifecycle clearing; source-contract coverage remains in `composer-placeholder-context.test.mjs`)
+
+## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
+
+- **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
+- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
+- **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
+- **Specs linked**: `docs/spec/03-runtime/07-process-model.md`, `docs/spec/04-ux/09-interaction-patterns.md`
+- **Acceptance criterion**: E (conversation scrolling and performance)
+- **Status**: Documented (covered by `chromium-switches.test.mjs`, `transcript-reading-anchor.test.mjs`, and `transcript-style.test.mjs`; Electron E2E harness not run in this checkout without installed dependencies)
