@@ -90,6 +90,8 @@ import type {
   RegisteredTrustedExtensionAgent,
   TrustedExtensionBridge,
 } from "./extensions/runner.js";
+import { createSessionStorage } from "./extensions/session-storage.js";
+import { nativeRequestBudget, recordRequestUsage, strategyRequestBudget } from "./request-budget.js";
 import type {
   AgentActivity,
   AgentActivityAgent,
@@ -228,7 +230,6 @@ import {
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
 import {
-  contextBudgetFor,
   automaticCompactionThresholdFor,
   contextBudgetLimitsFor,
   retainedUserMessageBudget,
@@ -2008,6 +2009,7 @@ export class DesktopAgentRuntime {
    * Without the pair there is nothing to measure the estimator against.
    */
   private inFlightContextEstimate?: ContextCalibration;
+  private strategyBudget?: ContextBudget;
   private readonly contextCalibration = new ContextEstimateCalibration();
   /**
    * Transport cause of the last provider attempt that rejected before any
@@ -2286,10 +2288,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // same shape).
         // The target model travels with the estimate: hosted search only
         // costs what this model's adapter will actually replay.
-        this.inFlightContextEstimate = estimateContextTokens(
-          context.messages ?? [],
-          m,
-        );
+        this.inFlightContextEstimate = this.extensionRunner?.contextStrategyId
+          ? undefined : estimateContextTokens(context.messages ?? [], m);
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
@@ -2505,7 +2505,22 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             sessionId: this.sessionId, turnId: this.turnId, message,
           });
         });
-        return this.modelRequestMessages(this.dropDuplicateToolCalls(messages));
+        const runner = this.extensionRunner;
+        const project = (input: AgentMessage[]) => this.modelRequestMessages(this.dropDuplicateToolCalls(input));
+        if (!runner?.contextStrategyId) return project(messages);
+        const transformed = await runner.transformContext(messages);
+        if (this.disposed || this.runCancelled || this.extensionRunner !== runner) {
+          throw turnAbortedError("Turn aborted during context transformation");
+        }
+        if (!transformed) {
+          this.strategyBudget = undefined;
+          this.rebuildToolCatalog();
+          this.setAgentTools(this.activeTools());
+        }
+        const projected = project(transformed ?? messages);
+        const budget = strategyRequestBudget(this.model, projected);
+        if (transformed) this.strategyBudget = budget;
+        return projected;
       },
       prepareRequest: ({ context }) => this.prepareToolDeclarations(context),
       // Extensions see every provider request, including the first one of a
@@ -2725,7 +2740,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private hasOpaqueCachePrefixHooks(): boolean {
     const runner = this.extensionRunner;
-    return runner !== undefined && (runner.hasHandlers("before_agent_start") || runner.hasHandlers("context") ||
+    return runner !== undefined && (!!runner.contextStrategyId || runner.hasHandlers("before_agent_start") || runner.hasHandlers("context") ||
       runner.hasHandlers("before_provider_headers") || runner.hasHandlers("before_provider_request"));
   }
 
@@ -3208,6 +3223,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const runtime = this;
     return {
       sessionId: this.sessionId,
+      getSessionEntries: () => runtime.fullEntries,
+      sessionStorage: (extensionId, signal) => createSessionStorage({
+        sessionId: runtime.sessionId, extensionId, signal, host: runtime.host,
+      }),
       cwd: this.extensionCwd(),
       remoteWorkspace: Boolean(this.remoteWorkspace),
       getModel: () => runtime.model,
@@ -3224,12 +3243,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       },
       hasPendingMessages: () => false,
       getContextUsage: () => {
-        const budget = runtime.contextBudget(runtime.agent.state.messages);
+        const budget = (runtime.extensionRunner?.contextStrategyId ? runtime.strategyBudget : undefined)
+          ?? runtime.contextBudget(runtime.agent.state.messages);
         return {
           tokens: budget.tokens,
           contextWindow: budget.hardLimit,
           percent: budget.hardLimit > 0 ? Math.round((budget.tokens / budget.hardLimit) * 100) : null,
-          autoCompactAt: runtime.compactionEnabled ? automaticCompactionThresholdFor(budget) : null,
+          autoCompactAt: runtime.nativeAutoCompaction ? automaticCompactionThresholdFor(budget) : null,
         };
       },
       compact: () => {
@@ -4486,7 +4506,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }),
     ];
     for (const tool of subagentTools) this.builtinTools.add(tool);
-    const contextTools = this.compactionEnabled
+    const contextTools = this.nativeAutoCompaction
       ? [this.buildContextCompactionTool()]
       : [];
     // Trusted extension tools are non-core: the per-mode allowlist and
@@ -7579,33 +7599,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setAgentTools(this.activeTools());
   }
 
+  private get nativeAutoCompaction(): boolean {
+    return this.compactionEnabled && !this.extensionRunner?.contextStrategyId;
+  }
+
   private contextBudget(messages: AgentMessage[]): ContextBudget {
-    const budget = contextBudgetFor(this.model, messages);
-    // Calibration learns from message usage; the output-cap estimator adds the
-    // active system prompt and tool schemas that the provider also receives.
-    // Taking the larger full-request estimate avoids double-counting overhead
-    // once unanchored calibration has learned it, while keeping that overhead as
-    // a hard floor before the first usable sample.
-    const calibratedMessageTokens = this.contextCalibration.correct(
-      estimateContextTokens(messages, this.model),
-    );
-    const requestTokens = estimateOutputCapInputTokens(
-      {
-        messages: messages.filter(
-          (message): message is Extract<AgentMessage, { content: unknown }> =>
-            message.role !== "system" && "content" in message,
-        ),
-        ...(typeof this.agent.state.systemPrompt === "string"
-          ? { systemPrompt: this.agent.state.systemPrompt }
-          : {}),
-        tools: this.declaredTools(),
-      },
-      this.model,
-    );
-    return {
-      ...budget,
-      tokens: Math.max(calibratedMessageTokens, requestTokens),
-    };
+    return nativeRequestBudget(this.model, messages, this.contextCalibration,
+      this.agent.state.systemPrompt, this.declaredTools());
   }
 
   /**
@@ -7627,30 +7627,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const estimate = this.inFlightContextEstimate;
     this.inFlightContextEstimate = undefined;
     if (!estimate || unusable || !usage) return;
-    const realRequestTokens =
-      usage.inputTokens +
-      (usage.cacheReadTokens ?? 0) +
-      (usage.cacheWriteTokens ?? 0);
-    if (realRequestTokens <= 0) return;
-    const anchored =
-      estimate.lastUsageIndex !== null && estimate.usageTokens > 0;
-    if (anchored) {
-      this.contextCalibration.recordAnchored(
-        estimate.usageTokens,
-        estimate.trailingTokens,
-        realRequestTokens,
-      );
-    } else {
-      this.contextCalibration.recordUnanchored(
-        Math.max(0, Math.round(estimate.tokens)),
-        realRequestTokens,
-      );
-    }
+    recordRequestUsage(this.contextCalibration, estimate, usage);
   }
 
   private automaticCompactionNeeded(
     additionalMessages: AgentMessage[] = [],
   ): boolean {
+    if (this.extensionRunner?.contextStrategyId) return false;
     const context = this.liveSessionContext();
     const messages = [...context.messages, ...additionalMessages];
     const budget = this.contextBudget(messages);
@@ -7663,6 +7646,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private automaticCompactionWouldExceedHardLimit(
     additionalMessages: AgentMessage[] = [],
   ): boolean {
+    if (this.extensionRunner?.contextStrategyId) return false;
     const context = this.liveSessionContext();
     const messages = [...context.messages, ...additionalMessages];
     const budget = this.contextBudget(messages);
@@ -7825,6 +7809,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     _signal?: AbortSignal,
   ): Promise<AgentLoopTurnUpdate> {
     let context = this.rebuiltAgentContext();
+    if (this.extensionRunner?.contextStrategyId) {
+      this.pendingModelCompaction = false;
+      return { context };
+    }
     const budget = this.contextBudget(context.messages);
     const hardLimitReached = budget.tokens >= budget.hardLimit;
     if (!this.compactionEnabled) {
@@ -9326,7 +9314,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             break;
           }
           const canRecoverOverflow =
-            this.compactionEnabled &&
+            this.nativeAutoCompaction &&
             overflow &&
             !this.overflowRecoveryAttempted;
           if (canRecoverOverflow) {

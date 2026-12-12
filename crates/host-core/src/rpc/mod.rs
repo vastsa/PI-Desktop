@@ -19,6 +19,7 @@ mod scheduled_tools;
 mod session_configuration;
 mod session_display;
 mod session_restore;
+mod session_storage;
 mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
@@ -31,6 +32,8 @@ mod session_mode_create_tests;
 
 #[cfg(test)]
 mod session_mode_migration_tests;
+#[cfg(test)]
+mod session_storage_tests;
 
 #[cfg(test)]
 mod marketplace_rpc_tests;
@@ -2897,21 +2900,12 @@ async fn handle_request(
             Ok(json!({ "session": session }))
         }
         "session.restoreContext" => {
-            let st = state.lock().await;
-            session_restore::restore_context(&st.db, &params)
+            session_restore::restore_context(&state.lock().await.db, &params)
         }
-        "session.getMetadata" => {
-            let st = state.lock().await;
-            session_restore::get_metadata(&st.db, &params)
-        }
-        "session.get" => {
-            let st = state.lock().await;
-            session_restore::get_session(&st.db, &params)
-        }
-        "session.historyPage" => {
-            let st = state.lock().await;
-            session_restore::history_page(&st.db, &params)
-        }
+        "session.getMetadata" => session_restore::get_metadata(&state.lock().await.db, &params),
+        "session.get" => session_restore::get_session(&state.lock().await.db, &params),
+        "session.historyPage" => session_restore::history_page(&state.lock().await.db, &params),
+        "session.extensionStorage" => session_storage::handle(&state.lock().await.db, &params),
         "todos.get" => {
             let session_id = params
                 .get("sessionId")

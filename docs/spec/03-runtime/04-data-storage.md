@@ -525,7 +525,26 @@ CREATE TABLE kv (
 | `ui` | non-critical UI state the renderer asks the host to keep |
 | `cache` | model-refresh stamps, recent model refs (spec 13 §3) |
 | `plugin:<id>` | per-plugin settings; uninstall = `DELETE WHERE ns = ?` |
+| `extensionStorage:<sessionId>` | trusted-extension session metadata, keyed by SHA-256 of the extension module id (#2879) |
 | `projectMemory` | durable user-authored context keyed by canonical project path; structured values contain `format: "entries-v1"`, visual `entries`, derived `content`, and `updatedAt` |
+
+`session.extensionStorage` is a private sidecar-to-host RPC. The host launch
+binds the session to its enabled extension ids; the SDK supplies both ids, not
+the caller. Host-core requires a live, non-trashed session. Each module has one
+JSON object per session, limited to 128 keys and 256 KiB encoded UTF-8 including
+keys and delimiters. Keys are nonblank, at most 128 UTF-8 bytes, without control
+characters; values are JSON up to 32 containers deep. A missing key yields
+`undefined`, distinct from stored `null`. An over-quota write fails atomically.
+Cancelling the callback stops the wait, not a write already admitted by the host.
+
+This is rebuildable session metadata, not a credential store or a transcript.
+Appends and restarts retain it. Forks start empty because copied messages may
+have different ids. Replacing or truncating history and switching revisions
+invalidate the whole session namespace before replacing the transcript, even
+when ids survive; a failed rewrite may therefore require a rebuild. Session
+deletion (including project removal and plugin trash/purge) clears the namespace.
+No schema change, new tables, transcript format changes or direct plugin SQLite
+access are required.
 
 The app settings JSON optionally stores `showThinking` (boolean) for transcript
 reasoning visibility. It is a portable application preference and synchronizes
