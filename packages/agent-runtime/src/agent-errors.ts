@@ -628,6 +628,14 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
     // about it (#2494).
     return result("CONTEXT_COMPACTION_FAILED", false, { origin: "local" });
   }
+  // The runtime's hard-limit guard throws a plain `CONTEXT_TOO_LARGE: …` Error
+  // when automatic compaction is disabled (#2879). The request was never sent,
+  // and re-sending the identical prompt cannot shrink the context, so the
+  // shared transient retry budget must not claim it. Anchored to the message
+  // start: only our own thrown guard carries this prefix, never provider text.
+  if (/^CONTEXT_TOO_LARGE\b/.test(rawMessage)) {
+    return result("CONTEXT_TOO_LARGE", false, { origin: "local" });
+  }
   // Network failures never carry an HTTP status; probe before status logic so
   // "fetch failed" causes don't fall through to the generic bucket. The cause
   // chain is summarized as a coarse category plus the transport errno, so the
