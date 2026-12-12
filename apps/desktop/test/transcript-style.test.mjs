@@ -761,3 +761,10 @@ test("regenerate history pager and stable revision family are wired", async () =
   assert.match(sharedSource, /revisionRootId\?: string/);
   assert.match(sharedSource, /MessageRevisionSummary/);
 });
+
+test("collapsed turn process and activity bodies honor hidden", () => {
+  assert.match(
+    stylesSource,
+    /\.turn-process-body\[hidden\],\s*\n\.process-activity-body\[hidden\],\s*\n\.tool-activity-collapse\[hidden\]\s*\{\s*display:\s*none;\s*\}/,
+  );
+});
