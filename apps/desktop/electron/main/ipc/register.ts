@@ -355,7 +355,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerGoalsIpc({
     registrar,
     getHost,
-    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
+    continueRun: (sessionId, result) => dependencies.modeServices.runs.continueResumedGoal(sessionId, result),
   });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);

@@ -71,9 +71,14 @@ export type GoalUpdateRequest = {
   maxTokens?: number | null;
 };
 
+/** The idle run returned by a manual Goal resume, before any turn claims it. */
+export type ResumedGoalRun = Pick<ModeRun, "id" | "revision">;
+
 /** `goals.setStatus`. `achieved` and `abandoned` are final. */
 export type GoalSetStatusRequest = {
   sessionId: string;
+  /** Host-only condition for restoring Pause after failed admission. */
+  expectedIdleRun?: ResumedGoalRun;
   status: SessionGoalStatus;
   expectedRevision: number;
 };
@@ -84,7 +89,10 @@ export type GoalSetStatusRequest = {
  * deadline, so Main has to start the next turn, as it does for
  * `modes.control`. An older Host omits it.
  */
-export type GoalSetStatusResult = GoalResult & { continue?: boolean };
+export type GoalSetStatusResult = GoalResult & {
+  continue?: boolean;
+  resumedRun?: ResumedGoalRun | null;
+};
 
 /** `goals.changed` payload; `goal` is null once the session has none. */
 export type GoalChangedEvent = { sessionId: string; goal: SessionGoal | null };

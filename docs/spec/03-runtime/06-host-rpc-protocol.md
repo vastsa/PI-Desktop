@@ -651,6 +651,22 @@ deletes per 60 seconds. P2/P3 methods are not present in protocol v11.
   `message.usage`. The user-facing dashboard is plugin `pi.token-insights`
   (D335 / ADR 0173), not a Settings destination.
 
+### Manual Goal resumption
+
+When `goals.setStatus` resumes a Goal run that has no active turn, Host
+returns `continue: true` and `resumedRun: { id, revision }`. Desktop waits
+for Agent Host admission. On `AGENT_UNAVAILABLE`, retry once after 250 ms
+only if the same Host still owns the unchanged active Goal and running
+Goal run, with no deadline or active turn. An active or queued user turn
+takes precedence. Other failures do not trigger an automatic retry.
+
+On a second unavailable admission, Main requests `goals.setStatus` with
+`status: "paused"`, the resumed Goal's `expectedRevision` and the original
+`resumedRun` as `expectedIdleRun`. Host rejects a stale recovery with
+`GOAL_REVISION_CONFLICT` under the state lock. The Goal bar reports the
+error and refreshes the status. The renderer cannot set the run guard.
+See [manual Goal admission](../../adr/manual-goal-admission.md).
+
 ### Plan and Goal state and approvals
 
 Both contract kinds share these methods; the optional `kind`

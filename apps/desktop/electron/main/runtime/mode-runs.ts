@@ -10,6 +10,8 @@
  * JSON/structured-clone copy (renderer, plugin, remote client) never does.
  */
 import type {
+  GoalResult,
+  GoalSetStatusResult,
   MessageUsage,
   ModeClaimResult,
   ModeControlRequest,
@@ -40,6 +42,9 @@ function isPlainMode(mode: string): boolean {
  * user message; the stage brief in the system prompt carries the details. */
 export const MODE_CONTINUATION_CONTENT =
   "Continue the current stage of the active mode run. Follow the stage brief in the system instructions.";
+
+/** Give a temporarily unavailable Agent Host one chance to accept manual Resume. */
+const MANUAL_RESUME_RETRY_MS = 250;
 
 const continuationOrigins = new WeakMap<object, Exclude<ModeTurnOrigin, "user">>();
 
@@ -322,8 +327,43 @@ export function createModeRunCoordinator(deps: {
      * `goals.setStatus` answered `continue`. That change cleared the goal's
      * deadline, so nothing else starts its next turn.
      */
-    continueResumedGoal(sessionId: string): void {
-      scheduleContinuation(sessionId, "host");
+    async continueResumedGoal(sessionId: string, result: GoalSetStatusResult): Promise<void> {
+      if (deps.isQuitting() || pendingContinuations.has(sessionId)) return;
+      const owner = host();
+      const { goal, resumedRun } = result;
+      // Return admission failures to the Goal bar so it can refresh the
+      // authoritative status. Never enqueue or replay a busy user's turn.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await deps.startContinuation(sessionId, "host", MODE_CONTINUATION_CONTENT);
+          return;
+        } catch (error) {
+          const code = (error as { errorCode?: string })?.errorCode;
+          // An active or queued user turn will continue through settlement.
+          if (code === "AGENT_BUSY") return;
+          if (code !== "AGENT_UNAVAILABLE" || !goal || !resumedRun) throw error;
+          if (attempt === 1) {
+            if (!deps.isQuitting() && deps.getHost() === owner) {
+              await owner.call("goals.setStatus", {
+                sessionId, status: "paused", expectedRevision: goal.revision, expectedIdleRun: resumedRun,
+              });
+            }
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, MANUAL_RESUME_RETRY_MS));
+          if (deps.isQuitting() || deps.getHost() !== owner) throw error;
+          const [{ goal: current }, { run }] = await Promise.all([
+            owner.call<GoalResult>("goals.get", { sessionId }),
+            owner.call<ModeRunResult>("modes.get", { sessionId }),
+          ]);
+          if (
+            deps.isQuitting() || deps.getHost() !== owner ||
+            current?.status !== "active" || current.revision !== goal.revision || current.nextDueAt !== null ||
+            run?.id !== resumedRun.id || run.revision !== resumedRun.revision ||
+            run.modeId !== "goal" || run.state !== "running" || run.activeTurnId
+          ) throw error;
+        }
+      }
     },
 
     /**

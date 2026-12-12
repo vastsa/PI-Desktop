@@ -159,6 +159,15 @@ pub struct SetStatusParams {
     pub session_id: String,
     pub status: GoalStatus,
     pub expected_revision: i64,
+    pub expected_idle_run: Option<ResumedGoalRun>,
+}
+
+/// The exact idle run resumed by a manual status change.
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumedGoalRun {
+    pub id: String,
+    pub revision: i64,
 }
 
 /// Distinguishes an omitted field (`None`) from an explicit `null`

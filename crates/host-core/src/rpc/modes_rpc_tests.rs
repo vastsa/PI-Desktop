@@ -633,6 +633,49 @@ async fn resuming_a_goal_whose_run_no_turn_holds_asks_main_to_continue_it() {
         "but no turn holds it"
     );
     assert_eq!(resumed["continue"], true, "nothing else continues the goal");
+    let resumed_run = json!({"id":run, "revision":current["run"]["revision"]});
+    assert_eq!(resumed["resumedRun"], resumed_run);
+    let mut restore = json!({
+        "sessionId":h.session_id, "status":"paused", "expectedRevision":resumed["goal"]["revision"],
+        "expectedIdleRun":resumed_run
+    });
+    for field in ["id", "revision"] {
+        let mut stale = restore.clone();
+        stale["expectedIdleRun"][field] = if field == "id" {
+            json!("other")
+        } else {
+            json!(0)
+        };
+        let error = h.call("goals.setStatus", stale).await.unwrap_err();
+        assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
+    }
+    let restored = h.call("goals.setStatus", restore.clone()).await.unwrap();
+    assert_eq!(restored["goal"]["status"], "paused");
+    assert_eq!(restored["continue"], false);
+    let retried = h.call("goals.setStatus", json!({
+        "sessionId":h.session_id, "status":"active", "expectedRevision":restored["goal"]["revision"]
+    })).await.unwrap();
+    assert_eq!(retried["continue"], true);
+    restore["expectedRevision"] = retried["goal"]["revision"].clone();
+    restore["expectedIdleRun"] = retried["resumedRun"].clone();
+    let claim = h
+        .call(
+            "modes.claimTurn",
+            json!({
+                "sessionId": h.session_id, "runId": run, "turnId": "t2", "origin": "host",
+                "expectedRevision": retried["resumedRun"]["revision"]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(claim["claimed"], true);
+    let error = h.call("goals.setStatus", restore).await.unwrap_err();
+    assert_eq!(error_code(&error), "GOAL_REVISION_CONFLICT");
+    let goal = h
+        .call("goals.get", json!({"sessionId":h.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(goal["goal"]["status"], "active");
 }
 
 /// A turn that still runs carries the run; its own settlement continues it.
