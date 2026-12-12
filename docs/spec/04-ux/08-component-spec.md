@@ -2126,7 +2126,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Confirmation is scoped to the message text, workspace path, and session; changing
   any of these discards old results and cancels queued work. Newly created
   files are reconsidered when the message remounts or its scope changes, not
-  by polling. Non-ASCII filenames, spaces, and Windows drive/backslash paths
+  by polling. Native Windows Markdown link destinations preserve single
+  backslash separators before punctuation, including `.tmp` and `_reports`
+  directory names. UNC destinations preserve both leading separators and
+  subsequent path separators; doubled separators retain Markdown escape
+  semantics.
+  Non-ASCII filenames, spaces, and Windows drive/backslash paths
   remain whole candidates. An exact absolute path to an existing file outside
   the managed roots verifies like an in-root one (ADR 0339), dotfile folders
   such as `.ssh` included. Home paths stay plain. A Markdown link whose destination is an absolute path

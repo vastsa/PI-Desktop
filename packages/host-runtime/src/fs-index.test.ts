@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { resolveChatFileRef } from "./chat-ref-resolve.js";
 import {
   FS_INDEX_MAX_ENTRIES,
   getWorkspaceFileIndex,
@@ -51,6 +52,11 @@ it("finds a deep file that the truncated snapshot leaves out", async () => {
   expect(index.entries).toHaveLength(FS_INDEX_MAX_ENTRIES);
   expect(index.entries.some((entry) => entry.path === DEEP_SCRIPT)).toBe(false);
 
+  const reference = await resolveChatFileRef("FeatureController.cs", {
+    project: [{ path: root, name: "project", primary: true }],
+  });
+  expect(reference?.relativePath).toBe(DEEP_SCRIPT);
+
   const found = await searchWorkspaceFiles(root, "FeatureController");
   expect(found.truncated).toBe(false);
   expect(found.entries[0]).toEqual({ path: DEEP_SCRIPT, kind: "file" });
@@ -60,13 +66,21 @@ it("finds a deep file that the truncated snapshot leaves out", async () => {
 it("searches a git repository's full listing and keeps its ignore rules", async (ctx) => {
   if (!gitAvailable()) ctx.skip();
   const root = await largeTree("pi-fs-search-git-");
-  await writeFiles(root, ["Generated/FeatureController.cs"]);
+  const deepReport = "deep/nested/reports/archive/report.md";
+  await writeFiles(root, ["Generated/FeatureController.cs", "shallow/report.md", deepReport]);
   await writeFile(join(root, ".gitignore"), "Generated/\n");
   expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
 
   const index = await getWorkspaceFileIndex(root);
   expect(index.truncated).toBe(true);
   expect(index.entries.some((entry) => entry.path === DEEP_SCRIPT)).toBe(false);
+
+  const roots = { project: [{ path: root, name: "project", primary: true }] };
+  expect(index.entries.some((entry) => entry.path === "shallow/report.md")).toBe(true);
+  expect(index.entries.some((entry) => entry.path === deepReport)).toBe(false);
+  expect(await resolveChatFileRef("report.md", roots)).toBeNull();
+  expect((await resolveChatFileRef("FeatureController.cs", roots))?.relativePath).toBe(DEEP_SCRIPT);
+  expect((await resolveChatFileRef("archive/report.md", roots))?.relativePath).toBe(deepReport);
 
   const found = await searchWorkspaceFiles(root, "FeatureController");
   expect(found.truncated).toBe(false);

@@ -3892,29 +3892,37 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-CHAT-shorthand-file-ref-opens-the-matching-file
 
-- **Preconditions**: A project group whose primary folder holds
-  `img/openimage.js`, `src/dir/a.ts`, and a deeper second `dir/a.ts` such as
-  `packages/app/dir/a.ts`, and whose second folder holds `lib/only-here.ts`.
-  The open session's scratch store holds a file with the same leaf name
-  `openimage.js` and one file no project folder has; the attachment store holds
-  an `attachments/<sha256>` blob. The transcript renders assistant markdown.
+- **Preconditions**: A project group whose primary folder has more than 8,000
+  file-index entries and holds `img/openimage.js`, `src/dir/a.ts`, a deeper
+  second `dir/a.ts` such as `packages/app/dir/a.ts`, and a unique deep
+  `FeatureController.cs`; its second folder holds `lib/only-here.ts`. The open
+  session's scratch store holds a file with the same leaf name `openimage.js`
+  and one file no project folder has; the attachment store holds an
+  `attachments/<sha256>` blob. The transcript renders assistant markdown.
 - **Steps**: 1) Prompt a turn whose reply names `openimage.js` as inline code
-  and click it. 2) Prompt a turn that names `dir/a.ts` and click it. 3) Prompt
-  a turn that names the scratch-only file, click it, then do the same for the
-  `attachments/<sha256>` ref. 4) Prompt a turn that names an absolute path to a
-  project file whose leaf name also exists in scratch, and click it. 5) Prompt
-  a turn that names `missing-helper.js` and click it. 6) Prompt a turn that
-  names `only-here.ts` and click it.
+  and click it. 2) Prompt a turn that names `dir/a.ts` and click it, then prompt
+  one that names `app/dir/a.ts` and click it. 3) Prompt a turn that names
+  `FeatureController.cs` and click it. 4) Prompt a turn that names the
+  scratch-only file, click it, then do the same for the `attachments/<sha256>`
+  ref. 5) Prompt a turn that names an absolute path to a project file whose
+  leaf name also exists in scratch, and click it. 6) Prompt a turn that names
+  `missing-helper.js` and click it. 7) Prompt a turn that names `only-here.ts`
+  and click it.
 - **Expected**:
   - Clicking `openimage.js` opens the project's `img/openimage.js`, although the
     scratch store holds a file with that same leaf name: the project is
     searched to exhaustion before the scratch store is considered at all.
   - `dir/a.ts` matches both `src/dir/a.ts` and
     `packages/app/dir/a.ts`, so the shorthand is ambiguous and opens nothing.
-    The exact reference `src/dir/a.ts` opens that path.
-  - A reference the project cannot answer resolves in the session scratch
-    store; one that neither answers resolves in the attachment store, and an
-    `attachments/<sha256>` ref opens that stored blob.
+    The unique suffix `app/dir/a.ts` opens `packages/app/dir/a.ts`, and the
+    exact reference `src/dir/a.ts` opens that path.
+  - `FeatureController.cs` opens its deep workspace path beyond the composer's
+    8,000-entry snapshot.
+  - A reference resolves in the session scratch store only after a complete
+    project listing confirms there is no project match. An incomplete listing
+    remains unresolved even when scratch contains a same-named file. A reference
+    that neither project nor scratch answers resolves in the attachment store,
+    and an `attachments/<sha256>` ref opens that stored blob.
   - An absolute reference that names a real file inside a known root wins
     outright, whichever shorthand would otherwise have matched.
   - `only-here.ts` opens the second folder's `lib/only-here.ts`: the primary
@@ -3934,7 +3942,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (conversation & stream), D (workspace), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered
-  (`apps/desktop/test/chat-ref-resolve.test.mjs`); full UI journey Draft (run
+  (`apps/desktop/test/chat-ref-resolve.test.mjs`,
+  `packages/host-runtime/src/chat-ref-resolve.test.ts`,
+  `packages/host-runtime/src/fs-index.test.ts`); full UI journey Draft (run
   only in a capable environment when this surface changes)
 
 ## E2E-CHAT-spaced-absolute-file-paths
