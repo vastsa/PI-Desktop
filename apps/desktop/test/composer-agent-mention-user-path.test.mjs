@@ -35,7 +35,7 @@ import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 api.composerCommands = async () => ({ commands: [
   { name: "skill:plugin/review", title: "Review", skillId: "plugin/review", kind: "skill" },
-  { name: "compact", title: "Compact", kind: "builtin" },
+  { name: "compact", title: "Compact", kind: "builtin", id: "builtin.agent.compact" },
 ] });
 let catalogReads = 0;
 api.fsIndex = async () => ({ entries: [{ path: "README.md", kind: "file" }, { path: "fixer", kind: "file" }], truncated: false });
@@ -75,7 +75,7 @@ function Fixture({ agentsEnabled }) {
     draft, value: draft.value, draftKey: draft.draftKey, activeSessionId: "s1",
     modelReady: true, sendBlocked: false, pasting: false, activeFileReferences: draft.activeFileReferences,
     t: key => key, invalidateComposerTransforms: noop, queuedPrompts: [], showToast: noop,
-    sendPrompt: async (content, snapshot) => { sent = { content, snapshot }; return true; },
+    sendPrompt: async (content, snapshot, sessionId) => { sent = { content, snapshot, sessionId }; return true; },
     recordHistory: (snapshot, id) => rememberComposerInput(id, snapshot),
   });
   return <>
@@ -189,12 +189,47 @@ window.agentMentionProbe = async () => {
   await settle();
   check(skill()?.title === "/skill:plugin/review" && prompt() === sent.content, "history lost the Skill node");
 
+  const followUp = "Continue the remaining validation checks";
+  const combined = "/compact " + followUp;
+  let compactRequest;
+  let checkpoint = Promise.withResolvers();
+  api.compact = (request) => {
+    compactRequest = request;
+    return checkpoint.promise;
+  };
+  const submitByKeyboard = () => {
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  };
+  sent = undefined;
+  await type(combined);
+  submitByKeyboard();
+  await until(() => compactRequest || sent, "compact submission did not start");
+  check(compactRequest?.sessionId === "s1" && !sent, "the task was sent before compaction");
+  check(draft.value === combined, "the draft was cleared before compaction finished");
+
+  checkpoint.reject(new Error("sidecar RPC timeout: agent.compact"));
+  await until(() => !useAppStore.getState().isRunning, "the compaction timeout did not settle");
+  await settle();
+  check(!sent, "the task was sent after compaction timed out");
+  check(draft.value === combined && editor().textContent === combined,
+    "compaction timeout did not preserve the full composer draft");
+
+  checkpoint = Promise.withResolvers();
+  compactRequest = undefined;
+  submitByKeyboard();
+  await until(() => compactRequest || sent, "retrying the draft did not start compaction");
+  check(compactRequest?.sessionId === "s1" && !sent, "the task was sent before the retry completed");
+  checkpoint.resolve({ accepted: true });
+  await until(() => sent && !draft.value, "the compact follow-up was not submitted");
+  check(sent.content === followUp && sent.snapshot.text === followUp && sent.sessionId === "s1",
+    "the follow-up did not send only the task to the compacted session");
+
   flushSync(() => rootNode.unmount());
   return { passed: true, serialized };
 };
 `;
 
-test("the composer accepts agent and Skill mentions as atomic chips and sends the canonical prompt", {
+test("the composer sends canonical mentions and preserves the follow-up draft on compaction timeout", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-agent-mention-ui-"));

@@ -5,6 +5,7 @@ export const ptBREntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Use /compact seguido de uma instrução para resumir a conversa atual antes de enviar a tarefa.",
       "O Computer use agora funciona no Windows por meio do UI Automation e recorre a entradas reais de mouse e teclado quando um controle não oferece uma ação de acessibilidade.",
       "Clique em uma imagem da conversa para vê-la em um visualizador sobre o chat: percorra as imagens daquela mensagem, amplie com pinça ou com os controles de zoom e mova arrastando ou rolando.",
       "Os agentes podem mostrar capturas de tela e imagens salvas diretamente na conversa, em vez de apenas apontar para o arquivo.",

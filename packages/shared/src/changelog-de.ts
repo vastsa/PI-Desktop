@@ -5,6 +5,7 @@ export const deEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Mit /compact und einer anschließenden Eingabe wird die aktuelle Unterhaltung zusammengefasst, bevor die Aufgabe gesendet wird.",
       "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
       "Klicke auf ein Bild in einer Konversation, um es in einer Lightbox über dem Chat anzusehen: Blättere durch die Bilder dieser Nachricht, zoome per Zwei-Finger-Geste oder Zoom-Schaltflächen und verschiebe per Ziehen oder Scrollen.",
       "Agenten können Screenshots und gespeicherte Bilder direkt in der Konversation anzeigen, statt nur auf die Datei zu verlinken.",

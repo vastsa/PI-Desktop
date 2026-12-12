@@ -5,6 +5,7 @@ export const enEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Run /compact followed by a prompt to compact the current conversation before sending the task.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
       "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",
       "Agents can show screenshots and saved images inline in the conversation instead of only linking to the file.",
