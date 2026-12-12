@@ -1,4 +1,5 @@
 import { clipboard } from "electron";
+import { registerProjectIdentityIpc } from "./project-identity-ipc";
 import { registerSidebarPreferencesIpc } from "./sidebar-preferences-ipc";
 import { readComposerClipboardDirectories } from "../composer-clipboard-directories";
 import { pasteComposerClipboardFiles } from "../composer-file-references";
@@ -259,6 +260,12 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("projects.list");
   });
+  registerProjectIdentityIpc(
+    { handle },
+    // #2664 review (TS2345): pass a getter for the current Host. `host` is
+    // reassigned on every handle call, so resolve it at call time.
+    () => host,
+  );
   handle(IPC.invoke.projectGroupList, async () => {
     if (!host) throw new Error("host unavailable");
     const result = (await host.call("project.groups.list")) as {

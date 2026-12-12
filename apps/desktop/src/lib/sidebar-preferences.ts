@@ -1,20 +1,8 @@
 import type { ProjectWorkspace, SessionSort } from "@pi-desktop/shared";
 export type { SessionSort } from "@pi-desktop/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@pi-desktop/shared";
-
-/** Local copy keeps this pure module runnable in Node's TS test loader. */
-export function normalizeProjectPath(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-  let normalized = value.replace(/\\/g, "/");
-  // Strip the Windows extended-length prefix (`//?/C:/...` → `C:/...`)
-  if (/^\/\/\?\/[A-Za-z]:\//.test(normalized)) {
-    normalized = normalized.slice(4);
-  }
-  // Remove trailing slashes but keep the one after a drive letter (e.g. `C:/`)
-  normalized = normalized.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return normalized || "/";
-}
+import { normalizeProjectPath } from "./project-path.ts";
+export { normalizeProjectPath };
 
 export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";
 export type SessionMeta = {
@@ -126,8 +114,8 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
   if (!object(value)) return {};
   const output: Record<string, ProjectMeta> = {};
   for (const [rawPath, raw] of Object.entries(value)) {
-    const path = normalizeProjectPath(rawPath);
-    if (!path || !object(raw)) continue;
+    const key = normalizeProjectPath(rawPath);
+    if (!key || !object(raw)) continue;
     const item: ProjectMeta = {};
     const name = normalizeProjectName(raw.name);
     const pinned = bool(raw.pinned);
@@ -139,7 +127,7 @@ function cleanProjectMeta(value: unknown): Record<string, ProjectMeta> {
     if (archived !== undefined) item.archived = archived;
     if (collapsed !== undefined) item.collapsed = collapsed;
     if (order !== undefined) item.order = order;
-    if (Object.keys(item).length) output[path] = item;
+    if (Object.keys(item).length) output[key] = item;
   }
   return output;
 }
@@ -149,9 +137,9 @@ function cleanPaths(value: unknown): string[] {
   const output: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const path = normalizeProjectPath(item);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
+    const key = normalizeProjectPath(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     output.push(item.trim());
   }
   return output;
@@ -287,6 +275,14 @@ export function loadSidebarWidth(): number {
 
 export function saveSidebarWidth(value: number): void {
   write(SIDEBAR_WIDTH_KEY, clampSidebarWidth(value));
+}
+
+export function lookupProjectMeta(
+  meta: Record<string, ProjectMeta>,
+  path: string | null | undefined,
+): ProjectMeta | undefined {
+  const key = normalizeProjectPath(path);
+  return key ? meta[key] : undefined;
 }
 
 export function projectIsPinned(path: string, meta: Record<string, ProjectMeta>): boolean {

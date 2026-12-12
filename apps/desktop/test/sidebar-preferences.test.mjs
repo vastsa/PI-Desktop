@@ -566,3 +566,174 @@ test("home switcher collapses aliased paths and follows retained-tab recency", (
   );
   assert.equal(projects.length, 2);
 });
+
+test("load and save keep Windows case variants and remote identities independent", () => {
+  const values = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, String(value));
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+    clear() {
+      values.clear();
+    },
+    key() {
+      return null;
+    },
+    get length() {
+      return values.size;
+    },
+  };
+
+  try {
+    saveSidebarPreferences({
+      sessionMeta: {},
+      projectMeta: {
+        "C:/Software/AI": { name: "Software", pinned: true },
+        "C:/SoftWare/AI": { collapsed: true },
+        "remote-project:alpha": { name: "Alpha" },
+        "remote-project:Alpha": { name: "Alpha case" },
+        'remote::["Host","p1"]': { collapsed: true },
+        'remote::["host","p1"]': { pinned: true },
+      },
+      projectSort: "recent",
+      sessionView: { sort: "recent", archived: false },
+      openProjectPaths: [
+        "C:\\Software\\AI",
+        "C:\\SoftWare\\AI\\",
+        "remote-project:alpha",
+        "remote-project:Alpha",
+      ],
+    });
+
+    const loaded = loadSidebarPreferences();
+    assert.deepEqual(loaded.openProjectPaths, [
+      "C:\\Software\\AI",
+      "C:\\SoftWare\\AI\\",
+      "remote-project:alpha",
+      "remote-project:Alpha",
+    ]);
+    assert.equal(projectIsPinned("C:\\Software\\AI", loaded.projectMeta), true);
+    assert.equal(projectIsPinned("C:\\SoftWare\\AI", loaded.projectMeta), false);
+    assert.equal(projectIsCollapsed("C:/SoftWare/AI", loaded.projectMeta), true);
+    assert.equal(projectIsCollapsed("C:/Software/AI", loaded.projectMeta), false);
+    assert.equal(loaded.projectMeta["C:/Software/AI"].name, "Software");
+    assert.equal(loaded.projectMeta["C:/SoftWare/AI"].collapsed, true);
+    assert.equal(loaded.projectMeta["remote-project:alpha"].name, "Alpha");
+    assert.equal(loaded.projectMeta["remote-project:Alpha"].name, "Alpha case");
+    assert.equal(loaded.projectMeta['remote::["Host","p1"]'].collapsed, true);
+    assert.equal(loaded.projectMeta['remote::["host","p1"]'].pinned, true);
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test("home switcher keeps Windows case variants and remote identities apart", () => {
+  const projects = listSwitcherProjects({
+    openProjectPaths: ["C:\\Software\\AI", "C:\\SoftWare\\AI"],
+    openProjects: [
+      { path: "C:\\Software\\AI", name: "Software" },
+      { path: "C:\\SoftWare\\AI", name: "SoftWare" },
+    ],
+    workspace: { path: "C:/Software/AI", name: "Software" },
+    projectMeta: { "C:/Software/AI": { name: "AI workspace" } },
+    projectSort: "name",
+  });
+
+  assert.equal(projects.length, 2);
+  assert.deepEqual(
+    new Set(projects.map((project) => project.path)),
+    new Set(["C:\\Software\\AI", "C:\\SoftWare\\AI"]),
+  );
+  assert.equal(
+    projects.find((project) => project.path === "C:\\Software\\AI").name,
+    "AI workspace",
+  );
+
+  const remote = listSwitcherProjects({
+    openProjectPaths: ["remote-project:alpha", "remote-project:Alpha"],
+    openProjects: [
+      { path: "remote-project:alpha", name: "alpha" },
+      { path: "remote-project:Alpha", name: "Alpha" },
+    ],
+    projectMeta: {},
+    projectSort: "name",
+  });
+  assert.equal(remote.length, 2);
+  assert.deepEqual(
+    new Set(remote.map((project) => project.path)),
+    new Set(["remote-project:alpha", "remote-project:Alpha"]),
+  );
+});
+
+test("load and save keep case-sensitive local paths independent", () => {
+  const values = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, String(value));
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+    clear() {
+      values.clear();
+    },
+    key() {
+      return null;
+    },
+    get length() {
+      return values.size;
+    },
+  };
+
+  try {
+    saveSidebarPreferences({
+      sessionMeta: {},
+      projectMeta: {
+        "/srv/App": { name: "App upper", pinned: true },
+        "/srv/app": { name: "App lower", collapsed: true },
+      },
+      projectSort: "recent",
+      sessionView: { sort: "recent", archived: false },
+      openProjectPaths: ["/srv/App", "/srv/app"],
+    });
+
+    const loaded = loadSidebarPreferences();
+    assert.deepEqual(loaded.openProjectPaths, ["/srv/App", "/srv/app"]);
+    assert.equal(loaded.projectMeta["/srv/App"].name, "App upper");
+    assert.equal(loaded.projectMeta["/srv/app"].name, "App lower");
+    assert.equal(projectIsPinned("/srv/App", loaded.projectMeta), true);
+    assert.equal(projectIsPinned("/srv/app", loaded.projectMeta), false);
+    assert.equal(projectIsCollapsed("/srv/app", loaded.projectMeta), true);
+    assert.equal(projectIsCollapsed("/srv/App", loaded.projectMeta), false);
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test("home switcher keeps case-sensitive local paths apart", () => {
+  const projects = listSwitcherProjects({
+    openProjectPaths: ["/srv/App", "/srv/app"],
+    openProjects: [
+      { path: "/srv/App", name: "App" },
+      { path: "/srv/app", name: "app" },
+    ],
+    projectMeta: {},
+    projectSort: "name",
+  });
+  assert.equal(projects.length, 2);
+  assert.deepEqual(
+    new Set(projects.map((project) => project.path)),
+    new Set(["/srv/App", "/srv/app"]),
+  );
+});

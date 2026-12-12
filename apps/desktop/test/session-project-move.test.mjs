@@ -103,9 +103,12 @@ test("sidebar sessions drag onto project groups without a menu fallback", () => 
   assert.doesNotMatch(sidebar, /nav\.moveToProject/);
   assert.match(sidebar, /disabled: Boolean\(runningSessions\[session\.id\]\)/);
   // A drag inside the same project group must not offer itself as a target.
+  // The guard resolves through the Host identity key (#2664 review): a
+  // session restored under an alias spelling must not be treated as a
+  // cross-group move for the merged entry.
   assert.match(
     sidebar,
-    /normalizeProjectPath\(dragged\.projectPath\) === entry\.key/,
+    /projectEntryKey\(resolveProjectIdentity\(dragged\.projectPath, hostIdentities\), dragged\.projectPath\) === entry\.key/,
   );
 });
 

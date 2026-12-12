@@ -83,10 +83,15 @@ test("sidebar hover refreshes the active project branch without activating a pro
   assert.match(sidebarSource, /projectEntriesByPath\.get\(normalizedProjectPath \?\? ""\)/);
 });
 
-test("closed projects are not recreated from historical sidebar sessions", () => {
+test("closed projects are not recreated from historical sidebar sessions", async () => {
   assert.doesNotMatch(sidebarSource, /add\(session\.projectPath\)/);
-  assert.match(sidebarSource, /const entry = byPath\.get\(sessionPath\)/);
-  assert.match(sidebarSource, /if \(entry\) entry\.sessions\.push\(session\)/);
+  // The grouping (and its closed-project guard) lives in the builder module.
+  const entriesSource = await readFile(
+    new URL("../src/lib/sidebar-project-entries.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(entriesSource, /const entry = byKey\.get\(key\)/);
+  assert.match(entriesSource, /if \(entry\) entry\.sessions\.push\(session\)/);
 });
 
 test("project new-session creation uses one store-owned navigation transaction", () => {

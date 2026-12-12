@@ -1,6 +1,13 @@
 import { RemoteProjectGroups } from "./remote/RemoteProjectGroups";
 import { groupRemoteProjectSessions } from "../lib/remote-project-catalog";
-import { compareProjectGroups } from "../lib/project-order";
+import {
+  buildProjectEntries,
+  collectProjectIdentityInputs,
+  parseHostProjectIdentities,
+  projectEntryKey,
+  type ProjectEntry,
+} from "../lib/sidebar-project-entries";
+import { resolveProjectIdentities } from "../lib/project-identities-ipc";
 import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
 import {
   useCallback,
@@ -35,8 +42,10 @@ import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
   normalizeProjectPath,
+  resolveProjectIdentity,
   sessionArchived,
   sessionPinned,
+  type HostProjectIdentity,
 } from "../lib/sidebar-session-groups";
 import {
   updateProjectSessionExpansion,
@@ -72,10 +81,11 @@ import {
 } from "./ProjectRunIndicator";
 import { formatSessionLink, sidebarModuleVisible } from "@pi-desktop/shared";
 import type { SessionSummary } from "@pi-desktop/shared";
-import type {
-  ProjectMeta,
-  ProjectSort,
-  SessionSort,
+import {
+  lookupProjectMeta,
+  type ProjectMeta,
+  type ProjectSort,
+  type SessionSort,
 } from "../lib/sidebar-preferences";
 import {
   clampSidebarWidth,
@@ -132,19 +142,6 @@ import {
   IconX,
 } from "./icons";
 
-type ProjectEntry = {
-  path: string;
-  displayPath?: string;
-  key: string;
-  name: string;
-  sessions: SessionSummary[];
-  open: boolean;
-  active: boolean;
-  meta: ProjectMeta;
-  /** Best-effort git branch from the project workspace, if known. */
-  branch?: string;
-};
-
 /** Private MIME so a sidebar session drag is never mistaken for an OS file drop. */
 const SESSION_DRAG_MIME = "application/x-pi-desktop-session";
 
@@ -194,7 +191,7 @@ function projectMetaFor(
   path: string,
   projectMeta: Record<string, ProjectMeta>,
 ): ProjectMeta {
-  return projectMeta[normalizeProjectPath(path) || path] ?? projectMeta[path] ?? {};
+  return lookupProjectMeta(projectMeta, path) ?? {};
 }
 
 function projectDomId(path: string): string {
@@ -513,7 +510,6 @@ export function Sidebar({
   const displaySessionSort: Exclude<SessionSort, "manual"> =
     sessionSort === "manual" ? "recent" : sessionSort;
   const displayProjectSort: ProjectSort = projectSort;
-  const activeProjectPath = normalizeProjectPath(activeProjectPathState ?? workspace?.path);
   const selectedSessionId = selectingSessionId ?? activeSessionId;
   const openProjectPaths = useMemo(
     () =>
@@ -733,85 +729,83 @@ export function Sidebar({
     [pinnedSessions],
   );
 
-  const projectEntries = useMemo(() => {
-    const byPath = new Map<string, ProjectEntry>();
-    const add = (rawPath: string, name?: string, branch?: string, open = false) => {
-      const normalized = normalizeProjectPath(rawPath);
-      if (!normalized) return;
-      const existing = byPath.get(normalized);
-      if (existing) {
-        existing.open ||= open;
-        if (name && existing.name === projectName(existing.path)) existing.name = name;
-        if (branch && !existing.branch) existing.branch = branch;
-        return;
-      }
-      const meta = projectMetaFor(rawPath, projectMeta);
-      byPath.set(normalized, {
-        path: rawPath,
-        displayPath: openProjects.find((project) => normalizeProjectPath(project.path) === normalized)?.remote?.path
-          ?? (normalizeProjectPath(workspace?.path) === normalized ? workspace?.remote?.path : undefined),
-        key: normalized,
-        name: projectName(rawPath, meta.name ?? name),
-        sessions: [],
-        open,
-        active: normalized === activeProjectPath,
-        meta,
-        branch,
-      });
-    };
-    for (const path of openProjectPaths) {
-      const record = openProjects.find(
-        (project) => normalizeProjectPath(project.path) === path,
-      );
-      add(path, record?.name, record?.branch, true);
+  // Host-confirmed project identities for the raw sidebar spellings. Main
+  // resolves each spelling natively (realpath) and matches it against the
+  // projects table, so two case-variant spellings of one directory share a
+  // project id while distinct case-sensitive directories stay apart; the
+  // renderer never folds case itself.
+  const [hostIdentities, setHostIdentities] = useState<HostProjectIdentity[]>([]);
+  const identityInputs = useMemo(
+    () =>
+      collectProjectIdentityInputs(openProjectPaths, workspace?.path, filtered),
+    [openProjectPaths, workspace?.path, filtered],
+  );
+  // The identity request is keyed on a stable string of deduplicated,
+  // Windows-shaped spellings (#2664 review): session-store updates that keep
+  // the same spelling set no longer re-issue ceil(N/256) sequential requests,
+  // and POSIX paths (whose results Main discards) never leave the renderer.
+  const identityInputKey = useMemo(() => identityInputs.join("\n"), [identityInputs]);
+  useEffect(() => {
+    if (!identityInputKey) {
+      setHostIdentities([]);
+      return;
     }
-    if (workspace?.path) add(workspace.path, workspace.name, workspace.branch, true);
-    for (const session of filtered) {
-      const sessionPath = normalizeProjectPath(session.projectPath);
-      if (!sessionPath) continue;
-      // A closed project remains discoverable in Projects, but its historical
-      // sessions must not recreate a sidebar tab that the user just closed.
-      const entry = byPath.get(sessionPath);
-      if (entry) entry.sessions.push(session);
-    }
-    const result = [...byPath.values()].filter(
-      (entry) => showArchived || !entry.meta.archived,
+    const inputs = identityInputKey.split("\n");
+    let cancelled = false;
+    void resolveProjectIdentities(inputs).then(
+      (resolved) => {
+        if (cancelled) return;
+        setHostIdentities(parseHostProjectIdentities(resolved.identities));
+      },
+      (error: unknown) => {
+        // Never silently swallow a failed identity request (#2664 review).
+        console.warn("[sidebar] project identity resolution failed", error);
+        if (!cancelled) setHostIdentities([]);
+      },
     );
-    for (const entry of result) entry.sessions.sort(compareSessions);
-    result.sort((a, b) =>
-      compareProjectGroups(
-        {
-          key: a.key,
-          name: a.name,
-          sessions: a.sessions,
-          archived: a.meta.archived,
-          pinned: a.meta.pinned,
-          manualOrder: a.meta.order,
-        },
-        {
-          key: b.key,
-          name: b.name,
-          sessions: b.sessions,
-          archived: b.meta.archived,
-          pinned: b.meta.pinned,
-          manualOrder: b.meta.order,
-        },
-        displayProjectSort,
+    return () => { cancelled = true; };
+  }, [identityInputKey]);
+
+  // Raw active-project spelling; the entry key below resolves it through the
+  // same Host identity the entries merge on, so an alias-restored project
+  // keeps its active marker and its sessions.
+  const activeProjectKey = useMemo(
+    () =>
+      projectEntryKey(
+        resolveProjectIdentity(activeProjectPathState ?? workspace?.path, hostIdentities),
+        activeProjectPathState ?? workspace?.path,
       ),
-    );
-    return result;
-  }, [
-    filtered,
-    openProjectPaths,
-    openProjects,
-    workspace,
-    activeProjectPath,
-    projectMeta,
-    showArchived,
-    displayProjectSort,
-    sessionMeta,
-    compareSessions,
-  ]);
+    [activeProjectPathState, workspace?.path, hostIdentities],
+  );
+
+  const projectEntries = useMemo(
+    () =>
+      buildProjectEntries({
+        openProjectPaths,
+        openProjects,
+        workspace,
+        activeRawPath: activeProjectPathState ?? workspace?.path,
+        sessions: filtered,
+        projectMeta,
+        showArchived,
+        displayProjectSort,
+        compareSessions,
+        hostIdentities,
+      }),
+    [
+      filtered,
+      openProjectPaths,
+      openProjects,
+      workspace,
+      activeProjectPathState,
+      projectMeta,
+      showArchived,
+      displayProjectSort,
+      sessionMeta,
+      compareSessions,
+      hostIdentities,
+    ],
+  );
 
   // Look up project entries by normalized path so session rows can fetch the
   // workspace name (and any other project metadata) for the hover card.
@@ -1186,7 +1180,10 @@ export function Sidebar({
   const selectProject = async (path: string): Promise<boolean> => {
     const normalized = normalizeProjectPath(path);
     if (!normalized) return false;
-    if (normalized === activeProjectPath) return true;
+    // Compare through the same Host-confirmed identity the entries merge on:
+    // an alias spelling of the active project must not re-activate it.
+    const identity = resolveProjectIdentity(path, hostIdentities);
+    if (projectEntryKey(identity, path) === activeProjectKey) return true;
     try {
       return Boolean(await activateProject(path));
     } catch (error) {
@@ -1257,7 +1254,7 @@ export function Sidebar({
 
   const setCollapsed = (path: string, value: boolean) => {
     const normalized = normalizeProjectPath(path) || path;
-    setProjectCollapsed(normalized, value);
+    setProjectCollapsed(path, value);
     if (value) {
       setExpandedProjectSessions((previous) =>
         updateProjectSessionExpansion(previous, normalized, false),
@@ -1301,11 +1298,17 @@ export function Sidebar({
   const archiveSession = async (session: SessionSummary) => {
     const archived = sessionArchived(session, sessionMeta[session.id]);
     const wasActive = activeSessionId === session.id;
+    // The scope lookup goes through the Host identity key (#2664 review), so
+    // a session restored under an alias spelling finds its merged entry even
+    // though the raw spelling differs from the canonical entry key.
+    const sessionProjectKey = session.projectPath
+      ? projectEntryKey(resolveProjectIdentity(session.projectPath, hostIdentities), session.projectPath)
+      : null;
     const next =
       !archived && wasActive
-        ? session.projectPath
+        ? sessionProjectKey
           ? projectEntries
-              .find((entry) => entry.key === normalizeProjectPath(session.projectPath))
+              .find((entry) => entry.key === sessionProjectKey)
               ?.sessions.find(
                 (item) =>
                   item.id !== session.id &&
@@ -1355,7 +1358,9 @@ export function Sidebar({
     const wasActive = activeSessionId === session.id;
     const sameScope = session.projectPath
       ? projectEntries.find(
-          (entry) => entry.key === normalizeProjectPath(session.projectPath),
+          (entry) =>
+            entry.key ===
+            projectEntryKey(resolveProjectIdentity(session.projectPath, hostIdentities), session.projectPath),
         )?.sessions ?? []
       : temporarySessions;
     const next = wasActive
@@ -2049,7 +2054,7 @@ export function Sidebar({
     const sessionId = sessionIdForDragOver(event.dataTransfer, draggingSessionId);
     if (!sessionId) return;
     const dragged = sessions.find((item) => item.id === sessionId);
-    if (!dragged || normalizeProjectPath(dragged.projectPath) === entry.key) return;
+    if (!dragged || projectEntryKey(resolveProjectIdentity(dragged.projectPath, hostIdentities), dragged.projectPath) === entry.key) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     setDropProjectKey(entry.key);
@@ -2131,7 +2136,7 @@ export function Sidebar({
     const temporary = options?.temporary ?? !normalizedProjectPath;
     const owningProject = options?.global && normalizedProjectPath
       ? projectEntriesByPath.get(normalizedProjectPath)?.name
-        ?? projectName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
+        ?? projectName(session.projectPath ?? normalizedProjectPath, projectMetaFor(session.projectPath ?? normalizedProjectPath, projectMeta).name)
       : t("nav.hoverCardTemporarySpace");
     const active = page === "chat" && selectedSessionId === session.id;
     const deleting = deletingSessionIds.has(session.id);
@@ -2801,10 +2806,7 @@ export function Sidebar({
             editProjectEntry(editProjectFor, group.name);
             // A promoted primary owns the group name from now on, so the entry
             // that opens there later already carries it.
-            if (
-              normalizeProjectPath(editProjectFor.path) !==
-              normalizeProjectPath(group.primaryPath)
-            ) {
+            if (normalizeProjectPath(editProjectFor.path) !== normalizeProjectPath(group.primaryPath)) {
               renameProject(group.primaryPath, group.name);
             }
           }}
