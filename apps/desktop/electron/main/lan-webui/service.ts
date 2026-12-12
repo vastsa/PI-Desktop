@@ -19,14 +19,24 @@ function actionError(error: unknown): string {
   return (error as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "PORT_IN_USE" : "FAILED";
 }
 
-/** Bindable LAN address candidates: IPv4 private and RFC 6598 CGNAT ranges only. */
-function isBindableAddress(entry: NetworkInterfaceInfo): boolean {
-  if (entry.family !== "IPv4") return false;
+/**
+ * The bindable candidate address for an interface entry, or null when the
+ * entry is not a non-publicly-routable address: IPv4 RFC 1918 private ranges,
+ * the RFC 6598 shared/CGNAT range, and IPv6 ULA (fc00::/7).
+ */
+function bindableAddress(entry: NetworkInterfaceInfo): string | null {
+  if (entry.family === "IPv6") {
+    // RFC 4193 unique local addresses (fc00::/7); strip the zone index (fe80::1%eth0).
+    const literal = entry.address.split("%")[0];
+    const firstGroup = Number.parseInt(literal.split(":")[0] || "0", 16);
+    return (firstGroup & 0xfe00) === 0xfc00 ? literal : null;
+  }
+  if (entry.family !== "IPv4") return null;
   const [a, b] = entry.address.split(".").map(Number);
   const isPrivate = a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
   // RFC 6598 shared address space (100.64.0.0/10), used by Tailscale/Netbird/WireGuard tunnels.
   const isShared = a === 100 && b! >= 64 && b! <= 127;
-  return isPrivate || isShared;
+  return (isPrivate || isShared) ? entry.address : null;
 }
 
 export function listLanInterfaces(source = networkInterfaces()): LanInterface[] {
@@ -34,7 +44,8 @@ export function listLanInterfaces(source = networkInterfaces()): LanInterface[] 
   for (const [name, entries] of Object.entries(source)) {
     for (const entry of entries ?? []) {
       if (entry.internal) continue;
-      if (isBindableAddress(entry)) result.push({ address: entry.address, name });
+      const address = bindableAddress(entry);
+      if (address !== null) result.push({ address, name });
     }
   }
   result.push({ address: "127.0.0.1", name: "loopback" });

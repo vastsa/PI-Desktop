@@ -33,12 +33,13 @@ numbers refer to the [WebUI acceptance catalog](../06-delivery/e2e/live-and-remo
 ## 2. Enable, pair and leave (W01, W06)
 
 1. On Desktop, **Settings → System → LAN WebUI** shows the service off on a
-   fresh install. The user chooses an IPv4 interface address (or loopback)
-   from the candidates: RFC 1918 private ranges plus the RFC 6598 shared/CGNAT
-   range 100.64.0.0/10 (WireGuard tunnels such as Tailscale/Netbird), and
-   port, and sees the exact origin after starting. Bind only the selected
-   address; never fall back to a wildcard, another adapter, or public
-   exposure. IPv6-only networks are outside this first release.
+   fresh install. The user chooses an interface address (or loopback) from the
+   candidates: RFC 1918 private ranges, the RFC 6598 shared/CGNAT range
+   100.64.0.0/10 (WireGuard tunnels such as Tailscale/Netbird), and RFC 4193
+   IPv6 unique local addresses (fc00::/7), plus a port, and sees the exact
+   origin after starting. Bind only the selected address; never fall back to a
+   wildcard, another adapter, or public exposure. Global unicast IPv6 and
+   link-local interfaces stay out of scope.
 2. **Transport decision (product owner, 2026-11-25): plain HTTP on the LAN; no
    certificate or HTTPS validation in the MVP.** Traffic on the local network is
    therefore not encrypted, and the settings copy says so. In place of TLS the

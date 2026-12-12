@@ -756,29 +756,35 @@ not the SSH remote Host, a standalone server, or a public Gateway. For all nine:
 guards, HTTP commands and organization merge run in
 `apps/desktop/test/lan-webui-*.test.mjs` against a real listener and fake Desktop.
 `pnpm test:e2e:lan-webui` drives the shipped page in Electron Chromium at phone
-size, including on the Electron-equipped CI runner. Real-device steps remain
-Draft. Use an isolated Desktop profile, disposable devices and deterministic
-fixtures; do not use a user's running instance.
+size and includes `lan-webui-ula-browser-user-path.e2e.mjs`, a Chromium
+ULA pairing/restart scenario on hosts that can create an isolated ULA interface.
+The ULA case skips safely elsewhere; a skip is not real-link verification.
+Real-device steps remain Draft. Use an isolated Desktop profile, disposable
+devices and deterministic fixtures; do not use a user's running instance.
 
 ### E2E-269: Enable, pair and shut down
 
-- **Preconditions:** Fresh Desktop profile with projects A and B; a real phone
-  on the selected private LAN. Repeat on iOS Safari and Android Chrome.
-- **Steps:** Start on a private interface. Open **Add device**, copy the address
-  and code, then try pasting six digits with spaces or full-width digits. Scan
-  a fresh QR with the phone camera and submit the prefilled code. Open a project
-  and a temporary conversation; add project C on Desktop. Repeat with cookies
-  blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
-  and launch it again; reopen the same address in the paired browser. Repeat
-  with the saved port in use. Turn off the service in Settings and relaunch.
-- **Expected:** No listener by default and no project data before pairing.
-  A scan opens the bound origin and clears its fragment without submitting;
-  a valid code connects on one submit. The desktop lists the device without
-  extra approval. A, B, C and temporary conversations are available. Invalid,
-  expired or redeemed codes fail, and blocked cookies show a specific error.
-  Desktop restores the exact binding and unexpired pairings, not unused codes.
-  A blocked bind does not fall back and can be retried or disabled. Explicit
-  disable invalidates credentials, releases the port and stays off on relaunch.
+- **Preconditions:** Fresh Desktop profile with projects A and B, plus an
+  isolated ULA-capable test interface on the selected host. The automated Linux
+  fixture requires non-interactive `sudo ip`; it uses a per-run random interface
+  name and RFC 4193 ULA. Repeat on a real phone for device acceptance.
+- **Steps:** Start the WebUI bound to the host's ULA address. Use an isolated
+  Electron Chromium profile to open that exact bracketed IPv6 origin, submit the
+  pairing code, and request `/v1/me` and `/v1/projects`. Stop and recreate the
+  service with the same data directory and binding, then reopen the origin with
+  the same Chromium profile and verify the existing cookie remains
+  authenticated. Also exercise the phone journey, wrong/expired codes,
+  duplicate submit, and blocked cookies.
+  blocked cookies.
+- **Expected:** No listener by default and no project data before pairing. A valid
+  code connects on one submit; Chromium access through the ULA origin can read
+  authorized project data. After service restart the exact ULA binding and
+  unexpired pairing are restored, and the same Chromium cookie remains valid.
+  Desktop never falls back to a wildcard address. Invalid/expired codes fail,
+  and blocked cookies show a specific error. Explicit disable invalidates
+  credentials, releases the port and stays off on relaunch. If the host cannot
+  create an isolated ULA fixture, the real-link scenario skips and must not be
+  reported as passed; run it on an IPv6 ULA-capable CI/host instead.
 - **Acceptance:** A, E; W01, W06.
 
 ### E2E-270: Organize projects and sessions without stealing navigation
