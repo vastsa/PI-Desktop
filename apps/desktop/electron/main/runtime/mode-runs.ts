@@ -318,6 +318,15 @@ export function createModeRunCoordinator(deps: {
     },
 
     /**
+     * The Host resumed the session's goal run and no turn holds it:
+     * `goals.setStatus` answered `continue`. That change cleared the goal's
+     * deadline, so nothing else starts its next turn.
+     */
+    continueResumedGoal(sessionId: string): void {
+      scheduleContinuation(sessionId, "host");
+    },
+
+    /**
      * After a run closed, the Host left the session on the run's `returnTo`
      * without a snapshot (#2204). Hand it that mode's current definition, or
      * let it fall back to Agent when the mode no longer exists. Returns

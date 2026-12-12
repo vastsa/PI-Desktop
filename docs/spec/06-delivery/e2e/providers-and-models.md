@@ -1757,6 +1757,9 @@ with only Host API controlled. Running-turn configuration remains queued.
      mappings.
   6. On an unrecognized relay, discover and look up Sonnet 4.5 by its exact
      IDs with the owner records absent; repeat after a catalog refresh.
+  7. Sign in to the ChatGPT fixture and discover `gpt-6.3-astra` from a versioned
+     `/codex/models` response. Select Astra for OpenAI and ChatGPT, then send a
+     turn at `max` thinking through each real adapter to intercepted HTTP.
 - **Expected**: models.dev fields prefill known model bindings and remain the
   published metadata source. Provider keys are never included in the fixed
   models.dev request. Custom IDs without metadata retain generic defaults.
@@ -1768,6 +1771,10 @@ with only Host API controlled. Running-turn configuration remains queued.
   relay without borrowing prices or routing, inventing variants, or adding IDs
   to a named provider's model list. Current catalog matches and endpoint-reported
   limits still take precedence.
+  GPT-6.3 Astra is offered when the account lists it. Both routes send the exact
+  model ID and `max` effort without offering `off` or `minimal`. The OpenAI API
+  shows its published 1.05M token window and the native ChatGPT deployment
+  shows its 272k default window.
 - **Specs linked**: `03-runtime/11-provider-model-system.md` §6.2 and §8a,
   `03-runtime/13-model-catalog-and-selection.md` §11.1–§12, ADR 0134
 - **Acceptance**: B (model config), C (conversation & stream), Security
