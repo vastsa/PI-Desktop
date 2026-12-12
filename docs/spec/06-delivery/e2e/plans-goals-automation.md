@@ -856,3 +856,15 @@ invalid identity metadata and absent-plugin fallback.
   real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
   positive/negative parsing and desktop catalog/coordinator coverage are also
   automated.
+
+## E2E-GOAL-pause-after-due-poll
+
+1. Checkpoint two Goals with a delay. Finish their turns and let both
+   deadlines pass. Hold the first continuation after Desktop has polled both.
+2. Pause the second Goal and wait for confirmation. Release the first.
+   Verify only the first starts. The second Goal and run stay paused, the
+   deadline stays empty and another poll starts no turn.
+3. Repeat with a changed deadline on the same run and revision. A stale
+   dispatch, retry, pause or clear must leave the new deadline intact.
+4. Let a current checkpoint become due. Reject its first dispatch as busy,
+   then allow it. Verify one accepted continuation and a cleared deadline.
