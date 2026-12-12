@@ -767,7 +767,10 @@ or kept below the safe budget, the user row and an assistant error remain
 durable and no provider request starts. That `CONTEXT_COMPACTION_FAILED` error
 is classified as local (`details.origin: "local"`), so it carries no stream
 timings or HTTP status from an earlier request, and its message names the
-checkpoint failure that caused it.
+checkpoint failure that caused it. The hard-limit guard thrown when automatic
+compaction is disabled (`CONTEXT_TOO_LARGE: …`) is classified the same way:
+terminal and local, so the transient retry budget cannot re-send a prompt that
+cannot shrink (issue #2879).
 Provider-reported context overflow is the last recovery layer: omit the failed
 assistant from model context, compact once, and retry once. A second overflow
 remains terminal and is reported as `CONTEXT_TOO_LARGE`: the error classifier
