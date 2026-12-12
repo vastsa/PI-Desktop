@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
+and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
+actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
+Run with the built native Host and isolated scratch profile; no real providers.
+
 ---
 
 ## 2. Non-goals

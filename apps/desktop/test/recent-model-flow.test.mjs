@@ -20,8 +20,8 @@ test("only accepted message submission updates recent models and new-chat inheri
   const configure = modelId => useAppStore.getState().configureActiveSession({ mode: "agent", providerId: "p", modelId, thinkingLevel: "off" });
   let nextId = 0;
   t.mock.method(api, "createSession", async config => ({ session: { ...config, id: `s${++nextId}`, title: "Existing conversation", messages: [] } }));
-  t.mock.method(api, "configureSession", async (id, config) => ({ session: {
-    ...useAppStore.getState().sessions.find(session => session.id === id), ...config, id,
+  t.mock.method(api, "configureSessionModel", async (id, model) => ({ session: {
+    ...useAppStore.getState().sessions.find(session => session.id === id), ...model, id,
   } }));
   t.mock.method(api, "prompt", async () => ({}));
   await configure("b");

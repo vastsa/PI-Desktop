@@ -29,7 +29,7 @@ pub(super) async fn handle(
         .get("deleteGroup")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let st = state.lock().await;
+    let mut st = state.lock().await;
     let primary_path = st
         .db
         .stored_project_path(raw_path)
@@ -167,7 +167,7 @@ pub(super) async fn handle(
     // database transaction has committed.
     for id in &deleted_session_ids {
         crate::transcripts::remove_session_files(st.db.data_dir(), id);
-        drop_session_side_data(&st, id);
+        drop_session_side_data(&mut st, id);
     }
 
     Ok(json!({

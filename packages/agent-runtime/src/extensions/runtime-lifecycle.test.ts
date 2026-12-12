@@ -328,8 +328,8 @@ it("correlates provider request and response hooks with a local contextRequestId
     await runtime.loadTrustedExtensions();
     const rt = runtime as any;
     const notePayloadReplacement = vi.fn();
-    const first = rt.withExtensionProviderHooks({}, rt.model, notePayloadReplacement);
-    const second = rt.withExtensionProviderHooks({}, rt.model, notePayloadReplacement);
+    const first = rt.withExtensionProviderHooks({}, rt.model, rt.provider, notePayloadReplacement);
+    const second = rt.withExtensionProviderHooks({}, rt.model, rt.provider, notePayloadReplacement);
     const firstPayload = await first.onPayload({ step: "one" }, rt.model);
     const secondPayload = await second.onPayload({ step: "two" }, rt.model);
     expect(firstPayload).toEqual({ step: "one", chain: ["h1", "h2"] });

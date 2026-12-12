@@ -77,7 +77,7 @@ function stateHarness(state) {
 test("durable user acknowledgement reconciles active, cached and background rows across reselects", () => {
   for (const activeSessionId of ["native-pi:fixture", "desktop-session"]) {
     const id = "native-pi:fixture";
-    const state = { activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
+    const state = { agentStatuses: {}, activeSessionId, messages: [user("optimistic-1"), user("optimistic-2")], retainedTranscripts: { [id]: [user("optimistic-1"), user("optimistic-2")] } };
     const runtime = {
       liveSessionTranscripts: new Set(), sessionTranscriptCache: new Map([[id, [...state.messages]]]),
       cacheSessionTranscript: (key, rows) => runtime.sessionTranscriptCache.set(key, rows),
@@ -542,6 +542,7 @@ test("native terminal events re-key exactly the provisional row they name", asyn
   const state = {
     activeSessionId: id,
     messages: [provisional, otherStream],
+    agentStatuses: {},
     retainedTranscripts: { [id]: [provisional, otherStream] },
     runningSessions: { [id]: true },
     isRunning: true,

@@ -951,6 +951,10 @@ export const api = {
       sessionId,
       projectPath,
     }).then((result) => ({ ...result, session: normalizeSession(result.session) })),
+  configureSessionModel: (id: string, config: import("@pi-desktop/shared").SessionModelConfiguration) =>
+    invoke<{ session: SessionSummary; modelSwitch?: import("@pi-desktop/shared").ModelSwitchStatus }>(
+      IPC.invoke.sessionConfigureModel, id, config,
+    ).then(result => ({ ...result, session: normalizeSession(result.session) })),
   configureSession: (
     id: string,
     config: Pick<SessionSummary, "mode" | "providerId" | "modelId"> &

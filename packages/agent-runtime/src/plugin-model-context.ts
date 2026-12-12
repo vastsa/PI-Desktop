@@ -1,4 +1,6 @@
-import type { Message, UserMessage } from "@earendil-works/pi-ai";
+import { LocalRequestError, type Api, type Message, type Model, type TranscriptContext, type UserMessage } from "@earendil-works/pi-ai";
+import { contextBudgetLimitsFor } from "./context-budget.js";
+import { estimateOutputCapInputTokens } from "./output-cap.js";
 
 export type ReadPluginModelContext = (input: {
   sessionId: string;
@@ -38,4 +40,15 @@ export function withPluginModelContext(messages: Message[], value: unknown): Mes
     ],
   };
   return result;
+}
+
+/** Check the actual augmented adapter context on every attempt. */
+export function preparePluginModelContext(model: Model<Api>, context: TranscriptContext, contributions: unknown): TranscriptContext {
+  const messages = withPluginModelContext(context.messages, contributions);
+  if (messages === context.messages) return context;
+  const input = { ...context, messages };
+  if (estimateOutputCapInputTokens(input, model) >= contextBudgetLimitsFor(model).hardLimit) {
+    throw new LocalRequestError("context-validation", { cause: new RangeError("Plugin context exceeds the model context budget") });
+  }
+  return input;
 }

@@ -587,6 +587,7 @@ type AgentStatus = {
  isRunning: boolean;
  currentTurnId?: string;
  modelId?: string;
+ modelSwitch?: ModelSwitchStatus;
  pendingToolConfirmations: number;
  activity?: AgentActivity;
 };
@@ -976,6 +977,17 @@ matches the finishing session. Window creation, renderer reload, and renderer
 process loss clear the hint before any later terminal event is evaluated.
 
 ## 7. Session API
+
+`pi-desktop/session/configureModel` takes `(id, { providerId, modelId,
+thinkingLevel? })` and returns `{ session: SessionSummary, modelSwitch?:
+ModelSwitchStatus }`. Desktop Main saves the model preference via
+[`session.configureModel`](06-host-rpc-protocol.md) before attempting to stage
+it on the active Desktop sidecar. The optional status identifies the durable
+`turnId`, selection `version`, `providerId`, `modelId`, and effective
+`thinkingLevel`. Its `state` is `queued | applied | failed | unknown`, with an
+optional `error` message. The `status` event carries the same tuple. `applied`
+means the main request reached the adapter. If delivery cannot be confirmed,
+Main checks the current runtime status without resending the selection.
 
 ```ts
 type SessionSummary = {

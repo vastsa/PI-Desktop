@@ -813,13 +813,13 @@ its own (ADR 0299).
   may still use `page = "chat"`
 - Mode is session-scoped and persisted with session metadata
 - Thinking level is session-scoped and persisted with session metadata
-- Host configuration is mutable only while the session is idle. The renderer
-  keeps mode/provider/model/thinking/permission controls editable during a run,
-  treats the latest selection as next-turn state, and flushes one full
-  configuration after the terminal event.
-- Changing mode/provider/model/thinking level applies to the next turn and
-  recreates the pi runtime when any runtime-affecting configuration changes;
-  no in-flight runtime observes a queued renderer choice.
+- Generic Host configuration retains its idle and approval/execution gates.
+  The renderer stages mode and permission choices for the next turn.
+- Desktop-owned runtimes support a model-only save during an admitted active
+  turn. The latest accepted provider, model and thinking level apply at the
+  next normal request. Current requests, recovery retries and existing children
+  retain their bindings. Other runtime owners keep their existing configuration
+  capabilities. See [Model Catalog and Selection](13-model-catalog-and-selection.md#4-session-model-binding).
 - The live planning indicator follows the turn that is actually running. A
   mode choice staged while a turn runs never flips the projected
   `planning`/`inactive` state mid-turn: the renderer keeps the state of the

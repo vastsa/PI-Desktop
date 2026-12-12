@@ -15,6 +15,8 @@ use crate::user_skills::UserSkillRegistry;
 use crate::user_subagents::UserSubagentRegistry;
 use crate::workspace::WorkspaceState;
 
+mod model_execution_turns;
+
 pub const PROTOCOL_VERSION: u32 = 11;
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BASH_ABORT_TOMBSTONE_TTL: Duration = Duration::from_secs(60);
@@ -104,6 +106,8 @@ pub struct AppState {
     /// Exit codes of staged-mode `run` gate commands, keyed by
     /// (session_id, tool_call_id), until `modes.gateResult` consumes them.
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
+    /// Approved executions actually admitted to a turn by this Host process.
+    pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
 }
 
 impl AppState {
@@ -195,6 +199,7 @@ impl AppState {
             computer_grant: None,
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
+            model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
         })
     }
 

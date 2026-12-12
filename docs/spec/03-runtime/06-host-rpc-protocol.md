@@ -435,6 +435,17 @@ to later refresh and inference; the vendor picker does not collect them.
   a local, non-scheduled Agent session matching these values under the same
   lock as the write. A mismatch is `CONFLICT`; guarded requests cannot also
   update its mode, permissions, thinking level, or fast mode.
+- `session.configureModel({ id, providerId, modelId, thinkingLevel, turnId?, executionId? })`
+  returns `{ session }`. The required fields are nonblank strings and
+  `thinkingLevel` uses the same level enum as `session.configure`. Extra fields
+  return `INVALID_PARAMS`. The supplied `turnId` must match the running turn
+  exactly, or be omitted while idle. A stale turn returns `INVALID_PARAMS` with
+  `MODEL_SELECTION_TURN_STALE`. Pending approval and queued execution
+  block the write. Running approved execution requires the matching
+  `executionId` and its admitted durable `turnId`. Admission is process-local
+  and ends with turn settlement, execution completion/interruption or deletion.
+  The RPC persists the provider, model and thinking preference and updates
+  `updatedAt`. Desktop owns catalog resolution and separate runtime delivery.
 - `session.moveProject({ sessionId, projectPath })` moves an idle session to a
   project and returns `{ session }` carrying the canonical project path. It
   upserts the project row and updates only `sessions.project_id` and
