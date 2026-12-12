@@ -276,8 +276,8 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   focused Windows taskbar button also uses native minimize; a second click
   restores/focuses the same window, while clicking a covered window brings it
   to the front. Tray activation restores and focuses tray-hidden windows; Quit
-  remains explicit and, except for automated probes, restores a tray-hidden main
-  window before showing a themed confirmation with Cancel focused. Escape or a
+  exits quietly when idle. If work is active or uncertain, explicit Quit restores
+  a hidden window and shows a themed confirmation with Cancel focused. Escape or a
   backdrop click cancels. If the main renderer is unavailable, a native warning
   is the bounded fallback before shutdown (D363). On macOS the tray uses a
   transparent monochrome template of the PI mark rather than the rounded

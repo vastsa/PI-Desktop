@@ -165,6 +165,7 @@ test("a repeated before-quit cannot bypass the pending renderer confirmation", a
   };
   registerShutdownHandlers({
     hasSingleInstanceLock: true,
+    hasActiveSessionWork: () => true,
     state,
     getHost: () => null,
     getSidecar: () => null,
@@ -209,13 +210,13 @@ test("a repeated before-quit cannot bypass the pending renderer confirmation", a
   assert.equal(state.quitting, false);
 
   confirmations[0](false);
-  await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(state.quitConfirmed, false);
   assert.equal(requestQuit(), true);
   assert.equal(confirmationCount, 2);
 
   confirmations[1](true);
-  await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(state.shutdownPromise);
   await state.shutdownPromise;
   assert.equal(state.shutdownComplete, true);
