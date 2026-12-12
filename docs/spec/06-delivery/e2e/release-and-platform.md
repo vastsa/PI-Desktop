@@ -599,10 +599,17 @@
   `lifecycle-dialog-broker.test.mjs`, and `lifecycle-close-behavior-runtime.test.mjs`;
   the full persisted close-behavior journey remains Draft.
 
-## E2E-204: Explicit quit confirms before shutdown (D363)
+## E2E-204: Explicit quit checks for active work (D363)
 
 - **Preconditions**: A normal interactive session is running (not a boot,
   supervision, or capture probe). The main window may be visible or tray-hidden.
+- **Idle**: With only history, completed tasks and a future schedule, use each
+  explicit Quit entry point. Expect no prompt or window restoration. Verify
+  ordered shutdown once and reopen to check persisted history.
+- **Busy**: Repeat with a turn in another session, an active native Pi turn,
+  an executing schedule, running background command, dictation or a live call.
+  Also start a turn during the check, replace the Host, or stall the reply
+  beyond one second. Each case must prompt. Repeat Quit during the check.
 - **Steps**: 1) Choose Quit from the tray menu, or press Cmd+Q / the
   application-menu Quit item. If tray-hidden, confirm the main window is restored.
   2) Verify the themed in-app confirmation, Cancel as initial focus, and distinct
@@ -621,9 +628,9 @@
   the same directory, accepting UAC if prompted for the all-users install.
   With both scopes registered, verify the installer asks which copy to update.
   Also verify a fresh interactive install offers both scopes.
-- **Expected**: Accidental explicit quit is cancellable. Repeated quit requests
-  cannot duplicate or bypass an outstanding confirmation; Cancel clears the
-  pending decision so a later quit asks again. Tray Quit presents the dialog
+- **Expected**: Busy or uncertain quit is cancellable. Repeated requests
+  cannot duplicate or bypass a pending decision. After Cancel a later quit
+  checks again. When confirmation is needed, tray Quit presents the dialog
   even when the main window was hidden. A D230 Quit is not re-confirmed. When the
   renderer is unavailable, crashes, or fails to answer, the bounded native
   fallback is used; failure to show it does not hold shutdown. Probes never

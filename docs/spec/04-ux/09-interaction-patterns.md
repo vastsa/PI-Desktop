@@ -151,7 +151,8 @@ recency only breaks ties between equally relevant matches.
   Close behavior never creates or destroys the tray — D216 owns it, so the icon is resident under
   either choice. The choice is persisted, revisitable in Settings → General, and applied by both
   the close button and the close shortcut. Explicit quit (Cmd+Q, application-menu Quit, tray Quit)
-  is a separate themed confirmation step (D363): a tray-hidden main window is restored first;
+  exits directly when idle (D363). When work is active or uncertain, restore a hidden window
+  and ask once.
   Escape, backdrop click, or Cancel leaves the app running, while Confirm runs the ordered shutdown.
   A D230 window-close Quit does not ask again. Automated boot, supervision, and capture probes skip
   the dialog, as does the restart that installs an already-downloaded update — its installer is

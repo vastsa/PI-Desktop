@@ -433,7 +433,14 @@ async function handle(method: string, params: any): Promise<unknown> {
       return { ok: true, mode: "host-proxy" };
     }
     case "sidecar.health":
-      return { ok: true, runtimes: runtimes.size };
+      // Retained runtimes may be idle. Never open a service or scan session
+      // files just to decide whether quitting would interrupt work.
+      return {
+        ok: true,
+        runtimes: runtimes.size,
+        busy: (nativePiServiceFactory?.().hasActiveTurn() ?? false) ||
+          [...runtimes.values()].some((runtime) => runtime.getStatus().isRunning),
+      };
     case "native.session.list": {
       const service = await getNativePiService();
       return { sessions: await service.list({ projectPaths: nativeProjectPaths(params) }) };

@@ -35,7 +35,7 @@ const { createScheduledRunner } = await import("../electron/main/runtime/schedul
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function installQuitHandler(answers) {
+function installQuitHandler(answers, overrides = {}) {
   const state = {
     shutdownComplete: false, shutdownPromise: null, quitting: false,
     quitConfirmed: false, closeBehavior: "tray", tray: null,
@@ -57,9 +57,126 @@ function installQuitHandler(answers) {
     logger: { app: (_area, level, event) => { if (level === "warn") warnings.push(event); } },
     confirmQuitDialog: async () => answers.shift(),
     disposePowerSaveBlockers: dispose,
+    hasActiveSessionWork: () => true,
+    ...overrides,
   });
   return { state, warnings };
 }
+
+function installIdleHandler(t, overrides = {}) {
+  resetConfirmedQuitForTests();
+  t.after(() => { app.removeAllListeners(); resetConfirmedQuitForTests(); });
+  const calls = [];
+  const host = {
+    async call(method) {
+      calls.push(method);
+      if (method === "backgroundTasks.list") return { tasks: [{ state: "exited" }] };
+    },
+    async dispose() { calls.push("host"); },
+  };
+  const sidecar = {
+    async call(method) { calls.push(method); return { busy: false }; },
+    async dispose() { calls.push("sidecar"); },
+  };
+  const { state } = installQuitHandler([], {
+    getHost: () => host,
+    getSidecar: () => sidecar,
+    hasActiveSessionWork: () => false,
+    confirmQuitDialog: async () => { calls.push("dialog"); return false; },
+    flushEventPersistence: async () => { calls.push("persist"); },
+    ...overrides,
+  });
+  onConfirmedQuit(() => calls.push("teardown"));
+  return { state, calls };
+}
+
+test("idle Quit skips the dialog and still drains persistence before stopping the host", async (t) => {
+  const { state, calls } = installIdleHandler(t);
+  app.quit();
+  app.quit();
+  await settle();
+  await state.shutdownPromise;
+  assert.equal(state.shutdownComplete, true);
+  assert.deepEqual(calls, ["backgroundTasks.list", "sidecar.health", "teardown", "sidecar", "persist", "host"]);
+});
+
+test("a turn starting during the activity check requires one cancellable decision", async (t) => {
+  const pending = Promise.withResolvers();
+  let busy = false;
+  let checks = 0;
+  const host = { call: () => { checks++; return pending.promise; } };
+  const { state, calls } = installIdleHandler(t, {
+    getHost: () => host, hasActiveSessionWork: () => busy,
+  });
+  app.quit();
+  app.quit();
+  busy = true;
+  pending.resolve({ tasks: [] });
+  await settle();
+  assert.equal(checks, 1);
+  assert.equal(calls.filter((call) => call === "dialog").length, 1);
+  assert.equal(state.shutdownPromise, null);
+  app.quit();
+  await settle();
+  assert.equal(calls.filter((call) => call === "dialog").length, 2);
+  assert.equal(checks, 1, "known activity needs no probe");
+});
+
+for (const [reason, call] of [
+  ["running background task", async () => ({ tasks: [{ state: "running" }] })],
+  ["unknown task state", async () => ({ tasks: [{}] })],
+  ["failed check", async () => { throw new Error("unavailable"); }],
+  ["timeout", () => new Promise(() => {})],
+]) {
+  test(`Quit asks before interrupting work on ${reason}`, async (t) => {
+    if (reason === "timeout") t.mock.timers.enable({ apis: ["setTimeout"] });
+    const host = { call };
+    const { state, calls } = installIdleHandler(t, { getHost: () => host });
+    app.quit();
+    if (reason === "timeout") t.mock.timers.tick(1_000);
+    await settle();
+    assert.ok(calls.includes("dialog"));
+    assert.equal(state.shutdownPromise, null);
+  });
+}
+
+test("an idle reply from a replaced host cannot authorize Quit", async (t) => {
+  const { state, calls } = installIdleHandler(t, {
+    getHost: () => ({ call: async () => ({ tasks: [] }) }),
+  });
+  app.quit();
+  await settle();
+  assert.ok(calls.includes("dialog"));
+  assert.equal(state.shutdownPromise, null);
+});
+
+test("an update restart can finish while an idle check is pending", async (t) => {
+  const probe = Promise.withResolvers();
+  const host = { call: () => probe.promise, dispose: async () => {} };
+  let installing = false;
+  const { state, calls } = installIdleHandler(t, {
+    getHost: () => host,
+    updater: { dispose() {}, isInstallingUpdate: () => installing },
+  });
+  app.quit();
+  installing = true;
+  app.quit();
+  assert.ok(state.shutdownPromise);
+  await state.shutdownPromise;
+  probe.resolve({ tasks: [{ state: "running" }] });
+  await settle();
+  assert.equal(calls.includes("dialog"), false);
+  assert.equal(state.shutdownComplete, true);
+});
+
+test("native Pi work keeps the prompt even when Desktop has no active turn", async (t) => {
+  const sidecar = { call: async () => ({ busy: true }) };
+  const { state, calls } = installIdleHandler(t, { getSidecar: () => sidecar });
+  app.quit();
+  await settle();
+  assert.deepEqual(calls, ["backgroundTasks.list", "dialog"]);
+  assert.equal(state.shutdownPromise, null);
+});
 
 test("a cancelled quit keeps scheduled tasks dispatching; a confirmed quit stops them", async (t) => {
   resetConfirmedQuitForTests();

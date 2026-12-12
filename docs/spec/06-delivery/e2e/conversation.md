@@ -3711,7 +3711,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   wheel input crosses the initial 100-message page without mounting all 1,000
   messages, then the actual latest button reaches the bottom with nonblank
   sampled frames and <=2px tail drift during 600ms after arrival. The isolated
-  instance confirms the application's normal quit dialog and exits.
+  instance quits without confirmation because only history is open.
   Late-reading regressions wait until the page has settled, then change content
   above the reading point by 120px, balance it with a -120px change below, and
   change an earlier paragraph inside a long answer. Nonempty pre-paint samples

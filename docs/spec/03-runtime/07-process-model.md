@@ -284,8 +284,15 @@ path, or an update install still enters the normal shutdown sequence above;
 destroying the tray happens during `before-quit` so shutdown cannot be
 intercepted by a stale shell affordance.
 
-`before-quit` alone is not a shutdown signal: the first explicit quit is held
-for the D363 confirmation, and Cancel keeps the app running. Only the shutdown
+`before-quit` starts a single decision for explicit Quit (D363). Main checks
+all sessions for turns, finalization, queued session operations, claimed
+executions, scheduled runs, dictation and live calls. If quiet, Main checks
+Host `backgroundTasks.list` and sidecar `sidecar.health` concurrently. The
+additive `busy` flag covers running runtimes and opening or active native Pi
+turns. Retained idle runtimes do not count. Main checks local activity and backend identity
+again after the replies. Only verified idle skips confirmation. Missing,
+invalid or failed replies and a one-second timeout keep the warning. Cancel
+leaves the app running. Only the shutdown
 handler listens to `before-quit`. Long-lived main-process services that must
 survive a cancelled quit — the scheduled-task runner and the voice service —
 register through `onConfirmedQuit` (`electron/main/bootstrap/confirmed-quit.ts`)
