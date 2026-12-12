@@ -52,6 +52,11 @@ compare-and-swap, so a stale window can never overwrite a newer decision.
 Completion evidence is model-reported: the Host audits the structure of a
 checkpoint, it does not independently verify that the work was done.
 
+After Agent Host accepts a due goal's continuation, Desktop clears its
+resumption deadline. If the clear fails, Desktop reports the error without
+pausing the goal or writing a replacement deadline. The run claim guards
+against a duplicate turn if the deadline is still due on the next tick.
+
 Mode and configuration changes through the UI/session API are allowed only
 while idle. Approval is not a generic tool permission: it is a separate
 host-owned state transition. A host restart interrupts every pending approval
