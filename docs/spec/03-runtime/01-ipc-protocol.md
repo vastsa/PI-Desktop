@@ -123,14 +123,18 @@ type ProjectGroupRecord = {
 returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
-other selected root by naming it as `primary`, and the host then stores that
-root first. The primary path is the default builtin-tool workspace. The runtime
-advertises all registered roots; an absolute path under an additional root is
-canonicalized and executed against that root, while arbitrary external paths
-still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
+other selected root without a primary owner by naming it as `primary`. The host
+stores it first. A folder can be registered as an additional root in several
+groups, including when one group owns it as `primary`. Session group context
+prefers the primary owner and falls back to a sole exact secondary membership.
+Builtin tools default to the session workspace.
+An absolute path under an additional root of that group is canonicalized and
+executed against that root under the normal session permission mode. External
+paths outside the registered roots retain the separate approval flow.
+Windows case-insensitive fallback for workspace roots requires a single
+primary match with no distinct registered spelling of the same folded path.
+Project deletion distinguishes primary conflicts (`details.ownerName`) and
+shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
 
 ## 4. Common Response Envelope
 

@@ -105,6 +105,10 @@ legacy remote-Agent sessions, and sessions outside a registered project or
 the Temporary scope are **not exposed**. In a local project, existing special
 sessions (e.g. Plan/Goal) may show safe history and “Continue on Desktop”, but
 no unsupported mutation. Never convert them to Agent or change their workspace.
+A shared folder's sessions follow its primary owner for listing, archive
+checks and turn admission regardless of catalog order. An exclusive secondary
+keeps its existing chats visible. A secondary shared by several groups with
+no primary owner is outside the WebUI catalog.
 Desktop-only deletion or a change of project membership must
 invalidate stale rows and deep links; do not redirect to a different session.
 

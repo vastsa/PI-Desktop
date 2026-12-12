@@ -65,7 +65,10 @@ Host-core assigns a persistent logical identity to each registered standalone
 project; project-group roots derive identities from the group identity and
 ordered root position. A device mapping overlays the received logical ID onto
 its local folder, so different absolute paths do not create duplicate
-entities.
+entities. Only the first mapped folder binds a group identity. A secondary
+mapping cannot override another project's primary identity. Path-scoped
+records prefer the primary owner, fall back to a sole membership, and keep
+their standalone identity when multiple secondary memberships are ambiguous.
 Incoming project-scoped executable content stays staged until a local folder
 mapping and approval exist. No local path is written into the encrypted
 portable entity payload. Plugin data that has no supported adapter is reported

@@ -635,14 +635,12 @@ visually distinct from list content.
   group, while every other selected folder is retained as a group root and is
   shown in Project archive details, not as an open project tab. Group chats,
   instructions, and memory use the same group identity. If a local selection
-  contains exactly one root already owned by a durable group, Create reopens
-  that group at its primary root instead of creating a duplicate group; this
-  applies when the group was closed from the sidebar. A multi-folder selection
-  that overlaps an existing group remains subject to host duplicate-root
-  validation. A source selector
-  offers This computer and Git repository: the git source swaps the folder
-  list for a repository URL field plus a clone destination row and creates
-  the project by cloning into the chosen folder first. The dialog follows
+  contains exactly one root already used as a durable group's primary, Create
+  reopens that group even if it was closed from the sidebar. A multi-folder
+  selection can share additional roots. The host rejects a conflicting primary.
+  The source selector offers This computer and Git repository. The git source
+  swaps the folder list for a repository URL field and a clone destination row,
+  then clones into the chosen folder before creating the project. The dialog follows
   the shell's neutral gray surfaces, with a 480px maximum width,
   `--radius-lg-plus` (18px) corners, and the shared `--ds-shadow-dialog`
   elevation. Its compact type hierarchy uses `--text-lg` for the title,
@@ -654,11 +652,16 @@ visually distinct from list content.
   repeat its label as placeholder text and uses the shared field well plus the
   accent-tinted focus ring, not an outline stroke. Edit project reuses the same
   surface, loads the host-owned group, allows the name and folders to be
-  adjusted, keeps the Primary folder first and non-removable, and rejects
-  removal of a folder that still owns chats. Every other folder row carries a
-  Set as Primary action that promotes it: the row moves to the top, the Primary
-  tag moves with it, and the host stores the promoted folder as the group's
-  primary root on save. When a single-root project's folder was moved
+  adjusted, and keeps the Primary folder first and non-removable. Every other
+  folder row offers Set as Primary. Saving a valid promotion stores the selected
+  folder first. If another project already uses it as primary, saving reports
+  that project's name. A folder may be added as a secondary root even when it
+  serves as another project's primary. Edit rows show other projects that
+  register the folder. Before saving a new local secondary folder, the create
+  and edit dialogs explain that project sessions can read and write there under
+  their normal permission mode without a separate external-folder prompt.
+  Reopening the editor shows the saved folder memberships. Detaching a root
+  preserves its existing chats. When a single-root project's folder was moved
   externally and the old folder no longer exists, adding its replacement,
   promoting it, and removing the stale row in one save relocates the existing
   project instead of creating a replacement with orphaned chats. Saving the

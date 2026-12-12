@@ -13,6 +13,7 @@ const DELETE_KEYS = [
   "deleteSessions_other",
   "deleteFolderKept",
   "deleteRunningBlocked",
+  "deleteSharedRoot",
   "deleteRunning_one",
   "deleteRunning_other",
   "deleteRunningConfirm",
@@ -103,7 +104,7 @@ test("the delete dialog is a real confirmation backed by the store action", () =
   assert.match(dialogSource, /const deleteProject = useAppStore\(\(s\) => s\.deleteProject\)/);
   assert.match(dialogSource, /await deleteProject\(\s*project\.path/);
   assert.match(dialogSource, /onDeleted/);
-  assert.match(dialogSource, /onError\(error\)/);
+  assert.match(dialogSource, /onError\(localizeProjectDeleteError\(error, t\)\)/);
 });
 
 test("the delete dialog names the sessions and keeps the folder on disk", () => {
@@ -161,7 +162,7 @@ test("both project menus expose a destructive delete action", () => {
       sidebarSource.indexOf('id: "toggle-project-archive"'),
     "Sidebar orders delete after archive",
   );
-  assert.match(projectsSource, /sessionCount: totalSessions/);
+  assert.match(projectsSource, /sessionCount: deleteSessions\.length/);
   assert.match(projectsSource, /setDeleteFor\(\{/);
   assert.match(
     projectsSource,
@@ -197,7 +198,6 @@ test("both project delete menus require an explicit confirmation dialog", () => 
     assert.match(source, /<ProjectDeleteDialog/, `${surface} renders the dialog`);
   }
 
-  assert.match(requestBlock(projectsSource), /sessionCount: totalSessions/);
   assert.match(requestBlock(projectsSource), /roots: project\.roots/);
   assert.match(requestBlock(sidebarSource), /setDeleteProjectFor\(entry\)/);
 });
@@ -272,10 +272,6 @@ test("deleting a project still explains a host-side running-task refusal", () =>
       );
     }
   }
-
-  // The host still refuses a turn that starts after the dialog opened, so the
-  // localized explanation has to stay reachable from the dialog.
-  assert.match(dialogSource, /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/);
 });
 
 test("the running-session copy is translated in every shipped catalog", () => {
@@ -354,7 +350,7 @@ test("a project the host does not know is still removed from the desktop", async
 
 test("Settings ProjectsPage deletes multi-folder project groups and refreshes durable list", () => {
   assert.match(projectsSource, /deleteGroup:\s*!deleteFor\.legacy && deleteFor\.roots\.length > 1/);
-  assert.match(projectsSource, /paths:\s*deleteFor\.roots\.map\(\(root\) => root\.path\)/);
+  assert.match(projectsSource, /projectDeletionPaths\(deleteFor, durableProjects\)/);
   assert.match(projectsSource, /setDurableProjects\(\(current\) =>/);
   assert.match(projectsSource, /setDurableRefreshNonce\(\(nonce\) => nonce \+ 1\)/);
 });
@@ -369,12 +365,16 @@ test("the delete dialog reports success once and localizes the busy refusal", ()
     1,
     "onDeleted is awaited exactly once",
   );
-  assert.equal((confirmBlock.match(/onError\(/g) ?? []).length, 2);
-  // The host refuses with CONFLICT while a task runs; the dialog must show the
-  // same localized explanation the menu guard uses instead of the raw message.
-  assert.match(confirmBlock, /errorCode === ErrorCodes\.CONFLICT/);
-  assert.match(
-    confirmBlock,
-    /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/,
-  );
+  assert.match(confirmBlock, /onError\(localizeProjectDeleteError\(error, t\)\)/);
+});
+
+test("delete conflicts distinguish ownership, shared membership and running work", async () => {
+  const { localizeProjectDeleteError } = await import("../src/lib/project-group-errors.ts");
+  const t = (key, values) => values ? key + "/" + values.name : key;
+  const message = (details) => localizeProjectDeleteError({ code: "CONFLICT", details }, t).message;
+  assert.equal(message({ ownerName: "Alpha" }), "project.primaryFolderInUse/Alpha");
+  assert.equal(message({ reason: "SHARED_ROOT" }), "project.deleteSharedRoot");
+  assert.equal(message({}), "project.deleteRunningBlocked");
+  const failure = new Error("offline");
+  assert.equal(localizeProjectDeleteError(failure, t), failure);
 });

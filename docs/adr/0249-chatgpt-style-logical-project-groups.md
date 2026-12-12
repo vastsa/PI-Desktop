@@ -50,3 +50,17 @@ policy.
   project relationship.
 - Move multi-root execution into the renderer or sidecar: rejected, it bypasses
   the host-owned filesystem boundary.
+
+## Amendment: Share local secondary roots
+
+Project groups can register a folder that another group already uses. Primary
+ownership remains exclusive. Transferring a folder when it is added would
+silently shift sessions and context, while merging groups would require
+reconciling their names, memory, and instructions.
+
+A shared secondary root participates in its registering group's workspace
+containment and Projects search and counts. Shared paths resolve sessions and
+group context through the primary owner. An exclusive secondary keeps its
+existing group context. Group deletion preserves secondary paths another group
+still uses. This reuses the existing per-root containment checks and the stored
+group records without changing the database schema.

@@ -4,6 +4,7 @@ import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord, ProjectGroupRoot } from "@pi-desktop/shared";
 import { api } from "../lib/api";
+import { localizeProjectGroupError } from "../lib/project-group-errors";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
 import {
@@ -53,8 +54,9 @@ export function ProjectEditDialog({
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [group, setGroup] = useState<ProjectGroupRecord | null>(null);
+  const [otherGroups, setOtherGroups] = useState<ProjectGroupRecord[]>([]);
   const [name, setName] = useState(project.name);
   const [folders, setFolders] = useState<string[]>(
     project.roots?.slice().sort((a, b) => a.position - b.position).map((root) => root.path) ??
@@ -76,17 +78,13 @@ export function ProjectEditDialog({
       .listProjectGroups()
       .then(({ groups }) => {
         if (cancelled) return;
-        const requestedPath = project.path;
-        const resolved = groups.find(
-          (candidate) =>
-            (project.groupId && candidate.id === project.groupId) ||
-            samePath(candidate.primaryPath, requestedPath) ||
-            candidate.roots.some((root) => samePath(root.path, requestedPath)),
-        );
+        const resolved = groups.find((candidate) => candidate.id === project.groupId)
+          ?? groups.find((candidate) => samePath(candidate.primaryPath, project.path));
         if (!resolved) {
           throw new Error(t("project.notFound", { defaultValue: "Project not found" }));
         }
         setGroup(resolved);
+        setOtherGroups(groups.filter((candidate) => candidate.id !== resolved.id && !candidate.legacy));
         setName(resolved.name);
         setPrimaryPath(resolved.primaryPath);
         setFolders(
@@ -186,7 +184,7 @@ export function ProjectEditDialog({
       onSaved(result.group);
       onClose();
     } catch (error) {
-      onError(error);
+      onError(localizeProjectGroupError(error, t));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -198,6 +196,9 @@ export function ProjectEditDialog({
     primaryPath,
     ...folders.filter((path) => !samePath(path, primaryPath)),
   ];
+  const showSecondaryFolderAccess = group != null && !group.remote && folders.some(
+    (path) => !samePath(path, primaryPath) && !group.roots.some((root) => samePath(root.path, path)),
+  );
   const dialog = (
     <OverlayBackdrop
       className="overlay project-create-dialog-overlay"
@@ -289,11 +290,19 @@ export function ProjectEditDialog({
                 </span>
               </div>
 
+              {showSecondaryFolderAccess ? (
+                <p className="project-edit-dialog-description">{t("project.secondaryFolderAccess")}</p>
+              ) : null}
+
               {!loading && folders.length > 0 ? (
                 <div className="project-create-dialog-folder-list" role="list">
                   {orderedFolders.map((path) => {
                     const primary = samePath(path, primaryPath);
                     const displayPath = group?.remote?.path ?? path;
+                    const owner = otherGroups.find((candidate) => samePath(candidate.primaryPath, path));
+                    const borrowers = otherGroups.filter((candidate) =>
+                      candidate.roots.some((root) => root.position > 0 && samePath(root.path, path)),
+                    );
                     return (
                       <div
                         className={`project-create-folder-row${primary ? " is-primary" : ""}`}
@@ -306,6 +315,18 @@ export function ProjectEditDialog({
                         <span className="project-create-folder-copy" title={displayPath}>
                           <span className="project-create-folder-name">{folderName(displayPath)}</span>
                           <span className="project-create-folder-path">{group?.remote ? displayPath : folderParent(displayPath)}</span>
+                          {owner ? (
+                            <span className="project-edit-folder-membership">
+                              {t("project.sharedPrimaryFolder", { name: owner.name })}
+                            </span>
+                          ) : null}
+                          {borrowers.length > 0 ? (
+                            <span className="project-edit-folder-membership">
+                              {t("project.sharedSecondaryFolder", {
+                                names: new Intl.ListFormat(i18n.resolvedLanguage).format(borrowers.map(({ name }) => name)),
+                              })}
+                            </span>
+                          ) : null}
                         </span>
                         {primary ? (
                           <span className="project-create-primary-tag">

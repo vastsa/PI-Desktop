@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import { ErrorCodes } from "@pi-desktop/shared";
+import { localizeProjectDeleteError } from "../lib/project-group-errors";
 import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, TooltipButton } from "./ui";
 import { IconCircleAlert, IconClose, IconStop, IconTrash } from "./icons";
@@ -22,7 +22,6 @@ export function ProjectDeleteDialog({
     name: string;
     path: string;
     sessionCount: number;
-    paths?: readonly string[];
     deleteGroup?: boolean;
   };
   /**
@@ -98,19 +97,11 @@ export function ProjectDeleteDialog({
       }
       await deleteProject(
         project.path,
-        project.deleteGroup || project.paths
-          ? { paths: project.paths, deleteGroup: project.deleteGroup }
-          : undefined,
+        project.deleteGroup ? { deleteGroup: true } : undefined,
       );
       await onDeleted();
     } catch (error) {
-      // The host refuses the delete while a task of this project is running;
-      // show the same localized explanation the menu guard used to show.
-      if ((error as { errorCode?: unknown } | null)?.errorCode === ErrorCodes.CONFLICT) {
-        onError(new Error(t("project.deleteRunningBlocked")));
-        return;
-      }
-      onError(error);
+      onError(localizeProjectDeleteError(error, t));
     } finally {
       busyRef.current = false;
       setBusy(false);

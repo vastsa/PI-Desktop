@@ -111,7 +111,7 @@ async function createNamedProjectGroup(
     if (!runtime.navigationIntentIsCurrent(intent)) return;
     const selectedPath = normalizeProjectPath(orderedFolders[0]);
     const existing = groups.find((group) =>
-      group.roots.some((root) => normalizeProjectPath(root.path) === selectedPath),
+      normalizeProjectPath(group.primaryPath) === selectedPath,
     );
     if (existing) {
       const existingPrimary = existing.primaryPath || orderedFolders[0];
@@ -460,7 +460,7 @@ export function createProjectSlice({
       // records cleared below are the only thing that can keep such a row
       // visible, so an already-removed project still leaves the desktop.
       const result = await api.removeProject(path, options?.deleteGroup ? { deleteGroup: true } : undefined);
-      const deletedKeys = collectDeletedProjectKeys(path, options?.paths, result?.removedPaths);
+      const deletedKeys = collectDeletedProjectKeys(path, result?.removedPaths);
       const deletedSet = new Set(deletedKeys);
       const removedSessionIds = get()
         .sessions.filter((session) => deletedSet.has(normalizeProjectPath(session.projectPath) ?? ""))

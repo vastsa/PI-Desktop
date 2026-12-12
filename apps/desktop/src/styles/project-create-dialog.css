@@ -30,6 +30,12 @@
   flex: 1;
 }
 
+.project-edit-folder-membership {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
 .project-edit-dialog-description {
   margin: 4px 0 0;
   color: var(--ds-text-muted);
