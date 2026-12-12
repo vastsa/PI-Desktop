@@ -1,4 +1,4 @@
-# Validate a scheduled Goal resumption in Host Core
+# ADR: Validate a scheduled Goal resumption in Host Core
 
 - Status: Accepted
 - Date: 2026-12-12
