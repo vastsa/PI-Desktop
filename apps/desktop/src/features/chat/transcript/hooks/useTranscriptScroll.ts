@@ -46,6 +46,7 @@ import {
   transcriptRevealOwnership,
 } from "../../../../lib/transcript-reading-position";
 import { useTranscriptReadingPosition, type RestoreTranscriptReading } from "../../../../hooks/use-transcript-reading-position";
+import { useFollowedHistoryTrim } from "./useFollowedHistoryTrim";
 import { useTurnCompletionScroll } from "./useTurnCompletionScroll";
 import { useTranscriptHistoryPaging } from "./useTranscriptHistoryPaging";
 import { useTranscriptLatestNavigation } from "./useTranscriptLatestNavigation";
@@ -102,8 +103,7 @@ export function useTranscriptScroll({
   const followFrameRef = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
-  // Steady-state cap on mounted history rows (D261). Grows when the user
-  // reaches the top of the window; reset per session below.
+  // Per-pane history grows at the top and contracts after returning to latest.
   const [windowSize, setWindowSize] = useState(savedReadingPosition?.windowSize ?? TRANSCRIPT_WINDOW_MIN);
   // Read by `reachTop`, which must stay referentially stable for the scroll
   // listener; the projection it describes is only known later in this render.
@@ -579,22 +579,9 @@ export function useTranscriptScroll({
   // runs from a scroll event, long after this render committed.
   historyLengthRef.current = allHistoryEntries.length;
 
-  // Progressive hydration, now scoped to this pane's own first commit
-  // (ADR 0137): mount only the bottom portion of the transcript when the pane
-  // mounts, then expand to the steady-state window after paint, with a spacer
-  // holding the scroll height. Because the instance belongs to one session, the
-  // gate is plain local mount state rather than a comparison against whichever
-  // session was rendered last.
-  //
-  // The gate has to be derived during render, not set from an effect. Deciding
-  // it from a layout effect mounted the *whole* history first and only then cut
-  // it back to the budget, so a long session built its entire DOM, discarded it,
-  // and rebuilt it, which is the opposite of what bounding the first commit is
-  // for.
-  //
-  // The expansion target is the mounted window (D261), not the whole history: a
-  // paged-in session used to end up with every row mounted for good, retaining
-  // its Markdown and highlighting for rows nobody was looking at.
+  // Progressive hydration belongs to each pane (ADR 0137). Derive the gate
+  // during render so the first commit never builds and discards the entire
+  // loaded transcript. Expansion targets only the trailing history window.
   const [hydrationTick, setHydrationTick] = useState(0);
   const hydrationBounded =
     !readingWindow && firstCommit && savedReadingPosition?.pinned !== false &&
@@ -645,6 +632,13 @@ export function useTranscriptScroll({
     historyLength: allHistoryEntries.length,
     windowSize: readingWindow ? allHistoryEntries.length : windowSize,
     initialCommit: hydrationBounded,
+  });
+  useFollowedHistoryTrim({
+    scrollRef, contentRef, mounted: transcriptWindow.mounted, setWindowSize,
+    enabled: paneVisible && !showJump && !isRunning && !readingWindow && !navigationLoading &&
+      !searchTarget && !historyPending && !hydrationBounded && !pendingPermission && !askPending && !approvalPending,
+    isFollowing: () => pinnedRef.current && !latestNavigation.isActive() && !readingPositionPendingRef.current &&
+      !isHistoryPaging() && !isDisclosureAnchorHeld() && getTranscriptReadingPosition(sessionId)?.pinned !== false,
   });
   // Memoized so unrelated re-renders (jump pill, loading row) hand
   // `TranscriptHistory` the same array and it can bail on identity instead of

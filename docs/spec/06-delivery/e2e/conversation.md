@@ -373,6 +373,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   session, clicks an outline dash while follow is pinned, and asserts the
   scroller's distance from the bottom once the exchange has settled.
 
+## E2E-CONVERSATION-release-followed-history
+
+- **Preconditions:** The synthetic Chromium transcript has 150 completed
+  question/answer pairs loaded in a single pane.
+- **Steps:** Scroll upward until all 300 messages are mounted. Return to the
+  bottom with a draft, plugin slot or media in an older row, then with a
+  selection spanning the window boundary. Keep a card inside the trailing
+  window, and click the jump-to-latest button. Expand again and scroll back
+  to the bottom manually.
+- **Expected:** Keep selected and edited history and retain the expanded rows
+  during native motion. Once follow settles without a protected older row,
+  mount 60 history entries and the same tail. Keep the card and the complete
+  300-message data set. Earlier rows can be mounted again.
+- **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
+
 ## E2E-IMAGES-provider-save-feedback
 
 - **Preconditions:** Image configuration UI fixture; English and Chinese.
@@ -826,6 +841,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Hover/focus Temporary, switch to it again to exercise the warm cache, then
   repeat with reduced motion enabled. 6) Observe chat content and workspace
   chrome.
+- **Preview pressure (#2902)**: Visit a session, leave it, then hover for at
+  least 280 ms over each of 20 other sessions without opening them. The
+  visited snapshot survives. Open a destination both during and after its
+  preview. A completed preview may paint its last 30 messages immediately.
+  Both paths load the regular 100-message page with correct history offsets.
+  Late replies cannot undo an edit or restore a deleted session. Store coverage
+  in `session-select-stale-read.test.mjs` and Host read coverage in
+  `scripts/e2e-regenerate-root.mjs` supplement the manual sidebar journey.
 - **Expected**: The sidebar contains no Recents aggregate; retained projects
   have scoped groups and path-less sessions remain under Temporary; each
   transcript loads correctly; selecting Temporary clears project context and
