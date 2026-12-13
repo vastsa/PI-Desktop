@@ -4,7 +4,7 @@ import type { ReviewChangesPage, ReviewContextLines, ReviewTurnsPage } from "@pi
 import { api } from "../../lib/api";
 import { createReviewHistoryRevision, groupReviewFiles, readReviewPages } from "../../lib/review-history";
 import { scrollReviewToAnchor, useReviewFocusRequest } from "../../lib/review-focus-request";
-import { readReviewContextLines, rememberReviewContextLines } from "../../lib/review-preferences";
+import { readReviewContextLines, readReviewSyntaxHighlighting, rememberReviewContextLines, rememberReviewSyntaxHighlighting } from "../../lib/review-preferences";
 import { useAppStore } from "../../stores/app-store";
 import { Button, Select } from "../ui";
 import { ReviewHistoryFile } from "./ReviewHistoryFile";
@@ -24,6 +24,7 @@ export function ReviewHistoryPanel({ sessionId }: { sessionId: string }) {
   const [result, setResult] = useState<ReviewChangesPage>({ turnId: null, changes: [] });
   const [context, setContext] = useState<ReviewContextLines>(readReviewContextLines);
   const [history, setHistory] = useState(false), [wrap, setWrap] = useState(true);
+  const [highlightCode, setHighlightCode] = useState(readReviewSyntaxHighlighting);
   const [loading, setLoading] = useState(true), [error, setError] = useState(false);
   const [reload, setReload] = useState(0), [paging, setPaging] = useState(false);
   const generation = useRef(0), handledFocus = useRef(0), scroller = useRef<HTMLDivElement>(null);
@@ -77,7 +78,11 @@ export function ReviewHistoryPanel({ sessionId }: { sessionId: string }) {
     }} count={count} additions={files.reduce((sum, file) => sum + file.additions, 0)}
       deletions={files.reduce((sum, file) => sum + file.deletions, 0)} context={context} onContext={value => {
         rememberReviewContextLines(value); setContext(value);
-      }} wrap={wrap} onWrap={() => setWrap(value => !value)} />
+      }} wrap={wrap} onWrap={() => setWrap(value => !value)} highlightCode={highlightCode} onHighlight={() => {
+        const enabled = !highlightCode;
+        rememberReviewSyntaxHighlighting(enabled);
+        setHighlightCode(enabled);
+      }} />
     {history && <div className="review-history-selector">
       <span className="review-history-label">{t("panel.review.historyTitle")}</span>
       <Select className="review-select review-history-round-select" value={selectedId || result.turnId || ""} aria-label={t("panel.review.historyTitle")}
@@ -94,7 +99,7 @@ export function ReviewHistoryPanel({ sessionId }: { sessionId: string }) {
       {loading && <div className="review-change-note" role="status">{t("panel.review.loadingHistory")}</div>}
       {error && <div className="review-change-note" role="alert">{t("panel.review.historyError")} <Button size="sm" onClick={() => setReload(value => value + 1)}>{t("panel.review.retryHistory")}</Button></div>}
       {!loading && !error && !files.length && <div className="review-change-note">{t("panel.review.noChanges")}</div>}
-      {!error && files.map(file => <ReviewHistoryFile key={`${result.turnId}:${file.id}`} file={file} sessionId={sessionId} context={context}
+      {!error && files.map(file => <ReviewHistoryFile key={`${result.turnId}:${file.id}`} file={file} sessionId={sessionId} context={context} highlightCode={highlightCode}
         focusSeq={selection.focusSeq} focusSnapshots={focus?.snapshotIds} expandFocus={focus?.expand}
         disabled={loading} onChanged={() => setReload(value => value + 1)} />)}
     </div>

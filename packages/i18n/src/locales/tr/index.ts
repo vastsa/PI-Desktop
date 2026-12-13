@@ -2574,6 +2574,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Sözdizimi vurgulama",
       contextDisplay: "Context lines",
       fileActions: "Dosya işlemleri",
       openInternal: "Dahili aç",
