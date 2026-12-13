@@ -92,6 +92,7 @@ import type {
 } from "./extensions/runner.js";
 import { createSessionStorage } from "./extensions/session-storage.js";
 import { nativeRequestBudget, recordRequestUsage, strategyRequestBudget } from "./request-budget.js";
+import { StrategyRequestGate } from "./strategy-request-gate.js";
 import type {
   AgentActivity,
   AgentActivityAgent,
@@ -2350,12 +2351,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           sessionId: this.sessionId,
         };
         let extensionReplacedPayload = false;
+        // A strategy's hard limit covers what each attempt actually sends (#2879).
+        const requestGate = this.extensionRunner?.contextStrategyId ? new StrategyRequestGate(m) : undefined;
         // Only main turns ask for the priority tier: subagents, compaction and
         // one-shot requests build their own options and keep the default.
         const hookedOptions = withFastModeOptions(
           withSessionAffinityOptions(
-            this.withExtensionProviderHooks(baseOptions, m, () => {
+            this.withExtensionProviderHooks(baseOptions, m, (before, after) => {
               extensionReplacedPayload = true;
+              requestGate?.admitRewrite(before, after);
             }),
             sessionAffinity,
           ),
@@ -2378,6 +2382,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const readPluginContext = opts.readPluginModelContext;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
           pluginContextCanChange = readPluginContext !== undefined) => {
+          requestGate?.admitMessages(input.messages);
           const startedAt = Date.now();
           const attempt = ++this.cacheWarmingAttempt;
           this.idleCacheWarming.clear();
@@ -2453,7 +2458,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               });
             }).catch(() => undefined);
           }
-          return withStreamIdleTimeout(stream, m, streamIdleTimeoutMs(), () => stallAbort.abort());
+          return withStreamIdleTimeout(requestGate?.surface(stream) ?? stream, m, streamIdleTimeoutMs(), () => stallAbort.abort());
         };
         const retryStream = createProviderRetryStream(
           m,
@@ -10120,7 +10125,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private withExtensionProviderHooks(
     options: SimpleStreamOptions,
     model: Model<any>,
-    notePayloadReplacement: () => void,
+    notePayloadReplacement: (before: unknown, after: unknown) => void,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -10135,7 +10140,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const base = await options.onPayload?.(payload, payloadModel);
         const current = base ?? payload;
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
-        if (replaced != null) notePayloadReplacement();
+        if (replaced != null) notePayloadReplacement(current, replaced);
         return replaced ?? base;
       };
     }

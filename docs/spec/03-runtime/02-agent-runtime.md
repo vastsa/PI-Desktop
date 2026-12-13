@@ -541,6 +541,11 @@ tool-call deduplication and provider-message conversion. It re-estimates the
 adapter transcript including instructions and tool declarations without using
 prior usage anchors. A non-finite estimate or one at or above `hardLimit`
 ends the turn locally with `CONTEXT_TOO_LARGE`, without a provider retry.
+The limit covers the request each attempt sends, not only the projection: the
+guard measures the messages again after plugin model context is appended, and
+charges the growth of a trusted `before_provider_request` replacement before
+the adapter dispatches it. Either rejection makes no provider call, and neither
+re-runs the projection.
 `getContextUsage()` reports the last accepted projection (the initial history
 before the first projection) and `autoCompactAt: null`. The composer continues
 to use the latest actual provider usage, not the original history estimate.

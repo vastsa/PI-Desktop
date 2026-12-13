@@ -18,8 +18,12 @@ session isolation, invalidation after an edit and recovery of native tools when
 disabled. No projection may replace the source transcript. With a test strategy,
 verify raw history above the hard limit can project below it on both first and
 continuation requests; an oversized projection must cause zero provider calls.
+The same holds on both requests when plugin model context or a trusted
+`before_provider_request` rewrite pushes a fitting projection over the limit:
+`CONTEXT_TOO_LARGE` locally, no provider call and one projection per request.
 Exercise duplicate registration, timeout, cancellation and failed transforms.
 See `billion-context.integration.test.ts`, `context-event.test.ts`,
+`strategy-request-gate.test.ts`,
 `runner.test.ts`, `sidecar-session-storage.test.ts` and `session_storage_tests.rs`.
 
 Run `node scripts/e2e-trusted-extensions.mjs --billion-context` with the locked
