@@ -3442,6 +3442,13 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       dismiss: "Kapat",
     },
   },
+  rendererStall: {
+    title: "PI-Desktop yanıt vermiyor",
+    confirm: "Arayüz yeniden yüklensin mi?",
+    detail: "Çalışan görevler devam edecek. Gönderilmemiş taslaklar ve kaydedilmemiş diğer değişiklikler kaybolabilir.",
+    wait: "Beklemeye devam et",
+    recover: "Arayüzü yeniden yükle",
+  },
   rendererCrash: {
     title: "PI-Desktop başlatılamadı",
     body: "Arayüz işlemi başlangıçta sürekli çöktüğü için otomatik yeniden denemeler durduruldu. Ayrıntılar günlük klasöründe; sorun sürerse lütfen günlükleri bizimle paylaşın.",

@@ -3556,6 +3556,13 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       dismiss: "Dismiss",
     },
   },
+  rendererStall: {
+    title: "PI-Desktop isn’t responding",
+    confirm: "Reload the interface?",
+    detail: "Running tasks will continue. Unsent drafts and other unsaved changes may be lost.",
+    wait: "Keep waiting",
+    recover: "Reload interface",
+  },
   rendererCrash: {
     title: "PI-Desktop could not start",
     body: "The interface kept crashing on startup, so automatic retries were stopped. The log folder has the details; if this keeps happening, please share the logs with us.",
