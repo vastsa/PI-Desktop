@@ -7,7 +7,7 @@ import type { HostProcess } from "../host-process";
 import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
-import { sessionSkillScopes } from "../runtime/session-skill-scopes";
+import type { SessionSkillScopes } from "../runtime/session-skill-scopes";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
@@ -89,6 +89,8 @@ export type RegisterIpcDependencies = {
   /** Host activation plus the inline-visualization switch, for runtime consumers. */
   runtimeDisabledBuiltinSkills: () => Promise<string[]>;
   completionNoticeTurns: Set<string>;
+  /** The Skill sources each admitted turn published (ADR remote-project-skills). */
+  skillScopes: SessionSkillScopes;
   /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
   modeServices: ModeServices;
   liveCallService?: LiveCallService;
@@ -137,6 +139,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     completionNoticeTurns,
     isTurnDispatchable,
     sessionProjects,
+    skillScopes,
     persistenceOutbox,
     logger,
     plugins,
@@ -319,11 +322,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
-    onSessionMoved: (id) => sessionSkillScopes(sessionProjects).revoke(id),
+    onSessionMoved: (id) => skillScopes.revoke(id),
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
-      sessionSkillScopes(sessionProjects).revoke(sessionId);
+      skillScopes.revoke(sessionId);
     },
   });
   registerSettingsIpc({
@@ -517,7 +520,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     optionalWorkspaceRoot,
     composerCommandService,
     turnSkillSources: {
-      published: (sessionId, turnId) => sessionSkillScopes(sessionProjects).published(sessionId, turnId),
+      published: (sessionId, turnId) => skillScopes.published(sessionId, turnId),
       current: (projectPath, binding) => activeUserSkills(projectPath, binding),
     },
     loadComposerTemplatesCached,

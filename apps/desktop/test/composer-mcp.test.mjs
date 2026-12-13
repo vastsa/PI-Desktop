@@ -335,3 +335,22 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
   assert.equal(fixture.sidecarCalls.at(-1).params.content, input);
   assert.ok(localRoots.every(root => root === null));
 });
+
+test("a local session's menu keeps the window workspace its send path expands against", async () => {
+  let menu;
+  const roots = [];
+  registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "/work/window",
+    // A temporary session has no project; a project session may differ from the window.
+    getComposerSession: async id => (id === "temporary" ? {} : { projectPath: "/work/other" }),
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills: async () => [],
+    loadComposerTemplatesCached: async root => { roots.push(root); return []; },
+  });
+  await menu({ sessionId: "temporary" });
+  await menu({ sessionId: "project" });
+  await menu();
+  assert.deepEqual(roots, ["/work/window", "/work/window", "/work/window"]);
+});

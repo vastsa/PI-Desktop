@@ -44,6 +44,7 @@ import { OAUTH_AUTH_KIND, type VendorOAuth } from "../oauth";
 import type { PluginRuntime } from "../plugin-runtime";
 import { loadRemoteWorkspaceInstructions } from "../remote/remote-workspace-instructions.js";
 import { createUserSkillResolver } from "./user-skill-resolver";
+import { createSessionSkillScopes } from "./session-skill-scopes";
 import type { UserMcpRuntime } from "../user-mcp";
 import type { RuntimeState } from "./context";
 import type { RuntimeProvider } from "./provider-catalog";
@@ -138,7 +139,10 @@ export function createSessionLaunchRuntime({
     }
   }
 
-  const { activeUserSkills, prepareLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger);
+  // This runtime prepares and publishes each turn's Skill sources, so it owns
+  // their registry; Main hands it to the sidecar and IPC revocation paths.
+  const skillScopes = createSessionSkillScopes();
+  const { activeUserSkills, prepareLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger, skillScopes);
 
   /**
    * The user's own subagent definitions, filtered to the ones a session on this
@@ -892,5 +896,6 @@ export function createSessionLaunchRuntime({
     loadUserSkillBody,
     resolveEffectiveCommandShell,
     resolveAgentRuntimeLaunch,
+    skillScopes,
   };
 }

@@ -15,17 +15,16 @@ export type SessionSkillScopes = {
   revokeAll(): void;
 };
 
-const registries = new WeakMap<Map<string, string | null>, SessionSkillScopes>();
-
-/** Share the lifetime of the owning session registry, never a process-wide session id. */
-export function sessionSkillScopes(projects: Map<string, string | null>): SessionSkillScopes {
-  const existing = registries.get(projects);
-  if (existing) return existing;
+/**
+ * One registry per session launch runtime, which prepares and publishes the
+ * sources. Main passes that instance to the sidecar runtime and IPC.
+ */
+export function createSessionSkillScopes(): SessionSkillScopes {
   const scopes = new Map<string, SkillScope>();
   const revoked = new Map<string, number>();
   let epoch = 0;
   let all = 0;
-  const registry: SessionSkillScopes = {
+  return {
     get: (sessionId) => scopes.get(sessionId),
     published(sessionId, turnId) {
       const scope = scopes.get(sessionId);
@@ -46,6 +45,4 @@ export function sessionSkillScopes(projects: Map<string, string | null>): Sessio
       all = ++epoch;
     },
   };
-  registries.set(projects, registry);
-  return registry;
 }

@@ -241,6 +241,10 @@ export function composerProject(session: ComposerSession): string | null {
   return session.remoteWorkspace && !path?.startsWith("remote-project:") ? null : path || null;
 }
 
+function isRemoteProjectSession(session: ComposerSession | undefined): session is ComposerSession {
+  return Boolean(session?.remoteWorkspace || session?.projectPath?.trim().startsWith("remote-project:"));
+}
+
 export function commandMentions(content: string, commands: ComposerCommand[]) {
   const first = content.match(/^\/(\S+)/)?.[1];
   if (first && commands.some(item => item.name === first && item.kind !== "skill")) return null;
@@ -296,7 +300,9 @@ export function registerComposerIpc({
     if (id !== undefined && (typeof id !== "string" || !id.trim())) throw new Error("Invalid session id");
     const session = id ? await getComposerSession(id) : undefined;
     if (id && !session) throw new Error("Session not found");
-    const root = session ? composerProject(session) : await optionalWorkspaceRoot();
+    // Only a remote project reads through its session; a local session keeps
+    // the window workspace the send path also expands templates against.
+    const root = isRemoteProjectSession(session) ? composerProject(session) : await optionalWorkspaceRoot();
     const mode = typeof query?.mode === "string" && query.mode ? query.mode : undefined;
     return {
       commands: await service.buildComposerCommands(root, { mode, remoteWorkspace: session?.remoteWorkspace }),

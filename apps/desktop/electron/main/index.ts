@@ -855,6 +855,7 @@ const sidecarRuntime = createSidecarRuntime({
   browserHost,
   plugins,
   sessionProjects,
+  skillScopes: createdSessionLaunchRuntime.skillScopes,
   loadUserSkillBody,
   activeUserSkills,
   // A mode-private id is resolved against the session's current mode; a stale
@@ -1025,6 +1026,7 @@ function registerIpc() {
     completionNoticeTurns,
     isTurnDispatchable,
     sessionProjects,
+    skillScopes: createdSessionLaunchRuntime.skillScopes,
     persistenceOutbox,
     logger,
     plugins,

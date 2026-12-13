@@ -3,12 +3,11 @@ import type { Logger } from "../logger";
 import { readRemoteSkill, remoteGlobalCatalog, remoteSkillCatalog } from "../remote/remote-workspace-skills";
 import type { LoadedSkillDocument } from "../skill-document";
 import type { RuntimeState } from "./context";
-import { sessionSkillScopes } from "./session-skill-scopes";
+import type { SessionSkillScopes } from "./session-skill-scopes";
 
 export function createUserSkillResolver(
-  state: RuntimeState, projects: Map<string, string | null>, logger: Logger,
+  state: RuntimeState, projects: Map<string, string | null>, logger: Logger, scopes: SessionSkillScopes,
 ) {
-  const scopes = sessionSkillScopes(projects);
 
   async function activeUserSkills(projectPath?: string, remote?: RemoteWorkspace): Promise<UserSkillRecord[]> {
     const host = state.host;

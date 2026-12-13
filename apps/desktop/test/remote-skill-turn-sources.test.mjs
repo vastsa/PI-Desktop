@@ -4,7 +4,7 @@ import { register } from "node:module";
 import test from "node:test";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { setActiveRemoteHostsBoot } = await import("../electron/main/bootstrap/remote-hosts.ts");
-const { sessionSkillScopes } = await import("../electron/main/runtime/session-skill-scopes.ts");
+const { createSessionSkillScopes } = await import("../electron/main/runtime/session-skill-scopes.ts");
 const { createUserSkillResolver } = await import("../electron/main/runtime/user-skill-resolver.ts");
 const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
@@ -20,6 +20,7 @@ function fixture(t) {
   const remoteReview = { id: "review", name: "review", path: ".agents/skills/review.md", sizeBytes: 8 };
   const state = { listed: [], listFails: false, activeTurn: null, nextTurn: 1 };
   const sessionProjects = new Map();
+  const skillScopes = createSessionSkillScopes();
   const handlers = new Map();
   const steered = [];
   const appended = [];
@@ -58,7 +59,7 @@ function fixture(t) {
     },
   });
   t.after(() => setActiveRemoteHostsBoot(null));
-  const resolver = createUserSkillResolver({ host }, sessionProjects, { app() {} });
+  const resolver = createUserSkillResolver({ host }, sessionProjects, { app() {} }, skillScopes);
   const composer = createComposerCommandService({
     plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
     agentExtensions: { allCommands: () => [] },
@@ -102,13 +103,13 @@ function fixture(t) {
     optionalWorkspaceRoot: async () => null,
     composerCommandService: composer,
     turnSkillSources: {
-      published: (sessionId, turnId) => sessionSkillScopes(sessionProjects).published(sessionId, turnId),
+      published: (sessionId, turnId) => skillScopes.published(sessionId, turnId),
       current: resolver.activeUserSkills,
     },
     loadComposerTemplatesCached: async () => [],
   });
   return {
-    state, steered, appended, finished, remoteReview, projectPath, remoteWorkspace, resolver, sessionProjects,
+    state, steered, appended, finished, remoteReview, projectPath, remoteWorkspace, resolver, sessionProjects, skillScopes,
     prompt: content => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "S", content }),
     steer: content => handlers.get(IPC.invoke.agentSteer)({ sessionId: "S", content, expectedTurnId: state.activeTurn }),
     skillBody: id => resolver.loadUserSkillBody(id, sessionProjects.get("S") ?? null, "S"),
@@ -180,9 +181,9 @@ test("a launch never admitted, or revoked before admission, publishes nothing", 
   assert.equal((await f.skillBody("review")).body, "REMOTE BODY");
   // A move between launch and admission refuses the stale binding.
   const pending = f.resolver.prepareLaunch("S", f.remoteWorkspace)(f.projectPath, []);
-  sessionSkillScopes(f.sessionProjects).revoke("S");
+  f.skillScopes.revoke("S");
   assert.throws(() => pending("turn-next"), /BINDING_CHANGED/);
-  assert.deepEqual(sessionSkillScopes(f.sessionProjects).published("S", turn), []);
+  assert.deepEqual(f.skillScopes.published("S", turn), []);
 });
 
 test("every turn admission publishes Skill sources only after the Host admits it", async () => {

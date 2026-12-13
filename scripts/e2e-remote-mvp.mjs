@@ -93,6 +93,7 @@ let localHost;
 async function verifyLocalSkillRoute(path) {
   const { HostProcess } = await import("../packages/host-runtime/dist/index.js");
   const { createUserSkillResolver } = await import("../apps/desktop/electron/main/runtime/user-skill-resolver.ts");
+  const { createSessionSkillScopes } = await import("../apps/desktop/electron/main/runtime/session-skill-scopes.ts");
   const { createComposerCommandService, commandMentions } = await import("../apps/desktop/electron/main/ipc/composer-ipc.ts");
   const { listRemoteProjectSkills } = await import("../apps/desktop/electron/main/remote/remote-workspace-skills.ts");
   const home = join(root, "desktop");
@@ -110,7 +111,7 @@ async function verifyLocalSkillRoute(path) {
   const { group } = await localHost.call("project.group.createRemote", { name: "Fixture", remote });
   const projectPath = group.primaryPath;
   const { session } = await localHost.call("session.create", { projectPath });
-  const resolver = createUserSkillResolver({ host: localHost }, new Map([[session.id, projectPath]]), { app: () => {} });
+  const resolver = createUserSkillResolver({ host: localHost }, new Map([[session.id, projectPath]]), { app: () => {} }, createSessionSkillScopes());
   const prepared = resolver.prepareLaunch(session.id, remote);
   const records = await resolver.activeUserSkills(projectPath, remote);
   assert.deepEqual(records.map(item => [item.id, item.level]), [["global", "global"], ["remote-check", "project"]]);

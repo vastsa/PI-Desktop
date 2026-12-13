@@ -4,6 +4,7 @@ import test from "node:test";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { setActiveRemoteHostsBoot } = await import("../electron/main/bootstrap/remote-hosts.ts");
 const { createUserSkillResolver } = await import("../electron/main/runtime/user-skill-resolver.ts");
+const { createSessionSkillScopes } = await import("../electron/main/runtime/session-skill-scopes.ts");
 const { listRemoteProjectSkills } = await import("../electron/main/remote/remote-workspace-skills.ts");
 
 function fixture(t) {
@@ -28,7 +29,7 @@ function fixture(t) {
   };
   setActiveRemoteHostsBoot(boot);
   t.after(() => setActiveRemoteHostsBoot(null));
-  const resolver = createUserSkillResolver({ host }, projects, { app: (...args) => warnings.push(args) });
+  const resolver = createUserSkillResolver({ host }, projects, { app: (...args) => warnings.push(args) }, createSessionSkillScopes());
   async function launch(id) {
     const path = projects.get(id);
     const prepared = resolver.prepareLaunch(id, bindings.get(path));
