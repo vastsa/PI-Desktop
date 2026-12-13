@@ -361,22 +361,24 @@ export function createWorkspaceAccess(
 export function createHostOperations(
   deps: HostOperationsDeps,
 ): Omit<RacpHostOperations, "terminal"> {
+  const browseRoot = deps.browseRoot ?? homedir();
+  const isRegisteredRoot = async (root: string) => {
+    const host = requireHost(deps.getHost);
+    const result = await host
+      .call<{ projects: ProjectRow[] }>("projects.list", {})
+      .catch(hostError);
+    return (result.projects ?? []).some((project) => project.path === root);
+  };
   return {
     sessions: createSessionCatalog(deps),
     projects: createProjectCatalog(deps),
     workspace: createWorkspaceAccess(deps),
     workspaceTools: createWorkspaceTools(deps.getHost),
-    workspaceFiles: createWorkspaceFiles({ getHost: deps.getHost, browseRoot: deps.browseRoot ?? homedir() }),
+    workspaceFiles: createWorkspaceFiles({ getHost: deps.getHost, browseRoot, isRegisteredRoot }),
     workspacePluginFiles: createWorkspacePluginFiles({
-      browseRoot: deps.browseRoot ?? homedir(),
+      browseRoot,
       protectedPaths: [deps.dataDir ?? join(homedir(), ".pi-desktop")],
-      isRegisteredRoot: async (root) => {
-        const host = requireHost(deps.getHost);
-        const result = await host
-          .call<{ projects: ProjectRow[] }>("projects.list", {})
-          .catch(hostError);
-        return (result.projects ?? []).some((project) => project.path === root);
-      },
+      isRegisteredRoot,
     }),
     ...(deps.revokeDevice ? { revokeDevice: deps.revokeDevice } : {}),
   };

@@ -25,6 +25,19 @@ describe("sessionless SSH file views", () => {
     const root = await realpath(path);
     expect(calls).toEqual([["skills.workspaceList", { path: root }], ["skills.workspaceRead", { path: root, id: "missing" }]]);
   });
+  it("reads Skills from a registered project outside the browse root, never an unregistered one", async () => {
+    const browse = await fixture(); const registered = await fixture(); const stray = await fixture();
+    const call = vi.fn(async () => ({ skills: [] }));
+    const canonical = await realpath(registered);
+    const files = createWorkspaceFiles({
+      browseRoot: browse,
+      isRegisteredRoot: async (root) => root === canonical,
+      getHost: () => ({ call }),
+    });
+    expect(await files.read({ path: registered, operation: "skills.list" })).toEqual({ skills: [] });
+    await expect(files.read({ path: stray, operation: "skills.list" })).rejects.toMatchObject({ code: "REMOTE_PATH_FORBIDDEN" });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ["Permission denied", "REMOTE_PATH_FORBIDDEN"],
     ["unknown method", "CAPABILITY_UNAVAILABLE"],

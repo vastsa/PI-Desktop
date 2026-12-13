@@ -7,16 +7,18 @@ import type { RacpHostOperations } from "@pi-desktop/racp";
 
 type SkillService = {
   browseRoot: string;
+  /** A project registered outside the browse root is still a workspace. */
+  isRegisteredRoot?: (path: string) => Promise<boolean>;
   getHost(): { call(method: string, params: Record<string, string>): Promise<unknown> } | null;
 };
 
 async function workspaceSkill(service: SkillService | undefined, path: string, id?: string) {
   if (!service) throw new RacpError("CAPABILITY_UNAVAILABLE", "workspace Skills are unavailable");
-  const root = await realpath(service.browseRoot).catch(() => undefined);
-  if (!root) throw new RacpError("REMOTE_PATH_FORBIDDEN", "browse root unavailable");
-  const rel = relative(root, path);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new RacpError("REMOTE_PATH_FORBIDDEN", "workspace is outside the browsable root");
+  const browseRoot = await realpath(service.browseRoot).catch(() => undefined);
+  const rel = browseRoot === undefined ? undefined : relative(browseRoot, path);
+  const insideBrowseRoot = rel !== undefined && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  if (!insideBrowseRoot && !(await service.isRegisteredRoot?.(path))) {
+    throw new RacpError("REMOTE_PATH_FORBIDDEN", "workspace is outside the browsable root and not a registered project");
   }
   const host = service.getHost();
   if (!host) throw new RacpError("AGENT_UNAVAILABLE", "host-core is not running");
