@@ -58,6 +58,7 @@ pub struct SessionGoal {
     pub session_id: String,
     pub objective: String,
     pub acceptance: Option<String>,
+    pub acceptance_revision: i64,
     pub status: GoalStatus,
     /// Compare-and-swap token; every committed change bumps it.
     pub revision: i64,
@@ -90,6 +91,7 @@ impl SessionGoal {
             "sessionId": self.session_id,
             "objective": self.objective,
             "acceptance": self.acceptance,
+            "acceptanceRevision": self.acceptance_revision,
             "status": self.status.as_str(),
             "revision": self.revision,
             "maxTurns": self.max_turns,

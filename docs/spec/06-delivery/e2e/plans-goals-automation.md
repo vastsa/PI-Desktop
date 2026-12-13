@@ -709,6 +709,9 @@ compaction injection.
   before queue release, and a distinct new run starts with the second input.
   Stop it, and verify no further continuation. Restored transcript assistant
   rows retain distinct turn ids and contain only the two actual user inputs.
+  Each Goal claim atomically freezes durable acceptance criteria and its dedicated acceptance revision;
+  a stale completion is refused. Completed rounds continue only under Host permission and
+  remaining budget; blockers, aborts, errors, pause and exhaustion wait.
 - `scripts/e2e-goal-layout.mjs` renders the production run status bar with
   the built stylesheet in isolated Electron. Check English/Chinese layouts at
   320, 480, 720 and 1120 pixels, long objectives/day durations, metadata order,

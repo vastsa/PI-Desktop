@@ -28,6 +28,7 @@ function fixture(answers) {
   return {
     calls,
     continued,
+    handlers,
     setStatus: (request) => handlers.get(IPC.invoke.goalsSetStatus)(request),
   };
 }
@@ -172,4 +173,11 @@ test("an older Host or an unrelated error cannot authorize a retry or rollback",
     assert.equal(h.attempts.length, 1);
     assert.deepEqual(h.pauses, []);
   }
+});
+
+test("clearing a Goal delegates atomic run stop and delete to the Host", async () => {
+  const f = fixture({ "goals.clear": { ok: true } });
+  const answer = await f.handlers.get(IPC.invoke.goalsClear)("s1");
+  assert.deepEqual(answer, { ok: true });
+  assert.deepEqual(f.calls.map(call => call.method), ["goals.clear"]);
 });

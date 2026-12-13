@@ -61,8 +61,10 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
     async call(method, params) {
       calls.push({ method, params });
       if (method === "modes.get") return { run: open };
+
       if (method === "modes.start" || method === "modes.claimTurn") {
-        return claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        const answer = claim ?? { claimed: true, run: run({ activeTurnId: params.turnId }), enteredStage: method === "modes.start", definition: staged };
+        return answer.run?.modeId === "goal" ? { ...answer, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } : answer;
       }
       if (method === "modes.startGoal") return { claimed: true, run: run({ modeId: "goal", activeTurnId: params.turnId }), enteredStage: true, definition: params.modeSnapshot };
       if (method === "modes.resetGoalInput") return { ok: true };
@@ -513,11 +515,15 @@ test("the catalog channel rescans the directory and announces the change (#2203)
 
 test("a Host Goal continuation claims its snapshot after the input mode returns to Agent", async () => {
   const goal = run({ modeId: "goal" });
-  const f = fixture({ open: goal, claim: { claimed: true, run: goal, enteredStage: false, definition: { ...staged, id: "goal" } } });
+  const f = fixture({ open: goal, claim: { claimed: true, run: goal, enteredStage: false, definition: { ...staged, id: "goal" }, goalAcceptance: "Tests pass", goalAcceptanceRevision: 2 } });
   const prepared = await f.coordinator.prepareTurn({ sessionId: "s1", turnId: "t2", sessionMode: "agent", content: "continue", origin: "host" });
   assert.equal(prepared.definition.id, "goal");
+  assert.equal(prepared.modeTurn.goalAcceptance, "Tests pass");
+  assert.equal(prepared.modeTurn.goalAcceptanceRevision, 2);
   assert.equal(prepared.modeTurn.runId, "run1");
+  assert.ok(f.calls.some(call => call.method === "modes.claimTurn"));
   assert.equal(f.calls.at(-1).method, "modes.claimTurn");
+  assert.equal(f.calls.some(call => call.method === "goals.get"), false);
 });
 
 test("an explicit second Goal starts a new run instead of claiming the previous one", async () => {

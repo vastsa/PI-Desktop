@@ -38,7 +38,8 @@ import { AskToolCard } from "./AskToolCard";
 import { PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
-import { GoalBar } from "../features/goals/GoalBar";
+import { useSessionModeRun } from "../features/modes/use-session-mode-run";
+import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -105,6 +106,8 @@ export function Composer({
   );
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
+  const durableGoal = useSessionGoal(activeSessionId);
+  const activeModeRun = useSessionModeRun(activeSessionId);
   const activeSessionSummary = sessions.find(
     (session) => session.id === activeSessionId,
   );
@@ -609,8 +612,8 @@ export function Composer({
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
         {/* The durable goal sits above the run that carries it: the goal is the
             longer-lived thing, the run reports on this execution of it. */}
-        {activeSessionId ? <GoalBar sessionId={activeSessionId} /> : null}
-        {activeSessionId ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
+        {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}
+        {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
         ) : null}

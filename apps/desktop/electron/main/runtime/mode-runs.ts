@@ -25,7 +25,6 @@ import type {
 } from "@pi-desktop/shared";
 import type { ModeCatalogService } from "./mode-catalog";
 import { goalPromptMode } from "./goal-start";
-import { landGoalAfterStart } from "./goal-landing";
 import { toSidecarModeDefinition, type SidecarModeDefinition } from "./mode-sidecar-definition";
 
 type HostCaller = { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -134,6 +133,12 @@ export function createModeRunCoordinator(deps: {
       return Boolean(run && run.state === "running" && !run.activeTurnId);
     },
 
+    /** Resume a Goal already transitioned by the Host status RPC. */
+    async continueGoal(sessionId: string): Promise<void> {
+      const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
+      if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
+    },
+
     /**
      * Claim the session's run for a durable turn, or return a simple mode's
      * definition without a claim. A continuation that cannot claim throws, so the
@@ -162,20 +167,6 @@ export function createModeRunCoordinator(deps: {
         claim = await hostCaller.call<ModeClaimResult>("modes.startGoal", {
           sessionId: input.sessionId, input: input.content, turnId: input.turnId, modeSnapshot: selected,
         });
-        // The run is what the user started; the session's durable goal — what
-        // the composer bar shows and a resumption resumes — is recorded right
-        // after it, from the same objective and budget (#1995).
-        if (claim.claimed && claim.run) {
-          await landGoalAfterStart(
-            { getHost: deps.getHost, logger: deps.logger },
-            {
-              sessionId: input.sessionId,
-              objective: claim.run.input,
-              maxTurns: claim.run.maxTurns,
-              maxTokens: claim.run.maxTokens,
-            },
-          );
-        }
       } else if (!run) {
         if (isPlainMode(sessionMode)) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         selected = await this.definitionForPrompt(sessionMode);
@@ -222,6 +213,8 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.goalAcceptance !== undefined ? { goalAcceptance: claim.goalAcceptance } : {}),
+          ...(claim.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: claim.goalAcceptanceRevision } : {}),
         },
       };
     },

@@ -23,6 +23,7 @@ export type SessionGoal = {
   sessionId: string;
   objective: string;
   acceptance: string | null;
+  acceptanceRevision: number;
   status: SessionGoalStatus;
   /** Compare-and-swap token; every committed change bumps it. */
   revision: number;

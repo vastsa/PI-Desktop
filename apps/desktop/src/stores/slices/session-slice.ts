@@ -406,13 +406,7 @@ export function createSessionSlice({
       );
     },
 
-    prefetchSession: async (id) => {
-      if (!id || runtime.sessionTranscriptCache.has(id)) return;
-      await runtime.loadSessionDetail(id, {
-        messageLimit: 100,
-        contentLimit: 64 * 1024,
-      });
-    },
+    prefetchSession: (id) => runtime.sessionPreviews.prefetch(id),
 
     selectSession: async (id, opts) => {
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();

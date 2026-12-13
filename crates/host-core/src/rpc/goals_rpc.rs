@@ -71,6 +71,7 @@ pub(super) async fn handle(
 ) -> Result<Value, JsonRpcError> {
     let mut guard = state.lock().await;
     let st = &mut *guard;
+    let mut changed_run = None;
     let (response, announce) = match method {
         "goals.get" => {
             let p: session_goals::SessionParams = parse(params)?;
@@ -114,8 +115,6 @@ pub(super) async fn handle(
         }
         "goals.setStatus" => {
             let p: session_goals::SetStatusParams = parse(params)?;
-            // `continue` is the run controller's answer, as in `modes.control`:
-            // a resumed run that no turn holds needs Main to start its next turn.
             let change = session_goals::change_goal_status(
                 &st.db,
                 &p.session_id,
@@ -124,6 +123,7 @@ pub(super) async fn handle(
                 p.expected_idle_run,
             )
             .map_err(error)?;
+            changed_run = change.changed_run;
             let announce = Announce {
                 session_id: change.goal.session_id.clone(),
                 goal: Some(change.goal.clone()),
@@ -131,7 +131,7 @@ pub(super) async fn handle(
             (
                 json!({
                     "goal": change.goal.wire(),
-                    "continue": change.resumed_run.is_some(),
+                    "continue": change.continue_run,
                     "resumedRun": change.resumed_run,
                 }),
                 announce,
@@ -139,7 +139,9 @@ pub(super) async fn handle(
         }
         "goals.clear" => {
             let p: session_goals::SessionParams = parse(params)?;
-            session_goals::clear_goal(&st.db, &p.session_id).map_err(error)?;
+            let (_, run) =
+                session_goals::clear_goal_and_run(&st.db, &p.session_id).map_err(error)?;
+            changed_run = run;
             let announce = Announce {
                 session_id: p.session_id,
                 goal: None,
@@ -185,6 +187,9 @@ pub(super) async fn handle(
         }
     };
     drop(guard);
+    if let Some(run) = changed_run.as_ref() {
+        crate::rpc::modes_rpc::notify(tx, run).await;
+    }
     notify(tx, &announce.session_id, announce.goal.as_ref()).await;
     Ok(response)
 }
