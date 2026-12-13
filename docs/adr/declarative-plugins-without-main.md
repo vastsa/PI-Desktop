@@ -1,4 +1,4 @@
-# Omit the desktop entry for skills and agent extensions
+# ADR — Omit the desktop entry for skills and agent extensions
 
 ## Status
 
