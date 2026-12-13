@@ -1,6 +1,8 @@
 # ADR: Read project Skills from the paired workspace
 
-Status: Accepted
+- Status: Accepted
+- Date: 2026-12-13
+- Related: [Local Agent and model requests for remote workspaces](local-agent-remote-workspace-tools.md)
 
 ## Context
 
