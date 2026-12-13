@@ -1,6 +1,7 @@
 import { type Ref, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ThemedToken } from "shiki";
+import { subscribeRendererPalette } from "../lib/renderer-palette";
 import { type NumberedReviewLine, reviewLineNumber } from "../lib/review-history";
 import { accessibleReviewColor, readReviewBackgrounds, type ReviewBackgrounds, sameReviewBackgrounds } from "../lib/review-syntax-contrast";
 import { langForPath } from "../lib/tool-presentation";
@@ -40,9 +41,14 @@ function HighlightedHunk({ hunk, numbered, lang }: HunkProps & { lang: string })
   const element = useRef<HTMLDivElement>(null);
   const [backgrounds, setBackgrounds] = useState<ReviewBackgrounds>({});
   useLayoutEffect(() => {
-    if (!element.current || (!before && !after)) return;
-    const measured = readReviewBackgrounds(element.current);
-    setBackgrounds(previous => sameReviewBackgrounds(previous, measured) ? previous : measured);
+    const hunkElement = element.current;
+    if (!hunkElement || (!before && !after)) return;
+    const measure = () => {
+      const measured = readReviewBackgrounds(hunkElement);
+      setBackgrounds(previous => sameReviewBackgrounds(previous, measured) ? previous : measured);
+    };
+    measure();
+    return subscribeRendererPalette(measure);
   }, [before, after, hunk.lines]);
   const tokens = useMemo(() => {
     const colors = new Map<string, string>();

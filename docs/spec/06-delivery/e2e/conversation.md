@@ -5090,7 +5090,9 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only`. Expand a recorded
   TypeScript change from Last round. Measure rendered token contrast against the
   composited context, addition and deletion row colors in both themes (4.5:1
-  minimum). Theme switching must retain the open diff and its exact text.
+  minimum). While the diff stays open, apply a same-mode plugin theme, edit
+  its palette, then restore the built-in theme. Verify the contrast threshold
+  after each change and confirm the exact diff text stays visible throughout.
   Open Review settings and verify the checked Syntax highlighting item is
   immediately below Word wrap. Uncheck it, verify plain text without closing the
   diff, reopen the file and reload the renderer. Confirm it stays off, then

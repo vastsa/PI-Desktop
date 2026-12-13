@@ -14,6 +14,7 @@ import { ReviewTab } from "../../apps/desktop/src/components/workpanel/ReviewTab
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { requestReviewFocus } from "../../apps/desktop/src/lib/review-focus-request";
 import type { SessionSummary, UiMessage } from "@pi-desktop/shared";
+import { applyRendererPalette } from "../../apps/desktop/src/lib/renderer-palette";
 import { readSyntaxContrast } from "./review-contrast";
 
 declare global {
@@ -436,7 +437,7 @@ window.reviewSyntaxProbe = async () => {
   const { session } = await action('seed') as { session: SessionSummary };
   await action('syntaxExample');
   const { syntaxFile, syntaxDiff } = await openSyntaxFile(session);
-  const assertContrast = (theme: 'light' | 'dark') => {
+  const assertContrast = (theme: string) => {
     const diff = syntaxDiff();
     assert(diff, 'The expanded syntax diff exists');
     const report = readSyntaxContrast(diff);
@@ -461,7 +462,25 @@ window.reviewSyntaxProbe = async () => {
   };
   await capture('light');
   try {
-    document.documentElement.dataset.theme = 'dark';
+    for (const [label, background] of [['plugin-light', '#d0d0d0'], ['plugin-light-edited', '#b8b8b8']]) {
+      applyRendererPalette('light', {
+        id: 'plugin:fixture:light',
+        css: ':root[data-theme="light"] { --ds-tile: var(--fixture-review-tile); }',
+        variablesCss: `:root { --fixture-review-tile: ${background}; }`,
+      });
+      await until(() => Object.values(readSyntaxContrast(syntaxDiff()!)).every(row => row.ratio >= 4.5),
+        `The open diff meets 4.5:1 after applying the ${label} palette`);
+      assertContrast(label);
+      assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
+        'Changing the plugin palette preserves the open diff and its text');
+    }
+  } finally {
+    applyRendererPalette('light');
+  }
+  await until(() => colors('add').join(',') === light, 'Removing the plugin palette restores the original token colors');
+  assertContrast('light-restored');
+  try {
+    applyRendererPalette('dark');
     await until(() => new Set(colors('add')).size > 1 && colors('add').join(',') !== light,
       'Existing diff tokens recolor when the theme changes');
     assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
@@ -469,7 +488,7 @@ window.reviewSyntaxProbe = async () => {
     assertContrast('dark');
     await capture('dark');
   } finally {
-    document.documentElement.dataset.theme = 'light';
+    applyRendererPalette('light');
   }
   await checkSyntaxSetting(true, true);
   await until(() => !syntaxDiff()?.querySelector('.diff-line-text > span'), 'Turning highlighting off removes syntax colors immediately');
@@ -481,7 +500,7 @@ window.reviewSyntaxProbe = async () => {
   syntaxFile.click();
   await until(() => syntaxDiff()?.textContent?.includes('"Offline"') === true, 'The file reopens while highlighting is disabled');
   assert(!syntaxDiff()?.querySelector('.diff-line-text > span'), 'Reopening the file does not enable highlighting');
-  return { checks: ['review-syntax-contrast-in-both-themes', 'review-syntax-toggle-order-checkmark-and-open-diff'] };
+  return { checks: ['review-syntax-contrast-in-both-themes', 'review-syntax-contrast-after-plugin-theme-changes', 'review-syntax-toggle-order-checkmark-and-open-diff'] };
 };
 
 window.reviewSyntaxReloadProbe = async () => {

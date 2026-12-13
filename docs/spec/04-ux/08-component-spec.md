@@ -5111,7 +5111,9 @@ Expanded local Review hunks share the normal code block's syntax grammars,
 selecting the language from the recorded file path. Each hunk highlights its old
 and new sides independently using only recorded lines; context uses the new side.
 For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
-the composited context, added or deleted row. Diff backgrounds, line numbers,
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
 copied patch text and normal code blocks stay intact. Headers, EOF markers and
 unsupported or over-limit source remain plain text.
 Syntax highlighting is on by default. Its checked menu item immediately below
