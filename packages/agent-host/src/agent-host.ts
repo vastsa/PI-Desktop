@@ -1299,7 +1299,10 @@ export class AgentHost {
       ...(record.itemType ? { itemType: record.itemType } : {}),
       ...(record.itemId ? { itemId: record.itemId } : {}),
       event: record.event ? { type: record.event.type } : undefined,
-      preview: encoded.slice(0, 2_000),
+      // A slice is a view onto the string it came from, so holding the 2,000 character preview would hold the whole
+      // serialized payload for as long as the event stays replayable. Round-tripping gives the preview its own
+      // backing store, which keeps a few large events from pinning tens of MiB of the host's heap.
+      preview: JSON.parse(JSON.stringify(encoded.slice(0, 2_000))) as string,
     };
   }
 

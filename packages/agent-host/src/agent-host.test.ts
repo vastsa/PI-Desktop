@@ -171,6 +171,43 @@ describe("Host-owned delivery previews", () => {
     expect(received.some(event => event.kind === "turn.canceled")).toBe(true);
     expect(runtime.prompts).toEqual([]);
   });
+
+  it("does not keep an oversized frame alive through its preview", () => {
+    // Real heap retention, so it only runs where gc is exposed: `NODE_OPTIONS=--expose-gc pnpm test`. Without that the
+    // measurement would be noise, and asserting on noise is worse than not checking.
+    if (typeof globalThis.gc !== "function") return;
+    const { host } = build();
+    const heap = () => { globalThis.gc!(); globalThis.gc!(); return process.memoryUsage().heapUsed; };
+    const send = (sessionId: string, i: number) => host.ingest(envelope(sessionId, "t", {
+      type: "message_end", message: { ...message(`m${i}`, "done", "complete"), content: `${"x".repeat(2 ** 21)}${i}` },
+    }));
+    send("warm", 0);
+    host.forgetSession("warm");
+    const before = heap();
+    for (let i = 0; i < 8; i++) send("s", i);
+    const retainedMiB = (heap() - before) / 2 ** 20;
+    // Eight 2 MiB frames stay reachable through their previews if the preview is a view onto the frame: ~16 MiB.
+    // Holding only the 2,000 character previews costs a fraction of one frame.
+    expect(retainedMiB).toBeLessThan(4);
+  });
+
+  it("cuts an oversized payload to a bounded preview of that payload", async () => {
+    const { host, received } = build();
+    const body = "x".repeat(2 ** 21);
+    for (let i = 0; i < 4; i++) {
+      host.ingest(envelope("s1", "rt_1", { type: "message_end", message: { ...message(`m${i}`, "done", "complete"), content: `${body}${i}` } }));
+    }
+    const truncated = received.filter((event) => (event.payload as { truncated?: boolean } | undefined)?.truncated === true);
+    expect(truncated).toHaveLength(4);
+    const previews = truncated.map((event) => (event.payload as { preview: string }).preview);
+    // Each row keeps the head of the frame it was cut from and nothing else: the preview is bounded, it is a prefix
+    // of the serialized payload, and it still identifies which event it came from.
+    expect(previews.map((preview) => preview.length)).toEqual([2_000, 2_000, 2_000, 2_000]);
+    expect(previews[0].startsWith('{"itemType":"message","itemId":"m0"')).toBe(true);
+    expect(previews[0]).toContain('"type":"message_end"');
+    // Each preview is the head of its own frame, so the identity of the event it came from survives the cut.
+    expect(previews.map((preview) => /"itemId":"(m\d)"/.exec(preview)?.[1])).toEqual(["m0", "m1", "m2", "m3"]);
+  });
 });
 
 describe("AgentHost ingest", () => {
