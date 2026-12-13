@@ -2634,6 +2634,13 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   growth trigger. `content-visibility` alone does not bound this cost — it skips
   layout and paint for offscreen rows while retaining their React trees, Markdown
   ASTs, and highlighting tokens.
+- **Return to latest**: after a completed jump or manual scroll restores follow
+  at the bottom of an idle pane, release offscreen history above the most recent
+  60 history entries and the tail. Keep the expanded window while reading,
+  restoring a bookmark, navigating, paging, streaming or holding an anchor.
+  Selection, focus, editing, media and embedded controls in the entries being
+  removed also keep them mounted. The retained entries keep their DOM identity.
+  The loaded messages and pagination cursor remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window
