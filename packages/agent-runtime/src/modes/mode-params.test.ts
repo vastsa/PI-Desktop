@@ -95,6 +95,14 @@ describe("sidecar mode parameters", () => {
     expect(parseModePromptTurn(undefined, launch)).toBeUndefined();
   });
 
+  it("accepts optional Goal acceptance and rejects malformed criteria", () => {
+    const launch = parseModeLaunchParams({ mode: "goal", modeDefinition: goal() });
+    expect(parseModePromptTurn({ ...TURN, goalAcceptance: "Tests pass" }, launch)?.goalAcceptance).toBe("Tests pass");
+    expect(parseModePromptTurn({ ...TURN, goalAcceptanceRevision: 2 }, launch)?.goalAcceptanceRevision).toBe(2);
+    expect(rejection(() => parseModePromptTurn({ ...TURN, goalAcceptance: 4 }, launch))).toMatchObject({ errorCode: "MODE_TURN_INVALID" });
+    expect(rejection(() => parseModePromptTurn({ ...TURN, goalAcceptance: "x".repeat(8_001) }, launch))).toMatchObject({ errorCode: "MODE_TURN_INVALID" });
+  });
+
   it.each([
     ["an extra key", { ...TURN, permission: "agent" }],
     ["a missing key", { runId: TURN.runId, stageId: TURN.stageId, origin: TURN.origin, enteredStage: false, input: "" }],
