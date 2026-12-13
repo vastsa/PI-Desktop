@@ -187,6 +187,44 @@ fn update_only_writes_the_fields_it_was_given() {
 }
 
 #[test]
+fn acceptance_revision_changes_only_when_the_acceptance_contract_changes() {
+    let fx = fixture();
+    let session = new_session(&fx);
+    let goal = start(&fx, &session, "Objective");
+    assert_eq!(goal.acceptance_revision, 1);
+    let revised = update_goal(
+        &fx.db,
+        &session,
+        goal.revision,
+        None,
+        Some(Some("criterion A")),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(revised.acceptance_revision, 2);
+    let paused = set_goal_status(&fx.db, &session, GoalStatus::Paused, revised.revision).unwrap();
+    assert_eq!(
+        paused.acceptance_revision, 2,
+        "status control does not invalidate an in-flight acceptance contract"
+    );
+    let restored = update_goal(
+        &fx.db,
+        &session,
+        paused.revision,
+        None,
+        Some(None),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        restored.acceptance_revision, 3,
+        "clearing acceptance invalidates the previous contract revision"
+    );
+}
+
+#[test]
 fn update_is_a_compare_and_swap() {
     let fx = fixture();
     let session = new_session(&fx);
