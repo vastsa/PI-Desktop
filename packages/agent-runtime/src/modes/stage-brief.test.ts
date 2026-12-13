@@ -185,6 +185,18 @@ describe("stage brief", () => {
     expect(long.length).toBeLessThan(20 * 1024);
   });
 
+  it("briefs the frozen Goal acceptance criteria as task data", () => {
+    const definition = goal();
+    const brief = stageBrief(definition, definition.stages[0], turn({
+      stageId: "work",
+      artifactPaths: { goal: ".pi/goals/run-7.md" },
+      goalAcceptance: "Run the focused tests and inspect their output.",
+    }));
+    expect(brief).toContain(`<goal-acceptance>
+Run the focused tests and inspect their output.
+</goal-acceptance>`);
+  });
+
   it("briefs the builtin Goal work stage with its artifact and required headings", () => {
     const definition = goal();
     const brief = stageBrief(definition, definition.stages[0], turn({

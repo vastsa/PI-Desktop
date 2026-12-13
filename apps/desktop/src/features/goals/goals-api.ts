@@ -75,6 +75,7 @@ export function parseSessionGoal(value: unknown): SessionGoal | null {
     sessionId: goal.sessionId,
     objective: goal.objective,
     acceptance: typeof goal.acceptance === "string" && goal.acceptance.trim() ? goal.acceptance : null,
+    acceptanceRevision: count(goal.acceptanceRevision) || 1,
     status: goal.status as SessionGoalStatus,
     revision: goal.revision,
     maxTurns: limit(goal.maxTurns),
