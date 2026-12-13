@@ -2565,6 +2565,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Resaltado de sintaxis",
       contextDisplay: "Context lines",
       fileActions: "Acciones del archivo",
       openInternal: "Abrir internamente",
@@ -3406,6 +3407,13 @@ sklm: {
       "continue": "Continuar",
       "dismiss": "Descartar"
     }
+  },
+  rendererStall: {
+    title: "PI-Desktop no responde",
+    confirm: "¿Recargar la interfaz?",
+    detail: "Las tareas en curso continuarán. Se podrían perder los borradores sin enviar y otros cambios sin guardar.",
+    wait: "Seguir esperando",
+    recover: "Recargar interfaz",
   },
   rendererCrash: {
     title: "PI-Desktop no pudo iniciarse",

@@ -2574,6 +2574,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Sözdizimi vurgulama",
       contextDisplay: "Context lines",
       fileActions: "Dosya işlemleri",
       openInternal: "Dahili aç",
@@ -3440,6 +3441,13 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       continue: "Devam et",
       dismiss: "Kapat",
     },
+  },
+  rendererStall: {
+    title: "PI-Desktop yanıt vermiyor",
+    confirm: "Arayüz yeniden yüklensin mi?",
+    detail: "Çalışan görevler devam edecek. Gönderilmemiş taslaklar ve kaydedilmemiş diğer değişiklikler kaybolabilir.",
+    wait: "Beklemeye devam et",
+    recover: "Arayüzü yeniden yükle",
   },
   rendererCrash: {
     title: "PI-Desktop başlatılamadı",

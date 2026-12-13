@@ -17,6 +17,7 @@ import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
 import { api } from "../../lib/api";
+import { applyRendererPalette } from "../../lib/renderer-palette";
 import { scheduledWorkspaceCache } from "../scheduled/scheduled-workspace-cache";
 import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
 import { usePluginBrowseState } from "../plugins/browse-state";
@@ -59,8 +60,6 @@ const MODIFIER_ONLY_KEYS = new Set([
   "Meta",
   "Shift",
 ]);
-
-const PLUGIN_THEME_STYLE_ID = "pi-plugin-theme";
 
 export function useAppShellRuntime() {
   const { t } = useTranslation();
@@ -594,26 +593,11 @@ export function useAppShellRuntime() {
         ? preference
         : "system";
 
-    let style = document.getElementById(PLUGIN_THEME_STYLE_ID) as HTMLStyleElement | null;
-    if (pluginTheme) {
-      if (!style) {
-        style = document.createElement("style");
-        style.id = PLUGIN_THEME_STYLE_ID;
-        // Appended last so plugin overrides win over the base token sheet.
-        document.head.append(style);
-      }
-      style.textContent = `${pluginTheme.css}\n${pluginTheme.variablesCss ?? ""}`;
-      document.documentElement.dataset.pluginTheme = pluginTheme.id;
-    } else {
-      style?.remove();
-      delete document.documentElement.dataset.pluginTheme;
-    }
-
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
       const resolvedTheme =
         base === "system" ? (mq.matches ? "light" : "dark") : base;
-      document.documentElement.dataset.theme = resolvedTheme;
+      applyRendererPalette(resolvedTheme, pluginTheme);
       // A contributed theme may name the native window background for this
       // palette. Deriving it here (rather than remembering an applied value) is
       // what restores the host default on a switch, a disable, or an uninstall:

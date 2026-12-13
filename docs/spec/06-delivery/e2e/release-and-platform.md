@@ -1185,6 +1185,25 @@
 - **Status**: source-contract covered by
   `apps/desktop/test/host-boot-diagnostics.test.mjs`
 
+## E2E-RUNTIME-renderer-stall
+
+- **Preconditions**: Built desktop, isolated profile, local streaming provider,
+  real sidecar and Host, and a visible window without DevTools open. The
+  fixture supplies OS focus and dialog responses, not renderer health.
+- **Steps**: Hold a turn open and stall the renderer event loop. Confirm the
+  native reload action, reopen the running session, then finish the stream.
+  Use the native tray recovery entry twice: cancel first, then confirm.
+- **Expected**: One prompt with waiting as the default, one renderer exit,
+  a fresh renderer in the same window, Stop available on the running session,
+  and the original reply completed once. The diagnostics identify the stall
+  without recording conversation content. No app restart or prompt replay.
+  Tray cancellation leaves the renderer intact; confirmation replaces it.
+- **Automation**: `pnpm test:e2e:renderer-stall` (Playwright via
+  `PI_TEST_PLAYWRIGHT` or local installation); `renderer-stall.test.mjs`
+  covers frame-only stalls, delayed answers, backgrounding, waiting and the
+  manual tray action. This does not simulate a physical GPU failure.
+- **Specs linked**: `03-runtime/07-process-model.md`, `03-runtime/09-logging-and-observability.md`.
+
 ## E2E-RUNTIME-renderer-crash-recovery
 
 - **Preconditions**: Built desktop with an isolated profile, the main window
