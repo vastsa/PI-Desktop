@@ -8,6 +8,7 @@ import { api } from "../../lib/api";
 import { createNavigationIntentController } from "../../lib/navigation-intent";
 import {
   dedupeSessionMessages,
+  durableCoversLiveSessionMessages,
   mergeLiveSessionMessages,
   projectMessageEnd,
   removeLiveSessionMessage,
@@ -16,6 +17,7 @@ import {
 } from "../../lib/session-transcript";
 import { getSessionMessageSnapshot, getSessionToolMessagePositions } from "../../lib/session-transcript-updates";
 import { sessionReadLooksEmpty } from "../../lib/session-transcript-read";
+import { isRemoteSession } from "../../lib/remote-session-safety";
 import { isAutomationSession } from "../../lib/session-origin";
 import { sessionIsArchived, type SessionMeta } from "../../lib/sidebar-preferences";
 import {
@@ -28,10 +30,22 @@ import { recordPaneTranscript } from "../../lib/session-panes";
 import { withTranscriptTurnId } from "../../lib/transcript-turn-id";
 import type { AppState, SessionHistoryWindow } from "../app-state";
 import type { StoreAccess } from "../slices/types";
+import { estimateTranscriptBytes } from "./transcript-size";
 
 export const SESSION_TRANSCRIPT_CACHE_LIMIT = 20;
+const IDLE_TRANSCRIPT_BYTES = 16 * 1024 * 1024;
+const SNAPSHOT_RETRY_MS = 30_000;
 export const SESSION_TRANSCRIPT_PAGE_SIZE = 100;
 export const SESSION_TRANSCRIPT_CONTENT_LIMIT = 64 * 1024;
+
+function localHistory(session: SessionSummary) {
+  return session.createdAt && !session.remoteWorkspace && !isRemoteSession(session) &&
+    session.source !== "pi-native" && !session.id.startsWith("native-pi:");
+}
+
+function unsettled(row: UiMessage) {
+  return row.status === "streaming" || row.toolStatus === "running";
+}
 
 export type SubmittedComposerDraft = {
   messageCountBeforeSend: number;
@@ -140,22 +154,103 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
   const toolStartsByCallId = new Map<string, ToolStart>();
   const planSyncGenerations = new Map<string, number>();
 
+  const fullReads = new Map<string, number>();
+  const retryAfter = new WeakMap<UiMessage[], number>();
+  let verifying = false;
+
+  function owned(id: string, state: AppState) {
+    return id === state.activeSessionId || id === state.selectingSessionId ||
+      id === pendingSessionSelection?.id || !!state.retainedTranscripts?.[id] ||
+      !!state.runningSessions?.[id] || submittedComposerDrafts.has(id) ||
+      !!state.pendingAsks?.[id]?.length || !!state.pendingPermissions?.[id]?.length ||
+      sessionDetailLoads.has(id) || fullReads.has(id);
+  }
+
+  function evict(id: string) {
+    sessionTranscriptCache.delete(id);
+    sessionHistoryCache.delete(id);
+    liveSessionTranscripts.delete(id);
+  }
+
+  // Live snapshots also consume the budget, but may be the only copy while
+  // a completed turn waits for its outbox. Reclaim reloadable history first.
+  function trimReloadable() {
+    const state = get();
+    const disposable: string[] = [];
+    let bytes = 0;
+    for (const [id, rows] of sessionTranscriptCache) {
+      if (owned(id, state)) continue;
+      const size = estimateTranscriptBytes(rows);
+      if (!liveSessionTranscripts.has(id)) {
+        if (size > IDLE_TRANSCRIPT_BYTES) {
+          evict(id);
+          continue;
+        }
+        disposable.push(id);
+      }
+      bytes += size;
+    }
+    const overBudget = () =>
+      sessionTranscriptCache.size > SESSION_TRANSCRIPT_CACHE_LIMIT || bytes > IDLE_TRANSCRIPT_BYTES;
+    for (const id of disposable) {
+      if (!overBudget()) break;
+      bytes -= estimateTranscriptBytes(sessionTranscriptCache.get(id)!);
+      evict(id);
+    }
+    return overBudget();
+  }
+
+  function idleLocalSession(id: string) {
+    const state = get();
+    if (!liveSessionTranscripts.has(id) || owned(id, state)) return;
+    const session = state.sessions?.find(row => row.id === id);
+    return session && localHistory(session) ? session : undefined;
+  }
+
+  // The Host caps a single page at 1,000 rows. Never infer durability from
+  // just the tail, or combine pages from potentially different revisions.
+  async function verifyLiveSnapshots() {
+    verifying = true;
+    try {
+      for (const [id, rows] of sessionTranscriptCache) {
+        const owner = idleLocalSession(id);
+        if (!owner || rows.length > 1_000 || (retryAfter.get(rows) ?? 0) > Date.now() ||
+            rows.some(unsettled)) continue;
+        const detail = await api.getSession(id, {
+          messageLimit: Math.max(rows.length, SESSION_TRANSCRIPT_PAGE_SIZE), contentLimit: 1,
+        }).catch(() => null);
+        if (!trimReloadable()) return;
+        if (sessionTranscriptCache.get(id) !== rows || idleLocalSession(id)?.createdAt !== owner.createdAt) continue;
+        const durable = detail?.session;
+        if (durable?.id !== id || !localHistory(durable) || durable.createdAt !== owner.createdAt ||
+            !Array.isArray(durable.messages) || durable.messages.some(unsettled) ||
+            !durableCoversLiveSessionMessages(durable.messages, rows)) {
+          retryAfter.set(rows, Date.now() + SNAPSHOT_RETRY_MS);
+          continue;
+        }
+        evict(id);
+        if (!trimReloadable()) return;
+      }
+    } finally {
+      verifying = false;
+    }
+  }
+
+  function trimIdleTranscripts() {
+    if (trimReloadable() && !verifying) void verifyLiveSnapshots();
+  }
+
   function cacheSessionTranscript(
     id: string,
     messages: UiMessage[],
     window?: SessionHistoryWindow,
   ): void {
     const normalized = dedupeSessionMessages(messages);
-    sessionTranscriptCache.delete(id);
+    const replacing = sessionTranscriptCache.delete(id);
     sessionTranscriptCache.set(id, normalized);
     if (window) sessionHistoryCache.set(id, window);
-    while (sessionTranscriptCache.size > SESSION_TRANSCRIPT_CACHE_LIMIT) {
-      const oldestId = sessionTranscriptCache.keys().next().value;
-      if (typeof oldestId !== "string") break;
-      sessionTranscriptCache.delete(oldestId);
-      sessionHistoryCache.delete(oldestId);
-      liveSessionTranscripts.delete(oldestId);
-    }
+    // A streamed replacement of an owned snapshot adds no idle cache pressure.
+    if (!replacing || !owned(id, get())) trimIdleTranscripts();
   }
 
   function loadSessionDetail(
@@ -201,6 +296,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
         sessionDetailLoads.get(id) === request
       ) {
         sessionDetailLoads.delete(id);
+        trimIdleTranscripts();
       }
     };
     void request.then(clear, clear);
@@ -209,6 +305,14 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
 
   /** Every canonical writer (streaming, edits, retries) shares this cache boundary. */
   function syncTranscriptProjection(state: AppState, previous: AppState) {
+    if (state.activeSessionId !== previous.activeSessionId ||
+        state.retainedSessionIds !== previous.retainedSessionIds ||
+        state.selectingSessionId !== previous.selectingSessionId ||
+        state.pendingAsks !== previous.pendingAsks ||
+        state.pendingPermissions !== previous.pendingPermissions ||
+        state.runningSessions !== previous.runningSessions) {
+      trimIdleTranscripts();
+    }
     if (state.messages === previous.messages && state.activeSessionId === previous.activeSessionId) return;
     const id = state.activeSessionId;
     if (!id) return;
@@ -220,15 +324,26 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
   }
 
   async function loadFullSessionMessages(id: string, cache = true): Promise<UiMessage[] | null> {
+    // Pin the stale-read guard's cache identity across overlapping reads.
     const previous = sessionTranscriptCache.get(id);
-    const detail = await api.getSession(id);
-    if (!detail.session) return null;
-    const messages = detail.session.messages ?? [];
-    if (cache && sessionTranscriptCache.get(id) === previous) cacheSessionTranscript(id, messages, {
+    fullReads.set(id, (fullReads.get(id) ?? 0) + 1);
+    try {
+      const detail = await api.getSession(id);
+      if (!detail.session) return null;
+      const messages = detail.session.messages ?? [];
+      if (cache && sessionTranscriptCache.get(id) === previous) cacheSessionTranscript(id, messages, {
         messageStart: 0,
         hasMoreBefore: false,
       });
-    return messages;
+      return messages;
+    } finally {
+      const count = fullReads.get(id)! - 1;
+      if (count) fullReads.set(id, count);
+      else {
+        fullReads.delete(id);
+        trimIdleTranscripts();
+      }
+    }
   }
 
   function insertOptimisticUserMessage(sessionId: string, message: UiMessage): void {
@@ -465,7 +580,10 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     isSessionSelectionPending: (sessionId) =>
       pendingSessionSelection?.id === sessionId,
     clearSessionSelection: (selection) => {
-      if (pendingSessionSelection === selection) pendingSessionSelection = null;
+      if (pendingSessionSelection === selection) {
+        pendingSessionSelection = null;
+        trimIdleTranscripts();
+      }
     },
     isSessionSelectionForIntent: (intent) =>
       pendingSessionSelection?.intent === intent,

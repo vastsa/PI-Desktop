@@ -915,6 +915,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Source-level and isolated Host RPC cache regressions covered;
   full large-fixture Electron journey Draft
 
+## E2E-SESSION-idle-transcript-budget
+
+- Open six local sessions with 100 distinct 32 KiB replies each. Revisit a
+  retained pane and then the first session. Check that the three retained
+  panes switch immediately and the evicted page reloads with its latest reply.
+- Delay persistence of a completed reply while idle pages exceed the byte
+  budget. The unflushed reply must survive. Let the Host catch up and apply
+  pressure after the retry interval. Reopening a session during the check
+  must cancel its eviction.
+- `apps/desktop/test/session-cache-budget.test.mjs` covers renderer integration.
+  The full application journey with a delayed outbox remains Draft.
+- See `03-runtime/04-data-storage.md` §6 and ADR 0137.
+
 ## E2E-TRANSCRIPT-invalid-utf8-window-remains-readable
 
 - **Preconditions**: An isolated Host profile contains a session transcript
