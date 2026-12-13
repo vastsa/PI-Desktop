@@ -7,6 +7,7 @@ export type TranscriptTextAnchor = {
   text: string;
   textOffset?: number;
   offset: number;
+  height: number;
 };
 
 /** Own repairs update previousTop synchronously. A shrinking legal range can
@@ -59,15 +60,23 @@ function visibleCharacter(element: HTMLElement, viewport: DOMRect) {
   }
 }
 
+export function isTranscriptTextAnchorInViewport(
+  point: Pick<TranscriptTextAnchor, "offset" | "height">,
+  viewportHeight: number,
+): boolean {
+  return point.height > 0 && point.offset < viewportHeight && point.offset + point.height > 0;
+}
+
 export function captureTranscriptTextAnchor(scroller: HTMLElement, row: HTMLElement | null): TranscriptTextAnchor | undefined {
   const viewport = scroller.getBoundingClientRect();
   for (const element of row?.querySelectorAll<HTMLElement>(BLOCKS) ?? []) {
     const block = element.getBoundingClientRect();
     if (block.height <= 0 || block.bottom <= viewport.top || block.top >= viewport.bottom) continue;
     const character = visibleCharacter(element, viewport);
+    const rect = character?.rect ?? block;
     return { element, sourceStart: element.dataset.sourceStart, sourceEnd: element.dataset.sourceEnd,
       text: element.textContent ?? "", textOffset: character?.textOffset,
-      offset: (character?.rect ?? block).top - viewport.top };
+      offset: rect.top - viewport.top, height: rect.height };
   }
 }
 

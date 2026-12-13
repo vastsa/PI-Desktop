@@ -830,6 +830,14 @@ its own (ADR 0299).
   projection: the chip label may already show the staged mode, but it does
   not pulse until the in-flight turn projects `planning`.
 
+The builtin Agent's user prompt override is sent as the current turn's mode
+definition and is parsed by the production sidecar before runtime admission.
+Because the builtin Agent is a simple mode whose normal return target is itself,
+the sidecar accepts that self-return only for an Agent definition with Agent
+permission and no stages. It does not relax self-return validation for Plan, a
+custom mode, or any staged workflow. Restoring the builtin removes the override
+from the next prompt; a failed definition never becomes a model request.
+
 The live planning state is derived and projected as:
 
 ```ts

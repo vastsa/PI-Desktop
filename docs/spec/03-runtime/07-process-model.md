@@ -44,7 +44,7 @@ holds its lock, and the two never share a database, an outbox, or a log tree
 (D599, ADR 0094). An explicit `--user-data-dir` is honored instead, because the
 E2E harnesses point a build at a throwaway profile with it.
 
-1. Electron main starts
+1. Electron main starts (pre-ready startup applies `disable-renderer-accessibility` on all platforms and merges `CADisplayLinkInBrowser,CADisplayLinkInGpu` into `--enable-features` on macOS)
 2. Load English locale defaults
 3. Spawn Rust host-core
 4. `app.handshake` with host-core

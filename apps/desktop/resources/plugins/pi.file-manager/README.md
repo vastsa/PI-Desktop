@@ -1,5 +1,11 @@
 # 文件管理器（File Manager）
 
+## Markdown previews
+
+Preview uses CommonMark and GitHub Flavored Markdown, including bare HTTP and
+HTTPS links. Click a link or press Enter to open it through the host's
+external-link permission. URLs in code remain literal.
+
 ## Desktop file locations (0.14.0-pi.2)
 
 Desktop can open a file at a 1-based source line and column through either the

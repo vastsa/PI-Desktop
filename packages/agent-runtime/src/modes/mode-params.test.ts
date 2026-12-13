@@ -14,6 +14,18 @@ function goal(): ModeDefinition {
   return definition;
 }
 
+function agent(): ModeDefinition {
+  const definition = builtinModeDefinition("agent");
+  if (!definition) throw new Error("builtin agent definition missing");
+  return definition;
+}
+
+function plan(): ModeDefinition {
+  const definition = builtinModeDefinition("plan");
+  if (!definition) throw new Error("builtin plan definition missing");
+  return definition;
+}
+
 const TURN: ModeTurnContext = {
   runId: "run-1",
   stageId: "work",
@@ -44,6 +56,25 @@ describe("sidecar mode parameters", () => {
     for (const value of ["Agent", "../etc", 7, { id: "agent" }]) {
       expect(rejection(() => parseModeParam(value))).toMatchObject({ errorCode: "MODE_INVALID", rpcCode: -32602 });
     }
+  });
+
+  it("accepts a simple Agent definition returning to its own builtin mode", () => {
+    const builtin = agent();
+    const customized = { ...builtin, source: "user" as const, prompt: `${builtin.prompt}\nPlease keep answers concise.\n` };
+    expect(parseModeDefinitionParam(builtin, "agent")).toEqual(builtin);
+    expect(parseModeDefinitionParam(customized, "agent")).toEqual(customized);
+    expect(parseModeDefinitionParam(plan(), "plan")).toEqual(plan());
+  });
+
+  it.each([
+    ["a simple Plan mode", { ...plan(), returnTo: "plan" }],
+    ["a simple custom mode", { ...goal(), id: "review", returnTo: "review", stages: [] }],
+    ["a staged Agent definition", { ...agent(), stages: [{ id: "work", prompt: "", permission: "agent", loop: true, onEnter: [], onCompaction: [], exit: [] }] }],
+    ["a staged custom mode", { ...goal(), returnTo: "goal" }],
+  ])("rejects self-return for %s", (_name, definition) => {
+    expect(rejection(() => parseModeDefinitionParam(definition, definition.id))).toMatchObject({
+      errorCode: "MODE_DEFINITION_INVALID",
+    });
   });
 
   it("accepts the definition of the session mode only", () => {

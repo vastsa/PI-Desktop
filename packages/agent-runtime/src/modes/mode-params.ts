@@ -69,7 +69,9 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
   }
   if (!isPermission(value.permission)) return "permission must be agent or contract";
   if (value.source !== "builtin" && value.source !== "user") return "source must be builtin or user";
-  if (!isModeIdString(value.returnTo) || value.returnTo === value.id) return "returnTo is invalid";
+  const simpleAgentSelfReturn = value.id === "agent" && value.permission === "agent"
+    && Array.isArray(value.stages) && value.stages.length === 0;
+  if (!isModeIdString(value.returnTo) || (value.returnTo === value.id && !simpleAgentSelfReturn)) return "returnTo is invalid";
   const budget = value.budget;
   if (!isRecord(budget) || !onlyKeys(budget, new Set(["maxTurns", "maxTokens"]))
     || !(budget.maxTurns === null || isBoundedInteger(budget.maxTurns, 1, MODE_LIMITS.maxTurns))
