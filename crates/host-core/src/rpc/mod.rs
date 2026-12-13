@@ -21,6 +21,7 @@ mod session_configuration;
 mod session_display;
 mod session_restore;
 mod session_turn_admission;
+mod skill_catalog;
 mod todos;
 mod window_corner_rpc;
 mod window_owner;
@@ -5456,21 +5457,12 @@ async fn handle_request(
             Ok(json!({ "server": server }))
         }
 
-        "skills.list" => {
-            let (level, project_path) = parse_capability_query(&params)?;
-            let mut st = state.lock().await;
-            let skills = st
-                .user_skills
-                .list(level, project_path.as_deref())
-                .map_err(skill_err)?;
-            Ok(json!({ "skills": skills }))
-        }
-        "skills.active" => {
-            let project_path = params.get("projectPath").and_then(Value::as_str);
-            let mut st = state.lock().await;
-            let skills = st.user_skills.active_for(project_path).map_err(skill_err)?;
-            Ok(json!({ "skills": skills }))
-        }
+        "skills.list"
+        | "skills.active"
+        | "skills.workspaceList"
+        | "skills.workspaceRead"
+        | "skills.remoteBinding"
+        | "skills.remoteCatalog" => skill_catalog::handle(state, method, params).await,
         "skills.disabledBuiltins" => {
             let st = state.lock().await;
             Ok(json!({ "disabled": st.user_skills.disabled_builtins() }))

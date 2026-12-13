@@ -366,7 +366,7 @@ export function createHostOperations(
     projects: createProjectCatalog(deps),
     workspace: createWorkspaceAccess(deps),
     workspaceTools: createWorkspaceTools(deps.getHost),
-    workspaceFiles: createWorkspaceFiles(),
+    workspaceFiles: createWorkspaceFiles({ getHost: deps.getHost, browseRoot: deps.browseRoot ?? homedir() }),
     workspacePluginFiles: createWorkspacePluginFiles({
       browseRoot: deps.browseRoot ?? homedir(),
       protectedPaths: [deps.dataDir ?? join(homedir(), ".pi-desktop")],

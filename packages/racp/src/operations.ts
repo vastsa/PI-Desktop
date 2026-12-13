@@ -3,7 +3,7 @@ import { RacpError } from "@pi-desktop/agent-host";
 import {
   RacpApprovalResponseSchema,
   WorkspaceToolExecuteSchema, WorkspaceToolAbortSchema, WorkspaceFilesRequestSchema,
-  WorkspacePluginFilesRequestSchema,
+  WorkspacePluginFilesRequestSchema, isWorkspaceSkillList, isWorkspaceSkillRead,
   RacpCursorSchema,
   RacpInputResponseSchema,
   RacpRequestContextSchema,
@@ -169,7 +169,13 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
     if (!context.operations.workspaceFiles || !context.capabilities.workspaceFiles) {
       throw new RacpError("CAPABILITY_UNAVAILABLE", "this Host does not offer workspace files");
     }
-    return context.operations.workspaceFiles.read(check(WorkspaceFilesRequestSchema, params));
+    const input = check(WorkspaceFilesRequestSchema, params);
+    const result = await context.operations.workspaceFiles.read(input);
+    if ((input.operation === "skills.list" && !isWorkspaceSkillList(result)) ||
+        (input.operation === "skills.read" && (!isWorkspaceSkillRead(result) || (result.skill && result.skill.id !== input.id)))) {
+      throw new RacpError("INTERNAL", "invalid workspace Skill response");
+    }
+    return result;
   });
   handlers.set("workspace/pluginFiles", async (context, params) => {
     if (!context.operations.workspacePluginFiles || !context.capabilities.workspacePluginFiles) {

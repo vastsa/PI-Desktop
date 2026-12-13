@@ -461,3 +461,79 @@ fn remote_file_tools_are_judged_against_the_remote_root_on_every_platform() {
         &json!({ "command": "ls ../" })
     ));
 }
+
+#[tokio::test]
+async fn workspace_skills_rpc_is_project_only_and_reads_by_derived_id() {
+    let (dir, state, tx, _rx) = fixture();
+    let request = |method, params| handle_request(state.clone(), method, params, tx.clone());
+    let root = crate::workspace::simple_canonicalize(dir.path()).unwrap();
+    let list = || request("skills.workspaceList", json!({"path":root}));
+    let read = |id: &str| request("skills.workspaceRead", json!({"path":root,"id":id}));
+    assert_eq!(list().await.unwrap(), json!({"skills":[]}));
+    let skills = root.join(".agents/skills");
+    std::fs::create_dir_all(skills.join("package")).unwrap();
+    let raw = "---\nname: Alpha Skill\ndescription: Test\n---\nremote";
+    std::fs::write(skills.join("package/SKILL.md"), raw).unwrap();
+    std::fs::write(
+        skills.join("z.md"),
+        "---\nname: Alpha Skill\n---\nduplicate",
+    )
+    .unwrap();
+    std::fs::write(skills.join("bare.md"), "bare").unwrap();
+    std::fs::write(skills.join("empty.md"), "  ").unwrap();
+    let alpha = json!({"id":"alpha-skill","name":"Alpha Skill","description":"Test","path":".agents/skills/package/SKILL.md","sizeBytes":raw.len()});
+    assert_eq!(
+        list().await.unwrap(),
+        json!({"skills":[alpha,{"id":"bare","name":"bare","path":".agents/skills/bare.md","sizeBytes":4}]})
+    );
+    assert_eq!(
+        read("alpha-skill").await.unwrap(),
+        json!({"skill":alpha,"body":"remote"})
+    );
+    assert_eq!(
+        read("empty").await.unwrap(),
+        json!({"skill":null,"body":null})
+    );
+    assert!(read("../bare").await.is_err());
+    assert!(request(
+        "skills.workspaceRead",
+        json!({"path":root,"id":"bare","file":"z.md"})
+    )
+    .await
+    .is_err());
+    std::fs::remove_file(skills.join("bare.md")).unwrap();
+    assert_eq!(
+        read("bare").await.unwrap(),
+        json!({"skill":null,"body":null})
+    );
+    assert!(request(
+        "skills.remoteBinding",
+        json!({"projectPath":"remote-project:missing"})
+    )
+    .await
+    .is_err());
+    let (project, _) = create(&state, &tx).await;
+    assert_eq!(
+        request("skills.remoteBinding", json!({"projectPath":project}))
+            .await
+            .unwrap(),
+        json!({"remote":{"hostKey":"host-a","path":"/srv/work"}})
+    );
+    assert!(request(
+        "skills.list",
+        json!({"level":"project","projectPath":project})
+    )
+    .await
+    .is_err());
+    let catalog = request(
+        "skills.remoteCatalog",
+        json!({"projectPath":project,"skills":[alpha]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(catalog["project"][0]["projectPath"], project);
+    assert!(catalog["active"]
+        .as_array()
+        .unwrap()
+        .contains(&catalog["project"][0]));
+}

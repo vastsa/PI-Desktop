@@ -241,10 +241,15 @@ pub(super) struct ScopedTarget<'a> {
 }
 
 impl ScopedTarget<'_> {
-    pub(super) fn read(&self) -> io::Result<Vec<u8>> {
-        let mut file = self.parent.open_read(self.name)?;
+    fn open_read(&self) -> io::Result<fs::File> {
+        let file = self.parent.open_read(self.name)?;
         require_single_link(&file)?;
         platform::verify_file_address(&file, self.path)?;
+        Ok(file)
+    }
+
+    pub(super) fn read(&self) -> io::Result<Vec<u8>> {
+        let mut file = self.open_read()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -269,6 +274,19 @@ impl ScopedTarget<'_> {
     pub(super) fn remove(&self) -> io::Result<()> {
         self.parent.remove_file(self.name, self.path)
     }
+}
+
+/// Reuse the platform-specific component pins for bounded workspace reads.
+/// No creation or mutation capability leaves this module.
+pub(crate) fn open_workspace_file(root: &Path, path: &Path) -> io::Result<fs::File> {
+    if !root.is_absolute() || !plain_path(path) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let scope = BoundWriteScope {
+        root: root.to_owned(),
+        entries: vec![path.to_owned()],
+    };
+    scope.open_target(path, false)?.open_read()
 }
 
 fn require_single_link(file: &fs::File) -> io::Result<()> {

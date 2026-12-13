@@ -1,16 +1,53 @@
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { RacpError } from "@pi-desktop/agent-host";
 import { loadProjectInstructions } from "@pi-desktop/agent-runtime";
 import { collectWorkspaceDiff, getWorkspaceFileIndex, isChatRefOutsideRoots, listDir, readOpenableFile, readOpenableImage, resolveChatFileRef } from "@pi-desktop/host-runtime";
 import type { RacpHostOperations } from "@pi-desktop/racp";
 
+type SkillService = {
+  browseRoot: string;
+  getHost(): { call(method: string, params: Record<string, string>): Promise<unknown> } | null;
+};
+
+async function workspaceSkill(service: SkillService | undefined, path: string, id?: string) {
+  if (!service) throw new RacpError("CAPABILITY_UNAVAILABLE", "workspace Skills are unavailable");
+  const root = await realpath(service.browseRoot).catch(() => undefined);
+  if (!root) throw new RacpError("REMOTE_PATH_FORBIDDEN", "browse root unavailable");
+  const rel = relative(root, path);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new RacpError("REMOTE_PATH_FORBIDDEN", "workspace is outside the browsable root");
+  }
+  const host = service.getHost();
+  if (!host) throw new RacpError("AGENT_UNAVAILABLE", "host-core is not running");
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      id === undefined ? host.call("skills.workspaceList", { path }) : host.call("skills.workspaceRead", { path, id }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new RacpError("AGENT_UNAVAILABLE", "workspace Skill request timed out")), 10_000);
+      }),
+    ]);
+  } catch (error) {
+    if (error instanceof RacpError) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (/SKILL_LIMIT_EXCEEDED/.test(message)) throw new RacpError("PAYLOAD_TOO_LARGE", "workspace Skill limit exceeded");
+    if (/permission denied|forbidden/i.test(message)) throw new RacpError("REMOTE_PATH_FORBIDDEN", "workspace Skills cannot be read");
+    if (/unknown method|method not found/i.test(message)) throw new RacpError("CAPABILITY_UNAVAILABLE", "host-core lacks workspace Skills");
+    throw new RacpError("INTERNAL", "workspace Skill request failed");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** File views are rooted in the explicit SSH workspace, without Host sessions. */
-export function createWorkspaceFiles(): NonNullable<RacpHostOperations["workspaceFiles"]> {
+export function createWorkspaceFiles(service?: SkillService): NonNullable<RacpHostOperations["workspaceFiles"]> {
   return { async read(input) {
     if (!isAbsolute(input.path) || /[\u0000-\u001f]/.test(input.path)) throw new RacpError("INVALID_ARGUMENT", "invalid workspace root");
     const root = await realpath(input.path).catch(() => undefined);
     if (!root || !(await stat(root)).isDirectory()) throw new RacpError("REMOTE_PATH_NOT_FOUND", "workspace directory is unavailable");
+    if (input.operation === "skills.list") return workspaceSkill(service, root);
+    if (input.operation === "skills.read") return workspaceSkill(service, root, input.id);
     const ref = input.ref ?? "";
     try {
       switch (input.operation) {
