@@ -19,7 +19,9 @@ Desktop applies its own activation and shadowing policy, advertises metadata,
 and retains the selected source for each session, published only when the
 Host admits the turn it was read for. A tool call rechecks that source and the
 current activation; steering refuses a selection whose source has changed.
-Settings shows remote documents read-only.
+Settings shows remote documents read-only. A per-project switch that
+disables a remote document is deferred; activation state for it is already
+honored, so the switch needs no protocol change.
 
 ## Consequences
 

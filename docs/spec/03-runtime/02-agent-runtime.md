@@ -1648,7 +1648,9 @@ invalidate idle reuse even when their names are unchanged.
 
 For a local Agent using a remote workspace, the prompt, slash commands and
 send-time resolver use the selected project's remote Skill metadata. Local
-activation applies to the opaque project identity. Project records shadow
+per-project overrides of global Skills apply to the opaque project identity.
+Remote project Skills cannot be disabled from Desktop yet: Settings lists them
+read-only and every listed document is active. Project records shadow
 matching global IDs or names even when disabled. A session retains the source
 of its published entries separately from menu refreshes; `Skill` fetches a
 remote body by ID only on demand and reports a remote resource location.
@@ -1658,9 +1660,12 @@ A launch keeps its catalog private until the Host admits its turn; a refused
 prompt, a plugin completion or a voice classifier never replaces the sources
 of a running turn. The voice classifier borrows a work session's ID without
 re-registering that session's project. An admitted turn publishes its sources
-before session observers hear that it started. The prompt resolves Skill mentions against that admitted
-snapshot. Steering a running turn refuses (`SKILL_SOURCE_CHANGED`) a selected
-user Skill whose current source differs from the one that turn published.
+before session observers hear that it started. The prompt resolves Skill
+mentions against that admitted snapshot. Steering a running turn refuses
+(`SKILL_SOURCE_CHANGED`) a selected user Skill whose current source differs
+from the one that turn published. Only a remote project session expands
+`/skill:` mentions in a steer; a local session's steer stays literal text, as
+before remote project Skills.
 
 The host-owned activation state for bundled skills is read when a session
 catalog is built. A disabled built-in is omitted from the prompt and slash

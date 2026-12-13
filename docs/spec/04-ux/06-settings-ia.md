@@ -118,8 +118,9 @@ the page underneath keeps its state.
 - **Skills** lists remote project documents in a read-only section under the
   selected project name and remote directory. Loading and retry are independent
   of the local global list. An unsupported Host prompts an upgrade, not an
-  empty directory. No project file editing, importing, moving, deleting or
-  local reveal is offered for this section.
+  empty directory. No project file editing, importing, moving, deleting,
+  enable switch or local reveal is offered for this section; a listed remote
+  document is always active.
 
 - **Remote Hosts / 远程主机** is an Experimental destination in all builds,
   independent of developer mode. The rail, page and search hits remain available.
