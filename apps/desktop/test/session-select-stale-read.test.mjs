@@ -8,7 +8,7 @@ const { createSessionRuntime } = await import("../src/stores/runtime/session-run
 const { api } = await import("../src/lib/api.ts");
 const { withoutRecordKey } = await import("../src/stores/helpers/store-helpers.ts");
 
-function buildStore() {
+function buildStore(syncProjection = false) {
   let state = {
     activeSessionId: "session",
     sessions: [{ id: "session", mode: "agent" }],
@@ -32,12 +32,16 @@ function buildStore() {
   };
   const access = {
     get: () => state,
-    set: patch => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
+    set: patch => {
+      const previous = state;
+      state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+      if (syncProjection) runtime.syncTranscriptProjection(state, previous);
+    },
   };
   const runtime = createSessionRuntime(access);
   const coordination = createSessionCoordination({ ...access, runtime, withoutRecordKey });
   const slice = createSessionSlice({ ...access, runtime, ...coordination });
-  return { stateRef: () => state, runtime, slice };
+  return { stateRef: () => state, runtime, slice, access };
 }
 
 test("a warm re-select does not commit a detail window a concurrent idle edit superseded", async t => {
@@ -181,4 +185,110 @@ test("selecting a retained background pane still hydrates the fresh detail", asy
   assert.equal(stateRef().activeSessionId, "session");
   assert.deepEqual(stateRef().messages, fresh);
   assert.deepEqual(runtime.sessionTranscriptCache.get("session"), fresh);
+});
+
+function previewStore() {
+  const f = buildStore(true);
+  Object.assign(f.stateRef(), {
+    activeSessionId: "other", workPanelOpen: false, workPanelTabs: [],
+    activeWorkPanelTabId: null, workPanelContexts: {},
+  });
+  return f;
+}
+
+function page(id, length, width = 1) {
+  const messages = Array.from({ length }, (_, i) => ({
+    id: String(500 - length + i), role: "assistant", content: "x".repeat(width),
+  }));
+  return { session: { id, messages, messageStart: 500 - length, hasMoreBefore: true, messageCount: 500 } };
+}
+
+test("selection can paint a completed preview but still reads the normal page", async t => {
+  const { runtime, slice, stateRef } = previewStore();
+  const normal = Promise.withResolvers();
+  const limits = [];
+  t.mock.method(api, "getSession", async (id, { messageLimit }) => {
+    limits.push(messageLimit);
+    return limits.length === 1 ? page(id, messageLimit) : normal.promise;
+  });
+  await slice.prefetchSession("session");
+  const selecting = slice.selectSession("session");
+  assert.deepEqual(limits, [30, 100]);
+  assert.equal(stateRef().messages.length, 30);
+  assert.equal(stateRef().sessionHistory.session.messageStart, 470);
+  normal.resolve(page("session", 100));
+  await selecting;
+  assert.equal(stateRef().messages.length, 100);
+  assert.equal(runtime.sessionTranscriptCache.get("session").length, 100);
+  assert.equal(stateRef().sessionHistory.session.messageStart, 400);
+});
+
+test("selection bypasses an in-flight preview and a late preview cannot replace an edit", async t => {
+  const { runtime, slice, stateRef } = previewStore();
+  const preview = Promise.withResolvers();
+  const limits = [];
+  t.mock.method(api, "getSession", async (id, { messageLimit }) => {
+    limits.push(messageLimit);
+    return limits.length === 1 ? preview.promise : page(id, messageLimit);
+  });
+  const loading = slice.prefetchSession("session");
+  const selecting = slice.selectSession("session");
+  assert.deepEqual(limits, [30, 100]);
+  await selecting;
+  assert.equal(stateRef().messages.length, 100);
+  const edit = [{ id: "499", role: "assistant", content: "edited" }];
+  runtime.cacheSessionTranscript("session", edit);
+  preview.resolve(page("session", 30));
+  await loading;
+  assert.equal(runtime.sessionTranscriptCache.get("session"), edit);
+  assert.equal(runtime.sessionPreviews.take("session"), undefined);
+});
+
+test("previews keep visited history and bound both count and nested payload size", async t => {
+  const { runtime, slice } = previewStore();
+  const visited = page("visited", 100).session.messages;
+  runtime.cacheSessionTranscript("visited", visited);
+  t.mock.method(api, "getSession", async (id, { messageLimit }) => {
+    const detail = page(id, messageLimit);
+    if (id.startsWith("heavy")) detail.session.messages[0].toolResult = { text: "a".repeat(600_000) };
+    return detail;
+  });
+  for (let i = 0; i < 20; i++) await slice.prefetchSession(String(i));
+  assert.equal(runtime.sessionTranscriptCache.get("visited"), visited);
+  assert.equal(runtime.sessionPreviews.take("15"), undefined);
+  for (let i = 16; i < 20; i++) assert.equal(runtime.sessionPreviews.take(String(i)).messages.length, 30);
+  await slice.prefetchSession("heavy1");
+  await slice.prefetchSession("heavy2");
+  assert.equal(runtime.sessionPreviews.take("heavy1"), undefined);
+  assert.equal(runtime.sessionPreviews.take("heavy2").messages.length, 30);
+});
+
+test("duplicate previews share a slot, extra reads are skipped and invalidated replies stay gone", async t => {
+  const { createProjectSlice } = await import("../src/stores/slices/project-slice.ts");
+  const { runtime, slice, stateRef, access } = previewStore();
+  Object.assign(stateRef(), {
+    pendingAsks: {}, pendingPermissions: {}, askDrafts: {}, refreshSessions: async () => {},
+  });
+  const projects = createProjectSlice({ ...access, runtime, withoutRecordKey, persistCurrentSidebar() {} });
+  t.mock.method(api, "deleteSession", async () => {});
+  t.mock.method(api, "pluginViewClose", async () => {});
+  const gates = [];
+  t.mock.method(api, "getSession", id => {
+    const gate = Promise.withResolvers();
+    gates.push({ id, ...gate });
+    return gate.promise;
+  });
+  stateRef().sessions.push({ id: "a", mode: "agent" });
+  const loading = ["a", "a", "b", "c"].map(id => slice.prefetchSession(id));
+  assert.deepEqual(gates.map(g => g.id), ["a", "b"]);
+  await projects.deleteSession("a");
+  gates[0].resolve(page("a", 30));
+  gates[1].resolve(page("b", 0));
+  await Promise.all(loading);
+  assert.equal(runtime.sessionPreviews.take("a"), undefined);
+  assert.equal(runtime.sessionPreviews.take("b"), undefined);
+  const retry = slice.prefetchSession("b");
+  gates[2].resolve(page("b", 30));
+  await retry;
+  assert.equal(runtime.sessionPreviews.take("b").messages.length, 30);
 });
