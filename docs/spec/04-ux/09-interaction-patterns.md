@@ -353,10 +353,15 @@ no eligible rows the sidebar does not request the collaboration list.
 
 #### Session isolation across tabs
 
-- Selecting a row immediately marks that destination as selected. A 120ms
-  pointer hover or keyboard focus may prefetch its transcript; duplicate reads
-  share one in-flight request and the renderer retains at most five recent
-  transcript snapshots.
+- Selecting a row immediately marks that destination as selected. A 280 ms
+  pointer hover or keyboard focus may prefetch the latest 30 messages. Pointer
+  focus on the way to a click does not start an extra read. Previews share
+  same-session requests, use at most two concurrent reads and keep at most
+  four pages within an estimated 2 MiB, separate from visited transcripts.
+- Selection can paint a completed preview with its own history offsets while
+  loading the normal 100-message page. A pending preview cannot delay or
+  replace this read. A write, background event or deletion invalidates the
+  preview and any outstanding preview response for that session.
 - A transcript window that reports no messages for a session the sidebar counts
   as having history is read as unreadable, not as empty (**D615**, issue #795):
   the selection asks once more, then keeps the snapshot the user already has,

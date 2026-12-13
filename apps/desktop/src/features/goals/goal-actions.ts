@@ -62,7 +62,17 @@ export async function saveGoalEdit(
   }
   const run = goalRunFor(input.run);
   const objective = request.objective;
-  if (!run || objective === undefined || run.input === objective) {
+  const nextMaxTurns = request.maxTurns !== undefined && request.maxTurns !== null
+    ? Math.max(0, request.maxTurns - input.goal.turnsUsed)
+    : request.maxTurns === null ? null : run?.maxTurns;
+  const nextMaxTokens = request.maxTokens !== undefined && request.maxTokens !== null
+    ? Math.max(0, request.maxTokens - input.goal.tokensUsed)
+    : request.maxTokens === null ? null : run?.maxTokens;
+  const budgetChanged = !!run && (
+    (request.maxTurns !== undefined && request.maxTurns !== (run.maxTurns === null ? null : run.maxTurns + input.goal.turnsUsed)) ||
+    (request.maxTokens !== undefined && request.maxTokens !== (run.maxTokens === null ? null : run.maxTokens + input.goal.tokensUsed))
+  );
+  if (!run || ((objective === undefined || run.input === objective) && !budgetChanged)) {
     return { status: "saved", goal, runSynced: false };
   }
   try {
@@ -70,12 +80,16 @@ export async function saveGoalEdit(
       sessionId: run.sessionId,
       runId: run.id,
       expectedRevision: run.revision,
-      input: objective,
+      ...(objective !== undefined && run.input !== objective ? { input: objective } : {}),
+      ...(budgetChanged ? { budget: {
+        maxTurns: nextMaxTurns ?? null,
+        maxTokens: nextMaxTokens ?? null,
+      } } : {}),
     });
     return { status: "saved", goal, runSynced: true };
   } catch {
-    // The goal edit stands; the run keeps its previous objective until the
-    // next Goal start, which is visible in the run bar above this one.
+    // The goal edit stands; the run keeps its previous snapshot until the
+    // next Goal start, which remains visible in the unified run status bar.
     return { status: "saved", goal, runSynced: false };
   }
 }
