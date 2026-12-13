@@ -2531,6 +2531,7 @@ export const ptBR = {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Realce de sintaxe",
       contextDisplay: "Context lines",
       fileActions: "Ações do arquivo",
       openInternal: "Abrir internamente",

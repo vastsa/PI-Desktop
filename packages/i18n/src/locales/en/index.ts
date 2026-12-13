@@ -2589,6 +2589,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Syntax highlighting",
       contextDisplay: "Context lines",
       fileActions: "File actions",
       openInternal: "Open internally",

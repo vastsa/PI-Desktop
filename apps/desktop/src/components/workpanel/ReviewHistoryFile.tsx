@@ -10,8 +10,8 @@ import { IconChevronRight, IconMore } from "../icons";
 import { ReviewFileIcon } from "../ReviewFileIcon";
 import { ReviewFileActions } from "./ReviewFileActions";
 
-export function ReviewHistoryFile({ file, sessionId, context, focusSeq, focusSnapshots, expandFocus, disabled, onChanged }: {
-  file: ReviewFileGroup; sessionId: string; context: ReviewContextLines;
+export function ReviewHistoryFile({ file, sessionId, context, highlightCode, focusSeq, focusSnapshots, expandFocus, disabled, onChanged }: {
+  file: ReviewFileGroup; sessionId: string; context: ReviewContextLines; highlightCode: boolean;
   focusSeq?: number; focusSnapshots?: readonly string[]; expandFocus?: boolean;
   disabled: boolean; onChanged: () => void;
 }) {
@@ -41,7 +41,7 @@ export function ReviewHistoryFile({ file, sessionId, context, focusSeq, focusSna
     <ContextMenu state={menu.contextMenu} onClose={menu.closeContextMenu} />
     {open && <div className="review-history-file-body" id={detailsId}>
       {file.entries.map(entry => <div className="review-history-record" key={entry.change.snapshotId} data-snapshot-id={entry.change.snapshotId}>
-        <ReviewChangeDetails message={entry.message} compact numbered highlightCode actions={false} sessionId={sessionId} contextLines={context} />
+        <ReviewChangeDetails message={entry.message} compact numbered highlightCode={highlightCode} actions={false} sessionId={sessionId} contextLines={context} />
       </div>)}
       <ReviewFileActions file={file} sessionId={sessionId} context={context} disabled={disabled} onChanged={onChanged} />
     </div>}

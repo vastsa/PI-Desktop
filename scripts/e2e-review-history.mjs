@@ -69,11 +69,9 @@ await win.loadFile(path.join(__dirname,'index.html'));
 if(${syntaxOnly})win.showInactive();
 const runProbe=(name)=>win.webContents.executeJavaScript('window.'+name+'().catch(error=>{console.error(error.stack);throw error})');
 const result=await runProbe(${JSON.stringify(syntaxOnly ? "reviewSyntaxProbe" : "reviewProbe")});
-if(!${syntaxOnly}){
-  await win.loadFile(path.join(__dirname,'index.html'));
-  const restored=await runProbe('reviewReloadProbe');
-  result.checks.push(...restored.checks);
-}
+await win.loadFile(path.join(__dirname,'index.html'));
+const restored=await runProbe(${JSON.stringify(syntaxOnly ? "reviewSyntaxReloadProbe" : "reviewReloadProbe")});
+result.checks.push(...restored.checks);
 console.log('REVIEW_HISTORY '+JSON.stringify(result));clearTimeout(watchdog);await host.stop();app.exit(0);
 }catch(error){console.error(error);clearTimeout(watchdog);await host?.stop();app.exit(1)}});
 `);
@@ -84,6 +82,8 @@ console.log('REVIEW_HISTORY '+JSON.stringify(result));clearTimeout(watchdog);awa
   const timer = setTimeout(() => child.kill("SIGKILL"), 100000);
   let code; try { code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("close", resolve); }); } finally { clearTimeout(timer); }
   assert.equal(code, 0, output);
-  const result = output.split(/\r?\n/).find(line => line.startsWith("REVIEW_HISTORY ")); assert(result, output); console.log(result);
+  const lines = output.split(/\r?\n/);
+  for (const line of lines) if (line.startsWith("REVIEW_CONTRAST ")) console.log(line);
+  const result = lines.find(line => line.startsWith("REVIEW_HISTORY ")); assert(result, output); console.log(result);
   console.log("Preview screenshots: " + screenshots);
 } finally { await rm(temp, { recursive: true, force: true }); }

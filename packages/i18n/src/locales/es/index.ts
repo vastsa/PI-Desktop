@@ -2565,6 +2565,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Resaltado de sintaxis",
       contextDisplay: "Context lines",
       fileActions: "Acciones del archivo",
       openInternal: "Abrir internamente",

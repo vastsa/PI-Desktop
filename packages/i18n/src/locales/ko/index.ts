@@ -2579,6 +2579,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "구문 강조",
       contextDisplay: "Context lines",
       fileActions: "파일 작업",
       openInternal: "내부에서 열기",

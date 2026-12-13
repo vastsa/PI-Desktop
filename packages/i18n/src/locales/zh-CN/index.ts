@@ -2557,6 +2557,7 @@ sklm: {
       reviewScope: "审阅范围",
       reviewSettings: "审阅设置",
       wordWrap: "自动换行",
+      syntaxHighlighting: "语法高亮",
       contextDisplay: "上下文显示",
       fileActions: "文件操作",
       openInternal: "内部打开",
