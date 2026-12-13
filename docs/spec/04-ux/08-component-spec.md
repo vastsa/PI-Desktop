@@ -5107,6 +5107,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

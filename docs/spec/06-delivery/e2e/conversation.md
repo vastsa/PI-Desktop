@@ -5076,8 +5076,8 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Preconditions: candidate JavaScript and Rust Host built; isolated temporary
   profile/data/workspace; no provider or running user instance.
 - Command: `node scripts/e2e-review-history.mjs` with `PI_DESKTOP_HOST_BIN` pointing
-  at this candidate's Host binary. The runner writes controlled-data preview PNGs
-  under `docs/public/screenshots/review-history/`.
+  at this candidate's Host binary. Set `PI_REVIEW_SCREENSHOTS_DIR` to direct
+  controlled-data preview PNGs outside the default `docs/public/screenshots/review-history/`.
 - Actions: create modified, newer modified and no-edit rounds through real Host
   RPC; add delegated evidence; select rounds, expand a multi-operation file,
   choose Last round/History, hover the context submenu (only 1/3/5), toggle word
@@ -5087,6 +5087,17 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   isolated profile; verify both the checked menu option and actual diff context
   retain that choice. Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
+- Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only`. Expand a recorded
+  TypeScript change from Last round. Measure rendered token contrast against the
+  composited context, addition and deletion row colors in both themes (4.5:1
+  minimum). While the diff stays open, apply a same-mode plugin theme, edit
+  its palette, then restore the built-in theme. Verify the contrast threshold
+  after each change and confirm the exact diff text stays visible throughout.
+  Open Review settings and verify the checked Syntax highlighting item is
+  immediately below Word wrap. Uncheck it, verify plain text without closing the
+  diff, reopen the file and reload the renderer. Confirm it stays off, then
+  re-enable it and verify highlighting returns. Headers remain plain; capture
+  both themes.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;
   B must immediately retain its own recorded files. Cycling Last round → History
