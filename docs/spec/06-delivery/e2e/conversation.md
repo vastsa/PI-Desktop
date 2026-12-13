@@ -2114,14 +2114,16 @@ this does not claim an installed full-app settings journey.
 - **Steps**: 1) Inspect the expanded and collapsed sidebar. 2) Inspect the
   empty-home hero and docked composer. 3) Observe the eight-frame mascot GIF
   looping in place, move the pointer over it, and confirm its cadence and
-  geometry do not change. Enable reduced motion and confirm the still first
-  frame is shown. 4) Focus the footer Settings and Plugins icons, then each
+  geometry do not change. Switch to another app with the hero still visible,
+  then hide and restore the window. Repeat with reduced motion enabled.
+  4) Focus the footer Settings and Plugins icons, then each
   project/Temporary session create control. 5) Open Settings and the composer
   input.
 - **Expected**: Visible shell identity reads `PI-Desktop`; the empty-home hero
   renders the theme-matching 100px `HomeMascotLogo` GIF with a short idle hold
-  and a looping wave. Pointer hover does not alter the cadence or geometry,
-  and reduced motion shows the matching still first frame.
+  and a looping wave. Hover preserves cadence and geometry. The theme's still
+  first frame replaces the GIF on blur or hide. The wave returns only with
+  visibility and window focus, and only when reduced motion is off.
   The expanded/collapsed
   sidebar renders the derived `src/assets/brand/logo-*.png` asset through `BrandLogo`
   and the docked composer prompt row has no leading

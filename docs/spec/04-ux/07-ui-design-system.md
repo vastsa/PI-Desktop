@@ -143,9 +143,9 @@ Codex as a visual reference. The identity contract is deliberately small:
   idle hold on the first frame. CSS selects the pair from
   `document.documentElement[data-theme]`; anything other than `light` uses the
   dark artwork. Playback is native to the GIF. There is no random pose
-  selection, JavaScript timer, or hover-driven speed change. Reduced motion
-  swaps the GIF for the matching first-frame PNG without changing the 100px
-  slot.
+  selection, JavaScript timer, or hover-driven speed change. Only a visible,
+  focused window with motion enabled plays the GIF. Otherwise the matching
+  first-frame PNG occupies the same 100px slot.
   `BrandLogo` remains 20px/18px in the expanded/collapsed sidebar and 64px in
   the startup splash. Composer prompt rows do not render a leading brand icon
   in either home or thread-docked mode.
@@ -930,8 +930,8 @@ model):
 - Empty-home branding stays quiet: the 100px eight-frame mascot GIF is the
   sole animated hero mark. Light and dark themes each use a dedicated asset
   pair. It loops a short wave with an idle hold so the composer remains the
-  primary task surface. Pointer hover does not change the cadence; reduced
-  motion shows the matching still first frame.
+  primary task surface. Hover keeps the same cadence. Inactive windows and
+  reduced motion show the matching still first frame.
 - Night home composer plate styles are **dark-scoped only** (elevated-primary
   `#212121f5` + standard elevation-prominent)
 - Empty draft row keeps **one visible line / 28px optical minimum** so the
