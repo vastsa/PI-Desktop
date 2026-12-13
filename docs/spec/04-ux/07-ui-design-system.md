@@ -893,10 +893,14 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
 Empty composer placeholder guidance is functional and state-aware. Idle home
 and session composers rotate every four seconds through the resolved
 plugin-launcher shortcut, the launcher's purpose, and `/` plus `@` syntax. The
-rotation uses a vertical in/out motion and honors reduced-motion settings; it
-is independent of focus, draft, and IME state. While a turn is running, the
-placeholder shows TTFT and current TPS with a one-second refresh cap; estimated
-TPS is explicitly marked. Copy stays legible on both light and dark composer
+rotation uses a vertical in/out motion and honors reduced-motion settings.
+The four-second cadence is independent of editor focus, draft, and IME state.
+Suspend idle updates when the window loses focus or visibility, during IME
+composition, or when a draft, plugin suggestion or plan revision covers the
+guidance. On return show the current slot, skipping any elapsed slots.
+While a turn is running, the placeholder shows TTFT and current TPS with a
+one-second refresh cap. Estimated TPS is explicitly marked. Copy stays
+legible on both light and dark composer
 plates and remains synchronized with the accessible placeholder value.
 
 Empty chat home keeps the content and composer in separate vertical regions

@@ -1532,22 +1532,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Preconditions**: English and zh-CN locales are available; a provider is
   configured; at least one Skill is active; both an empty home and two
   conversations can be opened.
-- **Steps**: 1) On empty home, record the welcome placeholder and wait longer
-  than 4 seconds to confirm it is unchanged. 2) Open conversation A, record
-  its guidance, type and clear text, focus and blur the textarea, and wait;
-  confirm the copy is unchanged. 3) Switch to conversation B and then back to
-  A, recording each guidance change. 4) Switch between home and a conversation
-  and inspect the command/file and keyboard hints. 5) Type `/` and inspect the
+- **Steps**: 1) On empty home, record the guidance for three four-second
+  intervals. 2) Open conversation A, move focus between the editor and another
+  control, then type and clear text. 3) Switch to conversation B and back to
+  A. 4) Switch between home and a conversation and inspect the launcher and
+  command/file hints. 5) Type `/` and inspect the
   slash menu. Include Skills with long English/CJK descriptions, short/no
   descriptions, a separate title/argument hint, and an exceptionally long slash
   name; also inspect a long filename in `@` mode. Repeat at 800px and 1680px
   viewport widths with 320px and 640px composer widths. 6) Switch to zh-CN and
   repeat the context-switch checks.
-- **Expected**: The initially rendered context starts with its welcome copy and stays stable until
-  the page/session context changes. Each context switch advances to the next
-  localized command/file or keyboard hint with an opacity fade; no timer-driven
-  changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
-  command/file hint includes `/` and `@`. The slash menu still contains `/new`,
+- **Expected**: Empty home and idle conversations cycle through the launcher
+  shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
+  window leaves the cadence intact. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
@@ -1556,8 +1553,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed
   Skill name; inactive and unknown Skills must not resolve. zh-CN shows the
-  matching localized copy, including
-  `Shift+Enter for newline · Use Send to submit`.
+  matching localized copy.
   Long descriptions use only the space remaining after command names and
   hints, so short names stay fully visible. Descriptions and oversized names
   ellipsize within the row without horizontal overflow; file names retain the
@@ -5250,11 +5246,22 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 - **Preconditions**: A provider/model is configured, the composer draft is empty, and the plugin launcher shortcut is available.
 - **Steps**: 1) With no active turn, observe the composer placeholder over several rotation intervals and confirm it cycles through the resolved plugin-launcher shortcut, the launcher's purpose, and `/`/`@` guidance with a vertical motion. 2) Enable reduced motion and confirm the wording still changes without a visible long animation. 3) Send a prompt that streams output and observe the placeholder while the draft stays empty. 4) Confirm assistant rows carrying the Host-assigned `turn_...` id show TTFT and TPS, TPS updates no more than once per second, and estimated TPS is labeled when exact output usage is unavailable. 5) Complete or stop the turn and switch to another session; confirm no stale metrics remain. 6) Type into the draft and confirm the placeholder is hidden.
-- **Expected**: The empty composer acts as a rotating functional guide while idle. While running, it immediately shows measured TTFT after the first assistant response, then shows TPS when the throttled sample is available; accessible placeholder text, locale copy, suggestion/Plan-revision precedence, and draft editing behavior are unchanged.
+- **Idle checks**: Blur the window, hide it and return. Repeat with a draft,
+  active IME composition, a suggestion and a plan revision. Keep each state
+  for longer than two intervals and inspect timer activity.
+- **Expected**: No idle hint updates run in those states. On return the
+  current four-second slot appears without replaying missed transitions.
+  While running, the composer immediately shows measured TTFT after the first
+  assistant response, then shows TPS when the throttled sample is available.
+  Accessible placeholder text, locale copy, suggestion and plan revision
+  precedence, and draft editing behavior are unchanged.
 - **Specs linked**: `docs/spec/04-ux/07-ui-design-system.md`, `docs/spec/04-ux/08-component-spec.md`
 - **Acceptance criterion**: C (composer)
 - **Milestone**: M6
-- **Status**: Documented (the Electron user-path regression test `composer-placeholder-metrics-user-path.test.mjs` verifies Host-assigned `turn_...` ids, immediate TTFT, one-second TPS sampling, and lifecycle clearing; source-contract coverage remains in `composer-placeholder-context.test.mjs`)
+- **Status**: The Electron test `composer-placeholder-metrics-user-path.test.mjs`
+  covers the idle schedule and cleanup, Host-assigned `turn_...` ids, immediate
+  TTFT, one-second TPS sampling and lifecycle clearing. Source checks remain
+  in `composer-placeholder-context.test.mjs`.
 
 ## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
 
