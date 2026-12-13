@@ -5,6 +5,8 @@ import test from "node:test";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
 const { api } = await import("../src/lib/api.ts");
+const { durableCoversLiveSessionMessages, mergeLiveSessionMessages } =
+  await import("../src/lib/session-transcript.ts");
 
 const createdAt = "2026-10-01T00:00:00Z";
 const row = (id, content = id) => ({ id, role: "assistant", status: "complete", createdAt, content });
@@ -195,3 +197,64 @@ test("a Host reply for an older snapshot cannot release a replacement while its 
   assert.equal(runtime.sessionTranscriptCache.get("live"), replacement);
   assert.equal(runtime.sessionHistoryCache.get("live"), history);
 });
+
+for (const status of ["completed", "failed", "aborted"]) {
+  test(`same-ID Task stays live until the durable ${status} result matches, then reloads intact`, async t => {
+    const id = "live";
+    const { runtime, update } = fixture({ sessions: [{ id, createdAt }] });
+    const task = (stage, result) => ({
+      ...row("same-task", result),
+      role: "tool", toolName: "Task", toolCallId: "call", toolStatus: "success",
+      toolResult: { details: { delegationId: "delegate", status: stage, result } },
+    });
+    const final = task(status, "final result, including its complete body");
+    const messages = [row("reply", huge), final];
+    let disk = task("running", "final result, partial body");
+    const now = t.mock.method(Date, "now", () => 0);
+    const reads = t.mock.method(api, "getSession", async (_id, options) => ({
+      session: {
+        id, createdAt, messages: [
+          row("reply"),
+          options?.contentLimit === 1
+            ? { ...disk, content: disk.content.slice(0, 1), toolResult: { _truncated: true } }
+            : disk,
+        ],
+      },
+    }));
+    runtime.liveSessionTranscripts.add(id);
+    runtime.cacheSessionTranscript(id, messages, history);
+    await settle();
+    assert.equal(runtime.sessionTranscriptCache.get(id)?.at(-1), final,
+      "same ID and outer success are not a durable final result");
+    assert.equal(durableCoversLiveSessionMessages([disk], [final]), false);
+    assert.equal(mergeLiveSessionMessages([disk], [final])[0], final,
+      "reopening while persistence lags must not replace the terminal row");
+
+    for (const [index, ambiguous] of [
+      { ...final, toolResult: { _truncated: true } },
+      { ...task(status, "final result, different body"), content: final.content },
+      { ...final, toolResult: undefined },
+    ].entries()) {
+      disk = ambiguous;
+      now.mock.mockImplementation(() => (index + 1) * 30_000);
+      runtime.cacheSessionTranscript("pressure", [row("pressure")]);
+      await settle();
+      assert.equal(runtime.sessionTranscriptCache.get(id)?.at(-1), final,
+        "ambiguous or different payload must not authorize eviction");
+    }
+
+    // The Host may serialize JSON object keys in a different order.
+    disk = { ...final, toolResult: { details: { result: final.content, status, delegationId: "delegate" } } };
+    assert.equal(durableCoversLiveSessionMessages([disk], [final]), true);
+    now.mock.mockImplementation(() => 120_000);
+    runtime.cacheSessionTranscript("pressure", [row("pressure")]);
+    await settle();
+    assert.ok(!runtime.sessionTranscriptCache.has(id));
+    assert.ok(!runtime.sessionHistoryCache.has(id));
+    assert.ok(!runtime.liveSessionTranscripts.has(id));
+    update({ activeSessionId: id });
+    await runtime.loadSessionDetail(id);
+    assert.equal(reads.mock.callCount(), 6);
+    assert.deepEqual(runtime.sessionTranscriptCache.get(id).at(-1), final);
+  });
+}

@@ -139,6 +139,16 @@ Render two queued prompts, hold a production refresh, deliver a queueChanged eve
 
 Hold a bounded production session read, publish an idle edit cache with a different history window, then return the older window. Navigate/render from cache and observe the edited content. Also cover unchanged hydration and running live-tail merge. `session-window-cache-race.test.mjs` exercises the runtime API; `e2e-session-window-cache-race.mjs` renders the recovered snapshot through production MessageRow in real Electron. The API is controlled and no provider executes.
 
+## E2E-TRANSCRIPT-idle-task-persistence
+
+Under idle cache pressure, return a persisted Task with outer tool success and
+a nested running delegation while the Renderer already has the terminal result
+under the same ID. Keep the live result on cache trim and history reload.
+Reject missing, clipped, or different results. After the complete matching
+terminal result is visible from the Host, reclaim the snapshot and reload the
+same result. `session-cache-budget.test.mjs` exercises the cache and hydration
+guards with controlled reads for completion, failure, and abort.
+
 ## E2E-TRANSCRIPT-full-read-cache-race
 
 Hold a full-history read, publish a newer streaming snapshot, then resolve the

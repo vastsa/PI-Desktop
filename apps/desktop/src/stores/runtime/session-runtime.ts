@@ -9,6 +9,7 @@ import { createNavigationIntentController } from "../../lib/navigation-intent";
 import {
   dedupeSessionMessages,
   durableCoversLiveSessionMessages,
+  isTaskMessage,
   mergeLiveSessionMessages,
   projectMessageEnd,
   removeLiveSessionMessage,
@@ -35,6 +36,8 @@ import { estimateTranscriptBytes } from "./transcript-size";
 export const SESSION_TRANSCRIPT_CACHE_LIMIT = 20;
 const IDLE_TRANSCRIPT_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_RETRY_MS = 30_000;
+const TASK_PROOF_MAX_PER_ROW = 8 * 1024;
+const TASK_PROOF_PAGE_CHAR_BUDGET = 1024 * 1024;
 export const SESSION_TRANSCRIPT_PAGE_SIZE = 100;
 export const SESSION_TRANSCRIPT_CONTENT_LIMIT = 64 * 1024;
 
@@ -216,9 +219,13 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
         const owner = idleLocalSession(id);
         if (!owner || rows.length > 1_000 || (retryAfter.get(rows) ?? 0) > Date.now() ||
             rows.some(unsettled)) continue;
-        const detail = await api.getSession(id, {
-          messageLimit: Math.max(rows.length, SESSION_TRANSCRIPT_PAGE_SIZE), contentLimit: 1,
-        }).catch(() => null);
+        const messageLimit = Math.max(rows.length, SESSION_TRANSCRIPT_PAGE_SIZE);
+        // Keep ID-only checks cheap. For Task, give the bounded same-page read
+        // room for a final payload, but retain it if that payload is clipped.
+        const contentLimit = rows.some(isTaskMessage)
+          ? Math.min(TASK_PROOF_MAX_PER_ROW, Math.floor(TASK_PROOF_PAGE_CHAR_BUDGET / messageLimit))
+          : 1;
+        const detail = await api.getSession(id, { messageLimit, contentLimit }).catch(() => null);
         if (!trimReloadable()) return;
         if (sessionTranscriptCache.get(id) !== rows || idleLocalSession(id)?.createdAt !== owner.createdAt) continue;
         const durable = detail?.session;
