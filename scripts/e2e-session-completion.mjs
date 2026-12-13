@@ -67,12 +67,9 @@ async function sendDelivery(sourceSessionId, sessionId, kind, notifyOnCompletion
 }
 let provider;
 async function runTurn(sessionId, content, delivery, expectedError = false) {
-  const resolved = await resolveSessionMessageInput(host, {
-    sessionId, content, ...(delivery ? { sessionMessageId: delivery.id } : {}),
-  });
-  const turn = await host.call("session.beginTurn", {
-    sessionId, ...(delivery ? { sessionMessageId: delivery.id } : {}),
-  });
+  const dispatchId = delivery?.dispatchId ?? delivery?.id;
+  const turn = await host.call("session.beginTurn", { sessionId, ...(dispatchId ? { sessionMessageId: dispatchId } : {}) });
+  const resolved = resolveSessionMessageInput(sessionId, dispatchId, turn);
   const user = uiMessage("user", resolved?.content ?? content);
   await host.call("session.appendMessage", { sessionId, turnId: turn.turnId, message: user });
   const before = requests.length;
@@ -167,6 +164,58 @@ try {
     await runTurn(coordinator, "Ignored caller replacement", delivery, true);
     console.log(`PASS ${scenario}: ledger ${kind} still requires visible output`);
   }
+
+  const parent = await createSession("Busy coordinator");
+  const busy = await host.call("session.beginTurn", { sessionId: parent });
+  const reports = [];
+  for (const [title, text] of [["Layout", "Alignment verified."], ["Keyboard", "Focus restored."]]) {
+    const source = await createSession(title);
+    const task = await sendDelivery(parent, source, "task", true);
+    responseText = text;
+    const { callback } = await runTurn(source, "ignored", task);
+    reports.push(callback);
+    if (reports.length === 1) {
+      await host.call("session.queuePush", { id: randomUUID(), sessionId: parent, sessionMessageId: callback.id,
+        principal: "desktop", inputHash: "original-admission", content: "stale preview", permissionMode: "ask" });
+    }
+  }
+  const body = "Layout · completed\nAlignment verified.\n\nKeyboard · completed\nFocus restored.";
+  const { entries } = await host.call("session.queueList", { sessionId: parent });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].content, body);
+  const { messages: [representative, ...extra] } = await host.call("session.collaboration.pending", { sessionId: parent });
+  assert.deepEqual(extra, []);
+  assert.equal(representative.id, reports[0].id);
+  await host.call("session.endTurn", { turnId: busy.turnId, status: "completed", createNotification: false });
+  responseText = "";
+  const batch = await runTurn(parent, "stale preview", representative);
+  assert.equal(batch.callback, null);
+  const refs = reports.map(({ id: messageId, sourceSessionId, sourceTitle, replyToMessageId }) => ({ messageId, sourceSessionId, sourceTitle, replyToMessageId }));
+  assert.deepEqual(batch.origin.completionSources, refs);
+  const { session } = await host.call("session.get", { id: parent });
+  const delivered = session.messages.filter(row => row.sessionMessage);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].content, body);
+  assert.deepEqual(delivered[0].sessionMessage, batch.origin);
+  const userInput = requests.at(-1).messages.filter(m => m.role === "user").at(-1).content;
+  const liveText = Array.isArray(userInput) ? userInput.map(p => p.text).join("") : userInput;
+  assert.ok(liveText.includes(body) && liveText.includes("not by the user"));
+  for (const { messageId, sourceSessionId, replyToMessageId } of refs) {
+    for (const id of [messageId, sourceSessionId, replyToMessageId]) assert.ok(!liveText.includes(id));
+    const result = await host.call("session.collaboration.result", { sessionId: parent, messageId });
+    assert.equal(result.message.id, messageId);
+    assert.equal(result.message.turnId, batch.turnId);
+    assert.equal(result.message.status, "completed");
+  }
+  assert.deepEqual((await host.call("session.queueList", { sessionId: parent })).entries, []);
+  assert.deepEqual((await host.call("session.collaboration.pending", { sessionId: parent })).messages, []);
+  await rpc("agent.disposeSession", { sessionId: parent });
+  responseText = "Understood.";
+  await runTurn(parent, "What did the workers report?");
+  const restored = requests.at(-1).messages.filter(m => m.role === "user").map(m =>
+    Array.isArray(m.content) ? m.content.map(p => p.text).join("") : m.content);
+  assert.deepEqual(restored.filter(text => text.includes(body)), [liveText], "restored model history carries the same report once");
+  console.log("PASS queued completions: two receipts, one readable prompt, one transcript row and one recipient turn");
 } finally {
   for (const entry of pending.values()) clearTimeout(entry.timer);
   lines?.close();

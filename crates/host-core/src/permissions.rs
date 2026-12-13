@@ -55,6 +55,9 @@ pub enum Risk {
 pub struct PermissionRequest {
     pub request_id: String,
     pub session_id: String,
+    /// The runtime turn of this tool call, not the session's current turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     pub tool_call_id: String,
     pub tool_name: String,
     pub risk: Risk,
@@ -66,6 +69,7 @@ pub struct PermissionRequest {
 
 pub struct PermissionRequestParams<'a> {
     pub session_id: &'a str,
+    pub turn_id: Option<&'a str>,
     pub tool_call_id: &'a str,
     pub tool_name: &'a str,
     pub args_preview: serde_json::Value,
@@ -279,6 +283,7 @@ impl PermissionManager {
     ) {
         self.create_request_with_risk_and_shell(PermissionRequestParams {
             session_id,
+            turn_id: None,
             tool_call_id,
             tool_name,
             args_preview,
@@ -297,6 +302,7 @@ impl PermissionManager {
     ) {
         let PermissionRequestParams {
             session_id,
+            turn_id,
             tool_call_id,
             tool_name,
             args_preview,
@@ -308,6 +314,7 @@ impl PermissionManager {
         let request = PermissionRequest {
             request_id: request_id.clone(),
             session_id: session_id.to_string(),
+            turn_id: turn_id.map(str::to_owned),
             tool_call_id: tool_call_id.to_string(),
             tool_name: tool_name.to_string(),
             risk: Self::tool_risk_with_declared(tool_name, declared_risk),

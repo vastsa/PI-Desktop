@@ -1,4 +1,7 @@
-# 04. Data Storage (Schema v34)
+# 04. Data Storage (Schema v36)
+
+The Shared TypeScript schema version mirrors the current Rust storage version.
+Changing the storage schema does not by itself change the IPC protocol version.
 
 ### Project path aliases (#2148)
 
@@ -887,11 +890,21 @@ CREATE TABLE turns (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   usage_json    TEXT,                            -- full provider usage (cached breakdown, …)
   started_at    INTEGER NOT NULL,
-  ended_at      INTEGER
+  ended_at      INTEGER,
+  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto'))
 );
 CREATE INDEX idx_turns_session ON turns(session_id, started_at DESC);
 CREATE INDEX idx_turns_ended_at ON turns(ended_at DESC);
 ```
+
+`permission_ceiling` (schema v35) is the remote permission ceiling a turn was
+admitted under (remote-control security §4.3), written by `session.beginTurn`
+when its caller passes `permissionCeiling`. Every tool decision that names the
+turn, or that names none while the turn is the session's running turn, uses the
+stricter of the current session mode and this ceiling. The row keeps it after
+the turn ends so delegated work started by the turn stays bound. NULL means no
+ceiling. A ceiling that cannot be recorded ends the new turn with
+`PERMISSION_CEILING_UNAVAILABLE` and the turn never runs.
 
 ### 4.6a plan_approvals — immutable checkpoint and execution fields (schema v11)
 
@@ -994,7 +1007,9 @@ CREATE TABLE turn_queue (
   position         INTEGER NOT NULL,
   priority         INTEGER,
   voice_origin_json TEXT,
-  created_at       INTEGER NOT NULL
+  created_at       INTEGER NOT NULL,
+  start_goal       INTEGER NOT NULL DEFAULT 0 CHECK (start_goal IN (0, 1)),
+  permission_ceiling TEXT CHECK (permission_ceiling IN ('ask', 'accept-edits', 'auto'))
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
 CREATE UNIQUE INDEX idx_turn_queue_idempotency
@@ -1051,7 +1066,7 @@ The row content is bounded at 500 Unicode scalar values, contains no NUL, and
 is trimmed before storage. TodoWrite is the only writer; renderer and sidecar
 code access this state through host RPC.
 
-### 4.6c session collaboration ledger — Host-owned delivery state (schema v16)
+### 4.6c session collaboration ledger — Host-owned delivery state (schema v16; batching v36)
 
 ```sql
 CREATE TABLE session_collaboration_links (
@@ -1086,8 +1101,13 @@ CREATE TABLE session_collaboration_messages (
   UNIQUE(plugin_id, source_session_id, idempotency_key)
 );
 
-CREATE UNIQUE INDEX idx_session_collaboration_turn
-  ON session_collaboration_messages(turn_id) WHERE turn_id IS NOT NULL;
+CREATE TABLE completion_batch_members (
+  arrival INTEGER PRIMARY KEY,
+  receipt_id TEXT NOT NULL UNIQUE REFERENCES session_collaboration_messages(id) ON DELETE CASCADE,
+  batch_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_collaboration_single_turn ON session_collaboration_messages(turn_id)
+  WHERE turn_id IS NOT NULL AND kind <> 'completion';
 CREATE UNIQUE INDEX idx_session_collaboration_receipt
   ON session_collaboration_messages(reply_to_message_id)
   WHERE kind = 'completion';
@@ -1103,7 +1123,7 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   receipt outlive a deleted sender. Read projections therefore report such
   references with `available: false` instead of dropping the row.
 - `turn_queue.session_message_id` binds a queued Agent Host admission to its
-  ledger row. A retry with the same `(plugin_id, source_session_id,
+  ledger row or stable completion batch key. A retry with the same `(plugin_id, source_session_id,
   idempotency_key)` returns the original delivery; changing its target, body,
   kind, or callback flag fails with `IDEMPOTENCY_CONFLICT`.
 - A callback is a `kind = 'completion'` row with
@@ -1111,6 +1131,10 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   index and the host settlement transaction make callback creation
   at-most-once. Callback bodies contain a bounded result/error projection; the
   original target transcript remains the full source of truth.
+  Compatible, unclaimed callbacks to the same target can share a queue entry
+  and a turn. Membership records preserve each receipt's id and durable arrival
+  order. The queue preview can change until the transaction that claims the
+  batch; a later receipt cannot change already claimed input.
 - The host snapshots the sender's effective permission ceiling and rejects a
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.
@@ -1829,6 +1853,16 @@ truncating at a guessed position.
   session `/fast` switch, defaulting to `0` for every existing session. Forks
   copy it; scheduled runs and delegated workers start at `0`. The migration
   keeps a v26 backup.
+- **Schema v35 is additive.** It adds nullable `turns.permission_ceiling` and
+  `turn_queue.permission_ceiling` (ADR turn-permission-ceiling). Existing turns
+  keep NULL. A queue entry persisted before v35 recorded its admitted mode but
+  not whether a ceiling bound it, so the migration uses that mode (`ask` for an
+  unrecognized value) as its ceiling: a restored remote entry cannot start
+  broader than it was admitted. The migration keeps a v34 backup.
+- **Schema v36** records ordered completion batch membership and permits
+  multiple completion receipts to share one turn. Migration backs up v35 and
+  registers existing receipts as singletons without rewriting transcript text,
+  changing queue identities, or replaying settled work.
 - **Schema v14 is additive.** It adds nullable `sessions.deleted_at`, the
   partial deletion index, and `session_import_origins`. Existing sessions stay
   active and have no origin rows. The migration runs in the same guarded
@@ -2004,6 +2038,11 @@ and host error, so one unclassifiable head cannot starve every session's writes
 (D656). A restarted host is a new generation and retries the head at once.
 Quarantined appends are never replayed automatically, and `session.delete`
 drops that session's quarantined appends too.
+Before archiving, the outbox saves the rejection reason, timestamp, and a
+unique transfer ID with the queued snapshot. It removes that snapshot only
+after the dead-letter file has been replaced successfully. On restart, a
+pending transfer finishes using the same ID, even without a host. A later
+enqueue with the same message key remains independent.
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed

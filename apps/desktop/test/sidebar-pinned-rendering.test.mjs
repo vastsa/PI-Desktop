@@ -114,7 +114,7 @@ test("sidebar renders global pins once, outside project folding and history limi
       assert.equal(rows(html).filter((row) => row === id).length, 1, `${id} renders once`);
     }
     const recentRows = rows(recentSection(html));
-    assert.equal(recentRows.length, 7, "Recent opens with seven rows");
+    assert.equal(recentRows.length, 10, "Recent opens with ten roots");
     assert.ok(recentRows.every((id) => !expectedPins.includes(id)), "Recent skips pins");
     assert.deepEqual(recentRows.slice(0, 3), ["normal-00", "normal-01", "normal-02"]);
     assert.match(recentSection(html), /data-action="recent-sessions-load-more"/);
@@ -132,10 +132,10 @@ test("sidebar renders global pins once, outside project folding and history limi
     const openProject =
       html.match(/data-sidebar-project-group="\/open"[\s\S]*?<\/section>/)?.[0] ?? "";
     assert.equal(rows(openProject).filter((id) => id.startsWith("normal-")).length, 10);
-    // 11 normal + date-row + temporary-normal: six wait behind Load more.
+    // 11 normal + date-row + temporary-normal: three wait behind Load more.
     assert.ok(!recentRows.includes("temporary-normal"));
     assert.ok(recentSection(html).includes(
-      catalogs.en.nav.loadMoreCount.replace("{{count}}", "6"),
+      catalogs.en.nav.loadMoreCount.replace("{{count}}", "3"),
     ));
     assert.ok(!rows(html).includes("archived-pin"));
     const temporaryOnly = render({

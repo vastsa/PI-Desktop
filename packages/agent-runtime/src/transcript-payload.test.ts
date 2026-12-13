@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext, type Message, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import { genericModelConfig } from "./model-capabilities.js";
 import { buildProviderModel } from "./provider-binding.js";
+import { convertToLlm } from "./pi-runtime-messages.js";
 
 const baseUrl = "https://native.invalid/v1";
 const read = { name: "Read", description: "Read", parameters: Type.Object({ path: Type.String() }) };
@@ -13,7 +15,15 @@ const messages: Message[] = [
   { role: "user", content: "Find files", timestamp: 2 },
   { role: "system", content: "", sections: { skills: "New catalog" }, toolsAdded: [search], timestamp: 3 },
 ];
-type Payload = { messages: Array<{ role: string; content?: unknown; tools?: unknown[] }>; tools?: Array<{ function: { name: string; parameters: unknown } }> };
+type Payload = {
+  messages: Array<{
+    role: string;
+    content?: unknown;
+    tools?: unknown[];
+    tool_calls?: Array<{ function: { arguments: string } }>;
+  }>;
+  tools?: Array<{ function: { name: string; parameters: unknown } }>;
+};
 async function payload(instructions: boolean, additions: boolean, route = baseUrl, transcript = messages): Promise<Payload> {
   const model = buildProviderModel({
     id: "fixture", name: "Fixture", modelId: "exact", baseUrl: route, apiKey: "", authKind: "none",
@@ -36,6 +46,34 @@ async function payload(instructions: boolean, additions: boolean, route = baseUr
   if (!captured) throw new Error("No payload captured");
   return captured;
 }
+
+it("keeps live and restored tool arguments byte-identical on the wire", async () => {
+  const liveArguments = '{"path":"note.txt","ops":[{"replacement":"first","line":1},{"replacement":"second","line":3}]}';
+  // Host JSONL uses sorted object keys, including objects inside arrays.
+  const savedArguments = '{"ops":[{"line":1,"replacement":"first"},{"line":3,"replacement":"second"}],"path":"note.txt"}';
+
+  async function send(args: string) {
+    const parsed = JSON.parse(args);
+    const history: AgentMessage[] = [
+      { role: "user", content: "Edit a note", timestamp: 1 },
+      {
+        role: "assistant", api: "openai-completions", provider: "fixture", model: "exact",
+        timestamp: 2, stopReason: "toolUse",
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        content: [{ type: "toolCall", id: "call_edit", name: "Edit", arguments: parsed }],
+      },
+      { role: "toolResult", toolCallId: "call_edit", toolName: "Edit", content: [{ type: "text", text: "Edited" }], isError: false, timestamp: 3 },
+    ];
+    const request = await payload(false, false, baseUrl, convertToLlm(history));
+    expect(JSON.stringify(parsed)).toBe(args);
+    return request.messages.find(message => message.role === "assistant")?.tool_calls?.[0]?.function.arguments;
+  }
+
+  const restored = await send(savedArguments);
+  expect(restored).toBe(savedArguments);
+  expect(await send(liveArguments)).toBe(restored);
+});
 
 it("uses native additions only when both instruction and tool capabilities are verified", async () => {
   const original = structuredClone(messages);

@@ -64,6 +64,33 @@ pub(super) fn session_value(
     )
 }
 
+/// Lexical containment in the remote Host's own path namespace. A remote root
+/// is POSIX-absolute (`RemoteWorkspace::validate`), which `std::path` treats as
+/// a relative path on Windows, so `workspace::lexically_inside` answers
+/// "outside" for every in-root call there.
+fn remote_lexically_inside(root: &str, candidate: &str) -> bool {
+    fn segments(path: &str) -> Option<Vec<&str>> {
+        if !path.starts_with('/') {
+            return None;
+        }
+        let mut out = Vec::new();
+        for segment in path.split('/').skip(1) {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        Some(out)
+    }
+    let (Some(root), Some(candidate)) = (segments(root), segments(candidate)) else {
+        return false;
+    };
+    root.len() <= candidate.len() && root.iter().zip(candidate.iter()).all(|(a, b)| a == b)
+}
+
 pub(super) fn requires_external_permission(
     root: Option<&str>,
     tool_name: &str,
@@ -74,13 +101,16 @@ pub(super) fn requires_external_permission(
             .get("path")
             .and_then(Value::as_str)
             .is_some_and(|path| {
+                // The remote path is never a local path (ADR: Local Agent,
+                // remote workspace tools): join and compare it lexically in
+                // the remote Host's own namespace.
                 root.is_some_and(|root| {
-                    let candidate = if Path::new(path).is_absolute() {
-                        PathBuf::from(path)
+                    let candidate = if path.starts_with('/') {
+                        path.to_string()
                     } else {
-                        Path::new(root).join(path)
+                        format!("{}/{}", root.trim_end_matches('/'), path)
                     };
-                    !workspace::lexically_inside(Path::new(root), &candidate.to_string_lossy())
+                    !remote_lexically_inside(root, &candidate)
                 })
             })
 }

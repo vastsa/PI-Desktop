@@ -32,9 +32,23 @@ pub(super) fn check_target(db: &Database, session_id: &str, ceiling: &str) -> Re
             "PERMISSION_DENIED: target permission mode exceeds the sending session's authorization"
         ));
     }
-    if sessions::session_mode(db, session_id)?.as_deref() != Some("agent") {
+    require_agent_permission(db, session_id)
+}
+
+/// Collaboration is allowed only when the session's tool policy is Agent:
+/// a custom mode with `permission: agent` qualifies, while contract modes
+/// and unknown sessions stay fail-closed.
+pub(super) fn has_agent_permission(db: &Database, session_id: &str) -> Result<bool> {
+    Ok(matches!(
+        crate::mode_runs::tool_policy(db, session_id)?,
+        Some(crate::mode_runs::ToolPolicy::Agent)
+    ))
+}
+
+pub(super) fn require_agent_permission(db: &Database, session_id: &str) -> Result<()> {
+    if !has_agent_permission(db, session_id)? {
         return Err(anyhow!(
-            "PERMISSION_DENIED: session communication requires Agent mode"
+            "PERMISSION_DENIED: session communication requires a mode with permission: agent"
         ));
     }
     Ok(())

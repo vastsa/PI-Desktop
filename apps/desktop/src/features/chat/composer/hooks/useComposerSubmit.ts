@@ -3,7 +3,7 @@ import {
   serializeComposerFileReferences,
   serializeInlineComposerFileReferences,
 } from "@pi-desktop/shared";
-import type { AppState } from "../../../../stores/app-store";
+import { useAppStore, type AppState } from "../../../../stores/app-store";
 import { api } from "../../../../lib/api";
 import { runExtensionCommand, runPaletteCommand } from "../../../../lib/commands";
 import { resolveComposerCommand } from "../../../../hooks/use-composer-autocomplete";
@@ -176,9 +176,16 @@ export function useComposerSubmit({
         }
         if (!commandBody) {
           try {
+            const isCompaction = command.kind === "builtin" && command.id === "builtin.agent.compact";
+            if (isCompaction) {
+              const active = useAppStore.getState();
+              if (!activeSessionId || active.activeSessionId !== activeSessionId || active.isRunning) return;
+              // The compaction RPC settles after the checkpoint has finished.
+              draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            }
             if (command.kind === "builtin") await runPaletteCommand(command.id);
             else await api.executeCommand(command.id);
-            draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
+            if (!isCompaction) draft.clearDraftForKey(submittedDraftKey, submittedDraftRevision, submittedDraft);
             remember();
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error), {

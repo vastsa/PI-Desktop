@@ -43,7 +43,13 @@ test("Electron retains the stable Plan IPC names and protocol v11", async () => 
   ]);
 
   assert.match(protocol, /PROTOCOL_VERSION = 11/);
-  assert.match(protocol, /SCHEMA_VERSION = 16/);
+  // host-core owns the storage version, so read it there instead of pinning a
+  // number that the schema bump would silently outdate.
+  const hostSchema = /^pub const SCHEMA_VERSION: i64 = (\d+);$/m.exec(
+    await readRoot("crates/host-core/src/db.rs"),
+  );
+  assert.ok(hostSchema, "host-core must declare the storage schema version");
+  assert.match(protocol, new RegExp(`SCHEMA_VERSION = ${hostSchema[1]}`));
   assert.match(protocol, /plansPending:/);
   assert.match(protocol, /plansResolve:/);
   assert.match(protocol, /plansChanged:/);

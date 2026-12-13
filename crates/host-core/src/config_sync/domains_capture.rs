@@ -445,7 +445,7 @@ fn global_instruction_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".pi").join("agent").join("AGENTS.md"))
 }
 
-fn read_instruction_file(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read_instruction_file(path: &Path) -> Result<Option<String>> {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return Ok(None);
     };

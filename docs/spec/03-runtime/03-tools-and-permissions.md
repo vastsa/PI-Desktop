@@ -86,8 +86,13 @@ AppState mutex while waiting. Cancelling an RPC future does not stop
 spawn_blocking: the blocking task retains the permit until its body ends.
 Unstarted calls are abandoned; a batch close cannot release active disk work.
 Registry limits are 512 calls globally, 128 per batch and 32 MiB of retained
-arguments. Unused metadata expires after 15 minutes; submitted/running calls
-are not expired through a pending permission decision or disk operation.
+arguments plus provider tool-call ids. Host identifiers (`sessionId`,
+`batchId`, `delegationId`) are non-empty and at most 256 bytes. The
+provider-issued `toolCallId` is an opaque token: it must be non-empty and is
+bounded separately at 64 KiB, so long composite ids (for example OpenAI
+Responses `call_<id>|<item_id>`) still register. Unused metadata expires after
+15 minutes; submitted/running calls are not expired through a pending
+permission decision or disk operation.
 
 Host resources replace sidecar PathMutex around calls on the supported path;
 the legacy path retains its original locking. Existing permission, Hashline,
@@ -209,6 +214,10 @@ filesystem, network, timer, or module access.
   tools plus tools activated through `ToolSearch`, allowed in the current mode.
   `ToolSearch`, `asktool`, mode/stage control, `new_context`, `Task`,
   `TaskWait`, `TaskList`, `TaskStop`, and `codemode` are never callable.
+- `api(name, ...)` renders signatures for tools in that same set.
+  `api({ query })` searches those tools. `ALL_TOOLS`, `searchTools()` and
+  `describeTool()` remain available to scripts written for earlier versions.
+  A script still uses ToolSearch before starting to activate on-demand tools.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are
@@ -302,8 +311,10 @@ before the host sees the call (D273):
 | `Glob` / `Grep` | `pattern` | `query` |
 
 Both spellings are optional in the schema and the runtime requires exactly one;
-a call naming neither fails with `INVALID_ARGUMENT`. When a call carries both,
-the canonical name wins. `Bash.timeout` accepts up to 100000000 in the schema so a
+a call naming neither fails with `INVALID_ARGUMENT`. Several spellings with the
+same value count as one argument. Spellings with different values fail with
+`INVALID_ARGUMENT` before execution, and the message quotes every value, so
+the runtime never silently picks one (D690). `Bash.timeout` accepts up to 100000000 in the schema so a
 millisecond value validates: a value above the honoured 21,600-second ceiling
 is read as milliseconds and converted to seconds, then clamped to 21,600
 seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
@@ -346,6 +357,11 @@ The exception applies only to the explicit path argument. It does not expand
 the workspace root, Bash's working directory, or any implicit directory walk.
 
 ## 4b. Session scratch directory (D114)
+
+After durable session deletion, the Host detaches the session's scratch directory
+from its original path. A blocking worker removes the detached tree outside the
+shared Host state lock, one tree at a time. The scratch sweep schedules remaining
+detached trees for cleanup after an interrupted run.
 
 Temporary/intermediate files an agent produces (one-off scripts, downloaded
 data, drafts) must not dirty the user's project or its git status. Each
@@ -685,23 +701,34 @@ Host execution baseline:
   remembered tab whose side has become empty falls back to the other side. The
   container gates on an active session that allows local tools, the same
   condition the todo dock already used.
-- **A newly started task never steals the tab.** While the tasks panel is not the
-  one on screen, new tasks raise a count badge on its tab; entering that tab
-  clears the badge. Clicking a tab while collapsed also expands the container,
-  because otherwise the click would appear to do nothing.
-- A finished background task is not permanent furniture. Its row lives for a
-  10-second grace window after the renderer observed the task end, so the exit
-  code stays readable, then it leaves the container. A task that had already
-  finished when the renderer first loaded is registry history and never appears.
-  An open output preview pins its row so a log being read cannot vanish
-  underneath it.
+- **A newly started task never steals the tab.** The tasks tab carries a count
+  badge that mirrors the session's live work: it rises when a task starts and
+  falls as tasks end, hiding at zero; entering a tab, collapsing the container,
+  or switching to Todo never changes it (#2632). Clicking a tab while collapsed
+  also expands the container, because otherwise the click would appear to do
+  nothing.
+- A finished background task leaves the container as soon as its end state
+  arrives: the badge falls and the row goes, with no post-exit grace window.
+  Only the row whose output preview is open stays on screen, so a log being read
+  cannot vanish underneath it — and the auto tab rule never switches the panel
+  away from an open read (#2632, #2634). The preview pin ends when its preview
+  leaves the screen — collapse, or the panel on screen becoming Todo — unless
+  the task still runs: a running task's preview survives the switch, so coming
+  back to the tasks tab picks up the same read; a task that ends while hidden
+  takes its pin with it, so a finished row cannot reappear later with no output
+  on screen. The panel that resolves decides, not the remembered choice: a
+  remembered Todo whose side emptied has already fallen back to Tasks, and a
+  read opened there is a visible read that survives the task ending. A task
+  that had already finished when the renderer first loaded is registry history
+  and never appears.
 - **Removal is a view action with a live-task guard.** Only a terminal task
-  (`exited`, `failed`, `stopped`) can be removed; a running task — including one
-  already sent a stop signal, which stays `running` until the supervisor settles
-  it — refuses removal in the state layer, not merely by hiding the control. The
-  host task, its output, and its id are untouched, so the record stays readable
-  by id until the host's own retention drops it. Removal is remembered per
-  session and is not persisted.
+  (`exited`, `failed`, `stopped`) can be removed — in practice the expanded row
+  of a task that just ended, the only ended row the container still shows; a
+  running task — including one already sent a stop signal, which stays
+  `running` until the supervisor settles it — refuses removal in the state
+  layer, not merely by hiding the control. Removing the row closes the open
+  preview. The host task, its output, and its id are untouched, so the record
+  stays readable by id until the host's own retention drops it.
 - **Deleting a session stops its running background tasks.** Archiving does not:
   archiving is a reversible marker, so killing its processes would be a
   destructive side effect. Deletion signals stop and returns — the deletion does

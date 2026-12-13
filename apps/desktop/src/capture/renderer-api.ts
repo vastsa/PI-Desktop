@@ -31,7 +31,7 @@ export type RendererApi = {
   setThemeAttr: (theme: "light" | "dark") => void;
   clearProject: () => Promise<void>;
   showToast: (message: string, opts?: ToastOptions) => void;
-  /** Keep the startup guide and release announcement off for automation. */
+  /** Keep the startup guide and the release update cards off for automation. */
   skipStartupOverlays: () => void;
 } & (CaptureRigStubs | CaptureRigMethods);
 

@@ -31,6 +31,8 @@ keeps the pages for restoring side-panel tabs.
 
 - Tab switching preserves forms, scroll position, and per-tab history without
   another load, and stale work cannot change another tab.
-- Memory grows with open pages and is released by closing tabs.
+- Memory grows with open pages and is released by closing tabs; hidden pages
+  idle for 30 minutes are also released
+  ([idle page release](browser-idle-page-release.md)).
 - Restart persists no arbitrary DOM and a crash does not promise unsaved-form
   recovery; no schema or plugin permission is added.

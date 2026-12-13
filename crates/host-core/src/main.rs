@@ -28,6 +28,7 @@ mod scheduled;
 mod scratch;
 mod secrets;
 mod session_collaboration;
+mod session_goals;
 mod session_search;
 mod session_worktrees;
 mod sessions;
@@ -36,6 +37,7 @@ mod todos;
 mod tool_budget;
 mod tools;
 mod transcripts;
+mod turn_permissions;
 mod turn_queue;
 mod user_skills;
 mod user_subagents;
@@ -68,6 +70,12 @@ async fn main() -> anyhow::Result<()> {
         };
         std::process::exit(exit_code);
     }
+
+    // Before any window is measured: computer use reports and clicks in
+    // physical desktop pixels, which only holds when the process is per-monitor
+    // DPI aware. Declaring it here is the single earliest safe point.
+    #[cfg(target_os = "windows")]
+    computer::declare_process_awareness();
 
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -411,3 +411,53 @@ async fn remote_projects_cannot_create_isolated_sessions() {
         .len();
     assert_eq!(before, after);
 }
+
+/// The remote root is a POSIX path on every Host platform. An in-root file
+/// call is relayed without the external-path card; only a path that leaves the
+/// root lexically asks for local approval first.
+#[test]
+fn remote_file_tools_are_judged_against_the_remote_root_on_every_platform() {
+    let root = Some("/srv/work");
+    for path in [
+        "README.md",
+        "notes/today.md",
+        "notes/../README.md",
+        "notes/../../work/src/main.rs",
+        "/srv/work/README.md",
+        "/srv/work",
+    ] {
+        assert!(
+            !requires_external_permission(root, "Read", &json!({ "path": path })),
+            "{path} is inside the remote root"
+        );
+    }
+    for path in [
+        "../etc/passwd",
+        "notes/../../../etc/passwd",
+        "/etc/passwd",
+        "/srv/workspace/README.md",
+    ] {
+        assert!(
+            requires_external_permission(root, "Read", &json!({ "path": path })),
+            "{path} leaves the remote root"
+        );
+    }
+    for tool in ["Read", "Glob", "Grep", "Write", "Edit"] {
+        assert!(!requires_external_permission(
+            root,
+            tool,
+            &json!({ "path": "src/main.rs" })
+        ));
+        assert!(requires_external_permission(
+            root,
+            tool,
+            &json!({ "path": "../outside.txt" })
+        ));
+    }
+    // Bash has no `path` argument to judge here.
+    assert!(!requires_external_permission(
+        root,
+        "Bash",
+        &json!({ "command": "ls ../" })
+    ));
+}

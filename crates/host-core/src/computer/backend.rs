@@ -56,6 +56,14 @@ pub enum Dispatched {
     AccessibilityAction,
     /// A window-targeted event was posted. Still no global pointer warp.
     WindowEvent,
+    /// Real pointer or keyboard input was synthesised for this action.
+    ///
+    /// A platform where the accessibility interface has no equivalent for what
+    /// was asked — a secondary click, a double click, a key chord — either
+    /// refuses those actions or says plainly that it moved the user's pointer.
+    /// This variant is how it says so, so an audit trail can always distinguish
+    /// "the control acted through its own interface" from "we clicked for real".
+    PhysicalInput,
 }
 
 /// Variants a given platform may never produce — `Elevated` is Windows-only,
@@ -136,6 +144,7 @@ pub trait Desktop: Send + Sync {
     /// of the answer, and it is discovered here rather than supplied by a
     /// request, so no caller can shrink this set.
     fn self_pids(&self) -> Vec<i32> {
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut pids = vec![std::process::id() as i32];
         #[cfg(unix)]
         {
@@ -144,6 +153,13 @@ pub trait Desktop: Send + Sync {
             if parent > 1 {
                 pids.push(parent);
             }
+        }
+        // Windows has no `getppid`, but the parent is the Electron process all
+        // the same: it is the one that spawned this sidecar and the only other
+        // process that draws PI-Desktop windows.
+        #[cfg(windows)]
+        if let Some(parent) = super::windows::parent_process_id() {
+            pids.push(parent as i32);
         }
         pids
     }
@@ -217,10 +233,7 @@ pub fn active() -> Box<dyn Desktop> {
     }
     #[cfg(target_os = "windows")]
     {
-        Box::new(UnsupportedDesktop::new(
-            "win32",
-            "the Windows UI Automation backend lands in stage 2",
-        ))
+        Box::new(super::windows::WindowsDesktop::new())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

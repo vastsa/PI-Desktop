@@ -476,6 +476,58 @@ fn refuses_colliding_project_capability_keys_without_losing_an_override() {
     assert_eq!(fs::read(file).unwrap(), before);
 }
 
+/// CapabilityState keys on `normalize_project_path`. A remapped identity
+/// written in any other spelling is never looked up again, and it no longer
+/// compares equal to an identity that already exists for the destination.
+#[test]
+fn relocated_capability_identities_keep_the_capability_key_spelling() {
+    use crate::agent_capabilities::{CapabilityLevel, CapabilityState};
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("old");
+    fs::create_dir_all(&source).unwrap();
+    let project = source.join("project");
+    let mut original = CapabilityState::new(&source, "skills");
+    original
+        .set_enabled(
+            "skills",
+            CapabilityLevel::Project,
+            "analysis",
+            Some(&project.to_string_lossy()),
+            false,
+        )
+        .unwrap();
+    // Roots::remap answers in the destination's native spelling. On Windows
+    // that spelling uses backslashes while the key uses forward slashes;
+    // elsewhere a backslash in the synthetic destination reproduces the same
+    // difference, so the check holds on every platform.
+    let destination = PathBuf::from(format!(
+        "{}\\new profile",
+        temporary.path().join("unused").to_string_lossy()
+    ));
+    let canonical_source = source.canonicalize().unwrap();
+    let roots = Roots {
+        source: source.clone(),
+        project_source: PathBuf::from(
+            crate::db::normalize_project_path(&canonical_source.to_string_lossy()).unwrap(),
+        ),
+        canonical_source,
+        destination: destination.clone(),
+    };
+    let file = destination.join("agent-capabilities").join("skills.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::copy(source.join("agent-capabilities").join("skills.json"), &file).unwrap();
+
+    rewrite_capability_state(&file, &roots).unwrap();
+
+    let moved_project = destination.join("project").to_string_lossy().into_owned();
+    assert!(!CapabilityState::new(&destination, "skills").enabled(
+        "skills",
+        CapabilityLevel::Project,
+        "analysis",
+        Some(&moved_project)
+    ));
+}
+
 #[test]
 fn encoded_tool_images_remain_lossless_in_all_relocated_file_kinds() {
     use crate::transcripts::binary_storage::{decode, encode};

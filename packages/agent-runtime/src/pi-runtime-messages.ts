@@ -1,6 +1,7 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { hostedSearchReplayProjection } from "@earendil-works/pi-ai/utils/hosted-search";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { orderToolArguments } from "./agent-messages.js";
 import { omitOversizedImages } from "./image-admission.js";
 
 export type CompactionSummaryMessage = {
@@ -164,7 +165,16 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 function asProviderMessage(message: unknown): Message {
   // pi-agent-core and pi-ai may resolve separate copies of the same runtime
   // message declarations; hosted-search blocks also extend pi-ai's content union.
-  return message as Message;
+  const projected = message as Message;
+  if (projected.role !== "assistant" || !projected.content.some(block => block.type === "toolCall")) {
+    return projected;
+  }
+  return {
+    ...projected,
+    content: projected.content.map(block => block.type === "toolCall"
+      ? { ...block, arguments: orderToolArguments(block.arguments) }
+      : block),
+  };
 }
 
 /** Match pi-ai's `contentText` projection while accepting hosted-search blocks. */

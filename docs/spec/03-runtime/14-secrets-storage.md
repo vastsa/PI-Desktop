@@ -152,6 +152,10 @@ survives cancellation, account deletion, and service restart. Initialization
 failures remain retryable and use a redacted error. The identity never enters
 provider rows, portable configuration, renderer events, or ordinary diagnostics.
 
+For Sign in with ChatGPT (`openai`), Electron main supplies `PI-Desktop` as the
+OAuth app name hint instead of inheriting Pi's default. This is consent screen
+metadata, not an OAuth client identifier. The legacy Codex flow is unchanged.
+
 Anthropic login uses pi-ai's browser or copy-code choice through the existing
 Main-to-renderer `select` prompt bridge. Copy-code login returns through the
 generic manual-code prompt with the flow's PKCE state; both paths persist the

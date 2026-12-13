@@ -573,10 +573,15 @@ impl Database {
         if current.legacy {
             return Ok(Some(current));
         }
+        let target = canonical_project_path(path).unwrap_or_else(|| path.to_string());
         let Some(removed) = current
             .roots
             .iter()
-            .find(|root| root.path == path)
+            .find(|root| {
+                root.path == path
+                    || root.path == target
+                    || canonical_project_path(&root.path).as_deref() == Some(target.as_str())
+            })
             .map(|root| root.path.clone())
         else {
             return Ok(Some(current));

@@ -608,6 +608,93 @@ fn acknowledged_manifest(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static APPLY_CAPTURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// One-shot hook run inside `capture_for_apply`, letting a test change
+    /// on-disk state between the batch capture and per-entity processing.
+    static APPLY_AFTER_CAPTURE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn capture_for_apply(
+    st: &mut AppState,
+    config: &StoredConfig,
+    key: &VaultKey,
+) -> Result<LocalSnapshot> {
+    #[cfg(test)]
+    APPLY_CAPTURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    let snapshot = domains::capture(
+        st,
+        key,
+        &selection(config),
+        config.include_secrets,
+        &config.plugin_intents,
+        &identity_overrides(config),
+    )?;
+    #[cfg(test)]
+    APPLY_AFTER_CAPTURE_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+    Ok(snapshot)
+}
+
+/// Revalidate the single on-disk target of a file-backed instruction entity
+/// (global or single-project scope) against the batch snapshot.
+///
+/// The batch capture in `apply_bundle_locked` cannot see edits made to that
+/// file after the capture: an editor or another tool does not take the
+/// AppState lock, and `write_instruction_file` / `remove_instruction_file`
+/// only check for symlinks. Re-reading just this one file right before it is
+/// written or removed restores the per-entity freshness the pre-optimization
+/// loop had, without rescanning unrelated domains. Returns `false` when the
+/// file changed since the snapshot, in which case the caller skips the
+/// entity and preserves the local edit. Non-file-backed entities (including
+/// project-group instructions, which live in SQLite) return `true`.
+fn instruction_target_unchanged(
+    config: &StoredConfig,
+    entity: &PortableEntity,
+    local_map: &BTreeMap<(String, String), PortableEntity>,
+    current_map: &BTreeMap<(String, String), PortableEntity>,
+    logical_key: &(String, String),
+) -> bool {
+    if entity.domain != domains::DOMAIN_INSTRUCTIONS {
+        return true;
+    }
+    let Some(scope) = entity.payload.get("scope").and_then(Value::as_str) else {
+        return true;
+    };
+    let path = match scope {
+        "global" => match domains::global_instruction_path_for_sync() {
+            Ok(path) => path,
+            Err(_) => return true,
+        },
+        "project" => match mapped_project_path(config, &entity.payload) {
+            // Mapping failures stay with `apply_entity`, which defers them.
+            Ok(Some(project)) => Path::new(&project).join("AGENTS.md"),
+            _ => return true,
+        },
+        _ => return true,
+    };
+    // The on-disk content the batch snapshot observed for this entity: the
+    // live capture if it is still present there, otherwise the snapshot the
+    // caller started from (a tombstone there means the file was absent).
+    let expected = current_map
+        .get(logical_key)
+        .or_else(|| local_map.get(logical_key))
+        .filter(|snapshot| !snapshot.deleted)
+        .and_then(|snapshot| snapshot.payload.get("content"))
+        .and_then(Value::as_str);
+    match domains::read_instruction_file(&path) {
+        Ok(on_disk) => on_disk.as_deref() == expected,
+        // An unreadable target (for example non-UTF-8 content written
+        // mid-batch) must not be overwritten blindly.
+        Err(_) => false,
+    }
+}
+
 fn apply_bundle_locked(
     st: &mut AppState,
     config: &mut StoredConfig,
@@ -621,6 +708,16 @@ fn apply_bundle_locked(
     // snapshot capture cannot be overwritten merely because the candidate
     // ID is new.
     let local_map = logical_manifest_map(Some(local_before));
+    // Capture the live local state once under the exclusive AppState lock
+    // instead of re-capturing inside the per-entity loop: `domains::capture`
+    // scans and hashes every selected domain on disk and in SQLite, so calling
+    // it per entity is O(N^2) and starves the global AppState lock for tens of
+    // minutes on large snapshots. No other RPC can mutate AppState while this
+    // function holds `&mut AppState`; only refresh if a later ready candidate
+    // targets a logical entity already mutated earlier in this loop.
+    let mut current = capture_for_apply(st, config, key)?;
+    let mut current_map = logical_manifest_map(Some(&current.manifest));
+    let mut mutated_logical_keys = BTreeSet::new();
     let mut applied = BTreeSet::new();
     let mut staged = bundle.clone();
     let mut entities = bundle.manifest.entities.iter().collect::<Vec<_>>();
@@ -637,15 +734,11 @@ fn apply_bundle_locked(
         }
         let key_id = entity_key(entity);
         let logical_key = logical_entity_key(entity);
-        let current = domains::capture(
-            st,
-            key,
-            &selection(config),
-            config.include_secrets,
-            &config.plugin_intents,
-            &identity_overrides(config),
-        )?;
-        let current_map = logical_manifest_map(Some(&current.manifest));
+        if mutated_logical_keys.contains(&logical_key) {
+            current = capture_for_apply(st, config, key)?;
+            current_map = logical_manifest_map(Some(&current.manifest));
+            mutated_logical_keys.clear();
+        }
         if let Some(before) = local_map.get(&logical_key) {
             if entity.deleted && before.deleted && !current_map.contains_key(&logical_key) {
                 // The local snapshot already represented this tombstone and
@@ -675,9 +768,16 @@ fn apply_bundle_locked(
         } else if current_map.contains_key(&logical_key) {
             continue;
         }
+        if !instruction_target_unchanged(config, entity, &local_map, &current_map, &logical_key) {
+            // The target file was edited after the batch capture. Skip this
+            // entity so the local edit survives; it is not acknowledged, so
+            // the next sync re-evaluates it against the edited state.
+            continue;
+        }
         match apply_entity(st, config, &staged, entity) {
             Ok(()) => {
                 applied.insert(key_id);
+                mutated_logical_keys.insert(logical_key);
             }
             Err(error) => {
                 if let Some(reason) = deferred_apply_reason(&error) {
@@ -696,14 +796,11 @@ fn apply_bundle_locked(
         .filter(|item| !item.approved)
         .cloned()
         .collect();
-    let after = domains::capture(
-        st,
-        key,
-        &selection(config),
-        config.include_secrets,
-        &config.plugin_intents,
-        &identity_overrides(config),
-    )?;
+    let after = if mutated_logical_keys.is_empty() {
+        current
+    } else {
+        capture_for_apply(st, config, key)?
+    };
     let previous = baseline::load(st, key)?;
     let applied_logical = bundle
         .manifest
@@ -773,3 +870,7 @@ pub(crate) fn recover_import_journal(
         .unwrap_or_else(empty_manifest);
     apply_bundle_locked(st, config, key, base.as_ref(), &local_before, bundle)
 }
+
+#[cfg(test)]
+#[path = "apply_tests.rs"]
+mod tests;

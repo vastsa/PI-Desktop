@@ -191,7 +191,10 @@ impl PluginManager {
         granted_permissions: Option<Vec<String>>,
         observer: &mut dyn InstallObserver,
     ) -> Result<InstallResult> {
-        let info = self.market_download_info(plugin_id, version)?;
+        observer.check_stopped()?;
+        let info = self.market_download_info(plugin_id, version);
+        observer.check_stopped()?;
+        let info = info?;
         let mut report = DownloadReport::new(observer, &info.plugin_id, &info.version);
         let (package_path, shasum) = self.fetch_market_package(&info, &mut report)?;
         let marketplace = PluginMarketplaceMeta {
@@ -212,8 +215,9 @@ impl PluginManager {
         };
         // The last safe point: after this the package is being written into the
         // plugin directory, and stopping half way is worse than finishing.
-        if report.cancelled() {
-            return Err(report.failed(Vec::new(), anyhow!(super::progress::CANCELLED)));
+        if let Err(error) = report.observer.begin_install() {
+            let _ = fs::remove_file(&package_path);
+            return Err(report.failed(Vec::new(), error));
         }
         report.phase(InstallPhase::Install);
         let result = self.install_from_path(
@@ -298,13 +302,13 @@ impl PluginManager {
         let mut tried: Vec<TriedMirror> = Vec::new();
         if self.uses_download_resolve() {
             report.phase(InstallPhase::Resolve);
-            match self.download_market_package_via_resolve(info, report, &mut tried) {
+            let catalog_url = self.market_source_url();
+            match self.download_market_package_via_resolve(&catalog_url, info, report, &mut tried) {
                 Ok(fetched) => return Ok(fetched),
-                // Publication refusals and cancellations are authoritative:
-                // never install through the catalog URL after either one.
+                // Publication refusals and stopped installs are authoritative.
                 Err(error)
                     if !super::resolve::allows_catalog_fallback(&error)
-                        || super::progress::is_cancelled(&error) =>
+                        || error.is::<InstallStop>() =>
                 {
                     return Err(report.failed(tried, error))
                 }
@@ -336,21 +340,21 @@ impl PluginManager {
     /// attempted.
     fn download_market_package_via_resolve(
         &self,
+        catalog_url: &str,
         info: &MarketDownloadInfo,
         report: &mut DownloadReport<'_>,
         tried: &mut Vec<TriedMirror>,
     ) -> Result<(PathBuf, String)> {
-        let catalog_url = self.market_source_url();
         let device_id = super::device::device_id(&self.data_dir);
         let resolved =
-            super::resolve::request(&catalog_url, &device_id, &info.plugin_id, &info.version)?;
+            super::resolve::request(catalog_url, &device_id, &info.plugin_id, &info.version);
+        report.check_stopped()?;
+        let resolved = resolved?;
         let expected = resolved.sha256.trim().to_ascii_lowercase();
         let attempts = resolved.downloads.len() as u32;
         let mut last_error: Option<anyhow::Error> = None;
         for (index, mirror) in resolved.downloads.iter().enumerate() {
-            if report.cancelled() {
-                return Err(anyhow!(super::progress::CANCELLED));
-            }
+            report.check_stopped()?;
             let url = mirror.url.trim();
             if url.is_empty() {
                 continue;
@@ -358,7 +362,7 @@ impl PluginManager {
             // Resolve mirrors are hosts the platform named, not local catalog
             // fixtures: file:// and bare paths skip the allowlist on the
             // backup path and must not do so here.
-            if let Err(error) = super::package_host_allowed(url, &catalog_url) {
+            if let Err(error) = super::package_host_allowed(url, catalog_url) {
                 tracing::warn!(
                     source = %mirror.source,
                     %url,
@@ -383,8 +387,7 @@ impl PluginManager {
                         %error,
                         "this mirror did not serve the package"
                     );
-                    // A cancellation is not a mirror's fault: stop asking.
-                    if super::progress::is_cancelled(&error) {
+                    if error.is::<InstallStop>() {
                         return Err(error);
                     }
                     tried.push(TriedMirror {
@@ -410,9 +413,7 @@ impl PluginManager {
         expected_size: u64,
         report: &mut DownloadReport<'_>,
     ) -> Result<PathBuf> {
-        if report.cancelled() {
-            bail!("{}", super::progress::CANCELLED);
-        }
+        report.check_stopped()?;
         let cache = self.data_dir.join("plugins/cache/download").join(format!(
             "{}-{}.piplug",
             sanitize_id(&info.plugin_id),
@@ -439,9 +440,7 @@ impl PluginManager {
         };
         // A cancellation that arrived while the bytes were being read still
         // stops before anything is verified or written.
-        if report.cancelled() {
-            bail!("{}", super::progress::CANCELLED);
-        }
+        report.check_stopped()?;
         report.phase(InstallPhase::Verify);
         if bytes.len() as u64 > MAX_PACKAGE_BYTES {
             bail!("PLUGIN_INVALID: package exceeds 50MB limit");
@@ -734,9 +733,7 @@ pub(crate) fn download_url_observed(
         report.bytes(bytes.len() as u64, total_bytes.max(bytes.len() as u64));
         return Ok(bytes);
     }
-    if report.cancelled() {
-        bail!("{}", super::progress::CANCELLED);
-    }
+    report.check_stopped()?;
 
     // Prefer curl for robust HTTPS support on developer and CI machines.
     let scratch = download_scratch_path();
@@ -781,11 +778,11 @@ pub(crate) fn download_url_observed(
         // cancellation lands: killing the transfer and dropping the partial
         // file is the whole of "stop the download".
         loop {
-            if report.cancelled() {
+            if let Err(error) = report.check_stopped() {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_file(&scratch);
-                bail!("{}", super::progress::CANCELLED);
+                return Err(error);
             }
             match child.try_wait() {
                 Ok(Some(_)) => break,
@@ -832,6 +829,7 @@ pub(crate) fn download_url_observed(
     }
 
     if let Some(rest) = url.strip_prefix("http://") {
+        report.check_stopped()?;
         let (host_port, path) = rest.split_once('/').unwrap_or((rest, ""));
         let path = if path.is_empty() {
             "/".to_string()
@@ -846,14 +844,12 @@ pub(crate) fn download_url_observed(
             .unwrap_or(80);
         let mut stream = std::net::TcpStream::connect((host, port))
             .with_context(|| format!("connect {host}:{port}"))?;
-        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
         stream.set_write_timeout(Some(Duration::from_secs(15)))?;
         let req = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: pi-desktop-host-core\r\nAccept: */*\r\n\r\n"
     );
         stream.write_all(req.as_bytes())?;
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf)?;
+        let buf = read_http_response(&mut stream, report)?;
         let text = String::from_utf8_lossy(&buf);
         let Some(idx) = text.find("\r\n\r\n") else {
             bail!("PLUGIN_NETWORK: invalid HTTP response");
@@ -868,3 +864,36 @@ pub(crate) fn download_url_observed(
 
     bail!("PLUGIN_NETWORK: unsupported marketplace url: {url}")
 }
+
+fn read_http_response(
+    stream: &mut std::net::TcpStream,
+    report: &DownloadReport<'_>,
+) -> Result<Vec<u8>> {
+    use std::io::ErrorKind;
+    use std::time::Instant;
+
+    const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+    stream.set_read_timeout(Some(Duration::from_millis(120)))?;
+    let mut last_read = Instant::now();
+    let mut buf = Vec::new();
+    let mut chunk = [0; 8192];
+    loop {
+        report.check_stopped()?;
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                last_read = Instant::now();
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    && last_read.elapsed() < IDLE_TIMEOUT => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "install_cancellation_tests.rs"]
+mod cancellation_tests;

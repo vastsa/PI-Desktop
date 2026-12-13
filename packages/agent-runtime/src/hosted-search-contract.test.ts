@@ -285,6 +285,198 @@ describe("pi-ai hosted web search: responses message replay", () => {
     );
   });
 
+  it("drops echoed non-input fields when replaying a web_search_call on the next turn", async () => {
+    const { convertResponsesMessages } = await import(
+      "@earendil-works/pi-ai/api/openai-responses-shared"
+    );
+    const model = {
+      id: "gpt-test",
+      api: "openai-responses",
+      provider: "openai",
+      input: ["text"],
+    } as unknown as Parameters<typeof convertResponsesMessages>[1];
+    const context = {
+      messages: [
+        {
+          role: "user",
+          content: "search for the release notes",
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "hostedSearch",
+              phase: "web_search_call",
+              blockId: "ws_echo",
+              status: "completed",
+              // Turn 1 wire as echoed by the provider: documented input
+              // fields plus extra fields (results, provider_metadata) the
+              // provider attaches to output items but rejects as input.
+              wire: {
+                type: "web_search_call",
+                id: "ws_echo",
+                status: "completed",
+                action: { type: "search", query: "pi-desktop release notes" },
+                results: [{ title: "Release notes", url: "https://example.test" }],
+                provider_metadata: { cached: true },
+              },
+            },
+            { type: "text", text: "Found it." },
+          ],
+          api: "openai-responses",
+          provider: "openai",
+          model: "gpt-test",
+        },
+      ],
+    } as unknown as Parameters<typeof convertResponsesMessages>[2];
+
+    const replay = convertResponsesMessages(
+      model as never,
+      context as never,
+      new Set<string>(),
+      {},
+    ) as unknown as AnyRecord[];
+
+    const searchItem = replay.find(
+      (item) => item.type === "web_search_call",
+    ) as unknown as AnyRecord | undefined;
+    expect(searchItem).toBeDefined();
+    // Only the documented input fields survive the two-turn boundary.
+    expect(Object.keys(searchItem ?? {}).sort()).toEqual([
+      "action",
+      "id",
+      "status",
+      "type",
+    ]);
+    expect(searchItem?.id).toBe("ws_echo");
+    expect(searchItem?.status).toBe("completed");
+    expect(searchItem?.results).toBeUndefined();
+    expect(searchItem?.provider_metadata).toBeUndefined();
+  });
+
+  it("sanitizes the replayed search item at the mocked Responses request boundary and keeps local source data", async () => {
+    // Full two-turn regression through the adapter request boundary (not just
+    // convertResponsesMessages): turn 1 processes a provider search event
+    // whose done item echoes non-input fields, a follow-up user message is
+    // sent, and the second outbound request must carry only the documented
+    // web_search_call input fields while the stored history keeps the source.
+    const { streamSimple } = await import("@earendil-works/pi-ai/api/openai-responses");
+    const toSse = (events: AnyRecord[]) =>
+      events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}`).join("\n\n") + "\n\n";
+    const model = {
+      id: "gpt-test",
+      api: "openai-responses",
+      provider: "openai",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      baseUrl: "http://localhost/v1",
+    } as never;
+    const completed = (id: string) => [
+      {
+        type: "response.completed",
+        response: {
+          id,
+          status: "completed",
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+        },
+      },
+    ];
+
+    // Turn 1: the provider search event echoes results + provider_metadata.
+    const echoedSearchItem = {
+      type: "web_search_call",
+      id: "ws_live",
+      status: "completed",
+      action: { type: "search", query: "pi-desktop release notes" },
+      results: [{ title: "Release notes", url: "https://example.test/release" }],
+      provider_metadata: { cached: true },
+    };
+    const turn1Events = [
+      { type: "response.created", response: { id: "resp_turn1" } },
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { ...echoedSearchItem, status: "in_progress" },
+      },
+      {
+        type: "response.output_item.added",
+        output_index: 1,
+        item: { type: "message", id: "msg_turn1", role: "assistant" },
+      },
+      { type: "response.output_text.delta", output_index: 1, delta: "Found it." },
+      { type: "response.output_item.done", output_index: 0, item: echoedSearchItem },
+      {
+        type: "response.output_item.done",
+        output_index: 1,
+        item: {
+          type: "message",
+          id: "msg_turn1",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: "Found it.", annotations: [] }],
+        },
+      },
+      ...completed("resp_turn1"),
+    ];
+    const capturedBodies: AnyRecord[] = [];
+    const fetchWithBodyCapture = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body)));
+      return new Response(toSse(capturedBodies.length === 1 ? turn1Events : completed("resp_turn2")), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const turn1 = streamSimple(
+      model,
+      { messages: [{ role: "user", content: "search for the release notes", timestamp: 1 }] } as never,
+      { apiKey: "test-api-key", fetch: fetchWithBodyCapture } as never,
+    );
+    const assistant = (await turn1.result()) as unknown as AnyRecord;
+    expect(assistant.stopReason).toBe("stop");
+
+    // Local storage keeps the full provider item (source data preserved).
+    const stored = (assistant.content as AnyRecord[]).find(
+      (block) => block.type === "hostedSearch",
+    ) as AnyRecord;
+    expect(stored).toBeDefined();
+    expect(stored.blockId).toBe("ws_live");
+    expect((stored.wire as AnyRecord).results).toEqual([
+      { title: "Release notes", url: "https://example.test/release" },
+    ]);
+    expect((stored.wire as AnyRecord).provider_metadata).toEqual({ cached: true });
+
+    // Turn 2: follow-up user message through the same mocked boundary.
+    const turn2 = streamSimple(
+      model,
+      {
+        messages: [
+          { role: "user", content: "search for the release notes", timestamp: 1 },
+          assistant as never,
+          { role: "user", content: "summarize what you found", timestamp: 3 },
+        ],
+      } as never,
+      { apiKey: "test-api-key", fetch: fetchWithBodyCapture } as never,
+    );
+    await turn2.result();
+
+    expect(capturedBodies).toHaveLength(2);
+    const input = capturedBodies[1]?.input as AnyRecord[];
+    expect(Array.isArray(input)).toBe(true);
+    const replayed = input.find((item) => item.type === "web_search_call") as AnyRecord;
+    expect(replayed).toBeDefined();
+    // The outbound follow-up request carries only documented input fields.
+    expect(Object.keys(replayed).sort()).toEqual(["action", "id", "status", "type"]);
+    expect(replayed.id).toBe("ws_live");
+    expect(replayed.status).toBe("completed");
+    expect((replayed.action as AnyRecord).query).toBe("pi-desktop release notes");
+    expect(replayed.results).toBeUndefined();
+    expect(replayed.provider_metadata).toBeUndefined();
+  });
+
   it("replays an Anthropic search error with its error block type", async () => {
     const { streamSimple } = await import("@earendil-works/pi-ai/api/anthropic-messages");
     let request: AnyRecord | undefined;

@@ -38,6 +38,9 @@ const TERMINAL_HOST_ERRORS = new Set([
 /** The model can correct these without retrying a broken completion channel. */
 const CORRECTABLE_HOST_ERRORS = new Set([
   "MODE_INVALID_ARGUMENT", "MODE_ARTIFACT_TOO_LARGE", "MODE_ARTIFACT_UNKNOWN", "MODE_ARTIFACT_PATH",
+  // The goal artifact reports fewer evidence lines than criteria: the model
+  // adds the missing evidence and calls again in this same turn (issue #1995).
+  "MODE_EVIDENCE_INSUFFICIENT",
 ]);
 
 const STATUSES = new Set<ModeStageOutcome["status"]>([

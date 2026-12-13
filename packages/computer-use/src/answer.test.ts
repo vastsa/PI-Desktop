@@ -144,6 +144,14 @@ describe("validateAnswerAction", () => {
     expect(result).toMatchObject({ ok: false });
   });
 
+  it("accepts the pointer actions a node advertises", () => {
+    // Windows has no UIA pattern for a secondary or double click, so its
+    // backend advertises them next to Click for a node with bounds (#2727).
+    const button = node({ actions: ["click", "right_click", "double_click"] });
+    expect(validateAnswerAction({ kind: "right_click", uid: button.uid }, inspection([button])).ok).toBe(true);
+    expect(validateAnswerAction({ kind: "double_click", uid: button.uid }, inspection([button])).ok).toBe(true);
+  });
+
   it("refuses typing into an element that holds no value", () => {
     const result = validateAnswerAction({ kind: "set_value", uid: "0.1#ab", text: "hi" }, inspection());
     expect(result).toMatchObject({ ok: false });

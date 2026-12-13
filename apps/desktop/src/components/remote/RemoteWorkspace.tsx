@@ -7,6 +7,10 @@ import { useAppStore } from "../../stores/app-store";
 import { Button, SegmentedControl } from "../ui";
 import "../../styles/remote-mvp.css";
 
+// Module-level so a host-driven file request fires once, not again on every
+// remote-workspace remount (the view unmounts when the session switches).
+let handledRemoteFileRequestSeq = 0;
+
 export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }: {
   session: SessionSummary; width: number; exiting?: boolean; onExitAnimationEnd?: () => void;
 }) {
@@ -19,6 +23,7 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const remoteFileRequest = useAppStore((state) => state.remoteFileRequest);
   const generation = useRef(0);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; }; }, []);
@@ -43,11 +48,7 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
     void read();
     return () => { generation.current++; };
   }, [session.id, session.capabilities?.canReadWorkspace, directory, tab, revision]);
-  const open = async (entry: FsEntry) => {
-    if (busy || !sessionAllows(session, "canReadWorkspace") || useAppStore.getState().activeSessionId !== session.id) return;
-    if (!entry.name || /[/\\\0]/.test(entry.name) || entry.name === "." || entry.name === "..") return;
-    const path = directory ? `${directory}/${entry.name}` : entry.name;
-    if (entry.kind === "dir") { setDirectory(path); return; }
+  const readFile = async (path: string) => {
     const request = ++generation.current;
     setBusy(true); setError(null); setFile(null);
     try {
@@ -55,6 +56,23 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
       if (current(request)) setFile({ path, read });
     } catch (caught) { if (current(request)) setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { if (current(request)) setBusy(false); }
+  };
+  // A host-driven open (plan artifact) previews read-only like clicking a
+  // file. The tab switch lands first so the listing effect above cannot
+  // invalidate this read's generation.
+  useEffect(() => {
+    if (!remoteFileRequest || remoteFileRequest.sessionId !== session.id) return;
+    if (remoteFileRequest.seq === handledRemoteFileRequestSeq) return;
+    if (tab !== "files") { setTab("files"); return; }
+    handledRemoteFileRequestSeq = remoteFileRequest.seq;
+    if (sessionAllows(session, "canReadWorkspace")) void readFile(remoteFileRequest.path);
+  }, [remoteFileRequest, session, tab, readFile]);
+  const open = async (entry: FsEntry) => {
+    if (busy || !sessionAllows(session, "canReadWorkspace") || useAppStore.getState().activeSessionId !== session.id) return;
+    if (!entry.name || /[/\\\0]/.test(entry.name) || entry.name === "." || entry.name === "..") return;
+    const path = directory ? `${directory}/${entry.name}` : entry.name;
+    if (entry.kind === "dir") { setDirectory(path); return; }
+    await readFile(path);
   };
   return (
     <aside className={`work-panel remote-workspace${exiting ? " is-exiting" : ""}`}
@@ -77,7 +95,7 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
             <code>{directory || "/"}</code>
             <Button variant="ghost" disabled={busy || !directory} onClick={() => setDirectory(directory.split("/").slice(0, -1).join("/"))}>{t("parent")}</Button>
           </div>
-          {!busy && !error && entries.length === 0 && <p>{t("emptyFiles")}</p>}
+          {!busy && !error && !file && entries.length === 0 && <p>{t("emptyFiles")}</p>}
           <div className="settings-stack">{entries.map((entry) => <Button variant="ghost" key={entry.name} disabled={busy}
             onClick={() => void open(entry)}>{entry.name}{entry.kind === "dir" ? "/" : ""}</Button>)}</div>
           {file && <section><h3>{file.path}</h3>{file.read.kind === "text"

@@ -850,7 +850,11 @@ are also explicitly suppressed or collapsed to a static state.
 - No parallax
 - No continuous background animations (particles, waves); the bounded
   foreground mascot loop is the explicit empty-home exception
-- No shimmer/skeleton animations longer than 1s loop — use simple fade-in for loading states. Exception: the transcript Thinking indicator's whole-run TextShimmer runs 1.2s with a 220ms fade (ADR turn-process-and-thinking-display); it is not a per-glyph loop and becomes static under reduced motion.
+- Use a simple fade-in for loading states and limit shimmer/skeleton loops to 1s.
+  Exception: the Thinking row's whole-word `TextShimmer` sweeps the label for
+  1.2s while that reasoning is still streaming. It is not a per-glyph loop, it
+  stops when the reasoning settles or the row opens, and it stays static under
+  reduced motion.
 - No bounce effects
 - No multi-second boot theatrical sequences; splash exits as soon as ready (+ min dwell)
 
@@ -886,14 +890,14 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
 
 ## 8.0 Home empty stack and bottom composer (D111/D204/D206)
 
-Empty composer placeholder guidance is scoped to the current page and session:
-home starts with `chat.placeholderHome` and thread-docked starts with
-`chat.placeholder`. Within that context the copy remains stable. Switching
-between home/session views or active conversations advances through the localized
-command/file hint (`chat.placeholderHomeHint` / `chat.placeholderHint`) and the
-keyboard hint (`chat.placeholderShortcut`). It does not rotate on a timer or
-because focus, draft, or IME state changes. The visible copy uses an opacity
-fade and remains legible on the light and dark composer plates.
+Empty composer placeholder guidance is functional and state-aware. Idle home
+and session composers rotate every four seconds through the resolved
+plugin-launcher shortcut, the launcher's purpose, and `/` plus `@` syntax. The
+rotation uses a vertical in/out motion and honors reduced-motion settings; it
+is independent of focus, draft, and IME state. While a turn is running, the
+placeholder shows TTFT and current TPS with a one-second refresh cap; estimated
+TPS is explicitly marked. Copy stays legible on both light and dark composer
+plates and remains synchronized with the accessible placeholder value.
 
 Empty chat home keeps the content and composer in separate vertical regions
 inside `home-main-content` (D111/D204/D206; supersedes the D047 dual-grow portal
@@ -1072,10 +1076,17 @@ query still ranks relevance first and uses recency only as a tiebreaker.
   streaming and closes when the turn settles if it was not touched. A manual
   toggle owns the disclosure and remains effective through later deltas and
   completion.
+- The header shows a single-line excerpt in muted text beside the Thinking
+  label. It claims the row's free width, so a wide message column reads more of
+  the newest reasoning than a narrow one, and it starts with an ellipsis when
+  prior reasoning is omitted. The excerpt rises once over 300ms when it appears;
+  later commits move the text without motion. Settled excerpts and
+  reduced-motion mode display the text statically. An open row keeps the
+  excerpt's slot but stops painting it, because the body already shows the text.
 - The trigger is a button with `aria-expanded`, `aria-controls`, and localized
-  Show/Hide labels. Collapsed reasoning is hidden from focus and accessibility
-  traversal; reduced-motion mode disables the running marker pulse and
-  disclosure transitions.
+  Show/Hide labels. The compact live row with `Show thinking` off uses a status
+  element without a disclosure control. Hidden reasoning is excluded from focus
+  and accessibility traversal.
 - Thinking never enters the answer bubble, answer copy action, transcript
   minimap excerpt, or searchable answer text.
 - A thinking-only stream opens the transcript surface without an empty answer

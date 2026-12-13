@@ -1,6 +1,10 @@
+import type { SessionSummary } from "@pi-desktop/shared";
+import { receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
+import { carryProjectPluginView } from "../../lib/project-plugin-view-carry";
 import { api } from "../../lib/api";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
+  FILE_MANAGER_PLUGIN_TAB,
   activateWorkPanelTabState,
   browserPluginTab,
   browserTabLabel,
@@ -11,7 +15,9 @@ import {
   emptyWorkPanelContext,
   fileWorkPanelTab,
   newWorkPanelTab,
+  normalizeWorkPanelFilePath,
   openWorkPanelTabState,
+  parsePluginViewRef,
   reorderWorkPanelTabsState,
   replaceWorkPanelTabState,
   sanitizeWorkPanelTabsState,
@@ -70,8 +76,10 @@ export function currentWorkPanelContext(state: AppState): WorkPanelContext {
 export function switchWorkPanelSession(
   state: AppState,
   nextSessionId?: string,
+  createdSession?: SessionSummary,
 ): Pick<
   AppState,
+  | "fileManagerTabReceipts"
   | "workPanelContexts"
   | "workPanelOpen"
   | "workPanelTabs"
@@ -84,18 +92,48 @@ export function switchWorkPanelSession(
     currentWorkPanelContext(state),
     nextSessionId,
   );
+  const session = createdSession ?? state.sessions.find((item) => item.id === nextSessionId);
+  const received = receiveFileManagerEntry(state, session, switched.visible);
+  const carried = carryProjectPluginView({
+    pluginViews: state.pluginViews,
+    from: {
+      session: state.sessions.find((item) => item.id === state.activeSessionId),
+      context: state.activeSessionId ? switched.contexts[state.activeSessionId] ?? currentWorkPanelContext(state) : currentWorkPanelContext(state),
+    },
+    to: { session, context: received?.context ?? switched.visible },
+  });
+  const visible = carried ?? received?.context ?? switched.visible;
+  const changed = Boolean(received || carried);
   return {
-    workPanelContexts: switched.contexts,
-    workPanelOpen: switched.visible.open,
-    workPanelTabs: switched.visible.tabs,
-    activeWorkPanelTabId: switched.visible.activeTabId,
-    workPanelFileRequest: switched.visible.fileRequest,
+    fileManagerTabReceipts: received?.receipts ?? state.fileManagerTabReceipts,
+    workPanelContexts: changed && nextSessionId ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
+    workPanelOpen: visible.open,
+    workPanelTabs: visible.tabs,
+    activeWorkPanelTabId: visible.activeTabId,
+    workPanelFileRequest: visible.fileRequest,
   };
 }
 
 export type WorkPanelSliceDependencies = StoreAccess & {
   isSessionSelectionPending: (sessionId: string) => boolean;
 };
+
+/**
+ * The remote path a work-panel file open resolves to: the host file tab's
+ * resource, or the file-manager view a local session would have preferred
+ * (a remote session downgrades that view to the host read-only preview).
+ * Tool, subagent, review, and other plugin tabs have no remote surface, so
+ * they resolve to null and stay closed.
+ */
+export function remoteFileTabPath(tab: WorkPanelTab): string | null {
+  if (tab.kind === "file") return tab.resource ?? null;
+  if (tab.kind !== "plugin") return null;
+  const ref = parsePluginViewRef(tab.resource);
+  if (!ref
+    || ref.pluginId !== FILE_MANAGER_PLUGIN_TAB.pluginId
+    || ref.viewId !== FILE_MANAGER_PLUGIN_TAB.viewId) return null;
+  return tab.location ? normalizeWorkPanelFilePath(tab.location) : null;
+}
 
 export function createWorkPanelSlice({
   get,
@@ -106,6 +144,7 @@ export function createWorkPanelSlice({
   "openSubagentTab"
   | "openWorkPanel"
   | "toggleWorkPanel"
+  | "acknowledgePluginViewOpen"
   | "openWorkPanelTab"
   | "openNewWorkPanelTab"
   | "replaceWorkPanelTab"
@@ -125,6 +164,7 @@ export function createWorkPanelSlice({
   | "restoreBrowserWorkPanelTabs"
 > {
   let workPanelFileRequestSeq = 0;
+  let remoteFileRequestSeq = 0;
   const nextFileRequest = (tab?: WorkPanelTab): WorkPanelContext["fileRequest"] => {
     if (!tab || tab.kind !== "file" || !tab.resource) return null;
     return createWorkPanelFileRequest(tab, ++workPanelFileRequestSeq);
@@ -166,7 +206,25 @@ export function createWorkPanelSlice({
 
   openWorkPanelTabForSession: (sessionId, tab) => {
     if (!sessionId) return;
-    if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return;
+    const current = get();
+    const session = current.sessions.find((item) => item.id === sessionId);
+    if (isRemoteSession(session) || sessionId.startsWith("remote:")) {
+      // A remote session has no local tab strip: a file open becomes a
+      // read-only preview request for the remote workspace view. Tool and
+      // plugin surfaces stay local-only, so their tabs stay closed as before.
+      const path = remoteFileTabPath(tab);
+      if (!path) return;
+      // A `remote:` id with no session record renders an empty panel, so only
+      // an inventory-backed remote session may reveal it; the request itself
+      // stays harmless for a later remount.
+      const affectsVisibleSession = Boolean(session)
+        && current.activeSessionId === sessionId && !isSessionSelectionPending(sessionId);
+      set({
+        remoteFileRequest: { sessionId, path, seq: ++remoteFileRequestSeq },
+        ...(affectsVisibleSession ? { workPanelOpen: true } : {}),
+      });
+      return;
+    }
     set((state) => {
       const affectsVisibleSession =
         state.activeSessionId === sessionId &&
@@ -181,6 +239,7 @@ export function createWorkPanelSlice({
         },
         tab,
       );
+      if (next.tabs === context.tabs && next.activeTabId === context.activeTabId) return {};
       const fileRequest = nextFileRequest(tab) ?? context.fileRequest;
       const nextContext: WorkPanelContext = {
         open: true,
@@ -189,6 +248,7 @@ export function createWorkPanelSlice({
         fileRequest,
       };
       return {
+        ...recordFileManagerOpen(state, sessionId, tab),
         workPanelContexts: {
           ...state.workPanelContexts,
           [sessionId]: nextContext,
@@ -201,6 +261,22 @@ export function createWorkPanelSlice({
               workPanelFileRequest: fileRequest,
             }
           : {}),
+      };
+    });
+  },
+  acknowledgePluginViewOpen: (sessionId, tabId, requestId) => {
+    set((state) => {
+      const visible = state.activeSessionId === sessionId && !isSessionSelectionPending(sessionId);
+      const context = visible ? currentWorkPanelContext(state) : state.workPanelContexts[sessionId];
+      if (!context) return {};
+      const tab = context.tabs.find((item) => item.id === tabId);
+      const request = tab?.openRequest;
+      if (!request || request.id !== requestId || request.handled) return {};
+      const tabs = context.tabs.map((item) => item === tab
+        ? { ...item, openRequest: { ...request, handled: true } } : item);
+      return {
+        workPanelContexts: { ...state.workPanelContexts, [sessionId]: { ...context, tabs } },
+        ...(visible ? { workPanelTabs: tabs } : {}),
       };
     });
   },
@@ -236,6 +312,7 @@ export function createWorkPanelSlice({
         fileRequest,
       };
       return {
+        ...recordFileManagerOpen(state, sessionId, tab),
         workPanelOpen: true,
         workPanelTabs: next.tabs,
         activeWorkPanelTabId: next.activeTabId,

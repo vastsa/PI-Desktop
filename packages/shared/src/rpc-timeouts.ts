@@ -98,6 +98,8 @@ export function rpcTimeoutMs(
     return WORKTREE_DELEGATE_RPC_TIMEOUT_MS;
   }
   if (method === "configSync.syncNow") return undefined;
+  // The Host bounds admission and download, then returns the actual write outcome.
+  if (method === "market.install") return undefined;
   if (method === "tools.execute" || method === "tools.workspaceExecute") return undefined;
   return DEFAULT_RPC_TIMEOUT_MS;
 }

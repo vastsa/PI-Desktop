@@ -58,6 +58,13 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
           reads.push(before);
           value = await new Promise(resolve => pending.push({ resolve, response }));
         } else value = response;
+      } else if (channel === IPC.invoke.sessionGitContext || channel === IPC.invoke.sessionContextFiles) {
+        const input = args[0];
+        assert(input && typeof input === "object" && "sessionId" in input && input.sessionId === id, "context read belongs to the visible session");
+        value = channel === IPC.invoke.sessionGitContext ? null : { total: 0, files: [] };
+      } else if (channel === IPC.invoke.pluginContextCardsRead) {
+        assert(args[0] === id, "plugin context read belongs to the visible session");
+        value = [];
       } else if (channel === IPC.invoke.sessionList) value = { sessions: [summary] };
       else if (channel === IPC.invoke.plansPending) value = { plans: [], state: "inactive" };
       else if (channel === IPC.invoke.pendingInteractive) value = { permissions: [], asks: [] };
@@ -420,7 +427,12 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
       { role: "user", lateEntry: true, fast: false }, { role: "user", lateEntry: false, fast: true },
     ] as const) {
       await reset(`prefetch-${role}${lateEntry ? "-late-entry" : ""}${fast ? "-fast" : ""}`, role);
-      const anchor = begin(fast ? 4000 : scroller().clientHeight * 2);
+      const viewport = scroller();
+      const maxScrollTop = viewport.scrollHeight - viewport.clientHeight;
+      const target = fast ? 4000 : viewport.clientHeight * 2;
+      // Leave room for upward movement when a short mixed transcript makes
+      // the requested position fall beyond the bottom of the scroll range.
+      const anchor = begin(Math.min(target, maxScrollTop - 100));
       try {
         await until(() => pending.length === 1, "history was not requested before reaching the top");
         assert(scroller().scrollTop > scroller().clientHeight, "prefetch started too close to the edge");

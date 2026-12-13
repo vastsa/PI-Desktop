@@ -24,7 +24,7 @@ use super::{mode_error, mode_error_detail};
 use crate::db::{now_ms, Database};
 
 /// The builtin Goal mode id.
-const GOAL_MODE_ID: &str = "goal";
+pub(super) const GOAL_MODE_ID: &str = "goal";
 
 /// Where a passed stage leads.
 pub(super) enum Transition {

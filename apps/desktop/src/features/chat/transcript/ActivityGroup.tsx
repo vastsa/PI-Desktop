@@ -28,17 +28,14 @@ import type {
   AssistantActivityItem,
 } from "../../../lib/assistant-turns";
 import {
-  messageThinking as thinkingText,
   subagentRunsEqual,
 } from "../../../lib/assistant-turns";
 import {
-  delegationRoster,
-  delegationRosterSummary,
   collectDelegationStatuses,
   collectDelegationTimings,
   delegationTimingBounds,
   isDelegationActivityItem,
-  lifecycleKindOf,
+  subagentOutcome,
   summarizeSubagentActivity,
   type SubagentOutcome,
   type SubagentTiming,
@@ -46,7 +43,6 @@ import {
 import {
   formatToolDuration,
   getToolAction,
-  getToolSummary,
 } from "../../../lib/tool-display";
 import { IconChevronRight, IconCircleAlert, IconSparkles, IconWorkflow } from "../../../components/icons";
 import {
@@ -219,7 +215,9 @@ export const ActivityGroup = memo(function ActivityGroup({
   const collapseThinking = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
   const { t } = useTranslation();
   const detailsId = useId();
-  const inlineTopology = useAppStore((state) => resolveSubagentStyle(state.settings) === "transcript");
+  const subagentStyle = useAppStore((state) => resolveSubagentStyle(state.settings));
+  const inlineTopology = subagentStyle === "transcript";
+  const delegateCards = subagentStyle === "rows";
   const rawDelegateItems = useMemo(() => inlineTopology ? items.filter(isDelegationActivityItem) : [], [inlineTopology, items]);
   const delegatesRef = useRef(rawDelegateItems);
   const delegateItems = reuseReferences(delegatesRef.current, rawDelegateItems);
@@ -245,7 +243,17 @@ export const ActivityGroup = memo(function ActivityGroup({
   // Parent tools after a Task fan-out live in a later activity part (D319), so
   // this card is not the turn's live tail while its delegates are still running.
   const topologyLive = hasSubagentTopology && subagentSummary.running > 0;
-  const live = isActive || topologyLive;
+  // A later segment can render before a parallel tool or search has finished.
+  // Ignore stale ordinary running rows once their owning turn is no longer live.
+  const runningOperation = turnActive && items.some((item) =>
+    (item.kind === "tool" && item.message.toolStatus === "running") ||
+    (item.kind === "hostedSearch" && item.round.status === "searching"),
+  );
+  // Single cards sit in an ordinary group; it stays open while any of them
+  // still runs, the same way the topology card does.
+  const cardsLive = delegateCards && items.some((item) =>
+    isDelegationActivityItem(item) && subagentOutcome(item.message, delegationStatuses) === "running");
+  const live = isActive || topologyLive || cardsLive;
   const searchTarget = useContext(TranscriptSearchContext);
   const revealRequest = useMemo(() => searchTarget && items.some((item) => item.message.id === searchTarget.messageId)
     ? searchTarget.requestId : undefined, [items, searchTarget]);
@@ -260,8 +268,7 @@ export const ActivityGroup = memo(function ActivityGroup({
   // their own switch, and the group's header states what it holds, so folding it
   // hides no detail the reader needs to expand the group to discover.
   const automaticallyOpen = activityGroupStartsOpen({
-    turnActive,
-    groupActive: live,
+    groupActive: live || runningOperation,
     collapseSettled: collapseSettledGroups,
   });
   const disclosure = useAutomaticDisclosure(
@@ -341,6 +348,7 @@ export const ActivityGroup = memo(function ActivityGroup({
     isActive={isActive}
     live={live}
     delegateItems={delegateItems}
+    delegateCards={delegateCards}
     delegationStatuses={delegationStatuses}
     delegationTimings={delegationTimings}
     collapseThinking={collapseThinking}

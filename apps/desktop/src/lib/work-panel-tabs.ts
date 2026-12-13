@@ -1,3 +1,8 @@
+import { fileManagerLocation, type FileManagerOpenOptions } from "./file-manager-location.ts";
+// Tab state and command construction stay independent of stores and platform I/O.
+import type { PluginViewPlacement } from "@pi-desktop/shared";
+import { newPluginViewOpenIntent, type PluginViewOpenIntent } from "./plugin-view-open-request.ts";
+
 export type WorkPanelTabKind =
   | "new"
   | "review"
@@ -11,8 +16,11 @@ export type WorkPanelTab = {
   label?: string;
   kind: WorkPanelTabKind;
   resource?: string;
-  /** Guest URL or workspace path for the Browser plugin view (D333). */
+  /** Retained guest URL or file location; an open command has separate identity. */
   location?: string;
+  openRequest?: PluginViewOpenIntent;
+  /** Proposal receipts survive later manual opens, within this tab's lifetime. */
+  automaticOpenRequests?: readonly string[];
   /** Stored attachment mimeType for extension-less `attachments/<sha256>` images. */
   mimeType?: string;
   /** Optional 1-based line/column for host file tabs (chat `path:line` refs). */
@@ -197,26 +205,38 @@ export const FILE_MANAGER_PLUGIN_TAB = {
 } as const;
 
 /** The file view, asked to show one file. */
-export function fileManagerPluginTab(location: string): WorkPanelTab {
+export function fileManagerPluginTab(
+  location: string,
+  openRequest: PluginViewOpenIntent = newPluginViewOpenIntent(),
+  options?: FileManagerOpenOptions,
+): WorkPanelTab {
   return {
     ...pluginWorkPanelTab(
       FILE_MANAGER_PLUGIN_TAB.pluginId,
       FILE_MANAGER_PLUGIN_TAB.viewId,
     ),
-    location,
+    location: fileManagerLocation(location, options, openRequest.id),
+    openRequest,
   };
 }
 
 /** The identity of one plugin-contributed view, as tabs and manifests key it. */
 export type PluginViewRef = { pluginId: string; viewId: string };
 
-/** Whether that view is currently launchable in the work panel. */
+/**
+ * Whether that view is currently launchable in the work panel. A sidebar page
+ * is never a dock target, even when a plugin update moved a view there (the
+ * same rule as `workPanelViews` in `@pi-desktop/shared`).
+ */
 export function hasPluginView(
-  views: readonly PluginViewRef[],
+  views: readonly (PluginViewRef & { placement?: PluginViewPlacement })[],
   target: PluginViewRef,
 ): boolean {
   return views.some(
-    (view) => view.pluginId === target.pluginId && view.viewId === target.viewId,
+    (view) =>
+      view.placement !== "sidebar" &&
+      view.pluginId === target.pluginId &&
+      view.viewId === target.viewId,
   );
 }
 
@@ -229,10 +249,11 @@ export function hasPluginView(
  */
 export function preferredFileWorkPanelTab(
   path: string,
-  pluginViews: readonly PluginViewRef[],
+  pluginViews: readonly (PluginViewRef & { placement?: PluginViewPlacement })[],
+  openRequest?: PluginViewOpenIntent,
 ): WorkPanelTab {
   return hasPluginView(pluginViews, FILE_MANAGER_PLUGIN_TAB)
-    ? fileManagerPluginTab(path)
+    ? fileManagerPluginTab(path, openRequest)
     : fileWorkPanelTab(path);
 }
 
@@ -339,6 +360,16 @@ export function openWorkPanelTabState(
   tab: WorkPanelTab,
 ): WorkPanelTabsState {
   const index = state.tabs.findIndex((item) => item.id === tab.id);
+  const previous = state.tabs[index];
+  const request = tab.openRequest;
+  const seen = previous?.automaticOpenRequests ?? [];
+  if (request?.automatic && seen.includes(request.id)) return state;
+  if (request && previous?.openRequest?.id === request.id) {
+    tab = { ...tab, openRequest: previous.openRequest };
+  }
+  const automaticOpenRequests = request?.automatic && !seen.includes(request.id)
+    ? [...seen, request.id] : seen;
+  if (automaticOpenRequests.length) tab = { ...tab, automaticOpenRequests };
   if (index === -1) {
     return { tabs: [...state.tabs, tab], activeTabId: tab.id };
   }
@@ -355,16 +386,16 @@ export function replaceWorkPanelTabState(
 ): WorkPanelTabsState {
   const sourceIndex = state.tabs.findIndex((item) => item.id === sourceTabId);
   if (sourceIndex < 0) return openWorkPanelTabState(state, tab);
-  if (sourceTabId === tab.id) return { ...state, activeTabId: tab.id };
+  if (sourceTabId === tab.id) return openWorkPanelTabState(state, tab);
 
   const existingIndex = state.tabs.findIndex(
     (item) => item.id === tab.id && item.id !== sourceTabId,
   );
   if (existingIndex >= 0) {
-    return {
+    return openWorkPanelTabState({
       tabs: state.tabs.filter((_, index) => index !== sourceIndex),
-      activeTabId: tab.id,
-    };
+      activeTabId: state.activeTabId,
+    }, tab);
   }
 
   const tabs = [...state.tabs];

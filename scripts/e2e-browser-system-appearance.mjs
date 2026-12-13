@@ -34,7 +34,7 @@ app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
   const initialListeners = nativeTheme.listenerCount("updated");
   let window;
-  const appearanceState = { appThemePreference: "system", pluginPanelTheme: "light", updaterLocale: "en", broadcastAppearanceSignature: "" };
+  const appearanceState = { appThemePreference: "system", pluginPanelTheme: "light", updaterLocale: "en", fontScale: 1, broadcastAppearanceSignature: "" };
   const theme = { id: "plugin:fixture/midnight", base: "dark", css: "" };
   const lifecycle = createApplicationLifecycle({
     state: { quitting: false }, appState: {}, appearanceState,

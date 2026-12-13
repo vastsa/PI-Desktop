@@ -58,7 +58,7 @@ describe("pi-ai built-in provider sync", () => {
     expect(unmatched).toEqual([]);
   });
 
-  // pi-ai 1.5.2 predates GPT-6.2; the Desktop patch adds the entries until upstream ships them.
+  // pi-ai ships GPT-6.2 on these providers since 1.6; the bundled models.dev snapshot offers them.
   it.each([
     ["openai", "gpt-6.2-sol", "gpt-6.1-sol", 2, 10],
     ["openai", "gpt-6.2-astra", "gpt-6-astra", 8, 40],

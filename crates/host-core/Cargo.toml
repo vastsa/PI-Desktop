@@ -39,9 +39,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_UI_HiDpi",
     "Win32_Globalization",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
@@ -50,6 +52,23 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# UI Automation as a COM interface needs declarations, not the flat C API in
+# `windows-sys`: the connection and transaction timeouts that keep a hung
+# provider from blocking a call live on `IUIAutomation2`, which only this crate
+# exposes. Confined to the Windows target build like the dependency above.
+windows = { version = "0.61.3", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_HiDpi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

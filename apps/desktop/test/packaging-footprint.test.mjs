@@ -194,7 +194,7 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
   // in agent-runtime-bundle-package.test.mjs.
   assert.deepEqual(packageJson.build.extraResources, [
     {
-      from: "build/icon.png",
+      from: "build/tray-icon.png",
       to: "tray-icon.png",
     },
     {

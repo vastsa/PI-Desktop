@@ -354,6 +354,10 @@ export function createHostRuntime({
             logger.app("session", "warn", "mode run return mode was not settled", { sessionId, data: String(error) }),
           );
       }
+    } else if (method === "goals.changed") {
+      // The session's durable goal (issue #1995): the composer's goal bar reads
+      // this push, so a change made by a turn or a resumption reaches the page.
+      sendToRenderer(IPC.event.goalsChanged, params);
     } else if (method === "todos.changed") {
       sendToRenderer(IPC.event.todosChanged, params);
     } else if (method === "configSync.changed") {

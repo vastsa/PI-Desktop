@@ -180,9 +180,8 @@ try {
   await until(async () => (await buttons()).length === 2, "two stop buttons").catch(async error => {
     throw new Error(`${error.message}\nFixture UI: ${await page.evaluate('document.body.innerText.slice(-2200)')}`);
   });
-  const bar = '.composer-shell > .subagent-bar:first-child';
-  const barVisible = () => page.evaluate(`!!document.querySelector(${JSON.stringify(bar)})`);
-  assert.equal(await barVisible(), false, "transcript-only is the default");
+  const cardCount = () => page.evaluate(`document.querySelectorAll('.subagent-row-card').length`);
+  assert.equal(await cardCount(), 0, "topology is the default");
   const capture = async name => {
     const dir = process.env.PI_SUBAGENT_SCREENSHOT_DIR;
     if (!dir) return;
@@ -202,56 +201,49 @@ try {
   };
   const taskIds = await page.evaluate(`Array.from(document.querySelectorAll('.subagent-topology-node'), row => row.dataset.messageId)`);
   assert.equal(taskIds.length, 2);
-  const taskHeaders = taskIds.map(id => `.tool-row[role="region"][data-message-id="${id}"] > .tool-row-head > .tool-row-header`);
-  const assertOrdinaryTasks = async () => {
-    assert.equal(await page.evaluate(`!!document.querySelector('.subagent-topology, .subagent-activity-header')`), false, "bar style must not duplicate inline topology");
-    for (const selector of taskHeaders) assert.ok(await page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "each original Task remains an ordinary tool row");
+  const assertRowCards = async () => {
+    assert.equal(await page.evaluate(`!!document.querySelector('.subagent-topology, .subagent-activity-header')`), false, "single rows must not duplicate the topology");
+    for (const id of taskIds) assert.ok(await page.evaluate(`!!document.querySelector('.subagent-row-card[data-message-id="${id}"]')`), "each original Task is one card");
+    assert.equal(await page.evaluate(`!!document.querySelector('.subagent-bar')`), false, "nothing is pinned above the composer");
   };
-  await setStyle("bar");
-  await until(barVisible, "running delegates gain a composer bar");
-  await assertOrdinaryTasks();
-  const firstHeader = JSON.stringify(taskHeaders[0]);
-  await page.evaluate(`document.querySelector(${firstHeader}).click()`);
-  await until(() => page.evaluate(`document.querySelector(${firstHeader}).getAttribute('aria-expanded') === 'true'`), "ordinary Task expands");
-  const expandedRow = `document.querySelector(${firstHeader}).closest('.tool-row')`;
-  assert.equal(await page.evaluate(`!!${expandedRow}.querySelector('.tool-row-body')`), true, "generic call details remain accessible");
-  assert.equal(await page.evaluate(`!!${expandedRow}.querySelector('.subagent-run')`), false, "ordinary details do not duplicate the worker transcript");
-  await page.evaluate(`document.querySelector(${firstHeader}).click()`);
+  await setStyle("rows");
+  await until(async () => await cardCount() === 2, "running delegates become single cards");
+  await assertRowCards();
   await setStyle("transcript");
-  await until(async () => !await barVisible() && (await buttons()).length === 2, "switching back restores topology instead of the bar");
-  await setStyle("bar");
-  await until(barVisible, "restored presence bar");
+  await until(async () => await cardCount() === 0 && (await buttons()).length === 2, "switching back restores the topology");
+  await setStyle("rows");
+  await until(async () => await cardCount() === 2, "restored single cards");
   const other = await invoke("sessionCreate", { title: "Idle fixture", mode: "agent", projectPath: workspace });
   assert.equal(other.ok, true);
   const select = id => page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(id)})`);
   await select(other.data.session.id);
-  await until(async () => !await barVisible(), "idle session does not inherit the active delegates");
+  await until(async () => await cardCount() === 0, "idle session does not inherit the active delegates");
   await select(setup.sessionId);
-  await until(barVisible, "returning to the running session restores its delegates");
-  const dock = '.composer-dock .dock-header-main';
-  await until(() => page.evaluate(`!!document.querySelector('${dock}')`), "fixture task dock");
-  for (const expanded of [true, false]) {
-    await page.evaluate(`{ const b = document.querySelector('${dock}'); if (b.getAttribute('aria-expanded') !== '${expanded}') b.click(); }`);
-    await until(() => page.evaluate(`document.querySelector('${dock}').getAttribute('aria-expanded') === '${expanded}' && document.querySelector('${bar}').getBoundingClientRect().height > 0`), "presence independent of dock disclosure");
-  }
+  await until(async () => await cardCount() === 2, "returning to the running session restores its delegates");
   const motion = reduce => page.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] });
-  const ring = () => page.evaluate(`getComputedStyle(document.querySelector('.presence-avatar[data-status="running"]'), '::before').animationName`);
+  const ring = () => page.evaluate(`getComputedStyle(document.querySelector('.subagent-row-card[data-status="running"] .subagent-avatar'), '::before').animationName`);
   await motion(false);
-  assert.equal(await ring(), "presence-spin");
-  await capture("bar-light-collapsed");
+  assert.equal(await ring(), "subagent-avatar-spin");
+  await capture("rows-light");
   await motion(true);
   assert.equal(await ring(), "none");
   await page.evaluate(`window.__PI_DESKTOP__.setThemeAttr('dark')`);
-  await page.evaluate(`document.querySelector('.presence-avatar').focus()`);
-  await until(() => page.evaluate(`!!document.querySelector('.presence-card footer button')`), "focus opens delegate card");
-  assert.equal(await page.evaluate(`document.querySelector('.presence-card').closest('.composer-shell') === null`), true);
-  assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('.presence-live')).animationName`), "none");
-  await capture("card-dark-reduced-motion");
-  await page.evaluate(`document.querySelector('.presence-card footer button').click()`);
-  await until(() => page.evaluate(`!!document.querySelector('.subagent-transcript-composer-controls .stop-btn')`), "detail stop control");
+  await capture("rows-dark-reduced-motion");
+  const workerAId = await page.evaluate(`Array.from(document.querySelectorAll('.subagent-row-card')).find(
+    card => card.querySelector('.subagent-row-card-description')?.textContent === 'Worker A'
+  )?.dataset.messageId`);
+  assert.ok(workerAId, "the card shows worker A's delegation description");
+  const workerA = JSON.stringify(`.subagent-row-card[data-message-id=${JSON.stringify(workerAId)}] .subagent-row-card-main`);
+  const detailStop = JSON.stringify('.subagent-composer-toolbar .stop-btn');
+  await until(() => page.evaluate(`document.querySelector(${workerA})?.disabled === false`), "worker A card is interactive");
+  await page.evaluate(`document.querySelector(${workerA}).click()`);
+  await until(() => page.evaluate(`document.querySelector(${workerA})?.getAttribute('aria-expanded') === 'true'`), "worker A panel opened");
+  await until(() => page.evaluate(`!!document.querySelector(${detailStop})`), "detail stop control").catch(async error => {
+    throw new Error(`${error.message}\nFixture UI: ${await page.evaluate('document.body.innerText.slice(-2200)')}`);
+  });
   await until(() => page.evaluate(`document.body.innerText.includes('Partial output from worker A')`), "worker A partial output rendered");
   await setStyle("transcript");
-  await until(async () => !await barVisible() && (await buttons()).length === 2, "transcript-style node controls");
+  await until(async () => await cardCount() === 0 && (await buttons()).length === 2, "transcript-style node controls");
   const layout = await page.evaluate(`({
     models: [...document.querySelectorAll('.subagent-topology-node-model')].map(e => ({
       text: e.textContent,
@@ -267,7 +259,7 @@ try {
   assert.ok(layout.models.length === 2 && layout.models.every(m => m.text === "deepseek-flash medium" && !m.clipped && !m.ellipsis), `model and thinking labels remain readable with the detail panel open: ${JSON.stringify(layout.models)}`);
   assert.ok(layout.stops.length === 2 && layout.stops.every(b => b.text && b.opacity === "1" && Math.abs(b.rightGap - 10) < 1 && Math.abs(b.bottomGap - 10) < 1), "stop actions have visible text without hovering");
   const before = requests.length;
-  await page.evaluate(`document.querySelector('.subagent-transcript-composer-controls .stop-btn').click()`);
+  await page.evaluate(`document.querySelector(${detailStop}).click()`);
   await until(() => !workers.has("A") && workers.has("B"), "only worker A cancelled");
   await until(async () => (await buttons()).length === 1, "terminal card removes stop");
   assert.equal(parents.size, 1, "coordinator stays running");
@@ -277,9 +269,10 @@ try {
   await until(() => workers.size === 0, "stop-all cancels remaining delegates");
   assert.equal(parents.size, 1, "stop-all preserves coordinator");
   await until(async () => (await buttons()).length === 0, "all terminal controls disappear");
-  await setStyle("bar");
-  assert.equal(await barVisible(), false, "settled delegates do not create a bar");
-  await assertOrdinaryTasks();
+  await setStyle("rows");
+  await until(async () => await cardCount() === 2, "settled delegates keep their cards");
+  await assertRowCards();
+  assert.equal(await page.evaluate(`document.querySelectorAll('.subagent-row-card .subagent-stop-button').length`), 0, "settled cards offer no Stop");
   const invalid = await invoke("agentStopSubagents", { sessionId: setup.sessionId, delegationIds: [] });
   assert.equal(invalid.ok, false, "empty selection must not mean stop-all");
   await until(async () => {
@@ -321,7 +314,7 @@ try {
     await setStyle("transcript");
     await until(async () => (await buttons()).length === 2, "demo topology");
     await page.evaluate(`document.querySelector('.subagent-topology-node-header').click()`);
-    await until(() => page.evaluate(`!!document.querySelector('.subagent-transcript-composer-controls .stop-btn')`), "demo detail stop control");
+    await until(() => page.evaluate(`!!document.querySelector(${detailStop})`), "demo detail stop control");
     const shot = await page.call("Page.captureScreenshot", { format: "png" });
     await writeFile(join(scratch, "demo.png"), Buffer.from(shot.data, "base64"));
     console.log(`DEMO ${JSON.stringify({ scratch, ports, pid: child.pid })}`);
@@ -333,9 +326,9 @@ try {
     child = start();
     page = await connect(ports[0], "page");
     await until(() => page.evaluate("!!window.__PI_DESKTOP__"), "restarted renderer");
-    assert.equal((await invoke("settingsGet")).data.subagentStyle, "bar", "style survives Desktop restart");
-    assert.equal(await barVisible(), false, "saved style does not add an empty row");
-    console.log("PASS session isolation, restart persistence, themes, dock disclosure and reduced motion");
+    assert.equal((await invoke("settingsGet")).data.subagentStyle, "rows", "style survives Desktop restart");
+    assert.equal(await page.evaluate(`!!document.querySelector('.subagent-bar')`), false, "no row is pinned above the composer");
+    console.log("PASS session isolation, restart persistence, themes and reduced motion");
   }
 } finally {
   main?.ws.close(); page?.ws.close();

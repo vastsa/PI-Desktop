@@ -78,6 +78,7 @@ const PLUGIN = `
     onPanelInvoke: async (channel, payload) => {
       if (channel === "probe.aborted") return aborted.has(payload.sessionId);
       if (channel === "probe.desktop") return pi.desktop.invoke({ operation: "session/get", args: ["panel"] });
+      if (channel === "probe.browserAction") return pi.browser.action(payload);
       try { return await pi.session.getLlmContext(); }
       catch (error) { return { code: error.code }; }
     },
@@ -120,6 +121,11 @@ async function fixture(t, onInvoke) {
       console(_limit, sessionId) { browserCalls.push(["console", sessionId]); return {}; },
       async cdp(_method, _params, sessionId) { browserCalls.push(["cdp", sessionId]); },
       getState(sessionId) { browserCalls.push(["getState", sessionId]); return {}; },
+      action(action) { browserCalls.push(["action", action]); },
+      setAudioMutedFromChrome(senderId, payload) {
+        browserCalls.push(["setAudioMutedFromChrome", senderId, payload]);
+        return { ok: false };
+      },
     },
     getSessionContext: async (sessionId) => ({ sessionId, messages: [], truncated: false }),
   });
@@ -135,6 +141,31 @@ test("browser.reveal reaches Main with the invoking session context", { timeout:
   const result = await tool.execute({ reveal: true }, { sessionId: "session-b", turnId: "turn-b" });
   assert.equal(result.sessionId, "session-b");
   assert.deepEqual(reveals, ["session-b"]);
+});
+
+test("view browser.action forwards only navigation actions", { timeout: 5000 }, async (t) => {
+  const { id, runtime, browserCalls } = await fixture(t, async () => ({}));
+  for (const action of ["back", "forward", "reload", "stop", "mute", "unmute", "close"]) {
+    assert.deepEqual(await runtime.invokePanelBridge(id, "browser.action", { action }), { ok: true });
+  }
+  assert.deepEqual(browserCalls.filter(([name]) => name === "action").map(([, action]) => action),
+    ["back", "forward", "reload", "stop"]);
+});
+
+test("the public Browser API cannot change the user's mute choice", { timeout: 5000 }, async (t) => {
+  const { id, runtime, browserCalls } = await fixture(t, async () => ({}));
+  for (const action of ["back", "mute", "unmute"]) {
+    await runtime.invokePanelBridge(id, "probe.browserAction", { action });
+  }
+  assert.deepEqual(browserCalls, [["action", "back"]]);
+});
+
+test("the private mute channel passes the IPC sender to the Browser view gate", { timeout: 5000 }, async (t) => {
+  const { id, runtime, browserCalls } = await fixture(t, async () => ({}));
+  const payload = { muted: true, sessionId: "A", tabId: "one", senderId: 20 };
+  assert.deepEqual(await runtime.invokePanelBridge(id, "pi.browser.setAudioMuted", payload, { senderId: 10 }),
+    { ok: false });
+  assert.deepEqual(browserCalls, [["setAudioMutedFromChrome", 10, payload]]);
 });
 
 test("every Browser API forwards trusted invocation identity across the real plugin process", { timeout: 5000 }, async (t) => {

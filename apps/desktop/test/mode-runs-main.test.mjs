@@ -14,6 +14,8 @@ const { createModeRunCoordinator, modeContinuationOrigin, modeContinuationReques
 const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
+const { parseModeTurnNotice, parseModeLaunchParams } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
+const { toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
 const staged = {
   version: 1,
@@ -50,7 +52,7 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent" } = {}) {
+function fixture({ open = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -78,7 +80,7 @@ function fixture({ open = null, claim, settle = { run: null, continue: false }, 
       if (catalogModes && !catalogModes.includes(id)) return undefined;
       if (id === "feature") return { ...staged, returnTo: featureReturnTo };
       if (id === "goal") return { ...staged, id: "goal", source: "builtin" };
-      if (id === "review") return { ...staged, id: "review", stages: [] };
+      if (id === "review") return reviewDefinition ?? { ...staged, id: "review", stages: [] };
       return undefined;
     },
   };
@@ -225,6 +227,14 @@ test("an unclaimed turn settles nothing", async () => {
   assert.equal(calls.some(call => call.method === "modes.settleTurn"), false);
 });
 
+test("a goal run the Host resumed is continued from the host", async () => {
+  const { coordinator, calls, continuations } = fixture();
+  coordinator.continueResumedGoal("s1");
+  await tick();
+  assert.deepEqual(continuations, [{ sessionId: "s1", origin: "host", content: MODE_CONTINUATION_CONTENT }]);
+  assert.equal(calls.length, 0, "the Host already resumed the run; nothing is asked of it");
+});
+
 test("stop aborts the claimed turn; approval continues with the approval origin", async () => {
   const { coordinator, aborts, continuations } = fixture({ settle: { run: run(), continue: true } });
   await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
@@ -279,6 +289,35 @@ test("continuation authority survives only on the registered object", () => {
   assert.equal(modeContinuationOrigin(request), "host");
   assert.equal(modeContinuationOrigin(structuredClone(request)), undefined);
   assert.equal(modeContinuationOrigin(JSON.parse(JSON.stringify(request))), undefined);
+});
+
+test("a saved Agent prompt override reaches sidecar validation and restore removes it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-agent-prompt-override-"));
+  try {
+    const catalog = createModeCatalogService({ dir });
+    const original = await catalog.read("agent");
+    const promptLine = "Please keep answers concise.";
+    const edited = `${original.source}\n${promptLine}\n`;
+    assert.equal((await catalog.validate("agent", edited)).ok, true);
+    await catalog.write("agent", edited);
+
+    const coordinator = createModeRunCoordinator({
+      catalog, getHost: () => null, startContinuation: async () => {}, abortTurn: async () => {},
+      notifyTurn: async () => {}, logger: { app() {} }, isQuitting: () => false,
+    });
+    const selected = await coordinator.definitionForPrompt("agent");
+    assert.equal(selected.source, "user");
+    assert.ok(selected.prompt.includes(promptLine));
+    const sidecarDefinition = toSidecarModeDefinition(selected);
+    const launch = parseModeLaunchParams({ mode: "agent", modeDefinition: sidecarDefinition });
+    assert.equal(launch.modeDefinition.prompt, selected.prompt);
+
+    await catalog.remove("agent");
+    assert.equal(await coordinator.definitionForPrompt("agent"), undefined);
+    assert.equal(parseModeLaunchParams({ mode: "agent" }).modeDefinition, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the catalog reads, validates, writes and deletes user modes in its own directory", async () => {
@@ -377,6 +416,23 @@ test("remove releases the turn to agent when the return mode was deleted (#2204)
   await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
   await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
   assert.deepEqual(notices, [{ sessionId: "s1", turnId: "t1", runId: "run1", action: "release", mode: "agent" }]);
+});
+
+test("remove releases the active turn to a YAML return mode without discarding the Host snapshot", async () => {
+  const bundle = { subagents: [], includeGlobalSubagents: false, disabledSkills: [] };
+  const expected = { ...staged, id: "review", permission: "contract", prompt: "Review only.", stages: [] };
+  const reviewDefinition = { ...expected, bundle };
+  const stopped = run({ state: "stopped", revision: 4, finishedAt: "t" });
+  const { coordinator, calls, notices } = fixture({
+    settle: { run: stopped, continue: false }, featureReturnTo: "review", pendingReturn: "review", reviewDefinition,
+  });
+  await coordinator.prepareTurn({ sessionId: "s1", turnId: "t1", sessionMode: "feature", content: "x", origin: "user" });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 3, action: "remove" });
+  assert.deepEqual(parseModeTurnNotice(notices[0]), {
+    turnId: "t1", runId: "run1", action: "release", mode: "review", modeDefinition: expected,
+  });
+  assert.equal(await coordinator.settleReturn("s1", stopped), true);
+  assert.deepEqual(calls.at(-1).params.modeSnapshot, reviewDefinition);
 });
 
 test("a user mode whose name differs from its directory is read, saved and deleted in place (#2202)", async () => {

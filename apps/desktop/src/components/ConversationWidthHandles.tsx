@@ -43,7 +43,6 @@ function applyPreferredWidth(surface: HTMLElement | null, width: number) {
   // rows stay frozen at the `.main-pane` default (760px) while the band it
   // sits in widens (the bug this fixes: content no longer scales with it).
   surface.style.setProperty("--chat-prose-max-width", px);
-
 }
 
 function setResizing(surface: HTMLElement | null, on: boolean) {
@@ -77,12 +76,13 @@ export function ConversationWidthHandles() {
   }, [width]);
 
   useEffect(() => {
-    const surface = surfaceOf(hostRef.current);
-    if (!surface) return;
-    const sync = () => setPaneWidth(surface.clientWidth);
+    // Both edges use the full pane track, independent of any message overlay.
+    const track = hostRef.current;
+    if (!track) return;
+    const sync = () => setPaneWidth(track.clientWidth);
     sync();
     const observer = new ResizeObserver(sync);
-    observer.observe(surface);
+    observer.observe(track);
     return () => observer.disconnect();
   }, []);
 
@@ -135,7 +135,7 @@ export function ConversationWidthHandles() {
         event.stopPropagation();
         event.currentTarget.focus({ preventScroll: true });
         const surface = surfaceOf(hostRef.current);
-        const livePane = surface?.clientWidth ?? paneWidth;
+        const livePane = hostRef.current?.clientWidth ?? paneWidth;
         const startWidth = clampChatContentMaxWidth(width, livePane);
         dragRef.current = {
           pointerId: event.pointerId,
@@ -202,7 +202,7 @@ export function ConversationWidthHandles() {
         finishDrag(event.currentTarget, drag.pointerId, true);
         return;
       }
-      const livePane = surfaceOf(hostRef.current)?.clientWidth ?? paneWidth;
+      const livePane = hostRef.current?.clientWidth ?? paneWidth;
       const step = event.shiftKey ? 32 : 16;
       let next: number | null = null;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

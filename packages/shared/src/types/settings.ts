@@ -40,18 +40,23 @@ export type CloseBehavior = "ask" | "tray" | "quit";
 export type TranscriptDisplayMode = "flat" | "command-first" | "fully-folded";
 
 /**
- * How subagents are presented (issue #2549).
+ * How subagents are presented in the transcript (issue #2549).
  *
- * - `transcript` (default): delegation cards show the topology in the transcript.
- * - `bar`: a session-scoped avatar row appears above the composer while work is
- *   active. The transcript uses ordinary expandable tool rows in place of cards,
- *   including after settlement. Tool history, lifecycle rows and Work panel
- *   records remain available.
+ * - `transcript` (default, "Topology"): each fan-out is a main-agent card
+ *   linked to one node per delegate.
+ * - `rows` ("Single rows"): each delegation is its own card with the
+ *   delegate's avatar, live status, model and description. Selecting it
+ *   opens the delegate's Work panel record.
+ *
+ * The retired `bar` value (an avatar row above the composer) is still read
+ * as `rows`, its closest transcript presentation, without rewriting the
+ * stored value. Tool history, lifecycle rows and Work panel records are the
+ * same in both styles.
  *
  * Presentation only: neither value changes what a delegate does or what the
  * host executes.
  */
-export type SubagentStyle = "transcript" | "bar";
+export type SubagentStyle = "transcript" | "rows";
 
 /**
  * Preferences for the user-supplied boot animation (D679 / ADR 0338).
@@ -105,6 +110,7 @@ export type AppSettings = {
   codemodeEnabled?: boolean;
   /** Prevent idle system sleep while this desktop app runs; off when absent. */
   keepAwakeWhileRunning?: boolean;
+  foregroundCacheWarmingEnabled?: boolean;
   /** Enable scheduled task UI, tools and new runs. Absent means enabled. */
   scheduledTasksEnabled?: boolean;
   /** Configured command shell for the agent Bash protocol tool. */
@@ -148,10 +154,30 @@ export type AppSettings = {
    */
   fontFamily?: string;
   /**
-   * Global UI type scale (D343). `1` is the product `--text-*` ramp.
+   * Transcript / markdown reply font stack (CSS `font-family` value) applied
+   * to `--font-reply`. Absent and `""` both mean the built-in body stack —
+   * system sans plus an explicit CJK tier — which is independent of
+   * `fontFamily`, so choosing an interface font never changes the transcript.
+   */
+  replyFontFamily?: string;
+  /**
+   * Code/monospace font stack (CSS `font-family` value) applied to
+   * `--font-mono`, independent of `fontFamily`, which styles the interface.
+   * Absent and `""` both mean the bundled JetBrains Mono token stack, so a
+   * stored value from an older build needs no migration.
+   */
+  codeFontFamily?: string;
+  /**
+   * Interface type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
    */
   fontScale?: number;
+  /**
+   * Reply type scale, applied only inside `.prose-chat` and the prompt
+   * message bubbles. Absent inherits `fontScale`, so splitting the axes never
+   * changes the size an existing installation already shows.
+   */
+  fontScaleReply?: number;
   /**
    * Show model reasoning in the transcript. Off keeps the live thinking
    * indicator visible and hides completed reasoning rows and excerpts; absent
@@ -188,6 +214,8 @@ export type AppSettings = {
    * the row the live turn is still streaming.
    */
   autoCollapseThinking?: boolean;
+  /** Open the context card on entry to a local conversation. Missing means on. */
+  sessionContextDefaultOpen?: boolean;
   /**
    * @deprecated Replaced by `transcriptDisplayMode`. Retained for persisted
    * settings and older clients; current rendering no longer reads it.
@@ -273,7 +301,8 @@ export type AppSettings = {
   inlineVisualizations?: boolean;
   /**
    * Subagent presentation; see `SubagentStyle`. An absent or unknown value
-   * reads as `transcript`; reading a missing field never persists the default.
+   * reads as `transcript` and a stored legacy `bar` reads as `rows`; reading
+   * never persists either result.
    */
   subagentStyle?: SubagentStyle;
   /**
@@ -298,6 +327,25 @@ export type AppSettings = {
    * disabled, so a fresh install shows a clean sidebar until the user opts in.
    */
   sidebarSessionTime?: boolean;
+  /**
+   * How many recent sessions the sidebar lists per page (issue #2714).
+   *
+   * Absent means 10, the released page size, so an existing installation keeps
+   * the list it has always shown. The value is an integer in 3..50; a persisted
+   * value that is not a number or falls outside that range reads as 10 rather
+   * than failing the settings read.
+   */
+  recentSessionsPageSize?: number;
+  /**
+   * Allow folding the sidebar's Recent sessions section (issues #2706 / #2811).
+   *
+   * Absent and `true` keep the fold control: the heading can fold the section,
+   * and folding only hides the rows — it never changes which sessions exist, the
+   * project groups below, or what the host has running. `false` removes the
+   * control: the heading stays expanded and every row stays listed. The fold
+   * itself is view state, so a section always opens expanded.
+   */
+  sidebarRecentSessionsFoldable?: boolean;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released

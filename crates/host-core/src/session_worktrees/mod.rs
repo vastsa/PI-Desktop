@@ -4,6 +4,7 @@
 
 pub mod delegate;
 pub mod git;
+pub mod history;
 pub mod include;
 pub mod lifecycle;
 pub mod merge;

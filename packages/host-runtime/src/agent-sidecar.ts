@@ -62,6 +62,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.abort",
   "tools.list",
   "session.get",
+  "session.restoreContext",
   "session.appendMessage",
   "session.appendCompaction",
   "session.replaceMessages",
@@ -73,6 +74,9 @@ const HOST_PROXY_ALLOWED = new Set([
   // Host validates the live session/run/turn claim; user controls stay private.
   "modes.completeStage",
   "modes.gateResult",
+  // The model's own "come back later" signal for a Goal run; the Host owns the
+  // goal, its deadline and the run pause (issue #1995).
+  "goals.checkpoint",
   "project.instructions.resolve",
   "provider.resolveAuth",
   "provider.resolveSubagentModel",
@@ -558,7 +562,7 @@ export class AgentSidecar {
           return;
         }
         if (method === "plugins.modelContext.read") {
-          const result = await this.pluginModelContextReader?.(params) ?? [];
+          const result = await this.pluginModelContextReader?.(params) ?? { contributions: [], hasProviders: true };
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
           return;
         }

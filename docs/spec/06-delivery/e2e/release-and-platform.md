@@ -1087,28 +1087,66 @@
   Dismiss it, navigate away and back, repeat the check, then restart and check
   again. 4) Confirm the same version does not raise another notice, while the
   Settings row still shows it and opens Releases. 5) Select Automatic and
-  surface an available version. Dismiss the in-app banner while downloading;
-  verify the transfer is cancelled and the update will not install on quit.
-  Restart, check the same version again, and verify it remains dismissed and
-  does not download. Then surface a newer version and verify automatic
-  downloading resumes. 6) Launch the portable ZIP profile and confirm Manual
+  surface an available version. Start the automatic download, then dismiss the
+  in-app banner while downloading: verify the transfer is NOT cancelled — it
+  completes, the banner stays hidden for the rest of this session, the staged
+  version stays installable from Settings, and install-on-quit remains
+  enabled (the session dismissal only hides the banner, it is not persisted).
+  Restart, check the same version again, and verify the banner re-appears for
+  it (the session-only dismissal did not survive the restart and nothing was
+  written to settings). Then restore the legacy once-only opt-out for that
+  version (persisted dismissal): check the same version and verify it remains
+  dismissed, does not download, and will not install on quit. Then surface a
+  newer version and verify automatic downloading resumes. 6) Launch the
+  portable ZIP profile and confirm Manual
   is the default; inspect the warning before explicitly selecting Automatic.
+  7) On the installed package, verify the preference selector remains enabled
+  during a download, then switch from Automatic to Manual. Verify the HTTP
+  connection closes (also after a redirect), progress clears, and quitting
+  cannot install it. Repeat with a delayed check result that exposes its
+  cancellation token only after Manual is selected. Switch back to Automatic
+  before cancellation finishes and verify the same version downloads again
+  after cleanup; late progress/completion from the cancelled transfer must
+  not enable installation.
+  8) After a download completes, switch to Manual and back to Automatic.
+  Verify an already-settled download does not block retry, the verified cached
+  installer is reused, and Restart to update hands it to the native installer.
 - **Expected**: The preference persists per installation. Manual performs
   discovery only and stores the last reminded version so repeated checks and
   app restarts do not repeat the notice; the Info row remains actionable. A
-  dismissed version stays ignored across restarts in either mode. In-app
-  dismissal cancels an active transfer and prevents install-on-quit for that
-  version; a newer release clears the dismissal and resumes automatic delivery.
-  ZIP and legacy portable builds default to Manual, and Automatic is an
-  explicit, warned opt-in that can replace the extracted copy with NSIS.
+  version dismissed through the legacy persisted opt-out stays ignored across
+  restarts in either mode. In Automatic mode the two dismissal layers are
+  distinct: closing the session banner hides the notice for this session only —
+  the transfer continues, install-on-quit stays enabled, and the dismissal
+  does not survive a restart; restoring the legacy persisted opt-out for a
+  version still cancels an active transfer for it, blocks install-on-quit, and
+  survives restarts; a newer release clears the legacy dismissal and resumes
+  Selecting Manual cancels active automatic downloads, including late check
+  results, without recording a dismissal or preventing a later Automatic retry.
+  automatic delivery. ZIP and legacy portable builds default to Manual, and
+  Automatic is an explicit, warned opt-in that can replace the extracted copy
+  with NSIS.
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `04-ux/09-interaction-patterns.md`, ADR 0022 / D628
 - **Acceptance**: Quality (settings interaction and release safety)
 - **Milestone**: M6+
 - **Status**: Setting selection/persistence covered by
-  `pnpm test:e2e:settings-scroll`; dismissal and download cancellation covered
-  by `updater-controller.test.mjs`. Packaged Windows installer journey remains
-  runner validation.
+  `pnpm test:e2e:settings-scroll`; session dismissal (banner-only, transfer
+  continues, install-on-quit intact) and legacy persisted opt-out (transfer
+  cancelled) covered by `updater-controller.test.mjs`. Packaged Windows
+  installer journey remains runner validation.
+  `pnpm test:e2e:settings-scroll`; dismissal, preference changes during download,
+  delayed check results, and returning to automatic delivery are covered
+  by `updater-controller.test.mjs`. `pnpm test:e2e:updater` runs a packaged Linux
+  Electron fixture (`app.isPackaged === true`) with the production Settings
+  page, preload, settings IPC, controller, and real `AppImageUpdater`. A
+  loopback feed verifies redirect cancellation, preference persistence across
+  process restarts, no installation on Manual quit, cached retry after
+  settlement, checksum verification, and installer file replacement/launch.
+  The Host settings store is a disposable JSON fixture; the installer payload
+  is a harmless executable that records its launch. This does not qualify
+  released AppImage/FUSE loading, NSIS, or signed macOS installation; those
+  native release journeys remain runner validation.
 
 ## E2E-217: Windows host starts on a clean x64-emulated ARM64 install
 
@@ -1349,3 +1387,20 @@
 ## E2E-ISSUE-1707
 
 Use synthetic Darwin x64/arm64 uname responses through production SSH bootstrap, serialize its code/details as IPC does, and resolve the renderer error. The platform explanation appears, no checksum or upload occurs. Linux and other bootstrap failures keep existing messages. Coverage: remote-host-ssh-bootstrap.test.mjs and remote-host-errors.test.mjs.
+
+## E2E-RENDERER-crash-loop-fallback
+
+- **Preconditions:** Built desktop, isolated data directory and Chromium
+  profile, candidate host-core via `PI_DESKTOP_HOST_BIN`. No user instance.
+- **Steps:** Run `node scripts/e2e-renderer-crash-loop.mjs`. Launch 1 makes
+  every main-window load crash before `did-finish-load`. Launch 2 repeats on
+  the same profile. Launch 3 boots normally and stays loaded. `app.relaunch`
+  and `dialog.showMessageBox` are intercepted in Main.
+- **Expected:** Launch 1 persists `<userData>/renderer-crash-loop.json`, logs
+  `relaunch-disable-gpu`, and exits through the ordered shutdown. Launch 2
+  boots without hardware acceleration, never relaunches, shows the terminal
+  dialog once, and quits from it; the marker survives. Launch 3 clears the
+  marker after continuous healthy uptime of one renderer.
+- **Coverage:** `renderer-crash-loop.test.mjs`, `renderer-recovery.test.mjs`.
+- **Qualification:** Forced renderer crashes reproduce the reload loop, not the
+  #2595 Windows trigger, whose cause is unconfirmed.

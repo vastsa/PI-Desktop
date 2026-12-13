@@ -100,6 +100,13 @@
   cursor: pointer;
 }
 
+/* Transcript images open the image viewer from the keyboard as well. */
+.chat-image-local[role="button"]:focus-visible,
+.chat-image-remote[role="button"]:focus-visible {
+  outline: 2px solid var(--ds-text-primary);
+  outline-offset: 2px;
+}
+
 .chat-image-local {
   max-width: min(100%, 560px);
   border-radius: var(--radius-md);

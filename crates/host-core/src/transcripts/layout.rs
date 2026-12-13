@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use anyhow::{Context, Result};
@@ -24,6 +24,7 @@ const LAYOUT_CACHE_VERSION: &str = "3";
 #[cfg(test)]
 thread_local! {
     pub(super) static SCANNED_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static CANONICAL_INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A stable identity available on filesystems that expose one.
@@ -93,6 +94,8 @@ pub struct TranscriptLayout {
     pub file_len: u64,
     pub(crate) identity: FileIdentity,
     pub(super) modification_stamp: Option<String>,
+    append_lineage: Option<uuid::Uuid>,
+    canonical_positions: OnceLock<Vec<usize>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -132,6 +135,49 @@ impl TranscriptLayout {
         self.message_offsets.len()
     }
 
+    /// Canonical order follows first appearance, with offsets for latest payloads.
+    /// Unidentified rows retain their positions so the reader can classify them.
+    pub(super) fn canonical_positions(&self) -> &[usize] {
+        self.canonical_positions.get_or_init(|| {
+            #[cfg(test)]
+            CANONICAL_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+            let mut by_id = HashMap::new();
+            let mut ordered = Vec::new();
+            for (position, id) in self.message_ids.iter().enumerate() {
+                if let Some(id) = id.as_deref() {
+                    let next = ordered.len();
+                    let index = *by_id.entry(id).or_insert(next);
+                    if index != next {
+                        ordered[index] = position;
+                        continue;
+                    }
+                }
+                ordered.push(position);
+            }
+            ordered
+        })
+    }
+
+    /// A physical snapshot freezes the complete byte prefix and its row count.
+    /// Only the verified writer may carry its lineage across an append.
+    pub(crate) fn window_revision(&self, expected: Option<&str>) -> Result<(String, u64)> {
+        let lineage = self.append_lineage;
+        if let Some(expected) = expected {
+            let snap = expected.split_once(':').and_then(|(id, end)| {
+                Some((uuid::Uuid::parse_str(id).ok()?, end.parse::<u64>().ok()?))
+            });
+            if let Some((id, end)) =
+                snap.filter(|(id, end)| Some(*id) == lineage && *end <= self.file_len)
+            {
+                return Ok((format!("{id}:{end}"), end));
+            }
+            anyhow::bail!("transcript changed during history paging");
+        }
+        // Empty/missing or unverifiable layouts cannot acquire a continuation.
+        let id = lineage.unwrap_or_else(uuid::Uuid::new_v4);
+        Ok((format!("{id}:{}", self.file_len), self.file_len))
+    }
+
     fn empty(identity: FileIdentity) -> Self {
         Self {
             identity,
@@ -146,9 +192,10 @@ struct LayoutKey {
     session_id: String,
 }
 
-static TRANSCRIPT_LAYOUTS: OnceLock<Mutex<HashMap<LayoutKey, TranscriptLayout>>> = OnceLock::new();
+static TRANSCRIPT_LAYOUTS: OnceLock<Mutex<HashMap<LayoutKey, Arc<TranscriptLayout>>>> =
+    OnceLock::new();
 
-fn layout_cache() -> &'static Mutex<HashMap<LayoutKey, TranscriptLayout>> {
+fn layout_cache() -> &'static Mutex<HashMap<LayoutKey, Arc<TranscriptLayout>>> {
     TRANSCRIPT_LAYOUTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -176,10 +223,12 @@ pub(super) fn note_append(path: &Path, before: &fs::Metadata, before_stamp: Opti
     let Some(layout) = guard.get_mut(&layout_key(data_dir, session_id)) else {
         return;
     };
+    let layout = Arc::make_mut(layout);
     let after = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {
             layout.modification_stamp = None;
+            layout.append_lineage = None;
             tracing::warn!(%error, "failed to refresh transcript layout generation after append");
             return;
         }
@@ -192,6 +241,7 @@ pub(super) fn note_append(path: &Path, before: &fs::Metadata, before_stamp: Opti
         layout.modification_stamp = modification_stamp(path, &after);
     } else {
         layout.modification_stamp = None;
+        layout.append_lineage = None;
     }
 }
 
@@ -201,16 +251,16 @@ fn layout_cache_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
 
 /// Return an up-to-date layout, reusing the process cache or a validated disk
 /// cache and scanning only the appended tail.
-pub(crate) fn session_layout(data_dir: &Path, session_id: &str) -> Result<TranscriptLayout> {
+pub(crate) fn session_layout(data_dir: &Path, session_id: &str) -> Result<Arc<TranscriptLayout>> {
     let key = layout_key(data_dir, session_id);
     let cached = layout_cache()
         .lock()
         .ok()
         .and_then(|guard| guard.get(&key).cloned())
         .unwrap_or_default();
-    let layout = refresh_layout(data_dir, session_id, cached)?;
+    let layout = refresh_shared_layout(data_dir, session_id, cached)?;
     if let Ok(mut guard) = layout_cache().lock() {
-        guard.insert(key, layout.clone());
+        guard.insert(key, Arc::clone(&layout));
     }
     Ok(layout)
 }
@@ -260,7 +310,7 @@ pub(crate) fn with_layout_recovery<T>(
         Ok(value) => Ok(value),
         Err(error) if error.is::<InvalidLayoutBoundary>() => {
             invalidate(data_dir, session_id);
-            let rebuilt = scan_current_file(data_dir, session_id)?;
+            let rebuilt = Arc::new(scan_current_file(data_dir, session_id)?);
             cache_rebuilt_layout(data_dir, session_id, &rebuilt);
             match operation(&rebuilt) {
                 Err(error) if error.is::<InvalidLayoutBoundary>() => {
@@ -273,9 +323,9 @@ pub(crate) fn with_layout_recovery<T>(
     }
 }
 
-fn cache_rebuilt_layout(data_dir: &Path, session_id: &str, layout: &TranscriptLayout) {
+fn cache_rebuilt_layout(data_dir: &Path, session_id: &str, layout: &Arc<TranscriptLayout>) {
     if let Ok(mut guard) = layout_cache().lock() {
-        guard.insert(layout_key(data_dir, session_id), layout.clone());
+        guard.insert(layout_key(data_dir, session_id), Arc::clone(layout));
     }
     if let Err(error) = store_layout_cache(data_dir, session_id, layout) {
         tracing::warn!(%error, "failed to persist rebuilt transcript layout cache");
@@ -283,17 +333,28 @@ fn cache_rebuilt_layout(data_dir: &Path, session_id: &str, layout: &TranscriptLa
 }
 
 /// Refresh the supplied layout only after validating its file identity.
+#[cfg(test)]
 pub fn refresh_layout(
     data_dir: &Path,
     session_id: &str,
     base: TranscriptLayout,
 ) -> Result<TranscriptLayout> {
+    Ok(Arc::unwrap_or_clone(refresh_shared_layout(
+        data_dir,
+        session_id,
+        Arc::new(base),
+    )?))
+}
+
+fn refresh_shared_layout(
+    data_dir: &Path,
+    session_id: &str,
+    base: Arc<TranscriptLayout>,
+) -> Result<Arc<TranscriptLayout>> {
     let path = transcript_path(data_dir, session_id)?;
     let metadata = match fs::metadata(&path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(TranscriptLayout::default())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Arc::default()),
         Err(error) => return Err(error).with_context(|| format!("stat {}", path.display())),
     };
     refresh_with_identity(
@@ -301,6 +362,7 @@ pub fn refresh_layout(
         session_id,
         base,
         metadata.len(),
+        modification_stamp(&path, &metadata),
         file_identity(&path, &metadata),
     )
 }
@@ -308,12 +370,12 @@ pub fn refresh_layout(
 fn refresh_with_identity(
     data_dir: &Path,
     session_id: &str,
-    base: TranscriptLayout,
+    base: Arc<TranscriptLayout>,
     length: u64,
+    stamp: Option<String>,
     identity: FileIdentity,
-) -> Result<TranscriptLayout> {
+) -> Result<Arc<TranscriptLayout>> {
     let path = transcript_path(data_dir, session_id)?;
-    let stamp = modification_stamp(&path, &fs::metadata(&path)?);
     let mut base = if identity.is_available()
         && base.identity == identity
         && base.file_len <= length
@@ -322,31 +384,33 @@ fn refresh_with_identity(
     {
         base
     } else {
-        TranscriptLayout::empty(identity.clone())
+        Arc::new(TranscriptLayout::empty(identity.clone()))
     };
 
     if !identity.is_available() {
         // Without a reliable identity, no existing offsets can be trusted.
-        base = TranscriptLayout::empty(identity.clone());
-    } else if base.file_len == 0 {
-        base = load_layout_cache(data_dir, session_id, &identity, length)?
-            .unwrap_or_else(|| TranscriptLayout::empty(identity.clone()));
+        base = Arc::new(TranscriptLayout::empty(identity.clone()));
+    } else if base.file_len == 0 && base.append_lineage.is_none() {
+        base = Arc::new(
+            load_layout_cache(data_dir, session_id, &identity, length)?
+                .unwrap_or_else(|| TranscriptLayout::empty(identity.clone())),
+        );
     }
 
     if length == base.file_len {
         if stamp.is_some() && base.modification_stamp == stamp {
             return Ok(base);
         }
-        base = TranscriptLayout::empty(identity);
+        base = Arc::new(TranscriptLayout::empty(identity));
     }
     let base_len = base.file_len;
-    let layout = scan_layout(&path, base)?;
+    let layout = scan_layout(&path, Arc::unwrap_or_clone(base))?;
     if base_len == 0 || layout.file_len.saturating_sub(base_len) >= LAYOUT_CACHE_MAX_LAG {
         if let Err(error) = store_layout_cache(data_dir, session_id, &layout) {
             tracing::warn!(%error, "failed to persist transcript layout cache");
         }
     }
-    Ok(layout)
+    Ok(Arc::new(layout))
 }
 
 fn scan_current_file(data_dir: &Path, session_id: &str) -> Result<TranscriptLayout> {
@@ -376,6 +440,7 @@ fn scan_layout(path: &Path, mut layout: TranscriptLayout) -> Result<TranscriptLa
         file.seek(SeekFrom::Start(offset))
             .with_context(|| format!("seek {}", path.display()))?;
     }
+    layout.canonical_positions = OnceLock::new();
     let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
     loop {
@@ -413,6 +478,12 @@ fn scan_layout(path: &Path, mut layout: TranscriptLayout) -> Result<TranscriptLa
     }
     layout.file_len = offset;
     layout.modification_stamp = modification_stamp(path, &reader.get_ref().metadata()?);
+    if layout.identity.is_available()
+        && layout.modification_stamp.is_some()
+        && layout.append_lineage.is_none()
+    {
+        layout.append_lineage = Some(uuid::Uuid::new_v4());
+    }
     Ok(layout)
 }
 
@@ -496,6 +567,8 @@ fn load_layout_cache(
         file_len,
         identity: cached_identity,
         modification_stamp: Some(stamp.to_string()),
+        append_lineage: Some(uuid::Uuid::new_v4()),
+        canonical_positions: OnceLock::new(),
     };
     for index in 0..offset_count {
         let Some(offset) = tokens.next().and_then(|token| token.parse::<u64>().ok()) else {

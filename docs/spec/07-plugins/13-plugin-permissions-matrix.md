@@ -10,6 +10,7 @@ Provide a permission–capability–risk–default-policy reference table for re
 |---|---|---|---|---|
 | `ui.panel` | low | Open the plugin panel | Granted at install | Needed by almost all UI plugins |
 | `ui.view` | low | `contributes.views` are listed in the work panel and may be opened | Granted at install | Same isolation as a panel window: sandboxed page, per-plugin partition, `net.domains` egress. Filtered by activation scope |
+| `ui.contextCards` | low | `contributes.contextCards`: host-rendered text groups and same-plugin click callbacks | Granted at install | Active local session ID and locale only; scoped, bounded and generation-checked. No renderer, transcript, files or global commands. |
 | `ui.theme` | low | `contributes.themes` CSS is loaded and offered in Settings; runtime `pi.themes.upsert` / `remove` / `list` and `pi.app.setTheme` (ADR 0260) | Granted at install | CSS is sanitized by the host; it cannot script. Declared `assets` are served over the host's read-only `plugin-asset:` scheme. `setTheme` may only select a built-in preference or a currently registered plugin theme. There is no per-plugin theme count cap |
 | `ui.settings` | low | `contributes.scenicThemes` adds a host-rendered data-only Settings entry | Granted at install | Also needs `ui.theme`; no plugin Settings HTML, CSS, JavaScript, or bridge (ADR 0287) |
 | `ui.window.appearance` | low | `contributes.windowAppearance` sets the native window background and Windows main-window corner request while one of the plugin's themes is selected | Granted at install | `#rrggbb` / `#rrggbbaa` background and integer `cornerRadius` 0..24 DIP; restores host background and the 12 DIP default request when the theme is gone. Windows 11 maps 0 to square and positive values to the system-rounded preference (not exact DIP radii); alpha is composited over the built-in theme color on its opaque window. Earlier Windows builds retain the requested DIP radius. macOS keeps native corners; its default translucent vibrancy surface ignores the colour, and the `Translucent window` switch turned off applies it to the opaque native surface (ADR 0332) |
@@ -111,10 +112,12 @@ plugin, so it carries three bounds the other modes do not:
 ## 3. Permission dependencies
 
 - `ui.panel` is required to load a panel entry
-- `ui.view` is required to contribute work panel views; it is independent of
-  `ui.panel`, so a plugin may ship docked views without a detached window
+- `ui.view` is required to contribute views, docked work panel views and
+  sidebar pages alike; it is independent of `ui.panel`, so a plugin may ship
+  views without a detached window. A sidebar page has no capability a work
+  panel view lacks
 - `ui.view` also covers `pi.ui.revealView`, which shows one of the plugin's own
-  views in a session's work panel; following the selected session
+  work panel views in a session's work panel; following the selected session
   (`pi.session.getActive`, `session:activated`) needs no permission
 - `agent.tool.register` is required to contribute agentTools
 - When `fs.write` is present, it is recommended to also declare `fs.read`

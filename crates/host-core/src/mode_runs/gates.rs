@@ -10,15 +10,16 @@ use anyhow::Result;
 
 use super::artifacts;
 use super::completion_report::{CompletionReport, CompletionStatus};
-use super::engine::{apply_finish, pass_transition, Transition};
+use super::engine::{apply_finish, pass_transition, Transition, GOAL_MODE_ID};
 use super::model::{
     tail, CompleteStageParams, GateResultParams, ModeRun, RunState, StageOutcome, StageStatus,
     WaitReason, MAX_TEXT_BYTES,
 };
 use super::repository::{self, GateRecord, MAX_EVIDENCE_BYTES};
-use super::snapshot::{self, GateFailure, ModeDefinition, ModeGate};
+use super::snapshot::{self, GateFailure, ModeArtifact, ModeDefinition, ModeGate};
 use super::{mode_error, mode_error_detail};
 use crate::db::Database;
+use crate::session_goals;
 
 /// Gate exit codes waiting for their `modes.gateResult`. Process-local: a
 /// restart releases every claim, so no pending gate survives it.
@@ -232,16 +233,28 @@ fn persist(
     Ok(())
 }
 
+/// The ownership and claim half of [`claimed_run`]. Shared with the goal
+/// checkpoint so both callers enforce exactly the same rule.
+pub(crate) fn claimed_run_only(
+    db: &Database,
+    session_id: &str,
+    run_id: &str,
+    turn_id: &str,
+) -> Result<ModeRun> {
+    let run = repository::owned(db.conn(), session_id, run_id)?;
+    if run.state != RunState::Running || !run.claimed_by(turn_id) {
+        return Err(mode_error("MODE_CLAIM_MISMATCH"));
+    }
+    Ok(run)
+}
+
 fn claimed_run(
     db: &Database,
     session_id: &str,
     run_id: &str,
     turn_id: &str,
 ) -> Result<(ModeRun, ModeDefinition)> {
-    let run = repository::owned(db.conn(), session_id, run_id)?;
-    if run.state != RunState::Running || !run.claimed_by(turn_id) {
-        return Err(mode_error("MODE_CLAIM_MISMATCH"));
-    }
+    let run = claimed_run_only(db, session_id, run_id, turn_id)?;
     if repository::session_mode_row(db.conn(), session_id)?.is_none() {
         return Err(mode_error("MODE_SESSION_NOT_FOUND"));
     }
@@ -253,6 +266,106 @@ fn claimed_run(
         ));
     }
     Ok((run, definition))
+}
+
+/// Headings a goal artifact carries: the criteria and the evidence for them.
+const GOAL_ARTIFACT_HEADINGS: [&str; 2] = ["acceptance criteria", "evidence"];
+
+/// The Goal artifact a run writes: the declared artifact whose required
+/// headings are the criteria and evidence sections. Any other mode has none, so
+/// a custom staged mode is never audited.
+fn goal_artifact<'a>(
+    definition: &'a ModeDefinition,
+    run: &'a ModeRun,
+) -> Option<(&'a ModeArtifact, &'a str)> {
+    if definition.id != GOAL_MODE_ID {
+        return None;
+    }
+    let artifact = definition.artifacts.iter().find(|artifact| {
+        GOAL_ARTIFACT_HEADINGS.iter().all(|hint| {
+            artifact
+                .required_headings
+                .iter()
+                .any(|heading| heading.trim().eq_ignore_ascii_case(hint))
+        })
+    })?;
+    let relative = run.artifact_paths.get(&artifact.id)?;
+    Some((artifact, relative.as_str()))
+}
+
+/// The exit gate that requires the goal artifact, so the audit row sits next to
+/// the check it belongs to.
+fn goal_gate_index(definition: &ModeDefinition, run: &ModeRun, artifact_id: &str) -> usize {
+    let exit = definition
+        .stage(&run.stage_id)
+        .map(|stage| stage.exit.as_slice())
+        .unwrap_or_default();
+    exit.iter()
+        .position(
+            |gate| matches!(gate, ModeGate::Require { artifact, .. } if artifact == artifact_id),
+        )
+        .unwrap_or(exit.len())
+}
+
+/// Structural audit of what the completion claims (issue #1995).
+///
+/// `None` when this is not a Goal run, or when the artifact is missing or
+/// lacking a required heading: those stay the `require` gate's business, with
+/// its own retry accounting and message. Otherwise the audit is a *shape*
+/// check — one evidence line per acceptance criterion — and never proof that a
+/// criterion holds.
+fn audit_goal(
+    workspace: &Path,
+    run: &ModeRun,
+    definition: &ModeDefinition,
+) -> Result<Option<(session_goals::GoalAudit, usize)>> {
+    let Some((artifact, relative)) = goal_artifact(definition, run) else {
+        return Ok(None);
+    };
+    if artifacts::check_required(
+        workspace,
+        &artifact.id,
+        relative,
+        &artifact.required_headings,
+    )?
+    .is_err()
+    {
+        return Ok(None);
+    }
+    let Some(markdown) = artifacts::read(workspace, relative)? else {
+        return Ok(None);
+    };
+    Ok(Some((
+        session_goals::audit_goal_artifact(&markdown),
+        goal_gate_index(definition, run, &artifact.id),
+    )))
+}
+
+/// Persist one `mode_gate_results` row for an audit that refused a completion.
+/// The run itself is untouched, so it stays open for a completion with better
+/// evidence.
+fn record_refused_audit(
+    db: &Database,
+    run: &ModeRun,
+    stage_id: &str,
+    gate_index: usize,
+    audit: &session_goals::GoalAudit,
+) -> Result<()> {
+    let tx = db.conn().unchecked_transaction()?;
+    repository::record_gate(
+        &tx,
+        &run.id,
+        GateRecord {
+            stage_id,
+            gate_index,
+            action: "require",
+            passed: Some(false),
+            evidence: Some(&audit.gate_evidence()),
+            tool_call_id: None,
+        },
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// `modes.completeStage`: write the declared artifacts, then evaluate the
@@ -305,7 +418,27 @@ pub fn complete_stage(
         });
     }
     let stage_id = run.stage_id.clone();
-    let evaluation = evaluate_from(workspace, &mut run, &definition, 0, Vec::new())?;
+    // A Goal completion must report one evidence line per criterion. The audit
+    // is structural: a `reported` verdict is still a model report, and every
+    // configured gate still runs on it.
+    let mut audit_records = Vec::new();
+    if let Some((audit, gate_index)) = audit_goal(workspace, &run, &definition)? {
+        if audit.is_insufficient() {
+            record_refused_audit(db, &run, &stage_id, gate_index, &audit)?;
+            return Err(mode_error_detail(
+                "MODE_EVIDENCE_INSUFFICIENT",
+                &audit.reason,
+            ));
+        }
+        audit_records.push(OwnedRecord {
+            gate_index,
+            action: "require",
+            passed: Some(true),
+            evidence: audit.gate_evidence(),
+            tool_call_id: None,
+        });
+    }
+    let evaluation = evaluate_from(workspace, &mut run, &definition, 0, audit_records)?;
     persist(db, &mut run, &definition, &stage_id, &evaluation.records)?;
     Ok(StageOutcome {
         status: evaluation.status,

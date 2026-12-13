@@ -37,6 +37,7 @@ export * from "./parent-host-proxy.js";
 export * from "./plugin-skills.js";
 export * from "./plugin-skills-prompt.js";
 export * from "./plugin-session-context.js";
+export { readSessionHistoryPages } from "./session-history-archive.js";
 export * from "./one-shot-complete.js";
 export * from "./prompt-templates.js";
 export * from "./provider-headers.js";

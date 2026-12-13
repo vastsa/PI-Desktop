@@ -100,6 +100,16 @@ const translate = () => ({
   t: (key, values) => `${key}:${values?.name ?? ""}`,
 });
 const sharedPackage = await import("@pi-desktop/shared");
+const fileLocations = loadModule("../src/lib/file-manager-location.ts", {});
+const fileTabs = loadModule("../src/lib/work-panel-tabs.ts", {
+  "./plugin-view-open-request.ts": loadModule("../src/lib/plugin-view-open-request.ts", {}),
+  "./file-manager-location.ts": fileLocations,
+});
+const fileManagerOpen = loadModule("../src/lib/file-manager-open.ts", {
+  "@pi-desktop/shared": sharedPackage,
+  "./work-panel-tabs.ts": fileTabs,
+  "./file-manager-location.ts": fileLocations,
+});
 
 const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   react: React,
@@ -112,7 +122,8 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
   "../lib/api": {
     api: {
       listPluginViews: async () => state.pluginViews,
-      listPlugins: async () => ({ plugins: [] }),
+      listPlugins: async () => ({ plugins: [{ id: "pi.file-manager", version: "0.14.0-pi.2", enabled: true,
+        bundled: false, permissions: ["ui.view", "fs.read"], scope: { mode: "global", projects: [] } }] }),
       fsOpen: async (path, mimeType, sessionId) =>
         calls.defaultBrowsers.push([path, mimeType, sessionId]),
       fsReveal: async (path, sessionId) => {
@@ -133,7 +144,8 @@ const previewTarget = loadModule("../src/hooks/use-preview-target.ts", {
     "./render-diagnostics.ts": { beginRenderDiagnostic: () => () => {} },
   }),
   "../lib/open-http-url": { openHttpUrl: (...args) => calls.urls.push(args) },
-  "../lib/work-panel-tabs": loadModule("../src/lib/work-panel-tabs.ts", {}),
+  "../lib/work-panel-tabs": fileTabs,
+  "../lib/file-manager-open": fileManagerOpen,
 });
 
 const nativeCapability = loadModule("../src/hooks/use-chat-session-capability.ts", {
@@ -454,14 +466,21 @@ test("every transcript surface that names a file opens that item", () => {
   // to that surface; `./` and `../` keep the markdown base beside the path.
   assert.match(markdown, /openFileMenu\(event, \{ path: text \?\? target\.path, baseDir \}\)/);
   assert.match(markdown, /openFileMenu\(event, \{ path: ref, baseDir \}\)/);
-  assert.match(markdown, /openFileMenu\(event, \{ path: localRef, baseDir \}\)/);
+  assert.match(markdown, /const fileTarget = localToolsAllowed && localRef \? \{ path: localRef, baseDir \} : null/);
+  assert.match(markdown, /openFileMenu\(event, fileTarget, copyItems\)/);
   assert.match(markdown, /onContextMenu=\{onLocalContextMenu\}/);
-  // A local image that cannot be shown inline keeps a chip, and both carry the
-  // menu only when local tools are allowed and the reference resolved to a file.
+  // A local image that cannot be shown inline keeps a chip. File actions need
+  // local tools and a resolved file; a loaded image also offers to copy the
+  // picture itself, listed before the file actions.
+  assert.match(markdown, /const copyItems: ContextMenuItem\[\] = dataUrl/);
+  assert.match(markdown, /id: "copy-image"/);
+  assert.match(markdown, /id: "download-image"/);
+  assert.match(markdown, /copyMarkdownImage\(dataUrl, t\)/);
   assert.match(
-    markdown,
-    /const onLocalContextMenu =\s*localToolsAllowed && localRef && openFileMenu/,
+    read("../src/components/markdown-image-actions.ts"),
+    /copyImageDataUrlToClipboard\(dataUrl\)/,
   );
+  assert.match(markdown, /\.\.\.leadingItems,/);
 });
 
 test("HTTP URLs keep their own menu instead of the file open submenu", () => {
@@ -513,7 +532,8 @@ test("a directory reference browses the file manager instead of the file view (i
     projectRoot: { primary: true },
   });
   await openWithDestination("examples", undefined);
-  assert.deepEqual(calls.tabs, [{
+  assert.ok(calls.tabs[0].openRequest.id);
+  assert.deepEqual(calls.tabs.map(({ openRequest, ...tab }) => tab), [{
     id: "plugin:pi.file-manager/manager",
     kind: "plugin",
     resource: "pi.file-manager/manager",

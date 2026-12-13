@@ -1,0 +1,82 @@
+/* Sidebar plugin pages (`placement: "sidebar"` views, issue #2472). */
+
+/* Plugin entries follow the built-in destinations. Past about five rows the
+ * group scrolls on its own, so many plugins never push the session and
+ * project lists out of the sidebar. */
+.sidebar-plugin-entries {
+  display: flex;
+  max-height: calc(5 * 33px);
+  min-height: 0;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sidebar-plugin-entries > .sidebar-primary-item {
+  flex: 0 0 auto;
+}
+
+.sidebar-plugin-initial {
+  display: inline-grid;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-active);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-3xs);
+  font-weight: var(--font-weight-strong);
+}
+
+.plugin-page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* Host-drawn title row: every plugin page shares this shape. It sits in the
+ * band the main titlebar paints, so it stacks above that backdrop. */
+.plugin-page-header {
+  position: relative;
+  z-index: 11;
+  display: flex;
+  height: 46px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  --window-drag-region: drag;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.plugin-page-icon {
+  display: inline-flex;
+  color: var(--ds-text-secondary);
+}
+
+.plugin-page-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm-plus);
+  font-weight: var(--font-weight-medium);
+}
+
+.plugin-page-owner {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.plugin-page-body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.plugin-page-body > .work-plugin-view {
+  flex: 1;
+}

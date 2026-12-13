@@ -84,16 +84,24 @@ app.whenReady().then(async () => {
   const result = JSON.parse(line.slice("FILE_REF_LINE_SCROLL ".length));
   console.log(line);
   assert.equal(code, 0, output.slice(-4000));
-  assert.equal(result.fileManagerAvailable, true, "fixture must use the normal project-file setup");
   assert.deepEqual(result.pluginEnableCalls, ["pi.file-manager"]);
-  assert.equal(result.fileManagerLocation, "核查报告.md");
-  assert.deepEqual(result.resolveRefs, ["src/scroll-target.txt", "核查报告.md", "src/scroll-target.txt"]);
-  assert.deepEqual(result.readPaths, ["src/scroll-target.txt"]);
-  assert.equal(result.selectedPath, "src/scroll-target.txt");
-  assert.deepEqual(result.request, { path: "src/scroll-target.txt", seq: 1, line: 65 });
-  assert.deepEqual(result.scrollCall, { line: "65", block: "center" });
-  assert.ok(result.scrollTop > 0, "host file viewer did not scroll away from the top");
-  assert.equal(result.targetLineVisible, true, "requested line is outside the visible viewer area");
+  assert.equal(result.positioned.path, "src/ProductCatalogService.java");
+  assert.equal(result.positioned.line, 311);
+  assert.notEqual(result.repeated.requestId, result.positioned.requestId);
+  assert.equal(result.markdown.path, "src/FilesTab.tsx");
+  assert.equal(result.markdown.line, 125);
+  assert.equal(result.markdown.column, 8);
+  assert.equal(result.scratch.path, "/scratch/run.java");
+  assert.equal(result.worktree.path, "/worktree/branch.java");
+  assert.equal(result.attachment.mimeType, "text/plain");
+  assert.equal(result.attachment.path, `/scratch/attachments/${"a".repeat(64)}`);
+  assert.equal(result.latestClickWon, true, "older cross-component requests must not override a later click");
+  assert.deepEqual(result.readsBeforeFallback, [], "supported references must not use host reads");
+  assert.equal(result.legacy.request.line, 311);
+  assert.equal(result.legacy.targetLineVisible, true, "legacy fallback must still locate the source line");
+  assert.deepEqual(result.denied.permissions, ["fs.read"]);
+  assert.deepEqual(result.denied.enableCalls, ["pi.file-manager"]);
+  assert.equal(result.staleIgnored, true, "late results must not alter the next session");
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

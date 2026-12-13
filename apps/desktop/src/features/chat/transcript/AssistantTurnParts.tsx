@@ -5,6 +5,7 @@ import type { AssistantTurnPart } from "../../../lib/assistant-turns";
 import type { SubagentOutcome, SubagentTiming } from "../../../lib/subagent-topology";
 import { useAppStore } from "../../../stores/app-store";
 import { TranscriptProse } from "./TranscriptProse";
+import { TranscriptImageGallery } from "./transcript-image-gallery";
 import { useSmoothText } from "../../../hooks/useSmoothText";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { GenUiCards } from "../gen-ui/GenUiCard";
@@ -39,7 +40,7 @@ const SmoothMessageBubble = memo(function SmoothMessageBubble({ message, streami
       className={`message-bubble assistant-turn-fragment${streaming ? " streaming" : ""}${showCursor ? " smooth-cursor" : ""}`}
       data-message-id={message.id}
     >
-      {genUi.content ? <TranscriptProse source={genUi.content} streaming={streaming} /> : null}
+      {genUi.content ? <TranscriptImageGallery><TranscriptProse source={genUi.content} streaming={streaming} /></TranscriptImageGallery> : null}
       <GenUiCards references={genUi.references} sessionId={sessionId} remote={remote} />
       {message.outputTruncated ? (
         <p className="message-output-notice" role="status">{t("chat.outputTruncated")}</p>

@@ -78,6 +78,11 @@ test("terminal notifications flow from host completion to the renderer", () => {
   assert.doesNotMatch(changedHandler, /selectSession|openNotification/);
 });
 
+test("task notifications leave the Dock and taskbar icons unbadged", () => {
+  const shellBadgeWrites = mainSource.match(/\b(?:setBadgeCount|setOverlayIcon|setBadge)\s*\(/g);
+  assert.deepEqual(shellBadgeWrites ?? [], []);
+});
+
 test("the visible chat session suppresses durable task notifications", () => {
   assert.match(mainSource, /shouldCreateTaskNotificationPolicy/);
   assert.match(mainSource, /viewingSessionId: getViewingSessionId\(\)/);
@@ -87,7 +92,7 @@ test("the visible chat session suppresses durable task notifications", () => {
   assert.match(mainSource, /"did-start-loading"[\s\S]*windowState\.notificationViewingSessionId = null/);
   assert.match(mainSource, /"render-process-gone"[\s\S]*windowState\.notificationViewingSessionId = null/);
   assert.match(appSource, /page === "chat" \? activeSessionId \?\? null : null/);
-  assert.match(appSource, /setNotificationViewingSession\(viewingSessionId\)/);
+  assert.match(shellRuntimeSource, /setNotificationViewingSession\(viewingSessionId, !settingsOpen\)/);
 });
 
 test("restoring the focused chat acknowledges its session outcome", () => {

@@ -48,6 +48,8 @@ that contract and the current implementation.
 |---|---|---|---|
 | Plugin panel | 插件面板 | The isolated HTML entry named by `manifest.ui.panel`, opened in a separate `BrowserWindow` with the `ui.panel` permission. A floating widget is a panel placement, not a renderer extension. | [Spec 03](03-plugin-api.md) |
 | Work panel view | 工作面板视图 | A `contributes.views` HTML surface docked in the application work panel. It uses the same panel bridge and isolation policy as detached plugin panels. | [Spec 03](03-plugin-api.md) |
+| Context card | 会话上下文卡片 | A host-rendered group of structured items associated with the selected local session, distinct from a plugin page. | [Spec 03](03-plugin-api.md#local-session-context-cards) |
+| Inline list | 内嵌列表 | A context card presentation whose admitted rows remain reachable by scrolling in the card. | [Spec 03](03-plugin-api.md#local-session-context-cards) |
 | UI slot | UI 插槽 | A host-defined mount point where a renderer extension registers a component with `pi.slots.register`. It belongs to the host document, unlike an isolated HTML view. | [Spec 13](13-plugin-permissions-matrix.md) |
 | Composer | 消息输入框（Composer） | The chat input surface that holds the draft and attachments. Distinguish a user-invoked composer transform from an Agent tool or automatic message submission. | [Spec 03](03-plugin-api.md) |
 

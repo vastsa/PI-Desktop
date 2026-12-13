@@ -34,6 +34,12 @@ Session Orchestrator keeps the legacy `workers` field beside the new host-backed
 `false` for a `createdBySession`, `createdSessions`, `currentTask.senderSession`, or
 `recentExchanges[].peer` reference whose session row is deleted or absent.
 
+## Amendment: expand the creation-link window
+
+Status and discovery now return up to 100 live children per creator. The former
+eight-link limit hid valid workers created across multiple runs. The discovery
+window, access rules, ordering, and persistence are unchanged.
+
 ## Consequences
 
 - Any existing Agent session is a discoverable collaboration target.

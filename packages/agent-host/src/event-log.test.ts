@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EventHub, EventStream } from "./event-log.js";
 import { RacpError } from "./errors.js";
@@ -159,5 +159,51 @@ describe("EventHub", () => {
     events.publish(draft("item.completed", "s1"));
     expect(received).toEqual(["session.created"]);
     expect(events.hostStream().lastSequence).toBe(1);
+  });
+
+  describe("retention while idle", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("expires a quiet session's events once they leave the window", () => {
+      const clock = new FixedClock();
+      const events = new EventHub({ clock, ids: new SeqIds(), limits: { replayWindowMs: 60_000 } });
+      events.publish(draft("item.completed", "s1"));
+      events.publish(draft("item.completed", "s1"));
+      events.publish({ scope: "host", revision: 0, kind: "session.created", payload: {} });
+      const cursor = { epoch: events.stream("s1").epoch, sequence: 1 };
+      events.startExpiring();
+
+      clock.current += 30_000;
+      vi.advanceTimersByTime(60_000);
+      expect(events.stream("s1").oldestRetained).toBe(1);
+
+      clock.current += 30_001;
+      vi.advanceTimersByTime(60_000);
+      expect(events.stream("s1").oldestRetained).toBeNull();
+      expect(events.hostStream().oldestRetained).toBeNull();
+      expect(events.stream("s1").replay(cursor)).toEqual({ status: "resync", reason: "evicted" });
+      expect(events.publish(draft("item.completed", "s1")).sequence).toBe(3);
+
+      events.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("forgets a deleted session; the same id starts a new epoch", () => {
+      const events = hub();
+      events.publish(draft("item.completed", "s1"));
+      events.publish(draft("item.completed", "s2"));
+      const before = events.stream("s1").cursor();
+      events.forget("s1");
+      const after = events.stream("s1");
+      expect(after.epoch).not.toBe(before.epoch);
+      expect(after.oldestRetained).toBeNull();
+      expect(after.replay(before)).toEqual({ status: "resync", reason: "epoch" });
+      expect(events.stream("s2").oldestRetained).toBe(1);
+    });
   });
 });

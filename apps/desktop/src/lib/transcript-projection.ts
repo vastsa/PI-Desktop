@@ -1,4 +1,5 @@
-import type { ContextCompactionMark, UiMessage } from "@pi-desktop/shared";
+import type { UiMessage } from "@pi-desktop/shared";
+import type { TranscriptCompactionMark } from "./transcript-compaction";
 import {
   buildTranscriptEntries,
   messageThinking,
@@ -38,16 +39,16 @@ type MessageShape = {
 type ProjectionState = {
   source: ReturnType<typeof getSessionMessageSnapshot>;
   messages: UiMessage[];
-  compactions: readonly ContextCompactionMark[];
+  compactions: readonly TranscriptCompactionMark[];
   projection: TranscriptProjection;
   locations: Map<string, Location[]>;
   visiblePositions: Map<string, number>;
 };
 
-const NO_COMPACTIONS: readonly ContextCompactionMark[] = [];
+const NO_COMPACTIONS: readonly TranscriptCompactionMark[] = [];
 const shapes = new WeakMap<UiMessage, MessageShape>();
 const owners = new WeakMap<object, ProjectionState>();
-const snapshots = new WeakMap<UiMessage[], WeakMap<readonly ContextCompactionMark[], TranscriptProjection>>();
+const snapshots = new WeakMap<UiMessage[], WeakMap<readonly TranscriptCompactionMark[], TranscriptProjection>>();
 
 function shape(message: UiMessage): MessageShape {
   const cached = shapes.get(message);
@@ -211,7 +212,7 @@ function incremental(state: ProjectionState, messages: UiMessage[], source: Proj
  */
 export function getTranscriptProjection(
   messages: UiMessage[],
-  compactions: readonly ContextCompactionMark[] = NO_COMPACTIONS,
+  compactions: readonly TranscriptCompactionMark[] = NO_COMPACTIONS,
 ): TranscriptProjection {
   const cached = snapshots.get(messages)?.get(compactions);
   if (cached) return cached;

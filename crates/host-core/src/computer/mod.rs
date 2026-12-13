@@ -23,6 +23,11 @@ mod macos;
 pub mod policy;
 #[cfg(test)]
 mod tests;
+pub mod uid;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::declare_process_awareness;
 
 use std::time::{Duration, Instant};
 

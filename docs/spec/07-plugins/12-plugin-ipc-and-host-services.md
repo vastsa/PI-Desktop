@@ -74,7 +74,19 @@ registrations, rather than the conceptual services above, define what is callabl
 - `plugin/services` ✅ — resident service status (`starting` | `running` |
   `stopped` | `failed`) plus the restart count, for the Plugins page chips
 - `plugin/views`
-- `plugin/view/open`
+- `plugin/contextCards/read` — main shell only, `sessionId` → validated groups
+  with localized titles, complete row lists, preview counts and opaque generations
+- `plugin/contextCards/action` — main shell only, `{ sessionId, pluginId, id,
+  generation, itemId? }` → void. Accepts no action name or payload; Electron
+  derives the exact callback message. Both channels bypass remote routing.
+- `plugin/view/open` — optional `requestId` accompanies `location`: a non-empty
+  string of at most 256 characters. Distinct ids execute distinct opens even
+  for the same path; duplicate delivery is idempotent. Cold views receive
+  `piViewOpen`/`piViewOpenRequestId`; live views receive `view:open` with
+  `{ path, requestId? }`. Omitted ids preserve legacy path deduplication.
+  Retained tab receipts prevent state restoration from replaying consumed
+  requests; stale completions cannot consume a newer request. No permission,
+  activation-scope, sender or placement check is bypassed by request identity.
 - `plugin/view/close`
 - `plugin/view/setBounds`
 - `plugin/view/setVisible`
@@ -159,6 +171,23 @@ view of an enabled, registered File Manager with `ui.view` and `fs.read`, a
 matching workspace, and a path contained by a local folder of the selected
 session's project. The action inserts a draft reference. Sending the draft
 uses normal tool permissions.
+
+The same eligible docked File Manager view also receives
+`pluginBridge.startComposerFileDrag({ workspace, path })`. Preload accepts it
+during a trusted native `dragstart` and writes an opaque token to the drag's
+data transfer. A drop handled by the Composer's main frame consumes that token
+once. Starting another drag does not replace an unexpired token. Main purges
+expired tokens on drag start and keeps at most eight, evicting the oldest if
+the limit is reached. Main rechecks the visible view, live registry version,
+project and session against Host storage, and admits only regular files
+contained in the local project of a non-isolated, non-remote session. This
+adds the standard metadata-only whole-file card to the active draft.
+The drag is bound to the session selection at drag start; leaving that
+selection invalidates it even if the user returns before a pending check ends.
+If the file or project becomes unavailable before the reference is stored,
+the drop is ignored.
+If the drop target changes while Main stores the reference, Main discards the
+unclaimed record only if its path still resolves to the original record path.
 
 ## 4.1 Events (host → plugin process)
 
@@ -264,6 +293,9 @@ audit-operation names for the device service: `audio.input.open` /
   `webContents` identity copies that id before the window is destroyed; the
   `closed` handler must not read `webContents` on a destroyed window, or the
   host surfaces an uncaught `TypeError: Object has been destroyed`.
+- When Electron destroys a docked view's page during shutdown, release its
+  sender registration and remove its cached surface even if the view no longer
+  exposes `webContents`. Explicit close still closes live pages.
 - Bridge identity belongs to the page, not to the host's list of open surfaces: a
   panel window or a docked view registers its plugin before the document loads and
   releases it only when that page is gone, so a call that arrives while the host is
@@ -382,3 +414,8 @@ includes the absolute `SKILL.md` location and a sentence naming its parent
 directory, so relative references such as `references/foo.md` and `SECRET.md`
 resolve against the document that was actually loaded. The catalog remains
 unchanged and carries no path metadata.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.

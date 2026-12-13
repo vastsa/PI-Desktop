@@ -8,6 +8,75 @@ in private plugin settings, and refreshes an active theme without selecting a
 new theme or reloading the renderer. It never accepts stylesheet text, URLs,
 selectors, images, fonts, or arbitrary property names.
 
+## Local session context cards
+
+Declare `contributes.contextCards` and request `ui.contextCards`. Export these
+operation hooks from the ordinary plugin main module, not a renderer entry:
+
+```ts
+type CardItems = (input: { id: string; sessionId: string; locale: string }) =>
+  PluginContextCardItem[] | Promise<PluginContextCardItem[]>; // onContextCardItems
+type CardAction = (input: { id: string; sessionId: string; action: string; itemId?: string; locale: string }) =>
+  void | Promise<void>; // onContextCardAction
+```
+
+The first hook returns the complete group, in display order, not a preview or
+an envelope. Each row has exactly `id`, `title`, and optional `detail`, `status`
+(`running`, `completed`, `failed`, `idle`), `onSelect`, `additions`, `deletions`,
+and `value`. Counts are nonnegative safe integers; value is text ≤256 UTF-8 bytes. Row IDs are unique
+within a group and match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`. `onSelect` and
+manifest `onAction` match `[A-Za-z][A-Za-z0-9_-]{0,63}`. Titles are nonblank
+single-line text ≤256 UTF-8 bytes; detail is text ≤1,024 UTF-8 bytes. At most
+100 rows and 64 KiB of JSON per group. Return `[]` for no records. Text is
+literal: neither HTML nor Markdown is interpreted.
+
+One shell read gathers up to 32 groups in ascending order (ties: plugin ID,
+then group ID) from ready, granted plugins active in the selected local session's
+project and the current workspace. Remote sessions/projects and native-pi
+history are not queried. Unavailable, malformed or timed-out groups are omitted
+individually, not partially truncated; the entire response is capped at 256 KiB.
+The read timeout is 1.2 s per hook, in parallel; actions have 3 s. Return
+values from action hooks are discarded. The plugin receives only the fields
+shown above, never credentials, a project path, message bodies or other rows.
+
+For a nonempty group with manifest `onAction`, **All** invokes that action
+directly (no `itemId` and no host list dialog). Use it to open the plugin's
+full view. Omit `onAction` to retain the host's list dialog when rows overflow
+the preview.
+
+An `inlineList` displays every admitted row in one scroller without **All**.
+The host preserves source order within the running and non-running tiers and
+does not look up native session status from third-party row IDs. Set
+`maxVisibleRows` (3–8 in half-row steps; default 5.5) and `rowStyle`:
+
+- `compact` (default): title, detail, and status in a compact layout.
+- `collaboration`: relationship detail with a branch marker and status badge.
+- `fileChange`: file label, source detail, and optional additions/deletions.
+- `activity`: two-line activity with optional value (e.g. elapsed time).
+- `checklist`: a read-only status marker; row clicks are still plugin callbacks.
+- `keyValue`: a label and a literal value, with optional supporting detail.
+
+Inline groups with `onAction` retain a separate complete-destination button.
+Leave these fields out for older Desktop hosts; strict old validators reject
+unknown manifest keys. No layout grants access to session data or custom code.
+
+Only a click on the exact row from the last successful read sends its `onSelect`
+and `itemId`. These are plugin-local messages, not host commands.
+A callback still needs the existing permissions for any other work it performs.
+Refresh, scope changes, selection changes and plugin/window reload invalidate
+the grant. A hook that opens another session may finish normally; its reply
+cannot update that new session. An action timeout is not proof that no side
+effect occurred; do not retry automatically.
+
+After a durable write, a process plugin may call
+`pi.ui.refreshContextCard(cardId, sessionId)` with its own declared card and
+the affected local session. This is a refresh hint, not a push payload or a
+request to open the card. The host requires `ui.contextCards`, validates the
+selected session and both project scopes, coalesces bursts, and drops hints
+when the selection, registration, or scope no longer matches. The shell
+pulls a fresh bounded snapshot; only newly admitted item IDs can qualify for
+automatic reveal, which remains a shell decision.
+
 ## 1. Design principles
 
 1. Small and stable
@@ -48,6 +117,7 @@ type PluginAppearance = {
   theme: string        // raw preference: "light" | "dark" | "system" | "plugin:<pluginId>:<themeId>"
   base: "light" | "dark" | "system"  // palette the preference resolves to
   locale: string       // active language tag (e.g. "en", "zh-CN")
+  fontScale?: number   // host Appearance type scale (1 = default); absent on older hosts
   pluginTheme: { id: string; base: "light" | "dark"; css: string } | null
 }
 ```
@@ -57,6 +127,12 @@ receive live updates on the `appearance:changed` event (below). Plugin processes
 receive the same event on `pi.events`. On hosts older than the channel, the call
 rejects with `UNSUPPORTED`; panels should fall back to the OS preference and
 their own in-panel choice.
+
+`fontScale` is the host's Appearance type scale (D343 / ADR 0180). A docked
+plugin view page is already zoomed by that factor by the host, so a plugin must
+**not** multiply its CSS font sizes or page zoom by it — the same content would
+be scaled twice. Read it only where the surface needs a number instead of CSS:
+canvas, PDF, image, or another non-CSS coordinate space.
 
 `app.getLocale` is the same language tag as `getAppearance().locale`. Plugin-owned
 UI (panels, views, widgets, settings destinations, toasts, runtime command titles)
@@ -328,7 +404,11 @@ pi.ui.revealView(input?: {
 }): Promise<void>
 ```
 
-Requires `ui.view`, like the view itself. The host resolves the view and refuses
+Requires `ui.view`, like the view itself. Only work panel views
+(`placement` absent or `workPanel`) are revealable: sidebar pages are left out
+before the view is resolved, so omitting `viewId` still works for a plugin with
+one work panel view and any number of sidebar pages, and naming a sidebar page
+rejects with `NOT_FOUND`. The host refuses
 a `viewId` that does not name exactly one declared view (`NOT_FOUND` when the
 plugin declares none or the name is unknown, `INVALID_ARGUMENT` when the plugin
 declares several and the call names none). `location` is capped at 8 KiB.
@@ -988,6 +1068,7 @@ type SpawnInput = {
   task: string
   title?: string
   modelKey?: string
+  thinkingLevel?: ThinkingLevel
   notifyOnCompletion?: boolean
   idempotencyKey?: string
 }
@@ -1004,8 +1085,17 @@ type ResultInput = { sessionId: string; messageId?: string; turnId?: string }
 type CancelInput = { sessionId: string; messageId?: string }
 ```
 
-`spawn` returns a real durable target `sessionId` and host delivery
-`messageId`. `send` addresses an existing Session ID in either direction and
+`spawn` returns a real durable target `sessionId`, host delivery `messageId`,
+and the effective `modelKey` and `thinkingLevel` read back from the newly
+created session. Omitting `thinkingLevel` preserves the source session's
+existing inherited value. An explicit canonical level is validated against the
+selected model's enabled `thinkingLevels` by the host before the session is
+created; `off` is valid for any model, while unsupported reasoning levels are
+rejected with `UNSUPPORTED_THINKING_LEVEL` rather than clamped or substituted.
+The error uses JSON-RPC invalid-params code `1002` and carries the same stable
+`errorCode` in `data`.
+The level is stored before the first task can run and is reported by `status`.
+`send` addresses an existing Session ID in either direction and
 reuses that session's project, model, context, and permission configuration;
 `messageId` identifies one delivery and is never a worker identity. `status`
 and `result` are bounded projections and do not load a full transcript.
@@ -1044,11 +1134,13 @@ settles, including a delivery fenced as `interrupted` by an application restart.
 A completion receipt is promoted in the target session's turn queue, so a busy
 target runs it at the next turn boundary ahead of input the user queued earlier
 (ADR 0265); it is never injected into another session's running turn. Its content
-is a readable report — a `Sub-session report` line, then `Session:`, `Status:`,
-`Delivery:`, a `Report:` section with the worker's final text, and `Error:` when
-the run failed — not an encoded envelope. A `send` may ask for the same treatment
-with `delivery: "immediate"`; the default `queue` appends behind whatever the
-target already queued.
+is a readable section with the worker's title, terminal status, and any nonempty
+report or failure reason. It has no JSON envelope, empty error field or transport
+IDs. Compatible completions still queued for the same recipient may be delivered
+as one message and turn, in arrival order; each original receipt and delivery
+remains identifiable in the Host ledger. Once claimed, a batch is immutable.
+An explicit `send` may request priority with `delivery: "immediate"`, but is
+never batched; the default `queue` appends behind already queued input.
 
 The callback is session data, not a new user authorization, and completion
 messages do not trigger another callback.
@@ -1166,12 +1258,26 @@ history and CDP; session-scoped metadata restores the side-panel tabs without
 opening a collapsed panel. Closing a tab/session, disabling the plugin, window
 destruction or app shutdown releases the relevant pages. No restart DOM recovery
 or cross-session page sharing is introduced.
+A hidden page that nobody has used for 30 minutes also releases its guest: the
+sweep skips the selected page, a page with an agent call in flight, a page of a
+conversation whose turn is running, and a loading or audible page. The tab keeps
+its URL, last state and mute choice. Selecting the tab reopens it in view; the
+next agent call reopens it hidden before running, and back, forward or reload
+reopen it. A reopened page loses scroll position, unsaved input, script state
+and history; cookies and storage persist
+([idle page release](../../adr/browser-idle-page-release.md)).
 Hidden guests are parked in a lazy, invisible sandboxed backing window, keeping
 Chromium's input/capture widget connected without a visible window or native focus.
 The same view moves back to the side panel on show; closing the last parked page
 releases the backing window. Host-only focus emulation and page-relative target
 coordinates do not expand raw-CDP permissions. Pointer/capture work pins the
 viewport per page, temporarily disables throttling and restores it on completion.
+Host Browser operations never enable the page-observable `Runtime` domain:
+`evaluate`, `click` and `fill` call `Runtime` methods directly, and `console`
+reads the `Console` domain, which also replays messages the current document
+logged before the first attach. The console-timing check that anti-debugging
+pages use to close their own tab therefore does not see the host (#2599). A plugin that
+sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
@@ -1571,9 +1677,12 @@ Delivered today:
   first push.
 - `plugin:settingsChanged` is delivered after edits from the generated Plugins
   settings UI.
-- `appearance:changed` — payload is `PluginAppearance`, sent whenever the app
-  palette or language changes, so a plugin process can relabel live the same way
-  an open panel does (ADR 0280).
+- `appearance:changed` — payload is `PluginAppearance`, sent when that payload
+  actually changes: the palette (preference, contributed theme, or the OS
+  light/dark under `system`), the app language, or the Appearance type scale in
+  `fontScale`. A settings write that touches none of those sends nothing, so a
+  plugin process can relabel and rescale live the same way an open panel does
+  (ADR 0280).
 - `session:modelChanged` — `{ sessionId, modelKey, thinkingLevel }`, sent after
   a successful `session.configure` that changes provider, model, or thinking
   level.
@@ -1688,6 +1797,65 @@ Detached panel pages using the current chrome contract declare
 for normal-flow top spacing. The host preserves that page-owned spacing. A
 page without the marker remains supported through the legacy additive offset.
 
+### 6.0 View placement and scope
+
+`views[].placement` chooses where a view lives. `workPanel` (the default) is a
+tab of the right-hand work panel. `sidebar` is an entry in the left navigation,
+next to New task / Scheduled tasks / Plugin market, that opens the view as a
+full page in the center area; the host draws that page's header (icon, title,
+plugin name), and a sidebar view is never offered as a work panel tab.
+
+Sidebar entries follow the built-in destinations in the host's view order;
+their tooltip names the plugin, so two plugins' same-named views stay apart,
+and a long list scrolls inside its own group. A sidebar page is a navigation
+route:
+
+- opening it records a history entry with the view, so back / forward reopen
+  the same plugin page; activating the open entry again goes back, like the
+  marketplace entry, and returning to the conversation keeps its draft, work
+  panel, and selection (no new conversation is created).
+- a page whose view is no longer offered (plugin disabled or uninstalled, view
+  grant revoked, plugin not active in the current project) returns to the
+  conversation and leaves the history, so back / forward cannot reopen it.
+- Settings, search, and blocking dialogs hide the native page while open and
+  restore it when they close. A page that fails to load shows a retry action.
+- the work panel is hidden while a plugin page is open; it reappears unchanged
+  on return.
+
+A sidebar view cannot set `acceptsTranscriptSelection`, takes no `location`
+(`piViewOpen` with one rejects with `INVALID_ARGUMENT`), and is not a
+`pi.ui.revealView` target.
+
+`views[].scope` chooses how many pages a view has. It is independent of
+placement:
+
+| scope | pages | entry URL parameters |
+| --- | --- | --- |
+| `global` (default) | one for the app | none — the URL is exactly what it was before scopes existed |
+| `project` | one per local project | `piViewScope=project`, `piProjectPath` |
+| `session` | one per local conversation | `piViewScope=session`, `piSessionId`, `piProjectPath` |
+
+The host derives the page from the conversation the request names (or the
+current project when none is selected); a plugin cannot address another
+project's or conversation's page. A project or session view cannot open without
+a local project / conversation: the work panel tab shows its load-failure
+state, and a sidebar page shows an "open a project / conversation" empty state.
+Remote projects and conversations have no scoped pages.
+
+Switching conversations re-targets a view only when its page changes:
+
+- a `project` view that is on screen stays attached, and is neither replaced nor
+  reloaded, when the user switches to another conversation of the same project;
+  the incoming conversation's panel opens on that view (adding its tab if it
+  never had one). Switching to another project shows that project's page.
+- a `session` view shows the incoming conversation's own page.
+- a `global` view keeps the per-conversation tab behavior it always had.
+
+Pages are kept with the same LRU budget as other docked views. A session page
+is released when its conversation is deleted, project and session pages are
+released when their project is removed, and all of a plugin's pages are
+released when it is disabled, reloaded, or uninstalled.
+
 ### 6.1 Floating widgets
 
 A manifest may declare `"ui": { "shape": "widget" }`. The panel then opens as a
@@ -1721,7 +1889,9 @@ travels as the view entry URL's `piViewOpen` query parameter, and once the
 document has finished loading it arrives as the `view:open` event. A location
 that reaches the host before the first load restarts the load instead, and a
 view that is already loaded is never navigated, so unsaved work inside a plugin
-is not discarded; re-opening the same location does nothing. The payload is
+is not discarded. Explicit opens carry an optional request identity: distinct
+ids deliver even for the same path; a repeated id is idempotent. Legacy calls
+without an id retain path deduplication. The payload is
 opaque to the host — each plugin decides what its `location` means — and it
 needs no permission and adds no SDK method.
 
@@ -1762,16 +1932,26 @@ channels, not general host bridge APIs.
 sends the same events to detached panel windows and to docked work-panel views.
 Delivered today:
 
-- `appearance:changed` — payload is the `PluginAppearance` above, sent whenever
-  the app's palette or language changes, so a panel can restyle and relabel live.
+- `appearance:changed` — payload is the `PluginAppearance` above, sent when it
+  actually changes: palette, language, or the Appearance type scale
+  (`fontScale`); an unrelated settings write sends nothing. A panel restyles and
+  relabels live, and redraws its non-CSS surfaces (canvas, PDF, image) with the
+  new `fontScale`. Do not multiply page CSS by it: the host already zoomed the
+  page.
 - `workspace:changed` — payload is the `workspace.get()` object or `null`,
   sent when the open project changes: the primary `path` and `name`, plus
   `projectId` and `roots` when the folder belongs to a project group
   (ADR 0263).
 - `view:open` (docked work-panel views only; a detached `ui.panel` window never
-  receives it) — payload is `{ path: string }`, the location the host asked this
-  view to show. A view created with a location already carried it in its entry
-  URL; this event delivers a later one.
+  receives it) — payload is `{ path: string; requestId?: string }`. A cold
+  entry carries the path in `piViewOpen` and its optional id in
+  `piViewOpenRequestId`. Treat different ids as distinct requests, including
+  identical paths; deduplicate repeated ids, not their paths. Without an id,
+  retain legacy path deduplication. Ids are non-empty and at most 256 characters.
+  The host consumes identified requests in their owning tab, so ordinary
+  remounts and A-to-B-to-A session switches do not replay delivered commands.
+  A plugin recreation may restore the last subject into a new page; a live
+  page is never navigated to execute an open.
 - `view:selection` — payload is `{ sessionId: string; text: string }`. A view
   with `acceptsTranscriptSelection: true` receives this only when the user
   selects its item in the transcript menu. Register the listener in the
@@ -1875,3 +2055,8 @@ Renderer ES modules may import `react/jsx-runtime` or
 its runtimes alongside `react`, `react-dom`, and `react-dom/client`, before
 evaluating plugin entries. This keeps compiled JSX, hooks and context on the
 host React instance in production and development builds.
+
+A renderer may set optional `restoreOnly: true` when ensuring a consumed tab
+surface. Main validates this as a boolean. The retained location and request id
+initialize a newly created page, but do not deliver a command to an existing
+page. This prevents A-to-B-to-A navigation from replaying consumed requests.

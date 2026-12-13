@@ -67,7 +67,10 @@ export function useSessionHoverCard() {
     const onVisibility = () => {
       if (document.hidden) hide();
     };
-    window.addEventListener("scroll", hide, true);
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest(".sidebar-session-hover-card"))) hide();
+    };
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", hide);
     window.addEventListener("pointerdown", hide);
     window.addEventListener("keydown", onKey);
@@ -75,7 +78,7 @@ export function useSessionHoverCard() {
     return () => {
       cancelDismiss();
       cancelPending();
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", hide);
       window.removeEventListener("pointerdown", hide);
       window.removeEventListener("keydown", onKey);

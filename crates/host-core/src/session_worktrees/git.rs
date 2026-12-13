@@ -189,6 +189,15 @@ impl GitRunner {
         })
     }
 
+    /// A passive local read must not fetch missing objects from a partial clone.
+    pub(super) fn history_command(&self, root: &Path, args: &[&str]) -> Command {
+        let mut command = self.command(Location::WorkTree(root), args);
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+        command
+    }
+
     fn command(&self, location: Location<'_>, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
         match location {

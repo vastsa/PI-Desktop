@@ -15,6 +15,7 @@ import { TOOL_ACTIVATION_SECTION, toolDeclarationPolicy, toolActivationSection, 
 import { orderSystemRows, SystemTranscriptJournal } from "./system-transcript-journal.js";
 import { planWorkspaceRequiredResult } from "./plan-workspace-error.js";
 import { accountModelStream } from "./request-usage.js";
+import { IdleCacheWarming } from "./idle-cache-warming.js";
 import { modeToolDenial, retainModeToolDeclaration, withModeExecutionGuard } from "./mode-tool-access.js";
 import { restoreHostedSearchReplay } from "./hosted-search-replay.js";
 import { requestExtensionUi } from "./extensions/ui-request.js";
@@ -31,7 +32,7 @@ import { createSessionCodemodeTool } from "./codemode/session.js";
 import { scheduledToolParameters, scheduledToolDescriptions } from "./scheduled-tools.js";
 import { withPiFileOpToolNames } from "./pi-file-ops.js";
 import { remoteMutationIdentity } from "./remote-workspace.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import {
   settledDelegationMessage,
@@ -59,7 +60,9 @@ import {
 } from "@earendil-works/pi-agent-core";
 import {
   cleanupSessionResources,
+  getCacheWarmingRequestOptions,
   isContextOverflow,
+  normalizeContext,
   getCurrentTools,
   getToolStateChanges,
   toToolDeclaration,
@@ -139,6 +142,7 @@ import {
   normalizeAskToolOption,
   normalizeSubagentName,
   proposalKindForMode,
+  SUBAGENT_THINKING_LEVELS,
   resolveSubagentToolNames,
   splitInlineContent,
   subagentModelKey,
@@ -232,6 +236,8 @@ import {
 } from "./context-budget.js";
 import { PathMutex } from "./path-lock.js";
 import { DelegationChainRegistry } from "./delegation-chain.js";
+import { retainedTailForContext } from "./checkpoint-retained-tail.js";
+import { readArchivedTaskRows } from "./session-history-archive.js";
 import {
   extractReadFiles,
   isReadOnlyToolName,
@@ -274,6 +280,10 @@ import {
   type ModeGateRunResult,
 } from "./modes/complete-stage-tool.js";
 import { createHostModeArtifactReader } from "./modes/mode-artifact-reader.js";
+import {
+  GOAL_CHECKPOINT_TOOL_NAME,
+  createGoalCheckpointTool,
+} from "./modes/goal-checkpoint-tool.js";
 import type { ModeArtifactReader } from "./modes/stage-brief.js";
 import { agentThinkingLevel, clampThinkingLevel, omitThinkingModel } from "./thinking-level.js";
 import {
@@ -283,7 +293,9 @@ import {
 } from "./reasoning-replay.js";
 import { genericModelConfig, visionFromModelConfig } from "./model-capabilities.js";
 import type { ProjectInstructions } from "./project-instructions.js";
+import { matchesCacheWarmingInstructions } from "./cache-warming-instructions.js";
 import { projectInstructionsPrompt } from "./project-instructions-prompt.js";
+import { ProjectInstructionUpdates } from "./project-instruction-updates.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
 import { projectMemoryPrompt } from "./project-memory-prompt.js";
 import {
@@ -315,13 +327,13 @@ import {
 import {
   CHECKPOINT_TRUNCATION_MARKER,
   COMPACTION_RETAINED_TAIL_SHAPE,
-  replayRetainedTail,
   selectRecentTail,
 } from "./compaction-tail.js";
 import {
   mergeProviderHeaders,
   providerHeadersEqual,
   withProviderHeaders,
+  withProviderHeadersFetch,
 } from "./provider-headers.js";
 import {
   captureProviderResponse,
@@ -344,6 +356,11 @@ import {
 } from "./context-calibration.js";
 
 import { rebuildNodeNetworkTransport } from "./node-proxy.js";
+import {
+  rejectConflictingAliasedParams,
+  requireAliasedParams,
+  TOOL_PARAM_ALIASES,
+} from "./tool-param-aliases.js";
 import {
   createProviderTransportHealth,
   explainsProviderFetchFailure,
@@ -372,6 +389,7 @@ export type RuntimePromptAttachment = Omit<AgentPromptAttachment, "kind"> & {
 
 export type RuntimePrompt = {
   text: string;
+  cacheWarmingEligible?: boolean;
   /** Trusted Main delivery, already recorded as a tool row. */
   backgroundCompletion?: UiMessage;
   /** Explicit user selection, resolved against the host-provided tool catalog. */
@@ -1157,8 +1175,12 @@ export type AgentRuntimeOptions = {
   /** Persisted transcript to seed the agent with (session isolation: each
    * session's agent carries only its own history). */
   history?: UiMessage[];
+  /** Restore overflow is explicit and must checkpoint before a model request. */
+  /** Older delegation history remains on disk until a task tool needs it. */
+  archivedHistory?: boolean;
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
+  checkpointAnchorIndex?: number;
   compactionSettings?: ContextCompactionSettings;
   /**
    * Which compaction family to use. Tests set it explicitly; production reads
@@ -1342,46 +1364,6 @@ type CheckpointBuildFailure = {
 
 type CheckpointBuild = CheckpointBuildSuccess | CheckpointBuildFailure;
 
-function compactionRetentionMode(details: unknown): CompactionRetentionMode {
-  // Checkpoints written before the task-boundary fix did not record whether
-  // their retained users belonged to an in-progress turn. Treat those
-  // records as active, but still reduce them to one latest user message so a
-  // restart cannot restore a sequence of executable-looking old requests.
-  return isRecord(details) && details.retainedTailMode === "completed_turn"
-    ? "completed_turn"
-    : "active_turn";
-}
-
-/**
- * The messages a stored checkpoint replays as real context after its summary.
- *
- * A checkpoint that recorded {@link COMPACTION_RETAINED_TAIL_SHAPE} keeps the
- * whole window it stored: it is a failed compaction's only record of the range
- * behind it, so narrowing the tail back to one user message would reinstate
- * exactly the amnesia the window fixes (#827). Records written before that
- * marker existed — and every successful checkpoint — keep the older
- * normalization: at most the latest user message, and none at all once the turn
- * is complete, so a restart cannot restore a sequence of executable-looking old
- * requests.
- */
-function retainedTailForContext(
-  value: unknown,
-  details?: unknown,
-): AgentMessage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  if (
-    isRecord(details) &&
-    details.retainedTailShape === COMPACTION_RETAINED_TAIL_SHAPE
-  ) {
-    return replayRetainedTail(value) ?? [];
-  }
-  const messages = value
-    .filter(isRecord)
-    .filter((message) => message.role === "user") as unknown as AgentMessage[];
-  if (compactionRetentionMode(details) === "completed_turn") return [];
-  const latestUser = messages.at(-1);
-  return latestUser ? [latestUser] : [];
-}
 
 function safeJson(value: unknown): string {
   try {
@@ -1400,32 +1382,6 @@ const MAX_COMMAND_TIMEOUT_SECONDS = 21_600;
  * clamps to {@link MAX_COMMAND_TIMEOUT_SECONDS} (D273 / D329).
  */
 const MAX_ACCEPTED_COMMAND_TIMEOUT = 100_000_000;
-/**
- * Argument names models reach for instead of ours, mapped to the canonical
- * name. Every strong model has `file_path`/`query` burned in from pretraining
- * and sends them regardless of what the schema says, so the schema accepts both
- * spellings and {@link normalizeToolParams} folds the alias away before the
- * host sees the call (D273). Weaker models — issue #454 pinned longcat 2.0 —
- * reach for `filepath` / `filename` / `filePath` / `file` instead; folding
- * those the same way rescues the turn before the model gives up on the tool
- * and silently falls back to Bash.
- */
-const PATH_ARG_ALIASES = {
-  file_path: "path",
-  filepath: "path",
-  filePath: "path",
-  filename: "path",
-  fileName: "path",
-  file: "path",
-} as const;
-const TOOL_PARAM_ALIASES: Record<string, Record<string, string>> = {
-  Read: { ...PATH_ARG_ALIASES },
-  Write: { ...PATH_ARG_ALIASES },
-  Edit: { ...PATH_ARG_ALIASES },
-  BrowserPreview: { ...PATH_ARG_ALIASES },
-  Glob: { query: "pattern" },
-  Grep: { query: "pattern" },
-};
 const TOOL_OUTPUT_UPDATE_THROTTLE_MS = 100;
 const READ_ONLY_CORE_TOOLS = new Set(["Read", "Glob", "Grep"]);
 /**
@@ -1522,38 +1478,6 @@ function aliasParam(canonical: string) {
 }
 
 /**
- * Fails a call that named neither the canonical argument nor its alias. Without
- * this the now-optional canonical argument would reach the host as `undefined`
- * and surface as a confusing host-side error instead of a schema one.
- */
-function requireAliasedParams(toolName: string, params: unknown): void {
-  const aliases = TOOL_PARAM_ALIASES[toolName];
-  if (!aliases || !isRecord(params)) return;
-  for (const canonical of new Set(Object.values(aliases))) {
-    if (params[canonical] !== undefined) continue;
-    // A weaker model that keeps hitting this error gives up on the tool and
-    // silently switches to Bash (issue #454). Naming the accepted spellings and
-    // showing a minimal example lets the next call self-correct instead of the
-    // whole turn falling back to shell.
-    const acceptedAliases = Object.keys(aliases).filter(
-      (alias) => aliases[alias] === canonical,
-    );
-    const aliasHint =
-      acceptedAliases.length > 0
-        ? ` (the alias${acceptedAliases.length > 1 ? "es" : ""} ${acceptedAliases
-            .map((name) => `\`${name}\``)
-            .join(", ")} ${acceptedAliases.length > 1 ? "are" : "is"} also accepted)`
-        : "";
-    throw Object.assign(
-      new Error(
-        `Invalid arguments for ${toolName}: \`${canonical}\` is required${aliasHint}. Example: {"${canonical}": "..."}.`,
-      ),
-      { errorCode: "INVALID_ARGUMENT" },
-    );
-  }
-}
-
-/**
  * Folds aliased argument names onto the canonical ones and reads a Bash
  * `timeout` that arrived in milliseconds as seconds (D273). Both rewrites are
  * silent: the call succeeds as the model intended rather than costing a turn on
@@ -1577,8 +1501,9 @@ function normalizeToolParams(toolName: string, params: unknown): unknown {
   const next = { ...params };
   for (const alias of aliased) {
     const canonical = aliases![alias];
-    // The canonical spelling wins if a call carries both; either way the alias
-    // is dropped so the host and the transcript never see it.
+    // Differing spellings were rejected by rejectConflictingAliasedParams
+    // before execution; either way the alias is dropped so the host and the
+    // transcript never see it.
     if (next[canonical] === undefined) next[canonical] = next[alias];
     delete next[alias];
   }
@@ -1920,6 +1845,34 @@ export function isolatedWorkspaceGuidance(): string {
 }
 
 export class DesktopAgentRuntime {
+  private readonly idleCacheWarming = new IdleCacheWarming((waiting) =>
+    !this.disposed && !this.runCancelled && !this.turnHadError &&
+    (waiting ? this.agentActivity?.phase === "waiting-subagents" : !this.getStatus().isRunning)
+  );
+  private cacheWarmingEnabled = false;
+  private cacheWarmingTurnId?: string;
+  private cacheWarmingAttempt = 0;
+
+  setCacheWarmingForeground(foreground: boolean): void {
+    this.idleCacheWarming.setForeground(foreground);
+  }
+
+  setCacheWarmingEnabled(enabled: boolean): void {
+    if (this.cacheWarmingEnabled === enabled) return;
+    this.cacheWarmingEnabled = enabled;
+    if (!enabled) this.invalidateCacheWarming();
+  }
+
+  setCacheWarmingWaitAllowed(allowed: boolean): void {
+    this.idleCacheWarming.setWaitingAllowed(allowed);
+  }
+
+  invalidateCacheWarming(providerId?: string): void {
+    if (providerId !== undefined && providerId !== this.provider.id) return;
+    this.cacheWarmingAttempt++;
+    this.cacheWarmingTurnId = undefined;
+    this.idleCacheWarming.clear();
+  }
   private agent: Agent;
   private models: Models;
   private model: Model<Api>;
@@ -1974,6 +1927,8 @@ export class DesktopAgentRuntime {
   /** Transcript rows used to rebuild a resumed delegate's context (ADR 0279):
    * the seed history at launch plus every row this session's delegates emit. */
   private readonly transcriptHistory: UiMessage[];
+  private archivedHistory = false;
+  private archiveLoad?: Promise<void>;
   /** Row ids already in `transcriptHistory` from live delegate events, so a
    * retried stream appends once. */
   private readonly appendedDelegationRowIds = new Set<string>();
@@ -1992,6 +1947,8 @@ export class DesktopAgentRuntime {
    * authorization metadata local to the executor, never keyed by such ids. */
   private readonly delegateExecution = new AsyncLocalStorage<{
     owner: string; permission: SubagentPermission; worktreeKey?: string; writeScope?: readonly string[];
+    /** The turn that started the delegate; its Host permission ceiling governs the delegate's calls. */
+    turnId?: string;
   }>();
   /** Serializes same-path mutations across the parent and its delegates. */
   private writeLocks = new PathMutex();
@@ -2013,8 +1970,9 @@ export class DesktopAgentRuntime {
   /** Set only for an isolated session; see `RuntimeConfig.workspaceRoot`. */
   private workspaceRoot?: string;
   private commandShell: CommandShellOption;
-  private baseProjectInstructions?: ProjectInstructions;
+  /** The chain in the system prompt; later chains arrive as tool-result updates. */
   private projectInstructions?: ProjectInstructions;
+  private projectInstructionUpdates = new ProjectInstructionUpdates();
   /** Weak argument identity binds preparation to the exact validated call, without retained IDs. */
   private preparedPathToolArgs = new WeakMap<object, unknown>();
   private builtinTools = new WeakSet<AgentTool>();
@@ -2134,6 +2092,7 @@ export class DesktopAgentRuntime {
   private readonly systemJournal = new SystemTranscriptJournal();
   private composedSections: Record<string, string> = {};
   private activeCompaction?: ContextCompactionRecord;
+  private readonly restoredCheckpointAnchor?: { checkpointId: string; entryId: string };
   private compactionEnabled: boolean;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
@@ -2225,8 +2184,8 @@ export class DesktopAgentRuntime {
     // Remote workspaces are never isolated (ADR 0329).
     this.workspaceRoot = opts.remoteWorkspace ? undefined : opts.workspaceRoot?.trim() || undefined;
     this.customSystemPrompt = opts.customSystemPrompt;
-    this.baseProjectInstructions = opts.projectInstructions;
     this.projectInstructions = opts.projectInstructions;
+    this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
@@ -2239,7 +2198,19 @@ export class DesktopAgentRuntime {
     const runtimeApiKey = providerRequestKey(this.provider);
 
     this.transcriptHistory = [...(opts.history ?? [])];
-    this.fullEntries = this.historyToEntries(this.transcriptHistory, opts.compaction?.throughMessageId);
+    this.archivedHistory = opts.archivedHistory === true;
+    let entryHistory = this.transcriptHistory;
+    let boundaryId = opts.compaction?.throughMessageId;
+    if (opts.compaction && opts.checkpointAnchorIndex !== undefined) {
+      // Keep the real row ID available for the live prompt or completion.
+      boundaryId = randomUUID();
+      this.restoredCheckpointAnchor = { checkpointId: opts.compaction.id, entryId: boundaryId };
+      entryHistory = [...entryHistory];
+      entryHistory.splice(opts.checkpointAnchorIndex, 0, {
+        id: boundaryId, role: "assistant", content: "", createdAt: opts.compaction.createdAt, status: "complete",
+      });
+    }
+    this.fullEntries = this.historyToEntries(entryHistory, boundaryId);
     this.uniqueToolCalls = createToolCallIdentity(this.fullEntries.map((entry) => entry.message));
     this.activeCompaction = opts.compaction;
     this.delegationChains.hydrate(
@@ -2254,7 +2225,7 @@ export class DesktopAgentRuntime {
       // Visibility rules.
       "Before each tool batch, briefly state its purpose. Keep the user informed during long work. The final response must state the outcome, verification, and remaining blockers. Never claim actions or checks you did not perform.",
       // File-reference formatting.
-      "File references: when citing a real local file, use a Markdown link with a short label and the exact absolute path as its target, e.g. [file.ts](/workspace/src/file.ts:42). Add only a starting line (:line or :line:column) when useful; do not use ranges or GitHub #L anchors. Wrap destinations containing spaces in angle brackets. Do not wrap links in backticks or use file://, vscode://, or https:// for local files. Link only to existing files in the accessible workspace; mention unavailable or other-repository files as code text.",
+      "File references: when citing a real local file, use a Markdown link with a short label and the exact absolute path as its target, e.g. [file.ts](/workspace/src/file.ts:42). Add only a starting line (:line or :line:column) when useful; do not use ranges or GitHub #L anchors. Wrap destinations containing spaces in angle brackets. Do not wrap links in backticks or use file://, vscode://, or https:// for local files. Link only to existing files in the accessible workspace; mention unavailable or other-repository files as code text. A link shows as a file chip; to display an image in the chat instead, put ! before the link and leave out the line, e.g. ![login page](/workspace/shots/login.png). Images display only as PNG, JPEG, GIF, WebP, SVG, BMP, ICO, or AVIF files of at most 5 MB in the workspace or the session scratch directory, so save or copy them there first; https image URLs display too. Show an image when the user asks about or to see one; otherwise only when seeing it helps, next to the text it illustrates.",
       // Delegation steering (ADR 0089).
       ...(this.subagents.length
         ? [
@@ -2323,14 +2294,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
         this.providerTransportHealth.reset();
+        const copilotHeaders = copilotRequestHeaders(this.provider, context);
+        const providerHeaders = mergeProviderHeaders(
+          copilotHeaders,
+          this.provider.headers,
+        );
         const requestOptions: SimpleStreamOptions = withProviderHeaders(
           withOpenCodeSessionHeaders(
             {
               ...options,
               maxRetries: PROVIDER_REQUEST_MAX_RETRIES,
               sessionId: this.sessionId,
-              // pi-ai only exposes onResponse after a request succeeds. Capture the
-              // failed response separately so a 429 can honor Retry-After headers,
+              // Not every pi-ai adapter reports failed responses to onResponse. Capture
+              // them at fetch so a 429 can honor Retry-After headers on every API,
               // and capture the transport cause of a rejection while the original
               // Error still exists (issue #234).
               fetch: providerRequestFetch(
@@ -2363,26 +2339,25 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               sessionId: this.sessionId,
             },
           ),
-          mergeProviderHeaders(
-            copilotRequestHeaders(this.provider, context),
-            this.provider.headers,
-          ),
+          providerHeaders,
           m.api,
         );
+        const baseOptions = withCodexCacheableInstructions(requestOptions, m);
+        const sessionAffinity = {
+          provider: this.provider,
+          api: m.api,
+          baseUrl: m.baseUrl,
+          sessionId: this.sessionId,
+        };
+        let extensionReplacedPayload = false;
         // Only main turns ask for the priority tier: subagents, compaction and
         // one-shot requests build their own options and keep the default.
         const hookedOptions = withFastModeOptions(
           withSessionAffinityOptions(
-            this.withExtensionProviderHooks(
-              withCodexCacheableInstructions(requestOptions, m),
-              m,
-            ),
-            {
-              provider: this.provider,
-              api: m.api,
-              baseUrl: m.baseUrl,
-              sessionId: this.sessionId,
-            },
+            this.withExtensionProviderHooks(baseOptions, m, () => {
+              extensionReplacedPayload = true;
+            }),
+            sessionAffinity,
           ),
           m.api,
           this.fastMode,
@@ -2400,7 +2375,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           maxTokens: clampOutputToContext(m, requestContext, hookedOptions.maxTokens),
         };
         const usageTurnId = this.turnId;
-        const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext) => {
+        const readPluginContext = opts.readPluginModelContext;
+        const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext,
+          pluginContextCanChange = readPluginContext !== undefined) => {
+          const startedAt = Date.now();
+          const attempt = ++this.cacheWarmingAttempt;
+          this.idleCacheWarming.clear();
           // Each network attempt owns its idle clock and abort signal.
           const stallAbort = new AbortController();
           const timedOptions = {
@@ -2420,9 +2400,61 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               nativeCost: this.provider.modelConfig?.nativeCost,
               onUsage: (usage) => this.emit({ type: "usage", usage }, usageTurnId),
             });
+          const idleEligible = this.idleCacheWarming.isForeground;
+          if (usageTurnId && usageTurnId === this.cacheWarmingTurnId &&
+              (idleEligible || this.cacheWarmingEnabled) &&
+              input === requestContext && !m.webSearch && !copilotHeaders && m.provider !== "github-copilot") {
+            const model = this.thinkingLevel === "omit" ? omitThinkingModel(m) : m;
+            const omitThinking = this.thinkingLevel === "omit";
+            const messageCount = this.agent.state.messages.length;
+            const prefix = !pluginContextCanChange && !this.hasOpaqueCachePrefixHooks()
+              ? this.cacheWarmingPrefix(messageCount) : undefined;
+            const canResume = () => prefix !== undefined && !this.hasOpaqueCachePrefixHooks() &&
+              prefix === this.cacheWarmingPrefix(messageCount);
+            const foregroundRevision = this.idleCacheWarming.foregroundRevision;
+            const replayOptions = {
+              ...retryOptions,
+              fetch: withProviderHeadersFetch(
+                providerRequestFetch(m.api, options?.fetch, this.provider.authKind),
+                providerHeaders,
+              ),
+              // Keep the adapter's payload shaping without replaying extension hooks
+              // or a retry's output-limit repair.
+              onPayload: withSessionAffinityOptions(baseOptions, sessionAffinity).onPayload,
+              onResponse: undefined,
+            };
+            void stream.result().then((result) => {
+              if (extensionReplacedPayload || this.disposed || this.runCancelled ||
+                  attempt !== this.cacheWarmingAttempt) return;
+              this.idleCacheWarming.remember({
+                model, options: replayOptions, startedAt, result, foregroundRevision, idleEligible,
+                canResume,
+                oauth: this.provider.authKind === OAUTH_AUTH_KIND,
+                metered: this.provider.authKind !== OAUTH_AUTH_KIND &&
+                  this.provider.authKind !== "none" && this.provider.modelConfig?.nativeCost !== undefined &&
+                  /^(?:https:\/\/api\.anthropic\.com|https:\/\/api\.openai\.com)(?:\/v1)?\/?$/.test(model.baseUrl),
+                refresh: async (signal, deadline, checkPrefix) => {
+                  if (checkPrefix) {
+                    if (!await this.cacheWarmingInstructionSourcesMatch() || !canResume()) {
+                      throw new Error("Cache warming prefix changed");
+                    }
+                    if (Date.now() >= deadline) throw new Error("Cache warming deadline passed");
+                    signal.throwIfAborted();
+                  }
+                  const refreshOptions = getCacheWarmingRequestOptions(replayOptions, signal);
+                  return accountModelStream(model, () => omitThinking
+                    ? this.models.stream(model, input, refreshOptions)
+                    : this.models.streamSimple(model, input, refreshOptions), {
+                    providerId: this.provider.id,
+                    nativeCost: this.provider.modelConfig?.nativeCost,
+                    onUsage: (usage) => this.emit({ type: "usage", usage }, usageTurnId),
+                  }).result();
+                },
+              });
+            }).catch(() => undefined);
+          }
           return withStreamIdleTimeout(stream, m, streamIdleTimeoutMs(), () => stallAbort.abort());
         };
-        const readPluginContext = opts.readPluginModelContext;
         const retryStream = createProviderRetryStream(
           m,
           requestContext,
@@ -2430,16 +2462,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           readPluginContext && usageTurnId && this.activeTurnSettlements.has(usageTurnId)
             ? async (retryOptions) => {
                 const signal = retryOptions.signal;
-                const contributions = await readPluginContext({
+                const pluginContext = await readPluginContext({
                   sessionId: this.sessionId, turnId: usageTurnId,
                   modelKey: `${this.provider.id}/${m.id}`,
                 }, signal).catch(() => undefined);
                 signal?.throwIfAborted();
                 const messages = this.turnId === usageTurnId && !this.runCancelled
-                  ? withPluginModelContext(requestContext.messages, contributions)
+                  ? withPluginModelContext(requestContext.messages, pluginContext?.contributions)
                   : requestContext.messages;
                 return openAttempt(retryOptions, messages === requestContext.messages
-                  ? requestContext : { ...requestContext, messages });
+                  ? requestContext : { ...requestContext, messages }, pluginContext?.hasProviders !== false);
               }
             : openAttempt,
           {
@@ -2473,9 +2505,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             sessionId: this.sessionId, turnId: this.turnId, message,
           });
         });
-        return alignRetainedReasoningIdentity(
-          convertToLlm(this.dropDuplicateToolCalls(messages)), this.reasoningReplayIdentity(),
-        );
+        return this.modelRequestMessages(this.dropDuplicateToolCalls(messages));
       },
       prepareRequest: ({ context }) => this.prepareToolDeclarations(context),
       // Extensions see every provider request, including the first one of a
@@ -2483,7 +2513,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       transformContext: (messages) => this.extensionContext(messages),
       prepareNextTurnWithContext: (context, signal) =>
         this.prepareNextTurn(context, signal),
-      afterToolCall: async (context) => this.afterToolCall(context),
+      afterToolCall: async (context) => this.projectInstructionUpdates.deliver(context, await this.afterToolCall(context)),
       initialState: {
         model,
         tools: [],
@@ -2659,6 +2689,44 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return this.agentUsesTranscriptSystemMessages()
       ? systemPromptContent(this.agent.state.messages)
       : this.agent.state.systemPrompt;
+  }
+
+  private cacheWarmingPrefix(messageCount: number): string | undefined {
+    const model = this.agent.state.model;
+    if (!model || this.agent.state.messages.length < messageCount) return;
+    try {
+      // The reply is outside the original request. Rebuild only its input,
+      // without persisting transcript rows or running extension hooks.
+      const messages = this.agent.state.messages.slice(0, messageCount);
+      const context = requestTranscript(model, normalizeContext({
+        messages: this.modelRequestMessages(dedupeToolCallMessages(messages).messages),
+      }));
+      const tools = this.declaredTools().map(toToolDeclaration);
+      return createHash("sha256").update(JSON.stringify([
+        this.provider.id, this.provider.authKind, model.provider, model.id, model.api, model.baseUrl, model.compat,
+        this.agent.state.systemPrompt, context, tools,
+      ])).digest("hex");
+    } catch {
+      return undefined;
+    }
+  }
+
+  private cacheWarmingInstructionSourcesMatch(): Promise<boolean> {
+    if (this.remoteWorkspace) return Promise.resolve(false);
+    const root = this.workspaceRoot ?? this.projectPath;
+    return matchesCacheWarmingInstructions(
+      root, undefined, this.projectPath, this.projectInstructions, this.customSystemPrompt,
+    );
+  }
+
+  private modelRequestMessages(messages: AgentMessage[]): ReturnType<typeof convertToLlm> {
+    return alignRetainedReasoningIdentity(convertToLlm(messages), this.reasoningReplayIdentity());
+  }
+
+  private hasOpaqueCachePrefixHooks(): boolean {
+    const runner = this.extensionRunner;
+    return runner !== undefined && (runner.hasHandlers("before_agent_start") || runner.hasHandlers("context") ||
+      runner.hasHandlers("before_provider_headers") || runner.hasHandlers("before_provider_request"));
   }
 
   private composeSystemPrompt(): string {
@@ -2951,7 +3019,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ["thinkingLevel", this.thinkingLevel === clampThinkingLevel(config.provider, config.thinkingLevel)],
       ["pluginTools", current === next],
       ["commandShell", safeJson(this.commandShell) === safeJson(config.commandShell)],
-      ["projectInstructions", safeJson(this.baseProjectInstructions ?? null) === safeJson(config.projectInstructions ?? null)],
+      ["projectInstructions", safeJson(this.projectInstructions ?? null) === safeJson(config.projectInstructions ?? null)],
       // Editing SYSTEM.md / APPEND_SYSTEM.md retires the runtime so the next
       // prompt recomposes from the fresh content.
       ["customSystemPrompt", safeJson(this.customSystemPrompt ?? null) === safeJson(config.customSystemPrompt ?? null)],
@@ -3318,6 +3386,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // have no issuing assistant call to attach to (ADR codemode-sandbox-boundary).
       if (m.nestedParentToolCallId) continue;
       const timestamp = Date.parse(m.createdAt) || Date.now();
+      if (m.id === this.restoredCheckpointAnchor?.entryId) {
+        append(m.id, {
+          role: "assistant", content: [], api, provider: this.model.provider, model: this.model.id,
+          usage: usageToPi(undefined), stopReason: "stop", timestamp,
+        });
+        continue;
+      }
       if (m.role === "system" && m.modelSystem) {
         // An update recorded while a tool ran sits between the call and its
         // result. It keeps the carrier: Pi holds the update until the results
@@ -3473,15 +3548,18 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (isRecord(checkpoint.details) && checkpoint.details.systemMessageJson) {
       this.systemJournal.rememberCheckpoint(checkpoint.details.systemMessageJson);
     }
+    const anchorId = this.restoredCheckpointAnchor?.checkpointId === checkpoint.id
+      ? this.restoredCheckpointAnchor.entryId
+      : checkpoint.throughMessageId;
     const throughIndex = entries.findIndex(
-      (entry) => entry.id === checkpoint.throughMessageId,
+      (entry) => entry.id === anchorId,
     );
     if (throughIndex < 0) return entries;
     const compactionEntry: CompactionEntry = {
       type: "compaction",
       id: checkpoint.id,
       seq: throughIndex + 1,
-      parentId: checkpoint.throughMessageId,
+      parentId: anchorId,
       timestamp: timestampMs(checkpoint.createdAt),
       summary: checkpoint.summary,
       tokensBefore: checkpoint.tokensBefore,
@@ -3873,7 +3951,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               denied?: boolean;
             }>("tools.execute", {
               sessionId: this.sessionId,
-              turnId: this.turnId,
+              turnId: delegate?.turnId ?? this.turnId,
               toolCallId,
               toolName,
               args: params,
@@ -4188,6 +4266,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         execute: async (toolCallId, rawParams, signal, onUpdate) => {
           const prepared = typeof rawParams === "object" && rawParams !== null
             && this.preparedPathToolArgs.has(rawParams);
+          // A prepared call was already checked by preparePathToolCall.
+          if (!prepared) rejectConflictingAliasedParams(toolName, rawParams);
           const params = prepared
             ? this.preparedPathToolArgs.get(rawParams as object)
             : normalizeToolParams(toolName, rawParams);
@@ -4364,6 +4444,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
+      // Only the builtin Goal may park its own run: the checkpoint pauses the
+      // run and asks the Host to come back later (issue #1995).
+      ...(this.mode === "goal" && this.modeState.modeTurn
+        ? [this.buildGoalCheckpointTool()]
+        : []),
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
@@ -4579,6 +4664,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name === SUBAGENT_SEND_TOOL_NAME ||
       // A stage's completion must never hide behind ToolSearch.
       name === COMPLETE_STAGE_TOOL_NAME ||
+      // Parking a goal must not hide behind ToolSearch either.
+      name === GOAL_CHECKPOINT_TOOL_NAME ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
       (this.modeState.isAgentLevel()
@@ -4748,6 +4835,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
   }
 
+  /** `GoalCheckpoint` for the goal run turn this prompt claimed (issue #1995). */
+  private buildGoalCheckpointTool(): AgentTool {
+    return createGoalCheckpointTool({
+      host: this.host,
+      sessionId: this.sessionId,
+      context: () => {
+        const modeTurn = this.modeState.activeTurn;
+        return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
+      },
+      endTurn: () => {
+        this.gracefulStopRequested = true;
+      },
+    });
+  }
+
   /**
    * A `run` exit gate goes through the same Host `tools.execute` Bash path as
    * the model's own Bash calls, so permission prompting and the shell policy
@@ -4866,14 +4968,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resolveSubagentModel(
     key: string,
     fresh = false,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
+    if (signal?.aborted) return undefined;
     const grants = this.subagentOverrideProviders;
     const cached = !fresh && Object.hasOwn(grants, key) ? grants[key] : undefined;
     if (cached) return cached;
     try {
       const result = await this.host.call<RuntimeProviderConfig | null>("provider.resolveSubagentModel", { key });
-      // A late response cannot authorize work in a newer turn or after disposal.
-      if (this.disposed || this.runCancelled || grants !== this.subagentOverrideProviders) return undefined;
+      // A late response cannot add a grant after its Task call was cancelled.
+      if (signal?.aborted || this.disposed || this.runCancelled || grants !== this.subagentOverrideProviders) return undefined;
       if (result && typeof result.id === "string" && typeof result.modelId === "string") {
         const provider = result;
         const pinned = this.subagentProviders[key];
@@ -5089,6 +5193,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async resumedChainProvider(
     chain: DelegationChain,
     definition: SubagentDefinition,
+    signal?: AbortSignal,
   ): Promise<RuntimeProviderConfig | undefined> {
     const modelId = chain.latestModelId?.trim().toLowerCase();
     if (!modelId) return undefined;
@@ -5102,7 +5207,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       candidate?.modelId.trim().toLowerCase() === modelId;
     if (chain.latestModelKey) {
       const keyed = binding(chain.latestModelKey) ??
-        await this.resolveSubagentModel(chain.latestModelKey);
+        await this.resolveSubagentModel(chain.latestModelKey, false, signal);
       // A known binding must not silently become a different account with the
       // same model id after its grant disappears.
       return matches(keyed) ? keyed : undefined;
@@ -5114,10 +5219,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     ].find(matches);
   }
 
-  private delegationOverrideProvider(key: string, fresh = false): Promise<RuntimeProviderConfig | undefined> {
+  private delegationOverrideProvider(key: string, fresh = false, signal?: AbortSignal): Promise<RuntimeProviderConfig | undefined> {
     return !fresh && this.subagentModelKeys.has(key) && Object.hasOwn(this.subagentProviders, key)
       ? Promise.resolve(this.subagentProviders[key])
-      : this.resolveSubagentModel(key, fresh);
+      : this.resolveSubagentModel(key, fresh, signal);
   }
 
   private async revalidateDelegationModel(model: DelegationModelSelection, role: SubagentDefinition): Promise<RuntimeProviderConfig | undefined> {
@@ -5208,7 +5313,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
         "Use `scope.write` on a new Task to enforce a one-off write boundary. It only narrows the role's existing access; tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
-        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model` and `scope`; its original role and restrictions still apply.",
+        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model`, `thinkingLevel`, and `scope`; its original role and restrictions still apply.",
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
       parameters: Type.Object({
@@ -5233,6 +5338,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           Type.String({
             description:
               "Override the delegate's model for this run, e.g. 'anthropic/claude-sonnet-4-20250514'. Omit to use the subagent's default. Repeating the definition's own Default model key is the same as omitting this parameter. Only choose a different override from the available delegation model catalog. Forbidden when `resume` is set.",
+          }),
+        ),
+        thinkingLevel: Type.Optional(
+          Type.Union([...SUBAGENT_THINKING_LEVELS.map((level) => Type.Literal(level))], {
+            description:
+              "Override the delegate's thinking level for this run, e.g. 'high'; use 'omit' to leave the provider default untouched. Omit to inherit from the subagent definition or parent session. Forbidden when `resume` is set.",
           }),
         ),
         resume: Type.Optional(
@@ -5261,6 +5372,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const task = typeof args.task === "string" ? args.task.trim() : "";
         const resume = typeof args.resume === "string" ? args.resume.trim() : "";
         const modelOverride = typeof args.model === "string" ? args.model.trim() : "";
+        const thinkingOverride = typeof args.thinkingLevel === "string" ? args.thinkingLevel : undefined;
         const fail = (message: string) => this.subagentToolError(toolCallId, message);
         const launchEpoch = this.turnEpoch;
         const launchMode = this.mode;
@@ -5275,8 +5387,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         if (!task) return fail(`Delegating to ${definition.name} needs a non-empty \`task\` brief.`);
         if (resume && modelOverride) return fail("Resuming a subagent cannot change its model. Omit `model` or start a new delegation.");
+        if (args.thinkingLevel !== undefined && (thinkingOverride === undefined || !(SUBAGENT_THINKING_LEVELS as readonly string[]).includes(thinkingOverride))) {
+          return fail(`Unknown thinking level "${String(args.thinkingLevel)}". Use one of: ${SUBAGENT_THINKING_LEVELS.join(", ")}.`);
+        }
+        if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
+        if (resume || args.userRequest !== undefined) await this.loadArchivedTaskHistory();
+        if (cancelled()) return fail(parentEnded);
         const resumeLookup = resume ? this.resolveResumeChain(resume, definition.name) : undefined;
         if (resumeLookup && !resumeLookup.ok) return fail(resumeLookup.message);
         const resumedChain = resumeLookup?.chain;
@@ -5334,13 +5452,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } else if (resumedChain) {
           // Legacy transcript rows know only a model id. Preserve the previous
           // authorization and fallback behavior for legacy global roles.
-          const restored = await awaitAuthorization(this.resumedChainProvider(resumedChain, definition)).catch(() => undefined);
+          const restored = await awaitAuthorization(this.resumedChainProvider(resumedChain, definition, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           provider = restored ?? this.subagentProvider(definition);
           if (!restored) modelChangedFrom = resumedChain.latestModelId;
           if (provider) selected = this.legacyDelegationModelSelection(provider, definition);
         } else if (override && !this.isSessionModelOverride(override)) {
-          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner)).catch(() => undefined);
+          provider = await awaitAuthorization(this.delegationOverrideProvider(override, !!definition.modeOwner, signal)).catch(() => undefined);
           if (cancelled()) return fail(parentEnded);
           if (provider) selected = delegationModelSelection("override", override, provider);
         } else {
@@ -5440,7 +5558,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const startedAt = Date.now();
         const controller = new AbortController();
         const inheritedThinkingLevel = resumedChain?.policy?.inheritedThinkingLevel ?? this.thinkingLevel;
-        const thinkingLevel = thinkingForDelegationModel({ role: definition, provider, model: selected, inherited: inheritedThinkingLevel });
+        const thinkingLevel = thinkingForDelegationModel({
+          role: definition,
+          provider,
+          model: selected,
+          inherited: inheritedThinkingLevel,
+          ...(thinkingOverride !== undefined ? { override: thinkingOverride as SubagentThinkingLevel } : {}),
+        });
         policy.inheritedThinkingLevel = inheritedThinkingLevel;
         // Only TaskStop, user Stop, dispose, and a parent fatal error abort a
         // delegate (D328 / D352). The Task tool call returns immediately; tying
@@ -5520,6 +5644,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
             thinkingLevel,
+            ...(thinkingOverride !== undefined ? { thinkingOverride: thinkingOverride as SubagentThinkingLevel } : {}),
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
               key: subagentModelKey(pin),
               provider: this.subagentProviders[subagentModelKey(pin)],
@@ -5650,10 +5775,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const worktreeKey = typeof worktreeKeyOrApply === "string" ? worktreeKeyOrApply : undefined;
     const apply = typeof worktreeKeyOrApply === "function" ? worktreeKeyOrApply : applyInstructions;
     const scope = definition.permission ?? DEFAULT_SUBAGENT_PERMISSION;
+    // A delegate outlives the turn that started it; keep that turn's identity.
+    const turnId = this.delegateExecution.getStore()?.turnId ?? this.turnId;
     return tools.map((tool) => ({
       ...tool,
       execute: (toolCallId, args, signal, onUpdate) => this.delegateExecution.run(
-        { owner: mutationOwner, permission: scope, worktreeKey, writeScope },
+        { owner: mutationOwner, permission: scope, worktreeKey, writeScope, turnId },
         () => this.instructionExecution.run(apply ?? (() => undefined), () => tool.execute(toolCallId, args, signal, onUpdate)),
       ),
     }));
@@ -5848,7 +5975,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.steeringWaitAbort?.abort();
     this.retainPendingSteering();
     this.abortRunningDelegations(!this.runCancelled && !this.disposed);
-    this.delegationWaitTargets = undefined;
+    this.endDelegationWait();
     this.clearAgentActivity();
   }
 
@@ -5985,6 +6112,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ? this.agentActivity.since
         : Date.now();
     this.setAgentActivity(waitingSubagentsActivity(targets, since));
+    this.idleCacheWarming.setWaiting(true);
   }
 
   private refreshDelegationWait(): void {
@@ -6007,6 +6135,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private endDelegationWait(): void {
+    if (this.delegationWaitTargets) {
+      this.cacheWarmingAttempt++;
+      this.idleCacheWarming.setWaiting(false);
+    }
     this.delegationWaitTargets = undefined;
     if (this.agentActivity?.phase === "waiting-subagents") {
       this.clearAgentActivity();
@@ -6328,6 +6460,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
   }
 
+  private async loadArchivedTaskHistory(): Promise<void> {
+    if (!this.archivedHistory) return;
+    await (this.archiveLoad ??= (async () => {
+      const rows = await readArchivedTaskRows(this.host, this.sessionId);
+      if (this.disposed || this.runCancelled) throw turnAbortedError("Archived history load aborted");
+      const liveIds = new Set(this.transcriptHistory.map(row => row.id));
+      const archived = rows.filter(row => !liveIds.has(row.id));
+      for (let end = archived.length; end > 0;) {
+        const start = Math.max(0, end - 1024);
+        this.transcriptHistory.unshift(...archived.slice(start, end));
+        end = start;
+      }
+      this.delegationChains.hydrateMissing(rebuildChainsFromTranscript(this.transcriptHistory));
+      this.archivedHistory = false;
+    })().catch(error => { this.archiveLoad = undefined; throw error; }));
+  }
+
   /** `TaskList`: report on the session's delegations (ADR 0089). */
   private buildSubagentListTool(): AgentTool {
     return {
@@ -6338,6 +6487,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       parameters: Type.Object({}),
       executionMode: "sequential",
       execute: async () => {
+        await this.loadArchivedTaskHistory();
         const delegations = [...this.delegations.values()].sort(
           (left, right) => left.startedAt - right.startedAt,
         );
@@ -6897,6 +7047,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       await this.waitForBatchWritableDelegations(context.toolCall.id);
     }
     if (!PATH_SCOPED_INSTRUCTION_TOOLS.has(name)) return;
+    rejectConflictingAliasedParams(name, context.args);
     const params = normalizeToolParams(name, context.args);
     requireAliasedParams(name, params);
     await this.loadPathInstructions(name, params, apply);
@@ -6941,17 +7092,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.pathInstructionClaims.set(key, resolution);
     }
     const resolved = await resolution;
-    // Rules are scoped to the file currently being accessed. Rebuild the
-    // complete chain so sibling-directory rules never leak into one another
-    // and edits to an existing instruction file take effect immediately.
-    (apply ?? ((instructions) => this.applyProjectInstructions(instructions)))(
-      resolved.fallback ? this.baseProjectInstructions : resolved.instructions,
-    );
-  }
-
-  private applyProjectInstructions(resolved: ProjectInstructions | undefined): void {
-    this.projectInstructions = resolved;
-    this.setAgentSystemPrompt(this.composeSystemPrompt());
+    // Resolve the complete chain for the accessed file. A delegate replaces its
+    // own prompt; the parent keeps its prompt and receives entries it has not
+    // seen with this call's result, so its cached prefix survives (#2795).
+    const instructions = resolved.fallback ? this.projectInstructions : resolved.instructions;
+    if (apply) apply(instructions);
+    else if (!resolved.fallback) this.projectInstructionUpdates.resolved(path, instructions);
   }
 
   /**
@@ -7279,8 +7425,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * appended. The nudge goes on `agent.state.systemPrompt` rather than through
    * `prepareNextTurn`, because that hook only shapes turns inside a live run
    * and this run has already ended; `continue()` rebuilds its context from
-   * state. It is restored afterwards unless a path-scoped instruction reload
-   * rewrote the prompt in the meantime — that rebuild is newer, so it wins.
+   * state. It is restored afterwards unless something rewrote the prompt in
+   * the meantime — that rebuild is newer, so it wins.
    */
   private async rerunSilentTurn(): Promise<void> {
     if (!this.pendingSilentTurnRerun) return;
@@ -7808,6 +7954,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (decision?.cancel) return false;
       }
       const compacted = await this.performCompaction(reason, willRetry, retentionMode);
+      if (compacted) this.projectInstructionUpdates.reset(this.projectInstructions);
       // A run stage re-reads its `on.compaction` context into the prompt of
       // the new window (ADR mode-definitions).
       if (compacted && await this.modeState.afterCompaction(this.modeArtifactReader())) {
@@ -8245,6 +8392,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
 
     this.activeCompaction = checkpoint;
+    const boundary = this.fullEntries.findIndex(entry => entry.id === checkpoint.throughMessageId);
+    if (boundary >= 0) this.fullEntries = this.fullEntries.slice(Math.max(0, boundary - 1)).map((entry, seq) => ({ ...entry, seq }));
+    const keptIds = new Set(this.fullEntries.map(entry => entry.id));
+    const keptRows = this.transcriptHistory.filter(row => keptIds.has(row.id));
+    this.transcriptHistory.splice(0, this.transcriptHistory.length, ...keptRows);
+    this.archivedHistory = true;
+    this.archiveLoad = undefined;
     // A new window means both reminders are available again, matching Codex
     // resetting its `claim_*` flags when the context window turns over.
     this.contextReminderClaimed = false;
@@ -8764,6 +8918,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         errorCode: "AGENT_BUSY",
       });
     }
+    this.invalidateCacheWarming();
     try {
       const ok = await this.runCompaction("manual", false);
       if (!ok) {
@@ -9583,6 +9738,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         errorCode: "TURN_NOT_FOUND",
       });
     }
+    this.invalidateCacheWarming();
     return this.trackTurnOperation(durableTurnId, () =>
       this.executeApprovedPlanTurn(execution, durableTurnId),
     );
@@ -9599,6 +9755,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Claims are message-scoped: a later prompt must observe edited or newly
     // created instruction files instead of reusing a previous chain.
     this.pathInstructionClaims.clear();
+    this.projectInstructionUpdates.clearPending();
     this.turnId = durableTurnId;
     this.acceptingSteering = true;
     this.pendingUserMessageId = undefined;
@@ -9706,14 +9863,27 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (this.disposed) throw new Error("runtime disposed");
     this.assertNotRunning();
     const turnId = durableTurnId?.trim() || randomUUID();
-    return this.trackTurnOperation(turnId, async () => {
-      try { return await this.promptTurn(input, userMessageId, turnId); }
-      finally {
-        // The run claim belongs to this turn only.
-        this.modeState.endTurn();
-        await this.batchPlanner.drain();
+    this.invalidateCacheWarming();
+    this.cacheWarmingTurnId = typeof input === "string" ||
+      (input.cacheWarmingEligible !== false && !input.backgroundCompletion && !input.sessionMessage &&
+        (!input.modeTurn || input.modeTurn.origin === "user"))
+      ? turnId : undefined;
+    try {
+      const result = await this.trackTurnOperation(turnId, async () => {
+        try { return await this.promptTurn(input, userMessageId, turnId); }
+        finally {
+          // The run claim belongs to this turn only.
+          this.modeState.endTurn();
+          await this.batchPlanner.drain();
+        }
+      });
+      if (this.cacheWarmingTurnId === turnId && !this.runCancelled && !this.turnHadError) {
+        this.idleCacheWarming.settle();
       }
-    });
+      return result;
+    } finally {
+      if (this.cacheWarmingTurnId === turnId) this.cacheWarmingTurnId = undefined;
+    }
   }
 
   /** Execute the ordinary Host Read for explicit composer references before model input. */
@@ -9793,6 +9963,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Capabilities and path-scoped instruction claims belong to one prompt.
     this.subagentOverrideProviders = {};
     this.pathInstructionClaims.clear();
+    this.projectInstructionUpdates.clearPending();
     this.pendingUserMessageId = userMessageId;
     this.delegationPrompt = undefined;
     if (typeof input === "string") {
@@ -9961,6 +10132,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private withExtensionProviderHooks(
     options: SimpleStreamOptions,
     model: Model<any>,
+    notePayloadReplacement: () => void,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -9975,6 +10147,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const base = await options.onPayload?.(payload, payloadModel);
         const current = base ?? payload;
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
+        if (replaced != null) notePayloadReplacement();
         return replaced ?? base;
       };
     }
@@ -10082,6 +10255,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   abort(): Promise<void> {
+    this.invalidateCacheWarming();
     return this.aborting ??= this.abortTurn().finally(() => { this.aborting = undefined; });
   }
 
@@ -10192,13 +10366,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options: { keepProviderState?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
+    this.invalidateCacheWarming();
     const runner = this.extensionRunner;
     this.extensionRunner = undefined;
     const closingExtensions = runner?.dispose();
     this.streamSink.dispose();
     this.disposed = true;
+    this.archiveLoad = undefined;
     this.acceptingSteering = false;
     this.runCancelled = true;
     this.steeringWaitAbort?.abort();
@@ -10224,8 +10400,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (this.compactionInProgress) this.compactionAborted = true;
     this.compactionAbort?.abort();
     await closingExtensions;
-    // Release pi-ai's per-session provider state (Anthropic message-thread
-    // continuation, strict-tool downgrades) once nothing can send for it.
-    cleanupSessionResources(this.sessionId);
+    // Release pi-ai's per-session provider state (Anthropic message-thread continuation, strict-tool
+    // downgrades) once nothing can send for it; an idle release keeps it for the rebuilt runtime (#2798).
+    if (!options.keepProviderState) cleanupSessionResources(this.sessionId);
   }
 }

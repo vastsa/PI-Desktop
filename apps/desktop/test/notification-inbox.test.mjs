@@ -55,7 +55,7 @@ test("notification center renders the filtered inbox instead of the raw store", 
   assert.match(componentSource, /inboxUnreadCount\(storedNotifications\)/);
 });
 
-test("notification center actions can clear taskbar-only completed outcomes", () => {
+test("notification center actions include completed outcomes hidden from its list", () => {
   assert.match(componentSource, /const allUnreadCount = useAppStore\(/);
   assert.match(componentSource, /state\.unreadNotificationCount/);
   assert.match(componentSource, /disabled=\{busy \|\| allUnreadCount === 0\}/);

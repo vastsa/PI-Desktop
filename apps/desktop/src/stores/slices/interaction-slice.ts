@@ -1,7 +1,8 @@
 import i18n from "i18next";
-import type {
-  AskToolResolution,
-  PlanResolveRequest,
+import {
+  sidebarViews,
+  type AskToolResolution,
+  type PlanResolveRequest,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import {
@@ -19,6 +20,12 @@ import type { AppState } from "../app-state";
 import type { InteractionRuntime } from "../runtime/interaction-runtime";
 import type { SessionRuntime } from "../runtime/session-runtime";
 import { resolveSettingsTab } from "../../lib/settings-search";
+import {
+  PLUGIN_VIEW_PAGE,
+  pruneNavStack,
+  resolveStep,
+  sameNavEntry,
+} from "../../lib/plugin-page-routing";
 import type { StoreAccess } from "./types";
 
 const PLAN_APPROVAL_TIMEOUT = "PLAN_APPROVAL_TIMEOUT";
@@ -48,6 +55,8 @@ export function createInteractionSlice({
 }: InteractionSliceDependencies): Pick<
   AppState,
   | "setPage"
+  | "openPluginPage"
+  | "dropStalePluginPages"
   | "openSettings"
   | "closeSettings"
   | "setSettingsTab"
@@ -65,6 +74,57 @@ export function createInteractionSlice({
   | "dismissToast"
   | "dismissAssistantErrorMessage"
 > {
+  /** Whether the host currently offers that sidebar plugin page. */
+  const isLivePluginPage = (ref: string) =>
+    sidebarViews(get().pluginViews).some((view) => view.ref === ref);
+
+  /**
+   * Show a route, recording it in history unless `record` is false. A plugin
+   * page is one route per view, so its history entry carries the view ref.
+   * Callers begin the navigation intent first, so a slower session switch
+   * cannot land over the page.
+   */
+  const showPage = (page: AppState["page"], pluginViewRef: string | null, record: boolean) => {
+    const ref = page === PLUGIN_VIEW_PAGE ? pluginViewRef : null;
+    // Settings is a dialog over the page; a page navigation dismisses it,
+    // exactly as leaving the former full-window Settings route did.
+    set((state) => {
+      if (!record) return { page, pluginViewRef: ref, settingsOpen: false };
+      const entry: AppState["navStack"][number] = {
+        page,
+        sessionId: page === "chat" ? state.activeSessionId : undefined,
+        ...(ref ? { pluginViewRef: ref } : {}),
+      };
+      const stack = state.navStack.slice(0, state.navIndex + 1);
+      const same = sameNavEntry(stack[stack.length - 1], entry);
+      const nextStack = same ? stack : [...stack, entry].slice(-50);
+      return {
+        page,
+        pluginViewRef: ref,
+        settingsOpen: false,
+        navStack: nextStack,
+        navIndex: nextStack.length - 1,
+      };
+    });
+  };
+
+  /** Restore a history entry, skipping plugin pages that went stale. */
+  const step = (direction: -1 | 1) => {
+    const intent = runtime.beginNavigationIntent();
+    const state = get();
+    const index = resolveStep(state.navStack, state.navIndex, direction, isLivePluginPage);
+    if (index === null) return;
+    const entry = state.navStack[index];
+    set({ navIndex: index, page: entry.page, pluginViewRef: entry.pluginViewRef ?? null });
+    if (entry.page === "chat" && entry.sessionId) {
+      void get().selectSession(entry.sessionId, {
+        record: false,
+        navigationIntent: intent,
+      });
+      set({ navIndex: index });
+    }
+  };
+
   return {
     dismissAssistantErrorMessage: (messageId) => {
       if (!messageId) return;
@@ -78,26 +138,32 @@ export function createInteractionSlice({
 
     setPage: (page, opts) => {
       runtime.beginNavigationIntent();
-      const record = opts?.record !== false;
-      // Settings is a dialog over the page; a page navigation dismisses it,
-      // exactly as leaving the former full-window Settings route did.
-      set((state) => {
-        if (!record) return { page, settingsOpen: false };
-        const entry = {
-          page,
-          sessionId: page === "chat" ? state.activeSessionId : undefined,
-        };
-        const stack = state.navStack.slice(0, state.navIndex + 1);
-        const last = stack[stack.length - 1];
-        const same =
-          last?.page === entry.page && last?.sessionId === entry.sessionId;
-        const nextStack = same ? stack : [...stack, entry].slice(-50);
-        return {
-          page,
-          settingsOpen: false,
-          navStack: nextStack,
-          navIndex: nextStack.length - 1,
-        };
+      // The plugin page route needs a view; `openPluginPage` names it.
+      const ref = page === PLUGIN_VIEW_PAGE ? get().pluginViewRef : null;
+      showPage(page, ref, opts?.record !== false);
+    },
+
+    openPluginPage: (ref) => {
+      if (!isLivePluginPage(ref)) return;
+      runtime.beginNavigationIntent();
+      showPage(PLUGIN_VIEW_PAGE, ref, true);
+    },
+
+    dropStalePluginPages: (liveRefs) => {
+      const state = get();
+      const onStalePage = state.page === PLUGIN_VIEW_PAGE &&
+        (!state.pluginViewRef || !liveRefs.has(state.pluginViewRef));
+      const pruned = pruneNavStack(state.navStack, state.navIndex, (ref) => liveRefs.has(ref), {
+        page: "chat",
+        sessionId: state.activeSessionId,
+      });
+      const unchanged = pruned.stack.length === state.navStack.length &&
+        pruned.stack.every((entry, index) => entry === state.navStack[index]);
+      if (!onStalePage && unchanged) return;
+      set({
+        navStack: pruned.stack,
+        navIndex: pruned.index,
+        ...(onStalePage ? { page: "chat" as const, pluginViewRef: null } : {}),
       });
     },
 
@@ -122,40 +188,18 @@ export function createInteractionSlice({
     },
     closeSettings: () => set({ settingsOpen: false, settingsAnchor: null }),
     setSettingsAnchor: (settingsAnchor) => set({ settingsAnchor }),
-    canNavBack: () => get().navIndex > 0,
-    canNavForward: () => get().navIndex < get().navStack.length - 1,
-
-    navBack: () => {
-      const intent = runtime.beginNavigationIntent();
+    canNavBack: () => {
       const state = get();
-      if (state.navIndex <= 0) return;
-      const index = state.navIndex - 1;
-      const entry = state.navStack[index];
-      set({ navIndex: index, page: entry.page });
-      if (entry.page === "chat" && entry.sessionId) {
-        void get().selectSession(entry.sessionId, {
-          record: false,
-          navigationIntent: intent,
-        });
-        set({ navIndex: index });
-      }
+      return resolveStep(state.navStack, state.navIndex, -1, isLivePluginPage) !== null;
+    },
+    canNavForward: () => {
+      const state = get();
+      return resolveStep(state.navStack, state.navIndex, 1, isLivePluginPage) !== null;
     },
 
-    navForward: () => {
-      const intent = runtime.beginNavigationIntent();
-      const state = get();
-      if (state.navIndex >= state.navStack.length - 1) return;
-      const index = state.navIndex + 1;
-      const entry = state.navStack[index];
-      set({ navIndex: index, page: entry.page });
-      if (entry.page === "chat" && entry.sessionId) {
-        void get().selectSession(entry.sessionId, {
-          record: false,
-          navigationIntent: intent,
-        });
-        set({ navIndex: index });
-      }
-    },
+    navBack: () => step(-1),
+
+    navForward: () => step(1),
 
     resolvePermission: async (sessionId, requestId, decision) => {
       const permission = headPermission(get().pendingPermissions, sessionId);

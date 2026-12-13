@@ -319,6 +319,14 @@ sandbox, so only load code from a trusted source.
 
 ## Declarative contributions
 
+For host-rendered local session context, declare `ui.contextCards` and
+`contributes.contextCards: [{ id, title, previewCount?, order?, onAction? }]`.
+Export `onContextCardItems({ id, sessionId, locale })` from the ordinary main
+module; return at most 100 plain rows `{ id, title, detail?, status?, onSelect? }`
+(64 KiB total). Export `onContextCardAction({ id, sessionId, action, itemId?, locale })`
+for optional clicks. Action tokens are messages only to this plugin, not host
+commands. Use neither a panel nor a renderer entry for this surface.
+
 A file listed in `contributes.skills` is indexed for the Agent's `Skill` tool, so it needs
 `agent.prompt.inject`. Without that permission the file is simply ignored. Give each skill
 `name` and `description` front matter — the description is what tells the model when to load
