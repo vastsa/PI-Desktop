@@ -826,6 +826,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Hover/focus Temporary, switch to it again to exercise the warm cache, then
   repeat with reduced motion enabled. 6) Observe chat content and workspace
   chrome.
+- **Preview pressure (#2902)**: Visit a session, leave it, then hover for at
+  least 280 ms over each of 20 other sessions without opening them. The
+  visited snapshot survives. Open a destination both during and after its
+  preview. A completed preview may paint its last 30 messages immediately.
+  Both paths load the regular 100-message page with correct history offsets.
+  Late replies cannot undo an edit or restore a deleted session. Store coverage
+  in `session-select-stale-read.test.mjs` and Host read coverage in
+  `scripts/e2e-regenerate-root.mjs` supplement the manual sidebar journey.
 - **Expected**: The sidebar contains no Recents aggregate; retained projects
   have scoped groups and path-less sessions remain under Temporary; each
   transcript loads correctly; selecting Temporary clears project context and
