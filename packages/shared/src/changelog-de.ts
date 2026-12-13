@@ -5,6 +5,7 @@ export const deEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Reagiert das Fenster nicht mehr, kannst du im Dialog oder im Infobereich „Oberfläche neu laden“ wählen. Laufende Aufgaben werden nicht unterbrochen.",
       "Die lokale Review-Ansicht hebt die Codesyntax in aufgezeichneten Diffs passend zum hellen oder dunklen Design hervor.",
       "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
       "Klicke auf ein Bild in einer Konversation, um es in einer Lightbox über dem Chat anzusehen: Blättere durch die Bilder dieser Nachricht, zoome per Zwei-Finger-Geste oder Zoom-Schaltflächen und verschiebe per Ziehen oder Scrollen.",

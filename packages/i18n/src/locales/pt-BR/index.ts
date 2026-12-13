@@ -3378,6 +3378,13 @@ export const ptBR = {
       dismiss: "Dispensar"
     }
   },
+  rendererStall: {
+    title: "O PI-Desktop não está respondendo",
+    confirm: "Recarregar a interface?",
+    detail: "As tarefas em andamento continuarão. Rascunhos não enviados e outras alterações não salvas podem ser perdidos.",
+    wait: "Continuar aguardando",
+    recover: "Recarregar interface",
+  },
   rendererCrash: {
     title: "O PI-Desktop não pôde ser iniciado",
     body: "A interface continuava falhando na inicialização, então as tentativas automáticas foram interrompidas. A pasta de registros tem os detalhes; se o problema persistir, compartilhe os registros conosco.",

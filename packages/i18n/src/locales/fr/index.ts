@@ -3409,6 +3409,13 @@ sklm: {
       "dismiss": "Ignorer"
     }
   },
+  rendererStall: {
+    title: "PI-Desktop ne répond pas",
+    confirm: "Recharger l’interface ?",
+    detail: "Les tâches en cours continueront. Les brouillons non envoyés et les autres modifications non enregistrées risquent d’être perdus.",
+    wait: "Continuer à attendre",
+    recover: "Recharger l’interface",
+  },
   rendererCrash: {
     title: "PI-Desktop n'a pas pu démarrer",
     body: "L'interface plantait de façon répétée au démarrage : les tentatives automatiques ont été arrêtées. Le dossier des journaux contient les détails ; si le problème persiste, partagez-les avec nous.",

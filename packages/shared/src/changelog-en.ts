@@ -5,6 +5,7 @@ export const enEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
       "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
       "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",

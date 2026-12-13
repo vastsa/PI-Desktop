@@ -3428,6 +3428,13 @@ sklm: {
       dismiss: "關閉",
     },
   },
+  rendererStall: {
+    title: "PI-Desktop 介面沒有回應",
+    confirm: "要重新載入介面嗎？",
+    detail: "執行中的工作會繼續進行。未傳送的草稿和其他未儲存的變更可能會遺失。",
+    wait: "繼續等待",
+    recover: "恢復介面",
+  },
   rendererCrash: {
     title: "PI-Desktop 無法啟動",
     body: "介面程序在啟動時反覆崩潰，已停止自動重試。記錄資料夾中有詳細資訊；若問題持續，請將記錄回報給我們。",

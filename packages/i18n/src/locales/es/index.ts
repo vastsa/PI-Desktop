@@ -3408,6 +3408,13 @@ sklm: {
       "dismiss": "Descartar"
     }
   },
+  rendererStall: {
+    title: "PI-Desktop no responde",
+    confirm: "¿Recargar la interfaz?",
+    detail: "Las tareas en curso continuarán. Se podrían perder los borradores sin enviar y otros cambios sin guardar.",
+    wait: "Seguir esperando",
+    recover: "Recargar interfaz",
+  },
   rendererCrash: {
     title: "PI-Desktop no pudo iniciarse",
     body: "La interfaz fallaba repetidamente al iniciarse, así que se detuvieron los reintentos automáticos. La carpeta de registros contiene los detalles; si el problema continúa, compártenos los registros.",

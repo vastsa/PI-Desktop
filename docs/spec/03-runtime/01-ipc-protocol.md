@@ -25,6 +25,16 @@ or recursive snapshots. History retains their absolute paths without reading
 contents or granting access. Other clipboard text is never read by this channel.
 
 
+### Private renderer health port
+
+After each main-window load, Main transfers a fresh `MessagePort` to the
+isolated preload via `pi-desktop/window/event/renderer-health`. The port is
+not exposed through `window.piDesktop` or forwarded to page scripts. Main
+sends a numeric probe ID; preload returns `{id, phase}` with `alive` and then
+`frame` at the next animation frame, or `hidden` while occluded. Main ignores
+malformed and stale responses. A reply cannot request a reload. No public
+invoke, plugin capability, or Host RPC is added.
+
 ## 1. Goal
 
 Define a stable contract between the renderer and main.

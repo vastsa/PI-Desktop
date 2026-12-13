@@ -304,7 +304,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;

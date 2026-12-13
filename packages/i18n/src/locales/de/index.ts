@@ -3411,6 +3411,13 @@ sklm: {
       "dismiss": "Verwerfen"
     }
   },
+  rendererStall: {
+    title: "PI-Desktop reagiert nicht",
+    confirm: "Oberfläche neu laden?",
+    detail: "Laufende Aufgaben werden fortgesetzt. Nicht gesendete Entwürfe und andere ungespeicherte Änderungen können verloren gehen.",
+    wait: "Weiter warten",
+    recover: "Oberfläche neu laden",
+  },
   rendererCrash: {
     title: "PI-Desktop konnte nicht starten",
     body: "Die Oberfläche stürzte beim Start wiederholt ab, daher wurden die automatischen Versuche gestoppt. Der Protokollordner enthält Details; falls das Problem bestehen bleibt, teile uns die Protokolle bitte mit.",

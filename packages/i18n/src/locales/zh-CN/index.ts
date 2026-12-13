@@ -3478,6 +3478,13 @@ sklm: {
       dismiss: "关闭",
     },
   },
+  rendererStall: {
+    title: "PI-Desktop 界面无响应",
+    confirm: "要重新加载界面吗？",
+    detail: "正在执行的任务会继续运行。未发送的草稿和其他未保存的更改可能会丢失。",
+    wait: "继续等待",
+    recover: "恢复界面",
+  },
   rendererCrash: {
     title: "PI-Desktop 无法启动",
     body: "界面进程在启动时反复崩溃，已停止自动重试。日志文件夹中有详细信息；若问题持续，请将日志反馈给我们。",

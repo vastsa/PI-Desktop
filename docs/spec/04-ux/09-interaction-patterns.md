@@ -180,8 +180,11 @@ recency only breaks ties between equally relevant matches.
   existing window. If the window was closed, the same action creates a fresh
   window.
 - The tray menu is localized with the active shipped shell locale and
-  exposes Open, bounded session groups, and an explicit Quit action. Quit uses
-  the existing ordered shutdown path. What closing the window does is the
+  exposes Open, bounded session groups, Reload interface, and Quit. Reload
+  interface offers a native confirmation even if the window has stopped
+  repainting. Cancel is the default. Confirming may discard unsaved edits
+  but does not stop running tasks. Quit uses the existing ordered shutdown
+  path. What closing the window does is the
   user's own choice on Windows/Linux (ADR 0090) and a Dock-lifecycle close on
   macOS; the tray icon itself is created once at startup either way.
 
