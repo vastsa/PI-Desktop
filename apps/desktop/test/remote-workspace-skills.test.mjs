@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import test from "node:test";
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const { setActiveRemoteHostsBoot } = await import("../electron/main/bootstrap/remote-hosts.ts");
+const { createUserSkillResolver } = await import("../electron/main/runtime/user-skill-resolver.ts");
+const { listRemoteProjectSkills } = await import("../electron/main/remote/remote-workspace-skills.ts");
+
+function fixture(t) {
+  const projects = new Map([["A", "remote-project:a"], ["B", "remote-project:b"]]);
+  const bindings = new Map([...projects].map(([hostKey, path]) => [path, { hostKey, path: "/repo" }]));
+  const metadata = { id: "review", name: "review", path: ".agents/skills/review.md", sizeBytes: 8 };
+  const warnings = [];
+  const host = {
+    enabled: true,
+    isAvailable: () => true,
+    async call(method, { projectPath, skills }) {
+      if (method === "skills.remoteBinding") return { remote: bindings.get(projectPath) };
+      assert.equal(method, "skills.remoteCatalog");
+      const project = skills.map(item => ({ ...item, level: "project", projectPath, enabled: this.enabled }));
+      return { project, active: project.filter(item => item.enabled) };
+    },
+  };
+  const boot = {
+    async workspaceFiles(key, input) {
+      return input.operation === "skills.list" ? { skills: [metadata] } : { skill: metadata, body: key };
+    },
+  };
+  setActiveRemoteHostsBoot(boot);
+  t.after(() => setActiveRemoteHostsBoot(null));
+  const resolver = createUserSkillResolver({ host }, projects, { app: (...args) => warnings.push(args) });
+  async function launch(id) {
+    const path = projects.get(id);
+    const publish = resolver.beginLaunch(id, bindings.get(path));
+    publish(path, await resolver.activeUserSkills(path, bindings.get(path)));
+  }
+  const read = id => resolver.loadUserSkillBody(metadata.id, projects.get(id), id);
+  return { launch, read, host, boot, bindings, projects, warnings, resolver, metadata };
+}
+
+test("same remote path and id on two hosts stay isolated; disable and rebind revoke access", async t => {
+  const { launch, read, host, bindings } = fixture(t);
+  await Promise.all([launch("A"), launch("B")]);
+  assert.equal((await read("A")).body, "A");
+  assert.equal((await read("B")).body, "B");
+  assert.equal((await listRemoteProjectSkills(host, "remote-project:a"))[0].path, "/repo/.agents/skills/review.md");
+  host.enabled = false;
+  await assert.rejects(read("A"), /DISABLED/);
+  host.enabled = true;
+  bindings.set("remote-project:a", bindings.get("remote-project:b"));
+  await assert.rejects(read("A"), /BINDING_CHANGED/);
+});
+
+test("a superseded launch cannot overwrite the selected project or its catalog", async t => {
+  const { resolver, projects, bindings, read } = fixture(t);
+  const first = resolver.beginLaunch("A", bindings.get("remote-project:a"));
+  const next = resolver.beginLaunch("A", bindings.get("remote-project:b"));
+  next("remote-project:b", await resolver.activeUserSkills("remote-project:b"));
+  assert.throws(() => first("remote-project:a", []), /BINDING_CHANGED/);
+  assert.equal(projects.get("A"), "remote-project:b");
+  assert.equal((await read("A")).body, "B");
+});
+
+test("a delayed body cannot cross a session relaunch or a changed document path", async t => {
+  const { launch, read, boot, metadata } = fixture(t);
+  await launch("A");
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const original = boot.workspaceFiles;
+  boot.workspaceFiles = () => { started.resolve(); return pending.promise; };
+  const stale = read("A");
+  await started.promise;
+  boot.workspaceFiles = original;
+  await launch("A");
+  pending.resolve({ skill: metadata, body: "stale" });
+  await assert.rejects(stale, /BINDING_CHANGED/);
+  boot.workspaceFiles = async () => ({ skill: { ...metadata, path: ".agents/skills/moved.md" }, body: "moved" });
+  await assert.rejects(read("A"), /NO_LONGER_AVAILABLE/);
+});
+
+test("settings distinguish unsupported hosts, invalid responses and empty projects", async t => {
+  const { host, boot, metadata } = fixture(t);
+  const list = () => listRemoteProjectSkills(host, "remote-project:a");
+  boot.workspaceFiles = async () => { throw Object.assign(new Error("old"), { code: "INVALID_ARGUMENT" }); };
+  await assert.rejects(list(), /REMOTE_SKILLS_UNSUPPORTED/);
+  boot.workspaceFiles = async () => ({ skills: [{ ...metadata, path: "../outside.md" }] });
+  await assert.rejects(list(), /INVALID_RESPONSE/);
+  boot.workspaceFiles = async () => ({ skills: [] });
+  assert.deepEqual(await list(), []);
+});
+
+test("a dead host transport degrades quietly, other errors remain diagnosable", async t => {
+  const { host, resolver, warnings } = fixture(t);
+  host.isAvailable = () => false;
+  assert.deepEqual(await resolver.activeUserSkills(), []);
+  host.isAvailable = () => true;
+  host.call = async () => { throw Object.assign(new Error("closed"), { errorCode: "HOST_UNAVAILABLE" }); };
+  assert.deepEqual(await resolver.activeUserSkills(), []);
+  assert.deepEqual(warnings, []);
+  host.call = async () => { throw new Error("registry failed"); };
+  assert.deepEqual(await resolver.activeUserSkills(), []);
+  assert.equal(warnings.length, 1);
+});

@@ -7,6 +7,7 @@ import type { HostProcess } from "../host-process";
 import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
+import { sessionSkillScopes } from "../runtime/session-skill-scopes";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
@@ -26,6 +27,7 @@ import type { ModeServices } from "../runtime/mode-services";
 import { enabledModeSkills } from "../runtime/mode-skills";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
+import { sessionForFiles } from "../remote/workspace-file-scope";
 import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
@@ -317,9 +319,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
+    onSessionMoved: (id) => sessionSkillScopes(sessionProjects).delete(id),
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
+      sessionSkillScopes(sessionProjects).delete(sessionId);
     },
   });
   registerSettingsIpc({
@@ -397,6 +401,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   });
   const loadComposerTemplatesCached = createComposerTemplateLoader(logger);
   const composerCommandService = registerComposerIpc({
+    getComposerSession: (id) => sessionForFiles(getHost, id, getSidecar),
     registrar,
     userMcp,
     refreshUserMcp,

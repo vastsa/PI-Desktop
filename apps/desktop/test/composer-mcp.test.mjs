@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { createComposerCommandService } = await import("../electron/main/ipc/composer-ipc.ts");
+const { createComposerCommandService, registerComposerIpc } = await import("../electron/main/ipc/composer-ipc.ts");
 
 const record = (id, extra = {}) => ({ id, label: "Documentation", transport: "http", enabled: true, createdAt: "", updatedAt: "", ...extra });
 const ready = (serverId) => ({ serverId, state: "ready", toolCount: 1, toolNames: ["search"], updatedAt: 0 });
@@ -287,4 +287,44 @@ test("remote sessions do not offer or expand the local-only visualize skill", as
   const skillIds = (commands) => commands.flatMap((c) => c.kind === "skill" ? [c.skillId] : []);
   assert.ok(skillIds(await catalog.buildComposerCommands(null)).includes("pi-desktop/visualize"));
   assert.ok(!skillIds(await catalog.buildComposerCommands(null, { remote: true })).includes("pi-desktop/visualize"));
+});
+
+test("draft, session menu, prompt and steering resolve only the bound remote project skills", async () => {
+  const projectPath = "remote-project:target";
+  const remoteWorkspace = { hostKey: "host-b", path: "/same" };
+  let menu;
+  const localRoots = [];
+  let enabled = true;
+  const catalog = registerComposerIpc({
+    registrar: { handle: (_, handler) => { menu = handler; } },
+    optionalWorkspaceRoot: async () => "remote-project:draft",
+    getComposerSession: async id => id === "target" ? { projectPath, remoteWorkspace } : undefined,
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
+    activeUserSkills: async (root, binding) => {
+      if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
+      return enabled ? [{ id: root === projectPath ? "bound" : "draft", name: root }] : [];
+    },
+    refreshUserMcp: async root => localRoots.push(root),
+    loadComposerTemplatesCached: async root => { localRoots.push(root); return []; },
+  });
+  assert.equal((await menu()).commands.find(c => c.skillId === "draft")?.title, "remote-project:draft");
+  const selected = (await menu({ sessionId: "target" })).commands.find(c => c.skillId === "bound");
+  assert.equal(selected?.title, projectPath);
+  await assert.rejects(menu({ sessionId: "gone" }));
+  const input = `/${selected.name} inspect`;
+  const fixture = promptFixture(catalog, projectPath, remoteWorkspace);
+  await fixture.prompt(input);
+  await fixture.steer(input);
+  const prompt = fixture.calls.find(c => c.method === "session.appendMessage").params.message;
+  const steer = fixture.sidecarCalls.find(c => c.method === "agent.steer").params.message;
+  for (const row of [prompt, steer]) {
+    assert.equal(row.command, input);
+    assert.equal(row.skillMentions?.[0].id, "bound");
+    assert.match(row.content, /"bound"/);
+  }
+  enabled = false;
+  await fixture.steer(input);
+  assert.equal(fixture.sidecarCalls.at(-1).params.content, input);
+  assert.ok(localRoots.every(root => root === null));
 });

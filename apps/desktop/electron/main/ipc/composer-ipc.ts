@@ -1,6 +1,6 @@
 import { userMcpToolName } from "@pi-desktop/plugin-sdk";
 import type { UserMcpRuntime } from "../user-mcp";
-import { IPC, isActiveInProject, trustedExtensionCommandId, type ComposerCommand } from "@pi-desktop/shared";
+import { IPC, composeMentionPrompt, findSkillMentions, type RemoteWorkspace, isActiveInProject, trustedExtensionCommandId, type ComposerCommand } from "@pi-desktop/shared";
 import { builtinSkills } from "../builtin-skills";
 import { builtinComposerCommands } from "../builtin-commands";
 import type { AgentExtensionBridge } from "../agent-extensions";
@@ -9,14 +9,17 @@ import type { IpcRegistrar } from "./types";
 
 type ComposerTemplateSource = "user" | "project";
 
+type ComposerSession = { projectPath?: string; remoteWorkspace?: RemoteWorkspace; mode?: string };
+
 export type ComposerIpcDependencies = {
+  getComposerSession: (sessionId: string) => Promise<ComposerSession | undefined>;
   registrar: IpcRegistrar;
   plugins: PluginRuntime;
   userMcp?: Pick<UserMcpRuntime, "listRecords" | "listStatuses" | "toolsForProject">;
   refreshUserMcp?: (root: string | null) => Promise<unknown>;
   agentExtensions: AgentExtensionBridge;
   optionalWorkspaceRoot: () => Promise<string | null>;
-  activeUserSkills: (root?: string) => Promise<Array<{
+  activeUserSkills: (root?: string, binding?: RemoteWorkspace) => Promise<Array<{
     id: string;
     name: string;
     description?: string;
@@ -44,6 +47,8 @@ export type ComposerIpcDependencies = {
 export type ComposerCommandOptions = {
   /** The session runs on a remote host, so local-only builtin skills are left out. */
   remote?: boolean;
+  /** From session.get, never from the renderer. */
+  remoteWorkspace?: RemoteWorkspace;
   /**
    * Session mode whose private skills belong in the menu. Absent leaves the
    * list exactly as before: builtin, plugin and global user skills only.
@@ -68,7 +73,7 @@ export function createComposerCommandService({
   modeSkills,
   pluginActiveInProject,
   loadComposerTemplatesCached,
-}: Omit<ComposerIpcDependencies, "registrar" | "optionalWorkspaceRoot">): ComposerCommandService {
+}: Omit<ComposerIpcDependencies, "registrar" | "optionalWorkspaceRoot" | "getComposerSession">): ComposerCommandService {
   /**
    * Mode-private entries. A mode whose catalog cannot be read contributes
    * nothing: the menu is a convenience here, and the send-time resolver refuses
@@ -89,8 +94,8 @@ export function createComposerCommandService({
   };
   const loadComposerSkillCommands = async (
     root: string | null,
-    remote: boolean,
-    mode: string | undefined,
+    remoteProjectPath: string | undefined,
+    { remote = false, remoteWorkspace, mode }: ComposerCommandOptions,
   ): Promise<ComposerCommand[]> => {
     const builtins = builtinSkills({
       workspacePath: root,
@@ -106,7 +111,7 @@ export function createComposerCommandService({
         name: skill.name,
         description: skill.description,
       }));
-    const userSkills = (await activeUserSkills(root ?? undefined)).map((skill) => ({
+    const userSkills = (await activeUserSkills(remoteProjectPath ?? root ?? undefined, remoteWorkspace)).map((skill) => ({
       id: skill.id,
       name: skill.name,
       description: skill.description,
@@ -131,9 +136,12 @@ export function createComposerCommandService({
   };
 
   const buildComposerCommands = async (
-    root: string | null,
+    project: string | null,
     options: ComposerCommandOptions = {},
   ): Promise<ComposerCommand[]> => {
+    const remoteProjectPath = project?.startsWith("remote-project:") ? project : undefined;
+    const remote = Boolean(remoteProjectPath || options.remoteWorkspace || options.remote);
+    const root = remote ? null : project;
     await refreshUserMcp?.(root);
     await userMcp?.toolsForProject(root);
     const templates = await loadComposerTemplatesCached(root).catch(() => []);
@@ -164,8 +172,8 @@ export function createComposerCommandService({
     }));
     const skillCommands = await loadComposerSkillCommands(
       root,
-      options.remote === true,
-      options.mode,
+      remoteProjectPath,
+      { ...options, remote },
     ).catch(() => []);
     const statuses = userMcp?.listStatuses(root) ?? [];
     const ready = new Set(statuses
@@ -204,17 +212,53 @@ export function createComposerCommandService({
   return { buildComposerCommands };
 }
 
+/** Legacy remote sessions can carry a real remote path, never a local root. */
+export function composerProject(session: ComposerSession): string | null {
+  const path = session.projectPath?.trim();
+  return session.remoteWorkspace && !path?.startsWith("remote-project:") ? null : path || null;
+}
+
+export function commandMentions(content: string, commands: ComposerCommand[]) {
+  const first = content.match(/^\/(\S+)/)?.[1];
+  if (first && commands.some(item => item.name === first && item.kind !== "skill")) return null;
+  return findSkillMentions(content, new Map(commands.flatMap(item =>
+    item.kind === "skill" && item.skillId ? [[item.name, item.skillId] as const] : [],
+  )));
+}
+
+export async function expandSteeringSkills(
+  content: string, service: ComposerCommandService, session: ComposerSession | undefined,
+  workspace?: RemoteWorkspace,
+) {
+  if (!workspace || !session?.projectPath?.startsWith("remote-project:") || !/(^|\s)\/skill:\S/.test(content)) return null;
+  if (workspace?.hostKey !== session.remoteWorkspace?.hostKey || workspace?.path !== session.remoteWorkspace?.path) {
+    return null;
+  }
+  const commands = await service.buildComposerCommands(composerProject(session), {
+    remoteWorkspace: workspace, mode: session.mode,
+  });
+  const skillMentions = commandMentions(content, commands);
+  return skillMentions?.length
+    ? { command: content, skillMentions, expanded: composeMentionPrompt(content, skillMentions, []) }
+    : null;
+}
+
 export function registerComposerIpc({
   registrar,
+  getComposerSession,
   optionalWorkspaceRoot,
   ...serviceDependencies
 }: ComposerIpcDependencies): ComposerCommandService {
   const service = createComposerCommandService(serviceDependencies);
-  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string }) => {
-    const root = await optionalWorkspaceRoot();
+  registrar.handle(IPC.invoke.composerCommands, async (query?: { mode?: string; sessionId?: string }) => {
+    const id = query?.sessionId;
+    if (id !== undefined && (typeof id !== "string" || !id.trim())) throw new Error("Invalid session id");
+    const session = id ? await getComposerSession(id) : undefined;
+    if (id && !session) throw new Error("Session not found");
+    const root = session ? composerProject(session) : await optionalWorkspaceRoot();
     const mode = typeof query?.mode === "string" && query.mode ? query.mode : undefined;
     return {
-      commands: await service.buildComposerCommands(root, mode ? { mode } : {}),
+      commands: await service.buildComposerCommands(root, { mode, remoteWorkspace: session?.remoteWorkspace }),
     };
   });
   return service;

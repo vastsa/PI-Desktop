@@ -11,7 +11,7 @@ const { build } = createRequire(join(root, "packages/agent-runtime/package.json"
 
 // ADR 0329: an isolated session reads files (AGENTS.md) from its worktree while
 // project-keyed configuration (group instructions, memory) stays on the project.
-test("an isolated session launches in its worktree with its project's configuration", async () => {
+test("an isolated session launches in its worktree with its project's configuration", async (t) => {
   const temp = await mkdtemp(join(root, "apps/desktop/.isolated-launch-test-"));
   const priorHome = process.env.HOME;
   process.env.HOME = temp;
@@ -25,7 +25,11 @@ test("an isolated session launches in its worktree with its project's configurat
 
     const bundle = join(temp, "session-launch.mjs");
     await build({
-      entryPoints: [join(root, "apps/desktop/electron/main/runtime/session-launch.ts")],
+      stdin: {
+        contents: `export { createSessionLaunchRuntime } from "./runtime/session-launch";
+          export { setActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";`,
+        resolveDir: join(root, "apps/desktop/electron/main"),
+      },
       outfile: bundle,
       bundle: true,
       platform: "node",
@@ -33,7 +37,7 @@ test("an isolated session launches in its worktree with its project's configurat
       packages: "external",
       nodePaths: [join(root, "apps/desktop/node_modules")],
     });
-    const { createSessionLaunchRuntime } = await import(pathToFileURL(bundle).href);
+    const { createSessionLaunchRuntime, setActiveRemoteHostsBoot } = await import(pathToFileURL(bundle).href);
 
     const provider = {
       id: "fixture-provider",
@@ -45,6 +49,11 @@ test("an isolated session launches in its worktree with its project's configurat
       defaultModelId: "fixture-model",
       models: [],
     };
+    const remote = { hostKey: "paired", path: "/srv/repo" };
+    const remoteProject = "remote-project:fixture";
+    const metadata = { id: "review", name: "review", path: ".agents/skills/review/SKILL.md", sizeBytes: 12 };
+    const global = { ...metadata, level: "global", enabled: true, path: join(temp, "review.md") };
+    await writeFile(global.path, "LOCAL ONLY");
     const groupContextPaths = [];
     let locationAvailable = true;
     const host = {
@@ -57,7 +66,14 @@ test("an isolated session launches in its worktree with its project's configurat
         if (method === "providers.list") return { providers: [provider] };
         if (method === "providers.getSecret") return { value: "" };
         if (method === "skills.disabledBuiltins") return { disabled: [] };
-        if (method === "skills.active") return { skills: [] };
+        if (method === "skills.active") return { skills: [global] };
+        if (method === "skills.remoteBinding") return { remote };
+        if (method === "skills.remoteCatalog") {
+          assert.equal(input.projectPath, remoteProject);
+          const project = input.skills.map((item) => ({ ...item, level: "project", enabled: true, projectPath: remoteProject }));
+          return { active: project.length ? project : [global], project };
+        }
+        if (method === "skills.read") return { skill: global, body: "LOCAL ONLY" };
         if (method === "mcp.active") return { servers: [] };
         if (method === "agents.active") return { subagents: [] };
         if (method === "agents.disabledBuiltins") return { disabled: [] };
@@ -79,12 +95,13 @@ test("an isolated session launches in its worktree with its project's configurat
         throw new Error("Unexpected fixture Host method: " + method);
       },
     };
+    const sessionProjects = new Map();
     const launchRuntime = createSessionLaunchRuntime({
       runtimeState: { host, sidecar: { setVendorAuthBindings() {} }, agentHostBridge: null },
       logger: { app() {} },
       userMcp: { setRecords() {}, async toolsForProject() { return []; } },
       plugins: { getTools: () => [], getSkills: () => [], listLoaded: () => [], getAgentExtensions: () => [] },
-      sessionProjects: new Map(),
+      sessionProjects,
       dataDir: temp,
       vendorOAuth: { async bindingFor() { return undefined; } },
       modelsDevCatalog: { async ensureLoaded() {}, configureAccount() {}, findModel() { return undefined; } },
@@ -122,6 +139,43 @@ test("an isolated session launches in its worktree with its project's configurat
     const ordinaryText = text(ordinary.sidecarParams.projectInstructions);
     assert.match(ordinaryText, /MAIN CHECKOUT RULES/);
     assert.match(ordinaryText, /Additional root/);
+
+    await t.test("remote project advertises only metadata and reads the selected source on demand", async () => {
+      const requests = [];
+      let offline = false;
+      let listed = [metadata];
+      setActiveRemoteHostsBoot({
+        workspaceCommandShell: async () => ({ id: "bash", label: "Bash", dialect: "posix" }),
+        async workspaceFiles(key, input) {
+          assert.equal(key, remote.hostKey);
+          assert.equal(input.path, remote.path);
+          requests.push(input.operation);
+          if (offline) throw new Error("disconnected");
+          if (input.operation === "instructions") return { entries: [] };
+          if (input.operation === "skills.list") return { skills: listed };
+          assert.deepEqual(input, { operation: "skills.read", id: metadata.id, path: remote.path });
+          return { skill: listed[0] ?? null, body: listed.length ? "REMOTE ONLY" : null };
+        },
+      });
+      const load = () => launchRuntime.loadUserSkillBody("review", remoteProject, "session-fixture");
+      try {
+        const result = await launch({ projectPath: remoteProject, remoteWorkspace: remote });
+        assert.ok(requests.includes("skills.list"));
+        assert.ok(!requests.includes("skills.read"));
+        const published = result.sidecarParams.pluginSkills.filter((item) => item.id === "review");
+        assert.deepEqual(published, [{ id: "review", name: "review", description: undefined }]);
+        assert.equal((await load()).body, "REMOTE ONLY");
+        offline = true;
+        await assert.rejects(load());
+        offline = false;
+        assert.equal((await load()).body, "REMOTE ONLY");
+        listed = [];
+        await assert.rejects(load());
+        listed = [metadata];
+        sessionProjects.delete("session-fixture");
+        await assert.rejects(load());
+      } finally { setActiveRemoteHostsBoot(null); }
+    });
 
     locationAvailable = false;
     await assert.rejects(

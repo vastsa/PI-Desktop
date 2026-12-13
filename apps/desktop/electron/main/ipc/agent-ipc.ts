@@ -1,6 +1,6 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
-import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
+import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, type RemoteWorkspace, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import { modePermissionFor } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
@@ -17,7 +17,7 @@ import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
-import type { ComposerCommandService } from "./composer-ipc";
+import { commandMentions, composerProject, expandSteeringSkills, type ComposerCommandService } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
@@ -156,10 +156,11 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
+    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: RemoteWorkspace; supportsVision: boolean }>(
       "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
     );
-    const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
+    const localProjectPath = context.remoteWorkspace || context.projectPath?.startsWith("remote-project:")
+      ? undefined : context.projectPath;
     const mcpExpansion = /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
@@ -171,18 +172,20 @@ export function registerAgentIpc({
       : null;
     // The inline text the user's draft carried decides both what the message
     // shows and where each image block sits in the prompt.
-    const steerContent = mcpExpansion?.expanded ?? req.content;
+    const { session } = await host.call<{ session?: { messages?: UiMessage[]; projectPath?: string; remoteWorkspace?: RemoteWorkspace; mode?: string } }>(
+      "session.get", { id: req.sessionId, messageLimit: 1, contentLimit: 1 },
+    );
+    const skill = mcpExpansion ? null : await expandSteeringSkills(req.content, composerCommandService, session, context.remoteWorkspace);
+    const steerContent = mcpExpansion?.expanded ?? skill?.expanded ?? req.content;
     const prepared = await preparePromptAttachments(
       dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
       context.supportsVision, steerContent,
     );
-    const session = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
-      id: req.sessionId, messageLimit: 1, contentLimit: 1,
-    });
     const message: UiMessage = {
-      id: durableUserMessageId(req.messageId, session.session?.messages ?? []),
+      id: durableUserMessageId(req.messageId, session?.messages ?? []),
       role: "user",
       content: steerContent,
+      ...(skill ? { command: skill.command, skillMentions: skill.skillMentions } : {}),
       ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
       status: "complete",
       createdAt: new Date().toISOString(),
@@ -312,8 +315,8 @@ export function registerAgentIpc({
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
-            !session.remoteWorkspace && typeof session.projectPath === "string" ? session.projectPath.trim() || null : null,
-            { remote: Boolean(session.remoteWorkspace) },
+            composerProject(session),
+            { remoteWorkspace: session.remoteWorkspace },
           ),
           Boolean(req.attachments?.length),
         )
@@ -485,34 +488,22 @@ export function registerAgentIpc({
             agentMentions = foundAgents;
           }
         } else {
-          const root = await optionalWorkspaceRoot();
-          const commandEnd = req.content.search(/\s/);
-          const commandName = req.content.startsWith("/")
-            ? req.content.slice(1, commandEnd === -1 ? undefined : commandEnd)
-            : "";
+          const remote = Boolean(session.remoteWorkspace || session.projectPath?.startsWith("remote-project:"));
+          const root = remote ? null : await optionalWorkspaceRoot();
           const commands = await composerCommandService.buildComposerCommands(
-            session.remoteWorkspace ? null : launch.projectPath ?? root,
+            remote ? composerProject(session) : launch.projectPath ?? root,
             // The run's own definition wins over the session mode: a staged run
             // keeps offering the skills of the mode it is executing.
-            { remote: Boolean(session.remoteWorkspace), mode: modeDefinition?.id ?? promptMode },
+            { remoteWorkspace: session.remoteWorkspace, mode: modeDefinition?.id ?? promptMode },
           );
-          const command = commands.find((item) => item.name === commandName);
-          const activeSkills = new Map(
-            commands.flatMap((item) => item.kind === "skill" && item.skillId
-              ? [[item.name, item.skillId] as const]
-              : []),
-          );
-          const mentions = findSkillMentions(req.content, activeSkills);
-          // A leading template keeps its expansion; agent mentions ride along
-          // only on a draft whose first token is no app or template command.
-          const mentionable = !command || command.kind === "skill";
-          if (mentionable && (mentions.length > 0 || foundAgents.length > 0)) {
+          const mentions = commandMentions(req.content, commands);
+          if (mentions && (mentions.length > 0 || foundAgents.length > 0)) {
             promptContent = composeMentionPrompt(req.content, mentions, foundAgents);
             slashCommand = req.content;
             if (mentions.length > 0) skillMentions = mentions;
             if (foundAgents.length > 0) agentMentions = foundAgents;
           } else if (req.content.startsWith("/")) {
-            const templates = await loadComposerTemplatesCached(root);
+            const templates = await loadComposerTemplatesCached(root?.startsWith("remote-project:") ? null : root);
             const expansion = expandSlashInvocation(req.content, templates);
             if (expansion) {
               promptContent = expansion.expanded;

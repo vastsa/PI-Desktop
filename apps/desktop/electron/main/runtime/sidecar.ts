@@ -1,3 +1,4 @@
+import { sessionSkillScopes } from "./session-skill-scopes";
 import { IPC, type AgentEventEnvelope, type ComputerGrantView, type UiMessage } from "@pi-desktop/shared";
 import {
   findSubagentProviderSource,
@@ -67,6 +68,7 @@ export type SidecarRuntimeDependencies = {
   loadUserSkillBody: (
     id: string,
     projectPath: string | null,
+    sessionId: string,
   ) => Promise<LoadedSkillDocument | null>;
   activeUserSkills: (projectPath: string | undefined) => Promise<any[]>;
   /**
@@ -320,6 +322,7 @@ export function createSidecarRuntime({
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
     runtimeState.sidecar = null;
+    sessionSkillScopes(sessionProjects).clear();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
     for (const tool of interruptedToolCalls) {
@@ -689,7 +692,7 @@ export function createSidecarRuntime({
       const skill: LoadedSkillDocument =
         modeSkill ??
         loadBuiltinSkillBody(id) ??
-        (await loadUserSkillBody(id, projectPath)) ??
+        (await loadUserSkillBody(id, projectPath, sessionId)) ??
         plugins.loadSkillBody(id);
       return {
         ok: true,

@@ -38,6 +38,7 @@ const PREWARM_MAX_ATTEMPTS = 10;
  * list, so the mode is part of the key rather than a filter applied afterwards
  * (issue #2544 §3: the stale selection can never be offered again).
  */
+type CommandTarget = { sessionId?: string; remote: boolean };
 type CommandCache = { key: string; mode: string; at: number; commands: ComposerCommand[] };
 
 let cache: CommandCache | null = null;
@@ -75,18 +76,20 @@ export function readComposerCommandsCache(
  * attempt re-reads instead of serving an empty menu forever. `mode` asks the
  * host for that mode's private skills as well.
  */
-export function fetchComposerCommands(key: string, mode = ""): Promise<ComposerCommand[]> {
-  const cached = readComposerCommandsCache(key, Date.now(), mode);
+export function fetchComposerCommands(key: string, mode = "", target?: CommandTarget): Promise<ComposerCommand[]> {
+  // A remote Host can disconnect, reconnect or change its catalog without a
+  // renderer event. Share overlapping requests only, never a settled result.
+  const cached = target?.remote ? null : readComposerCommandsCache(key, Date.now(), mode);
   if (cached) return Promise.resolve(cached);
-  const identity = cacheKey(key, mode);
+  const identity = JSON.stringify([cacheKey(key, mode), target?.sessionId, target?.remote]);
   if (inFlight && inFlight.key === identity) return inFlight.promise;
   const seq = ++cacheWriteSeq;
   const tracked = api
-    .composerCommands(mode ? { mode } : undefined)
+    .composerCommands(target?.sessionId ? { mode, sessionId: target.sessionId } : mode ? { mode } : undefined)
     .then((res) => {
       // A read that started later owns the cache: a late answer for a previous
       // workspace or mode must not re-cold the current one.
-      if (!cache || cacheWriteSeq === seq) {
+      if (!target?.remote && cacheWriteSeq === seq) {
         cache = { key, mode, at: Date.now(), commands: res.commands };
       }
       return res.commands;
@@ -108,21 +111,25 @@ export function fetchComposerCommands(key: string, mode = ""): Promise<ComposerC
  *
  * @returns the cancel handle for the caller's effect cleanup.
  */
-export function prewarmComposerCommands(key: string, mode = ""): () => void {
+export function prewarmComposerCommands(key: string, mode = "", target?: CommandTarget): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
   let attempts = 0;
+  let pending: Promise<ComposerCommand[]> | undefined;
   const attempt = (): void => {
-    void fetchComposerCommands(key, mode).catch(() => {
+    pending = fetchComposerCommands(key, mode, target);
+    void pending.catch(() => {
       // Expected while the host is still booting; the menu re-reads on demand.
       if (cancelled || attempts >= PREWARM_MAX_ATTEMPTS) return;
       attempts += 1;
       timer = setTimeout(attempt, PREWARM_RETRY_MS);
     });
   };
-  if (!readComposerCommandsCache(key, Date.now(), mode)) attempt();
+  if (target?.remote || !readComposerCommandsCache(key, Date.now(), mode)) attempt();
   return () => {
     cancelled = true;
+    // A changed binding or closed settings page must start a fresh remote read.
+    if (target?.remote && inFlight?.promise === pending) inFlight = null;
     if (timer !== null) clearTimeout(timer);
   };
 }

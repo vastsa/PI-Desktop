@@ -93,7 +93,7 @@ test("the composer lists active skills last and routes slash skills to the Skill
     mainSrc,
     /\.\.\.extensionCommands,\s*\.\.\.mcpCommands,\s*\.\.\.skillCommands,/,
   );
-  assert.match(mainSrc, /findSkillMentions\(req\.content, activeSkills\)/);
+  assert.match(mainSrc, /commandMentions\(req\.content, /);
   // The Skill instruction text lives in shared `composeMentionPrompt`
   // (ADR 0346); its exact wording is pinned in composer-trigger.test.ts.
   assert.match(mainSrc, /composeMentionPrompt\(req\.content, mentions, foundAgents\)/);
@@ -122,7 +122,7 @@ test("the built-in skill body loads through the same Skill tool", () => {
   assert.match(builtinSrc, /export function loadBuiltinSkillBody/);
   assert.match(
     mainSrc,
-    /loadBuiltinSkillBody\(id\) \?\?\s*\(await loadUserSkillBody\(id, projectPath\)\) \?\?\s*plugins\.loadSkillBody\(id\)/,
+    /loadBuiltinSkillBody\(id\) \?\?\s*\(await loadUserSkillBody\(id, projectPath, sessionId\)\) \?\?\s*plugins\.loadSkillBody\(id\)/,
   );
   assert.match(mainSrc, /const userIds = \(await activeUserSkills/);
   assert.match(desktopSidecarSrc, /formatSkillToolContent\(skill\)/);
