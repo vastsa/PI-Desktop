@@ -50,7 +50,7 @@ test("selection uses stable encoded IDs even when labels match", async () => {
   assert.equal(expandMcpInvocation("/mcp:docs template text", [{ name: "mcp:docs", kind: "template" }]), null);
 });
 
-function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
+function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, turnSkillSources = { published: () => [], current: async () => [] }) {
   const handlers = new Map();
   const calls = [];
   const sidecarCalls = [];
@@ -87,6 +87,7 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace) {
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
     optionalWorkspaceRoot: async () => projectPath,
     composerCommandService: commandService,
+    turnSkillSources,
     loadComposerTemplatesCached: async () => [],
   });
   return { calls, sidecarCalls, released: () => released,
@@ -295,16 +296,17 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
   let menu;
   const localRoots = [];
   let enabled = true;
+  const activeUserSkills = async (root, binding) => {
+    if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
+    return enabled ? [{ id: root === projectPath ? "bound" : "draft", name: root }] : [];
+  };
   const catalog = registerComposerIpc({
     registrar: { handle: (_, handler) => { menu = handler; } },
     optionalWorkspaceRoot: async () => "remote-project:draft",
     getComposerSession: async id => id === "target" ? { projectPath, remoteWorkspace } : undefined,
     plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
     agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
-    activeUserSkills: async (root, binding) => {
-      if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
-      return enabled ? [{ id: root === projectPath ? "bound" : "draft", name: root }] : [];
-    },
+    activeUserSkills,
     refreshUserMcp: async root => localRoots.push(root),
     loadComposerTemplatesCached: async root => { localRoots.push(root); return []; },
   });
@@ -313,7 +315,12 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
   assert.equal(selected?.title, projectPath);
   await assert.rejects(menu({ sessionId: "gone" }));
   const input = `/${selected.name} inspect`;
-  const fixture = promptFixture(catalog, projectPath, remoteWorkspace);
+  // The turn published the bound project's Skill; steering re-reads the catalog.
+  const published = [{ id: "bound", name: projectPath }];
+  const fixture = promptFixture(catalog, projectPath, remoteWorkspace, {
+    published: (sessionId, turnId) => sessionId === "target" && turnId === "turn-1" ? published : [],
+    current: activeUserSkills,
+  });
   await fixture.prompt(input);
   await fixture.steer(input);
   const prompt = fixture.calls.find(c => c.method === "session.appendMessage").params.message;

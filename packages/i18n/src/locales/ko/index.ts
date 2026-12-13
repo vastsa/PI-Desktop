@@ -489,6 +489,7 @@ export const ko = {
     editQueuedPromptBusy: "대기 중인 메시지를 편집하려면 먼저 입력란을 비우세요",
     sendWhileRunning: "후속 메시지 보내기 · {{shortcut}}로 방향 수정",
     steeringUnavailable: "현재 턴에 지시를 추가할 수 없습니다. 초안은 유지됩니다.",
+    steeringSkillChanged: "턴이 시작된 후 이 Skill이 변경되었습니다. 턴이 끝난 후 다시 보내 주세요.",
     nativeSessionBusy: "이 네이티브 Pi 세션이 아직 응답 중입니다. 중지하거나 응답이 끝난 뒤 보내세요.",
     stopGenerating: "생성 중지",
     running: "작업 중…",

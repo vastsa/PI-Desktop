@@ -138,7 +138,7 @@ export function createSessionLaunchRuntime({
     }
   }
 
-  const { activeUserSkills, beginLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger);
+  const { activeUserSkills, prepareLaunch, loadUserSkillBody } = createUserSkillResolver(runtimeState, sessionProjects, logger);
 
   /**
    * The user's own subagent definitions, filtered to the ones a session on this
@@ -329,7 +329,7 @@ export function createSessionLaunchRuntime({
   ) {
     if (!runtimeState.host) throw new Error("host unavailable");
     const remoteWorkspace = session.remoteWorkspace as { hostKey: string; path: string } | undefined;
-    const publishSkills = beginLaunch(sessionId, remoteWorkspace);
+    const skillSources = prepareLaunch(sessionId, remoteWorkspace);
     await modelsDevCatalog.ensureLoaded();
     const remoteBoot = remoteWorkspace ? getActiveRemoteHostsBoot() : null;
     if (remoteWorkspace && !remoteBoot) throw new Error("remote host unavailable");
@@ -767,8 +767,10 @@ export function createSessionLaunchRuntime({
         });
       }
     }
-    publishSkills?.(projectPath, userSkills);
+    // Published by the caller once the Host admits this launch's turn.
+    const publishSkillSources = skillSources(projectPath, userSkills);
     return {
+      publishSkillSources,
       providerId: provider.id,
       modelId,
       projectPath,

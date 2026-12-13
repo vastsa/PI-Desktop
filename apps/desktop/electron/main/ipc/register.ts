@@ -319,11 +319,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     forgetTranscriptRewriteHistory,
     stripWinLongPrefix,
     modeCatalog: dependencies.modeServices.catalog,
-    onSessionMoved: (id) => sessionSkillScopes(sessionProjects).delete(id),
+    onSessionMoved: (id) => sessionSkillScopes(sessionProjects).revoke(id),
     onSessionDeleted: (sessionId) => {
       pluginViews.closeContext({ sessionId });
       getAgentHostBridge()?.agentHost.forgetSession(sessionId);
-      sessionSkillScopes(sessionProjects).delete(sessionId);
+      sessionSkillScopes(sessionProjects).revoke(sessionId);
     },
   });
   registerSettingsIpc({
@@ -516,6 +516,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setNotificationViewingSessionId,
     optionalWorkspaceRoot,
     composerCommandService,
+    turnSkillSources: {
+      published: (sessionId, turnId) => sessionSkillScopes(sessionProjects).published(sessionId, turnId),
+      current: (projectPath, binding) => activeUserSkills(projectPath, binding),
+    },
     loadComposerTemplatesCached,
     modeRuns: dependencies.modeServices.runs,
   });

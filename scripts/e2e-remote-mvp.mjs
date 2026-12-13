@@ -111,10 +111,13 @@ async function verifyLocalSkillRoute(path) {
   const projectPath = group.primaryPath;
   const { session } = await localHost.call("session.create", { projectPath });
   const resolver = createUserSkillResolver({ host: localHost }, new Map([[session.id, projectPath]]), { app: () => {} });
-  const publish = resolver.beginLaunch(session.id, remote);
+  const prepared = resolver.prepareLaunch(session.id, remote);
   const records = await resolver.activeUserSkills(projectPath, remote);
   assert.deepEqual(records.map(item => [item.id, item.level]), [["global", "global"], ["remote-check", "project"]]);
-  publish(projectPath, records);
+  const publish = prepared(projectPath, records);
+  // Nothing is readable until the Host admits the launch's turn.
+  await assert.rejects(resolver.loadUserSkillBody("remote-check", projectPath, session.id));
+  publish("turn-remote-mvp");
   const settings = await listRemoteProjectSkills(localHost, projectPath);
   assert.equal(settings.length, 1);
   assert.equal(settings[0].id, "remote-check");

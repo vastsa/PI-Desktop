@@ -33,19 +33,28 @@ export function createUserSkillResolver(
     }
   }
 
-  // A menu refresh never replaces the sources advertised by an active turn.
-  function beginLaunch(sessionId: string, remote?: RemoteWorkspace) {
-    scopes.delete(sessionId);
-    if (!remote) return undefined;
-    const scope = { remote, records: new Map<string, UserSkillRecord>() };
-    scopes.set(sessionId, scope);
+  /**
+   * Capture the binding a launch starts from. The catalog it reads stays
+   * private to that launch until the Host admits its turn: a refused prompt,
+   * or a launch that never starts a turn (a plugin completion, a voice
+   * classifier), leaves the running turn's sources untouched.
+   */
+  function prepareLaunch(sessionId: string, remote?: RemoteWorkspace) {
     const host = state.host;
+    const generation = scopes.generation(sessionId);
     return (projectPath: string | undefined, records: UserSkillRecord[]) => {
-      if (host !== state.host || scopes.get(sessionId) !== scope) {
-        throw new Error("REMOTE_SKILLS_BINDING_CHANGED");
-      }
-      projects.set(sessionId, projectPath ?? null);
-      for (const item of records) scope.records.set(item.id, item);
+      const snapshot = records.map((item) => [item.id, item] as const);
+      return (turnId: string) => {
+        if (!remote) {
+          scopes.set(sessionId, undefined);
+          return;
+        }
+        if (host !== state.host || scopes.generation(sessionId) !== generation) {
+          throw new Error("REMOTE_SKILLS_BINDING_CHANGED");
+        }
+        projects.set(sessionId, projectPath ?? null);
+        scopes.set(sessionId, { remote, turnId, records: new Map(snapshot) });
+      };
     };
   }
 
@@ -77,5 +86,5 @@ export function createUserSkillResolver(
     return { id: skill.id, name: skill.name, body, location: skill.path };
   }
 
-  return { activeUserSkills, beginLaunch, loadUserSkillBody };
+  return { activeUserSkills, prepareLaunch, loadUserSkillBody };
 }

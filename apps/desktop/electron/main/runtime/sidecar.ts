@@ -322,7 +322,7 @@ export function createSidecarRuntime({
     const interruptedToolCalls = [...activeToolCalls.values()];
     activeToolCalls.clear();
     runtimeState.sidecar = null;
-    sessionSkillScopes(sessionProjects).clear();
+    sessionSkillScopes(sessionProjects).revokeAll();
     steeringReplies.clear();
     if (intentional || isQuitting()) return;
     for (const tool of interruptedToolCalls) {

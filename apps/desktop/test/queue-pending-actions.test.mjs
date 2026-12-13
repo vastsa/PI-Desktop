@@ -309,3 +309,51 @@ test("editing a restored queue preserves attachments when resubmitted", async (t
     await server.close();
   }
 });
+
+test("a steer refused because its Skill source changed shows a localized reason and keeps the draft", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  const previousWindow = globalThis.window;
+  try {
+    const { createQueueSlice } = await server.ssrLoadModule("/src/stores/slices/queue-slice.ts");
+    const { default: i18n } = await server.ssrLoadModule("i18next");
+    const raw = "Skill \"review\" changed after this turn started. Send it again once the turn ends.";
+    globalThis.window = { piDesktop: { invoke: async (channel) => {
+      assert.equal(channel, IPC.invoke.agentSteer);
+      return { ok: false, error: { code: "SKILL_SOURCE_CHANGED", message: raw } };
+    } } };
+    const toasts = [];
+    const retracted = [];
+    const state = {
+      activeSessionId: "session-a",
+      sessions: [{ id: "session-a", title: "Task", source: "desktop" }],
+      agentStatuses: { "session-a": { currentTurnId: "turn-1" } },
+      runningSessions: { "session-a": true },
+      pendingPlans: {},
+      showToast: (message, options) => toasts.push([message, options?.variant]),
+    };
+    const slice = createQueueSlice({
+      get: () => state,
+      set() {},
+      runtime: {
+        insertOptimisticUserMessage() {},
+        retractOptimisticUserMessage: (_, message) => retracted.push(message.id),
+      },
+      promptAttachmentsFromDraft: () => [],
+      withoutRecordKey: (record) => record,
+      viewingSessionIdForPrompt: () => "session-a",
+      messageErrorFromUnknown: (error) => ({ code: error.code, message: error.message }),
+      assistantErrorMessage: () => ({ role: "assistant", content: "failed" }),
+      materializeDraftSession: async () => null,
+    });
+    assert.equal(await slice.steerPrompt("/skill:review inspect"), false);
+    assert.equal(retracted.length, 1, "the optimistic steering message is withdrawn");
+    assert.deepEqual(toasts, [[i18n.t("chat.steeringSkillChanged"), "error"]]);
+  } finally {
+    globalThis.window = previousWindow;
+    await server.close();
+  }
+});

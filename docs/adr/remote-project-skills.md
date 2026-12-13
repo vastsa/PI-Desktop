@@ -16,8 +16,10 @@ reads under the selected root. Reuse the Rust parser and deterministic duplicate
 selection, but not the remote registry or its activation state. Extend the
 owner-only workspace file protocol rather than exposing arbitrary RPCs.
 Desktop applies its own activation and shadowing policy, advertises metadata,
-and retains the selected source for each session. A tool call rechecks that
-source and the current activation. Settings shows remote documents read-only.
+and retains the selected source for each session, published only when the
+Host admits the turn it was read for. A tool call rechecks that source and the
+current activation; steering refuses a selection whose source has changed.
+Settings shows remote documents read-only.
 
 ## Consequences
 

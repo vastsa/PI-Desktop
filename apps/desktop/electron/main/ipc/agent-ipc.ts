@@ -17,7 +17,7 @@ import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
-import { commandMentions, composerProject, expandSteeringSkills, type ComposerCommandService } from "./composer-ipc";
+import { commandMentions, composerProject, expandSteeringSkills, turnSkillCatalog, type ComposerCommandService, type TurnSkillSources } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
@@ -58,6 +58,7 @@ export type AgentIpcDependencies = {
   setNotificationViewingSessionId: (sessionId: string | null) => void;
   optionalWorkspaceRoot: () => Promise<string | null>;
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
+  turnSkillSources: TurnSkillSources;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
   modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
@@ -119,6 +120,7 @@ export function registerAgentIpc({
   setNotificationViewingSessionId,
   optionalWorkspaceRoot,
   composerCommandService,
+  turnSkillSources,
   loadComposerTemplatesCached,
   modeRuns,
 }: AgentIpcDependencies): void {
@@ -175,7 +177,8 @@ export function registerAgentIpc({
     const { session } = await host.call<{ session?: { messages?: UiMessage[]; projectPath?: string; remoteWorkspace?: RemoteWorkspace; mode?: string } }>(
       "session.get", { id: req.sessionId, messageLimit: 1, contentLimit: 1 },
     );
-    const skill = mcpExpansion ? null : await expandSteeringSkills(req.content, composerCommandService, session, context.remoteWorkspace);
+    const turn = { sessionId: req.sessionId, turnId: req.expectedTurnId };
+    const skill = mcpExpansion ? null : await expandSteeringSkills(req.content, composerCommandService, session, context.remoteWorkspace, turnSkillSources, turn);
     const steerContent = mcpExpansion?.expanded ?? skill?.expanded ?? req.content;
     const prepared = await preparePromptAttachments(
       dataDir, req.sessionId, localProjectPath, req.attachments ?? [],
@@ -425,6 +428,8 @@ export function registerAgentIpc({
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {
+      // Only the admitted turn replaces the Skill sources a running turn reads.
+      launch.publishSkillSources?.(durableTurnId);
       assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
       sessionMessage = resolveSessionMessageInput(req.sessionId, sessionMessageId, turn);
     } catch (error) {
@@ -494,7 +499,8 @@ export function registerAgentIpc({
             remote ? composerProject(session) : launch.projectPath ?? root,
             // The run's own definition wins over the session mode: a staged run
             // keeps offering the skills of the mode it is executing.
-            { remoteWorkspace: session.remoteWorkspace, mode: modeDefinition?.id ?? promptMode },
+            { remoteWorkspace: session.remoteWorkspace, mode: modeDefinition?.id ?? promptMode,
+              ...turnSkillCatalog(session, turnSkillSources, { sessionId: req.sessionId, turnId: durableTurnId }) },
           );
           const mentions = commandMentions(req.content, commands);
           if (mentions && (mentions.length > 0 || foundAgents.length > 0)) {

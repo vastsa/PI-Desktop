@@ -524,6 +524,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       turnId,
     });
     startedApprovedExecutions.add(execution.id);
+    launch.publishSkillSources?.(turnId);
     const accepted = await runtimeState.sidecar.call<{ accepted: boolean }>(
       "agent.executeApprovedPlan",
       {

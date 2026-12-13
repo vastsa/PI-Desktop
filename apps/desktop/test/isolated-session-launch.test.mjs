@@ -164,6 +164,9 @@ test("an isolated session launches in its worktree with its project's configurat
         assert.ok(!requests.includes("skills.read"));
         const published = result.sidecarParams.pluginSkills.filter((item) => item.id === "review");
         assert.deepEqual(published, [{ id: "review", name: "review", description: undefined }]);
+        // Nothing is readable until the Host admits the launch's turn.
+        await assert.rejects(load(), /NO_LONGER_AVAILABLE/);
+        result.publishSkillSources("turn-fixture");
         assert.equal((await load()).body, "REMOTE ONLY");
         offline = true;
         await assert.rejects(load());

@@ -31,8 +31,8 @@ function fixture(t) {
   const resolver = createUserSkillResolver({ host }, projects, { app: (...args) => warnings.push(args) });
   async function launch(id) {
     const path = projects.get(id);
-    const publish = resolver.beginLaunch(id, bindings.get(path));
-    publish(path, await resolver.activeUserSkills(path, bindings.get(path)));
+    const prepared = resolver.prepareLaunch(id, bindings.get(path));
+    prepared(path, await resolver.activeUserSkills(path, bindings.get(path)))(`turn-${id}`);
   }
   const read = id => resolver.loadUserSkillBody(metadata.id, projects.get(id), id);
   return { launch, read, host, boot, bindings, projects, warnings, resolver, metadata };
@@ -51,12 +51,12 @@ test("same remote path and id on two hosts stay isolated; disable and rebind rev
   await assert.rejects(read("A"), /BINDING_CHANGED/);
 });
 
-test("a superseded launch cannot overwrite the selected project or its catalog", async t => {
+test("only the admitted launch selects the project and its catalog", async t => {
   const { resolver, projects, bindings, read } = fixture(t);
-  const first = resolver.beginLaunch("A", bindings.get("remote-project:a"));
-  const next = resolver.beginLaunch("A", bindings.get("remote-project:b"));
-  next("remote-project:b", await resolver.activeUserSkills("remote-project:b"));
-  assert.throws(() => first("remote-project:a", []), /BINDING_CHANGED/);
+  const refused = resolver.prepareLaunch("A", bindings.get("remote-project:a"));
+  const admitted = resolver.prepareLaunch("A", bindings.get("remote-project:b"));
+  refused("remote-project:a", await resolver.activeUserSkills("remote-project:a"));
+  admitted("remote-project:b", await resolver.activeUserSkills("remote-project:b"))("turn-b");
   assert.equal(projects.get("A"), "remote-project:b");
   assert.equal((await read("A")).body, "B");
 });

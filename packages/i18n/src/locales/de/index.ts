@@ -483,6 +483,7 @@ export const de = {
     "editQueuedPromptBusy": "Leeren Sie das Eingabefeld, bevor Sie diese wartende Nachricht bearbeiten",
     sendWhileRunning: "Folgenachricht senden · {{shortcut}} zum Lenken",
     steeringUnavailable: "Diese Runde nimmt keine weiteren Eingaben an. Dein Entwurf wurde behalten.",
+    steeringSkillChanged: "Dieser Skill hat sich nach Beginn der Runde geändert. Sende ihn erneut, wenn die Runde beendet ist.",
     nativeSessionBusy: "Diese native Pi-Sitzung antwortet noch. Stoppe sie oder warte auf die Antwort, bevor du sendest.",
     "stopGenerating": "Generieren stoppen",
     "running": "Funktioniert…",

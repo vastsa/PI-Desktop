@@ -86,7 +86,9 @@ test("main forwards the skill catalog and serves the Skill tool locally", () => 
 
 test("the composer lists active skills last and routes slash skills to the Skill tool", () => {
   assert.match(mainSrc, /const loadComposerSkillCommands = async/);
-  assert.match(mainSrc, /const userSkills = \(await activeUserSkills/);
+  // A running remote turn passes the catalog it published; otherwise the
+  // composer reads the active catalog.
+  assert.match(mainSrc, /const userSkills = \(snapshot \?\? await activeUserSkills/);
   assert.match(mainSrc, /kind: "skill" as const/);
   assert.match(mainSrc, /skillId: skill\.id/);
   assert.match(

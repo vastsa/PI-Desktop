@@ -530,6 +530,10 @@ browser milestones are scheduled.
    directories separately and verify the upgrade hint against an older Host.
 5. Repeat with an escaping symlink and a non-owner device; neither may read
    the target. Recheck ordinary local project and global Skills.
+6. While a turn runs, add a same-ID remote Skill that shadows a global one and
+   steer with it: the steer is refused and the turn keeps loading the global
+   body. Send a second prompt while the catalog read fails: it is refused as
+   busy and the running turn still loads its remote Skill.
 
 `test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
 exercise isolated parts of this path. Real SSH transport and installation

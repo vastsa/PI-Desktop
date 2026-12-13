@@ -1654,6 +1654,11 @@ of its published entries separately from menu refreshes; `Skill` fetches a
 remote body by ID only on demand and reports a remote resource location.
 A changed session binding or stale document invalidates the read. Source
 records are not shared between sessions or reused after sidecar restart.
+A launch keeps its catalog private until the Host admits its turn; a refused
+prompt, a plugin completion or a voice classifier never replaces the sources
+of a running turn. The prompt resolves Skill mentions against that admitted
+snapshot. Steering a running turn refuses (`SKILL_SOURCE_CHANGED`) a selected
+user Skill whose current source differs from the one that turn published.
 
 The host-owned activation state for bundled skills is read when a session
 catalog is built. A disabled built-in is omitted from the prompt and slash
