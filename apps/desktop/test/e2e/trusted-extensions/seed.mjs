@@ -184,7 +184,8 @@ module.exports = {
 };
 `
     : "module.exports = {};\n";
-  writeFileSync(join(dir, "main.js"), mainSource);
+  // Exercise an extension-only plugin alongside existing hosted plugins.
+  if (name !== "greet") writeFileSync(join(dir, "main.js"), mainSource);
   const permissions = ["agent.extension"];
   const contributes = { agentExtensions: [`src/${name}.ts`] };
   // The agent fixture also declares a provider row (ADR 0259): the declaration
@@ -217,7 +218,7 @@ module.exports = {
     id: `e2e.${name}`,
     name: `E2E ${name}`,
     version: "0.0.1",
-    main: "main.js",
+    ...(name === "greet" ? {} : { main: "main.js" }),
     permissions,
     contributes,
   }, null, 2));

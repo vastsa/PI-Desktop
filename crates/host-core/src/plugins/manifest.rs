@@ -7,7 +7,8 @@ pub struct PluginManifest {
     pub id: String,
     pub name: String,
     pub version: String,
-    pub main: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<String>,
     /// Renderer entry module (relative path). Declaring it requires the
     /// `renderer.extension` permission; the module registers UI slot
     /// components in the host renderer (`docs/plugin-plan/ui/`).
@@ -54,16 +55,22 @@ impl PluginManager {
             .with_context(|| format!("read manifest {}", manifest_path.display()))?;
         let manifest: PluginManifest =
             serde_json::from_str(&raw).map_err(|e| anyhow!("PLUGIN_INVALID: {e}"))?;
-        if manifest.id.trim().is_empty() || manifest.main.trim().is_empty() {
-            bail!("PLUGIN_INVALID: id/main required");
+        if manifest.id.trim().is_empty() {
+            bail!("PLUGIN_INVALID: id required");
         }
         validate_plugin_id(&manifest.id)?;
         if manifest.name.trim().is_empty() || manifest.version.trim().is_empty() {
             bail!("PLUGIN_INVALID: name/version required");
         }
-        let main_path = path.join(&manifest.main);
-        if !main_path.exists() {
-            bail!("PLUGIN_LOAD_FAILED: main entry missing");
+        if let Some(main) = &manifest.main {
+            if main.trim().is_empty() {
+                bail!("PLUGIN_INVALID: main must be a non-empty string");
+            }
+            if !path.join(main).exists() {
+                bail!("PLUGIN_LOAD_FAILED: main entry missing");
+            }
+        } else {
+            validate_declarative_manifest(&raw, &manifest)?;
         }
         if let Some(ui) = &manifest.ui {
             if let Some(panel) = &ui.panel {
@@ -77,6 +84,74 @@ impl PluginManager {
         validate_renderer(path, &manifest)?;
         Ok(manifest)
     }
+}
+
+/// Check the original keys before serde can hide an explicit null main,
+/// lifecycle hooks, or other declarations the installer does not consume.
+fn validate_declarative_manifest(raw: &str, manifest: &PluginManifest) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Policy {
+        fields: Vec<String>,
+        permissions: std::collections::HashMap<String, String>,
+    }
+    let policy: Policy = serde_json::from_str(include_str!(
+        "../../../../packages/plugin-sdk/src/declarative-manifest.json"
+    ))?;
+    let fields: serde_json::Map<String, Value> = serde_json::from_str(raw)?;
+    if let Some(key) = fields.keys().find(|key| !policy.fields.contains(key)) {
+        bail!("PLUGIN_INVALID: {key} is not allowed without a main entry");
+    }
+    // Serde accepts null for Option fields and ignores authoring-only metadata.
+    // Reject values that the desktop SDK would refuse after registration.
+    for key in ["author", "homepage", "repository"] {
+        if let Some(value) = fields.get(key) {
+            if value.as_str().unwrap_or_default().trim().is_empty() {
+                bail!("PLUGIN_INVALID: {key} must be a non-empty string");
+            }
+        }
+    }
+    for key in ["enabledByDefault", "description", "i18n"] {
+        if fields.get(key).is_some_and(Value::is_null) {
+            bail!("PLUGIN_INVALID: {key} cannot be null");
+        }
+    }
+    if let Some(locales) = fields.get("i18n").and_then(Value::as_object) {
+        for entry in locales.values() {
+            if !entry.is_object()
+                || ["name", "description", "safetyNotes"]
+                    .iter()
+                    .any(|key| entry.get(*key).is_some_and(Value::is_null))
+            {
+                bail!("PLUGIN_INVALID: invalid i18n entry");
+            }
+        }
+    }
+    let Some(items) = manifest.contributes.as_ref().and_then(Value::as_object) else {
+        bail!("PLUGIN_INVALID: missing contributions and main entry");
+    };
+    if manifest.schema_version != 1 || items.is_empty() {
+        bail!("PLUGIN_INVALID: main required for this manifest");
+    }
+    for (key, entries) in items {
+        let Some(permission) = policy.permissions.get(key) else {
+            bail!("PLUGIN_INVALID: contributes.{key} requires a main entry");
+        };
+        if !entries.as_array().is_some_and(|values| !values.is_empty()) {
+            bail!("PLUGIN_INVALID: contributes.{key} must be a non-empty array");
+        }
+        if !manifest.permissions.contains(permission) {
+            bail!("PLUGIN_INVALID: contributes.{key} requires {permission}");
+        }
+    }
+    for permission in &manifest.permissions {
+        if !items
+            .keys()
+            .any(|k| policy.permissions.get(k) == Some(permission))
+        {
+            bail!("PLUGIN_INVALID: {permission} is not allowed without a main entry");
+        }
+    }
+    Ok(())
 }
 
 /// A plugin id names the plugin's install directory, data directory, log
@@ -129,6 +204,33 @@ mod tests {
             "version": "0.1.0",
             "main": "main.js",
         })
+    }
+
+    #[test]
+    fn declarative_entries_match_the_sdk() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../../packages/plugin-sdk/test/declarative-manifests.json"
+        ))
+        .unwrap();
+        let dir = tempdir().unwrap();
+        for path in ["main.js", "SKILL.md", "agent.mjs", "panel.html"] {
+            fs::write(dir.path().join(path), "fixture").unwrap();
+        }
+        for kind in ["valid", "invalid"] {
+            for patch in cases[kind].as_array().unwrap() {
+                let mut manifest = cases["base"].clone();
+                manifest
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(patch.as_object().unwrap().clone());
+                write_manifest(dir.path(), manifest);
+                let result = PluginManager::read_manifest(dir.path());
+                assert_eq!(result.is_ok(), kind == "valid", "{patch}: {result:?}");
+            }
+        }
+        write_manifest(dir.path(), cases["base"].clone());
+        fs::remove_file(dir.path().join("SKILL.md")).unwrap();
+        assert!(PluginManager::read_manifest(dir.path()).is_err());
     }
 
     #[test]

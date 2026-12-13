@@ -52,7 +52,7 @@ type PluginManifestV1 = {
  };
  repository?: string;
  icon?: string; // relative path
- main: string; // required plugin runtime entry
+ main?: string; // desktop runtime entry, required except under §2.1
  renderer?: string; // module the host evaluates to mount UI slots (§3.2)
  rendererActions?: string[]; // actions a renderer component may dispatch, at most 16
  rendererCallMethods?: string[]; // onRendererCall methods plugin.call may reach, at most 32
@@ -76,10 +76,28 @@ type PluginManifestV1 = {
 
 The SDK author type accepts a string or contact object, but the current Rust
 installer deserializes `author` as a string. Use a display string for installable
-packages. SDK validation is not an exact mirror of host installation: `main`
-is mandatory in both, while schema-version/metadata checks differ. Write
-`schemaVersion: 1` and use `check` plus actual artifact installation; do not
-interpret a permissive low-level parser as a supported compatibility contract.
+packages. Write `schemaVersion: 1` and test both `check` and installation.
+
+### 2.1 Plugins without a desktop entry
+
+Only schema version 1 allows omitting `main`. Supply at least one of the
+following non-empty arrays and declare exactly the corresponding permissions.
+
+| Contribution | Required permission |
+| --- | --- |
+| `contributes.skills` | `agent.prompt.inject` |
+| `contributes.agentExtensions` | `agent.extension` |
+
+The SDK and installer share `packages/plugin-sdk/src/declarative-manifest.json`.
+Alongside the required metadata, `permissions` and `contributes`, the only
+allowed fields are `description`, `author`, `homepage`, `repository`, `icon`,
+`i18n`, `engines` and `enabledByDefault`. Unknown fields, additional contribution
+kinds, UI, renderer and activation declarations require a desktop entry.
+The installer checks that each referenced file exists. Grants still control
+what the plugin registers at load time.
+
+An explicit `main` must be a non-blank relative path. Null and empty values
+are invalid. Keep an entry for compatibility with hosts requiring `main`.
 
 ## 3. UI config
 
@@ -663,9 +681,8 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
 
 ## 7. Validation rules
 
-1. `schemaVersion` is required and must be a number. The current format is `1`;
-   the value itself is not checked
-2. `id` / `name` / `version` / `main` are required. The id names the
+1. `schemaVersion` is required and must be a number. §2.1 requires version `1`.
+2. `id` / `name` / `version` are required. `main` follows §2.1. The id names the
    plugin's install and data directories and its browser session partition,
    so the installer and loader refuse ids that could resolve to another
    plugin's directory and share its files, storage, and network policy:
@@ -685,7 +702,7 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
    (`permission.tools-missing`); the installer does not, and
    `pi.agent.registerTool` fails at runtime without the grant
 5. Path fields must not use absolute paths or `..`
-6. `main` / `ui.panel` / skills / `views[].entry` paths must exist
+6. Declared `main` / `ui.panel` / skill / agent extension / `views[].entry` paths must exist
 7. tool `name` should use only `[a-zA-Z][a-zA-Z0-9_]*`. This is not validated:
    the host replaces every other character with `_` in the agent-facing tool
    name (`plugin_<pluginId>_<name>`), so two names that differ only in such
@@ -714,9 +731,9 @@ the oldest host you claim. Export `onLoad` / `onUnload` from `main`; there is no
    `bus.subscribe`.
    `scenicThemes` is not checked at validation: without both `ui.settings` and
    `ui.theme` the host simply does not show the Settings entry.
-   `skills` is the exception — it predates the permission gate, so a manifest
-   without `agent.prompt.inject` still validates and the runtime simply skips
-   the skills
+   For plugins with `main`, legacy `skills` declarations without
+   `agent.prompt.inject` still validate and the runtime skips the skills.
+   Plugins without `main` must declare the corresponding permissions (§2.1).
 13. JSON settings accept JSON-serializable values, including strings and null.
     The generated editor initializes JSON fields as serialized JSON text on
     open, settings refresh and reset. Saving parses that text once, preserving

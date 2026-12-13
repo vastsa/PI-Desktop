@@ -41,6 +41,12 @@ discovered
 
 ## 3. Lifecycle hooks
 
+Plugins without `main` (manifest §2.1) enter the loaded catalog without a
+child process, desktop hooks or restart timer. They become ready after
+registration. Reload, disable, unload and shutdown remove their contributions.
+Agent extensions still run in the agent sidecar under the existing grants.
+The desktop hooks below apply to plugins with `main`.
+
 **Implemented today:** the runtime (`apps/desktop/electron/main/plugin-runtime.ts`) invokes `onLoad` (when a plugin is loaded on load/enable) and `onUnload` (dispatched into the plugin process on unload/disable/reload/app quit, 5s budget — 1.5s on quit — then the process is stopped); unloading tears down the plugin's registered commands and tools. The other lifecycle names below are proposals, not members of the current `PluginModule` type.
 
 `onProviderOAuth` is a provider operation callback, not a lifecycle hook. The
@@ -165,17 +171,22 @@ On hot reload:
 
 ## 7. Contribution-point register/unregister transaction
 
-Each plugin's load process should be approximately transactional:
+An exception during initialization or contribution registration removes the
+loaded entry and rolls back its registrations. Individual skipped contributions
+and service failures retain their existing handling. A plugin without `main`
+only takes the skill and agent extension steps before commit.
 
 ```text
 begin
  register commands
  register tools
  register skills
+ register agent extensions
  register themes
  register MCP servers (lazy connect)
-commit
  start resident services
+ register declared shortcuts
+commit
 ```
 
 On mid-way failure:

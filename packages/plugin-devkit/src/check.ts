@@ -220,7 +220,7 @@ export async function check(dirInput: string): Promise<CheckResult> {
     });
   }
 
-  if (!(await fileExists(join(dir, manifest.main)))) {
+  if (manifest.main !== undefined && !(await fileExists(join(dir, manifest.main)))) {
     errors.push({
       code: "main.missing",
       message: `manifest.main "${manifest.main}" does not exist`,
@@ -417,6 +417,14 @@ export async function check(dirInput: string): Promise<CheckResult> {
   // Measure what `pack` ships, not what sits in the directory: `dist/` and
   // credential files never enter the package (see `selectPackageFiles`).
   const selection = selectPackageFiles(walk.files);
+  if (manifest.main === undefined) {
+    const shipped = new Set(selection.files.map((file) => file.absolutePath));
+    for (const path of [...skillPaths(manifest), ...(manifest.contributes?.agentExtensions ?? [])]) {
+      if (!shipped.has(join(dir, path))) {
+        errors.push({ code: "contribution.missing", message: `Contribution "${path}" is missing from the package` });
+      }
+    }
+  }
   if (walk.symlinks.length) {
     errors.push({
       code: "package.symlink",
@@ -446,7 +454,9 @@ export async function check(dirInput: string): Promise<CheckResult> {
 
   // Entry-source hints: a declared permission that the code never exercises is
   // a needless prompt for the user, and the reverse is a runtime denial.
-  const mainSource = await readFile(join(dir, manifest.main), "utf8").catch(() => "");
+  const mainSource = manifest.main === undefined
+    ? ""
+    : await readFile(join(dir, manifest.main), "utf8").catch(() => "");
   if (mainSource) {
     for (const permission of permissions) {
       const apis = PERMISSION_API_HINTS[permission];

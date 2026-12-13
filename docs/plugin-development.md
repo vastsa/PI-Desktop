@@ -170,8 +170,12 @@ The following three files show the complete command-to-panel path.
 }
 ```
 
-`schemaVersion`, `id`, `name`, `version`, and `main` are required. Entry, view,
-and skill paths are relative to the plugin root and must stay
+`schemaVersion`, `id`, `name`, and `version` are required. Keep `main` for
+older hosts and any desktop behavior. A version 1 plugin providing only
+`skills` (`agent.prompt.inject`) or `agentExtensions` (`agent.extension`) or
+both may omit `main`. Declare exactly those permissions and omit UI, renderer,
+activation and other capabilities. Agent extensions still run in the sidecar.
+Entry, view, and skill paths are relative to the plugin root and must stay
 inside it. Theme assets have a separately validated external-path route (§6.7).
 The devkit’s `pi-plugin check` and `pi-plugin pack` require ids to match `^[a-z0-9]+(\.[a-z0-9_-]+)+$`; uppercase and undotted
 ids are rejected by those commands. Direct development loading does not enforce

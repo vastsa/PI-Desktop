@@ -40,7 +40,11 @@ Templates: `panel-basic` (a webview panel), `agent-tool-basic` (a tool the agent
 }
 ```
 
-`schemaVersion`, `id`, `name`, `version` and `main` are required. `id` must match
+`schemaVersion`, `id`, `name` and `version` are required. Keep `main` for older
+hosts and desktop behavior. Version 1 plugins with only `contributes.skills`
+(`agent.prompt.inject`) and/or `contributes.agentExtensions` (`agent.extension`)
+may omit `main`. Declare exactly the matching permissions and omit UI,
+renderer and activation fields. `id` must match
 `^[a-z0-9]+(\.[a-z0-9_-]+)+$`; prefix personal plugins with `local.`. Entry, view, and skill paths are relative to the plugin directory and may not
 escape it; declared theme assets have a separately validated external-path route.
 `activationEvents` is metadata, not a lazy-loading scheduler. `engines.piDesktop`

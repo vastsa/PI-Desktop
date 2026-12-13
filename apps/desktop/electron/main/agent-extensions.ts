@@ -14,11 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertImportedPackagePath, discoverImportedPackageSkills } from "./imported-package-skills";
-import {
-  IMPORTED_PLUGIN_ID_PREFIX,
-  IMPORTED_PLUGIN_MAIN,
-  IMPORTED_PLUGIN_WRAPPER_SOURCE,
-} from "./imported-plugin-wrapper";
+import { IMPORTED_PLUGIN_ID_PREFIX } from "./imported-plugin-wrapper";
 import { discoverManualPath } from "@pi-desktop/agent-runtime";
 export { defaultDependencyRunner, installExtensionDependencies } from "./npm-installer";
 export type { DependencyCommandRunner, ExtensionDependencyInstallResult } from "./npm-installer";
@@ -325,7 +321,7 @@ function slugFor(path: string): string {
 /**
  * Build a plugin directory from a pi extension file or directory (spec §3):
  * copies the source under `src/`, writes a manifest that declares the entry
- * files as `contributes.agentExtensions`, and a CommonJS no-op `main.cjs`. A directory
+ * files as `contributes.agentExtensions` without a desktop entry. A directory
  * that ships a `package.json` also gets it (plus its lockfile) at the plugin
  * root so {@link installExtensionDependencies} can resolve its dependencies
  * there; `node_modules` itself is never copied — it is reinstalled.
@@ -409,7 +405,6 @@ export function generateImportedExtensionPlugin(
       name: slug,
       version: "0.0.0",
       description: `Imported pi extension from ${resolved}`,
-      main: IMPORTED_PLUGIN_MAIN,
       permissions: [...(entries.length ? ["agent.extension"] : []), ...(skills.length ? ["agent.prompt.inject"] : [])],
       contributes: {
         ...(entries.length ? { agentExtensions: entries } : {}),
@@ -421,11 +416,6 @@ export function generateImportedExtensionPlugin(
       },
     };
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
-    writeFileSync(
-      join(dir, IMPORTED_PLUGIN_MAIN),
-      IMPORTED_PLUGIN_WRAPPER_SOURCE,
-      "utf8",
-    );
     if (isDirectory) {
       const rootPackageJson = join(resolved, "package.json");
       if (existsSync(rootPackageJson)) {

@@ -142,7 +142,7 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 
 - **Preconditions**: A scaffolded plugin directory.
 - **Steps**: 1) `pnpm pi-plugin check <dir>`. 2) Delete the file named by `main` and run `check` again; repeat with the file named by `manifest.renderer` in a plugin that declares one. 3) Restore it, declare `contributes.skills` without `agent.prompt.inject`, and run `check` again. 4) `pnpm pi-plugin pack <dir>`. 5) Install the resulting `.piplug` from the plugins page. 6) Ask the agent to run `PluginCheck` and `PluginPack` on the same directory.
-- **Expected**: A scaffolded plugin checks clean and reports its file count and size; the missing `main` or `manifest.renderer` entry is an error that blocks `pack`; the inert-skills case is a warning that does not block; `pack` writes `dist/<id>-<version>.piplug` with store-only entries and prints its sha256; the package installs through the normal permission review and appears under Active; the agent tools produce the same verdicts and refuse any directory outside the session workspace.
+- **Expected**: A scaffolded plugin checks clean and reports its file count and size. A missing file referenced by `main` or `manifest.renderer` blocks `pack`. The inert-skills case with a desktop entry is a warning. A declarative manifest (spec 02 §2.1) can omit `main` when all declared files ship. `pack` writes `dist/<id>-<version>.piplug` with store-only entries and prints its sha256. The package installs through the normal permission review and appears under Active. The agent tools produce the same verdicts and refuse any directory outside the session workspace.
 - **Specs linked**: `07-plugins/10-plugin-devex.md` §5–§6, `07-plugins/06-plugin-packaging.md`, ADR 0039
 - **Acceptance**: G (local packaging round-trip)
 - **Milestone**: Post-MVP
@@ -2660,19 +2660,21 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   CommonJS `main.js` and matching manifest.
 - **Steps**: Run `node --test apps/desktop/test/imported-package-skills-runtime.test.mjs`.
   Generate each plugin through the production importer, load it through
-  `PluginRuntime` and the real child-process plugin host, read its skill catalog
+  `PluginRuntime`, count host starts, read its skill catalog
   and bodies, and inspect its declared extension. Re-import the older fixture
   without loading it, then load the older fixture itself.
-- **Expected**: Each new manifest points to an existing `main.cjs`; initialization
-  succeeds for all three package types. Source and both copied `package.json`
+- **Expected**: New imports omit `main` and the wrapper. All three package
+  types initialize with zero desktop plugin processes. A registration
+  exception clears the loaded record and both catalogs, allowing a retry.
+  Source and both copied `package.json`
   files retain the same bytes. The repeated import has a distinct path/id and
   loads successfully; generating it leaves the older manifest, wrapper, and
   package files unchanged. Loading the older fixture rewrites its generated
   `main.js` in place to `main.cjs`, keeps the copied `package.json` bytes, and
-  initializes. A customized `main.js` is not rewritten.
+  starts one real child process. A customized `main.js` is not rewritten.
 - **Specs linked**: `07-plugins/16-trusted-extensions.md` §3.2; ADR 0215.
 - **Acceptance**: Quality
-- **Status**: Automated import-to-plugin-host fixture. Run against the committed
+- **Status**: Automated import-to-runtime fixture. Run against the committed
   task candidate after incorporating the latest `origin/main`; record the tested
   candidate, base, result, and environment in delivery evidence. Native picker,
   npm dependency installation, Windows execution, and third-party extension
@@ -2723,8 +2725,8 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Milestone**: Post-MVP (R7 v1)
 - **Status**: Partially automated. `imported-package-skills.test.mjs` covers
   import discovery, resource copying, grants, and invalid-path handling.
-  `imported-package-skills-runtime.test.mjs` drives the generated no-op plugin
-  through the real plugin host subprocess and verifies catalog/body loading,
+  `imported-package-skills-runtime.test.mjs` verifies zero desktop host starts
+  for new imports, catalog/body loading,
   grant removal/restoration, and unload. On 2026-09-13, a separate temporary
   two-skill fixture passed real Host `plugins.installFromPath` → `plugins.list`
   → installed manifest/body reads → `plugins.uninstall`; it reported only

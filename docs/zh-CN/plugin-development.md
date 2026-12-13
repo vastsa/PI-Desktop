@@ -165,7 +165,10 @@ my-first-plugin/
 }
 ```
 
-`schemaVersion`、`id`、`name`、`version` 和 `main` 为必填项。入口、视图和技能路径相对于
+`schemaVersion`、`id`、`name` 和 `version` 为必填项。兼容旧版宿主或需要桌面逻辑时，请保留 `main`。
+版本 1 的清单如果只提供 `skills`（`agent.prompt.inject`）、`agentExtensions`（`agent.extension`）
+或两者，可以省略 `main`。只声明对应权限，并省略 UI、渲染器、激活事件等其他能力。
+Agent 扩展仍在 sidecar 中运行。入口、视图和技能路径相对于
 插件根目录，且必须位于该目录内；主题资源另有单独校验的外部路径机制（§6.7）。
 开发工具的 `pi-plugin check` 和 `pi-plugin pack` 要求插件 ID 匹配 `^[a-z0-9]+(\.[a-z0-9_-]+)+$`，大写字符或不含点号的 ID 会被拒绝。
 直接加载开发目录时不会强制校验该格式：运行时清单校验目前只要求 ID 非空。
