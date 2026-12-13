@@ -1,6 +1,6 @@
 import { ErrorCodes, isActiveInProject, type RemoteWorkspace, type UserSkillRecord } from "@pi-desktop/shared";
 import type { Logger } from "../logger";
-import { readRemoteSkill, remoteSkillCatalog } from "../remote/remote-workspace-skills";
+import { readRemoteSkill, remoteGlobalCatalog, remoteSkillCatalog } from "../remote/remote-workspace-skills";
 import type { LoadedSkillDocument } from "../skill-document";
 import type { RuntimeState } from "./context";
 import { sessionSkillScopes } from "./session-skill-scopes";
@@ -15,7 +15,12 @@ export function createUserSkillResolver(
     if (!host?.isAvailable()) return [];
     try {
       if (projectPath?.startsWith("remote-project:")) {
-        const result = await remoteSkillCatalog(host, projectPath, remote);
+        const result = await remoteSkillCatalog(host, projectPath, remote).catch((error: unknown) => {
+          // Only an unsupported Host falls back. Any other failure may hide a
+          // project document that shadows a global, so it exposes nothing.
+          if (!(error instanceof Error) || error.message !== "REMOTE_SKILLS_UNSUPPORTED") throw error;
+          return remoteGlobalCatalog(host, projectPath, remote);
+        });
         return state.host === host ? result.active : [];
       }
       if (remote) throw new Error("REMOTE_SKILLS_BINDING_CHANGED");

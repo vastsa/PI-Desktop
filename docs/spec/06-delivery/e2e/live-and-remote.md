@@ -527,7 +527,9 @@ browser milestones are scheduled.
    neither the menu nor the active turn may receive the other host's document.
 4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
    local fallback or lost project activation. Check empty and inaccessible
-   directories separately and verify the upgrade hint against an older Host.
+   directories separately and verify the upgrade hint against an older Host;
+   its sessions still offer and load local global Skills. An oversized document
+   is skipped while the project's other Skills stay listed.
 5. Repeat with an escaping symlink and a non-owner device; neither may read
    the target. Recheck ordinary local project and global Skills.
 6. While a turn runs, add a same-ID remote Skill that shadows a global one and

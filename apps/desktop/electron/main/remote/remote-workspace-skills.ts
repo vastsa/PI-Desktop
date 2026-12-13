@@ -57,6 +57,19 @@ export async function remoteSkillCatalog(host: Host, projectPath: string, expect
   return { ...catalog, remote };
 }
 
+/**
+ * The catalog for a Host too old to list project Skills: locally activated
+ * globals, with this project's overrides, exactly what such a session saw
+ * before remote project Skills existed. That Host never offered a project
+ * document, so no global can stand in for one a turn advertised.
+ */
+export async function remoteGlobalCatalog(host: Host, projectPath: string, expected?: RemoteWorkspace) {
+  const remote = await binding(host, projectPath, expected);
+  const catalog = await merge(host, projectPath, []);
+  await binding(host, projectPath, remote);
+  return { ...catalog, remote };
+}
+
 function merge(host: Host, projectPath: string, skills: WorkspaceSkillMetadata[]) {
   return host.call<Catalog>("skills.remoteCatalog", { projectPath, skills });
 }

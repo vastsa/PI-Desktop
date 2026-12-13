@@ -101,3 +101,27 @@ test("a dead host transport degrades quietly, other errors remain diagnosable", 
   assert.deepEqual(await resolver.activeUserSkills(), []);
   assert.equal(warnings.length, 1);
 });
+
+test("an unsupported Host keeps the project's globals; other failures expose nothing", async t => {
+  const { host, boot, resolver, bindings } = fixture(t);
+  const global = { id: "lint", name: "lint", level: "global", enabled: true, path: "/home/u/.agents/skills/lint.md" };
+  const disabledHere = { ...global, id: "draft", name: "draft", enabled: false };
+  const catalogs = [];
+  const call = host.call;
+  host.call = async function (method, params) {
+    if (method !== "skills.remoteCatalog") return call.call(this, method, params);
+    catalogs.push(params);
+    // Desktop host-core applies this project's overrides to the globals.
+    return { project: [], active: [global, disabledHere].filter(item => item.enabled) };
+  };
+  const active = () => resolver.activeUserSkills("remote-project:a", bindings.get("remote-project:a"));
+  boot.workspaceFiles = async () => { throw Object.assign(new Error("old"), { code: "METHOD_NOT_FOUND" }); };
+  assert.deepEqual(await active(), [global]);
+  assert.deepEqual(catalogs.at(-1), { projectPath: "remote-project:a", skills: [] });
+  // The fallback never bypasses the session's binding.
+  assert.deepEqual(await resolver.activeUserSkills("remote-project:a", { hostKey: "B", path: "/repo" }), []);
+  boot.workspaceFiles = async () => { throw new Error("disconnected"); };
+  assert.deepEqual(await active(), []);
+  boot.workspaceFiles = async () => { throw Object.assign(new Error("denied"), { code: "REMOTE_PATH_FORBIDDEN" }); };
+  assert.deepEqual(await active(), []);
+});

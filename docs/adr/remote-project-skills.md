@@ -23,8 +23,11 @@ Settings shows remote documents read-only.
 
 ## Consequences
 
-Older Hosts require an upgrade for this capability. No project or document
-migration is required. Re-enumerating on demand costs an extra remote read but
+Older Hosts require an upgrade for this capability. Until then their sessions
+keep locally activated globals, with project overrides, as before; any other
+listing failure exposes no user Skill, since the missing listing could hold a
+project document that shadows a global. No project or document migration is
+required. Re-enumerating on demand costs an extra remote read but
 keeps permission and deletion checks current. Generic file traversal would
 transfer bodies during discovery and duplicate parser policy. Mirroring into
 local folders would retain untrusted content, confuse resource paths and

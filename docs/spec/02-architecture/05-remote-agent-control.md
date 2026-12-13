@@ -235,7 +235,9 @@ Remote host-core scans without a Host session or the remote global registry.
 Desktop host-core resolves the local project binding and merges validated
 metadata with locally activated globals. A failed listing is not evidence
 that project activation records should be removed. Older Hosts can reject
-these operations without affecting other workspace file operations.
+these operations without affecting other workspace file operations; their
+sessions then advertise only local globals with project overrides. Any other
+listing failure advertises no user Skill.
 
 `workspace/files` with `operation: "instructions"` loads only recognized root
 repository instructions, contained by the remote canonical root. Desktop merges

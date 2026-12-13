@@ -176,8 +176,11 @@ pub(crate) fn scan(root: &Path, wanted: Option<&str>) -> Result<(Vec<Metadata>, 
         let mut bytes = Vec::new();
         file.take(MAX_SKILL_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
+        // Like the local scan, one oversized or non-UTF-8 document is skipped
+        // rather than hiding every other Skill in the project. The entry and
+        // record limits below still fail the whole catalog.
         if bytes.len() > MAX_SKILL_BYTES {
-            bail!("SKILL_LIMIT_EXCEEDED: workspace document too large");
+            continue;
         }
         let Ok(raw) = std::str::from_utf8(&bytes) else {
             continue;

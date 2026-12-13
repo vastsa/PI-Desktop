@@ -259,7 +259,8 @@ selected root against the canonical browse root. Only `.agents/skills/*.md`
 and `.agents/skills/<directory>/SKILL.md` qualify. The caller supplies no
 document path, glob, HOME override or write operation. Reject escaping links
 and non-regular files. Bound enumeration to 1,024 directory entries, 256
-records, 128 KiB per document and 768 KiB of list metadata. Validate replies
+records, 128 KiB per document and 768 KiB of list metadata; an oversized or
+non-UTF-8 document is skipped, an exceeded catalog limit fails. Validate replies
 before use. Skill text grants no new permissions; a missing, moved, disabled
 or disconnected remote source cannot redirect a call to a local document.
 

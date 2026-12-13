@@ -66,14 +66,21 @@ fn remote_catalog_keeps_disabled_project_shadow_and_global_overrides() {
 }
 
 #[test]
-fn workspace_skills_limits_fail_instead_of_returning_partial_catalogs() {
+fn workspace_skills_skip_oversized_documents_but_fail_catalog_limits() {
     let app = tempdir().unwrap();
     let root = crate::workspace::simple_canonicalize(app.path()).unwrap();
     let dir = root.join(".agents/skills");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("big.md"), vec![b'x'; MAX_SKILL_BYTES + 1]).unwrap();
-    assert!(scan(&root, None).is_err());
+    fs::write(dir.join("small.md"), "ok").unwrap();
+    let (skills, body) = scan(&root, Some("big")).unwrap();
+    assert_eq!(
+        skills.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["small"]
+    );
+    assert_eq!(body, None);
     fs::remove_file(dir.join("big.md")).unwrap();
+    fs::remove_file(dir.join("small.md")).unwrap();
     for i in 0..256 {
         fs::write(dir.join(format!("{i}.md")), "ok").unwrap();
     }
