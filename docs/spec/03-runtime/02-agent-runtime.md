@@ -1656,7 +1656,9 @@ A changed session binding or stale document invalidates the read. Source
 records are not shared between sessions or reused after sidecar restart.
 A launch keeps its catalog private until the Host admits its turn; a refused
 prompt, a plugin completion or a voice classifier never replaces the sources
-of a running turn. The prompt resolves Skill mentions against that admitted
+of a running turn. The voice classifier borrows a work session's ID without
+re-registering that session's project. An admitted turn publishes its sources
+before session observers hear that it started. The prompt resolves Skill mentions against that admitted
 snapshot. Steering a running turn refuses (`SKILL_SOURCE_CHANGED`) a selected
 user Skill whose current source differs from the one that turn published.
 

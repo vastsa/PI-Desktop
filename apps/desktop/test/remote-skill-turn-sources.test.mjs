@@ -94,7 +94,7 @@ function fixture(t) {
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
     persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
-    recordTurnStart() {},
+    recordTurnStart(sessionId) { state.projectAtTurnStart = sessionProjects.get(sessionId); },
     resolveAgentRuntimeLaunch,
     acquireSessionOperation: async () => () => {},
     finishTurn: async (...args) => { finished.push(args); },
@@ -124,6 +124,14 @@ test("a prompt refused at admission leaves the running turn's Skill sources inta
   await assert.rejects(f.prompt("second"), { errorCode: "AGENT_BUSY" });
   f.state.listFails = false;
   assert.equal((await f.skillBody("review")).body, "REMOTE BODY");
+});
+
+test("observers hear of a remote session's first turn after it registers its project", async t => {
+  const f = fixture(t);
+  // Session-scoped plugin events drop a session with no registered project.
+  assert.equal(f.sessionProjects.has("S"), false);
+  await f.prompt("start");
+  assert.equal(f.state.projectAtTurnStart, f.projectPath);
 });
 
 test("steering refuses a Skill whose source changed after the turn published its sources", async t => {
@@ -186,9 +194,13 @@ test("every turn admission publishes Skill sources only after the Host admits it
     const publish = text.indexOf("publishSkillSources?.(", admit);
     assert.ok(admit > 0 && publish > admit, `${path} publishes after session.beginTurn`);
     assert.ok(text.indexOf(start, publish) > publish, `${path} publishes before the sidecar starts the turn`);
+    const observed = text.indexOf("recordTurnStart(", admit);
+    assert.ok(observed > publish, `${path} publishes before observers hear of the turn`);
   }
   // Launches that never start a turn must not replace a running turn's sources.
   for (const path of ["plugin-agent-complete.ts", "live-voice/work-bridge.ts"]) {
     assert.doesNotMatch(await source(path), /publishSkillSources/);
   }
+  // The voice classifier borrows a work session's id: it must not re-register it.
+  assert.match(await source("live-voice/work-bridge.ts"), /thinkingLevel: "off",\s*\/\/[^\n]*\n\s*registerSession: false,/);
 });

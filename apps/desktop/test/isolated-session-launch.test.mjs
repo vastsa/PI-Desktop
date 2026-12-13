@@ -177,6 +177,22 @@ test("an isolated session launches in its worktree with its project's configurat
         listed = [metadata];
         sessionProjects.delete("session-fixture");
         await assert.rejects(load());
+
+        // The voice classifier borrows the running session's id for a one-shot
+        // request without its project. It must not re-register the session,
+        // or the running turn's Skill tool loses its remote project.
+        const running = await launch({ projectPath: remoteProject, remoteWorkspace: remote });
+        running.publishSkillSources("turn-running");
+        assert.equal((await load()).body, "REMOTE ONLY");
+        const classifier = await launchRuntime.resolveAgentRuntimeLaunch(
+          "session-fixture",
+          { providerId: provider.id, modelId: provider.defaultModelId },
+          settings,
+          { registerSession: false },
+        );
+        assert.equal(classifier.publishSkillSources, undefined);
+        assert.equal(sessionProjects.get("session-fixture"), remoteProject);
+        assert.equal((await load()).body, "REMOTE ONLY");
       } finally { setActiveRemoteHostsBoot(null); }
     });
 

@@ -424,12 +424,14 @@ export function registerAgentIpc({
       throw new Error("session.beginTurn returned no turn");
     }
     activeTurns.set(req.sessionId, durableTurnId);
-    recordTurnStart(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {
       // Only the admitted turn replaces the Skill sources a running turn reads.
+      // Publish before observers hear of the turn: it registers the session's
+      // project, which session-scoped plugin events require.
       launch.publishSkillSources?.(durableTurnId);
+      recordTurnStart(req.sessionId, durableTurnId);
       assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
       sessionMessage = resolveSessionMessageInput(req.sessionId, sessionMessageId, turn);
     } catch (error) {

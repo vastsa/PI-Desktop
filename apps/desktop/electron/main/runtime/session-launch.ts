@@ -325,9 +325,17 @@ export function createSessionLaunchRuntime({
       providerId?: string;
       modelId?: string;
       thinkingLevel?: SessionThinkingLevel;
+      /**
+       * `false` for a one-shot request that borrows the session's identity
+       * but never runs a turn in it (the voice classifier): it must not
+       * re-register the project a running turn of that session resolves
+       * Skills, plugins and tools against.
+       */
+      registerSession?: boolean;
     } = {},
   ) {
     if (!runtimeState.host) throw new Error("host unavailable");
+    const registerSession = overrides.registerSession !== false;
     const remoteWorkspace = session.remoteWorkspace as { hostKey: string; path: string } | undefined;
     const skillSources = prepareLaunch(sessionId, remoteWorkspace);
     await modelsDevCatalog.ensureLoaded();
@@ -545,7 +553,7 @@ export function createSessionLaunchRuntime({
         }
       }
     }
-    if (!remoteWorkspace) sessionProjects.set(sessionId, projectPath ?? null);
+    if (!remoteWorkspace && registerSession) sessionProjects.set(sessionId, projectPath ?? null);
     // Everything below is filtered by activation scope: a plugin, MCP server or
     // skill limited to certain projects must be invisible to a session on any
     // other one — not merely refused when called, since a tool the model can see
@@ -768,7 +776,7 @@ export function createSessionLaunchRuntime({
       }
     }
     // Published by the caller once the Host admits this launch's turn.
-    const publishSkillSources = skillSources(projectPath, userSkills);
+    const publishSkillSources = registerSession ? skillSources(projectPath, userSkills) : undefined;
     return {
       publishSkillSources,
       providerId: provider.id,

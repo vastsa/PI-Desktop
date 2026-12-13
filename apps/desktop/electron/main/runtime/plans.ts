@@ -516,6 +516,9 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");
     activeTurns.set(execution.sessionId, turnId);
+    // Publish before observers hear of the turn: it registers the session's
+    // project, which session-scoped plugin events require.
+    launch.publishSkillSources?.(turnId);
     coordination.recordTurnStart(execution.sessionId, turnId);
     activeTurnUsages.delete(execution.sessionId);
     approvedExecutionIdsBySession.set(execution.sessionId, execution.id);
@@ -524,7 +527,6 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       turnId,
     });
     startedApprovedExecutions.add(execution.id);
-    launch.publishSkillSources?.(turnId);
     const accepted = await runtimeState.sidecar.call<{ accepted: boolean }>(
       "agent.executeApprovedPlan",
       {
