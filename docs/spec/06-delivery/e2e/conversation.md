@@ -373,6 +373,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   session, clicks an outline dash while follow is pinned, and asserts the
   scroller's distance from the bottom once the exchange has settled.
 
+## E2E-CONVERSATION-release-followed-history
+
+- **Preconditions:** The synthetic Chromium transcript has 150 completed
+  question/answer pairs loaded in a single pane.
+- **Steps:** Scroll upward until all 300 messages are mounted. Return to the
+  bottom with a draft, plugin slot or media in an older row, then with a
+  selection spanning the window boundary. Keep a card inside the trailing
+  window, and click the jump-to-latest button. Expand again and scroll back
+  to the bottom manually.
+- **Expected:** Keep selected and edited history and retain the expanded rows
+  during native motion. Once follow settles without a protected older row,
+  mount 60 history entries and the same tail. Keep the card and the complete
+  300-message data set. Earlier rows can be mounted again.
+- **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
+
 ## E2E-IMAGES-provider-save-feedback
 
 - **Preconditions:** Image configuration UI fixture; English and Chinese.
