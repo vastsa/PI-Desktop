@@ -20,6 +20,7 @@ import {
 export const MODE_DEFINITION_MAX_BYTES = 256 * 1024;
 
 const TURN_KEYS = ["runId", "stageId", "origin", "enteredStage", "input", "artifactPaths"] as const;
+const OPTIONAL_TURN_KEYS = new Set(["goalAcceptance", "goalAcceptanceRevision"]);
 const DEFINITION_KEYS = new Set([
   "version", "id", "label", "description", "permission", "prompt", "source", "artifacts", "budget", "returnTo", "stages",
 ]);
@@ -193,8 +194,8 @@ export function parseModePromptTurn(value: unknown, launch: ModeLaunchParams): M
 export function parseModeTurn(value: unknown, definition?: ModeDefinition): ModeTurnContext | undefined {
   if (value === undefined || value === null) return undefined;
   const invalid = (message: string): never => reject({ message: `invalid modeTurn: ${message}`, errorCode: "MODE_TURN_INVALID" });
-  if (!isRecord(value) || Object.keys(value).length !== TURN_KEYS.length
-    || !TURN_KEYS.every((key) => Object.hasOwn(value, key))) {
+  if (!isRecord(value) || !TURN_KEYS.every((key) => Object.hasOwn(value, key))
+    || Object.keys(value).some((key) => !(TURN_KEYS as readonly string[]).includes(key) && !OPTIONAL_TURN_KEYS.has(key))) {
     return invalid(`expected exactly ${TURN_KEYS.join(", ")}`);
   }
   if (typeof value.runId !== "string" || !value.runId.trim() || value.runId.length > 200) return invalid("runId");
@@ -202,6 +203,8 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
   if (value.origin !== "user" && value.origin !== "approval" && value.origin !== "host") return invalid("origin");
   if (typeof value.enteredStage !== "boolean") return invalid("enteredStage");
   if (typeof value.input !== "string") return invalid("input");
+  if (value.goalAcceptance !== undefined && (definition?.id !== "goal" || typeof value.goalAcceptance !== "string" || value.goalAcceptance.length > 8_000)) return invalid("goalAcceptance");
+  if (value.goalAcceptanceRevision !== undefined && (definition?.id !== "goal" || !Number.isSafeInteger(value.goalAcceptanceRevision) || (value.goalAcceptanceRevision as number) < 1)) return invalid("goalAcceptanceRevision");
   const paths = value.artifactPaths;
   if (!isRecord(paths) || Object.keys(paths).length > MODE_LIMITS.artifacts
     || Object.entries(paths).some(([id, path]) => !MODE_ID_RE.test(id) || typeof path !== "string" || !path)) {
@@ -218,6 +221,8 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
     enteredStage: value.enteredStage,
     input: value.input,
     artifactPaths: Object.fromEntries(Object.entries(paths).map(([id, path]) => [id, String(path)])),
+    ...(typeof value.goalAcceptance === "string" ? { goalAcceptance: value.goalAcceptance } : {}),
+    ...(typeof value.goalAcceptanceRevision === "number" ? { goalAcceptanceRevision: value.goalAcceptanceRevision } : {}),
   };
 }
 

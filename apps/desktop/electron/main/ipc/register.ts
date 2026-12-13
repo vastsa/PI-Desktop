@@ -351,9 +351,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
   });
-  // The session's durable goal (issue #1995): the Host owns every rule and its
-  // `goals.changed` push keeps the bar current. A goal resumed while its run
-  // has no turn is the one answer Main acts on.
+  // The Host returns the authoritative continuation decision after Goal resume.
   registerGoalsIpc({
     registrar,
     getHost,
