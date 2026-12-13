@@ -1646,6 +1646,15 @@ boundary; checkpoints retain the effective per-entry state. Bodies remain
 on-demand and permission-checked. Different plugin tool schemas/permissions
 invalidate idle reuse even when their names are unchanged.
 
+For a local Agent using a remote workspace, the prompt, slash commands and
+send-time resolver use the selected project's remote Skill metadata. Local
+activation applies to the opaque project identity. Project records shadow
+matching global IDs or names even when disabled. A session retains the source
+of its published entries separately from menu refreshes; `Skill` fetches a
+remote body by ID only on demand and reports a remote resource location.
+A changed session binding or stale document invalidates the read. Source
+records are not shared between sessions or reused after sidecar restart.
+
 The host-owned activation state for bundled skills is read when a session
 catalog is built. A disabled built-in is omitted from the prompt and slash
 catalog, and a stale direct load through `Skill` is refused. This switch governs

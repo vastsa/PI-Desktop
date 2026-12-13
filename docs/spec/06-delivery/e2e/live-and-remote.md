@@ -514,6 +514,27 @@ browser milestones are scheduled.
 - **Status**: Candidate implementation; real SSH release validation remains the
   separately provisioned E2E-231 scenario.
 
+## Remote project Skills (E2E-231 companion)
+
+1. Pair a matching Host, choose a directory for a Desktop-owned project and
+   create a session. Place a single-file and a directory Skill under the remote
+   `.agents/skills`, plus a different local global document with the same ID.
+2. Verify Settings shows the remote directory and read-only rows, and `/`
+   offers each active entry once. Select and send a Skill; also invoke it from
+   an ordinary model turn. Verify metadata alone is advertised, both loads
+   return the remote body, and references point to its remote location.
+3. Switch to another host with the same path and IDs. Delay the first reply;
+   neither the menu nor the active turn may receive the other host's document.
+4. Disconnect, retry, reconnect, then remove the document. Confirm no stale
+   local fallback or lost project activation. Check empty and inaccessible
+   directories separately and verify the upgrade hint against an older Host.
+5. Repeat with an escaping symlink and a non-owner device; neither may read
+   the target. Recheck ordinary local project and global Skills.
+
+`test:e2e:remote-host`, `test:e2e:remote-mvp` and `test:e2e:remote-mvp-ui`
+exercise isolated parts of this path. Real SSH transport and installation
+require a separately authorized target; loopback is not that acceptance.
+
 ## E2E-231: The desktop drives a remote Host over an SSH tunnel
 
 - **Preconditions**: A Linux test machine runs `sshd` and holds a project

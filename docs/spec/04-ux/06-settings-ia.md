@@ -115,6 +115,12 @@ the page underneath keeps its state.
   settings-search hits are available in every build, and both the row and page
   title carry `settings.configSync.experimental`. Developer mode does not gate
   it; sync behavior itself is unchanged.
+- **Skills** lists remote project documents in a read-only section under the
+  selected project name and remote directory. Loading and retry are independent
+  of the local global list. An unsupported Host prompts an upgrade, not an
+  empty directory. No project file editing, importing, moving, deleting or
+  local reveal is offered for this section.
+
 - **Remote Hosts / 远程主机** is an Experimental destination in all builds,
   independent of developer mode. The rail, page and search hits remain available.
   The row and title carry `settings.remoteHosts.experimental`. After pairing,

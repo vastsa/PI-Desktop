@@ -226,6 +226,17 @@ is independently enforced. No failed remote call falls back to the local runner,
 and no mutation is automatically retried. The opaque local project identity is
 never resolved as a directory on either machine.
 
+For [remote project Skills](../../adr/remote-project-skills.md), the paired
+Host serves `workspace/files` operations `skills.list` (canonical workspace
+path) and `skills.read` (path plus a bare Skill ID). The list contains only
+`id`, `name`, optional `description`, relative `path` and `sizeBytes` per
+entry. Read returns the selected metadata and body, or two nulls when absent.
+Remote host-core scans without a Host session or the remote global registry.
+Desktop host-core resolves the local project binding and merges validated
+metadata with locally activated globals. A failed listing is not evidence
+that project activation records should be removed. Older Hosts can reject
+these operations without affecting other workspace file operations.
+
 `workspace/files` with `operation: "instructions"` loads only recognized root
 repository instructions, contained by the remote canonical root. Desktop merges
 them after its own local global defaults before launching the local Agent. It
