@@ -1,7 +1,7 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import type { AgentPromptResponse } from "@pi-desktop/shared";
+import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/shared";
 import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
@@ -919,8 +919,10 @@ export function registerAgentIpc({
     }
   });
 
-  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string }) => {
+  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string; modeInterrupt?: ModeInterruptTarget }) => {
     if (!sidecar) throw new Error("sidecar unavailable");
+    const modeInterrupt = req.modeInterrupt;
+    const requestedModeTurn = modeInterrupt?.turnId ?? activeTurns.get(req.sessionId);
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -930,6 +932,23 @@ export function registerAgentIpc({
     try {
     const abortedTurnId = activeTurns.get(req.sessionId);
     if (req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
+    if (modeInterrupt) {
+      if (abortedTurnId && requestedModeTurn !== abortedTurnId) {
+        throw Object.assign(new Error("The active turn changed before Stop"), { errorCode: "MODE_REVISION_CONFLICT" });
+      }
+      const host = getHost();
+      if (!host) throw new Error("host unavailable");
+      await host.call("modes.interruptStage", {
+        sessionId: req.sessionId,
+        runId: modeInterrupt.runId,
+        stageId: modeInterrupt.stageId,
+        expectedRevision: modeInterrupt.expectedRevision,
+        ...(requestedModeTurn ? { turnId: requestedModeTurn } : {}),
+      });
+      // A stage can still be stopped after its last reply has settled. Do not
+      // issue a session-wide abort that could cancel a different turn.
+      if (!abortedTurnId || activeTurns.get(req.sessionId) !== abortedTurnId) return { ok: true, aborted: false };
+    }
     logger.app("session", "info", "prompt aborted", { sessionId: req.sessionId });
     agentHostBridge?.markAborting(req.sessionId);
     // Lock the abort reason before the first await: the cancel RPC can take a
@@ -947,7 +966,8 @@ export function registerAgentIpc({
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
       result = await sidecar.call("agent.abort", {
-        ...req,
+        sessionId: req.sessionId,
+        ...(req.turnId ? { turnId: req.turnId } : {}),
         ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
       });
     } finally {

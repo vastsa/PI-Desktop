@@ -95,6 +95,7 @@ export function createSessionCoordination({
           const result = await api.configureSession(sessionId, config);
           if (runtime.pendingSessionConfigurations.get(sessionId) === config) {
             runtime.pendingSessionConfigurations.delete(sessionId);
+            runtime.modeSelectionLock.confirmDeferred(sessionId, config.mode, result.session.mode);
           }
           set((state) => ({
             sessions: state.sessions.map((session) =>
@@ -122,6 +123,7 @@ export function createSessionCoordination({
             continue;
           }
           failed = true;
+          runtime.modeSelectionLock.confirmDeferred(sessionId, config.mode);
           break;
         }
       }

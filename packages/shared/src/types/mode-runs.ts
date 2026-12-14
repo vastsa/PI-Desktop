@@ -128,6 +128,14 @@ export type ModeSettleResult = { run: ModeRun | null; continue: boolean; stageTr
  * and lets that turn finish in the mode the session returns to. */
 export type ModeControlAction = "pause" | "pauseAfterTurn" | "interrupt" | "resume" | "stop" | "remove";
 
+/** Frozen run and stage shown when the user presses Composer Stop. */
+export type ModeInterruptTarget = {
+  runId: string;
+  stageId: string;
+  expectedRevision: number;
+  turnId?: string;
+};
+
 /** A run budget; `null` is unlimited. Same range as a definition budget. */
 export type ModeRunBudget = { maxTurns: number | null; maxTokens: number | null };
 

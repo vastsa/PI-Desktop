@@ -951,3 +951,6 @@ fn only_normal_turn_end_takes_the_configured_unmet_branch() {
 
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+
+#[path = "interrupt_tests.rs"]
+mod interrupt_tests;

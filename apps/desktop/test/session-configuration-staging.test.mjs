@@ -55,6 +55,6 @@ test("a failed flush keeps the staged configuration instead of dropping it", () 
   );
   // On failure the loop exits rather than retrying the same payload blind, and
   // the settle handler does not immediately re-enter the flush.
-  assert.match(flush, /catch \(error\) \{[\s\S]*?failed = true;\n\s*break;/);
+  assert.match(flush, /catch \(error\) \{[\s\S]*?failed = true;\n\s*runtime\.modeSelectionLock\.confirmDeferred\(sessionId, config\.mode\);\n\s*break;/);
   assert.match(flush, /!failed &&\n\s*runtime\.pendingSessionConfigurations\.has\(sessionId\)/);
 });

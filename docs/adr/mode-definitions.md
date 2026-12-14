@@ -248,10 +248,14 @@ stage, gate index, action, result, evidence and timestamp, and existing
 
 Versioned YAML uses the same staged engine, not a second Agent, Plan or Goal
 implementation. An explicit manifest version is independent of the persisted
-snapshot version: composed manifest v1 compiles to snapshot v2. Existing
-Markdown and unversioned directory manifests still compile to snapshot v1.
-A present invalid manifest activates no resources and does not fall back to
-a neighboring Markdown definition. Existing run snapshots are not rewritten.
+snapshot version: authored manifests v1 through v3 compile to snapshot v2.
+Version 3 requires all three next keys; explicit `none` declares that no unmet
+action exists on ungated or repeating stages. Snapshot v2 has an optional
+stage `onInterrupt`, checked and interpreted by Host only for Composer Stop;
+its absence preserves prior cancellation. This does not rewrite stored runs or
+change workflow-round/approval semantics. Explicit Stop run and Remove remain
+separate controls. Legacy Markdown and unversioned YAML compile to snapshot v1.
+A present invalid manifest never falls back to neighboring Markdown resources.
 
 Versioned approval is a decision on one immutable Host-owned submission, not
 permission to run a tool. A separately declared manual start is a second

@@ -1,14 +1,19 @@
 import {
   BUILTIN_MODE_IDS,
+  COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION,
+  COMPOSED_MODE_MANIFEST_VERSION_ERROR,
   COMPOSED_MODE_SNAPSHOT_VERSION,
   MODE_CHECKS,
   MODE_GUIDANCE,
   MODE_GUIDANCE_CONDITIONS,
   MODE_GUIDANCE_LIMIT,
   MODE_ICONS,
+  MODE_INTERRUPT_POLICIES,
   MODE_LIMITS,
   MODE_OVERLAYS,
+  isComposedModeManifestVersion,
   isModeId,
+  type ComposedModeManifestVersion,
   type ModeArtifact,
   type ModeComposition,
   type ModeDestination,
@@ -228,8 +233,51 @@ function readContext(
   return { onEnter: event("onEnter"), onCompaction: event("onCompaction") };
 }
 
+function readStageNext(
+  raw: unknown, at: string, version: ComposedModeManifestVersion, gated: boolean, repeat: boolean, errors: Errors,
+): Pick<ModeStageComposition, "onPass" | "onUnmet" | "onInterrupt"> {
+  const field = `${at}.next`;
+  const strict = version !== 1;
+  const explicit = version === COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION;
+  if (raw === undefined && !explicit) {
+    if (strict) errors.push(`${field}: required; expected a map`);
+    return { onPass: "finish" };
+  }
+  if (!strict && typeof raw === "string") return { onPass: destination(raw, field, errors) };
+
+  const branches: MapValue = raw === undefined ? {} : mapping(raw, field,
+    strict ? ["onPass", "onUnmet", "onInterrupt"] : ["onPass", "onUnmet"], errors);
+  if (strict && branches.onPass === undefined) {
+    errors.push(`${field}.onPass: required${explicit ? "; expected finish or a stage destination" : ""}`);
+  }
+  const onPass: ModeDestination = branches.onPass === undefined ? "finish" : destination(branches.onPass, `${field}.onPass`, errors);
+
+  const hasUnmet = strict ? Object.hasOwn(branches, "onUnmet") : branches.onUnmet !== undefined;
+  // Wait and v3's none both compile without an unmet edge; neither is a snapshot destination.
+  let onUnmet: ModeDestination | undefined;
+  if (explicit && (!gated || repeat)) {
+    if (branches.onUnmet !== "none") {
+      errors.push(`${field}.onUnmet: ${hasUnmet ? "" : "required; "}expected none ${repeat ? "when repeat is used" : "on an ungated stage"}`);
+    }
+  } else if (explicit && (!hasUnmet || branches.onUnmet === "none")) {
+    errors.push(`${field}.onUnmet: ${hasUnmet ? "" : "required; "}expected wait, finish or a stage destination`);
+  } else if (hasUnmet) {
+    if (!strict || branches.onUnmet !== "wait") onUnmet = destination(branches.onUnmet, `${field}.onUnmet`, errors);
+    if (!gated) errors.push(`${field}.onUnmet: requires a gate`);
+    if (repeat) errors.push(`${at}.repeat: cannot combine with next.onUnmet`);
+  } else if (strict && gated && !repeat) {
+    errors.push(`${field}.onUnmet: required on a gated stage without repeat`);
+  }
+
+  const onInterrupt = strict && choice(branches.onInterrupt, MODE_INTERRUPT_POLICIES) ? branches.onInterrupt : undefined;
+  if (strict && onInterrupt === undefined) {
+    errors.push(`${field}.onInterrupt: ${branches.onInterrupt === undefined ? "required; " : ""}expected pause or stop`);
+  }
+  return { onPass, ...(onUnmet !== undefined ? { onUnmet } : {}), ...(onInterrupt !== undefined ? { onInterrupt } : {}) };
+}
+
 function readStage(
-  raw: unknown, at: string, prompts: ReadonlyMap<string, string>,
+  raw: unknown, at: string, version: ComposedModeManifestVersion, prompts: ReadonlyMap<string, string>,
   artifacts: ReadonlySet<string>, snapshots: ReadonlyMap<string, string>, errors: Errors,
 ) {
   const stage = mapping(raw, at, [
@@ -256,30 +304,17 @@ function readStage(
     errors.push(`${at}.roundReplyFallback: expected true or false`);
   }
   const exit = readGates(stage.gates, `${at}.gates`, errors);
-  let onPass: ModeDestination = "finish";
-  let onUnmet: ModeDestination | undefined;
-  if (stage.next !== undefined) {
-    if (typeof stage.next === "string") onPass = destination(stage.next, `${at}.next`, errors);
-    else {
-      const branches = mapping(stage.next, `${at}.next`, ["onPass", "onUnmet"], errors);
-      if (branches.onPass !== undefined) onPass = destination(branches.onPass, `${at}.next.onPass`, errors);
-      if (branches.onUnmet !== undefined) onUnmet = destination(branches.onUnmet, `${at}.next.onUnmet`, errors);
-    }
-  }
-  if (onUnmet !== undefined && !exit.length) errors.push(`${at}.next.onUnmet: requires a gate`);
-  if (onUnmet !== undefined && stage.repeat === "whileIncomplete") {
-    errors.push(`${at}.repeat: cannot combine with next.onUnmet`);
-  }
+  const loop = stage.repeat === "whileIncomplete";
   const composition: ModeStageComposition = {
     inputs, output: { ...(artifact ? { artifact } : {}), history: outputs.includes("history") },
-    guidance, roundReplyFallback: stage.roundReplyFallback !== false, onPass,
-    ...(onUnmet !== undefined ? { onUnmet } : {}),
+    guidance, roundReplyFallback: stage.roundReplyFallback !== false,
+    ...readStageNext(stage.next, at, version, exit.length > 0, loop, errors),
   };
   return {
     common: {
       permission: stage.permission === "inspect" ? "contract" : "agent",
       prompt,
-      loop: stage.repeat === "whileIncomplete",
+      loop,
     },
     exit,
     context,
@@ -383,7 +418,8 @@ function pathsOverlap(left: string, right: string): boolean {
 export function parseComposedModeDefinition(raw: unknown, body: string, options: ModeParseOptions): ModeParseResult {
   const errors: Errors = [];
   const value = mapping(raw, "", ["version", "id", "label", "description", "ui", "entry", "objective", "budget", "prompts", "artifacts", "stages", "returnTo"], errors);
-  if (value.version !== 1) errors.push("version: expected 1");
+  const version = isComposedModeManifestVersion(value.version) ? value.version : undefined;
+  if (version === undefined) errors.push(COMPOSED_MODE_MANIFEST_VERSION_ERROR);
   if (!isModeId(value.id)) errors.push("id: expected a mode id");
   else if (choice(value.id, BUILTIN_MODE_IDS) !== (options.source === "builtin")) {
     errors.push("id: reserved for a built-in mode; save with a different id");
@@ -440,7 +476,7 @@ export function parseComposedModeDefinition(raw: unknown, body: string, options:
     return { ok: false, errors: [...errors, `stages: at most ${MODE_LIMITS.stages}`], warnings: [] };
   }
   for (const [id, rawStage] of stageEntries) {
-    stages.set(id, readStage(rawStage, `stages.${id}`, prompts, artifactIds, snapshots, errors));
+    stages.set(id, readStage(rawStage, `stages.${id}`, version ?? 1, prompts, artifactIds, snapshots, errors));
   }
   if (!stages.has(entry)) errors.push("entry: unknown stage");
   for (const [id, stage] of stages) {

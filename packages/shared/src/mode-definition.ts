@@ -108,11 +108,22 @@ export type ModeArtifact = {
   requiredHeadings: string[];
 };
 
+/** Authored manifest version; independent of the persisted snapshot schema. */
+export const COMPOSED_MODE_STRICT_MANIFEST_VERSION = 2;
+export const COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION = 3;
+export type ComposedModeManifestVersion = 1 | typeof COMPOSED_MODE_STRICT_MANIFEST_VERSION | typeof COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION;
+export const COMPOSED_MODE_MANIFEST_VERSION_ERROR = "version: expected 1, 2 or 3";
+
+export function isComposedModeManifestVersion(value: unknown): value is ComposedModeManifestVersion {
+  return value === 1 || value === COMPOSED_MODE_STRICT_MANIFEST_VERSION || value === COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION;
+}
+
 export const COMPOSED_MODE_SNAPSHOT_VERSION = 2;
 export const MODE_ICONS = ["terminal", "clipboard", "target", "search", "workflow"] as const;
 export const MODE_OVERLAYS = ["goal", "todo", "background"] as const;
 export const MODE_GUIDANCE = ["plan", "review", "completionAudit", "blockerAudit", "budgetInPrompt"] as const;
 export const MODE_CHECKS = ["artifact:nonempty", "artifact:evidence"] as const;
+export const MODE_INTERRUPT_POLICIES = ["pause", "stop"] as const;
 
 export type ModeIcon = (typeof MODE_ICONS)[number];
 export type ModeOverlay = (typeof MODE_OVERLAYS)[number];
@@ -137,6 +148,8 @@ export type ModeStageComposition = {
   roundReplyFallback: boolean;
   onPass: ModeDestination;
   onUnmet?: ModeDestination;
+  /** Absent on snapshots compiled from the original manifest grammar. */
+  onInterrupt?: (typeof MODE_INTERRUPT_POLICIES)[number];
 };
 
 export type ModeInject =

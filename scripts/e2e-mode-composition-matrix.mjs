@@ -25,6 +25,19 @@ const work = { permission: "work", prompt: "Record the result." };
 const scope = { storage: "snapshot", path: "scope/{runId}/{revision}.md", headings: ["Decision"] };
 const check = artifact => ({ check: { name: "artifact:nonempty", artifact } });
 const review = { ...inspect, output: "artifact:scope", gates: [{ require: "scope" }, check("scope"), { approve: "scope" }] };
+const version = process.env.PI_MODE_MATRIX_STRICT === "1" ? 3 : 1;
+
+function explicitBranches(stages) {
+  if (version === 1) return stages;
+  return Object.fromEntries(Object.entries(stages).map(([id, stage]) => {
+    const next = typeof stage.next === "string" ? { onPass: stage.next } : stage.next;
+    return [id, { ...stage, next: {
+      onPass: "finish", onInterrupt: "pause",
+      onUnmet: stage.gates?.length && !stage.repeat ? "wait" : "none",
+      ...next,
+    } }];
+  }));
+}
 
 function hostCase(label, exercise) {
   test(label, async () => {
@@ -48,7 +61,7 @@ function hostCase(label, exercise) {
 
       async function open(stages, fields = {}, files = {}) {
         const id = "matrix-case";
-        const source = stringify({ version: 1, id, ui: { icon: "search", overlays: [] }, entry: "draft", stages, ...fields });
+        const source = stringify({ version, id, ui: { icon: "search", overlays: [] }, entry: "draft", stages: explicitBranches(stages), ...fields });
         const saved = await catalog.writeBundle(id, { source, prompt: "", agents: {}, ...files });
         assert.equal(saved.modes.find(mode => mode.id === id)?.available, true, JSON.stringify(saved.diagnostics));
         const snapshot = await catalog.snapshotFor(id);

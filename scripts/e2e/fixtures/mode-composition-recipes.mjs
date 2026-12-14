@@ -4,10 +4,10 @@ import { workflowStarterDraft } from "../../../apps/desktop/src/features/modes/m
 export function modeCompositionRecipe(recipe, id = `offline-${recipe}`) {
   if (recipe === "review") {
     return { source: [
-      "version: 1", `id: ${id}`, "ui: {icon: search, overlays: []}", "entry: inspect",
+      "version: 3", `id: ${id}`, "ui: {icon: search, overlays: []}", "entry: inspect",
       "objective: fromRequest", "budget: {maxTurns: 2}", "stages:", "  inspect:", "    permission: inspect",
       "    prompt: Review the evidence.", "    inputs: [objective, history]", "    output: [reply, history]",
-      "    repeat: whileIncomplete", "",
+      "    repeat: whileIncomplete", "    next: {onPass: finish, onUnmet: none, onInterrupt: pause}", "",
     ].join("\n"), prompt: "", agents: {} };
   }
 
@@ -22,7 +22,8 @@ export function modeCompositionRecipe(recipe, id = `offline-${recipe}`) {
     definition.artifacts.proof = { path: "reports/{runId}/proof.md", headings: ["Proof"] };
     Object.assign(definition.stages.implement, {
       inputs: ["objective", "approved:plan", "history"], output: ["artifact:proof", "history"],
-      gates: [{ require: "proof" }], next: { onUnmet: { stage: "implement", approval: "none" } },
+      gates: [{ require: "proof" }],
+      next: { ...definition.stages.implement.next, onUnmet: { stage: "implement", approval: "none" } },
     });
     draft.source = stringify(definition);
   }

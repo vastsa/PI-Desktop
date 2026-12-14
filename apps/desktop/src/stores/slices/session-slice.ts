@@ -902,7 +902,13 @@ export function createSessionSlice({
       }
       if (!sessionAllows(get().sessions.find((session) => session.id === sessionId), "canConfigureModel")) return;
       if (get().pendingPlans[sessionId]?.status === "pending") return;
-      if (usePlanHandoffs.getState()[sessionId] || config.mode !== get().sessions.find((session) => session.id === sessionId)?.mode) {
+      const target = get().sessions.find((session) => session.id === sessionId);
+      const pendingMode = runtime.modeSelectionLock.mode(sessionId);
+      const changesMode = config.mode !== (pendingMode ?? target?.mode);
+      const transition = changesMode ? runtime.modeSelectionLock.begin(sessionId, config.mode) : undefined;
+      let deferred = false;
+      let confirmed = false;
+      if (usePlanHandoffs.getState()[sessionId] || config.mode !== target?.mode) {
         runtime.sessionModeSelections.set(sessionId, (runtime.sessionModeSelections.get(sessionId) ?? 0) + 1);
       }
       const configure = async (settledGoal: boolean) => {
@@ -910,6 +916,8 @@ export function createSessionSlice({
           runtime.pendingSessionConfigurations.set(sessionId, runtime.mergeSessionConfiguration(
             runtime.pendingSessionConfigurations.get(sessionId), config,
           ));
+          deferred = true;
+          transition?.defer();
           set((state) => ({
             sessions: state.sessions.map((session) => session.id === sessionId
               ? applyOptimisticSessionConfiguration(session, config) : session),
@@ -918,14 +926,17 @@ export function createSessionSlice({
         }
         const payload = runtime.mergeSessionConfiguration(runtime.pendingSessionConfigurations.get(sessionId), config);
         runtime.pendingSessionConfigurations.delete(sessionId);
-        const write = api.configureSession(sessionId, payload).then((result) => set((state) => ({
-          sessions: state.sessions.map((session) => session.id === sessionId ? {
-            ...result.session,
-            pinned: sessionIsPinned(sessionId, state.sessionMeta),
-            archived: sessionIsArchived(sessionId, state.sessionMeta),
-          } : session),
-          planningStates: { ...state.planningStates, [sessionId]: result.session.mode === "plan" ? "planning" : "inactive" },
-        })));
+        const write = api.configureSession(sessionId, payload).then((result) => {
+          confirmed = result.session.mode === config.mode;
+          set((state) => ({
+            sessions: state.sessions.map((session) => session.id === sessionId ? {
+              ...result.session,
+              pinned: sessionIsPinned(sessionId, state.sessionMeta),
+              archived: sessionIsArchived(sessionId, state.sessionMeta),
+            } : session),
+            planningStates: { ...state.planningStates, [sessionId]: result.session.mode === "plan" ? "planning" : "inactive" },
+          }));
+        });
         runtime.sessionConfigurationFlushes.set(sessionId, write);
         try {
           await write;
@@ -934,12 +945,16 @@ export function createSessionSlice({
           await flushPendingSessionConfiguration(sessionId);
         }
       };
-      const target = get().sessions.find((session) => session.id === sessionId);
-      if (config.mode === "plan" && target?.mode !== "plan" && !isRemoteSession(target)) {
-        const selection = runtime.sessionModeSelections.get(sessionId);
-        return selectPlanAfterGoal(sessionId, planTiming, () => selection === runtime.sessionModeSelections.get(sessionId), configure);
+      try {
+        if (config.mode === "plan" && target?.mode !== "plan" && !isRemoteSession(target)) {
+          const selection = runtime.sessionModeSelections.get(sessionId);
+          await selectPlanAfterGoal(sessionId, planTiming, () => selection === runtime.sessionModeSelections.get(sessionId), configure);
+        } else {
+          await configure(false);
+        }
+      } finally {
+        if (!deferred) transition?.finish(confirmed);
       }
-      return configure(false);
     },
 
     /** Abort one session's running turn, whether or not it is the visible one. */

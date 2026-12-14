@@ -32,16 +32,16 @@ pub use claim::claim_turn;
 pub(crate) use engine::control_in;
 
 pub use engine::{
-    configure_session_mode, control, enter_plan, open_run, prepare_session_mode, recover,
-    reset_goal_input, resolve, settle_turn, start, start_builtin, start_goal,
+    configure_session_mode, control, enter_plan, interrupt_stage, open_run, prepare_session_mode,
+    recover, reset_goal_input, resolve, settle_turn, start, start_builtin, start_goal,
     store_session_snapshot, update, verify_gate_command, PreparedMode,
 };
 pub(crate) use gates::claimed_run_only;
 pub use gates::{complete_stage, gate_result, GateExecution, GateExecutions};
 pub use handoff::{list_open, run_has_stage_transition};
 pub use model::{
-    CompleteStageParams, ControlAction, ControlParams, GateResultParams, ModeRun, RunState,
-    SessionParams, StartParams,
+    CompleteStageParams, ControlAction, ControlParams, GateResultParams, InterruptStageParams,
+    ModeRun, RunState, SessionParams, StartParams,
 };
 pub use policy::{
     authorization, authorize_workflow_tool, tool_policy, tool_policy_conn, Authorization,

@@ -17,6 +17,7 @@
  *   it at all rather than shown empty. The document stays editable exactly as
  *   before.
  */
+import { isComposedModeManifestVersion } from "@pi-desktop/shared";
 import type {
   ModeBundleContents,
   ModeCatalog,
@@ -82,7 +83,7 @@ export function bundleScalar(source: string, key: string): string | undefined {
 /** Detect the YAML version without treating a malformed draft as a format conversion. */
 export function bundleIsVersioned(source: string): boolean | undefined {
   const doc = parseDocument(source);
-  return doc.errors.length || !isMap(doc.contents) ? undefined : doc.get("version") === 1;
+  return doc.errors.length || !isMap(doc.contents) ? undefined : isComposedModeManifestVersion(doc.get("version"));
 }
 
 /** A top-level block or single-line flow list from a bundle map, in file order. */
@@ -391,7 +392,7 @@ export function newBundleDraft(input: {
  * copy does not have.
  */
 export function copyBundleForId(contents: ModeBundleContents, id: string): ModeBundleDraft {
-  const key = bundleScalar(contents.source, "version") === "1" ? "id" : "name";
+  const key = bundleIsVersioned(contents.source) ? "id" : "name";
   return { ...bundleDraftFrom(contents), source: setBundleScalar(contents.source, key, id) };
 }
 
@@ -443,7 +444,7 @@ export function bundleReferencesChanged(draft: ModeBundleDraft, saved: ModeBundl
  * instead keep their stage instructions entirely in the manifest.
  */
 export function newBundleProblem(draft: ModeBundleDraft): "noPromptFile" | "noPrompt" | null {
-  if (!bundleScalar(draft.source, "promptFile")) return bundleScalar(draft.source, "version") === "1" ? null : "noPromptFile";
+  if (!bundleScalar(draft.source, "promptFile")) return bundleIsVersioned(draft.source) ? null : "noPromptFile";
   if (!draft.prompt.trim()) return "noPrompt";
   return null;
 }

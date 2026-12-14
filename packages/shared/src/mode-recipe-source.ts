@@ -1,4 +1,4 @@
-import type { BUILTIN_MODE_IDS } from "./mode-definition.js";
+import { COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION, type BUILTIN_MODE_IDS } from "./mode-definition.js";
 
 type Recipe = (typeof BUILTIN_MODE_IDS)[number] | "blank";
 
@@ -17,6 +17,10 @@ stages:
   work:
     permission: work
     prompt: [agent-1]
+    next:
+      onPass: finish
+      onUnmet: none
+      onInterrupt: pause
 prompts:
   agent-1: >-
     You are in Agent mode. Answer questions directly. When the user requests implementation or approves a plan, inspect the relevant state first, complete the authorized work, and preserve unrelated changes. Track multi-step work with TodoWrite, keep at most one item in progress, and mark it complete only after verification. Exercise the actual user path or run relevant tests. Report the outcome, verification, and remaining blockers. A plan is not a deliverable.
@@ -34,10 +38,15 @@ stages:
     next:
       onPass: {stage: implement, approval: none}
       onUnmet: {stage: draft, approval: none}
+      onInterrupt: stop
   implement:
     permission: work
     inputs: [request, 'approved:plan']
     prompt: [plan-2]
+    next:
+      onPass: finish
+      onUnmet: none
+      onInterrupt: stop
 prompts:
   plan-1: >-
     You are drafting a plan. Investigate without implementing. Use Read, Glob, and Grep to confirm the requirements, current behavior, and constraints. Do not edit files, perform write operations, or delegate implementation. Give the user a plan they can approve, covering proposed changes, affected files or behavior, implementation order, key risks, and acceptance checks. Submit the complete Markdown snapshot with CompleteStage as artifacts.plan rather than writing a plan file yourself. If it is rejected, address the feedback and submit a new revision. The implementation stage uses only the revision the user approves.
@@ -61,6 +70,7 @@ stages:
     next:
       onPass: finish
       onUnmet: {stage: work, approval: none}
+      onInterrupt: pause
 prompts:
   goal-1: >-
     You are in Goal mode. Work toward the bound objective without narrowing it or expanding your authority. Make verifiable progress each round and keep going while there is authorized work to do. Report ordinary progress in a normal reply with what you did, the evidence, and what comes next. Do not use CompleteStage for progress. When the run remains open, unpaused, and within budget, the host starts the next round automatically. Do not ask the user to say continue or schedule a separate task. Once fresh evidence supports every acceptance criterion, submit your completion report and the full artifacts.evidence Markdown with the required headings. List at least one item under Acceptance criteria and give a concrete observation, command result, or deliverable on its own Evidence line for each item. Report blocked only if no authorized work can proceed; explain why, what remains, and what decision is needed.
@@ -77,13 +87,17 @@ stages:
   inspect:
     permission: inspect
     prompt: [instructions]
+    next:
+      onPass: finish
+      onUnmet: none
+      onInterrupt: pause
 prompts:
   instructions: Inspect the relevant material and report findings with their sources.
 `,
 };
 
 export function modeRecipeSource(recipe: Recipe, metadata: { id: string; label: string; description?: string }): string {
-  const header = ["version: 1", `id: ${JSON.stringify(metadata.id)}`, `label: ${JSON.stringify(metadata.label)}`];
+  const header = [`version: ${COMPOSED_MODE_EXPLICIT_MANIFEST_VERSION}`, `id: ${JSON.stringify(metadata.id)}`, `label: ${JSON.stringify(metadata.label)}`];
   const description = metadata.description ?? descriptions[recipe];
   if (description) header.push(`description: ${JSON.stringify(description)}`);
   return `${header.join("\n")}\n${bodies[recipe]}`;

@@ -1,4 +1,4 @@
-import { Ellipsis, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { Ellipsis, Pause, Pencil, Play, Square, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -67,7 +67,7 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
   const showToast = useAppStore((state) => state.showToast);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmControl, setConfirmControl] = useState<"stop" | "remove" | null>(null);
   const [editing, setEditing] = useState(false);
   const detailsLabel = t(run.composition?.objective === false ? "modes.run.request" : "modes.run.objective");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -87,7 +87,7 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
   const headingId = useId();
   const label = modeDisplayLabel(t, run.modeId, catalog);
 
-  useEffect(() => setConfirmRemove(false), [run.revision]);
+  useEffect(() => setConfirmControl(null), [run.revision]);
 
   const act = async (request: () => Promise<ModeRunControlResult>, after?: () => void) => {
     // One request per decision: a double click must not send a second one.
@@ -104,7 +104,7 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
     } finally {
       inFlight.current = false;
       setBusy(false);
-      setConfirmRemove(false);
+      setConfirmControl(null);
     }
   };
   const control = (action: ModeControlAction) => act(() => modesApi.controlRun(modeControlRequest(run, action)), () => {
@@ -153,16 +153,16 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
         ) : null}
       </div>
       <div className="mode-run-actions">
-        {confirmRemove ? (
+        {confirmControl ? (
           <>
             <span className="mode-run-confirm" role="alert">
-              {t("modes.run.removeConfirm")}
+              {t(confirmControl === "stop" ? "modes.run.stopConfirm" : "modes.run.removeConfirm")}
             </span>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRemove(false)}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmControl(null)}>
               {t("modes.run.cancel")}
             </Button>
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void control("remove")}>
-              {t("modes.run.removeConfirmAction")}
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void control(confirmControl)}>
+              {t(confirmControl === "stop" ? "modes.run.stopConfirmAction" : "modes.run.removeConfirmAction")}
             </Button>
           </>
         ) : (
@@ -193,8 +193,13 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
                 <Pencil size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
+            {run.composition && controls.stop ? (
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.stopConfirmAction")} disabled={busy} onClick={() => setConfirmControl("stop")}>
+                <Square size={14} aria-hidden="true" />
+              </TooltipButton>
+            ) : null}
             {controls.remove ? (
-              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.remove")} disabled={busy} onClick={() => setConfirmRemove(true)}>
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.remove")} disabled={busy} onClick={() => setConfirmControl("remove")}>
                 <Trash2 size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
@@ -205,7 +210,7 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
           </>
         )}
       </div>
-      {!confirmRemove && detailsOpen ? (
+      {!confirmControl && detailsOpen ? (
         <div className="mode-run-details" id={detailsId} role="region" aria-label={detailsLabel} tabIndex={0}>
           <strong>{detailsLabel}</strong>
           <p>{run.input}</p>

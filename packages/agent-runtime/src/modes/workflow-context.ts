@@ -1,7 +1,7 @@
 /** Runtime validation of the v2 fields in trusted Main/Host snapshots. */
 import {
   BUILTIN_MODE_IDS, MODE_CHECKS, MODE_GUIDANCE, MODE_GUIDANCE_CONDITIONS, MODE_GUIDANCE_LIMIT, MODE_ICONS, MODE_LIMITS, MODE_OVERLAYS,
-  MODE_REJECTION_FEEDBACK_MAX_BYTES, isModeId,
+  MODE_INTERRUPT_POLICIES, MODE_REJECTION_FEEDBACK_MAX_BYTES, isModeId,
   type ModeDefinition, type ModeStageComposition, type ModeTurnContext, type ModeWorkflowInputs,
 } from "@pi-desktop/shared";
 
@@ -65,7 +65,7 @@ export function workflowStageProblem(
   artifacts: ReadonlySet<string>, snapshots: ReadonlySet<string>,
 ): string | undefined {
   const value = stage.composition;
-  if (!workflowRecord(value, ["inputs", "output", "guidance", "roundReplyFallback", "onPass", "onUnmet"])) return "composition is invalid";
+  if (!workflowRecord(value, ["inputs", "output", "guidance", "roundReplyFallback", "onPass", "onUnmet", "onInterrupt"])) return "composition is invalid";
   if (!listOf(value.inputs, (input) => input === "request" || input === "history"
     || (input === "objective" && root.objective === true)
     || (typeof input === "string" && input.startsWith("approved:") && snapshots.has(input.slice(9))), 32)) return "composition.inputs are invalid";
@@ -77,6 +77,7 @@ export function workflowStageProblem(
   if (stage.next !== undefined || !destinationIsValid(value.onPass, stages)
     || (value.onUnmet !== undefined && (!destinationIsValid(value.onUnmet, stages)
        || !Array.isArray(stage.exit) || !stage.exit.length))) return "composition.next is invalid";
+  if (value.onInterrupt !== undefined && !includes(MODE_INTERRUPT_POLICIES, value.onInterrupt)) return "composition.onInterrupt is invalid";
   if (!Array.isArray(stage.exit)) return "exit is invalid";
   for (const [index, gate] of stage.exit.entries()) {
     if (!workflowRecord(gate) || !isModeId(gate.artifact) || !artifacts.has(gate.artifact)) return "exit is invalid";

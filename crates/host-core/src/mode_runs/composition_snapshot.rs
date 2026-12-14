@@ -109,6 +109,24 @@ pub struct StageComposition {
     pub _round_reply_fallback: bool,
     pub on_pass: Destination,
     pub on_unmet: Option<Destination>,
+    #[serde(default, deserialize_with = "present_interrupt_action")]
+    pub on_interrupt: Option<StageInterruptAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StageInterruptAction {
+    Pause,
+    Stop,
+}
+
+fn present_interrupt_action<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<StageInterruptAction>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    StageInterruptAction::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]

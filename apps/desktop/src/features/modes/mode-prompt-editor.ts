@@ -1,4 +1,4 @@
-import { MAX_MODE_PROMPT_FIELDS, MODE_GUIDANCE, isModePromptKey } from "@pi-desktop/shared";
+import { MAX_MODE_PROMPT_FIELDS, MODE_GUIDANCE, isComposedModeManifestVersion, isModePromptKey } from "@pi-desktop/shared";
 import { Document, Scalar, isMap, isNode, isScalar, isSeq, parseDocument } from "yaml";
 
 const BUILTIN_GUIDANCE = new Set<string>(MODE_GUIDANCE);
@@ -9,7 +9,7 @@ export function openPromptEditor(source: string) {
   const original = parseDocument(source);
   const doc = original.clone();
   const stages = doc.get("stages", true);
-  if (doc.errors.length || doc.get("version") !== 1 || !isMap(stages)) throw new Error("Invalid mode YAML");
+  if (doc.errors.length || !isComposedModeManifestVersion(doc.get("version")) || !isMap(stages)) throw new Error("Invalid mode YAML");
   const keysOf = (value: unknown) => isMap(value) ? value.items.map(({ key }) => {
     if (!isScalar(key) || typeof key.value !== "string") throw new Error("Invalid field name");
     return key.value;

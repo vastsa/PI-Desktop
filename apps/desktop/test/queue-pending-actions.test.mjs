@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { IPC } from "@pi-desktop/shared";
+import { createModeSelectionLock } from "../src/stores/runtime/mode-selection-lock.ts";
 
 test("sending the first prompt derives a replaceable title instead of renaming", async (t) => {
   const server = await createServer({
@@ -42,6 +43,7 @@ test("sending the first prompt derives a replaceable title instead of renaming",
     const runtime = {
       submittedComposerDrafts: new Map(),
       sessionModeSelections: new Map(),
+      modeSelectionLock: createModeSelectionLock(),
       sessionTranscriptCache: new Map(),
       insertOptimisticUserMessage() {},
       retractOptimisticUserMessage() {},
@@ -116,7 +118,7 @@ test("Send now warns and leaves the original queue row in place when the workflo
       pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: (message, options) => toasts.push({ message, options }),
     };
     const slice = createQueueSlice({
-      runtime: { sessionModeSelections: new Map() },
+      runtime: { sessionModeSelections: new Map(), modeSelectionLock: createModeSelectionLock() },
       get: () => state,
       set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
       promptAttachmentsFromDraft: () => [],
@@ -181,7 +183,7 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
         } } };
         let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: assert.fail };
         const slice = createQueueSlice({
-          runtime: { sessionModeSelections: new Map() },
+          runtime: { sessionModeSelections: new Map(), modeSelectionLock: createModeSelectionLock() },
           get: () => state,
           set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
           promptAttachmentsFromDraft: () => [],
@@ -239,7 +241,7 @@ test("pending queue actions stay locked until admission succeeds", async (t) => 
       } } };
       let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: (message) => errors.push(message) };
       const slice = createQueueSlice({
-        runtime: { sessionModeSelections: new Map() },
+        runtime: { sessionModeSelections: new Map(), modeSelectionLock: createModeSelectionLock() },
         get: () => state,
         set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
         promptAttachmentsFromDraft: () => [],
@@ -299,7 +301,7 @@ test("editing a restored queue preserves attachments when resubmitted", async (t
         } } };
         let state = { activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }], queuedPrompts: {}, showToast: assert.fail };
         const slice = createQueueSlice({
-          runtime: { sessionModeSelections: new Map() },
+          runtime: { sessionModeSelections: new Map(), modeSelectionLock: createModeSelectionLock() },
           get: () => state,
           set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
           promptAttachmentsFromDraft: (references) => references.map(({ path, name, kind, mimeType }) => ({ path, name, kind, mimeType })),

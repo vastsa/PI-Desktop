@@ -132,3 +132,16 @@ Field fragments below stand for YAML in the relevant stage unless marked as root
 | Put `budget: {maxTurns: 1}` **inside** a stage | Unsupported stage-local limit: `.budget: unknown key` | Set a root/shared budget. Use separate runs for independent limits; changing stages is not a reset. |
 | Root `budget: {maxTurns: 0}` to disable continuation | Constraint: `budget.maxTurns` must be an integer from 1 to 10000 when not null | Use a single non-repeating reply stage, a manual next stage, or a positive run cap. Null means unlimited, not zero. |
 | Declare `agents/triage.md` but don't supply the role document | Contradiction: `subagents[0] (agents/triage.md): was not read` | Supply the named private file or remove the reference. An empty private team is valid; do not substitute a global role by accident. |
+
+## Strict branches and user interruption
+
+| ID | Scenario | Required result |
+| --- | --- | --- |
+| I1 | Strict Agent; remove `onPass` or `onInterrupt` | Exact missing-field error; the valid no-gate version runs without `onUnmet`. |
+| I2 | Strict gated stage with or without `repeat` | Require `onUnmet` only without repeat; `wait` preserves the existing unmet waiting behavior. |
+| I3 | Existing manifest v1 and frozen snapshot | Preserve validation, shorthand, and ordinary abort semantics. |
+| I4 | Built-in or custom Plan: approve or reject, then Composer Stop | Hold the actual model reply; stop the exact Plan without another reply or a new approval. Switch to Goal in the same chat. |
+| I5 | Stop after settlement or while the target changes | Retire the same eligible stage after its reply settles; do not interrupt a new run, stage or turn. |
+| I6 | Goal: Composer Stop, then resume and remove | Preserve run identity and round count until deliberate Remove; no automatic continuation after removal. |
+| I7 | Goal overlay: confirm Stop run | Interrupt its active reply and close the run without presenting it as successful. |
+| I8 | Pending approval or manual Start; change mode, queue a message and use Send now | Retain the exact decision revision; no out-of-order dispatch or implicit authorization. |

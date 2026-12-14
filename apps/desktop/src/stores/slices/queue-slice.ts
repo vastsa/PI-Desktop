@@ -163,6 +163,8 @@ export function createQueueSlice({
     enqueuePrompt: async (content, draft, requestedSessionId) => {
       const sessionId = requestedSessionId ?? get().activeSessionId;
       if (!sessionId) return false;
+      const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+      if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
       if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return false;
       const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -302,9 +304,11 @@ export function createQueueSlice({
     },
 
     sendQueuedNow: async (promptId) => {
-      const state = get();
-      const sessionId = state.activeSessionId;
+      const sessionId = get().activeSessionId;
       if (!sessionId) return;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return;
+      const state = get();
       const expectedTurnId = state.agentStatuses[sessionId]?.currentTurnId;
       const composerMode = state.sessions.find((session) => session.id === sessionId)?.mode;
       const item = queuedPromptForSession(
@@ -353,8 +357,11 @@ export function createQueueSlice({
     },
 
     steerPrompt: async (content, draft) => {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return false;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return false;
       const state = get();
-      const sessionId = state.activeSessionId;
       const session = state.sessions.find((row) => row.id === sessionId);
       if (!sessionAllows(session, "canSteer")) return false;
       const selection = sessionId ? runtime.sessionModeSelections.get(sessionId) ?? 0 : 0;
@@ -433,6 +440,10 @@ export function createQueueSlice({
       pendingSubmissions.add(submissionKey);
       let materializedKey: string | undefined;
       try {
+        if (sessionId) {
+          const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+          if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
+        }
         if (sessionId && get().pendingPlans[sessionId]?.status === "pending") {
           return false;
         }

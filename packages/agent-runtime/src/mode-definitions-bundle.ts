@@ -17,8 +17,10 @@
  */
 
 import {
+  COMPOSED_MODE_MANIFEST_VERSION_ERROR,
   MODE_LIMITS,
   MODE_SKILL_ID_RE,
+  isComposedModeManifestVersion,
   normalizeModeBundlePath,
   parseComposedModeDefinition,
   parseModeDefinition,
@@ -147,7 +149,7 @@ export function readModeBundleReferences(source: string): ModeBundleReferencesRe
   const ctx = { errors };
   const composed = "version" in yaml.value;
   const keys = composed ? COMPOSED_BUNDLE_KEYS : MODE_BUNDLE_KEYS;
-  if (composed && yaml.value.version !== 1) errors.push("version: expected 1");
+  if (composed && !isComposedModeManifestVersion(yaml.value.version)) errors.push(COMPOSED_MODE_MANIFEST_VERSION_ERROR);
   for (const key of Object.keys(yaml.value)) {
     if (!keys.has(key)) errors.push(`${key}: unknown key in mode.yaml`);
   }

@@ -19,6 +19,8 @@ reply ended but its workflow remains open, show a warning and leave the message
 in the normal queue without promotion or repeated delivery. Artifact approval,
 manual Start, and the normal queue drain remain unchanged.
 
+Composer sending, normal queue submission and immediate delivery wait for an in-progress mode selection in the same session. A failed mode selection retains the draft or queue entry and does not send using the previous mode. If the active reply must settle before the selection is saved, waiting input does not change that reply. Once the Host acknowledges the selected mode, the send again follows ordinary queue and approval rules.
+
 In **Settings → Modes**, Agent, Plan, and Goal have only an enable switch. The
 application rejects edits to their definitions, prompts, subagents, and private
 skills. Old builtin override files remain on disk but are not loaded. Choose
@@ -54,14 +56,18 @@ In Settings → Modes, choose **New mode**, enter an unused ID, and choose **Bla
 
 In a local composed Agent turn, `EnterPlanMode` takes a planning `objective` derived from the user's request. The Host transfers the same live turn to the built-in Plan draft; the original request remains available to approved implementation. Other tool calls in the entry response do not execute. The draft exposes only its read-only tools and `CompleteStage`; implementation still requires approval. This does not change manual mode selection or the legacy Plan protocol.
 
-Manifest version 1 is compiled to a v2 execution snapshot. Legacy Markdown and unversioned YAML keep their v1 execution rules. Open or duplicate them in their original format. To adopt the new syntax, save a separate ID; do not replace an existing manifest while migrating its private prompt, delegates, skills, templates, or related files.
+Authored manifest versions 1, 2 and 3 compile to v2 execution snapshots. Versions 1 and 2 retain their previous syntax. New built-ins and editable custom starters use strict `version: 3`. An existing authored YAML file opts in by explicitly changing its version and filling the required fields. Reading, copying, editing other fields or updating the app does not convert it. Legacy Markdown, unversioned YAML and previously frozen snapshots are unchanged.
+
+Every version 3 stage has a `next` map and explicitly declares `onPass`, `onUnmet` and `onInterrupt`. No key is inferred. `onPass: finish` is normal completion. Use `onUnmet: none` for a stage without gates or with `repeat: whileIncomplete`; this does not create a branch. Otherwise declare `onUnmet: wait` to leave an unfulfilled run open, or an explicit destination. Missing keys or unsupported choices report the exact stage field path and block saving without overwriting the previous file.
+
+The input box Stop button selects the frozen stage's `onInterrupt`: `pause` keeps the task resumable; `stop` closes it as stopped without granting approval, counting a successful workflow round, or deleting history. Plan draft and implementation explicitly stop; Goal and ordinary Agent explicitly pause. Only the user's Stop action invokes this branch. System aborts, errors and model blockers keep their existing behavior.
 
 Open a legacy mode to preview incompatible field paths. Shell gates need a registered check; a generic ask is not versioned artifact approval. Legacy loops and gate retries need separate repeat and unmet branches, and inspect has stricter tool permissions than contract. These are migration diagnostics, not errors in the original mode. If the workflow cannot be mapped safely, keep running the original. Use **New mode** and a different ID to save a reviewed workflow without converting either document in place.
 
 ## Example: bounded read-only review
 
 ```yaml
-version: 1
+version: 3
 id: evidence-review
 label: Evidence review
 ui: {icon: search, overlays: []}
@@ -75,6 +81,7 @@ stages:
     inputs: [objective, history]
     output: [reply, history]
     repeat: whileIncomplete
+    next: {onPass: finish, onUnmet: none, onInterrupt: pause}
 ```
 
 The optional promptFile and private resource references use the existing mode bundle rules. Each stage selects its inputs: request is the original request; objective is the bound task; history contains only declared handoffs; approved:ID identifies the latest approved immutable submission. The Host retains the definition, scope, budgets and decisions across turns. It does not replay a running turn after restart.
@@ -111,9 +118,11 @@ When a stage passes or submits an artifact for approval, its accepted `CompleteS
 
 The UI icon and overlays change presentation only. Goal progress, Todo and background work can be selected independently. Todo and background work share one dock and can coexist with Goal progress. Without a Goal overlay, an ordinary running workflow has no progress or control bar. A pending artifact approval or manual stage start shows its own inline card above the task dock, regardless of the mode ID or overlays. It disappears when the decision is resolved. With no turn limit, the round label has no denominator.
 
+The Goal overlay offers a separate **Stop run** confirmation that closes the run and interrupts an active reply directly, without consulting `onInterrupt`. **Remove** allows the active reply to wrap up without automatic continuation. Neither action records successful goal completion.
+
 The Staged badge in Settings means a `next` branch targets a declared stage. A self-transition counts, even when only one stage is declared. `finish`, a repeated round without a stage destination, and the number of declarations do not count. For the existing same-session Goal-to-Plan handoff, the Host checks the same rule against both frozen definitions before admitting a new pair. A badge does not authorize a handoff or replace approval or Start.
 
-Use `repeat: whileIncomplete` to repeat an unfinished round, or `next.onUnmet` on a gated stage to handle a failed check or a normal turn without a submission. New definitions cannot declare both. Missing a submission never grants approval. Without an unmet branch, a failed check waits. Use `context.onEnter` and `context.onCompaction` to read back named working artifacts; approved inputs still require a Host-bound revision. Existing runs keep their frozen snapshot.
+Use `repeat: whileIncomplete` to repeat an unfinished round, or a real `next.onUnmet` destination on a gated stage to handle a failed check or a normal turn without a submission. A repeating stage cannot have a destination on failure. In strict v3 it declares `onUnmet: none` to make this explicit. Missing a submission never grants approval. Use `context.onEnter` and `context.onCompaction` to read back named working artifacts; approved inputs still require a Host-bound revision. Existing runs keep their frozen snapshot.
 
 Omitting the entire `budget` field in a versioned composition sets both limits to unlimited. An explicit budget map keeps its existing field defaults; legacy modes and previously frozen runs are unchanged.
 

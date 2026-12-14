@@ -380,6 +380,16 @@ pub struct ControlParams {
     pub action: ControlAction,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InterruptStageParams {
+    pub session_id: String,
+    pub run_id: String,
+    pub stage_id: String,
+    pub expected_revision: i64,
+    pub turn_id: Option<String>,
+}
+
 /// `modes.update`: the user edits an open run. The input (the objective) and
 /// the budget apply from the next claim; the turn holding the claim keeps the
 /// input it started with and cannot complete the stage for the new one.

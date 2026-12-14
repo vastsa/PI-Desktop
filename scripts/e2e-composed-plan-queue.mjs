@@ -36,7 +36,11 @@ delete terminalRecipe.stages.implement;
 const terminalSource = stringify(terminalRecipe);
 const queuedScenarios = ["agent", "approve", "reject", "custom-approve", "custom-reject", "manual", "terminal"];
 const immediateScenarios = ["append-same-agent", "append-same-agent-row", "append-goal", "append-agent", "append-agent-row"];
-const scenarios = [...queuedScenarios, ...immediateScenarios, "late-start", "enter", "disabled", "revoked"];
+const stopScenarios = ["stop-after-approve", "stop-after-reject", "custom-stop-after-approve", "custom-stop-after-reject"];
+const goalStopScenarios = ["goal-pause-remove", "goal-explicit-stop"];
+const switchScenarios = ["locked-plan-send", "locked-deferred-plan"];
+const scenarios = [...queuedScenarios, ...immediateScenarios, ...stopScenarios, ...goalStopScenarios, ...switchScenarios,
+  "late-start", "enter", "disabled", "revoked"];
 const records = [];
 let failure;
 let flow;
@@ -161,6 +165,24 @@ async function nextDecision(id, revision) {
   });
 }
 
+async function click(label, selector, names = []) {
+  await until(label, () => evaluate(`(() => {
+    const names = ${JSON.stringify(names)};
+    const node = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find(el => !el.disabled && el.getClientRects().length && (!names.length || names.includes(el.getAttribute('aria-label') ?? el.textContent.trim())));
+    if (!node) return false;
+    node.click();
+    return true;
+  })()`));
+}
+
+async function selectChat(id) {
+  await evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(id)})`);
+  await until("selected chat composer", () => evaluate('Boolean(document.querySelector(".composer-input"))'));
+}
+
+const composerStop = () => click("Composer Stop button", ".stop-btn");
+
 try {
   console.log("Starting isolated Host and loopback provider");
   server.listen(0, "127.0.0.1");
@@ -179,8 +201,8 @@ try {
   assert.ok(custom.ok && manual.ok && terminal.ok);
   for (const name of scenarios) {
     const recipe = name === "manual" ? manual : name === "terminal" ? terminal : name.startsWith("custom-") ? custom : undefined;
-    const agent = ["agent", "late-start", "enter", "disabled", "revoked", ...immediateScenarios].includes(name);
-    const mode = recipe?.definition.id ?? (agent ? "agent" : "plan");
+    const agent = ["agent", "late-start", "enter", "disabled", "revoked", ...immediateScenarios, ...switchScenarios].includes(name);
+    const mode = name.startsWith("goal-") ? "goal" : recipe?.definition.id ?? (agent ? "agent" : "plan");
     const { session } = await seed.call("session.create", { title: name, projectPath: work, providerId: provider.id, modelId: "fixture", mode: "agent" });
     sessions[name] = session.id;
     await seed.call("session.configure", { id: session.id, mode, permissionMode: "ask", thinkingLevel: "off",
@@ -209,18 +231,20 @@ try {
     const match = output.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-z-]+)/i);
     if (!match) return undefined;
     const targets = await fetch("http://" + new URL(match[1]).host + "/json/list", { signal: AbortSignal.timeout(2000) }).then(r => r.json());
-    return targets.find(p => p.type === "page" && p.url.includes("/out/renderer/index.html"));
+    return targets.find(p => p.type === "page" && p.url.includes("/out/renderer/index.html") && !new URL(p.url).searchParams.has("surface"));
   }, 45_000);
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await once(socket, "open", { signal: AbortSignal.timeout(8000) });
   await until("Desktop Host ready", async () => {
-    if (!(await evaluate("Boolean(window.piDesktop)"))) return false;
+    if (!(await evaluate("Boolean(window.piDesktop && window.__PI_DESKTOP__)"))) return false;
     const v = (await raw("appGetVersion"))?.data;
     if (!v?.hostVersion) return false;
     assert.deepEqual([v.version, v.hostVersion, v.hostProtocolVersion], [APP_VERSION, APP_VERSION, PROTOCOL_VERSION]);
     return true;
-  });
+  }, 60_000);
   assert.equal((await ipc("updatesGetState")).mode, "disabled");
+  await evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await ipc("settingsSet", { ...(await ipc("settingsGet")), language: "en", autoGenerateTitle: false });
 
   await ipc("modesBundleWrite", { id: "aaa", source: customSource, prompt: "" });
   await ipc("modesBundleWrite", { id: "aaa-manual", source: manualSource, prompt: "" });
@@ -434,9 +458,124 @@ try {
   const lateMessages = (await readSession(lateSession)).messages.filter(m => m.role === "user" && m.content === "Draft a new plan");
   assert.deepEqual(lateMessages.map(m => [m.id, m.turnId]), [["fa0a44c0-2b41-49cf-a1eb-fadb1c1b8e18", restarted.turnId]]);
   console.log("PASS late start: settled Agent followed by one new Plan turn");
+
+  for (const name of stopScenarios) {
+    const id = sessions[name];
+    const rejected = name.endsWith("reject");
+    flow = { name, start: records.length, approved: 1, order: ["draft", rejected ? "draft" : "implement"],
+      releaseReplacement: Promise.withResolvers() };
+    await selectChat(id);
+    await ipc("agentPrompt", { sessionId: id, content: `${name} request`, messageId: `${name}-request` });
+    const approval = await nextDecision(id, 1);
+    try {
+      await decide(id, approval, rejected ? "reject" : "approve", 1, rejected ? "Revision fixture feedback" : undefined);
+      await until("selected branch is generating", () => records.length === flow.start + 2);
+      const active = await readRun(id);
+      assert.equal(active.id, approval.id);
+      assert.ok(active.activeTurnId);
+      await composerStop();
+      await until("Plan and its reply have both stopped", async () =>
+        !(await readRun(id)) && await evaluate('!document.querySelector(".stop-btn")'));
+      await ipc("sessionConfigure", id, { mode: "goal" });
+      assert.equal((await readSession(id)).mode, "goal");
+      assert.ok((await readSession(id)).messages.some(message => message.content === `${name} request`));
+      assert.equal(records.length, flow.start + 2);
+      console.log(`PASS ${name}: actual Composer Stop closes Plan and permits Goal`);
+    } finally { flow.releaseReplacement.resolve(); }
+  }
+
+  const goalBar = '[data-testid="mode-run-bar"]';
+  for (const name of goalStopScenarios) {
+    const id = sessions[name];
+    const remove = name === "goal-pause-remove";
+    flow = { name, start: records.length, order: remove ? ["agent", "agent"] : ["agent"],
+      release: Promise.withResolvers(), releaseReplacement: Promise.withResolvers() };
+    await selectChat(id);
+    await ipc("agentPrompt", { sessionId: id, content: `${name} request`, startGoal: true });
+    await until("first Goal round is generating", () => records.length === flow.start + 1);
+    const original = await readRun(id);
+    try {
+      if (remove) {
+        await composerStop();
+        const paused = await until("Goal paused with no live claim", async () => {
+          const run = await readRun(id);
+          return run?.state === "paused" && !run.activeTurnId && run;
+        });
+        assert.deepEqual([paused.id, paused.input, paused.roundsCompleted], [original.id, original.input, original.roundsCompleted]);
+        await click("resume Goal", `${goalBar} button`, ["Resume", "继续"]);
+        await until("same Goal resumed", () => records.length === flow.start + 2);
+        assert.equal((await readRun(id)).id, original.id);
+        await click("open Goal removal confirmation", `${goalBar} button`, ["Remove", "移除"]);
+        await click("confirm Goal removal", `${goalBar} button`, ["Remove run", "移除运行"]);
+      } else {
+        await click("open Goal stop confirmation", `${goalBar} button`, ["Stop run", "停止运行"]);
+        await click("confirm explicit Goal stop", `${goalBar} button:not([aria-label])`, ["Stop run", "停止运行"]);
+      }
+      await until("Goal closed", async () => !(await readRun(id)));
+      console.log(`PASS ${name}: explicit Goal control closes the exact run`);
+    } finally { flow.release.resolve(); flow.releaseReplacement.resolve(); }
+  }
+
+  async function writeComposer(text) {
+    assert.equal(await evaluate(`(() => {
+      const input = document.querySelector('.composer-input');
+      if (!input || input.getAttribute('contenteditable') !== 'true') return false;
+      input.focus(); input.textContent = ${JSON.stringify(text)};
+      input.dispatchEvent(new InputEvent('input', {bubbles:true,inputType:'insertText',data:input.textContent}));
+      return true;
+    })()`), true);
+    await until("Composer has draft", () => evaluate('Boolean(document.querySelector(".send-btn:not(:disabled)"))'));
+  }
+
+  const lockedPlan = sessions["locked-plan-send"];
+  flow = { name: "locked-plan-send", start: records.length, order: ["draft"] };
+  await selectChat(lockedPlan);
+  await writeComposer("Select Plan and send before the picker can re-render");
+  await click("open mode picker", "button.composer-mode-chip");
+  assert.equal(await evaluate(`(() => {
+    const plan = [...document.querySelectorAll('[role=menuitemradio]')].find(button =>
+      !button.disabled && ['Plan','规划'].includes(button.textContent.trim()));
+    const send = document.querySelector('.send-btn:not(:disabled)');
+    if (!plan || !send) return false;
+    plan.click(); send.click();
+    return true;
+  })()`), true);
+  const lockedReview = await nextDecision(lockedPlan, 1);
+  assert.equal(lockedReview.modeId, "plan");
+  assert.equal((await readSession(lockedPlan)).mode, "plan");
+  assert.deepEqual(records.slice(flow.start).map(({ stage }) => stage), ["draft"]);
+  console.log("PASS mode selection lock: immediate Composer Send starts exactly one Plan draft");
+
+  const deferred = sessions["locked-deferred-plan"];
+  flow = { name: "locked-deferred-plan", start: records.length, order: ["agent", "draft"], release: Promise.withResolvers() };
+  await selectChat(deferred);
+  await ipc("agentPrompt", { sessionId: deferred, content: "Hold the existing Agent reply" });
+  try {
+    await until("Agent reply held", () => records.length === flow.start + 1);
+    await click("open mode picker during Agent", "button.composer-mode-chip");
+    await click("choose Plan during Agent", "[role=menuitemradio]", ["Plan", "规划"]);
+    await until("Plan selection displayed as pending", () => evaluate('Boolean(document.querySelector("button.composer-mode-chip[data-mode=plan]"))'));
+    assert.equal((await readSession(deferred)).mode, "agent");
+    await writeComposer("Send this only after Plan configuration is acknowledged");
+    await click("send during pending mode selection", ".send-btn");
+    assert.deepEqual(await readQueue(deferred), []);
+    assert.equal(records.length, flow.start + 1);
+  } finally { flow.release.resolve(); }
+  const deferredReview = await nextDecision(deferred, 1);
+  assert.equal(deferredReview.modeId, "plan");
+  assert.deepEqual(records.slice(flow.start).map(({ stage }) => stage), ["agent", "draft"]);
+  assert.deepEqual(await readQueue(deferred), []);
+  console.log("PASS deferred mode selection: no old-mode queue dispatch, one Plan draft after Agent settles");
+
   console.log(`PASS ${APP_VERSION} Desktop, Host, and sidecar (${records.length} loopback requests)`);
 } catch (error) {
   console.error(error);
+  if (socket?.readyState === WebSocket.OPEN) {
+    console.error(await evaluate(`({ title: document.title, ready: document.readyState,
+      preload: Boolean(window.piDesktop), app: Boolean(window.__PI_DESKTOP__),
+      shell: document.querySelector('.app-shell')?.className,
+      text: document.body?.innerText.slice(0, 200) })`).catch(() => "Renderer diagnostics unavailable"));
+  }
   if (output) console.error(output);
   throw error;
 } finally {

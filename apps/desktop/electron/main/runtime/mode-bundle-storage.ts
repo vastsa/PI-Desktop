@@ -8,6 +8,7 @@ import {
   MODE_DOCUMENT_FILE,
   MODE_LIMITS,
   MODE_SKILLS_DIR,
+  isComposedModeManifestVersion,
   isModeId,
   normalizeModeBundlePath,
   type ModeDefinition,
@@ -411,7 +412,7 @@ export async function writeModeBundle(
   }
   const incoming = readModeBundleReferences(contents.source);
   const { documents, templates } = documentPaths(incoming);
-  const composed = incoming.ok && incoming.frontmatter.version === 1;
+  const composed = incoming.ok && isComposedModeManifestVersion(incoming.frontmatter.version);
   const incomingFiles = draftDocuments(contents, documents);
 
   const manifest = await inspectTarget(modeDir, MODE_BUNDLE_FILE);
@@ -422,7 +423,7 @@ export async function writeModeBundle(
     throw invalid("mode.yaml changed while being checked");
   }
   const previousPaths = previous ? readModeBundleReferences(previous.bytes.toString("utf8")) : undefined;
-  if ((previousPaths?.ok && composed !== (previousPaths.frontmatter.version === 1))
+  if ((previousPaths?.ok && composed !== isComposedModeManifestVersion(previousPaths.frontmatter.version))
     || (composed && legacy.before && !manifest.before)) {
     throw invalid("version: create a separate mode to change the definition format");
   }
@@ -512,7 +513,7 @@ export async function copyModeBundle(fromDir: string, toDir: string): Promise<vo
 
   const renamed = renameModeBundle(source, copyId);
   const parsed = readModeBundleReferences(renamed);
-  if (!parsed.ok || (parsed.frontmatter.version === 1
+  if (!parsed.ok || (isComposedModeManifestVersion(parsed.frontmatter.version)
     ? parsed.frontmatter.id !== copyId
     : parsed.frontmatter.name !== undefined && parsed.frontmatter.name !== copyId)) {
     throw invalid("mode.yaml: could not rename the copy");
