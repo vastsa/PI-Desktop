@@ -2589,6 +2589,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Syntax highlighting",
       contextDisplay: "Context lines",
       fileActions: "File actions",
       openInternal: "Open internally",
@@ -3554,6 +3555,13 @@ importConfirm: "Imported extensions run inside the agent process with the same a
       continue: "Continue",
       dismiss: "Dismiss",
     },
+  },
+  rendererStall: {
+    title: "PI-Desktop isn’t responding",
+    confirm: "Reload the interface?",
+    detail: "Running tasks will continue. Unsent drafts and other unsaved changes may be lost.",
+    wait: "Keep waiting",
+    recover: "Reload interface",
   },
   rendererCrash: {
     title: "PI-Desktop could not start",

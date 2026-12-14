@@ -6,6 +6,8 @@ export const ptBREntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Use /compact seguido de uma instrução para resumir a conversa atual antes de enviar a tarefa.",
+      "Se a janela travar, escolha “Recarregar interface” no aviso ou no menu da bandeja do sistema sem interromper as tarefas em andamento.",
+      "A revisão local realça a sintaxe do código nos diffs registrados e acompanha o tema claro ou escuro.",
       "O Computer use agora funciona no Windows por meio do UI Automation e recorre a entradas reais de mouse e teclado quando um controle não oferece uma ação de acessibilidade.",
       "Clique em uma imagem da conversa para vê-la em um visualizador sobre o chat: percorra as imagens daquela mensagem, amplie com pinça ou com os controles de zoom e mova arrastando ou rolando.",
       "Os agentes podem mostrar capturas de tela e imagens salvas diretamente na conversa, em vez de apenas apontar para o arquivo.",
@@ -17,7 +19,9 @@ export const ptBREntries: ChangelogEntry[] = [
       "Conversas muito longas abrem mais rápido ao carregar primeiro o contexto recente e o histórico mais antigo sob demanda, e se recuperam corretamente após um salvamento interrompido.",
       "O navegador do painel de trabalho mostra o estado da página atual assim que a barra de ferramentas aparece.",
       "O Dock e a barra de tarefas não mostram mais um contador de não lidos; os resultados das tarefas aparecem na barra lateral de sessões e nas notificações do sistema.",
-      "O runtime do Pi foi atualizado para a 1.8.0: mais erros temporários do provedor são repetidos automaticamente, e os modelos de imagem do OpenRouter usam o endpoint em que cada um é servido.",
+      "O runtime do Pi foi atualizado para a 1.10.0: mais erros temporários do provedor são repetidos automaticamente, e os modelos de imagem do OpenRouter usam o endpoint em que cada um é servido.",
+      "Escolha GPT-6.3 Astra nas contas da API da OpenAI e do ChatGPT que oferecem o modelo.",
+      "Scripts do Codemode podem usar api() para consultar as ferramentas e os argumentos disponíveis na sessão atual.",
     ],
   },
   {

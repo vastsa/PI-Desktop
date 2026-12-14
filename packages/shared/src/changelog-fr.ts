@@ -6,6 +6,8 @@ export const frEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Ajoutez une instruction après /compact pour résumer la conversation en cours avant d’envoyer la tâche.",
+      "Si la fenêtre se fige, choisissez « Recharger l’interface » dans la boîte de dialogue ou le menu de la zone de notification sans interrompre les tâches en cours.",
+      "La vue de révision locale colore la syntaxe du code dans les diff enregistrés et suit le thème clair ou sombre.",
       "Computer use fonctionne désormais sous Windows via UI Automation et bascule sur de vraies saisies souris et clavier lorsqu’un contrôle ne propose aucune action d’accessibilité.",
       "Cliquez sur une image de la conversation pour l’afficher dans une visionneuse superposée au chat : parcourez les images de ce message, zoomez par pincement ou avec les commandes de zoom, et déplacez-vous en faisant glisser ou défiler.",
       "Les agents peuvent afficher les captures d’écran et les images enregistrées directement dans la conversation au lieu de seulement renvoyer vers le fichier.",
@@ -17,7 +19,9 @@ export const frEntries: ChangelogEntry[] = [
       "Les très longues conversations s’ouvrent plus vite en chargeant d’abord le contexte récent puis l’historique plus ancien à la demande, et se rétablissent proprement après un enregistrement interrompu.",
       "Le navigateur du panneau de travail affiche l’état de la page actuelle dès que sa barre d’outils apparaît.",
       "Le Dock et la barre des tâches n’affichent plus de compteur de non-lus ; les résultats des tâches apparaissent dans la barre latérale des sessions et dans les notifications système.",
-      "Le runtime Pi passe à la version 1.8.0 : davantage d’erreurs temporaires des fournisseurs sont réessayées automatiquement, et les modèles d’image OpenRouter utilisent le point de terminaison sur lequel chacun est servi.",
+      "Le runtime Pi passe à la version 1.10.0 : davantage d’erreurs temporaires des fournisseurs sont réessayées automatiquement, et les modèles d’image OpenRouter utilisent le point de terminaison sur lequel chacun est servi.",
+      "Choisissez GPT-6.3 Astra dans les comptes de l’API OpenAI et de ChatGPT qui le proposent.",
+      "Les scripts Codemode peuvent utiliser api() pour consulter les outils et les arguments disponibles dans la session en cours.",
     ],
   },
   {

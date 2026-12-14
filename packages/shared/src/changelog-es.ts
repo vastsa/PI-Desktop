@@ -6,6 +6,8 @@ export const esEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Usa /compact seguido de una instrucción para resumir la conversación actual antes de enviar la tarea.",
+      "Si la ventana se bloquea, elige «Recargar interfaz» en el aviso o en la bandeja del sistema sin interrumpir las tareas en curso.",
+      "La revisión local resalta la sintaxis del código en los cambios registrados y se adapta al tema claro u oscuro.",
       "Computer use ya funciona en Windows mediante UI Automation y recurre a la entrada real de ratón y teclado cuando un control no ofrece una acción de accesibilidad.",
       "Haz clic en una imagen de la conversación para verla en un visor superpuesto al chat: recorre las imágenes de ese mensaje, amplía con el gesto de pellizco o los controles de zoom y desplázate arrastrando o con la rueda.",
       "Los agentes pueden mostrar capturas de pantalla e imágenes guardadas dentro de la conversación en lugar de solo enlazar el archivo.",
@@ -17,7 +19,9 @@ export const esEntries: ChangelogEntry[] = [
       "Las conversaciones muy largas se abren más rápido al cargar primero el contexto reciente y el historial anterior bajo demanda, y se recuperan correctamente tras un guardado interrumpido.",
       "El navegador del panel de trabajo muestra el estado de la página actual en cuanto aparece su barra de herramientas.",
       "El Dock y la barra de tareas ya no muestran un contador de no leídos; los resultados de las tareas aparecen en la barra lateral de sesiones y en las notificaciones del sistema.",
-      "El runtime de Pi se actualiza a la 1.8.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
+      "El runtime de Pi se actualiza a la 1.10.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
+      "Elige GPT-6.3 Astra en las cuentas de la API de OpenAI y de ChatGPT que lo ofrezcan.",
+      "Los scripts de Codemode pueden usar api() para consultar las herramientas y los argumentos disponibles en la sesión actual.",
     ],
   },
   {

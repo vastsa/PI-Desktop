@@ -180,8 +180,11 @@ recency only breaks ties between equally relevant matches.
   existing window. If the window was closed, the same action creates a fresh
   window.
 - The tray menu is localized with the active shipped shell locale and
-  exposes Open, bounded session groups, and an explicit Quit action. Quit uses
-  the existing ordered shutdown path. What closing the window does is the
+  exposes Open, bounded session groups, Reload interface, and Quit. Reload
+  interface offers a native confirmation even if the window has stopped
+  repainting. Cancel is the default. Confirming may discard unsaved edits
+  but does not stop running tasks. Quit uses the existing ordered shutdown
+  path. What closing the window does is the
   user's own choice on Windows/Linux (ADR 0090) and a Dock-lifecycle close on
   macOS; the tray icon itself is created once at startup either way.
 
@@ -353,10 +356,15 @@ no eligible rows the sidebar does not request the collaboration list.
 
 #### Session isolation across tabs
 
-- Selecting a row immediately marks that destination as selected. A 120ms
-  pointer hover or keyboard focus may prefetch its transcript; duplicate reads
-  share one in-flight request and the renderer retains at most five recent
-  transcript snapshots.
+- Selecting a row immediately marks that destination as selected. A 280 ms
+  pointer hover or keyboard focus may prefetch the latest 30 messages. Pointer
+  focus on the way to a click does not start an extra read. Previews share
+  same-session requests, use at most two concurrent reads and keep at most
+  four pages within an estimated 2 MiB, separate from visited transcripts.
+- Selection can paint a completed preview with its own history offsets while
+  loading the normal 100-message page. A pending preview cannot delay or
+  replace this read. A write, background event or deletion invalidates the
+  preview and any outstanding preview response for that session.
 - A transcript window that reports no messages for a session the sidebar counts
   as having history is read as unreadable, not as empty (**D615**, issue #795):
   the selection asks once more, then keeps the snapshot the user already has,
@@ -1749,7 +1757,12 @@ Project drag/drop follows these patterns:
   latency plus `150ms` can increase the lead, capped at
   `max(base, min(12000px, 12 * clientHeight))`. Cached history mounts before Host
   IO; requests stay single-flight. The actual-message anchor tracks user
-  displacement and corrects prepend/layout changes before paint. Request
+  displacement and corrects prepend/layout changes before paint. While scroll
+  layout is unchanged, continuous scroll tracking advances cached row and line
+  bounds without querying DOM `getBoundingClientRect` or `Range` rects,
+  re-capturing only when the row or anchored line exits the viewport. Collapsed
+  disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
+  resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its
   actual message and, where available, visible prose block until follow or
   explicit navigation takes over. Row-level resize observation catches changes

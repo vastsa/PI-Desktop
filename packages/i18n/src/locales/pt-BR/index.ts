@@ -2531,6 +2531,7 @@ export const ptBR = {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "Realce de sintaxe",
       contextDisplay: "Context lines",
       fileActions: "Ações do arquivo",
       openInternal: "Abrir internamente",
@@ -3376,6 +3377,13 @@ export const ptBR = {
       continue: "Continuar",
       dismiss: "Dispensar"
     }
+  },
+  rendererStall: {
+    title: "O PI-Desktop não está respondendo",
+    confirm: "Recarregar a interface?",
+    detail: "As tarefas em andamento continuarão. Rascunhos não enviados e outras alterações não salvas podem ser perdidos.",
+    wait: "Continuar aguardando",
+    recover: "Recarregar interface",
   },
   rendererCrash: {
     title: "O PI-Desktop não pôde ser iniciado",

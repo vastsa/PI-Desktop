@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b63731213 100644
+index 38d008107175bdd3b508b9972bd4117fc0434f2d..906677152ca95efb778556d13974d9f888c2afc1 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
 @@ -79,10 +79,10 @@ function withoutDeletedHeaders(headers) {
@@ -33,7 +33,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
                      entryId = manager.appendCompaction(draft.summary, draft.firstKeptEntryId, tokensBefore, draft.details, true, draft.usage);
                      break;
                  }
-@@ -2375,7 +2375,7 @@ export class AgentSession {
+@@ -2396,7 +2396,7 @@ export class AgentSession {
              }
              const settings = this.settingsManager.getCompactionSettings(model);
              const pathEntries = this.sessionManager.getBranch();
@@ -42,7 +42,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
              if (!preparation) {
                  // Check why we can't compact
                  const lastEntry = pathEntries[pathEntries.length - 1];
-@@ -2432,7 +2432,7 @@ export class AgentSession {
+@@ -2453,7 +2453,7 @@ export class AgentSession {
              this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
              const newEntries = this.sessionManager.getEntries();
              this._refreshFinalizedContext();
@@ -51,7 +51,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
              // Get the saved compaction entry for the extension event
              const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
              if (this._extensionRunner && savedCompactionEntry) {
-@@ -2615,11 +2615,11 @@ export class AgentSession {
+@@ -2636,11 +2636,11 @@ export class AgentSession {
          const hasContextEdits = projection.entries.some((entry) => entry.sourceEntry.type === "context_edit");
          const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
          if (hasContextEdits) {
@@ -65,7 +65,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
              // Without provider usage, estimate.tokens is the pure message-size estimate.
              // Only usage-backed estimates need the stale pre-compaction check.
              if (estimate.lastUsageIndex !== null) {
-@@ -2665,7 +2665,7 @@ export class AgentSession {
+@@ -2686,7 +2686,7 @@ export class AgentSession {
                  return false;
              }
              const pathEntries = this.sessionManager.getBranch();
@@ -74,7 +74,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
              if (!preparation) {
                  return false;
              }
-@@ -2721,7 +2721,7 @@ export class AgentSession {
+@@ -2742,7 +2742,7 @@ export class AgentSession {
              this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
              const newEntries = this.sessionManager.getEntries();
              this._refreshFinalizedContext();
@@ -83,7 +83,7 @@ index 0d618adc6434e21202f80fa816de2efea16c48d5..a05f772ed5ceabcd736b4bab7634bb8b
              // Get the saved compaction entry for the extension event
              const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
              if (this._extensionRunner && savedCompactionEntry) {
-@@ -3659,7 +3659,7 @@ export class AgentSession {
+@@ -3680,7 +3680,7 @@ export class AgentSession {
              if (!hasPostCompactionUsage)
                  return { tokens: null, contextWindow, percent: null };
          }

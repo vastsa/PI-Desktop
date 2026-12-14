@@ -349,9 +349,12 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
   });
-  // The session's durable goal (issue #1995): five pass-through channels; the
-  // Host owns every rule and its `goals.changed` push keeps the bar current.
-  registerGoalsIpc({ registrar, getHost });
+  // The Host returns the authoritative continuation decision after Goal resume.
+  registerGoalsIpc({
+    registrar,
+    getHost,
+    continueRun: (sessionId) => dependencies.modeServices.runs.continueResumedGoal(sessionId),
+  });
   const invalidateCacheWarming = async () => {
     await getSidecar()?.call("agent.invalidateCacheWarming", { all: true }).catch(() => undefined);
   };

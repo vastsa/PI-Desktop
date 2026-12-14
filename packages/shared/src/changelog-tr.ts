@@ -6,6 +6,8 @@ export const trEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Görevi göndermeden önce geçerli sohbeti özetlemek için /compact komutunun ardından isteğinizi yazın.",
+      "Pencere donarsa uyarıda veya sistem tepsisi menüsünde “Arayüzü yeniden yükle” seçeneğini kullanabilirsiniz. Çalışan görevler kesintiye uğramaz.",
+      "Yerel inceleme, kaydedilen farklarda kod sözdizimini açık veya koyu temaya uygun şekilde vurgular.",
       "Computer use artık Windows'ta UI Automation ile çalışıyor; erişilebilirlik eylemi sunmayan denetimlerde gerçek fare ve klavye girdisine geçiyor.",
       "Sohbetteki bir görsele tıklayınca sohbetin üzerinde bir ışık kutusunda açılır: o mesajın görselleri arasında gezinin, iki parmakla ya da yakınlaştırma düğmeleriyle yakınlaştırın, sürükleyerek veya tekerlekle kaydırın.",
       "Ajanlar ekran görüntülerini ve kaydedilen görselleri yalnızca dosyaya bağlantı vermek yerine sohbetin içinde gösterebilir.",
@@ -17,7 +19,9 @@ export const trEntries: ChangelogEntry[] = [
       "Çok uzun sohbetler önce son bağlamı, eski geçmişi ise gerektiğinde yükleyerek daha hızlı açılır ve yarıda kalan bir kaydetmeden sonra sorunsuz toparlanır.",
       "Çalışma paneli tarayıcısı, araç çubuğu göründüğü anda geçerli sayfanın durumunu gösterir.",
       "Dock ve görev çubuğu artık okunmamış sayısı göstermez; görev sonuçları oturum kenar çubuğunda ve sistem bildirimlerinde görünür.",
-      "Pi çalışma zamanı 1.8.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
+      "Pi çalışma zamanı 1.10.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
+      "Modeli sunan OpenAI API ve ChatGPT hesaplarında GPT-6.3 Astra’yı seçin.",
+      "Codemode betikleri, geçerli oturumda kullanılabilen araçları ve bağımsız değişkenleri api() ile sorgulayabilir.",
     ],
   },
   {

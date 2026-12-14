@@ -160,6 +160,16 @@ export function stageBrief(definition: ModeDefinition, stage: ModeStage, turn: M
     escapeTag(input, "run-input"),
     "</run-input>",
   ];
+  if (turn.goalAcceptance?.trim()) {
+    lines.push(
+      "",
+      "Goal acceptance criteria (part of the user-approved objective):",
+      "<goal-acceptance>",
+      escapeTag(capUtf8(turn.goalAcceptance, MODE_RUN_INPUT_MAX_BYTES, "[truncated]"), "goal-acceptance"),
+      "</goal-acceptance>",
+      "Each criterion must be checked before reporting Goal completion.",
+    );
+  }
   if (definition.artifacts.length) {
     lines.push("", "Artifacts of this run:");
     for (const artifact of definition.artifacts) {

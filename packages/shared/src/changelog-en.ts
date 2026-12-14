@@ -6,6 +6,8 @@ export const enEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Run /compact followed by a prompt to compact the current conversation before sending the task.",
+      "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
+      "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
       "Click an image in a conversation to view it in a lightbox over the chat: step through that message's images, zoom with pinch or the zoom controls, and drag or scroll to pan.",
       "Agents can show screenshots and saved images inline in the conversation instead of only linking to the file.",
@@ -17,7 +19,9 @@ export const enEntries: ChangelogEntry[] = [
       "Very long conversations open faster by loading recent context first and older history on demand, and recover cleanly after an interrupted save.",
       "The work panel browser shows the current page state as soon as its toolbar appears.",
       "The Dock and taskbar no longer show an unread count; task results appear in the session sidebar and system notifications.",
-      "The Pi runtime is updated to 1.8.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
+      "The Pi runtime is updated to 1.10.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
+      "Choose GPT-6.3 Astra on OpenAI API and ChatGPT accounts that offer it.",
+      "Codemode scripts can use api() to look up the tools and arguments available in the current session.",
     ],
   },
   {

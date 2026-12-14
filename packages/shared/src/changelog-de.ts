@@ -6,6 +6,8 @@ export const deEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Mit /compact und einer anschließenden Eingabe wird die aktuelle Unterhaltung zusammengefasst, bevor die Aufgabe gesendet wird.",
+      "Reagiert das Fenster nicht mehr, kannst du im Dialog oder im Infobereich „Oberfläche neu laden“ wählen. Laufende Aufgaben werden nicht unterbrochen.",
+      "Die lokale Review-Ansicht hebt die Codesyntax in aufgezeichneten Diffs passend zum hellen oder dunklen Design hervor.",
       "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
       "Klicke auf ein Bild in einer Konversation, um es in einer Lightbox über dem Chat anzusehen: Blättere durch die Bilder dieser Nachricht, zoome per Zwei-Finger-Geste oder Zoom-Schaltflächen und verschiebe per Ziehen oder Scrollen.",
       "Agenten können Screenshots und gespeicherte Bilder direkt in der Konversation anzeigen, statt nur auf die Datei zu verlinken.",
@@ -17,7 +19,9 @@ export const deEntries: ChangelogEntry[] = [
       "Sehr lange Konversationen öffnen schneller, weil zuerst der aktuelle Kontext und ältere Verläufe erst bei Bedarf geladen werden, und erholen sich sauber nach einem unterbrochenen Speichervorgang.",
       "Der Arbeitsbereich-Browser zeigt den aktuellen Seitenzustand, sobald seine Symbolleiste erscheint.",
       "Dock und Taskleiste zeigen keinen Ungelesen-Zähler mehr; Aufgabenergebnisse erscheinen in der Sitzungsseitenleiste und in Systembenachrichtigungen.",
-      "Die Pi-Laufzeit ist auf 1.8.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
+      "Die Pi-Laufzeit ist auf 1.10.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
+      "Wähle GPT-6.3 Astra in OpenAI-API- und ChatGPT-Konten, die das Modell anbieten.",
+      "Codemode-Skripte können mit api() die in der aktuellen Sitzung verfügbaren Werkzeuge und Argumente nachschlagen.",
     ],
   },
   {

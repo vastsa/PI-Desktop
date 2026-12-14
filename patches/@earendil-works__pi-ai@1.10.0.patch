@@ -1,5 +1,5 @@
 diff --git a/dist/api/anthropic-messages.js b/dist/api/anthropic-messages.js
-index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118d0db4548 100644
+index d17cd6fa26e15081af504c0d5670439609ff6578..89277c5d734e00a7ffdb7dee8246006fc045bc2e 100644
 --- a/dist/api/anthropic-messages.js
 +++ b/dist/api/anthropic-messages.js
 @@ -1,3 +1,6 @@
@@ -30,7 +30,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
              let client;
              let isOAuth;
              let usageModel = model;
-@@ -531,6 +536,7 @@ export const stream = (model, context, options) => {
+@@ -532,6 +537,7 @@ export const stream = (model, context, options) => {
              // The thread request that produced the response; undefined when no `thread` was sent.
              let thread;
              for (;;) {
@@ -38,7 +38,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
                  options?.signal?.throwIfAborted();
                  const built = buildParams(model, normalizedContext, isOAuth, options, {
                      disablePreferredStrictTools,
-@@ -546,6 +552,8 @@ export const stream = (model, context, options) => {
+@@ -547,6 +553,8 @@ export const stream = (model, context, options) => {
                  const prepared = threadSessionId !== undefined && options?.disableContinuation !== true
                      ? prepareThreadRequest(model, threadSessionId, params)
                      : undefined;
@@ -47,7 +47,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
                  try {
                      const sent = prepared
                          ? await sendThreadRequest(prepared, params, send, output, options?.signal)
-@@ -655,38 +663,83 @@ export const stream = (model, context, options) => {
+@@ -656,38 +664,83 @@ export const stream = (model, context, options) => {
                          });
                          stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
                      }
@@ -137,7 +137,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
                                  partial: output,
                              });
                          }
-@@ -694,7 +747,19 @@ export const stream = (model, context, options) => {
+@@ -695,7 +748,19 @@ export const stream = (model, context, options) => {
                      else if (event.delta.type === "signature_delta") {
                          if (open?.block.type === "thinking") {
                              open.block.thinkingSignature = open.block.thinkingSignature || "";
@@ -158,7 +158,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
                          }
                      }
                  }
-@@ -807,8 +872,13 @@ export const stream = (model, context, options) => {
+@@ -809,8 +874,13 @@ export const stream = (model, context, options) => {
              stream.end();
          }
          catch (error) {
@@ -173,25 +173,17 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
              stream.push({ type: "error", reason: output.stopReason, error: output });
              stream.end();
          }
-@@ -836,7 +906,7 @@ function mapThinkingLevelToEffort(model, level) {
-             return "high";
-     }
+@@ -847,6 +917,9 @@ export function anthropicMessagesStreams(settings) {
+     };
  }
--export const streamSimple = (model, context, options) => {
-+export const streamSimple = (model, context, options) => withLocalRequestErrors(model, options, () => {
+ function streamSimpleWith(model, context, settings, options) {
++    return withLocalRequestErrors(model, options, () => streamSimpleWithSettings(model, context, settings, options));
++}
++function streamSimpleWithSettings(model, context, settings, options) {
      if (!getAnthropicFederation(model, options?.apiKey, options?.headers, options?.env)) {
          assertRequestAuth(model.provider, options?.apiKey, options?.headers);
      }
-@@ -870,7 +940,7 @@ export const streamSimple = (model, context, options) => {
-         thinkingEnabled: true,
-         thinkingBudgetTokens: Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024)),
-     });
--};
-+});
- function isOAuthToken(apiKey) {
-     return apiKey.includes("sk-ant-oat");
- }
-@@ -1069,6 +1139,15 @@ function buildParams(model, context, isOAuthToken, options, flags) {
+@@ -1081,6 +1154,15 @@ function buildParams(model, context, isOAuthToken, options, flags) {
              params.tools = convertToolDefinitions(tools, toolCacheControl);
          }
      }
@@ -207,7 +199,7 @@ index e54a4db070ccad890d530adf8fcda5e8acc31cd9..d139d7601bc5abe0f57d14e873da6118
      if (thinkingDisabled) {
          // No effort is sent, so the model default applies. Anthropic rejects `block_binding`
          // with disabled thinking.
-@@ -1274,6 +1353,15 @@ convertToolDefinitions) {
+@@ -1289,6 +1371,15 @@ convertToolDefinitions) {
                          input: block.arguments ?? {},
                      });
                  }
@@ -938,10 +930,10 @@ index 0823512eb83d74167335cde72ae21ea32384572e..338b1571d1e5e2cd6596b98f4ae6c3ff
      return {
          type: "oauth",
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 5d104efce5eb68baac6b2ad7d7dcfac331fa9be5..fff9bec5055e9201646d091b04abf2e294f61b6a 100644
+index 961e6f7a5f342dbb8caf672178a08e9bee6570a0..306a6cc730573f295836c99e51c79b72fa430d1f 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -35,5 +35,8 @@ export { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./
+@@ -36,5 +36,8 @@ export { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./
  export * from "./utils/transcript.ts";
  export { uuidv7 } from "./utils/uuid.ts";
  export * from "./utils/validation.ts";
@@ -1007,10 +999,10 @@ index 83a0c47cd4e3a5335d8e1f968397e225f9d2b3d7..53e73d7ab63dc3f315249cb9f73ddbe8
          description: "Whether the provider supports the store field. Default: auto-detected from URL.",
      })),
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c31317097 100644
+index b09fa456f3ec0ece61f8bfea98491e9a2d878fdf..a0250b85aefbca01e986650eca6a497274dc0ccb 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -258,6 +258,8 @@ export interface SimpleStreamOptions extends StreamOptions {
+@@ -260,6 +260,8 @@ export interface SimpleStreamOptions extends StreamOptions {
      };
      /** Custom token budgets for thinking levels (token-based providers only) */
      thinkingBudgets?: ThinkingBudgets;
@@ -1019,7 +1011,7 @@ index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c
  }
  export type StreamFunction<TApi extends Api = Api, TOptions extends StreamOptions = StreamOptions> = (model: Model<TApi>, context: TranscriptContext, options?: TOptions) => AssistantMessageEventStream;
  export type ImagesFunction<TOptions extends ImagesOptions = ImagesOptions> = (model: ImageModel<ImageApi>, context: ImagesContext, options?: TOptions) => Promise<AssistantImages>;
-@@ -300,6 +302,30 @@ export interface ToolCall {
+@@ -302,6 +304,30 @@ export interface ToolCall {
       */
      argumentsError?: string;
  }
@@ -1050,7 +1042,7 @@ index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c
  export interface Usage {
      input: number;
      output: number;
-@@ -398,7 +424,7 @@ export interface UserMessage {
+@@ -400,7 +426,7 @@ export interface UserMessage {
  }
  export interface AssistantMessage {
      role: "assistant";
@@ -1059,7 +1051,7 @@ index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c
      api: Api;
      provider: ProviderId;
      model: string;
-@@ -413,6 +439,8 @@ export interface AssistantMessage {
+@@ -415,6 +441,8 @@ export interface AssistantMessage {
      stopReason: StopReason;
      deferred?: DeferredHandle;
      errorMessage?: string;
@@ -1068,7 +1060,7 @@ index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c
      rawStopReason?: string;
      /**
       * Provider indication of whether the model explicitly ended its turn.
-@@ -656,6 +684,10 @@ export type AssistantMessageEvent = {
+@@ -658,6 +686,10 @@ export type AssistantMessageEvent = {
      contentIndex: number;
      toolCall: ToolCall;
      partial: AssistantMessage;
@@ -1079,7 +1071,7 @@ index 3d11ef451d1a88367a662ebabea20e3947f4fd61..e3992712e62cdb122c90ce772fb9517c
  } | {
      type: "done";
      reason: Extract<StopReason, "stop" | "length" | "toolUse" | "deferred">;
-@@ -687,6 +719,8 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
+@@ -697,6 +729,8 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
       */
      type?: "chat";
      reasoning: boolean;
@@ -1301,7 +1293,7 @@ index 0000000000000000000000000000000000000000..a76ae5269313931b8476e1f153e76792
 +export declare function validateHostedSearchMessages(messages: readonly Message[]): void;
 diff --git a/dist/utils/hosted-search.js b/dist/utils/hosted-search.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..b98cb8d128310273014e4490e9c26144f45b56af
+index 0000000000000000000000000000000000000000..26307f60b28594116db75e598ed9cb3a5085e730
 --- /dev/null
 +++ b/dist/utils/hosted-search.js
 @@ -0,0 +1,108 @@

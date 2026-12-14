@@ -14,12 +14,16 @@ import { ReviewTab } from "../../apps/desktop/src/components/workpanel/ReviewTab
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { requestReviewFocus } from "../../apps/desktop/src/lib/review-focus-request";
 import type { SessionSummary, UiMessage } from "@pi-desktop/shared";
+import { applyRendererPalette } from "../../apps/desktop/src/lib/renderer-palette";
+import { readSyntaxContrast } from "./review-contrast";
 
 declare global {
   interface Window {
     reviewFixture: { action(name: string, input?: unknown): Promise<unknown> };
     reviewProbe(): Promise<{ checks: string[] }>;
     reviewReloadProbe(): Promise<{ checks: string[] }>;
+    reviewSyntaxProbe(): Promise<{ checks: string[] }>;
+    reviewSyntaxReloadProbe(): Promise<{ checks: string[] }>;
   }
 }
 await i18n.use(initReactI18next).init({ lng: "zh-CN", fallbackLng: "en", keySeparator: false,
@@ -369,7 +373,7 @@ window.reviewProbe = async () => {
   checks.push('single-file-action-rolls-back-entire-chain');
   // Presentation-only fixture: this does not claim outside-workspace capture.
   const outside = { ...groupReviewFiles([{ message: seed.late }])[0], root: undefined, path: '/outside/deep/review-open-tests-source.mjs' };
-  flushSync(() => root.render(<ReviewHistoryFile file={outside} sessionId={seed.session.id} context={3} disabled={false} onChanged={() => {}} />));
+  flushSync(() => root.render(<ReviewHistoryFile file={outside} sessionId={seed.session.id} context={3} highlightCode disabled={false} onChanged={() => {}} />));
   assert(document.querySelector('.review-change-card-path')?.textContent === '.../review-open-tests-source.mjs', "Absolute file labels hide directory prefixes");
   assert(headers()[0].title === outside.path, "Full source path remains available in title");
   checks.push('outside-path-display-only-basename-and-full-title');
@@ -398,6 +402,115 @@ window.reviewProbe = async () => {
   checks.push('real-turn-summary-focus-is-scoped-across-returning-session-and-history-cycle');
   await mount(seed.session);
   return { checks };
+};
+
+async function openSyntaxFile(session: SessionSummary) {
+  await mount(session);
+  const syntaxFile = headers().find(button => button.textContent?.includes('format-status.ts'));
+  assert(syntaxFile, 'Latest Review lists the recorded TypeScript change');
+  syntaxFile.click();
+  const syntaxDiff = () => syntaxFile.closest('.review-history-file')?.querySelector('.review-change-diff');
+  await until(() => syntaxDiff()?.textContent?.includes('Format the label') === true &&
+    !syntaxFile.closest('.review-history-file')?.querySelector('.review-change-note[role="status"]'),
+  'The requested three-line context settles before measuring the diff');
+  return { syntaxFile, syntaxDiff };
+}
+
+async function checkSyntaxSetting(checked: boolean, toggle = false) {
+  document.querySelector<HTMLButtonElement>('.review-settings-button')!.click();
+  const item = () => document.querySelector<HTMLButtonElement>('[data-context-menu-item="review-highlight"]');
+  await until(() => !!item(), 'Review settings include Syntax highlighting');
+  const button = item()!;
+  assert(button.previousElementSibling?.getAttribute('data-context-menu-item') === 'review-wrap' &&
+    button.nextElementSibling?.getAttribute('data-context-menu-item') === 'review-context',
+    'Syntax highlighting is directly below Word wrap');
+  assert(button.textContent?.includes('语法高亮'), 'Syntax highlighting uses the localized Review settings label');
+  assert(button.getAttribute('role') === 'menuitemcheckbox' && button.getAttribute('aria-checked') === String(checked) &&
+    !!button.querySelector('.context-menu-check svg') === checked,
+    'Syntax highlighting uses the same accessible checkmark behavior as Word wrap');
+  if (toggle) button.click();
+  else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !item(), 'Review settings close after selection or Escape');
+}
+
+window.reviewSyntaxProbe = async () => {
+  const { session } = await action('seed') as { session: SessionSummary };
+  await action('syntaxExample');
+  const { syntaxFile, syntaxDiff } = await openSyntaxFile(session);
+  const assertContrast = (theme: string) => {
+    const diff = syntaxDiff();
+    assert(diff, 'The expanded syntax diff exists');
+    const report = readSyntaxContrast(diff);
+    console.log('REVIEW_CONTRAST ' + JSON.stringify({ theme, report }));
+    assert(Object.values(report).every(row => row.ratio >= 4.5),
+      `${theme} syntax has text below 4.5:1: ${JSON.stringify(report)}`);
+  };
+  const colors = (side: 'add' | 'del') => [...(syntaxDiff()?.querySelectorAll(
+    `.diff-line.${side} .diff-line-text > span[style]`,
+  ) ?? [])].map(token => getComputedStyle(token).color);
+  await until(() => new Set(colors('add')).size > 1 && new Set(colors('del')).size > 1,
+    'Added and removed code both get distinct syntax colors');
+  const light = colors('add').join(',');
+  const text = syntaxDiff()?.textContent;
+  assert(text?.includes('"Offline"') && text.includes('"N/A"'), 'The captured before and after source remain visible');
+  assert(!syntaxDiff()?.querySelector('.diff-line.hunk .diff-line-text > span'), 'The hunk header remains plain');
+  assertContrast('light');
+  // DOM assertions can settle before Chromium composites a new frame.
+  const capture = async (theme: 'light' | 'dark') => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await action('screenshot', `review-syntax-${theme}.png`);
+  };
+  await capture('light');
+  try {
+    for (const [label, background] of [['plugin-light', '#d0d0d0'], ['plugin-light-edited', '#b8b8b8']]) {
+      applyRendererPalette('light', {
+        id: 'plugin:fixture:light',
+        css: ':root[data-theme="light"] { --ds-tile: var(--fixture-review-tile); }',
+        variablesCss: `:root { --fixture-review-tile: ${background}; }`,
+      });
+      await until(() => Object.values(readSyntaxContrast(syntaxDiff()!)).every(row => row.ratio >= 4.5),
+        `The open diff meets 4.5:1 after applying the ${label} palette`);
+      assertContrast(label);
+      assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
+        'Changing the plugin palette preserves the open diff and its text');
+    }
+  } finally {
+    applyRendererPalette('light');
+  }
+  await until(() => colors('add').join(',') === light, 'Removing the plugin palette restores the original token colors');
+  assertContrast('light-restored');
+  try {
+    applyRendererPalette('dark');
+    await until(() => new Set(colors('add')).size > 1 && colors('add').join(',') !== light,
+      'Existing diff tokens recolor when the theme changes');
+    assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
+      'Changing theme preserves the open diff and its text');
+    assertContrast('dark');
+    await capture('dark');
+  } finally {
+    applyRendererPalette('light');
+  }
+  await checkSyntaxSetting(true, true);
+  await until(() => !syntaxDiff()?.querySelector('.diff-line-text > span'), 'Turning highlighting off removes syntax colors immediately');
+  assert(syntaxFile.getAttribute('aria-expanded') === 'true' && syntaxDiff()?.textContent === text,
+    'Turning highlighting off keeps the expanded diff and its source');
+  await checkSyntaxSetting(false);
+  syntaxFile.click();
+  await until(() => !syntaxDiff(), 'The file can close with highlighting disabled');
+  syntaxFile.click();
+  await until(() => syntaxDiff()?.textContent?.includes('"Offline"') === true, 'The file reopens while highlighting is disabled');
+  assert(!syntaxDiff()?.querySelector('.diff-line-text > span'), 'Reopening the file does not enable highlighting');
+  return { checks: ['review-syntax-contrast-in-both-themes', 'review-syntax-contrast-after-plugin-theme-changes', 'review-syntax-toggle-order-checkmark-and-open-diff'] };
+};
+
+window.reviewSyntaxReloadProbe = async () => {
+  const { session } = await action('currentSeed') as { session: SessionSummary };
+  const { syntaxDiff } = await openSyntaxFile(session);
+  assert(!syntaxDiff()?.querySelector('.diff-line-text > span'), 'The reopened renderer starts with syntax highlighting off');
+  await checkSyntaxSetting(false, true);
+  await until(() => !!syntaxDiff()?.querySelector('.diff-line.add .diff-line-text > span[style]'), 'Highlighting can be re-enabled after reload');
+  await checkSyntaxSetting(true);
+  return { checks: ['review-syntax-preference-survives-renderer-reload'] };
 };
 
 // A fresh renderer module graph must read the same choice from the profile.
