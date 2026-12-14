@@ -267,6 +267,7 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     completionNoticeTurns.delete(envelope.turnId ?? turnId ?? "");
     const turnFinalization = finishTurn(envelope.sessionId, "completed", undefined, {
       turnId: envelope.turnId ?? "",
+      ...(typeof event.workflowHandoff === "string" ? { workflowHandoff: event.workflowHandoff } : {}),
     });
     // The finalizer's promise can reject — its body attempts the durable end and
     // its release handler no longer swallows a throwing body — so the chain is

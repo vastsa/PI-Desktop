@@ -51,6 +51,7 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition } =
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     modeRuns: {
+      assertEnabled: async () => {},
       definitionForPrompt: async id => {
         assert.equal(id, "review");
         if (unavailable) throw Object.assign(new Error("Mode is not available"), { errorCode: "MODE_NOT_FOUND" });

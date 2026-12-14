@@ -29,6 +29,9 @@ fn clock_run(db: &Database, id: &str, state: RunState) -> ModeRun {
         )
         .unwrap();
     let run = ModeRun {
+        workflow_decision: None,
+        composition: None,
+        details: None,
         id: id.into(),
         session_id: id.into(),
         mode_id: "goal".into(),

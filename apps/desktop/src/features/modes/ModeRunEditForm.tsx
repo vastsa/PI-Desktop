@@ -11,18 +11,22 @@ import { modeRunDraft, modeUpdateRequest, type ModeRunDraft } from "./mode-run-m
 export function ModeRunEditForm({
   run,
   busy,
+  budgetOnly = false,
+  showBudget = true,
   onSave,
   onCancel,
 }: {
   run: ModeRun;
   busy: boolean;
+  budgetOnly?: boolean;
+  showBudget?: boolean;
   onSave: (request: ModeUpdateRequest) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const [draft, setDraft] = useState<ModeRunDraft>(() => modeRunDraft(run));
-  const request = modeUpdateRequest(run, draft);
+  const request = modeUpdateRequest(run, draft, { editObjective: !budgetOnly, editBudget: showBudget });
   const invalid = request === "invalid";
   const set = (field: keyof ModeRunDraft) => (value: string) => setDraft((current) => ({ ...current, [field]: value }));
 
@@ -50,7 +54,7 @@ export function ModeRunEditForm({
       onKeyDown={onKeyDown}
       data-testid="mode-run-edit"
     >
-      <label className="mode-run-edit-field mode-run-edit-objective" htmlFor={`${id}-input`}>
+      {!budgetOnly && <label className="mode-run-edit-field mode-run-edit-objective" htmlFor={`${id}-input`}>
         <span>{t("modes.run.objective")}</span>
         <Textarea
           id={`${id}-input`}
@@ -60,8 +64,8 @@ export function ModeRunEditForm({
           aria-invalid={!draft.input.trim()}
           onChange={(event) => set("input")(event.target.value)}
         />
-      </label>
-      <div className="mode-run-edit-budget">
+      </label>}
+      {showBudget ? <div className="mode-run-edit-budget">
         {(["maxTurns", "maxTokens"] as const).map((field) => (
           <label key={field} className="mode-run-edit-field" htmlFor={`${id}-${field}`}>
             <span>{t(`modes.run.${field}`)}</span>
@@ -75,7 +79,7 @@ export function ModeRunEditForm({
             />
           </label>
         ))}
-      </div>
+      </div> : null}
       <div className="mode-run-edit-footer">
         <span className="mode-run-edit-hint" role={invalid ? "alert" : undefined}>
           {invalid ? t("modes.errors.invalidEdit") : t("modes.run.editHint")}

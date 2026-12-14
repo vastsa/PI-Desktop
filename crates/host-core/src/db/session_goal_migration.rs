@@ -1,4 +1,4 @@
-//! Schema 37: the durable autonomous goal of a session (issue #1995).
+//! Official schemas 37 and 38: the durable autonomous goal of a session (issue #1995).
 //!
 //! One goal per session: the primary key is `session_id`, and deleting the
 //! session deletes its goal. `revision` drives the compare-and-swap every
@@ -17,11 +17,10 @@
 //! column: status` against the two-column legacy table. A distinct name lets
 //! both records coexist without touching a single legacy row.
 
-use super::{create_migration_backup, Connection, Context, Path, Result};
+use super::Result;
 use rusqlite::Transaction;
 
-/// Shared by fresh initialization and the additive v36 -> v38 migration so a
-/// new database and an upgraded one cannot drift in tables, checks or indexes.
+/// Shared by fresh initialization and reconciliation of the v36–v38 shapes.
 pub(crate) const SESSION_GOAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS session_goal_state (
   session_id   TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -53,12 +52,11 @@ CREATE INDEX IF NOT EXISTS idx_session_goal_state_due
 
 pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SESSION_GOAL_SCHEMA)?;
-    Ok(())
+    add_missing_goal_columns(tx)
 }
 
-/// Run-base and acceptance-version columns are checked even on stamped v37
-/// databases so partially repaired files are upgraded safely.
-const RUN_BASE_COLUMNS: &[(&str, &str)] = &[
+/// Actual columns, rather than the version, determine what must be added.
+const GOAL_COLUMNS: &[(&str, &str)] = &[
     (
         "run_base_turns",
         "INTEGER NOT NULL DEFAULT 0 CHECK (run_base_turns >= 0)",
@@ -77,8 +75,8 @@ const RUN_BASE_COLUMNS: &[(&str, &str)] = &[
     ),
 ];
 
-fn add_missing_run_base_columns(tx: &Transaction<'_>) -> Result<()> {
-    for (name, definition) in RUN_BASE_COLUMNS {
+fn add_missing_goal_columns(tx: &Transaction<'_>) -> Result<()> {
+    for &(name, definition) in GOAL_COLUMNS {
         let present: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_goal_state') WHERE name = ?1)",
             [name],
@@ -91,25 +89,6 @@ fn add_missing_run_base_columns(tx: &Transaction<'_>) -> Result<()> {
             )?;
         }
     }
-    Ok(())
-}
-
-/// v36 -> v38 adds goals and acceptance versioning without touching existing
-/// rows; a stamped v37 database receives missing run-base and acceptance
-/// revision columns. A session without a Goal keeps its prior behavior.
-pub(super) fn migrate(conn: &Connection, path: &Path) -> Result<()> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let backup = create_migration_backup(conn, path, version)?;
-    let tx = conn.unchecked_transaction()?;
-    initialize(&tx)?;
-    add_missing_run_base_columns(&tx)?;
-    tx.pragma_update(None, "user_version", 38)?;
-    tx.commit().with_context(|| {
-        format!(
-            "commit schema v{version} to v38 session goal migration; backup {} remains",
-            backup.display()
-        )
-    })?;
     Ok(())
 }
 
@@ -248,18 +227,18 @@ mod tests {
     }
 
     #[test]
-    fn failed_version_stamp_keeps_schema_36() {
+    fn failed_goal_upgrade_keeps_schema_36() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pi.sqlite");
         v36_database(&path);
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "query_only", true).unwrap();
-        assert!(super::migrate(&conn, &path).is_err());
+        assert!(super::super::mode_goal_schema_migration::migrate(&conn, &path, 36).is_err());
         assert_eq!(version(&conn), 36);
         assert!(!has_table(&conn, "session_goal_state"));
         conn.pragma_update(None, "query_only", false).unwrap();
-        super::migrate(&conn, &path).unwrap();
-        assert_eq!(version(&conn), 38);
+        super::super::mode_goal_schema_migration::migrate(&conn, &path, 36).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
         assert!(has_table(&conn, "session_goal_state"));
     }
 
@@ -405,7 +384,7 @@ mod tests {
         drop(conn);
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(version(db.conn()), 38);
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for column in [
             "run_base_turns",
             "run_base_tokens",
@@ -438,6 +417,6 @@ mod tests {
         // A second open with all columns present is a no-op.
         drop(db);
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(version(reopened.conn()), 38);
+        assert_eq!(version(reopened.conn()), SCHEMA_VERSION);
     }
 }

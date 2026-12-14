@@ -101,7 +101,7 @@ app.whenReady().then(async () => {
       entry.mount = await call("mount", language);
       if (entry.mount.viewport[0] !== width) throw new Error("Wrong Chromium viewport: " + entry.mount.viewport[0]);
       fs.writeFileSync(path.join(__dirname, language + "-" + width + ".png"), (await window.webContents.capturePage()).toPNG());
-      for (const key of ["resume", "pause", "edit", "cancelEdit", "stop", "cancel", "remove", "cancel"]) {
+      for (const key of ["resume", "pause", "edit", "cancelEdit", "objective", "objective", "remove", "cancel"]) {
         await click(key);
         if (key === "edit") fs.writeFileSync(path.join(__dirname, language + "-" + width + "-objective.png"), (await window.webContents.capturePage()).toPNG());
       }
@@ -110,6 +110,12 @@ app.whenReady().then(async () => {
       await call("frozen");
       await click("resume");
       Object.assign(entry, await call("cleanup"));
+      if (language === "zh-CN" && width === 720) {
+        await window.loadFile(path.join(__dirname, "index.html"));
+        await call("mount", language);
+        await call("previewDecision");
+        fs.writeFileSync(path.join(__dirname, "approval-above-tasks.png"), (await window.webContents.capturePage()).toPNG());
+      }
     } catch (error) {
       entry.error = String(error);
       fs.writeFileSync(path.join(__dirname, language + "-" + width + "-error.png"), (await window.webContents.capturePage()).toPNG());

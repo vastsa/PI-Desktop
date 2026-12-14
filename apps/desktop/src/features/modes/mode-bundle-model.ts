@@ -23,6 +23,7 @@ import type {
   ModeCatalogEntry,
   ModeDocumentReadResult,
 } from "@pi-desktop/shared";
+import { isMap, parseDocument } from "yaml";
 import { parseRoleDocument } from "./mode-role-document";
 
 /** Sections of a bundle editor, in navigation order. */
@@ -76,6 +77,12 @@ export function bundleScalar(source: string, key: string): string | undefined {
     return unquote(match[1]);
   }
   return undefined;
+}
+
+/** Detect the YAML version without treating a malformed draft as a format conversion. */
+export function bundleIsVersioned(source: string): boolean | undefined {
+  const doc = parseDocument(source);
+  return doc.errors.length || !isMap(doc.contents) ? undefined : doc.get("version") === 1;
 }
 
 /** A top-level block or single-line flow list from a bundle map, in file order. */
@@ -384,7 +391,8 @@ export function newBundleDraft(input: {
  * copy does not have.
  */
 export function copyBundleForId(contents: ModeBundleContents, id: string): ModeBundleDraft {
-  return { ...bundleDraftFrom(contents), source: setBundleScalar(contents.source, "name", id) };
+  const key = bundleScalar(contents.source, "version") === "1" ? "id" : "name";
+  return { ...bundleDraftFrom(contents), source: setBundleScalar(contents.source, key, id) };
 }
 
 /**
@@ -431,12 +439,11 @@ export function bundleReferencesChanged(draft: ModeBundleDraft, saved: ModeBundl
 /**
  * Whether a new mode may be saved at all.
  *
- * The first save writes the directory, so its references must be usable now: a
- * bundle needs a `promptFile`, and that document has to have text — otherwise
- * the host would create a mode that cannot load.
+ * Unversioned bundles require a prompt document. Versioned recipes may
+ * instead keep their stage instructions entirely in the manifest.
  */
 export function newBundleProblem(draft: ModeBundleDraft): "noPromptFile" | "noPrompt" | null {
-  if (!bundleScalar(draft.source, "promptFile")) return "noPromptFile";
+  if (!bundleScalar(draft.source, "promptFile")) return bundleScalar(draft.source, "version") === "1" ? null : "noPromptFile";
   if (!draft.prompt.trim()) return "noPrompt";
   return null;
 }

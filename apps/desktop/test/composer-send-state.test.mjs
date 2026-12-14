@@ -114,7 +114,7 @@ test("running session configuration is queued for the next turn", () => {
   assert.match(store, /pendingSessionConfigurations = new Map/);
   assert.match(
     sessionSlice,
-    /get\(\)\.runningSessions\[sessionId\][\s\S]*runtime\.pendingSessionConfigurations\.set\(\n\s*sessionId,\n\s*runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,\n\s*\),\n\s*\)/,
+    /if \(\(!settledGoal && get\(\)\.runningSessions\[sessionId\]\) \|\| runtime\.sessionConfigurationFlushes\.has\(sessionId\)\) \{\s*runtime\.pendingSessionConfigurations\.set\(\s*sessionId,\s*runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\),?\s*\)/,
   );
   assert.match(sessionSlice, /applyOptimisticSessionConfiguration\(session, config\)/);
   assert.match(eventsSlice, /event\.type === "agent_end"[\s\S]*flushPendingSessionConfiguration\(envelope\.sessionId\)/);
@@ -127,7 +127,7 @@ test("running prompts use a removable per-session queue with priority actions", 
   // The Host owns the queue (D375 / D386): the renderer pushes through the
   // agent/queue channels and mirrors the durable entries after agent_end.
   assert.match(store, /api\s*\.queuePrompt\(/);
-  assert.match(store, /api\.prioritizeQueuedPrompt\(promptId\)/);
+  assert.match(store, /api\.prioritizeQueuedPrompt\(\s*promptId,\s*expectedTurnId\s*&&\s*composerMode\s*\?\s*\{ sessionId, expectedTurnId, composerMode \}\s*:\s*undefined,?\s*\)/);
   assert.match(store, /api\.reorderQueuedPrompt\(promptId, direction\)/);
   assert.match(store, /event\.type === "agent_end"[\s\S]*refreshQueuedPrompts\(envelope\.sessionId\)/);
   assert.doesNotMatch(store, /drainQueuedPrompts/);

@@ -212,8 +212,12 @@ export function createSessionCoordination({
     sessionId + ":" + turnId;
 
   function waitForTurnSettlement(sessionId: string, turnId: string): Promise<void> {
-    if (activeTurns.get(sessionId) !== turnId) return Promise.resolve();
     const key = planSubmissionTurnKey(sessionId, turnId);
+    // Main drops activeTurns before mode accounting completes. Join the finalizer
+    // during that window rather than racing the previous modes.settleTurn.
+    const finalizing = turnFinalizations.get(key);
+    if (finalizing) return finalizing;
+    if (activeTurns.get(sessionId) !== turnId) return Promise.resolve();
     return new Promise((resolve) => {
       const waiters = turnSettlements.get(key) ?? new Set<() => void>();
       waiters.add(resolve);

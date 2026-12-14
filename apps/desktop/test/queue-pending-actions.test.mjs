@@ -83,7 +83,7 @@ test("sending the first prompt derives a replaceable title instead of renaming",
   }
 });
 
-test("Send now promotes queued input without stopping the running session", async () => {
+test("Send now forwards the live target and selected mode without stopping in the renderer", async () => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
@@ -107,7 +107,8 @@ test("Send now promotes queued input without stopping the running session", asyn
       throw new Error(`Unexpected IPC: ${channel}`);
     } } };
     let state = {
-      activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }],
+      activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop", mode: "plan" }],
+      agentStatuses: { "session-a": { currentTurnId: "live-turn" } },
       pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: assert.fail,
     };
     const slice = createQueueSlice({
@@ -121,7 +122,10 @@ test("Send now promotes queued input without stopping the running session", asyn
     assert.equal(state.queuedPrompts["session-a"].length, 1);
     assert.equal(invoked.some(([channel]) => channel === IPC.invoke.agentQueuePrioritize), false);
     await slice.sendQueuedNow("queued-correction");
-    assert.equal(invoked.filter(([channel]) => channel === IPC.invoke.agentQueuePrioritize).length, 1);
+    assert.deepEqual(invoked.filter(([channel]) => channel === IPC.invoke.agentQueuePrioritize), [[
+      IPC.invoke.agentQueuePrioritize,
+      { turnId: "queued-correction", sessionId: "session-a", expectedTurnId: "live-turn", composerMode: "plan" },
+    ]]);
     assert.equal(invoked.some(([channel]) => channel === IPC.invoke.agentStop), false);
     assert.equal(state.runningSessions["session-a"], true);
     slice.applyQueueChanged({ sessionId: "session-a", entries: [] });

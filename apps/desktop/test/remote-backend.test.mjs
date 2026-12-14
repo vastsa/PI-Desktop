@@ -88,10 +88,11 @@ function fakeClient(responses = {}) {
 }
 
 function makeBackend(responses = {}, extra = {}) {
-  const client = fakeClient(responses);
+  const client = fakeClient({ "session/get": () => ({ session: makeRacpSession() }), ...responses });
   const backend = createRemoteBackend({
     hostKey: HOST_KEY,
     client,
+    assertModeEnabled: async () => {},
     // A deterministic id keeps the recorded request context stable in assertions.
     newRequestId: () => "req-const",
     ...extra,
@@ -164,10 +165,11 @@ test("agentPrompt starts a turn with reject_if_busy and returns the local respon
     { sessionId: REMOTE_SESSION_ID, content: "hi", sessionMessageId: "m1", messageId: "u1" },
   ]);
   assert.deepEqual(result, { accepted: true, turnId: "turn-42" });
-  assert.equal(client.calls[0].method, "turn/start");
-  assert.equal(client.calls[0].params.sessionId, HOST_SESSION_ID);
-  assert.equal(client.calls[0].params.admission, "reject_if_busy");
-  assert.deepEqual(client.calls[0].params.input, {
+  assert.equal(client.calls[0].method, "session/get");
+  assert.equal(client.calls[1].method, "turn/start");
+  assert.equal(client.calls[1].params.sessionId, HOST_SESSION_ID);
+  assert.equal(client.calls[1].params.admission, "reject_if_busy");
+  assert.deepEqual(client.calls[1].params.input, {
     text: "hi",
     sessionMessageId: "m1",
     messageId: "u1",
@@ -197,8 +199,8 @@ test("agentQueuePush queues with the local content, since RACP turns carry none"
   assert.equal(result.sessionId, REMOTE_SESSION_ID);
   assert.equal(result.content, "pushed prompt");
   assert.equal(result.position, 2);
-  assert.equal(client.calls[0].params.admission, "queue");
-  assert.equal(client.calls[0].params.idempotencyKey, "k1");
+  assert.equal(client.calls[1].params.admission, "queue");
+  assert.equal(client.calls[1].params.idempotencyKey, "k1");
 });
 
 test("agentQueueList reads the snapshot and renders entries without a prompt text", async () => {

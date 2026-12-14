@@ -20,11 +20,13 @@ import {
   MODE_LIMITS,
   MODE_SKILL_ID_RE,
   normalizeModeBundlePath,
+  parseComposedModeDefinition,
   parseModeDefinition,
   parseSubagentDefinition,
   type ModeDefinition,
   type SubagentDefinition,
 } from "@pi-desktop/shared";
+import { parseDocument } from "yaml";
 import { parseStrictModeYaml } from "./mode-yaml.js";
 
 /**
@@ -47,10 +49,15 @@ export const MODE_BUNDLE_KEYS: ReadonlySet<string> = new Set([
   "disabledSkills",
 ]);
 
+const COMPOSED_BUNDLE_KEYS: ReadonlySet<string> = new Set([
+  "version", "id", "label", "description", "ui", "entry", "objective", "budget", "prompts", "artifacts", "stages",
+  "returnTo", "promptFile", "subagents", "includeGlobalSubagents", "disabledSkills",
+]);
+
 /** What a bundle map points at, once its structure has been accepted. */
 export type ModeBundleReferences = {
-  /** Relative path of the prompt document; required. */
-  promptFile: string;
+  /** Relative path of the prompt document; required for an unversioned bundle. */
+  promptFile?: string;
   /** Relative paths of the mode's private subagent documents, in order. */
   subagents: string[];
   includeGlobalSubagents: boolean;
@@ -87,7 +94,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function declaredNameOf(frontmatter: Record<string, unknown>): string | undefined {
-  const name = frontmatter.name;
+  const name = "version" in frontmatter ? frontmatter.id : frontmatter.name;
   return typeof name === "string" && name.trim() ? name.trim() : undefined;
 }
 
@@ -138,13 +145,16 @@ export function readModeBundleReferences(source: string): ModeBundleReferencesRe
   }
   const errors: string[] = [];
   const ctx = { errors };
+  const composed = "version" in yaml.value;
+  const keys = composed ? COMPOSED_BUNDLE_KEYS : MODE_BUNDLE_KEYS;
+  if (composed && yaml.value.version !== 1) errors.push("version: expected 1");
   for (const key of Object.keys(yaml.value)) {
-    if (!MODE_BUNDLE_KEYS.has(key)) errors.push(`${key}: unknown key in mode.yaml`);
+    if (!keys.has(key)) errors.push(`${key}: unknown key in mode.yaml`);
   }
 
-  let promptFile = "";
+  let promptFile: string | undefined;
   if (yaml.value.promptFile === undefined) {
-    errors.push("promptFile: required; name the mode's prompt document inside the mode directory");
+    if (!composed) errors.push("promptFile: required; name the mode's prompt document inside the mode directory");
   } else {
     const normalized = normalizeModeBundlePath(yaml.value.promptFile);
     if (normalized.ok) promptFile = normalized.path;
@@ -193,7 +203,7 @@ export function readModeBundleReferences(source: string): ModeBundleReferencesRe
   return {
     ok: true,
     frontmatter,
-    references: { promptFile, subagents, includeGlobalSubagents, disabledSkills },
+    references: { ...(promptFile ? { promptFile } : {}), subagents, includeGlobalSubagents, disabledSkills },
     warnings: yaml.warnings,
   };
 }
@@ -236,15 +246,16 @@ export function parseModeBundle(input: {
   const declaredName = declaredNameOf(input.frontmatter);
 
   let prompt = "";
-  if (!input.prompt) {
-    errors.push(`promptFile: "${input.references.promptFile}" was not read`);
-  } else if (input.prompt.text === null) {
-    errors.push(`promptFile: ${input.prompt.problem ?? `"${input.references.promptFile}" is unreadable`}`);
-  } else {
+  if (input.prompt?.text === null) {
+    errors.push(`promptFile: ${input.prompt.problem ?? `"${input.prompt.path}" is unreadable`}`);
+  } else if (input.prompt) {
     prompt = input.prompt.text;
+  } else if (input.references.promptFile) {
+    errors.push(`promptFile: "${input.references.promptFile}" was not read`);
   }
 
-  const parsed = parseModeDefinition(input.frontmatter, prompt, {
+  const parse = "version" in input.frontmatter ? parseComposedModeDefinition : parseModeDefinition;
+  const parsed = parse(input.frontmatter, prompt, {
     source: input.source,
     ...(input.fallbackName ? { fallbackName: input.fallbackName } : {}),
     ...(input.templates ? { templates: input.templates } : {}),
@@ -309,6 +320,14 @@ export function parseModeBundle(input: {
       disabledSkills: [...input.references.disabledSkills],
     },
   };
+  if (definition.composition) {
+    // Host receives the expanded snapshot, not the compact YAML or just its stage prompts.
+    const bytes = Buffer.byteLength(JSON.stringify(definition));
+    if (bytes > MODE_LIMITS.snapshotBytes) return {
+      ok: false, errors: [`modeSnapshot: ${bytes} bytes after expansion; maximum ${MODE_LIMITS.snapshotBytes}`], warnings,
+      ...(declaredName ? { declaredName } : {}),
+    };
+  }
   return { ok: true, definition, warnings };
 }
 
@@ -323,6 +342,11 @@ export function parseModeBundle(input: {
  * mode id.
  */
 export function renameModeBundle(source: string, id: string): string {
+  const document = parseDocument(source);
+  if (!document.errors.length && document.has("version")) {
+    document.set("id", id);
+    return document.toString({ lineWidth: 0 });
+  }
   const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/);
   let replaced = false;
   const rewritten = lines.map((line) => {

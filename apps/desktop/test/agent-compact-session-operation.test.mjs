@@ -6,6 +6,7 @@ import ts from "typescript";
 import * as hostRuntime from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
+import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
 
 function load(relative, imports) {
   const file = new URL(relative, import.meta.url);
@@ -55,6 +56,12 @@ function buildHarness({ hostCall, sidecarCall }) {
     call: (method, input) => sidecarCall(method, input),
     setProjectInstructionRoot() {},
   };
+  const goalStart = load("../electron/main/runtime/goal-start.ts", {});
+  const modeSidecarDefinition = load("../electron/main/runtime/mode-sidecar-definition.ts", {});
+  const modeRuns = load("../electron/main/runtime/mode-runs.ts", {
+    "./goal-start": goalStart,
+    "./mode-sidecar-definition": modeSidecarDefinition,
+  });
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
     "@pi-desktop/shared": {
       IPC,
@@ -66,13 +73,13 @@ function buildHarness({ hostCall, sidecarCall }) {
       isRpcTimeoutError: () => false,
     },
     "../composer-mcp": { expandMcpInvocation: () => null },
-    "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
-    "../runtime/mode-sidecar-definition": load("../electron/main/runtime/mode-sidecar-definition.ts", {}),
+    "../runtime/mode-runs": modeRuns,
+    "../runtime/mode-sidecar-definition": modeSidecarDefinition,
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,
       backgroundCompletionMessage: () => assert.fail("compaction must not deliver a background result"),
     },
-    "../runtime/goal-start": { goalPromptMode: () => null, goalStartRequested: () => false },
+    "../runtime/goal-start": goalStart,
     "@pi-desktop/agent-runtime": { expandSlashInvocation: () => null, visionFromModelConfig: () => null },
     "../prompt-attachments": {
       appendPromptFallbackPaths: () => [],
@@ -119,7 +126,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     optionalWorkspaceRoot: async () => null,
     composerCommandService: { buildComposerCommands: async () => [] },
     loadComposerTemplatesCached: async () => [],
-    modeRuns: {},
+    modeRuns: builtinModeRuns,
   });
   return { handlers, activeTurns };
 }

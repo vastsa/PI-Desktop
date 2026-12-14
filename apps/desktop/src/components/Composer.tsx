@@ -36,10 +36,7 @@ import {
 import { ComposerAutocomplete } from "./ComposerAutocomplete";
 import { AskToolCard } from "./AskToolCard";
 import { PlanApprovalBar } from "./PlanApprovalBar";
-import { TaskDock } from "./TaskDock";
-import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
-import { useSessionModeRun } from "../features/modes/use-session-mode-run";
-import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
+import { ComposerDock } from "./ComposerDock";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
@@ -61,6 +58,9 @@ import { useComposerSubmit } from "../features/chat/composer/hooks/useComposerSu
 import { useComposerTransforms } from "../features/chat/composer/hooks/useComposerTransforms";
 import { ComposerInput } from "../features/chat/composer/ComposerInput";
 import { useComposerModelMenu } from "../features/chat/composer/hooks/useComposerModelMenu";
+import { useModesStore } from "../features/modes/modes-store";
+import { usePlanHandoffs } from "../features/modes/plan-handoff";
+import { canInvokeMode } from "../features/modes/mode-picker-model";
 import { useVoiceInput } from "../features/voice/useVoiceInput";
 import { ComposerToolbar } from "../features/chat/composer/ComposerToolbar";
 import { ComposerStatus } from "../features/chat/composer/ComposerStatus";
@@ -106,8 +106,6 @@ export function Composer({
   );
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
-  const durableGoal = useSessionGoal(activeSessionId);
-  const activeModeRun = useSessionModeRun(activeSessionId);
   const activeSessionSummary = sessions.find(
     (session) => session.id === activeSessionId,
   );
@@ -176,8 +174,6 @@ export function Composer({
   const [permissionOpen, setPermissionOpen] = useState(false);
   const composerTransformInvalidateRef = useRef<() => void>(() => {});
   const composerShellRef = useRef<HTMLDivElement>(null);
-  const dockRef = useRef<HTMLDivElement>(null);
-  const publishedDockHeightRef = useRef(-1);
 
   const invalidateComposerTransforms = () => {
     composerTransformInvalidateRef.current();
@@ -265,8 +261,6 @@ export function Composer({
   const runActive = isRunning || executionActive;
   const inputBlocked = approvalBlocksInput || pasting || nativeInputBlocked;
   const controlsBlocked = approvalPending || nativeSession || !sessionAllows(capabilitySession, "canConfigureModel");
-  // SubmitPlan terminates its turn. Wait for its terminal event before starting the revision.
-  const sendBlocked = inputBlocked || (Boolean(revisionPlan) && isRunning);
   // Edit returns one queued row to the composer. The row is removed and its
   // captured draft becomes the input, so the input must be empty first: the
   // live read is the only current source (the draft cache is not per keystroke).
@@ -383,6 +377,9 @@ export function Composer({
   const mode: Mode = activeSession
     ? activeSession.mode
     : (draftConfiguration?.mode ?? settings?.defaultMode ?? "agent");
+  const modeAllowed = useModesStore((s) => canInvokeMode(s.catalog, mode));
+  const planHandoff = usePlanHandoffs((pending) => Boolean(activeSessionId && pending[activeSessionId]));
+  const sendBlocked = planHandoff || inputBlocked || !modeAllowed || (Boolean(revisionPlan) && isRunning);
   // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
   const planningLive =
     isRunning && planningState === "planning" && mode === "plan";
@@ -401,8 +398,6 @@ export function Composer({
     sessionPermissionMode === "inherit"
       ? (globalPermissionMode as Exclude<PermissionMode, "inherit">)
       : sessionPermissionMode;
-  const composerPermissionMode: Exclude<PermissionMode, "inherit"> =
-    mode === "goal" ? "auto" : effectivePermissionMode;
   const recentModels = useAppStore((s) => s.recentModels);
   const selectedModel = remoteSession ? { providerId: activeSession?.providerId, modelId: activeSession?.modelId } : inheritedSessionModelBinding({
     draft: activeSession ?? draftConfiguration,
@@ -575,45 +570,8 @@ export function Composer({
   // placeholder layer and `Tab` takes it (ADR 0333).
   const suggestion = useComposerSuggestion();
 
-  // Keep the transcript's bottom reserve in sync with the composer's real
-  // height (it grows with multi-line input) so the last message sits just
-  // above the box instead of far below it.
-  useEffect(() => {
-    const el = dockRef.current;
-    if (!el) return;
-    // Setting a custom property on documentElement invalidates style for the
-    // whole document, so an unchanged dock height must not be republished.
-    const publish = () => {
-      const h = Math.round(el.getBoundingClientRect().height);
-      if (h === publishedDockHeightRef.current) return;
-      publishedDockHeightRef.current = h;
-      document.documentElement.style.setProperty(
-        "--composer-dock-height",
-        `${h}px`,
-      );
-    };
-    publish();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(publish);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [variant]);
-
   return (
-    <div
-      ref={dockRef}
-      className={`composer-dock composer-dock-${variant}`}
-      data-composer-dock={variant}
-    >
-      <div className="composer-stack">
-        {/* One container for todo and background tasks: the tabs live in the
-            header, so the gate now covers both the way it already covered the
-            todo dock. */}
-        {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
-        {/* The durable goal sits above the run that carries it: the goal is the
-            longer-lived thing, the run reports on this execution of it. */}
-        {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}
-        {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
+    <ComposerDock variant={variant} sessionId={activeSessionId} localToolsAllowed={localToolsAllowed}>
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
         ) : null}
@@ -700,7 +658,7 @@ export function Composer({
             providerId={provider?.id}
             modelId={modelId}
             thinkingLevel={thinkingLevel}
-            composerPermissionMode={composerPermissionMode}
+            composerPermissionMode={effectivePermissionMode}
             modeOpen={modeOpen}
             setModeOpen={setModeOpen}
             permissionOpen={permissionOpen}
@@ -735,7 +693,6 @@ export function Composer({
             workSessionLabel={activeSessionSummary?.title}
           />
         </div>
-      </div>
-    </div>
+    </ComposerDock>
   );
 }

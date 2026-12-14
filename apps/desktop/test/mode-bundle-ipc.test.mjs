@@ -97,6 +97,63 @@ test("the bundle read channel returns the map and every document it names", asyn
   }
 });
 
+test("bundle validation explicitly accepts leading comments and a document marker, using draft companions", async () => {
+  const { dir, catalog, reg } = await fixture();
+  try {
+    for (const [id, prefix] of [["commented", "# Author note\n"], ["marked", "# Author note\n---\n"]]) {
+      const source = prefix + BUNDLE.replace("name: sisyphus", `name: ${id}`);
+      const draft = { id, source, prompt: PROMPT, agents: { "agents/oracle.agent.md": ROLE } };
+      assert.equal((await reg.call(IPC.invoke.modesValidate, draft)).ok, true);
+      await assert.rejects(readFile(join(dir, id, "mode.yaml")), { code: "ENOENT" });
+      const invalid = { ...draft, source: source.replace("permission: agent", "permission: invalid") };
+      const diagnostics = await reg.call(IPC.invoke.modesValidate, invalid);
+      assert.equal(diagnostics.ok, false);
+      assert.ok(diagnostics.errors.some((error) => error.startsWith("permission:")));
+      await reg.call(IPC.invoke.modesBundleWrite, draft);
+      assert.equal((await catalog.read(id)).source, source);
+      assert.equal((await catalog.definition(id)).bundle.subagents[0].name, "oracle");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("invalid draft YAML, prompt or role is rejected before any bundle file changes", async () => {
+  const { dir, modeDir, reg } = await fixture();
+  try {
+    const draft = { id: "sisyphus", source: BUNDLE, prompt: "Revised prompt.", agents: { "agents/oracle.agent.md": ROLE } };
+    for (const [invalid, field] of [
+      [{ ...draft, source: BUNDLE.replace("permission: agent", "permission: invalid") }, /^permission:/],
+      [{ ...draft, prompt: "{{unsupported}}" }, /^body:/],
+      [{ ...draft, agents: { "agents/oracle.agent.md": ROLE.replace("tools: [Read, Grep]", "tools: not-a-list") } }, /^subagents\[0\]/],
+    ]) {
+      const validation = await reg.call(IPC.invoke.modesValidate, invalid);
+      assert.equal(validation.ok, false);
+      assert.ok(validation.errors.some((error) => field.test(error)), validation.errors.join("; "));
+      await assert.rejects(() => reg.call(IPC.invoke.modesBundleWrite, invalid), { errorCode: "MODE_DEFINITION_INVALID" });
+      assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), BUNDLE);
+      assert.equal(await readFile(join(modeDir, "prompts/orchestrator.md"), "utf8"), PROMPT);
+      assert.equal(await readFile(join(modeDir, "agents/oracle.agent.md"), "utf8"), ROLE);
+    }
+    assert.equal((await reg.call(IPC.invoke.modesValidate, { id: draft.id, source: draft.source })).ok, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("explicit legacy format validates and writes Markdown that starts like YAML", async () => {
+  const { dir, reg } = await fixture();
+  try {
+    const draft = { id: "legacy", format: "legacy", source: "Review: the change\nand report findings.\n" };
+    assert.equal((await reg.call(IPC.invoke.modesValidate, draft)).ok, true);
+    await reg.call(IPC.invoke.modesWrite, draft);
+    assert.equal(await readFile(join(dir, "legacy/mode.md"), "utf8"), draft.source);
+    await assert.rejects(readFile(join(dir, "legacy/mode.yaml")), { code: "ENOENT" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the mode switch rewrites only its own key and keeps the rest of the map", async () => {
   const { dir, modeDir, reg } = await fixture();
   try {

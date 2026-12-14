@@ -1,4 +1,4 @@
-import type { BuiltinMode, Mode, ModeCatalog } from "@pi-desktop/shared";
+import type { BuiltinMode, Mode, ModeCatalog, ModeIcon } from "@pi-desktop/shared";
 import { MODE_CYCLE, MODE_LABEL_KEYS } from "../chat/composer/model";
 
 /**
@@ -18,15 +18,29 @@ export type UserModePickerEntry = {
   label: string;
   description: string;
   staged: boolean;
+  icon?: ModeIcon;
   available: boolean;
   /** First diagnostic of an unavailable mode. */
   reason?: string;
 };
 
+export function canInvokeMode(catalog: ModeCatalog | null | undefined, id: string): boolean {
+  return catalog?.modes.some((entry) => entry.id === id && !entry.reserved && entry.available && entry.enabled === true) === true;
+}
+
+/** Filter suggestions only. A typed disabled alias still resolves as a command and is rejected, never sent as text. */
+export function modeCommandAllowed(catalog: ModeCatalog | null, commandId?: string): boolean {
+  return !commandId?.startsWith("builtin.mode.") || canInvokeMode(catalog, commandId.slice("builtin.mode.".length));
+}
+
+export function pickerBuiltins(catalog: ModeCatalog | null | undefined): Mode[] {
+  return MODE_CYCLE.filter((id) => canInvokeMode(catalog, id));
+}
+
 export function userModePickerEntries(catalog: ModeCatalog | null | undefined): UserModePickerEntry[] {
   if (!catalog) return [];
   return catalog.modes
-    .filter((entry) => entry.source === "user" && !entry.reserved && !isBuiltinMode(entry.id))
+    .filter((entry) => entry.enabled === true && entry.source === "user" && !entry.reserved && !isBuiltinMode(entry.id))
     .map((entry) => {
       const diagnostic = catalog.diagnostics.find((item) => item.modeId === entry.id);
       const reason = entry.available ? undefined : diagnostic?.errors[0] ?? diagnostic?.warnings[0];
@@ -35,6 +49,7 @@ export function userModePickerEntries(catalog: ModeCatalog | null | undefined): 
         label: entry.label.trim() || entry.id,
         description: entry.description,
         staged: entry.staged,
+        ...(entry.icon ? { icon: entry.icon } : {}),
         available: entry.available,
         ...(reason ? { reason } : {}),
       };
@@ -44,7 +59,7 @@ export function userModePickerEntries(catalog: ModeCatalog | null | undefined): 
 /** Modes keyboard cycling and the picker walk: builtins, then available user modes. */
 export function pickerModeCycle(catalog: ModeCatalog | null | undefined): Mode[] {
   return [
-    ...MODE_CYCLE,
+    ...pickerBuiltins(catalog),
     ...userModePickerEntries(catalog)
       .filter((entry) => entry.available)
       .map((entry) => entry.id),
@@ -52,8 +67,8 @@ export function pickerModeCycle(catalog: ModeCatalog | null | undefined): Mode[]
 }
 
 /** The mode after `current` in the cycle; an unknown current starts over. */
-export function nextPickerMode(current: Mode, cycle: readonly Mode[]): Mode {
-  if (cycle.length === 0) return current;
+export function nextPickerMode(current: Mode, cycle: readonly Mode[]): Mode | undefined {
+  if (cycle.length === 0) return undefined;
   const index = cycle.indexOf(current);
   return cycle[(index + 1) % cycle.length] ?? cycle[0]!;
 }

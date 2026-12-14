@@ -302,8 +302,11 @@ export function createQueueSlice({
     },
 
     sendQueuedNow: async (promptId) => {
-      const sessionId = get().activeSessionId;
+      const state = get();
+      const sessionId = state.activeSessionId;
       if (!sessionId) return;
+      const expectedTurnId = state.agentStatuses[sessionId]?.currentTurnId;
+      const composerMode = state.sessions.find((session) => session.id === sessionId)?.mode;
       const item = queuedPromptForSession(
         get().queuedPrompts,
         sessionId,
@@ -320,9 +323,8 @@ export function createQueueSlice({
         ),
       }));
       try {
-        // The Host delivers promoted input into the active turn, or keeps it
-        // queued when that turn can no longer accept steering.
-        await api.prioritizeQueuedPrompt(promptId);
+        await api.prioritizeQueuedPrompt(promptId, expectedTurnId && composerMode
+          ? { sessionId, expectedTurnId, composerMode } : undefined);
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
         const detail = error instanceof Error ? error.message : String(error);
@@ -352,7 +354,9 @@ export function createQueueSlice({
     steerPrompt: async (content, draft) => {
       const state = get();
       const sessionId = state.activeSessionId;
-      if (!sessionAllows(state.sessions.find((session) => session.id === sessionId), "canSteer")) return false;
+      const session = state.sessions.find((row) => row.id === sessionId);
+      if (!sessionAllows(session, "canSteer")) return false;
+      const selection = sessionId ? runtime.sessionModeSelections.get(sessionId) ?? 0 : 0;
       const expectedTurnId = sessionId ? state.agentStatuses[sessionId]?.currentTurnId : undefined;
       if (
         !sessionId || !expectedTurnId || !state.runningSessions[sessionId] ||
@@ -367,10 +371,15 @@ export function createQueueSlice({
       message.steering = true;
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
-        await api.steer({
+        const result = await api.steer({
           sessionId, expectedTurnId, content, messageId: message.id,
+          ...(session?.mode ? { composerMode: session.mode } : {}),
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
+        if (result.queued) {
+          runtime.retractOptimisticUserMessage(sessionId, message);
+          if (session?.mode === "goal") resetAcceptedGoalInput(sessionId, selection);
+        }
         return true;
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);

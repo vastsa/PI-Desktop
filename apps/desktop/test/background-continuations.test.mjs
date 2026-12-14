@@ -67,7 +67,7 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
   const sidecar = { setProjectInstructionRoot() {}, async call(method, params) { assert.equal(method, "agent.prompt"); prompts.push(params); return { accepted: true, turnId: "next" }; } };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
-    modeRuns: { definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
+    modeRuns: { assertEnabled: async () => {}, definitionForPrompt: async () => undefined, prepareTurn: async () => undefined },
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), completionNoticeTurns: new Set(),

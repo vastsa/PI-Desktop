@@ -282,3 +282,23 @@ test("a failed pause still clears the deadline on a permanent failure", async ()
   assert.deepEqual(clears.map((c) => c.params), [{ sessionId: "s1", nextDueAt: null }]);
   assert.equal(reported.length, 2, "the original failure and the failed pause are both visible");
 });
+
+test("composed appointments pass the exact run and revision without consuming a legacy deadline", async () => {
+  const target = { sessionId: "s1", runId: "composed-goal", expectedRevision: 7 };
+  const routes = host({
+    "modes.due": { runs: [target] },
+    "goals.due": { goals: [{ sessionId: "s1", lastRunId: "legacy-goal" }] },
+    "modes.get": goalRun({ id: "composed-goal", composition: { objective: true } }),
+  });
+  const dispatched = [];
+  const runner = createGoalResumptions({
+    getHost: () => routes,
+    startContinuation: async () => assert.fail("legacy dispatch must not adopt a composed run"),
+    startDeferredContinuation: async (...args) => dispatched.push(args),
+    report: (error) => { throw error; },
+    isQuitting: () => false,
+  });
+  await runner.tick();
+  assert.deepEqual(dispatched, [["s1", { runId: target.runId, expectedRevision: target.expectedRevision }]]);
+  assert.deepEqual(routes.calls.map(({ method }) => method), ["modes.due", "goals.due", "modes.get"]);
+});

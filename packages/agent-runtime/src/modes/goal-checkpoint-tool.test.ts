@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ModeTurnContext } from "@pi-desktop/shared";
+import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
+import { substituteModeVariables, type ModeTurnContext } from "@pi-desktop/shared";
+import { composedBuiltin } from "../builtin-composed-modes.js";
+import type { RuntimeHost } from "../host-client.js";
+import { DesktopAgentRuntime } from "../runtime.js";
+import { parseModeLaunchParams, parseModePromptTurn } from "./mode-params.js";
 import {
   GOAL_CHECKPOINT_TOOL_NAME,
   createGoalCheckpointTool,
@@ -140,5 +145,81 @@ describe(GOAL_CHECKPOINT_TOOL_NAME, () => {
       resumeInMinutes: 1,
     });
     expect(parseGoalCheckpointParams({})).toEqual({});
+  });
+});
+
+describe("composed GoalCheckpoint in the Runtime", () => {
+  const goal = composedBuiltin("goal").definition;
+  const agent = composedBuiltin("agent").definition;
+  const custom = { ...goal, id: "delivery", source: "user" as const };
+  const work = goal.stages[0]!;
+  const finish = { ...work.composition!, onUnmet: undefined };
+  const repeat = { ...custom, stages: [{ ...work, composition: finish, loop: true }] };
+  const unbound = {
+    ...repeat,
+    composition: { ...custom.composition!, objective: false },
+    stages: [{ ...work, loop: true, composition: { ...finish, inputs: ["request" as const] } }],
+  };
+  const inspect = { ...custom, stages: [{ ...work, permission: "contract" as const }] };
+  const single = { ...custom, stages: [{ ...work, composition: finish, loop: false }] };
+
+  it.each([
+    ["declared stage transition", goal, true, false],
+    ["custom repeat without a transition", repeat, true, false],
+    ["paused claim", repeat, true, true],
+    ["readonly stage", inspect, false, false],
+    ["single round", single, false, false],
+    ["repeat without an objective", unbound, false, false],
+    ["ordinary Agent", agent, false, false],
+  ] as const)("enforces the live claim for %s", async (_label, definition, allowed, pause) => {
+    const call = vi.fn(async (_method: string, _params?: unknown) => undefined);
+    const runtime = new DesktopAgentRuntime({
+      host: { call: call as RuntimeHost["call"] },
+      sessionId: "session-1",
+      mode: definition.id,
+      modeDefinition: definition,
+      provider: {
+        id: "local", name: "Local", baseUrl: "https://example.invalid/v1", modelId: "test", apiKey: "",
+        authKind: "none", supportsReasoning: false, supportedThinkingLevels: [],
+      },
+      commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+      thinkingLevel: "off",
+      onEvent: vi.fn(),
+    });
+    const { agent: modelAgent } = runtime as unknown as { agent: Agent };
+    const registered = () => modelAgent.state.tools.find((tool) => tool.name === GOAL_CHECKPOINT_TOOL_NAME);
+    const retained: AgentTool[] = [];
+    try {
+      expect(registered()).toBeUndefined();
+      const launch = parseModeLaunchParams({ mode: definition.id, modeDefinition: definition });
+      const modeTurn = parseModePromptTurn({
+        ...TURN,
+        artifactPaths: Object.fromEntries(definition.artifacts.map(({ id, path }) => [id, substituteModeVariables(path, { runId: TURN.runId })])),
+        workflowInputs: definition.composition?.objective ? { objective: TURN.input } : { request: TURN.input },
+        workflowBudget: { ...definition.budget, roundsCompleted: 0, tokensUsed: 0 },
+      }, launch);
+      vi.spyOn(modelAgent, "prompt").mockImplementation(async () => {
+        const checkpoint = registered();
+        expect(Boolean(checkpoint)).toBe(allowed);
+        if (!checkpoint) return;
+        retained.push(checkpoint);
+        if (pause) {
+          expect(runtime.modeTurnNotice({ action: "closeout", runId: TURN.runId, turnId: "turn-1" })).toEqual({ applied: true });
+          expect(registered()).toBeUndefined();
+          await expect(checkpoint.execute("checkpoint", {})).rejects.toThrow("not allowed");
+        } else {
+          const result = (await checkpoint.execute("checkpoint", { note: "Waiting for verification", resumeInMinutes: 15 })) as Result;
+          expect(result.terminate).toBe(true);
+        }
+      });
+      await runtime.prompt({ text: TURN.input, modeTurn }, "prompt-1", "turn-1");
+      expect(registered()).toBeUndefined();
+      for (const checkpoint of retained) await expect(checkpoint.execute("stale-checkpoint", {})).rejects.toThrow("not allowed");
+      expect(call.mock.calls.filter(([method]) => method === "goals.checkpoint")).toEqual(allowed && !pause ? [
+        ["goals.checkpoint", { sessionId: "session-1", runId: TURN.runId, turnId: "turn-1", note: "Waiting for verification", resumeInMinutes: 15 }],
+      ] : []);
+    } finally {
+      await runtime.dispose();
+    }
   });
 });
