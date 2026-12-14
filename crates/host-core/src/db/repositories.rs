@@ -229,7 +229,7 @@ impl Database {
             31 => {}
             32 => {}
             33 => {}
-            34 | 35 | 36 => {}
+            34 | 35 | 36 | 37 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0-pi.3
+
+- Render Markdown with CommonMark and GitHub Flavored Markdown, including
+  clickable bare URLs and reference links.
+
 ## 0.14.0-pi.2
 
 - Open Desktop file locations at their source line and column, clamping to the
