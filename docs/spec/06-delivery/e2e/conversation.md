@@ -5292,6 +5292,10 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 ## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
 
+- **Non-text rows**: Hold a tool-only or image-only row in view and scroll
+  by one pixel in alternating directions. After initial row capture, verify
+  text anchor capture skips viewport rectangle reads. Insert prose into the
+  same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
 - **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
 - **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
