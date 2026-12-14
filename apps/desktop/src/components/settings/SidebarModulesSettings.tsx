@@ -28,7 +28,7 @@ export function SidebarModulesSettings({
   const modules = settings.sidebarModules;
   const toggle = (id: SidebarModuleId) =>
     void saveSettings({
-      sidebarModules: { ...modules, [id]: !sidebarModuleEnabled(modules, id) },
+      sidebarModules: { [id]: !sidebarModuleEnabled(modules, id) },
     });
 
   return (

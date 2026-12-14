@@ -48,7 +48,7 @@ window.piDesktop = {
       case IPC.invoke.pluginScenicThemesDestinations: data = destinations; break;
       case IPC.invoke.settingsGet: data = settings; break;
       case IPC.invoke.settingsSet:
-        settings = input;
+        settings = { ...settings, ...input };
         data = settings;
         if (settings.updatePreference === "automatic" || settings.updatePreference === "manual") {
           updateState = {
@@ -191,8 +191,8 @@ async function exerciseUpdatePreference() {
   const updateActionLabels = [...document.querySelectorAll(".about-update-actions button")]
     .map((button) => button.textContent?.trim() ?? "");
   assert(
-    updateActionLabels.some((label) => label.includes("Check for updates")),
-    `Automatic mode keeps the existing update check action: ${updateActionLabels.join(", ")}`,
+    updateActionLabels.some((label) => label.includes("Download update")),
+    `Automatic mode offers the available installer: ${updateActionLabels.join(", ")}`,
   );
 
   async function choosePreference(label, value) {

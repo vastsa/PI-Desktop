@@ -4,13 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { readNdjsonLines } from "@pi-desktop/shared";
-import type {
-  ExternalSessionSummary,
-  ImportedSession,
-  ImportedUiMessage,
-  SessionImporter,
-} from "./types";
-import { importedSessionId, toIso, truncateTitle } from "./types";
+import { convertCodexHistory, scanCodexHistory } from "./codex-history";
+import type { ExternalSessionSummary, SessionImporter } from "./types";
+import { toIso, truncateTitle } from "./types";
+
+export { scanCodexHistory } from "./codex-history";
 
 const SESSIONS_DIR = path.join(os.homedir(), ".codex", "sessions");
 
@@ -53,14 +51,6 @@ interface CodexItem {
   output?: string;
 }
 
-interface ParsedCodexFile {
-  externalId: string;
-  cwd: string | null;
-  startedAt: string | null;
-  lastAt: string | null;
-  items: Array<{ item: CodexItem; timestamp: string | null }>;
-}
-
 function itemText(item: CodexItem): string {
   if (!Array.isArray(item.content)) return "";
   return item.content
@@ -97,63 +87,6 @@ const SYNTHETIC_USER_PREFIXES = [
 
 function isSyntheticUserText(text: string): boolean {
   return SYNTHETIC_USER_PREFIXES.some((prefix) => text.startsWith(prefix));
-}
-
-async function parseFile(filePath: string): Promise<ParsedCodexFile | null> {
-  let raw: string;
-  try {
-    raw = await fs.readFile(filePath, "utf8");
-  } catch {
-    return null;
-  }
-  const parsed: ParsedCodexFile = {
-    externalId: "",
-    cwd: null,
-    startedAt: null,
-    lastAt: null,
-    items: [],
-  };
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let obj: Record<string, any>;
-    try {
-      obj = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    // Newer format wraps everything in {timestamp, type, payload}.
-    if (obj.type === "session_meta" && obj.payload) {
-      parsed.externalId = obj.payload.id ?? parsed.externalId;
-      parsed.cwd = obj.payload.cwd ?? parsed.cwd;
-      parsed.startedAt = obj.payload.timestamp ?? obj.timestamp ?? parsed.startedAt;
-      continue;
-    }
-    if (obj.type === "response_item" && obj.payload) {
-      parsed.items.push({ item: obj.payload, timestamp: obj.timestamp ?? null });
-      if (obj.timestamp) parsed.lastAt = obj.timestamp;
-      continue;
-    }
-    // Older format: first line is a bare session header, items are bare lines.
-    if (!parsed.externalId && obj.id && obj.timestamp && !obj.type) {
-      parsed.externalId = obj.id;
-      parsed.startedAt = obj.timestamp;
-      parsed.cwd = obj.cwd ?? null;
-      continue;
-    }
-    if (
-      obj.type === "message" ||
-      obj.type === "function_call" ||
-      obj.type === "function_call_output"
-    ) {
-      parsed.items.push({ item: obj, timestamp: obj.timestamp ?? null });
-      if (obj.timestamp) parsed.lastAt = obj.timestamp;
-    }
-  }
-  if (!parsed.externalId) {
-    parsed.externalId = path.basename(filePath, ".jsonl");
-  }
-  return parsed.items.length > 0 ? parsed : null;
 }
 
 export const CODEX_SCAN_FULL_PARSE_MAX_BYTES = 5 * 1024 * 1024;
@@ -454,65 +387,8 @@ export const codexImporter: SessionImporter = {
   source: "codex",
 
   async scan(): Promise<ExternalSessionSummary[]> {
-    return scanCodexSessions();
+    return (await scanCodexHistory()).sessions;
   },
 
-  async convert(summary: ExternalSessionSummary): Promise<ImportedSession> {
-    const parsed = await parseFile(summary.filePath);
-    const messages: ImportedUiMessage[] = [];
-    const pendingCalls = new Map<string, { name: string; args: unknown }>();
-
-    for (const { item, timestamp } of parsed?.items ?? []) {
-      const createdAt = toIso(timestamp, summary.createdAt);
-      if (item.type === "message") {
-        const text = itemText(item);
-        if (!text || (item.role === "user" && isSyntheticUserText(text))) continue;
-        messages.push({
-          id: crypto.randomUUID(),
-          role: item.role === "user" ? "user" : "assistant",
-          content: text,
-          createdAt,
-          status: item.role === "assistant" ? "complete" : undefined,
-        });
-      } else if (item.type === "function_call" && item.call_id) {
-        let args: unknown = item.arguments;
-        try {
-          args = JSON.parse(item.arguments ?? "");
-        } catch {
-          // keep raw string
-        }
-        pendingCalls.set(item.call_id, { name: item.name ?? "tool", args });
-      } else if (item.type === "function_call_output" && item.call_id) {
-        const pending = pendingCalls.get(item.call_id);
-        pendingCalls.delete(item.call_id);
-        const output = typeof item.output === "string" ? item.output : JSON.stringify(item.output);
-        messages.push({
-          id: crypto.randomUUID(),
-          role: "tool",
-          content: output,
-          createdAt,
-          toolName: pending?.name,
-          toolCallId: item.call_id,
-          toolStatus: "success",
-          toolArgs: pending?.args,
-          toolResult: output,
-          status: "complete",
-        });
-      }
-    }
-
-    return {
-      session: {
-        id: importedSessionId("codex", summary.externalId),
-        title: summary.title,
-        projectPath: summary.projectPath,
-        modelId: summary.model,
-        providerId: null,
-        mode: "agent",
-        createdAt: summary.createdAt,
-        updatedAt: summary.updatedAt,
-      },
-      messages,
-    };
-  },
+  convert: convertCodexHistory,
 };

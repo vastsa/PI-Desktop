@@ -76,7 +76,7 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         },
         navigationHistory: { canGoBack: () => false, canGoForward: () => false },
         setWindowOpenHandler: () => {},
-        session: { setPermissionRequestHandler: () => {} },
+        session: { setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {} },
       });
       wc.debugger = Object.assign(new EventEmitter(), {
         attached: false,

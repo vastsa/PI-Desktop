@@ -140,6 +140,8 @@ pub(super) async fn handle(
                 .delete_session_row(id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             {
+                crate::sessions::queue_transcript_deletion(&st.db, id)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
                 deleted_session_ids.push(id.clone());
             }
         }
@@ -166,7 +168,7 @@ pub(super) async fn handle(
     // Defer irreversible filesystem and in-memory side-data cleanup until the
     // database transaction has committed.
     for id in &deleted_session_ids {
-        crate::transcripts::remove_session_files(st.db.data_dir(), id);
+        crate::sessions::finish_transcript_deletion(&st.db, id);
         drop_session_side_data(&st, id);
     }
 

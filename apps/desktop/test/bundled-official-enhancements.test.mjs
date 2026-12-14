@@ -37,6 +37,7 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const runtime = new PluginRuntime({
     hostEntry,
     spawnProcess,
+    getLocale: () => "ru-RU",
     getActiveSession: () => ({ sessionId: "session-1", modelKey: "fixture/model" }),
     isPluginActiveInProject: (pluginId) => pluginId === id,
     suggestComposer: async (offer) => { suggestions.push(offer); return { shown: true }; },
@@ -75,6 +76,8 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const turn = (sessionId, turnId) => runtime.broadcastEvent("session:turnEnded", [{ sessionId, turnId, reason: "completed" }]);
   const transform = () => runtime.runComposerTransform({ pluginId: id, id: "enhance", text: "Review draft" });
   await load();
+  const command = runtime.getCommands().find((entry) => entry.id === "enhancements.openSettings");
+  assert.equal(command?.title, "Дополнения · Открыть настройки");
   const { settings } = await invoke("enhancements.panelState");
   assert.equal(settings.titlesEnabled, true);
   assert.equal(settings.predictionsEnabled, false);
@@ -85,7 +88,10 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const memory = runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
   assert.ok(memory);
   await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }), { code: "MEMORY_DISABLED" });
-  await assert.rejects(transform(), { code: "ENHANCEMENT_DISABLED" });
+  await assert.rejects(transform(), {
+    code: "ENHANCEMENT_DISABLED",
+    message: "Улучшение запросов выключено. Включите его в настройках дополнений.",
+  });
   assert.equal((await invoke("enhancements.testModel")).code, "ENHANCEMENT_DISABLED");
   assert.deepEqual(completions, []);
 

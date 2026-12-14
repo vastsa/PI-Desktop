@@ -38,6 +38,7 @@ export type ShutdownDependencies = {
   getSidecar: () => AgentSidecar | null;
   getMcpControl: () => McpControlServer | null;
   activeTurns: Map<string, string>;
+  lockAbortReason: (sessionId: string, turnId: string) => void;
   persistenceOutbox: PersistenceOutbox;
   inflightCheckpointer: InflightCheckpointer;
   flushEventPersistence: () => Promise<void>;
@@ -65,6 +66,7 @@ export function registerShutdownHandlers({
   getSidecar,
   getMcpControl,
   activeTurns,
+  lockAbortReason,
   persistenceOutbox,
   inflightCheckpointer,
   flushEventPersistence,
@@ -172,6 +174,7 @@ export function registerShutdownHandlers({
       // (D299). Bounded: a quit must not hang on an unresponsive provider.
       await settleRunningTurnsForQuit({
         activeTurns,
+        lockAbortReason,
         getHost,
         getSidecar,
         inflightCheckpointer,
@@ -248,6 +251,7 @@ export function registerShutdownHandlers({
 
 type TurnSettlementDependencies = {
   activeTurns: Map<string, string>;
+  lockAbortReason: (sessionId: string, turnId: string) => void;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
   inflightCheckpointer: InflightCheckpointer;
@@ -257,30 +261,34 @@ type TurnSettlementDependencies = {
 
 async function settleRunningTurnsForQuit({
   activeTurns,
+  lockAbortReason,
   getHost,
   getSidecar,
   inflightCheckpointer,
   persistenceOutbox,
   logger,
 }: TurnSettlementDependencies): Promise<void> {
-  const sessions = [...activeTurns.keys()];
+  const turns = [...activeTurns];
   const deadline = Date.now() + QUIT_TURN_SETTLE_BUDGET_MS;
   // The newest snapshot of every streaming reply lands first: it is the
   // fallback if the abort below does not produce a final row in time.
   await inflightCheckpointer.flushAll();
-  if (sessions.length === 0) {
+  if (turns.length === 0) {
     await persistenceOutbox.flush(getHost);
     return;
   }
   const sidecar = getSidecar();
   if (sidecar) {
     await Promise.allSettled(
-      sessions.map((sessionId) =>
-        Promise.race([
-          sidecar.call("agent.abort", { sessionId }),
+      turns.map(([sessionId, turnId]) => {
+        if (activeTurns.get(sessionId) !== turnId) return;
+        // The sidecar may report agent_end before the abort call returns.
+        lockAbortReason(sessionId, turnId);
+        return Promise.race([
+          sidecar.call("agent.abort", { sessionId, turnId }),
           new Promise((resolve) => setTimeout(resolve, 800)),
-        ]),
-      ),
+        ]);
+      }),
     );
   }
   // The abort surfaces as message_end + error/agent_end, which finishTurn

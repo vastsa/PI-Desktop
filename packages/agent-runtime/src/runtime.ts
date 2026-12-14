@@ -3419,20 +3419,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         append(m.id, { role: "user", content, timestamp });
       } else if (m.role === "assistant") {
-        toolCarrier = undefined;
-        compactedCarrier = undefined;
+        if (m.thinkingDisplayOnly && !m.content.trim()) continue;
+        toolCarrier = compactedCarrier = undefined;
         // Failed provider responses belong in the transcript for diagnosis,
         // but must never become model context on the next turn.
         if (m.status === "error" || m.isError || m.error) continue;
         const content: AssistantMessage["content"] = [];
         // A replay placeholder the model echoed is not its reasoning; sending
         // it back is what kept the model continuing it (#1945).
-        const rawThinking = m.thinking ?? "";
+        const rawThinking = m.thinkingDisplayOnly ? "" : m.thinking ?? "";
         const thinking = withoutReasoningReplayPlaceholder(rawThinking);
         // Signed blocks restore the request the live runtime sent, so a
         // rebuild keeps the provider's prompt cache (#1972). Rows that were
         // cleaned above, or whose text no longer matches, keep the plain path.
-        const replayed = thinking === rawThinking
+        const replayed = !m.thinkingDisplayOnly && thinking === rawThinking
           ? restoreAssistantProviderReplay(m.providerReplay, rawThinking, m.content ?? "")
           : undefined;
         if (replayed) {

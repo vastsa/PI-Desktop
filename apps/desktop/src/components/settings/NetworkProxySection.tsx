@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import type {
   AppSettings,
   NetworkPolicyMode,
-  NetworkPolicySettings,
   NetworkProxyMode,
   NetworkProxySettings,
 } from "@pi-desktop/shared";
@@ -19,6 +18,7 @@ import { api } from "../../lib/api";
 import { Button, Input, SegmentedControl, SettingsToggle, cx } from "../ui";
 import { SettingsRow } from "../../features/settings/primitives";
 import { useAppStore } from "../../stores/app-store";
+import { persistAppSettings } from "../../lib/persist-app-settings";
 
 const MODES: NetworkProxyMode[] = ["system", "direct", "custom"];
 
@@ -156,12 +156,10 @@ export function NetworkProxySection({
    * mode is the only thing this switch changes.
    */
   const persistNetworkPolicy = async (mode: NetworkPolicyMode) => {
-    const next: NetworkPolicySettings = { mode };
-    if (settings.networkPolicy?.insecureNoticeAcknowledged === true) {
-      next.insecureNoticeAcknowledged = true;
-    }
     try {
-      await saveSettings({ networkPolicy: next });
+      await persistAppSettings((current) => ({
+        networkPolicy: { ...current.networkPolicy, mode },
+      }));
     } catch {
       showToast(t("settings.proxySaveError"), { variant: "error" });
     }

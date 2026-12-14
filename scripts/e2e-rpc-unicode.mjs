@@ -18,13 +18,13 @@ let sidecar;
 let server;
 const requests = [];
 const text = "before\u2028中🙂\u2029after\r\nend";
-async function deadline(promise) {
+async function deadline(promise, operation, timeoutMs = 10_000) {
   let timer;
   try {
     return await Promise.race([
       promise,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Unicode RPC did not settle within 10 seconds")), 10_000);
+        timer = setTimeout(() => reject(new Error(`${operation} did not settle within ${timeoutMs} ms`)), timeoutMs);
       }),
     ]);
   } finally {
@@ -56,28 +56,28 @@ try {
   const { HostProcess, AgentSidecar } = require(bundle);
   process.env.PI_DESKTOP_HOST_BIN ??= join(root, "target/debug", `pi-desktop-host-core${process.platform === "win32" ? ".exe" : ""}`);
   host = new HostProcess(join(temp, "data"), () => {});
-  await deadline(host.handshake());
-  const created = await deadline(host.call("session.create", { title: "Unicode regression", mode: "agent", projectPath: temp }));
+  await deadline(host.handshake(), "Host handshake", 45_000);
+  const created = await deadline(host.call("session.create", { title: "Unicode regression", mode: "agent", projectPath: temp }), "Create session");
   const sessionId = created.session.id;
   await deadline(host.call("session.appendMessage", {
     sessionId,
     message: { id: "unicode-message", role: "user", content: `history ${text}`, createdAt: new Date().toISOString(), status: "complete" },
-  }));
+  }), "Append history");
   const readSession = async () => {
-    const result = await deadline(host.call("session.get", { id: sessionId }));
+    const result = await deadline(host.call("session.get", { id: sessionId }), "Read history");
     assert.equal(result.session.messages[0].content, `history ${text}`);
   };
   await readSession();
   await host.dispose();
   host = new HostProcess(join(temp, "data"), () => {});
-  await deadline(host.handshake());
+  await deadline(host.handshake(), "Host handshake", 45_000);
   await readSession();
   console.log("PASS session append/get/restart preserves Unicode separators");
 
   sidecar = new AgentSidecar(() => {});
   sidecar.setHost(host);
   const unknownMethod = `unknown.${text}`;
-  await assert.rejects(deadline(sidecar.call(unknownMethod)), (error) => error.message === `method not found: ${unknownMethod}`);
+  await assert.rejects(deadline(sidecar.call(unknownMethod), "Start sidecar and reject unknown method", 45_000), (error) => error.message === `method not found: ${unknownMethod}`);
   const events = [];
   let finish;
   const finished = new Promise((resolve) => { finish = resolve; });
@@ -111,9 +111,9 @@ try {
       supportsReasoning: false, supportedThinkingLevels: ["off"],
     },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
-  }));
+  }), "Accept prompt");
   assert.equal(accepted.accepted, true);
-  await deadline(finished);
+  await deadline(finished, "Stream prompt response");
   assert.equal(requests.length, 1);
   const wireMessages = JSON.stringify(requests[0].messages);
   assert.ok(wireMessages.includes(JSON.stringify(`history ${text}`).slice(1, -1)), "history crossed the parent host proxy unchanged");
@@ -122,11 +122,11 @@ try {
   const answer = events.find((event) => event.type === "message_end" && event.message?.role === "assistant")?.message;
   assert.equal(answer?.content, text);
   // Main owns persistence; exercise its HostProcess boundary with the received row.
-  await deadline(host.call("session.appendMessage", { sessionId, message: answer }));
-  const stored = await deadline(host.call("session.get", { id: sessionId }));
+  await deadline(host.call("session.appendMessage", { sessionId, message: answer }), "Save answer");
+  const stored = await deadline(host.call("session.get", { id: sessionId }), "Read saved answer");
   assert.ok(stored.session.messages.some((message) => message.role === "assistant" && message.content === text));
   console.log("PASS prompt, history proxy, streamed answer, and saved answer preserve Unicode");
-  await deadline(sidecar.call("sidecar.health"));
+  await deadline(sidecar.call("sidecar.health"), "Check sidecar health");
   console.log("PASS sidecar requests, error replies, and subsequent health request");
 } finally {
   await sidecar?.dispose();

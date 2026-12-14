@@ -50,6 +50,8 @@ test("the fallback only fires for a still-untitled session the owning host can t
     "Tarefa sem título",
     "Yeni görev",
     "New chat",
+    "Новая задача",
+    "Новый чат",
   ]) {
     assert.equal(isDefaultSessionTitle(placeholder), true, placeholder);
   }

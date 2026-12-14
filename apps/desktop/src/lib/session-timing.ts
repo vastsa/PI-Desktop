@@ -50,6 +50,14 @@ export type SessionTimingBreakdown = {
 const SESSION_TIMING_PAGE_SIZE = 1_000;
 const SESSION_TIMING_CONTENT_LIMIT = 256;
 
+export function formatSessionPeriod(createdAt: string, updatedAt: string, locale: string): string | undefined {
+  const start = Date.parse(createdAt);
+  if (!Number.isFinite(start)) return undefined;
+  const end = Date.parse(updatedAt);
+  const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+  return Number.isFinite(end) && end > start ? format.formatRange(start, end) : format.format(start);
+}
+
 /** Sum completed top-level model responses. Delegate calls can overlap. */
 export function sumModelResponseDuration(
   messages: readonly SessionTimingMessage[],

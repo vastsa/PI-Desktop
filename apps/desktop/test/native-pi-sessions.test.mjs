@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -242,7 +243,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
     "node:path": nodePath,
     "node:fs": { mkdirSync() {} },
     "@pi-desktop/shared": sharedForIpc,
-    "../importers": { convertSession() {}, scanAllSources() {}, scanModelConfigs() {} },
+    ...sessionImportDependencies, "../importers": { convertSession() {}, scanAllSources() {}, scanModelConfigs() {} },
     "../services/session-collaboration": { readSessionCollaboration() {} },
     "../services/session-search": { localNativeProjectPaths, searchSessionsAcrossSources },
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },

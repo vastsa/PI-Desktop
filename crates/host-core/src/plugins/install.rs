@@ -41,6 +41,15 @@ impl PluginManager {
 
             let manifest = Self::read_manifest(&extracted_root)?;
             self.ensure_storage_identity_free(&manifest.id)?;
+            let granted = opts
+                .granted_permissions
+                .clone()
+                .unwrap_or_else(|| manifest.permissions.clone());
+            for required in &manifest.permissions {
+                if !granted.iter().any(|g| g == required) {
+                    bail!("PLUGIN_PERMISSION_DENIED: missing grant for {required}");
+                }
+            }
             let existing = self.get(&manifest.id);
             let upgraded = existing
                 .as_ref()
@@ -71,26 +80,11 @@ impl PluginManager {
             }
 
             let target = self.installed_dir(&manifest.id);
-            if target.exists() {
-                fs::remove_dir_all(&target)?;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            copy_dir_filtered(&extracted_root, &target)?;
+            let prepared = stage.join("prepared");
+            copy_dir_filtered(&extracted_root, &prepared)?;
             fs::create_dir_all(self.data_dir_for(&manifest.id))?;
 
             let now = Utc::now().to_rfc3339();
-            let granted = opts
-                .granted_permissions
-                .clone()
-                .unwrap_or_else(|| manifest.permissions.clone());
-            for required in &manifest.permissions {
-                if !granted.iter().any(|g| g == required) {
-                    bail!("PLUGIN_PERMISSION_DENIED: missing grant for {required}");
-                }
-            }
-
             let summary = PluginSummary {
                 id: manifest.id.clone(),
                 name: manifest.name.clone(),
@@ -138,7 +132,44 @@ impl PluginManager {
                 settings: derive_settings(&manifest),
                 i18n: manifest.i18n.clone(),
             };
-            let plugin = self.upsert_summary(summary)?;
+            // The registry and payload are separate. Hold the old payload
+            // until the replacement and its registry entry are both in place.
+            let retired = target.with_extension(format!("{}.previous", uuid::Uuid::new_v4()));
+            let had_target = target.try_exists()?;
+            if had_target {
+                fs::rename(&target, &retired)?;
+            }
+            let mut published = false;
+            let install = (|| -> Result<PluginSummary> {
+                fs::rename(&prepared, &target)?;
+                published = true;
+                self.upsert_summary(summary)
+            })();
+            let plugin = match install {
+                Ok(plugin) => {
+                    if had_target {
+                        if let Err(error) = fs::remove_dir_all(&retired) {
+                            tracing::warn!(path = %retired.display(), %error, "could not remove previous plugin files");
+                        }
+                    }
+                    plugin
+                }
+                Err(error) => {
+                    let restore = (|| -> Result<()> {
+                        if published {
+                            fs::rename(&target, &prepared)?;
+                        }
+                        if had_target {
+                            fs::rename(&retired, &target)?;
+                        }
+                        Ok(())
+                    })();
+                    restore.with_context(|| {
+                        format!("plugin rollback after {error:#}; previous files at {}", retired.display())
+                    })?;
+                    return Err(error);
+                }
+            };
             Ok(InstallResult {
                 plugin,
                 upgraded,

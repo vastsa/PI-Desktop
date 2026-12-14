@@ -15,7 +15,7 @@ import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mo
 import { cachedVisibleProcessSteps } from "../../../lib/transcript-activity-summary";
 import { useAppStore } from "../../../stores/app-store";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
-import { GeneratedImages } from "./GeneratedImages";
+import { GeneratedImages, hasToolImages } from "./GeneratedImages";
 import { ToolRow } from "./ToolRow";
 import { AssistantTurnParts } from "./AssistantTurnParts";
 import { TurnProcess } from "./TurnProcess";
@@ -114,7 +114,7 @@ export const AssistantTurnBody = memo(function AssistantTurnBody({
     [process, hideThinking, processActive],
   );
   const generatedImages = useMemo(() => tools
-    .filter((message) => message.toolName === "GenerateImages")
+    .filter(hasToolImages)
     .map((message) => <GeneratedImages key={message.id} message={message} />), [tools]);
   const partContext = { isActive, activePart, runtimeActivity, turnDelegationStatuses, turnDelegationTimings };
   return (

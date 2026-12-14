@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AgentEventEnvelope, RacpEventEnvelope, RacpInitializeResult, RacpSessionSnapshot, RacpTurn, UiMessage } from "@pi-desktop/shared";
 
 import { hashToken, newPairingToken } from "./auth.js";
-import { OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
+import { RacpClient } from "./client.js";
+import { MemoryLink, OWNER_TOKEN, VIEWER_TOKEN, flush, harness } from "./test-harness.js";
 
 function envelope(sessionId: string, turnId: string, event: AgentEventEnvelope["event"]): AgentEventEnvelope {
   return { sessionId, turnId, ts: Date.parse("2026-09-18T00:00:01.000Z"), event };
@@ -296,6 +297,52 @@ describe("RACP-WS reconnect", () => {
     expect(client.state).toBe("disconnected");
     await expect(client.request("connection/ping")).rejects.toMatchObject({ code: "HOST_DISCONNECTED" });
     expect(states).toEqual(["connecting", "connected", "disconnected"]);
+  });
+
+  it("releases a reconnect socket when an explicit connect supersedes its pending handshake", async () => {
+    const h = await harness();
+    const client = new RacpClient({
+      client: { name: "test", version: "1" },
+      reconnect: { enabled: true },
+      sleep: async () => undefined,
+      transport: async () => {
+        const auth = await h.authenticator.authenticate({
+          authorization: `Bearer ${OWNER_TOKEN}`, urlHasToken: false, connectionId: "pending",
+        });
+        if (!auth) throw new Error("test device failed authentication");
+        const link = new MemoryLink();
+        h.links.push(link);
+        h.server.accept(auth, link.serverSide());
+        const transport = link.clientSide();
+        // The second connection reached the Host but its initialize response is delayed.
+        return h.links.length === 2 ? { ...transport, onMessage: () => undefined } : transport;
+      },
+    });
+
+    try {
+      await client.connect();
+      h.links[0].drop();
+      await flush();
+      expect(client.state).toBe("reconnecting");
+      expect(h.links[1].toServer).toHaveLength(1);
+      expect(h.links[1].isOpen).toBe(true);
+
+      await client.connect();
+      await flush();
+
+      expect(h.links[1].isOpen).toBe(false);
+      expect(h.server.connectionCount()).toBe(1);
+      await expect(client.request("connection/ping")).resolves.toMatchObject({ ok: true });
+
+      h.links[2].drop();
+      await flush();
+      expect(client.state).toBe("connected");
+      expect(h.links).toHaveLength(4);
+    } finally {
+      await client.close();
+      for (const link of h.links) link.drop();
+      await flush();
+    }
   });
 
   it("gives up after the reconnect budget and reports an error state", async () => {

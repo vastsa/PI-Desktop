@@ -29,6 +29,7 @@ import {
   projectIsArchived,
   projectIsCollapsed,
   projectIsPinned,
+  projectWorkspaceFromPath,
   sessionIsArchived,
   sessionIsPinned,
   sortProjects,
@@ -267,6 +268,7 @@ export function createProjectSlice({
   | "toggleProjectArchived"
   | "restoreProject"
   | "restoreProjects"
+  | "showImportedProjects"
   | "setProjectCollapsed"
   | "toggleProjectCollapsed"
   | "setProjectSort"
@@ -743,6 +745,38 @@ export function createProjectSlice({
         }
         return { projectMeta };
       });
+      persistCurrentSidebar(get);
+    },
+
+    showImportedProjects: (paths) => {
+      const state = get();
+      const opened = new Set(state.openProjectPaths.map(normalizeProjectPath));
+      const projectMeta = { ...state.projectMeta };
+      const projectCollapsed = { ...state.projectCollapsed };
+      const openProjectPaths = [...state.openProjectPaths];
+      let openProjects = state.openProjects;
+      let changed = false;
+      for (const rawPath of paths) {
+        const path = normalizeProjectPath(rawPath);
+        if (!path) continue;
+        const wasOpen = opened.has(path);
+        const wasArchived = projectIsArchived(path, projectMeta);
+        if (wasOpen && !wasArchived) continue;
+        changed = true;
+        if (!wasOpen) {
+          openProjectPaths.push(path);
+          opened.add(path);
+          openProjects = upsertWorkspace(openProjects, withProjectDisplayName(projectWorkspaceFromPath(path), projectMeta));
+          delete projectCollapsed[path];
+        }
+        projectMeta[path] = {
+          ...projectMeta[path],
+          ...(wasArchived ? { archived: false } : {}),
+          ...(!wasOpen ? { collapsed: false } : {}),
+        };
+      }
+      if (!changed) return;
+      set({ openProjectPaths, openProjects, projectMeta, projectCollapsed });
       persistCurrentSidebar(get);
     },
 

@@ -266,7 +266,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (settings && !settings.defaultMode) {
           const next = { ...settings, defaultMode: "agent" as const };
           try {
-            await api.setSettings(next);
+            await api.setSettings({ defaultMode: "agent" });
             settings = next;
           } catch {
             settings = next;

@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -33,7 +34,7 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
   "node:fs": fs,
   "node:path": path,
   "@pi-desktop/shared": shared,
-  "../importers": {},
+  ...sessionImportDependencies, "../importers": {},
   "../services/session-collaboration": collaboration,
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
   "../services/session-search": { searchSessionsAcrossSources: async () => ({ hits: [], nextOffset: null }) },
@@ -87,11 +88,12 @@ function rendererApi(invoke) {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { on() {}, invoke },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
     "@pi-desktop/shared/protocol": shared,
+    "../shared/renderer-health": load("../electron/shared/renderer-health.ts", {}),
     // The preload reads the boot-animation descriptor from its own argv
     // (D679); with no such argument there is nothing to decode.
     "@pi-desktop/shared/startup-animation": {

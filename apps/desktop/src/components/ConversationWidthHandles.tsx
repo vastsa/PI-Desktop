@@ -16,7 +16,7 @@ import {
   resolveChatContentMaxWidth,
   type ChatContentResizeSide,
 } from "@pi-desktop/shared";
-import { api } from "../lib/api";
+import { persistAppSettings } from "../lib/persist-app-settings";
 import { useAppStore } from "../stores/app-store";
 import { cx } from "./ui";
 
@@ -100,10 +100,8 @@ export function ConversationWidthHandles() {
     const settings = useAppStore.getState().settings;
     if (!settings) return;
     if (settings.chatContentMaxWidth === next) return;
-    const payload = { ...settings, chatContentMaxWidth: next };
     try {
-      await api.setSettings(payload);
-      useAppStore.setState({ settings: payload });
+      await persistAppSettings({ chatContentMaxWidth: next });
     } catch {
       /* keep the live band; the next drag can retry */
     }

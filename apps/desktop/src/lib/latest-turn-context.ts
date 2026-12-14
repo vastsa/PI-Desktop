@@ -84,7 +84,8 @@ export function latestTurnContextInspector(
         ? currentModel
         : latestUsageMessage
     : latestUsageMessage;
-  const knownContextWindow = resolveKnownContextWindow(
+  const recordedContextWindow = usagePredatesCompaction ? undefined : latestUsage.contextWindowTokens;
+  const knownContextWindow = recordedContextWindow ?? resolveKnownContextWindow(
     windowModel?.providerId, windowModel?.modelId, providerModels, providers,
   );
 

@@ -570,7 +570,7 @@ export const de = {
     "usageThroughput": "{{count}} Tokens/s",
     "usageThroughputEstimated": "≈ {{count}} Tokens/s",
     "usageThroughputUnavailable": "–",
-    "usageSessionTime": "Gesamtdauer der Sitzung",
+    "usageSessionTime": "Zeitraum der Sitzung",
     "usageNetworkRequest": "Netzwerkanfrage",
     "usageNetworkRequestHelp": "Zeit vom Senden der Modellanfrage bis zum ersten Antwortereignis, einschließlich Netzwerk- und Anbieterwartezeit. Ältere Nachrichten ohne separate Zeitmessung sind nicht enthalten.",
     "usageModelResponse": "Modellantwortzeit",
@@ -1122,6 +1122,7 @@ export const de = {
     "listUpcoming": "Demnächst",
   },
   "settings": {
+    codexChatImport: en.settings.codexChatImport,
     "startupGuide": "Einführung",
     "startupGuideDesc": "Tipps zur Modelleinrichtung und zum Tastenkürzel des Plugin-Starters erneut ansehen.",
     "openStartupGuide": "Einführung öffnen",

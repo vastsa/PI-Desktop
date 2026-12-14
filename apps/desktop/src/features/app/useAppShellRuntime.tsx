@@ -45,6 +45,7 @@ import {
   pluginWorkPanelTab,
 } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
+import { persistAppSettings } from "../../lib/persist-app-settings";
 import { subscribeLanCatalogSync } from "../lan-webui/lan-catalog-sync";
 import { useSidebarTransition } from "./useSidebarTransition";
 import { useStartupAnimation } from "./useStartupAnimation";
@@ -721,18 +722,13 @@ export function useAppShellRuntime() {
         `${t("settings.networkInsecureNoticeTitle")} — ${t("settings.networkInsecureNoticeBody")}`,
         { variant: "warning", duration: 12_000 },
       );
-      const current = useAppStore.getState().settings;
-      if (!current) return;
-      void api
-        .setSettings({
-          ...current,
-          networkPolicy: {
-            ...(current.networkPolicy ?? {}),
-            mode: current.networkPolicy?.mode ?? "relaxed",
-            insecureNoticeAcknowledged: true,
-          },
-        })
-        .catch(() => undefined);
+      void persistAppSettings((current) => ({
+        networkPolicy: {
+          ...(current.networkPolicy ?? {}),
+          mode: current.networkPolicy?.mode ?? "relaxed",
+          insecureNoticeAcknowledged: true,
+        },
+      })).catch(() => undefined);
     });
     // Agent-driven HTML preview: surface the browser tab when the agent
     // opens a workspace file in the embedded browser (BrowserPreview tool).
@@ -846,6 +842,10 @@ export function useAppShellRuntime() {
     const offLanCatalog = subscribeLanCatalogSync();
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
+      if (event.reason === "session.import" && event.importedSessionIds?.length) {
+        void store.refreshSessions({ importedSessionIds: event.importedSessionIds }).catch(() => undefined);
+        return;
+      }
       const revealImportedProjects =
         event.reason === "plugin.session.import" ||
         event.reason === "plugin.session.importBatch";

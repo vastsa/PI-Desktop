@@ -6,20 +6,17 @@
  * a renderer, an IPC bridge or a store.
  */
 import { useEffect, useState } from "react";
-import type { AppSettings } from "@pi-desktop/shared";
+import { persistAppSettings } from "../../lib/persist-app-settings";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import type { JevConfigDeps } from "./jev-config";
 
 export type JevKeyStatus = "loading" | "configured" | "missing" | "unavailable";
 
-/** Jev is one field of the same AppSettings document, so it takes a full write. */
 export async function persistJevEnabled(enabled: boolean): Promise<void> {
   const current = useAppStore.getState().settings;
   if (!current) throw new Error("Settings are not ready");
-  const next: AppSettings = { ...current, jevEnabled: enabled };
-  await api.setSettings(next);
-  useAppStore.setState({ settings: next });
+  await persistAppSettings({ jevEnabled: enabled });
 }
 
 export function appJevConfigDeps(): JevConfigDeps {

@@ -540,7 +540,8 @@ impl PluginManager {
             self.load_cached_catalog()?
         };
         let mut updates = Vec::new();
-        for plugin in self.runtime.iter_mut() {
+        let mut next = self.runtime.clone();
+        for plugin in &mut next {
             let Some(entry) = catalog.plugins.iter().find(|p| p.id == plugin.id) else {
                 plugin.update_available = None;
                 plugin.yanked = None;
@@ -582,7 +583,7 @@ impl PluginManager {
             plugin.update_available = Some(info.clone());
             updates.push(info);
         }
-        self.save()?;
+        self.commit_runtime(next)?;
         Ok(updates)
     }
 

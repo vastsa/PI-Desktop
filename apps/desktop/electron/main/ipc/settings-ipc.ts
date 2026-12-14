@@ -68,11 +68,10 @@ export function registerSettingsIpc({
   liveCallService,
 }: SettingsIpcDependencies): void {
   let host: HostProcess | null = null;
-  let sidecar: AgentSidecar | null = null;
+  let settingsEffects = Promise.resolve();
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
     registrar.handle(channel, async (...args) => {
       host = getHost();
-      sidecar = getSidecar();
       return fn(...args);
     });
   };
@@ -117,44 +116,38 @@ export function registerSettingsIpc({
     } finally {
       releaseSettingsWrite?.();
     }
-    const updatePreference = (validatedSettings as { updatePreference?: unknown })
-      .updatePreference;
-    if (updatePreference === "automatic" || updatePreference === "manual") {
-      applyUpdatePreference(updatePreference);
-    }
-    if (typeof (validatedSettings as { keepAwakeWhileRunning?: unknown })
-      .keepAwakeWhileRunning === "boolean") {
-      applyKeepAwakeWhileRunning(validatedSettings as { keepAwakeWhileRunning: boolean });
-    }
-    if (typeof (validatedSettings as { preventScreenSleep?: unknown })
-      .preventScreenSleep === "boolean") {
-      applyPreventScreenSleep(validatedSettings as { preventScreenSleep: boolean });
-    }
-    await applyNetworkProxyFromAppSettings(validatedSettings);
-    if (sidecar) {
-      try {
-        await sidecar.call("sidecar.configure", {
+    const applyCommittedSettings = settingsEffects.then(async () => {
+      if (getHost() !== owner) return;
+      // A patch may have committed while cache invalidation was pending.
+      // Apply the stored state so omitted preferences and newer writes survive.
+      const committed = await owner.call<AppSettings>("settings.get");
+      if (getHost() !== owner) return;
+      const { updatePreference } = committed;
+      if (updatePreference === "automatic" || updatePreference === "manual") {
+        applyUpdatePreference(updatePreference);
+      }
+      if (typeof committed.keepAwakeWhileRunning === "boolean") {
+        applyKeepAwakeWhileRunning(committed);
+      }
+      if (typeof committed.preventScreenSleep === "boolean") {
+        applyPreventScreenSleep(committed);
+      }
+      await applyNetworkProxyFromAppSettings(committed);
+      const activeSidecar = getSidecar();
+      if (activeSidecar && getHost() === owner) {
+        await activeSidecar.call("sidecar.configure", {
           hostBinary: owner.binaryPath,
           dataDir,
           networkProxy: currentNetworkProxy(),
           systemProxyRelayUrl: currentSystemProxyRelayUrl(),
-        });
-      } catch {
-        // Sidecar will pick up PI_DESKTOP_PROXY_JSON on the next spawn.
+        }).catch(() => undefined);
       }
-    }
-    applyApplicationMenuSettings(
-      validatedSettings as {
-        language?: unknown;
-        theme?: unknown;
-        keybindings?: unknown;
-        developerMode?: unknown;
-        // A docked plugin view follows the saved type scale (D343), so the
-        // Appearance write has to carry it to the host's view zoom.
-        fontScale?: unknown;
-      } | null,
-    );
-    applyDeveloperMode(validatedSettings as { developerMode?: unknown } | null);
+      if (getHost() !== owner) return;
+      applyApplicationMenuSettings(committed);
+      applyDeveloperMode(committed);
+    });
+    settingsEffects = applyCommittedSettings.catch(() => undefined);
+    await applyCommittedSettings;
     return result;
   });
 

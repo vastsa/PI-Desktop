@@ -7,9 +7,13 @@
   const RECENT_LIMIT = 5;
   const PENDING_TTL = 30_000;
   const locales = window.LAN_LOCALES || {};
-  const lang = (navigator.languages || [navigator.language || "en"]).find((code) => code && code.toLowerCase().startsWith("zh"))
-    ? "zh-CN"
-    : "en";
+  const preferredLanguages = navigator.languages?.length ? navigator.languages : [navigator.language];
+  const lang = preferredLanguages
+    .map((code) => {
+      const language = code?.toLowerCase().split("-")[0];
+      return language === "zh" ? "zh-CN" : language;
+    })
+    .find((locale) => locale && Object.hasOwn(locales, locale)) ?? "en";
   const copy = { ...locales.en, ...(locales[lang] || {}), errors: { ...(locales.en || {}).errors, ...((locales[lang] || {}).errors || {}) } };
   document.documentElement.lang = lang;
   const t = (key, values) => String(copy[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(values?.[name] ?? ""));

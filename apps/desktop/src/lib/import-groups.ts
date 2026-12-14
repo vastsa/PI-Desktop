@@ -63,8 +63,11 @@ export function groupImportCandidates(
     });
 }
 
-export function formatImportDate(updatedAt: string, locale?: string): string {
+export function formatImportDate(updatedAt: string, locale?: string | Intl.DateTimeFormat): string {
   const date = new Date(updatedAt);
   if (Number.isNaN(date.getTime())) return updatedAt;
-  return new Intl.DateTimeFormat(locale || undefined, { dateStyle: "medium" }).format(date);
+  const formatter = locale instanceof Intl.DateTimeFormat
+    ? locale
+    : new Intl.DateTimeFormat(locale || undefined, { dateStyle: "medium" });
+  return formatter.format(date);
 }

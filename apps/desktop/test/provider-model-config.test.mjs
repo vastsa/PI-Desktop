@@ -363,7 +363,7 @@ test("adding a service only claims the app default while none resolves", () => {
   );
   assert.ok(branch, "the add-provider branch moved");
   const guard = branch[1].indexOf("const keepsCurrentDefault =");
-  const write = branch[1].indexOf("api.setSettings(");
+  const write = branch[1].indexOf("persistAppSettings(");
   assert.ok(guard >= 0, "the add branch must ask whether a default already resolves");
   assert.ok(write > guard, "the default write must sit inside that guard");
   // Which provider wins is decided by the shared resolver, whose behaviour is

@@ -37,7 +37,9 @@ await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   interpolation: { escapeValue: false } });
 
 const now = new Date().toISOString();
-const session = (id) => ({ id, title: id, createdAt: now, updatedAt: now });
+const session = (id) => ({ id, title: id,
+  createdAt: id === "s1" ? "2026-08-11T12:00:00Z" : now,
+  updatedAt: id === "s1" ? "2026-12-09T12:00:00Z" : now });
 useAppStore.setState({
   activeSessionId: "s1",
   sessions: [session("s1"), session("s2")],
@@ -84,6 +86,10 @@ window.usageCostProbe = async () => {
   check(calls.length === 0, "closed inspector must not read the host rollup");
   document.querySelector(".context-inspector-trigger").click();
   await until(() => cells()["Turn cost"] === "≈$0.042", "turn cost missing");
+  const period = [...document.querySelectorAll(".context-inspector-kpis > div")]
+    .find((row) => row.querySelector("span").textContent === "Session period");
+  check(/Aug 11.*Dec 9.*2026/.test(period?.querySelector("strong").textContent ?? ""),
+    "session calendar dates missing");
   check(cells()["Session total"] === "…", "session total should be loading");
   check(calls.length === 1 && calls[0].sessionId === "s1", "one rollup read for s1");
   calls[0].resolve({ sessionId: "s1", turnCount: 2, requestCount: 4, providers: [bucket("api", 1.25, 3, 3, 1)] });

@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -15,7 +16,7 @@ const imports = {
   "node:fs": fs,
   "node:path": path,
   "@pi-desktop/shared": { IPC },
-  "../importers": {},
+  ...sessionImportDependencies, "../importers": {},
   "../services/session-collaboration": {},
   "../services/session-search": { localNativeProjectPaths },
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },

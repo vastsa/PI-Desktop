@@ -15,11 +15,15 @@ const DEFAULT_URL =
  * Hosts a published package may be served from.
  *
  * Mirrors PACKAGE_HOST_ALLOWLIST in
- * crates/host-core/src/plugins/validation.rs. A catalog that passes preflight
- * but names a host the client refuses would be a release nobody can install, so
- * the gate is checked here rather than discovered by the first user.
+ * crates/host-core/src/plugins/validation.rs. The catalog host itself is also
+ * allowed by the client's package_host_allowed check.
  */
 const PACKAGE_HOST_ALLOWLIST = ["github.com", "githubusercontent.com", "cnb.cool"];
+const LEGACY_FS_SCOPE = {
+  "fs.read.workspace": "defaults to workspace-wide read scope",
+  "fs.write.workspace": "grants no default write scope",
+  "fs.delete.workspace": "defaults to files written by the plugin",
+};
 
 function usage() {
   console.error(
@@ -73,16 +77,16 @@ function parseSemver(value) {
  * undeclared scope to nothing rather than to the whole workspace. Catching it
  * here is cheaper than a bug report from the first user who tries it.
  */
-function fsScopeErrors(label, version) {
+function fsScopeErrors(label, version, warnings) {
   const errors = [];
   const permissions = version.permissions.map(String);
   const fs = version.fs;
   if (fs !== undefined && (typeof fs !== "object" || fs === null || Array.isArray(fs))) {
     return [`${label}: fs must be an object`];
   }
-  for (const legacy of ["fs.read.workspace", "fs.write.workspace", "fs.delete.workspace"]) {
+  for (const [legacy, defaultScope] of Object.entries(LEGACY_FS_SCOPE)) {
     if (permissions.includes(legacy)) {
-      errors.push(`${label}: ${legacy} predates file scopes and is downgraded on install`);
+      warnings.push(`${label}: ${legacy} predates file scopes and ${defaultScope}`);
     }
   }
   for (const mode of ["write", "delete"]) {
@@ -117,14 +121,17 @@ function hostMatchesAllowlist(host) {
 function packageUrlErrors(label, rawUrl, catalog, catalogSource) {
   const url = String(rawUrl ?? "").trim();
   if (!url) return [`${label}: url is required`];
+  const catalogUrl = /^https?:\/\//i.test(catalogSource) && URL.canParse(catalogSource)
+    ? new URL(catalogSource)
+    : null;
 
   let absolute = url;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) {
     const base = String(catalog.artifactBaseUrl ?? "").trim();
     if (base) {
       absolute = `${base.endsWith("/") ? base : `${base}/`}${url.replace(/^\/+/, "")}`;
-    } else if (/^https?:\/\//i.test(catalogSource)) {
-      absolute = new URL(url, catalogSource).toString();
+    } else if (catalogUrl) {
+      absolute = new URL(url, catalogUrl).toString();
     } else {
       // A local catalog fixture resolves against the filesystem; there is no
       // host to judge and the client treats it as a local package.
@@ -145,7 +152,9 @@ function packageUrlErrors(label, rawUrl, catalog, catalogSource) {
   if (parsed.username || parsed.password) {
     return [`${label}: url must not embed credentials`];
   }
-  if (!hostMatchesAllowlist(parsed.hostname)) {
+  const sameCatalogHost = catalogUrl && !catalogUrl.username && !catalogUrl.password &&
+    parsed.hostname === catalogUrl.hostname;
+  if (!sameCatalogHost && !hostMatchesAllowlist(parsed.hostname)) {
     return [
       `${label}: ${parsed.hostname} is not a package host the client will download from`,
     ];
@@ -186,7 +195,7 @@ function v2VersionErrors(label, version) {
   return errors;
 }
 
-function validateCatalog(catalog, pluginFilter, catalogSource) {
+function validateCatalog(catalog, pluginFilter, catalogSource, warnings = []) {
   const errors = [];
   if (!catalog || !Array.isArray(catalog.plugins) || catalog.plugins.length === 0) {
     return ["catalog.plugins must be a non-empty array"];
@@ -199,10 +208,11 @@ function validateCatalog(catalog, pluginFilter, catalogSource) {
   for (const plugin of catalog.plugins) {
     if (pluginFilter && plugin.id !== pluginFilter) continue;
     if (!plugin.id) errors.push("plugin is missing id");
-    if (typeof plugin.author !== "string" || !plugin.author.trim()) {
-      errors.push(
-        `${plugin.id || "<unknown>"}: author must be a string (not a {name,url} object)`,
-      );
+    const publisher = plugin.publisherId ?? plugin.publisher_id;
+    if (typeof plugin.author !== "string") {
+      errors.push(`${plugin.id || "<unknown>"}: author must be a string`);
+    } else if (!plugin.author.trim() && (typeof publisher !== "string" || !publisher.trim())) {
+      warnings.push(`${plugin.id || "<unknown>"}: display author and publisher are missing`);
     }
     if (plugin.trust !== undefined && !TRUST_TIERS.has(String(plugin.trust))) {
       errors.push(`${plugin.id || "<unknown>"}: unknown trust tier ${plugin.trust}`);
@@ -236,7 +246,7 @@ function validateCatalog(catalog, pluginFilter, catalogSource) {
       if (!Array.isArray(version.permissions)) {
         errors.push(`${label}: permissions must be an array`);
       } else {
-        errors.push(...fsScopeErrors(label, version));
+        errors.push(...fsScopeErrors(label, version, warnings));
       }
     }
     if (installable === 0) {
@@ -261,7 +271,9 @@ if (invokedDirectly) {
     const options = parseArgs(process.argv.slice(2));
     if (!options.url) throw new Error("--url requires a value");
     const catalog = await readCatalog(options.url);
-    const errors = validateCatalog(catalog, options.plugin, options.url);
+    const warnings = [];
+    const errors = validateCatalog(catalog, options.plugin, options.url, warnings);
+    for (const warning of warnings) console.warn(`Warning: ${warning}`);
     if (errors.length) {
       console.error(`Marketplace catalog failed preflight: ${options.url}`);
       for (const error of errors) console.error(`- ${error}`);

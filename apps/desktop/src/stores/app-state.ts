@@ -102,6 +102,8 @@ export type NavigationOptions = {
 export type RefreshSessionsOptions = {
   /** Restore archived project presentation state for newly imported sessions. */
   revealImportedProjects?: boolean;
+  /** Show the actual projects of chats explicitly selected for import. */
+  importedSessionIds?: readonly string[];
 };
 
 /**
@@ -351,6 +353,7 @@ export type AppState = {
   toggleProjectArchived: (path: string) => void;
   restoreProject: (path: string) => void;
   restoreProjects: (paths: string[]) => void;
+  showImportedProjects: (paths: readonly string[]) => void;
   archiveProject: (path: string) => void;
   setProjectCollapsed: (path: string, collapsed?: boolean) => void;
   toggleProjectCollapsed: (path: string) => void;

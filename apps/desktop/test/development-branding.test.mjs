@@ -56,6 +56,13 @@ test("Windows packages pin PI-Desktop executable and shortcut names", () => {
   assert.equal(packageJson.build.nsis.shortcutName, "PI-Desktop");
 });
 
+test("Windows upgrades repair an existing Start menu shortcut to the installed executable and icon", async () => {
+  const installer = await readFile(new URL("../build/installer.nsh", import.meta.url), "utf8");
+  assert.match(installer, /!macro customInstall[\s\S]*\$keepShortcuts[\s\S]*FileExists[^\n]*\$newStartMenuLink/);
+  assert.match(installer, /CreateShortCut "\$newStartMenuLink" "\$appExe" "" "\$appExe" 0/);
+  assert.match(installer, /WinShell::SetLnkAUMI "\$newStartMenuLink" "\$\{APP_ID\}"/);
+});
+
 test("Windows packages and windows use the canonical PI-Desktop icon", () => {
   assert.equal(packageJson.build.win.icon, "build/icon.ico");
   assert.deepEqual(

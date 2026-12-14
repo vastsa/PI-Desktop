@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { register } from "node:module";
+import fs, { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { register, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -119,6 +119,30 @@ test("remove drops one hostKey and unlinks the file when the last one leaves", a
     (error) => error.code === "ENOENT",
   );
   await cleanup();
+});
+
+test("forgetting the last host reports a busy registry and can be retried", async (t) => {
+  const { dir, cleanup } = await tmpDir();
+  t.after(cleanup);
+  const registry = createRemoteHostRegistry({ dataDir: dir, encryption: reversibleEncryption() });
+  await registry.upsert({ hostKey: "a", label: "A", url: "wss://fixture.invalid", deviceToken: "fixture" });
+  const unlink = fs.unlink;
+  let busy = true;
+  const mocked = t.mock.method(fs, "unlink", async (path) => {
+    if (busy) throw Object.assign(new Error("fixture file is busy"), { code: "EBUSY" });
+    await unlink(path);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
+
+  await assert.rejects(registry.remove("a"), { errorCode: "REMOTE_REGISTRY_UNWRITABLE" });
+  assert.deepEqual((await registry.list()).map(({ hostKey }) => hostKey), ["a"]);
+  busy = false;
+  await registry.remove("a");
+  assert.deepEqual(await registry.list(), []);
 });
 
 test("remove of a missing hostKey is a no-op", async () => {

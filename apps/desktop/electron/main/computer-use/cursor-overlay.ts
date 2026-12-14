@@ -2,6 +2,7 @@ import { app, BrowserWindow, screen } from "electron";
 import { join } from "node:path";
 import { IPC, type ComputerCursorEvent, type ComputerRect } from "@pi-desktop/shared";
 import { getModuleDirectory } from "../module-path";
+import { lockRendererNavigation, rendererEntryUrl } from "../renderer-access";
 import { suppressLinuxFramelessSystemMenu } from "../frameless-system-menu";
 
 /**
@@ -124,11 +125,8 @@ export function createComputerCursorOverlay(input: {
           });
         }
         created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-        created.webContents.on("will-navigate", (event, url) => {
-          const devOrigin = process.env.ELECTRON_RENDERER_URL;
-          if (devOrigin && url.startsWith(devOrigin)) return;
-          event.preventDefault();
-        });
+        const rendererEntry = rendererEntryUrl("computer-cursor");
+        lockRendererNavigation(created.webContents, rendererEntry);
         created.webContents.on("did-finish-load", () => {
           loaded = true;
           const queued = pending;
@@ -141,16 +139,7 @@ export function createComputerCursorOverlay(input: {
             loaded = false;
           }
         });
-        if (process.env.ELECTRON_RENDERER_URL) {
-          const url = new URL(process.env.ELECTRON_RENDERER_URL);
-          url.searchParams.set("surface", "computer-cursor");
-          await created.loadURL(url.toString());
-        } else {
-          await created.loadFile(
-            join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-            { query: { surface: "computer-cursor" } },
-          );
-        }
+        await created.loadURL(rendererEntry.href);
         created.showInactive();
         return created;
       } catch (error) {

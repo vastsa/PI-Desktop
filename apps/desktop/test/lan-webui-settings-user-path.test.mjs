@@ -207,8 +207,9 @@ test("Desktop Settings shows a code, registers the paired device directly, and r
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Isolated Electron test requires a display" : false,
 }, async (t) => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-settings-ui-"));
-  t.after(() => rm(temp, { recursive: true, force: true }));
+  t.after(() => rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   await build({
+    loader: { ".woff2": "file" },
     stdin: { contents: fixture, resolveDir: appDir, sourcefile: "lan-settings-ui.tsx", loader: "tsx" },
     outfile: join(temp, "fixture.js"),
     bundle: true,

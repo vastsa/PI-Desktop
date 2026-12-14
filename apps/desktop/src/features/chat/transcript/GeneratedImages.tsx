@@ -16,6 +16,11 @@ import { generatedImageDownloadName } from "./generated-image-download";
 
 type GeneratedImageRef = { path: string; mimeType?: string; index: number };
 
+export function hasToolImages(message: UiMessage): boolean {
+  return message.toolName === "GenerateImages" ||
+    (message.role === "tool" && message.attachments?.some((image) => image.kind === "image") === true);
+}
+
 /** A generated file opens in the side panel by path and reveals without completion. */
 function useGeneratedImageViewerItem() {
   const { t } = useTranslation();
@@ -88,7 +93,7 @@ export function GeneratedImages({ message }: { message: UiMessage }) {
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const viewerItem = useGeneratedImageViewerItem();
-  if (message.toolName !== "GenerateImages") return null;
+  if (!hasToolImages(message)) return null;
   const payload = toolResultPayload(message);
   const record =
     payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
@@ -101,6 +106,11 @@ export function GeneratedImages({ message }: { message: UiMessage }) {
       ? [{ path: item.path, index, mimeType: typeof item.mimeType === "string" ? item.mimeType : undefined }]
       : [];
   });
+  for (const attachment of message.attachments ?? []) {
+    if (attachment.kind === "image" && !images.some((item) => item.path === attachment.ref)) {
+      images.push({ path: attachment.ref, mimeType: attachment.mimeType, index: images.length });
+    }
+  }
   const items = images.map(viewerItem);
   const selectedPosition = Math.min(selectedImageIndex, Math.max(0, images.length - 1));
   const selectedImage = images[selectedPosition];

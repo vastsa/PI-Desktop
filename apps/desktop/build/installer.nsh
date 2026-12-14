@@ -9,4 +9,15 @@
       StrCpy $isForceCurrentInstall $hasPerUserInstallation
     ${EndIf}
   !macroend
+
+  !macro customInstall
+    !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
+      ; A retained shortcut may still target an obsolete installation.
+      ${If} $keepShortcuts == "true"
+      ${AndIf} ${FileExists} "$newStartMenuLink"
+        CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+        WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+      ${EndIf}
+    !endif
+  !macroend
 !endif

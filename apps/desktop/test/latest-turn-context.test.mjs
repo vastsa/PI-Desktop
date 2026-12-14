@@ -84,6 +84,19 @@ test("latest turn inspector keeps the newest usage-bearing turn", () => {
   assert.equal(inspector?.tools.length, 0);
 });
 
+test("latest turn inspector uses the recorded Codex window for a historical request", () => {
+  const inspector = latestTurnContextInspector([
+    message("a1", "assistant", "Historical reply", {
+      providerId: "openai",
+      modelId: "historical-model",
+      usage: { inputTokens: 2183, cacheReadTokens: 181120, outputTokens: 2768,
+        totalTokens: 186071, contextWindowTokens: 258400 },
+    }),
+  ], providerModels, providers);
+  assert.equal(inspector.contextWindow, 258400);
+  assert.equal(inspector.contextWindowEstimated, undefined);
+});
+
 test("latest turn inspector ignores later subagent usage", () => {
   const inspector = latestTurnContextInspector(
     [

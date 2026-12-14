@@ -266,6 +266,7 @@ export class AgentHost {
           this.emit(state, "turn.activity", { event }, meta2);
           return;
         }
+        if (turn && isTerminal(turn.status)) return;
         this.closeTurn(state, turn, {
           status: event.type === "error" ? "failed" : meta.interrupted ? "interrupted" : "completed",
           endedAt: new Date(envelope.ts).toISOString(),
@@ -500,14 +501,19 @@ export class AgentHost {
     const inputHash = hashInput(params.input);
     const idempotencyKey = params.idempotencyKey ?? params.context.idempotencyKey;
     if (idempotencyKey) {
+      // The persisted queue outlives the in-memory admission cache.
+      const queued = this.queue.list(state.id).find((record) =>
+        record.principalSubject === principal.subject && record.idempotencyKey === idempotencyKey,
+      );
       const remembered = this.idempotency.get(`${principal.subject}|${idempotencyKey}`);
-      if (remembered) {
-        if (remembered.inputHash !== inputHash) {
-          throw racpError("IDEMPOTENCY_CONFLICT", "the idempotency key was reused with different input");
-        }
-        const turn = state.turns.get(remembered.turnId);
-        if (turn) return { accepted: true, turn: this.toRacpTurn(state, turn), cursor: this.hub.stream(state.id).cursor() };
+      const previousHash = queued?.inputHash ?? remembered?.inputHash;
+      if (previousHash !== undefined && previousHash !== inputHash) {
+        throw racpError("IDEMPOTENCY_CONFLICT", "the idempotency key was reused with different input");
       }
+      const turn = queued
+        ? this.ensureQueuedTurn(state, queued)
+        : remembered && state.turns.get(remembered.turnId);
+      if (turn) return { accepted: true, turn: this.toRacpTurn(state, turn), cursor: this.hub.stream(state.id).cursor() };
     }
     const expected = params.context.expectedRevision;
     if (typeof expected === "number" && expected !== state.revision) {
@@ -549,14 +555,9 @@ export class AgentHost {
         createdAt: this.clock.now(),
       };
       const position = await this.queue.push(record);
-      turn = this.ensureTurn(state, record.id);
+      turn = this.ensureQueuedTurn(state, record);
       turn.status = "queued";
-      turn.admission = "queue";
       turn.queuePosition = position;
-      turn.effectivePermissionMode = effectivePermissionMode;
-      turn.permissionCeiling = permissionCeiling;
-      turn.idempotencyKey = idempotencyKey;
-      turn.principalSubject = principal.subject;
       this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
       this.notifyQueue(state.id);
       // Only a newly durable entry triggers acceptance side effects, never a retry.
@@ -578,14 +579,12 @@ export class AgentHost {
         principal,
       });
       turn = this.ensureTurn(state, started.turnId);
-      if (!isTerminal(turn.status) && !isActive(turn.status)) turn.status = "running";
       turn.admission = admission;
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      this.acknowledgeTurnStart(state, turn);
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
@@ -714,7 +713,7 @@ export class AgentHost {
       const record = this.queue.list(sessionId).find((entry) => entry.sessionMessageId === messageId);
       if (!record) return false;
       const state = this.state(sessionId);
-      await this.cancelQueued(state, this.ensureTurn(state, record.id));
+      await this.cancelQueued(state, this.ensureTurn(state, record.id), record);
       return true;
     });
   }
@@ -724,7 +723,7 @@ export class AgentHost {
     await this.withAdmission(sessionId, async () => {
       const { changed, removed } = await this.queue.refreshDeliveries(sessionId);
       const state = this.state(sessionId);
-      for (const entry of removed) await this.cancelQueued(state, this.ensureTurn(state, entry.id));
+      for (const entry of removed) await this.cancelQueued(state, this.ensureTurn(state, entry.id), entry);
       if (changed && !removed.length) this.notifyQueue(sessionId);
     });
   }
@@ -853,7 +852,7 @@ export class AgentHost {
     return {
       session: this.toRacpSession(resolved, state),
       ...(activeTurn ? { activeTurn: this.toRacpTurn(state, activeTurn) } : {}),
-      queuedTurns: this.queue.list(sessionId).map((record) => this.toRacpTurn(state, this.ensureTurn(state, record.id))),
+      queuedTurns: this.queue.list(sessionId).map((record) => this.toRacpTurn(state, this.ensureQueuedTurn(state, record))),
       items: page.items,
       activeItems: [...state.activeItems.values()],
       pendingApprovals: this.approvals.list(sessionId),
@@ -897,7 +896,7 @@ export class AgentHost {
   queueEntries(sessionId: string): QueueEntryView[] {
     const state = this.state(sessionId);
     return this.queue.list(sessionId).map((record) => ({
-      turn: this.toRacpTurn(state, this.ensureTurn(state, record.id)),
+      turn: this.toRacpTurn(state, this.ensureQueuedTurn(state, record)),
       content: record.content,
       ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
@@ -996,21 +995,29 @@ export class AgentHost {
     }
   }
 
+  private acknowledgeTurnStart(state: SessionState, turn: TurnRecord): void {
+    // Runtime events can settle the turn or open an approval before prompt() returns.
+    if (isTerminal(turn.status)) return;
+    if (turn.status === "queued") turn.status = "running";
+    state.activeTurnId = turn.id;
+    state.status = turn.status === "waiting_approval" ? "waiting_permission" : "running";
+  }
+
   private async drainAdmitted(sessionId: string): Promise<void> {
       while (true) {
         const state = this.state(sessionId);
         if (this.queue.isHeld(sessionId) || this.isOccupied(state)) return;
         const head = this.queue.peek(sessionId);
-        const headTurn = head ? this.ensureTurn(state, head.id) : undefined;
-        if (headTurn?.deliveryPending) return;
-        if (headTurn?.deliveredIntoTurnId) {
-          if (!(await this.removeDeliveredInput(state, headTurn.id))) return;
+        if (!head) return;
+        const turn = this.ensureQueuedTurn(state, head);
+        if (turn.deliveryPending) return;
+        if (turn.deliveredIntoTurnId) {
+          if (!(await this.removeDeliveredInput(state, head))) return;
           continue;
         }
+        this.rememberQueuedAdmission(head);
         const record = await this.queue.shift(sessionId);
         if (!record) return;
-        const turn = this.ensureTurn(state, record.id);
-        turn.principalSubject = record.principalSubject;
         this.startingQueuedTurns.set(sessionId, turn);
         try {
           const started = await this.runtime.prompt({
@@ -1027,15 +1034,14 @@ export class AgentHost {
             principal: { subject: record.principalSubject, roles: ["controller"] },
           });
           turn.runtimeTurnId = started.turnId;
-          turn.permissionCeiling = record.permissionCeiling;
           this.runtimeAliases.set(started.turnId, turn.id);
-          if (!isActive(turn.status)) turn.status = "running";
           turn.queuePosition = undefined;
-          turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();
-          state.activeTurnId = turn.id;
-          state.status = "running";
+          this.acknowledgeTurnStart(state, turn);
+          const alreadyTerminal = isTerminal(turn.status);
+          if (!alreadyTerminal) turn.startedAt = turn.startedAt ?? new Date(this.clock.now()).toISOString();
           this.renumberQueue(state);
           this.notifyQueue(sessionId);
+          if (alreadyTerminal) continue;
           // The rest of the promoted block joins this turn as user input, so the
           // messages stay adjacent instead of waiting for their own turns
           // (ADR 0265). A runtime without steering keeps the previous behavior.
@@ -1108,7 +1114,7 @@ export class AgentHost {
         if (activePermissionMode !== record.effectivePermissionMode) return undefined;
         // Input joins only a turn held to the same Host ceiling.
         if (active?.permissionCeiling !== record.permissionCeiling) return undefined;
-        const turn = this.ensureTurn(state, record.id);
+        const turn = this.ensureQueuedTurn(state, record);
         if (turn.deliveryPending || turn.deliveredIntoTurnId) return undefined;
         turn.deliveryPending = true;
         return record;
@@ -1135,7 +1141,7 @@ export class AgentHost {
         if (!accepted) return true;
         // Record acceptance before persistence: failed cleanup is never cancellation.
         this.markDeliveredIntoAnotherTurn(state, head.id, runtimeTurnId);
-        return this.removeDeliveredInput(state, head.id);
+        return this.removeDeliveredInput(state, head);
       });
       // Completion may have tried to drain while this input was reserved.
       void this.drain(state.id);
@@ -1145,7 +1151,9 @@ export class AgentHost {
   }
 
   /** Keep accepted inputs out of execution even when durable cleanup fails. */
-  private async removeDeliveredInput(state: SessionState, turnId: string): Promise<boolean> {
+  private async removeDeliveredInput(state: SessionState, record: QueuedTurnRecord): Promise<boolean> {
+    const turnId = record.id;
+    this.rememberQueuedAdmission(record);
     try {
       await this.queue.remove(state.id, turnId);
       this.renumberQueue(state);
@@ -1198,9 +1206,17 @@ export class AgentHost {
     }
   }
 
-  private async cancelQueued(state: SessionState, turn: TurnRecord): Promise<RacpTurn> {
+  private async cancelQueued(
+    state: SessionState,
+    turn: TurnRecord,
+    record = this.queue.list(state.id).find((entry) => entry.id === turn.id),
+  ): Promise<RacpTurn> {
     if (turn.deliveryPending || turn.deliveredIntoTurnId) {
       throw racpError("CONFLICT", "the queued message has already started; use Stop to stop the running turn");
+    }
+    if (record) {
+      this.ensureQueuedTurn(state, record);
+      this.rememberQueuedAdmission(record);
     }
     const removed = await this.queue.remove(state.id, turn.id);
     if (removed || turn.status === "queued") {
@@ -1432,6 +1448,16 @@ export class AgentHost {
     return turn;
   }
 
+  private ensureQueuedTurn(state: SessionState, record: QueuedTurnRecord): TurnRecord {
+    const turn = this.ensureTurn(state, record.id);
+    turn.admission = "queue";
+    turn.effectivePermissionMode = record.effectivePermissionMode;
+    turn.permissionCeiling = record.permissionCeiling;
+    turn.idempotencyKey = record.idempotencyKey;
+    turn.principalSubject = record.principalSubject;
+    return turn;
+  }
+
   private resolveTurnId(state: SessionState, runtimeTurnId: string): string {
     const alias = this.runtimeAliases.get(runtimeTurnId);
     if (alias) return alias;
@@ -1474,6 +1500,18 @@ export class AgentHost {
 
   private hasActiveTurn(state: SessionState): boolean {
     return findActiveTurn(state) !== undefined;
+  }
+
+  /** Keep restored admissions identifiable after the durable queue row is consumed. */
+  private rememberQueuedAdmission(record: QueuedTurnRecord): void {
+    if (!record.idempotencyKey) return;
+    this.rememberIdempotency(`${record.principalSubject}|${record.idempotencyKey}`, {
+      turnId: record.id,
+      inputHash: record.inputHash,
+      sessionId: record.sessionId,
+      userMessageId: record.userMessageId,
+      voiceOrigin: record.voiceOrigin,
+    });
   }
 
   private rememberIdempotency(key: string, entry: IdempotencyEntry): void {

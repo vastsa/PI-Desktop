@@ -51,6 +51,9 @@ import {
   type WindowsDistribution,
 } from "./update-policy";
 import { ManualUpdateReminderTracker } from "./manual-update-reminder";
+import { RELEASES_URL as RELEASES_BASE_URL } from "./release-origin";
+import { fetchSignedRelease, verifyInstaller, verifyOffer, type SignedInstaller } from "./signed-update";
+import { beginWindowsUpdate, type WindowsUpdateOptions } from "./windows-update";
 
 export { resolveUpdateMode } from "./update-policy";
 export type { WindowsDistribution } from "./update-policy";
@@ -72,7 +75,7 @@ function createRelocatedUpdater(
   return platform === "win32" ? new RelocatedNsisUpdater(baseCachePath) : null;
 }
 
-export const RELEASES_URL = "https://github.com/vastsa/PI-Desktop/releases/latest";
+const RELEASES_URL = RELEASES_BASE_URL + "/latest";
 
 const AUTO_CHECK_INITIAL_DELAY_MS = 15_000;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -107,10 +110,13 @@ export type UpdaterOptions = {
    * download cache out of the user cache directory. Empty keeps the default.
    */
   updateCacheDirOverride?: string | null;
+  /** Installer restarts always open the managed profile. */
+  isolatedWindowsProfile?: boolean;
   /** Overrides for tests. */
   platform?: NodeJS.Platform;
   isPackaged?: boolean;
   distribution?: WindowsDistribution;
+  signedWindows?: Omit<WindowsUpdateOptions, "currentVersion">;
 };
 
 export class AppUpdaterController {
@@ -162,6 +168,10 @@ export class AppUpdaterController {
    * is about to see is the update restart.
    */
   private installRequested = false;
+  private installPreparing = false;
+  private readonly signedWindows?: WindowsUpdateOptions;
+  private signedOffer?: { version: string; file: SignedInstaller };
+  private signedDownload?: { version: string; path: string; file: SignedInstaller };
   private readonly autoUpdater: AppUpdater;
   private readonly cacheMaintenance: UpdateCacheMaintenance;
 
@@ -207,14 +217,17 @@ export class AppUpdaterController {
     this.isPackaged = isPackaged;
     this.env = process.env;
     this.distribution = distribution;
-    this.defaultPreference = resolveDefaultUpdatePreference(
+    this.signedWindows = platform === "win32" && isPackaged && distribution === "installed" &&
+      options.signedWindows ? { ...options.signedWindows, currentVersion: options.currentVersion } : undefined;
+    const isolated = platform === "win32" && options.isolatedWindowsProfile;
+    this.defaultPreference = isolated ? "manual" : resolveDefaultUpdatePreference(
       platform,
       isPackaged,
       this.env,
       distribution,
     );
     this.preference = this.defaultPreference;
-    this.automaticSupported = supportsAutomaticUpdates(
+    this.automaticSupported = !isolated && supportsAutomaticUpdates(
       platform,
       isPackaged,
       this.env,
@@ -363,8 +376,8 @@ export class AppUpdaterController {
     const dismissed =
       this.state.availableVersion !== undefined &&
       this.dismissedVersion === this.state.availableVersion;
-    this.autoUpdater.autoDownload = mode === "in-app" && !dismissed;
-    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !dismissed;
+    this.autoUpdater.autoDownload = mode === "in-app" && !dismissed && !this.signedWindows;
+    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !dismissed && !this.signedWindows;
     if (!preferenceChanged) return;
 
     const patch: Partial<UpdateState> = {
@@ -503,6 +516,7 @@ export class AppUpdaterController {
     // newer stable release such as 0.2.2. Always track GitHub's latest
     // stable release so RC installs can graduate to stable.
     this.autoUpdater.allowPrerelease = false;
+    if (this.signedWindows) this.autoUpdater.allowDowngrade = false;
     // Only automatic mode may install on quit; manual mode never hands an
     // installer a no-install/portable directory.
     this.autoUpdater.logger = {
@@ -543,10 +557,10 @@ export class AppUpdaterController {
       // stop automatic download or install-on-quit for a re-detected version.
       const automatic =
         this.state.mode === "in-app" && this.dismissedVersion !== info.version;
-      this.autoUpdater.autoDownload = automatic;
-      this.autoUpdater.autoInstallOnAppQuit = automatic;
+      this.autoUpdater.autoDownload = automatic && !this.signedWindows;
+      this.autoUpdater.autoInstallOnAppQuit = automatic && !this.signedWindows;
       this.setState({
-        status: automatic ? "downloading" : "available",
+        status: automatic && !this.signedWindows ? "downloading" : "available",
         availableVersion: info.version,
         releaseNotes: this.notesFor(info.version),
         progressPercent: automatic ? 0 : undefined,
@@ -557,6 +571,8 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-not-available", () => {
+      this.signedOffer = undefined;
+      this.signedDownload = undefined;
       this.setState({
         status: "up-to-date",
         availableVersion: undefined,
@@ -584,6 +600,7 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
+      if (this.signedWindows) return;
       const sessionDismissed = this.sessionDismissedVersion === info.version;
       const dismissed =
         this.dismissedVersion === info.version || sessionDismissed;
@@ -687,8 +704,8 @@ export class AppUpdaterController {
       this.dismissedVersion = undefined;
       void this.persistDismissedVersionInOrder(null);
       this.sessionDismissedVersion = undefined;
-      this.autoUpdater.autoDownload = this.state.mode === "in-app";
-      this.autoUpdater.autoInstallOnAppQuit = this.state.mode === "in-app";
+      this.autoUpdater.autoDownload = this.state.mode === "in-app" && !this.signedWindows;
+      this.autoUpdater.autoInstallOnAppQuit = this.state.mode === "in-app" && !this.signedWindows;
       this.setState({ dismissed: false });
     }
     const timeoutMs = this.manualRequested
@@ -703,7 +720,18 @@ export class AppUpdaterController {
         (result) => this.trackAutomaticDownload(result),
         () => undefined,
       );
-      await raceWithTimeout(checkPromise, timeoutMs, "update check");
+      const result = await raceWithTimeout(checkPromise, timeoutMs, "update check");
+      if (this.signedWindows && result?.isUpdateAvailable) {
+        this.signedOffer = undefined;
+        this.signedDownload = undefined;
+        const info = result.updateInfo;
+        const release = await fetchSignedRelease(this.signedWindows.trust, info.version);
+        const file = verifyOffer(release, info, process.arch);
+        this.signedOffer = { version: info.version, file };
+        if (this.state.mode === "in-app" && this.dismissedVersion !== info.version) {
+          void this.download().catch(() => undefined);
+        }
+      }
     } catch (error) {
       const timedOut =
         (error as { code?: unknown } | null)?.code === UPDATE_CHECK_TIMEOUT_CODE;
@@ -724,6 +752,7 @@ export class AppUpdaterController {
       }
       // The 'error' listener already recorded state; rethrow for manual
       // callers so the invoke rejects and the UI can toast it.
+      if (this.signedWindows) this.setState({ status: "error", error: String(error) });
       if (options.manual) throw error;
     }
     return this.state;
@@ -745,7 +774,27 @@ export class AppUpdaterController {
       this.sessionDismissedVersion = undefined;
       this.setState({ dismissed: false });
     }
-    await this.autoUpdater.downloadUpdate();
+    if (this.signedWindows) {
+      const offer = this.signedOffer;
+      if (!offer || offer.version !== this.state.availableVersion) {
+        throw new Error("Check for a signed update before downloading");
+      }
+      this.setState({ status: "downloading", progressPercent: 0 });
+      try {
+        const [path] = await this.autoUpdater.downloadUpdate();
+        if (!path) throw new Error("The downloaded installer is unavailable");
+        await verifyInstaller(path, offer.file);
+        if (this.state.mode === "in-app" && this.signedOffer === offer) {
+          this.signedDownload = { ...offer, path };
+          this.setState({ status: "downloaded", progressPercent: 100 });
+        }
+      } catch (error) {
+        this.setState({ status: "error", error: String(error) });
+        throw error;
+      }
+    } else {
+      await this.autoUpdater.downloadUpdate();
+    }
     return this.state;
   }
 
@@ -761,9 +810,18 @@ export class AppUpdaterController {
   }
 
   /** Quit and install a downloaded update (in-app mode). */
-  install(): void {
+  install(): void | Promise<void> {
     if (this.state.mode !== "in-app" || this.state.status !== "downloaded") {
       throw new Error("no downloaded update to install");
+    }
+    if (this.signedWindows) {
+      if (!this.signedDownload || this.installPreparing) throw new Error("The verified update is not ready to install");
+      this.installPreparing = true;
+      return beginWindowsUpdate(this.signedWindows, this.signedDownload).then(async () => {
+        await this.cacheMaintenance.discardDownloadedInstaller();
+        this.installRequested = true;
+        app.quit();
+      }).finally(() => { this.installPreparing = false; });
     }
     // Marked before the call: quitAndInstall spawns the installer itself, so
     // the shutdown handler must already know this quit is the update restart.

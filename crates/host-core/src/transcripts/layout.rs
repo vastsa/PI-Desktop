@@ -135,6 +135,12 @@ impl TranscriptLayout {
         self.message_offsets.len()
     }
 
+    /// Replacements can leave several physical rows for one logical message.
+    /// Check cached identities before reading the whole transcript for repair.
+    pub(crate) fn contains_message_id(&self, id: &str) -> bool {
+        self.message_ids.iter().rev().any(|entry| entry.as_deref() == Some(id))
+    }
+
     /// Canonical order follows first appearance, with offsets for latest payloads.
     /// Unidentified rows retain their positions so the reader can classify them.
     pub(super) fn canonical_positions(&self) -> &[usize] {

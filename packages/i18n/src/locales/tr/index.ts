@@ -580,7 +580,7 @@ export const tr = {
     usageThroughput: "{{count}} token/sn",
     usageThroughputEstimated: "≈ {{count}} token/sn",
     usageThroughputUnavailable: "—",
-    usageSessionTime: "Toplam oturum süresi",
+    usageSessionTime: "Oturum tarih aralığı",
     usageNetworkRequest: "Ağ isteği süresi",
     usageNetworkRequestHelp: "Model isteğinin gönderilmesiyle ilk yanıt olayı arasındaki süre; ağ ve sağlayıcı beklemesini içerir. Ayrı zaman bilgisi olmayan eski mesajlar dahil edilmez.",
     usageModelResponse: "Model yanıt süresi",
@@ -1129,6 +1129,7 @@ export const tr = {
     listUpcoming: "Yakında",
   },
   settings: {
+    codexChatImport: en.settings.codexChatImport,
     startupGuide: "Başlangıç rehberi",
     startupGuideDesc: "Model kurulumu ve eklenti başlatıcı kısayolu ipuçlarını yeniden gör.",
     openStartupGuide: "Rehberi aç",

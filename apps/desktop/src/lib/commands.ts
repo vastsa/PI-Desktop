@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { api } from "./api";
+import { persistAppSettings } from "./persist-app-settings";
 import { useAppStore } from "../stores/app-store";
 import { toggleSessionFastMode } from "./fast-mode-command";
 import { trustedExtensionCommandName, type Mode } from "@pi-desktop/shared";
@@ -42,9 +43,7 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
       } else if (store.settings) {
         // Keep the command useful from the empty home, where no session has
         // been created yet. The next session will inherit this default.
-        const next = { ...store.settings, defaultMode: mode };
-        await api.setSettings(next);
-        useAppStore.setState({ settings: next });
+        await persistAppSettings({ defaultMode: mode });
       }
       break;
     }

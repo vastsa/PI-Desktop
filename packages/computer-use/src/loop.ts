@@ -164,15 +164,24 @@ export async function runComputerLoop(
     steps.push(step);
     deps.onStep?.(step);
   };
+  const publishCursor = (event: ComputerCursorEvent) => {
+    try {
+      deps.onCursor?.(event);
+    } catch {
+      // The overlay can disappear independently of the host action and its result.
+      console.warn("[computer-use] cursor overlay unavailable", { kind: event.kind });
+    }
+  };
 
   let observation: Observation;
   try {
     observation = await deps.observe();
   } catch (error) {
     const code = errorCode(error);
+    const outcome = TERMINAL_CODES[code] ?? "failed";
     return {
-      outcome: TERMINAL_CODES[code] ?? "failed",
-      summary: summarize("failed", steps, undefined, code),
+      outcome,
+      summary: summarize(outcome, steps, undefined, code),
       steps,
       errorCode: code,
     };
@@ -192,7 +201,7 @@ export async function runComputerLoop(
     };
   }
 
-  deps.onCursor?.({ kind: "show", grantId: observation.grant.grantId, bounds: observation.grant.bounds });
+  publishCursor({ kind: "show", grantId: observation.grant.grantId, bounds: observation.grant.bounds });
 
   try {
     while (index < maxSteps) {
@@ -242,7 +251,7 @@ export async function runComputerLoop(
           observation = await deps.observe(answer.window);
           record({ index, action: "switch", ok: true, target: label });
           // The overlay frames the window being worked on, so it moves too.
-          deps.onCursor?.({
+          publishCursor({
             kind: "show",
             grantId: observation.grant.grantId,
             bounds: observation.grant.bounds,
@@ -305,7 +314,7 @@ export async function runComputerLoop(
       const target = describeTarget(validated.action, validated.node?.label);
       const bounds = validated.node?.bounds;
       if (bounds) {
-        deps.onCursor?.({
+        publishCursor({
           kind: "move",
           grantId: observation.grant.grantId,
           x: bounds.x + bounds.width / 2,
@@ -313,7 +322,7 @@ export async function runComputerLoop(
           ...(target ? { label: target } : {}),
         });
       } else if (validated.action.point) {
-        deps.onCursor?.({
+        publishCursor({
           kind: "move",
           grantId: observation.grant.grantId,
           x: observation.grant.bounds.x + validated.action.point.x,
@@ -333,7 +342,7 @@ export async function runComputerLoop(
               }
             : undefined;
         if (point) {
-          deps.onCursor?.(
+          publishCursor(
             validated.action.kind === "set_value"
               ? {
                   kind: "type",
@@ -400,6 +409,6 @@ export async function runComputerLoop(
       errorCode: code,
     };
   } finally {
-    deps.onCursor?.({ kind: "hide", grantId: observation.grant.grantId });
+    publishCursor({ kind: "hide", grantId: observation.grant.grantId });
   }
 }

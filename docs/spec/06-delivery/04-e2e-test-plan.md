@@ -471,3 +471,10 @@ This test plan spec is accepted when:
 - [ ] AI update rules are documented and cross-linked to workflow spec.
 - [ ] Environment requirements match baseline (native macOS arm64/Intel x64,
   clean profile).
+
+## Desktop continuity checks
+
+- Use an isolated profile. Set Appearance → Language to Russian and restart. Check the settings labels and built-in plugin descriptions.
+- With a synthetic Codex home, open Chat → Select chats, choose a conversation and import it. Check the project path and timestamps, repeat the import and confirm there is only one copy. Verify the source is unchanged.
+- Disable Computer Use and change its capture mode before the first save completes. Reopen Settings and confirm Computer Use remains disabled. Quickly hide two sidebar modules and check that both stay hidden.
+- On Windows, test the [optional signed update workflow](../../windows-verified-updates.md) with a disposable profile. Simulate a failed start and verify that the previous version and profile are restored.

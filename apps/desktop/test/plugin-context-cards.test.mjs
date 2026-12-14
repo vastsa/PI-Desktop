@@ -11,7 +11,7 @@ import { IPC } from "@pi-desktop/shared";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 // Only the native Electron edge is substituted. Use the real renderer API,
 // registered handlers, admission/teardown, transport, and plugin main entry.
-const mockElectron = "export const BrowserWindow=0,Menu=0,session=0,shell=0,systemPreferences=0,WebContentsView=0,ipcMain=0,contextBridge={},ipcRenderer={},webUtils={};";
+const mockElectron = "export const BrowserWindow=0,Menu=0,session=0,shell=0,systemPreferences=0,WebContentsView=0,ipcMain=0,contextBridge={},ipcRenderer={on(){}},webUtils={};";
 const hook = registerHooks({ resolve(specifier, context, next) {
   return specifier === "electron" ? { url: `data:text/javascript,${mockElectron}`, shortCircuit: true } : next(specifier, context);
 } });

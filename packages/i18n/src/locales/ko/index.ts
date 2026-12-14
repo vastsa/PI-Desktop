@@ -579,7 +579,7 @@ export const ko = {
     usageThroughput: "{{count}} tokens/s",
     usageThroughputEstimated: "≈ {{count}} tokens/s",
     usageThroughputUnavailable: "—",
-    usageSessionTime: "총 세션 시간",
+    usageSessionTime: "세션 기간",
     usageNetworkRequest: "네트워크 요청 시간",
     usageNetworkRequestHelp: "모델 요청을 보낸 시점부터 첫 응답 이벤트까지의 시간이며, 네트워크 및 제공자 대기 시간을 포함합니다. 별도 시간 정보가 없는 이전 메시지는 포함하지 않습니다.",
     usageModelResponse: "모델 응답 시간",
@@ -1128,6 +1128,7 @@ export const ko = {
     listUpcoming: "출시 예정",
   },
   settings: {
+    codexChatImport: en.settings.codexChatImport,
     startupGuide: "시작 가이드",
     startupGuideDesc: "모델 설정과 플러그인 런처 단축키 안내를 다시 봅니다.",
     openStartupGuide: "가이드 열기",

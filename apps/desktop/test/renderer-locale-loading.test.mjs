@@ -45,4 +45,19 @@ test("changing the renderer language loads its catalog before switching", async 
   assert.equal(i18n.language, "zh-CN");
   assert.equal(i18n.t("app.starting"), catalogs["zh-CN"].app.starting);
   assert.equal(globalThis.document.documentElement.lang, "zh-CN");
+
+  await applyAppLanguage("ru");
+
+  assert.equal(i18n.language, "ru");
+  assert.equal(globalThis.document.documentElement.lang, "ru");
+  assert.equal(i18n.t("settings.language"), "Язык");
+  for (const count of [1, 2, 5, 11, 21, 22]) {
+    const text = i18n.t("chat.resultSteps", { count });
+    assert.match(text, /[а-яё]/i);
+    assert.ok(text.includes(String(count)), text);
+  }
+
+  await applyAppLanguage("en");
+  assert.equal(i18n.language, "en");
+  assert.equal(globalThis.document.documentElement.lang, "en");
 });

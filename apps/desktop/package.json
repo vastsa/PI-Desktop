@@ -53,12 +53,12 @@
     "@types/react-dom": "^19.2.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.6.0",
-    "dompurify": "^3.4.17",
-    "electron": "^43.4.1",
+    "dompurify": "^3.5.0",
+    "electron": "^43.8.13",
     "electron-builder": "^26.15.3",
     "electron-vite": "^4.0.0",
     "i18next": "^26.3.6",
-    "katex": "^0.16.47",
+    "katex": "^0.18.2",
     "lucide-react": "^1.31.0",
     "mermaid": "^11.16.1",
     "pinyin-pro": "3.29.1",
@@ -78,8 +78,8 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "unified": "^11.0.5",
-    "vite": "^7.3.6",
-    "ws": "8.21.1",
+    "vite": "^7.3.7",
+    "ws": "8.23.0",
     "zustand": "^5.0.15"
   },
   "build": {
@@ -124,9 +124,14 @@
       "fr",
       "ko",
       "pt-BR",
-      "pt_BR"
+      "pt_BR",
+      "ru"
     ],
     "extraResources": [
+      {
+        "from": "../../LICENSE",
+        "to": "licenses/PI-Desktop.txt"
+      },
       {
         "from": "build/tray-icon.png",
         "to": "tray-icon.png"
@@ -240,8 +245,16 @@
           "to": "app-update.yml"
         },
         {
+          "from": "resources/install-verified-update.ps1",
+          "to": "install-verified-update.ps1"
+        },
+        {
           "from": "../../target/release/pi-desktop-host-core.exe",
           "to": "bin/pi-desktop-host-core.exe"
+        },
+        {
+          "from": "resources/Import-CodexChats.ps1",
+          "to": "Import-CodexChats.ps1"
         },
         {
           "from": "build/icon.ico",
@@ -302,6 +315,11 @@
       "node_modules/@picovoice/pvrecorder-node/**/*.node",
       "node_modules/@picovoice/pvrecorder-node/**/lib/**"
     ],
+    "electronFuses": {
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "asar": {
       "smartUnpack": false
     }

@@ -4037,7 +4037,12 @@ mod tests {
         assert_eq!(result.is_error, None);
         assert_eq!(result.error_code, None);
         assert_eq!(result.content["exitCode"].as_i64(), Some(0));
-        assert_eq!(result.content["stdout"].as_str(), Some("foreground-ok\n"));
+        let expected = if cfg!(windows) {
+            "foreground-ok\r\n"
+        } else {
+            "foreground-ok\n"
+        };
+        assert_eq!(result.content["stdout"].as_str(), Some(expected));
     }
 
     #[tokio::test]

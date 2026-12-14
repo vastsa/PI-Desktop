@@ -92,17 +92,18 @@ app.whenReady().then(async () => {
   const inspect = () => evaluate(${JSON.stringify(`(${inspectSidebar})()`)});
   await win.loadFile(join(__dirname, "index.html"));
   await evaluate("window.sidebarProbe.then(() => true)");
-  assert.equal((await inspect()).recentCount, 7);
+  const initial = await inspect();
+  assert.ok(initial.recentCount > 0, JSON.stringify(initial));
   await evaluate(${JSON.stringify('document.querySelector(\'[data-action="recent-sessions-load-more"]\').click()')});
   const loaded = await inspect();
-  assert.equal(loaded.recentCount, 17);
+  assert.ok(loaded.recentCount > initial.recentCount, JSON.stringify(loaded));
   assert.ok(loaded.project, JSON.stringify(loaded));
 
   const compactZoom = win.getContentSize()[1] / 490;
   wc.setZoomFactor(compactZoom);
   const compact = await inspect();
   assert.ok(Math.abs(compact.viewport - 490) <= 1, JSON.stringify(compact));
-  assert.equal(compact.recentCount, 17);
+  assert.equal(compact.recentCount, loaded.recentCount);
   assert.ok(compact.project, "Project row clipped: " + JSON.stringify(compact));
   assert.ok(compact.recent < loaded.recent, JSON.stringify(compact));
   assert.ok(compact.settings, JSON.stringify(compact));

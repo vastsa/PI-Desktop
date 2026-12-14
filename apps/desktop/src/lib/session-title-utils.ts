@@ -24,6 +24,8 @@ const LEGACY_DEFAULT_TITLES = new Set([
   "neuer chat",
   "nuevo chat",
   "nouvelle discussion",
+  "новая задача",
+  "новый чат",
 ]);
 /** Sidebar/topbar title budget for the local first-prompt fallback. */
 const PROMPT_FALLBACK_TITLE_LENGTH = 48;

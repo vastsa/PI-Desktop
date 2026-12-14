@@ -16,6 +16,7 @@ export const supportedLocales = [
   { id: "fr", nativeName: "Français", englishName: "French" },
   { id: "ko", nativeName: "한국어", englishName: "Korean" },
   { id: "pt-BR", nativeName: "Português (Brasil)", englishName: "Portuguese (Brazil)" },
+  { id: "ru", nativeName: "Русский", englishName: "Russian" },
 ] as const;
 
 export type AppLocale = (typeof supportedLocales)[number]["id"];

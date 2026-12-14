@@ -34,7 +34,8 @@ pub(super) fn history_page(db: &Database, params: &Value) -> Result<Value, JsonR
     let Some(summary) = sessions::session_summary(db, id).map_err(internal)? else {
         return Ok(json!({ "messages": [], "hasMoreBefore": false }));
     };
-    let page = restore::history_page(db.data_dir(), id, before, limit).map_err(internal)?;
+    let mut page = restore::history_page(db.data_dir(), id, before, limit).map_err(internal)?;
+    sessions::normalize_codex_usage_records(id, &mut page.messages);
     // Use the same turn attribution as session.get, without returning the
     // session summary or unrelated compaction and plan records to RACP.
     let mut result = session_display::serialize(
@@ -114,7 +115,7 @@ pub(super) fn restore_context(db: &Database, params: &Value) -> Result<Value, Js
         ),
         None => None,
     };
-    let read = crate::transcripts::context_restore::read_context(
+    let mut read = crate::transcripts::context_restore::read_context(
         db.data_dir(),
         id,
         &excluded,
@@ -123,6 +124,7 @@ pub(super) fn restore_context(db: &Database, params: &Value) -> Result<Value, Js
         limit,
     )
     .map_err(internal)?;
+    sessions::normalize_codex_usage_records(id, &mut read.messages);
     Ok(json!({ "session": {
         "messages": read.messages.into_iter().map(sessions::record_to_ui).collect::<Vec<_>>(),
         "compaction": read.compaction,

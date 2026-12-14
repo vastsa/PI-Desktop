@@ -53,7 +53,10 @@ const electron = `data:text/javascript,${encodeURIComponent(`
         audioMuted: false,
         setAudioMuted(muted) { this.audioMuted = muted; },
         setWindowOpenHandler: () => {},
-        session: { setPermissionRequestHandler: () => {} },
+        session: {
+          setPermissionRequestHandler(handler) { this.requestPermission = handler; },
+          setPermissionCheckHandler(handler) { this.checkPermission = handler; },
+        },
       });
       WebContentsView.instances.push(this);
     }
@@ -137,6 +140,34 @@ test("a completed navigation returns its actual page, including redirects", asyn
   };
   const state = await pane.navigateAndWait("https://fixture.invalid/new");
   assert.equal(state.url, "https://fixture.invalid/redirected");
+});
+
+test("the browser partition denies both permission checks and requests", async () => {
+  const { pane, wc } = await loadedPage();
+  try {
+    const origin = "https://fixture.invalid";
+    assert.equal(wc.session.checkPermission(wc, "geolocation", origin), false);
+    let result;
+    wc.session.requestPermission(wc, "geolocation", (granted) => { result = granted; });
+    assert.equal(result, false);
+  } finally {
+    pane.dispose();
+  }
+});
+
+test("top-level redirects apply the same allowed destinations as regular navigation", async () => {
+  const { pane, wc } = await loadedPage();
+  try {
+    const redirected = (url) => {
+      let blocked = false;
+      wc.emit("will-redirect", { url, isMainFrame: true, preventDefault() { blocked = true; } });
+      return blocked;
+    };
+    assert.equal(redirected("https://fixture.invalid/help"), false);
+    assert.equal(redirected("mailto:help@example.test"), true);
+  } finally {
+    pane.dispose();
+  }
 });
 
 test("an invalid target cannot mark the previous document ready", async (t) => {

@@ -88,6 +88,7 @@ test("main process registers update handlers and the auto-check lifecycle", () =
     assert.ok(mainSource.includes(channel), channel);
   }
   assert.match(mainSource, /new AppUpdaterController\(/);
+  assert.match(mainSource, /isolatedWindowsProfile: !storage\.managed \|\| app\.commandLine\.hasSwitch\("user-data-dir"\)/);
   assert.match(mainSource, /isPackaged:\s*!isDevelopmentBuild/);
   assert.match(mainSource, /updater\.startAutoCheck\(\)/);
   assert.match(
@@ -96,6 +97,16 @@ test("main process registers update handlers and the auto-check lifecycle", () =
     "auto-check starts after the first window exists, never on the boot await path",
   );
   assert.match(mainSource, /updater\.dispose\(\)/);
+});
+
+test("Windows trust uses the shared release origin and only the user-facing link adds latest", async () => {
+  const origin = await read("../electron/main/release-origin.ts");
+  const index = await read("../electron/main/index.ts");
+  assert.match(origin, /github\.com\/vastsa\/PI-Desktop\/releases"/);
+  assert.match(index, /import \{ RELEASES_URL \} from "\.\/release-origin"/);
+  assert.match(index, /readWindowsUpdateTrust\(process\.resourcesPath, RELEASES_URL\)/);
+  assert.match(updaterSource, /import \{ RELEASES_URL as RELEASES_BASE_URL \} from "\.\/release-origin"/);
+  assert.match(updaterSource, /RELEASES_URL = RELEASES_BASE_URL \+ "\/latest"/);
 });
 
 test("updater gates delivery mode by platform and delivery policy", () => {
@@ -139,11 +150,6 @@ test("updater gates delivery mode by platform and delivery policy", () => {
     /state\.status === "downloaded"[\s\S]*return this\.state/,
   );
   assert.match(updaterSource, /autoUpdater\.on\("error"/);
-  assert.match(
-    updaterSource,
-    /github\.com\/vastsa\/PI-Desktop\/releases/,
-    "releases fallback URL",
-  );
   assert.match(
     updaterSource,
     /formatChangelogNotes/,

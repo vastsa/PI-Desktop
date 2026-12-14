@@ -1,3 +1,4 @@
+import type { MessageAttachment, MessageUsage } from "@pi-desktop/shared";
 import { redactValue } from "../logger";
 
 export type ExternalSource = "claude-code" | "opencode" | "codex" | "pi";
@@ -17,7 +18,13 @@ export interface ExternalSessionSummary {
    */
   messageCount: number | null;
   filePath: string;
+  archived?: boolean;
+  projectLabel?: string;
+  /** Main-process source coordinates for the read-only Codex importer. */
+  codexSource?: { root: string; providerId?: string; reasoningEffort?: string };
 }
+
+export type ImportedSourceImage = { dataUrl: string } | { path: string; fallbackDataUrl?: string };
 
 export interface ImportedUiMessage {
   id: string;
@@ -25,11 +32,24 @@ export interface ImportedUiMessage {
   content: string;
   createdAt: string;
   status?: string;
+  turnId?: string;
+  sourceItemId?: string;
+  thinking?: string;
+  thinkingDisplayOnly?: boolean;
+  modelId?: string;
+  providerId?: string;
+  reasoningEffort?: string;
+  usage?: MessageUsage;
+  attachments?: MessageAttachment[];
+  /** Codex media awaiting staging into the destination session's scratch directory. */
+  sourceImages?: ImportedSourceImage[];
   toolName?: string;
   toolCallId?: string;
   toolStatus?: string;
   toolArgs?: unknown;
   toolResult?: unknown;
+  toolCompletedAt?: string;
+  toolDurationMs?: number;
   isError?: boolean;
 }
 

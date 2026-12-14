@@ -4,8 +4,8 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
 import { en } from "@pi-desktop/i18n/locales/en";
-import { remoteEn, remoteZh } from "./locales/remote";
-import { lanEn, lanZh } from "./locales/lan";
+import { remoteEn, remoteRu, remoteZh } from "./locales/remote";
+import { lanEn, lanRu, lanZh } from "./locales/lan";
 import { MAC_TRAFFIC_LIGHT_EDGE_DIP } from "@pi-desktop/shared";
 import App from "./App";
 import { ErrorBoundary, RoutePending } from "./features/app/chrome";
@@ -89,6 +89,7 @@ async function startRenderer(): Promise<void> {
       },
       "zh-CN": { remote: remoteZh, lan: lanZh },
       "zh-TW": { remote: remoteZh, lan: lanZh },
+      ru: { remote: remoteRu, lan: lanRu },
     },
     interpolation: { escapeValue: false },
   });

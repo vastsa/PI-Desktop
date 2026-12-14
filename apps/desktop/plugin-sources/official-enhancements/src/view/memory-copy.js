@@ -1,3 +1,5 @@
+import { panelLocale } from "./copy.js";
+
 const en = {
   title: "Memory",
   description: "Keep useful preferences and facts at user or project level.",
@@ -110,8 +112,66 @@ const zh = {
   revision: (value) => `版本 ${value}`,
 };
 
+const ru = {
+  title: "Память",
+  description: "Хранит полезные предпочтения и факты для пользователя или проекта.",
+  enabled: "Использовать память",
+  disabledHint: "Доступ ИИ к памяти отключён. Сохранёнными записями можно управлять ниже.",
+  scopeHeading: "Уровни памяти",
+  user: "Пользователь",
+  project: "Проект",
+  userHint: "Доступно во всех проектах и чатах этого локального профиля PI.",
+  projectHint: "Доступно только в чатах текущего проекта.",
+  aiReadEnabled: "Чтение ассистентом",
+  aiReadHint: "Ассистент сможет искать подходящие записи, когда они нужны.",
+  aiWriteEnabled: "Запись ассистентом",
+  aiWriteHint: "Ассистент сможет по просьбе сохранять, обновлять или забывать факты. История чатов автоматически не разбирается.",
+  privacy: "Записи хранятся на устройстве. При обращении к памяти использованные записи получает выбранная модель. Не сохраняйте пароли и токены.",
+  proposals: "Ожидают подтверждения",
+  proposalHint: "Ассистент может только предлагать записи на уровне пользователя. Подтвердите предложение, чтобы сохранить запись, или отклоните его.",
+  proposalAccept: "Сохранить",
+  proposalReject: "Отклонить",
+  proposalAccepted: "Предложение сохранено.",
+  proposalRejected: "Предложение отклонено.",
+  proposalNone: "Новых предложений нет.",
+  manage: "Управление записями",
+  scope: "Уровень",
+  noProject: "Проект не выбран",
+  currentProject: "Текущий проект",
+  titleLabel: "Название",
+  titleHint: "При повторном сохранении с тем же названием прежняя запись станет неактивной и останется в истории.",
+  content: "Текст записи",
+  add: "Добавить запись",
+  update: "Сохранить изменения",
+  saving: "Сохранение…",
+  cancel: "Отмена",
+  search: "Поиск на этом уровне",
+  empty: "На этом уровне пока нет записей.",
+  noResults: "Подходящих записей нет.",
+  edit: "Редактировать",
+  remove: "Удалить",
+  confirmDelete: "Удалить запись? Она станет неактивной и останется в истории.",
+  confirm: "Подтвердить удаление",
+  manual: "Вручную",
+  ai: "ИИ",
+  refresh: "Обновить",
+  loading: "Загрузка записей…",
+  saved: "Запись сохранена.",
+  deleted: "Запись удалена.",
+  settingsSaved: "Настройки памяти сохранены.",
+  contextChanged: "Проект или чат изменился. Список обновлён, предыдущий черновик очищен.",
+  invalidContent: "Введите текст и убедитесь, что он не превышает ограничение длины.",
+  unavailable: "Снова загрузите папку плагина, чтобы включить память в этой версии.",
+  toolsUnavailable: "Ассистенту недоступны инструменты памяти. Загрузите папку плагина заново и разрешите инструменты агента. Записями по-прежнему можно управлять вручную.",
+  error: "Не удалось выполнить действие с памятью.",
+  count: (count) => "Записей: " + count,
+  revision: (value) => "Версия " + value,
+};
+
+const catalogs = { en, "zh-CN": zh, ru };
+
 export function memoryCopy(locale) {
-  return typeof locale === "string" && locale.toLowerCase().startsWith("zh") ? zh : en;
+  return catalogs[panelLocale(locale)];
 }
 
 const zhErrors = {
@@ -127,9 +187,27 @@ const zhErrors = {
   MEMORY_UNAVAILABLE: "记忆功能不可用。请重新加载插件后重试。",
 };
 
+
+const ruErrors = {
+  MEMORY_CANCELLED: "Действие с памятью отменено.",
+  MEMORY_CAPACITY: "Достигнут предел записей или предложений. Удалите лишние записи или обработайте предложения и повторите попытку.",
+  MEMORY_CONFLICT: "Запись изменилась или дублирует существующую. Обновите список и попробуйте снова.",
+  MEMORY_CONTEXT_CHANGED: "Текущий проект или чат изменился. Обновите список и попробуйте снова.",
+  MEMORY_INVALID_INPUT: "Недопустимые данные. Проверьте содержимое и его длину.",
+  MEMORY_NO_PROJECT: "Этот чат не связан с проектом.",
+  MEMORY_NOT_FOUND: "Записи или предложения больше нет. Обновите список.",
+  MEMORY_STORAGE_INVALID: "Хранилище повреждено или его версия не поддерживается. Исходный файл сохранён.",
+  MEMORY_STORAGE_IO: "Не удалось прочитать или записать данные памяти. Проверьте разрешения папки данных плагина и попробуйте снова.",
+  MEMORY_UNAVAILABLE: "Память недоступна. Загрузите плагин заново и попробуйте снова.",
+};
+
+const errorCatalogs = { "zh-CN": zhErrors, ru: ruErrors };
+
 export function memoryError(locale, error) {
-  const copy = memoryCopy(locale);
-  if (copy === en && error?.message) return error.message;
-  return (copy === zh && Object.hasOwn(zhErrors, error?.code) ? zhErrors[error.code] : null)
+  const language = panelLocale(locale);
+  const copy = catalogs[language];
+  if (language === "en" && error?.message) return error.message;
+  const translatedErrors = errorCatalogs[language];
+  return (translatedErrors && Object.hasOwn(translatedErrors, error?.code) ? translatedErrors[error.code] : null)
     ?? (error?.code ? `${copy.error} (${error.code})` : copy.error);
 }

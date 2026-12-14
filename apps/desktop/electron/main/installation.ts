@@ -12,10 +12,18 @@ installMainProcessErrorHandlers();
 export const isDevelopmentBuild = process.env.PI_DESKTOP_DEV === "1" || !app.isPackaged;
 app.setName(APP_NAME);
 applyDevelopmentUserData(app, isDevelopmentBuild);
-if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 
 // A managed restart inherits the root published for children, not an explicit profile override.
 if (process.argv.includes("--pi-managed-storage")) delete process.env.PI_DESKTOP_DATA_DIR;
+if (process.platform === "win32") {
+  if (isDevelopmentBuild) {
+    app.setAppUserModelId(APP_ID + ".dev");
+  } else if (process.env.PI_DESKTOP_DATA_DIR?.trim() || app.commandLine.hasSwitch("user-data-dir")) {
+    app.setAppUserModelId(APP_ID + ".isolated");
+  } else {
+    app.setAppUserModelId(APP_ID);
+  }
+}
 export const singleInstanceRequired = !process.env.PI_DESKTOP_DATA_DIR;
 export const hasSingleInstanceLock = singleInstanceRequired ? app.requestSingleInstanceLock() : true;
 export const defaultDataDir = desktopDataDir(isDevelopmentBuild);

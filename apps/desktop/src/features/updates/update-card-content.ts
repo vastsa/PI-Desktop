@@ -1,4 +1,5 @@
 import en from "./content/en";
+import ru from "./content/ru";
 import zhCN from "./content/zh-CN";
 import type { UpdateCard } from "./update-card-model";
 
@@ -114,6 +115,7 @@ export const RELEASE_UPDATE_CARDS: readonly UpdateCardRelease[] = [
 const CONTENT: Record<string, Record<string, UpdateCardLocaleCopy>> = {
   "0.25.0-beta.3": {
     en,
+    ru,
     "zh-CN": zhCN,
   },
 };

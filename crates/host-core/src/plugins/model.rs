@@ -114,16 +114,15 @@ pub struct PluginDisplayI18n {
     pub safety_notes: Option<String>,
 }
 
-/// Locale id → display strings. Plugins ship `en` plus `zh-CN`; other keys are
-/// kept but never selected, so a manifest may carry more than the contract
-/// requires without the host having to understand them.
+/// Locale id → display strings. Plugins can ship English, Simplified Chinese
+/// and Russian. Unknown keys are kept but never selected.
 pub type PluginI18nMap = std::collections::BTreeMap<String, PluginDisplayI18n>;
 
 /// Which entry of a [`PluginI18nMap`] a shell locale reads.
 ///
-/// Mirrors `resolvePluginLocalizedString` in `@pi-desktop/plugin-sdk`: every
-/// Chinese shell locale reads `zh-CN`, everything else reads `en`. Plugins are
-/// not required to translate themselves into every shipped shell locale, so
+/// Mirrors `resolvePluginLocalizedString` in `@pi-desktop/plugin-sdk`.
+/// Simplified Chinese and Russian read their respective entries when present.
+/// Plugins are not required to translate themselves into every shell locale, so
 /// `zh-TW` deliberately reads English rather than half a `zh-CN` guess
 /// (ADR 0182).
 pub(crate) fn plugin_display_locale(locale: &str) -> &'static str {
@@ -135,7 +134,9 @@ pub(crate) fn plugin_display_locale(locale: &str) -> &'static str {
         || lower.starts_with("zh-hans-")
         || lower == "zh-sg"
         || lower.starts_with("zh-sg-");
-    if simplified_chinese {
+    if lower == "ru" || lower.starts_with("ru-") {
+        "ru"
+    } else if simplified_chinese {
         "zh-CN"
     } else {
         "en"

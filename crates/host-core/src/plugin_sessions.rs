@@ -278,6 +278,10 @@ fn parse_message(
     Ok(UiMessage {
         output_truncated: None,
         id: Uuid::new_v4().to_string(),
+        turn_id: None,
+        source_item_id: None,
+        thinking_display_only: None,
+        reasoning_effort: None,
         role: role.to_string(),
         content: input.content.clone(),
         command: None,
@@ -1339,16 +1343,16 @@ pub fn delete(
     // second copy of it or an `All` delete would match zero rows.
     let changed = if mode == "purge" {
         match scope {
-            SessionScope::Own => db.conn().execute(
+            SessionScope::Own => usize::from(sessions::delete_session_where(
+                db,
                 "DELETE FROM sessions WHERE id = ?1 AND EXISTS (
                     SELECT 1 FROM session_import_origins
                     WHERE session_id = ?1 AND plugin_id = ?2
                  )",
+                &session_id,
                 params![session_id, plugin_id],
-            )?,
-            SessionScope::All => db
-                .conn()
-                .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?,
+            )?),
+            SessionScope::All => usize::from(sessions::delete_session(db, &session_id)?),
         }
     } else {
         match scope {
@@ -1368,9 +1372,6 @@ pub fn delete(
     };
     if changed == 0 {
         return Err(not_found("session not found"));
-    }
-    if mode == "purge" {
-        transcripts::remove_session_files(db.data_dir(), &session_id);
     }
     Ok(json!({ "deleted": true }))
 }

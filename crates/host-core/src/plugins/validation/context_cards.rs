@@ -52,7 +52,12 @@ pub(super) fn validate(map: &Map<String, Value>, manifest: &PluginManifest) -> R
             })
             || !(title(label)
                 || label.as_object().is_some_and(|labels| {
-                    labels.len() == 2 && title(&label["en"]) && title(&label["zh-CN"])
+                    labels
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "en" | "zh-CN" | "ru"))
+                        && title(&label["en"])
+                        && title(&label["zh-CN"])
+                        && labels.get("ru").is_none_or(title)
                 }))
             || group
                 .get("previewCount")

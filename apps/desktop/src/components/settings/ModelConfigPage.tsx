@@ -12,12 +12,14 @@ import { useTranslation } from "react-i18next";
 import {
   isImageOnlyChatModel,
   vendorAccountImageCandidates,
+  type AppSettings,
   type ImageGenerationBinding,
   type ModelBinding,
   type ModelInfo,
   type ProviderPublic,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../../stores/app-store";
+import { persistAppSettings } from "../../lib/persist-app-settings";
 import { api } from "../../lib/api";
 import { useRowBusy } from "../../hooks/use-row-busy";
 import { Button } from "../ui";
@@ -206,13 +208,10 @@ export function ModelConfigPage() {
             ({ modelId }) => sameWireId(modelId, settings.defaultModelId ?? ""),
           );
         if (!keepsCurrentDefault && firstModelId) {
-          const nextSettings = {
-            ...settings,
+          await persistAppSettings({
             defaultProviderId: saved.id,
             defaultModelId: firstModelId,
-          };
-          await api.setSettings(nextSettings);
-          useAppStore.setState({ settings: nextSettings });
+          });
         }
         showToast(t("settings.pluginProviderKeySaved"), { variant: "success" });
       } else if (imageModelIds !== undefined) {
@@ -226,10 +225,7 @@ export function ModelConfigPage() {
             (!imageModelIds.some((id) => sameWireId(id, current.imageGeneration?.modelId ?? "")) ||
               !models.some((model) => sameWireId(model.id, current.imageGeneration?.modelId ?? ""))),
         );
-        const nextSettings = {
-          ...current,
-          ...plan,
-        };
+        const nextSettings: Partial<AppSettings> = { ...plan };
         // The image bindings this save writes are `plan.imageGenerationModels`,
         // so the new marking is judged from post-save state — never from the
         // pre-save `imageGenerationCandidates` memo, which cannot see what this
@@ -257,8 +253,7 @@ export function ModelConfigPage() {
             nextSettings.defaultModelId = replacement.modelId;
           }
         }
-        await api.setSettings(nextSettings);
-        useAppStore.setState({ settings: nextSettings });
+        await persistAppSettings(nextSettings);
         showToast(t(editingProvider ? "settings.providerUpdated" : "settings.providerSaved"), {
           variant: "success",
         });
@@ -274,8 +269,7 @@ export function ModelConfigPage() {
             ({ modelId }) => sameWireId(modelId, settings.defaultModelId ?? ""),
           );
         if (!keepsCurrentDefault && firstModelId) {
-          await api.setSettings({
-            ...settings,
+          await persistAppSettings({
             defaultProviderId: saved.id,
             defaultModelId: firstModelId ?? "",
           });
@@ -317,9 +311,7 @@ export function ModelConfigPage() {
         showToast(t("settings.imageModelSaveFailed"), { variant: "error" });
         return;
       }
-      const nextSettings = { ...current, imageGeneration: binding };
-      await api.setSettings(nextSettings);
-      useAppStore.setState({ settings: nextSettings });
+      await persistAppSettings({ imageGeneration: binding });
       showToast(t("settings.imageModelSelected"), { variant: "success" });
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), {

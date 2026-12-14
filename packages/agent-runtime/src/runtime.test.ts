@@ -5966,6 +5966,38 @@ describe("DesktopAgentRuntime thinking configuration", () => {
     await runtime.dispose();
   });
 
+  it("omits display-only imported thinking when rebuilding Pi history", async () => {
+    const createdAt = new Date().toISOString();
+    const runtime = createRuntime({
+      history: [
+        {
+          id: "imported-reasoning",
+          role: "assistant",
+          content: "",
+          thinking: "Visible imported reasoning",
+          thinkingDisplayOnly: true,
+          createdAt,
+          status: "complete",
+        },
+        {
+          id: "imported-answer",
+          role: "assistant",
+          content: "Imported answer",
+          thinking: "Also visible in the transcript",
+          thinkingDisplayOnly: true,
+          createdAt,
+          status: "complete",
+        },
+      ],
+    });
+    const assistant = (runtime as any).agent.state.messages
+      .filter((message: any) => message.role === "assistant");
+    expect(assistant.map((message: any) => message.content)).toEqual([
+      [{ type: "text", text: "Imported answer" }],
+    ]);
+    await runtime.dispose();
+  });
+
   it("stamps reasoning_content only for DeepSeek-compatible Completions history", async () => {
     const runtime = createRuntime({
       provider: {

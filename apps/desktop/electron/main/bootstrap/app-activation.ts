@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { hasCodexImportArgument } from "../importers/codex-import-command";
 
 export type ApplicationActivationDependencies = {
   restoreMainWindow: () => void;
@@ -19,7 +20,9 @@ export function registerApplicationActivation({
   // Launching PI-Desktop again is a request to see the app that is already
   // running, not to start another process. Electron hands that launch to the
   // lock holder, so the visible result matches the tray's Show action.
-  app.on("second-instance", restoreMainWindow);
+  app.on("second-instance", (_event, argv) => {
+    if (!hasCodexImportArgument(argv)) restoreMainWindow();
+  });
 
   // macOS can activate the app without emitting `activate` (Cmd+Tab, App
   // Exposé, and Spotlight). Restore only when no window is visible, so opening

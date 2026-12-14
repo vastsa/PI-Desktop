@@ -15,6 +15,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { formatToolDuration } from "../lib/tool-display";
+import { formatSessionPeriod } from "../lib/session-timing";
 import { TooltipButton } from "./ui";
 import {
   aggregateToolTokenUsage,
@@ -56,7 +57,7 @@ export function ContextUsageInspector({
   responseOutputEstimated?: boolean;
   compactedContextTokens?: number;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const panelId = useId();
   // The transcript shows one row per compaction; the inspector adds what those
   // rows cannot — how much of the model context the newest summary occupies.
@@ -122,28 +123,20 @@ export function ContextUsageInspector({
     usage.inputTokens,
     usage.cacheReadTokens,
   );
-  const formatTimingValue = (durationMs?: number, percent?: number) => {
+  const sessionPeriod = open && session
+    ? formatSessionPeriod(session.createdAt, session.updatedAt, i18n.resolvedLanguage ?? i18n.language)
+    : undefined;
+  const formatTimingValue = (durationMs?: number) => {
     if (sessionTiming.historyStatus === "loading") return "…";
     if (sessionTiming.historyStatus === "error" || durationMs === undefined) {
       return t("chat.usageTimingUnavailable");
     }
-    return `${formatToolDuration(durationMs / 1_000)}${
-      percent === undefined ? "" : ` · ${percent}%`
-    }`;
+    return formatToolDuration(durationMs / 1_000);
   };
   const timingBreakdown = sessionTiming.breakdown;
-  const networkRequestValue = formatTimingValue(
-    timingBreakdown?.networkRequestMs,
-    timingBreakdown?.networkRequestPercent,
-  );
-  const modelResponseValue = formatTimingValue(
-    timingBreakdown?.modelResponseMs,
-    timingBreakdown?.modelResponsePercent,
-  );
-  const toolCallValue = formatTimingValue(
-    timingBreakdown?.toolCallMs,
-    timingBreakdown?.toolCallPercent,
-  );
+  const networkRequestValue = formatTimingValue(timingBreakdown?.networkRequestMs);
+  const modelResponseValue = formatTimingValue(timingBreakdown?.modelResponseMs);
+  const toolCallValue = formatTimingValue(timingBreakdown?.toolCallMs);
   const toolRows = aggregateToolTokenUsage(tools);
   const toolTotal = toolRows.reduce(
     (total, row) => total + row.totalTokens,
@@ -372,13 +365,11 @@ export function ContextUsageInspector({
         turnUsage={turnUsage}
         refreshKey={`${session?.updatedAt ?? ""}:${isSessionRunning}:${turnUsage.totalTokens}:${turnUsage.cost?.total ?? ""}`}
       />
-      {sessionTiming.timing ? (
+      {sessionPeriod ? (
         <div className="context-inspector-kpis">
           <div>
             <span>{t("chat.usageSessionTime")}</span>
-            <strong>
-              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}
-            </strong>
+            <strong>{sessionPeriod}</strong>
           </div>
         </div>
       ) : null}

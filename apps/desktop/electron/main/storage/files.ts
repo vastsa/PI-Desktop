@@ -4,7 +4,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { StorageProgress } from "@pi-desktop/shared";
-import { STORAGE_PREFERENCE_FILE, type StorageRoots } from "./preferences";
+import { STORAGE_PREFERENCE_FILE, type StorageBackup, type StorageRoots } from "./preferences";
 import { storageLinkTypes } from "./link-types";
 
 // Profile contents are physical files, including user-owned .asar archives.
@@ -233,19 +233,52 @@ export async function cacheSize(roots: StorageRoots): Promise<number> {
 export async function clearCaches(roots: StorageRoots): Promise<void> {
   for (const path of await safeCachePaths(roots)) await rm(path, { recursive: true, force: true });
 }
-export async function removeBackups(backups: StorageRoots[], active: StorageRoots, anchor: string): Promise<void> {
+async function backupDirectoryIdentity(path: string): Promise<string | null> {
+  const info = await optionalStat(path);
+  if (!info) return null;
+  const directory = await lstat(path, { bigint: true });
+  if (!directory.isDirectory() || directory.isSymbolicLink()) {
+    throw new Error("Backup directory changed identity.");
+  }
+  return directory.ino === 0n ? null : `${directory.dev}:${directory.ino}`;
+}
+
+export async function recordStorageBackup(roots: StorageRoots): Promise<StorageBackup> {
+  const paths = { data: await canonicalPath(roots.data), browser: await canonicalPath(roots.browser) };
+  return {
+    ...paths,
+    identities: {
+      data: await backupDirectoryIdentity(paths.data),
+      browser: await backupDirectoryIdentity(paths.browser),
+    },
+  };
+}
+
+export async function removeBackups(backups: StorageBackup[], active: StorageRoots, anchor: string): Promise<void> {
   const canonicalActive = [await canonicalPath(active.data), await canonicalPath(active.browser)];
   const canonicalAnchor = await realpath(anchor);
-  const targets: Array<{ path: string; anchor: boolean }> = [];
+  const targets: Array<{ path: string; anchor: boolean; identity: string }> = [];
   // Preflight the entire plan before deleting a single entry.
-  for (const backup of backups) for (const path of [backup.data, backup.browser]) {
-    if (!(await optionalStat(path))) continue;
+  for (const backup of backups) for (const kind of ["data", "browser"] as const) {
+    const path = backup[kind];
+    const info = await optionalStat(path);
+    if (!info) continue;
     const canonical = await realpath(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || relative(canonical, resolve(path)) !== "") {
+      throw new Error("Backup directory changed identity.");
+    }
     if (canonicalActive.some((root) => contains(canonical, root) || contains(root, canonical))) throw new Error("Backup overlaps active storage.");
     if (canonical !== canonicalAnchor && contains(canonical, canonicalAnchor)) throw new Error("Backup overlaps installation preferences.");
-    targets.push({ path, anchor: canonical === canonicalAnchor });
+    const identity = await backupDirectoryIdentity(path);
+    if (identity === null || (backup.identities && backup.identities[kind] !== identity)) {
+      throw new Error("Backup directory changed identity.");
+    }
+    targets.push({ path: canonical, anchor: canonical === canonicalAnchor, identity });
   }
   for (const target of targets) {
+    const identity = await backupDirectoryIdentity(target.path);
+    if (identity === null) continue;
+    if (identity !== target.identity) throw new Error("Backup directory changed identity.");
     if (target.anchor) {
       // Keep the stable installation lock and bootstrap preference when removing the original Chromium profile.
       for (const name of await readdir(target.path)) if (!excluded(name)) await rm(join(target.path, name), { recursive: true, force: true });

@@ -490,13 +490,13 @@ async fn market_cancel_disconnects_a_stalled_http_download_for_the_matching_id()
             .unwrap(),
         json!({ "id": ID, "cancelled": true })
     );
-    assert_eq!(
-        timeout(DEADLINE, mirror.read(&mut byte))
-            .await
-            .expect("matching cancel should disconnect the HTTP client")
-            .unwrap(),
-        0
-    );
+    let disconnect = timeout(DEADLINE, mirror.read(&mut byte))
+        .await
+        .expect("matching cancel should disconnect the HTTP client");
+    match disconnect {
+        Ok(read) => assert_eq!(read, 0),
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+    }
     let error = timeout(DEADLINE, install)
         .await
         .expect("matching cancel should finish the install RPC")

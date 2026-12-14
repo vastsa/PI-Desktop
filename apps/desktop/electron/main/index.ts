@@ -47,6 +47,8 @@ import {
 } from "./models-dev-catalog";
 import { VendorOAuth } from "./oauth";
 import { AppUpdaterController } from "./updater";
+import { RELEASES_URL } from "./release-origin";
+import { readWindowsUpdateTrust } from "./windows-update";
 import {
   WINDOW_MIN_HEIGHT,
   WINDOW_MIN_WIDTH,
@@ -251,10 +253,22 @@ const inflightCheckpointer = new InflightCheckpointer(async (checkpoint) => {
   );
 });
 
+const windowsUpdateTrust = process.platform === "win32" && !isDevelopmentBuild
+  ? readWindowsUpdateTrust(process.resourcesPath, RELEASES_URL)
+  : undefined;
 const updater = new AppUpdaterController({
   logger,
   send: sendToRenderer,
   currentVersion: APP_VERSION,
+  isolatedWindowsProfile: !storage.managed || app.commandLine.hasSwitch("user-data-dir"),
+  signedWindows: windowsUpdateTrust ? {
+    trust: windowsUpdateTrust,
+    tempDir: app.getPath("temp"),
+    executable: process.execPath,
+    dataDir,
+    installerScript: join(process.resourcesPath, "install-verified-update.ps1"),
+    canInstall: () => !mainState.quitting && activeTurns.size === 0 && scheduledRunsBySession.size === 0,
+  } : undefined,
   isPackaged: !isDevelopmentBuild,
   getLocale: () => mainState.updaterLocale,
   readUpdateSettings: async () => {
@@ -1223,6 +1237,7 @@ registerShutdownHandlers({
   getSidecar,
   getMcpControl: () => mainState.mcpControl,
   activeTurns,
+  lockAbortReason,
   persistenceOutbox,
   inflightCheckpointer,
   flushEventPersistence: eventPersistence.flush,

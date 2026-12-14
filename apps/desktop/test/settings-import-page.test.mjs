@@ -23,7 +23,7 @@ function cssRule(selector) {
   return styles.slice(from, styles.indexOf("}", from));
 }
 
-test("settings no longer exposes a standalone import or session-import destination", () => {
+test("settings does not expose a standalone import destination", () => {
   assert.doesNotMatch(settingsSearch, /id: "import"/);
   assert.doesNotMatch(settingsPage, /ImportSection|tab === "import"/);
   assert.doesNotMatch(read("../src/features/settings/import-page.tsx"), /SessionImportPanel/);

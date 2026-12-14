@@ -1,5 +1,5 @@
 diff --git a/main.js b/main.js
-index 1ec3817..1911c0c 100644
+index f560e4a10..2eca7dd81 100644
 --- a/main.js
 +++ b/main.js
 @@ -826,6 +826,10 @@ function runGit(rootPath, binary, args, { maxBytes, timeoutMs = GIT_TIMEOUT_MS }
@@ -11,9 +11,34 @@ index 1ec3817..1911c0c 100644
 +      child.stdout?.destroy?.();
 +      child.stderr?.destroy?.();
      }, timeoutMs);
- 
+
      child.stdout?.on("data", (chunk) => {
-@@ -3055,6 +3059,7 @@ function assertValidName(rawName) {
+@@ -2998,13 +3002,22 @@ async function handleWrite(payload) {
+     throw fail("READ_ONLY", "workbook preview is read-only");
+   }
+
+-  const text = typeof payload?.text === "string" ? payload.text : "";
++  if (typeof payload?.text !== "string") {
++    throw fail("INVALID_CONTENT", "file text is required");
++  }
++  const { text } = payload;
+   if (Buffer.byteLength(text, "utf8") > MAX_WRITE_BYTES) {
+     throw fail("TOO_LARGE", "content exceeds the 8 MiB write limit");
+   }
+
+-  const stat = await fs.stat(abs).catch(() => null);
++  const stat = await fs.stat(abs).catch((error) => {
++    if (error?.code !== "ENOENT") throw error;
++    return null;
++  });
+   if (stat?.isDirectory()) throw fail("INVALID_PATH", "path is a directory");
++  if (!stat && typeof payload?.expectedMtimeMs === "number") {
++    throw fail("NOT_FOUND", "the file was removed or moved before saving");
++  }
+
+   // 乐观锁：编辑器之外的改动绝不静默覆盖。
+   if (stat && typeof payload?.expectedMtimeMs === "number") {
+@@ -3055,6 +3068,7 @@ function assertValidName(rawName) {
    const name = rawName.trim();
    if (!name || name === "." || name === "..") throw fail("INVALID_NAME", "invalid name");
    if (/[\\/:*?"<>|\x00-\x1f]/.test(name)) throw fail("INVALID_NAME", "name contains an illegal character");

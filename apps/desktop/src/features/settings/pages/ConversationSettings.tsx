@@ -16,6 +16,7 @@ import {
   AutoCollapseSettledGroupsRow,
   AutoCollapseThinkingRow,
 } from "../../../components/settings/TranscriptFoldingRows";
+import { CodexChatImportSection } from "../imports/CodexChatImportSection";
 import {
   ContextUsageDisplayRow,
   LargePasteThresholdRow,
@@ -89,6 +90,8 @@ export function ConversationSettings({
         <LargePasteThresholdRow settings={settings} saveSettings={saveSettings} />
         <LinkOpenTargetRow settings={settings} saveSettings={saveSettings} />
       </SettingsCard>
+
+      <CodexChatImportSection />
     </div>
   );
 }

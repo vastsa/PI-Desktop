@@ -825,9 +825,18 @@ describe("native fork children", () => {
       await expect.poll(() => service.status(child.id).status.isRunning).toBe(false);
       const after = readFileSync(childPath, "utf8");
       expect(after.startsWith(childBytes)).toBe(true);
-      expect(after.match(/follow-up/g)).toHaveLength(1);
-      expect(after.match(/fixture reply/g)).toHaveLength(1);
       const reopened = SessionManager.open(childPath);
+      // Pi can repeat the prompt in a model-facing system entry. Count the
+      // actual conversation records, including any off-branch duplicates.
+      const conversation = reopened.getEntries()
+        .filter((entry) => entry.type === "message")
+        .map((entry) => entry.message)
+        .filter((message) => message.role === "user" || message.role === "assistant");
+      expect(conversation).toMatchObject([
+        { role: "user", content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: [{ type: "text", text: "follow-up" }] },
+        { role: "assistant", content: [{ type: "text", text: "fixture reply" }] },
+      ]);
       const branch = reopened.getBranch().filter((entry) => entry.type === "message");
       const visibleBranch = branch.filter((entry) => entry.message.role !== "system");
       expect(visibleBranch.map((entry) => entry.message.role)).toEqual(["user", "user", "assistant"]);

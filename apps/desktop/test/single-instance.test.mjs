@@ -59,7 +59,7 @@ async function launchInstallation(t, { override, development = false, managed = 
       setName: (name) => calls.push(["name", name]),
       getPath: () => join(root, "appData"),
       setPath: (...args) => calls.push(["path", ...args]),
-      setAppUserModelId: () => {},
+      setAppUserModelId: (id) => calls.push(["appId", id]),
       requestSingleInstanceLock: () => { calls.push(["lock"]); return ownsLock; },
       quit: () => calls.push(["quit"]),
       exit: (code) => calls.push(["exit", code]),
@@ -74,6 +74,24 @@ async function launchInstallation(t, { override, development = false, managed = 
   const installation = require(entry);
   return { installation, calls, storageCalls, harness, finishStorage };
 }
+
+test("an installed Windows app and its shortcut share the production App ID", { skip: process.platform !== "win32" }, async (t) => {
+  const { calls, finishStorage } = await launchInstallation(t);
+  finishStorage();
+  assert.ok(calls.some(([kind, id]) => kind === "appId" && id === "net.aiuo.pi-desktop"));
+});
+
+test("development Windows sessions have a separate shell identity", { skip: process.platform !== "win32" }, async (t) => {
+  const { calls, finishStorage } = await launchInstallation(t, { development: true });
+  finishStorage();
+  assert.ok(calls.some(([kind, id]) => kind === "appId" && id === "net.aiuo.pi-desktop.dev"));
+});
+
+test("isolated Windows profiles do not reuse the installed shell identity", { skip: process.platform !== "win32" }, async (t) => {
+  const { calls, finishStorage } = await launchInstallation(t, { override: join(tmpdir(), "isolated-profile") });
+  finishStorage();
+  assert.ok(calls.some(([kind, id]) => kind === "appId" && id === "net.aiuo.pi-desktop.isolated"));
+});
 
 test("the single-instance lock is taken before anything touches the data directory", () => {
   // Electron keeps the lock under `userData`, which is derived from the app

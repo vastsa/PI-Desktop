@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ComputerAction, ComputerCursorEvent, ComputerGrantView, ComputerNode } from "@pi-desktop/shared";
 
 import { runComputerLoop, type ComputerLoopDeps } from "./loop.js";
@@ -196,6 +196,19 @@ describe("runComputerLoop", () => {
     expect(result.errorCode).toBe("COMPUTER_SECURE_INPUT_REFUSED");
   });
 
+  it("reports an already expired grant before requesting a model decision", async () => {
+    const h = harness([], {
+      observe: () => { throw coded("COMPUTER_GRANT_EXPIRED"); },
+    });
+
+    const result = await runComputerLoop({ instruction: "describe the window", observeOnly: true }, h.deps);
+
+    expect(result.outcome).toBe("expired");
+    expect(result.summary).toContain("grant expired");
+    expect(h.decisions).toBe(0);
+    expect(h.acted).toEqual([]);
+  });
+
   it("draws the cursor around each action and hides it at the end", async () => {
     const h = harness([
       '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}',
@@ -211,6 +224,32 @@ describe("runComputerLoop", () => {
     // The drawn point is the element's centre, in screen coordinates.
     expect(move).toMatchObject({ x: 190, y: 212 });
   });
+
+  it.each(["show", "move", "press", "hide"] as const)(
+    "keeps a successful action successful if the cursor overlay fails to %s",
+    async (brokenEvent) => {
+      const h = harness([
+        '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}',
+        '{"kind":"done","summary":"saved"}',
+      ]);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const result = await runComputerLoop({ instruction: "save the document" }, {
+          ...h.deps,
+          onCursor(event) {
+            if (event.kind === brokenEvent) throw new Error("overlay window unavailable");
+          },
+        });
+
+        expect(h.acted).toHaveLength(1);
+        expect(result.outcome).toBe("done");
+        expect(result.steps).toEqual([{ index: 0, action: "click", ok: true, target: "Save" }]);
+        expect(warn).toHaveBeenCalledOnce();
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   it("switches to another window without spending an action", async () => {
     const asked: (string | undefined)[] = [];

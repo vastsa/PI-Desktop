@@ -3019,13 +3019,22 @@ async function handleWrite(payload) {
     throw fail("READ_ONLY", "workbook preview is read-only");
   }
 
-  const text = typeof payload?.text === "string" ? payload.text : "";
+  if (typeof payload?.text !== "string") {
+    throw fail("INVALID_CONTENT", "file text is required");
+  }
+  const { text } = payload;
   if (Buffer.byteLength(text, "utf8") > MAX_WRITE_BYTES) {
     throw fail("TOO_LARGE", "content exceeds the 8 MiB write limit");
   }
 
-  const stat = await fs.stat(abs).catch(() => null);
+  const stat = await fs.stat(abs).catch((error) => {
+    if (error?.code !== "ENOENT") throw error;
+    return null;
+  });
   if (stat?.isDirectory()) throw fail("INVALID_PATH", "path is a directory");
+  if (!stat && typeof payload?.expectedMtimeMs === "number") {
+    throw fail("NOT_FOUND", "the file was removed or moved before saving");
+  }
 
   // 乐观锁：编辑器之外的改动绝不静默覆盖。
   if (stat && typeof payload?.expectedMtimeMs === "number") {

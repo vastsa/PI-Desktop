@@ -6,8 +6,9 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use crate::db::Database;
+use crate::transcripts::MessageRecord;
 
-const TOKENS: [&str; 6] = [
+pub(super) const TOKENS: [&str; 6] = [
     "inputTokens",
     "outputTokens",
     "cacheReadTokens",
@@ -16,6 +17,41 @@ const TOKENS: [&str; 6] = [
     "totalTokens",
 ];
 const COSTS: [&str; 5] = ["input", "output", "cacheRead", "cacheWrite", "total"];
+
+/// Legacy Codex imports included cache reads in their input counter. Normalize
+/// only the unambiguous old shape before exposing or copying those records.
+pub(crate) fn normalize_codex_usage_records(session_id: &str, records: &mut [MessageRecord]) {
+    if !session_id.starts_with("import-codex-") {
+        return;
+    }
+    for usage in records
+        .iter_mut()
+        .filter_map(|record| record.meta.as_mut()?.get_mut("usage")?.as_object_mut())
+    {
+        if usage.keys().any(|key| !TOKENS.contains(&key.as_str())) {
+            continue;
+        }
+        let token = |key| usage.get(key).and_then(Value::as_i64);
+        let (Some(input), Some(output), Some(cached)) = (
+            token("inputTokens"),
+            token("outputTokens"),
+            token("cacheReadTokens"),
+        ) else {
+            continue;
+        };
+        let Some(total) = input.checked_add(output) else {
+            continue;
+        };
+        if cached > 0
+            && cached <= input
+            && token("cacheWriteTokens").unwrap_or(0) == 0
+            && token("totalTokens").unwrap_or(total) == total
+        {
+            usage.insert("inputTokens".into(), json!(input - cached));
+            usage.insert("totalTokens".into(), json!(total));
+        }
+    }
+}
 
 fn operations(usage: &Value) -> Vec<Value> {
     if let Some(records) = usage

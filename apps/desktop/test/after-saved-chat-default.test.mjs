@@ -13,7 +13,7 @@
  *
  * The `afterSaved` closure is extracted verbatim from the component source,
  * executed with the real `planImageGenerationDefaults` and shared helpers, and
- * captures the save result through `api.getSettings`/`api.setSettings` stand-ins
+ * captures the stored result through the settings read and patch-write boundaries
  * — the same harness the review ran by hand.
  */
 import assert from "node:assert/strict";
@@ -67,14 +67,10 @@ const runAfterSaved = async (over = {}) => {
     pluginCatalogSetup: null,
     editingProvider: over.editingProvider ?? { id: "p" },
     copyDraft: null,
-    api: {
-      getSettings: async () => savedSettings,
-      setSettings: async (next) => {
-        savedBodies.push(next);
-        return next;
-      },
+    api: { getSettings: async () => savedSettings },
+    persistAppSettings: async (patch) => {
+      savedBodies.push({ ...savedSettings, ...patch });
     },
-    useAppStore: { setState() {} },
     showToast() {},
     t: (key) => key,
     setSetupFor() {},

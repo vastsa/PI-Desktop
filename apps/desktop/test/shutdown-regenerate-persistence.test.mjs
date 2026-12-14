@@ -93,7 +93,7 @@ test(`quit settles a regenerated branch when the host is ${outcome}`, async (t) 
     hasSingleInstanceLock: true, state,
     getHost: () => host,
     getSidecar: () => ({ dispose: async () => { sidecarStopped.resolve(); } }),
-    getMcpControl: () => null, activeTurns, persistenceOutbox: outbox,
+    getMcpControl: () => null, activeTurns, lockAbortReason() {}, persistenceOutbox: outbox,
     inflightCheckpointer: checkpoint,
     flushEventPersistence: () => persistence.flush(),
     pluginPanels: { closeAll: async () => {} },

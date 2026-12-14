@@ -208,7 +208,13 @@ export function createSessionSlice({
     refreshSessions: async (options) => {
       const previousSessions = get().sessions;
       const sessions = await refreshSessionList();
-      if (options?.revealImportedProjects) {
+      if (options?.importedSessionIds?.length) {
+        const importedIds = new Set(options.importedSessionIds);
+        const paths = sessions.sessions.flatMap((session) =>
+          importedIds.has(session.id) && !isRemoteSession(session) && session.projectPath ? [session.projectPath] : [],
+        );
+        get().showImportedProjects(paths);
+      } else if (options?.revealImportedProjects) {
         get().restoreProjects(
           projectPathsForNewSessions(previousSessions, sessions.sessions),
         );

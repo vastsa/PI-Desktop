@@ -212,12 +212,31 @@ export interface ImportCandidate {
   updatedAt: string;
   /** null when the source file was too large to scan without sampling. */
   messageCount: number | null;
+  archived?: boolean;
+  projectLabel?: string | null;
+}
+
+export interface ImportSelection {
+  source: ImportSource;
+  externalId: string;
+  targetProjectPath?: string | null;
+}
+
+export interface ImportResultEntry {
+  source: ImportSource;
+  externalId: string;
+  sessionId?: string;
+  status: "imported" | "skipped" | "failed";
+  code?: string;
+  missingAttachments?: number;
+  attachmentWarnings?: { missing: number; unsupported: number; unreadable: number };
 }
 
 export interface ImportRunResult {
   imported: number;
   skipped: number;
   failed: number;
+  entries?: ImportResultEntry[];
 }
 
 // --- External skill / MCP scan-and-import ---------------------------------
@@ -516,7 +535,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
   };
 }
 
-export function validateSettingsWrite(settings: AppSettings): AppSettings {
+export function validateSettingsWrite<T extends Partial<AppSettings>>(settings: T): T {
   if (
     settings.thinkingDisplayMode !== undefined &&
     settings.thinkingDisplayMode !== "detailed" &&
@@ -967,7 +986,7 @@ export const api = {
       truncated?: Partial<Record<ImportSource, number>>;
     }>(IPC.invoke.sessionImportScan),
 
-  runImportSessions: (items: ImportCandidate[]) =>
+  runImportSessions: (items: ImportSelection[]) =>
     invoke<ImportRunResult>(IPC.invoke.sessionImportRun, items),
   scanImportModelConfigs: () =>
     invoke<{ providers: ModelConfigImportCandidate[] }>(
@@ -984,7 +1003,7 @@ export const api = {
     invoke<void>(IPC.invoke.storageClearCache, input),
   removeStorageBackup: (input: { language: string }) =>
     invoke<void>(IPC.invoke.storageRemoveBackup, input),
-  setSettings: (settings: AppSettings) =>
+  setSettings: (settings: Partial<AppSettings>) =>
     invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
@@ -2225,6 +2244,7 @@ export const api = {
       pluginId?: string;
       projectPath?: string | null;
       selectSessionId?: string;
+      importedSessionIds?: string[];
       /**
        * The one session whose transcript changed. A plugin message write names
        * it so the shell can repaint an already open transcript (ADR 0339).
@@ -2240,6 +2260,7 @@ export const api = {
           pluginId?: string;
           projectPath?: string | null;
           selectSessionId?: string;
+          importedSessionIds?: string[];
           sessionId?: string;
         },
       ),

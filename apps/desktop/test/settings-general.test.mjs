@@ -374,7 +374,7 @@ test("model configuration lists AI services and vendor accounts together", () =>
   assert.match(vendorAccountDialogSource, /modelId: persisted\[0\]\.id/);
   assert.match(vendorAccountsHookSource, /providerIsReady/);
   assert.match(vendorAccountsHookSource, /defaultProviderId: next\?\.id \?\? ""/);
-  assert.match(vendorAccountsHookSource, /useAppStore\.setState\(\{ settings: nextSettings \}\)/);
+  assert.match(vendorAccountsHookSource, /persistAppSettings\(\(current\) =>/);
   assert.match(serviceChooserSource, /existing accounts do not disable a\s+vendor/);
   assert.match(serviceChooserSource, /vendors\.map/);
 });

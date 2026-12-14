@@ -71,6 +71,50 @@ fn delete_removes_one_nonuser_or_the_selected_user_turn_and_is_retry_safe() {
 }
 
 #[test]
+fn failed_delete_leaves_the_transcript_and_index_unchanged() {
+    let (_dir, db, session) = fixture();
+    stopped_turn(
+        &db,
+        &session,
+        &[
+            message("prompt", "user", "keep"),
+            message("reply", "assistant", "retry deletion"),
+        ],
+    );
+    let path = transcripts::transcript_path(db.data_dir(), &session).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    db.conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_index_insert BEFORE INSERT ON messages
+             BEGIN SELECT RAISE(ABORT, 'test index failure'); END;",
+        )
+        .unwrap();
+
+    assert!(delete_message(&db, &session, "reply").is_err());
+    assert!(std::fs::read(&path).unwrap() == original);
+    assert_eq!(ids(&db, &session), ["prompt", "reply"]);
+
+    db.conn()
+        .execute_batch("DROP TRIGGER fail_index_insert;")
+        .unwrap();
+    let staging_path = path.with_extension("jsonl.tmp");
+    std::fs::create_dir(&staging_path).unwrap();
+    assert!(delete_message(&db, &session, "reply").is_err());
+    assert!(std::fs::read(&path).unwrap() == original);
+    assert_eq!(
+        session_summary(&db, &session)
+            .unwrap()
+            .unwrap()
+            .message_count,
+        2
+    );
+
+    std::fs::remove_dir(&staging_path).unwrap();
+    assert!(delete_message(&db, &session, "reply").unwrap().deleted);
+    assert_eq!(ids(&db, &session), ["prompt"]);
+}
+
+#[test]
 fn delete_archives_revision_families_before_removing_their_roots() {
     let (_dir, db, session) = fixture();
     let root = message("root", "user", "prompt");

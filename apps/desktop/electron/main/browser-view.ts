@@ -530,18 +530,20 @@ export class BrowserPane {
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => {
       callback(false);
     });
+    wc.session.setPermissionCheckHandler(() => false);
+    // Keep web pages inside the existing workspace-file allowance. A local
+    // file page may follow links to any other existing local file.
+    const canNavigate = (url: string) =>
+      isAllowedHttpUrl(url) || (/^file:/i.test(url) && this.isAllowedFileUrl(url));
     wc.on("will-navigate", (event, url) => {
-      if (isAllowedHttpUrl(url)) {
-        this.nativeNavigationPending = this.hasCurrentStateEventScope();
-        return;
-      }
-      // Keep web pages inside the existing workspace-file allowance. A local
-      // file page may follow links to any other existing local file.
-      if (/^file:/i.test(url) && this.isAllowedFileUrl(url)) {
+      if (canNavigate(url)) {
         this.nativeNavigationPending = this.hasCurrentStateEventScope();
         return;
       }
       event.preventDefault();
+    });
+    wc.on("will-redirect", (event) => {
+      if (event.isMainFrame && !canNavigate(event.url)) event.preventDefault();
     });
     wc.on("did-navigate", (_event, url) => {
       if (!this.acceptNativeNavigation(url)) return;
