@@ -168,8 +168,10 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
     : { ok: true, deleted: true, deletedCount: 2, retracted: true, removedCount: 1 });
   let bridge;
   const shared = { ErrorCodes, IPC, IPC_WHITELIST };
+  const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
-    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { invoke: async (channel, input) => {
+    "../shared/renderer-health": rendererHealth,
+    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); }, invoke: async (channel, input) => {
       wire.push(JSON.stringify({ channel, input }));
       const key = Object.keys(IPC.invoke).find((key) => IPC.invoke[key] === channel);
       assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));

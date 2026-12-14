@@ -20,6 +20,7 @@ const repoRoot = join(desktopRoot, "../..");
 const runtimeSrc = readFileSync(join(desktopRoot, "electron/main/plugin-runtime.ts"), "utf8");
 const mainSrc = readMainSourceSync();
 const appSrc = readAppSourceSync();
+const paletteSrc = readFileSync(join(desktopRoot, "src/lib/renderer-palette.ts"), "utf8");
 const settingsSrc = readSettingsSourceSync();
 const themeRowSrc = readFileSync(join(desktopRoot, "src/components/settings/ThemeRow.tsx"), "utf8");
 const storeSrc = readStoreSourceSync();
@@ -33,7 +34,7 @@ test("contributed css is sanitized in the main process, not the renderer", () =>
   // The hard per-plugin theme cap was removed (ADR 0260 / issue #352).
   assert.doesNotMatch(runtimeSrc, /MAX_THEMES_PER_PLUGIN/);
   // The renderer injects the stored text verbatim, so it must not re-filter.
-  assert.doesNotMatch(appSrc, /sanitizeThemeCss/);
+  assert.doesNotMatch(paletteSrc, /sanitizeThemeCss/);
 });
 
 test("runtime theme APIs and setTheme are allowlisted and wired", () => {
@@ -175,10 +176,11 @@ test("an unavailable plugin theme falls back to the system palette", () => {
   // No matching theme in the catalog => base resolves to "system".
   assert.match(effect, /pluginTheme\s*\n?\s*\?\s*pluginTheme\.base/);
   assert.match(effect, /: "system"/);
-  assert.match(effect, /style\?\.remove\(\)/);
-  assert.match(effect, /PLUGIN_THEME_STYLE_ID/);
+  assert.match(effect, /applyRendererPalette\(resolvedTheme, pluginTheme\)/);
+  assert.match(paletteSrc, /style\?\.remove\(\)/);
+  assert.match(paletteSrc, /PLUGIN_THEME_STYLE_ID/);
   // The style element is appended last so plugin overrides win.
-  assert.match(effect, /document\.head\.append\(style\)/);
+  assert.match(paletteSrc, /document\.head\.append\(style\)/);
 });
 
 test("settings offers plugin themes in the searchable picker", () => {

@@ -1,4 +1,4 @@
-import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
+import { isRemoteSession, sessionAllows, usesRemoteWorkspace } from "../lib/remote-session-safety";
 import { inheritedSessionModelBinding } from "../lib/session-model";
 import {
   useEffect,
@@ -128,6 +128,7 @@ export function Composer({
     nativeSession && activeSessionSummary.capabilities?.canPrompt !== true;
   const nativeInputBlocked = nativeReadOnly || !promptAllowed || ((nativeSession || remoteSession) && isRunning);
   const localWorkspacePath = useAppStore((s) => s.workspace?.path ?? "");
+  const workspaceRemote = useAppStore((s) => Boolean(s.workspace?.remote));
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
@@ -237,6 +238,7 @@ export function Composer({
     activeSessionId,
     draftKey,
     largePasteThreshold,
+    largePasteAsFile: !usesRemoteWorkspace(activeSessionSummary, activeSessionId, workspaceRemote),
     t,
     draft: {
       ref,
