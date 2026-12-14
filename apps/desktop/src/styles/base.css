@@ -134,27 +134,27 @@ html {
   strengthening under the pointer. Partials must not set `scrollbar-width` or
   `scrollbar-color`.
 */
-:root:not([data-platform="darwin"]) ::-webkit-scrollbar {
+:where(:root:not([data-platform="darwin"])) ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-:root:not([data-platform="darwin"]) ::-webkit-scrollbar-track {
+:where(:root:not([data-platform="darwin"])) ::-webkit-scrollbar-track {
   background: transparent;
 }
-:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb {
+:where(:root:not([data-platform="darwin"])) ::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: var(--radius-full);
   border: 1px solid transparent;
   background-clip: content-box;
 }
-:root:not([data-platform="darwin"]) :hover::-webkit-scrollbar-thumb,
-:root:not([data-platform="darwin"]) :focus-within::-webkit-scrollbar-thumb,
-:root:not([data-platform="darwin"]) [data-scrolling]::-webkit-scrollbar-thumb {
+:where(:root:not([data-platform="darwin"])) :hover::-webkit-scrollbar-thumb,
+:where(:root:not([data-platform="darwin"])) :focus-within::-webkit-scrollbar-thumb,
+:where(:root:not([data-platform="darwin"])) [data-scrolling]::-webkit-scrollbar-thumb {
   background: color-mix(in oklab, var(--ds-text-primary) 16%, transparent);
   background-clip: content-box;
 }
-:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb:hover,
-:root:not([data-platform="darwin"]) ::-webkit-scrollbar-thumb:active {
+:where(:root:not([data-platform="darwin"])) ::-webkit-scrollbar-thumb:hover,
+:where(:root:not([data-platform="darwin"])) ::-webkit-scrollbar-thumb:active {
   background: color-mix(in oklab, var(--ds-text-primary) 28%, transparent);
   background-clip: content-box;
 }

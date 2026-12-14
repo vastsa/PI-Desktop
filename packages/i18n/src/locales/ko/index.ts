@@ -2579,6 +2579,7 @@ sklm: {
       reviewScope: "Review scope",
       reviewSettings: "Review settings",
       wordWrap: "Word wrap",
+      syntaxHighlighting: "구문 강조",
       contextDisplay: "Context lines",
       fileActions: "파일 작업",
       openInternal: "내부에서 열기",
@@ -3446,6 +3447,13 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       continue: "계속",
       dismiss: "닫기",
     },
+  },
+  rendererStall: {
+    title: "PI-Desktop이 응답하지 않습니다",
+    confirm: "화면을 다시 불러올까요?",
+    detail: "실행 중인 작업은 계속됩니다. 보내지 않은 초안과 저장하지 않은 변경 사항은 사라질 수 있습니다.",
+    wait: "계속 기다리기",
+    recover: "화면 다시 불러오기",
   },
   rendererCrash: {
     title: "PI-Desktop를 시작할 수 없습니다",

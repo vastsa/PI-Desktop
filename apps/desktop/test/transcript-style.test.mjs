@@ -787,3 +787,20 @@ test("composer and jump-to-latest entrance animations use backwards fill-mode to
     assert.doesNotMatch(block, /animation:[\s\S]*?\b(?:both|forwards);/);
   }
 });
+
+test("collapsed turn process and activity bodies honor hidden", () => {
+  assert.match(
+    stylesSource,
+    /\.turn-process-body\[hidden\],\s*\n\.process-activity-body\[hidden\],\s*\n\.tool-activity-collapse\[hidden\]\s*\{\s*display:\s*none;\s*\}/,
+  );
+});
+
+test("global classic scrollbar styles do not outrank launcher and model selectors", () => {
+  const qualifier = ':root:not([data-platform="darwin"])';
+  const globalSelectors = stylesSource.split("\n").filter(line =>
+    line.includes(qualifier) && line.includes("::-webkit-scrollbar"));
+  assert.equal(globalSelectors.length, 8);
+  for (const line of globalSelectors) assert.ok(line.startsWith(`:where(${qualifier}) `), line);
+  assert.match(stylesSource, /\.work-panel-launcher-list::-webkit-scrollbar-thumb\s*\{\s*background:\s*color-mix/);
+  assert.match(stylesSource, /\.composer-model-rail::-webkit-scrollbar\s*\{\s*width:\s*0;/);
+});

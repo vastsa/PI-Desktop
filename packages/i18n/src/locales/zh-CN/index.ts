@@ -2557,6 +2557,7 @@ sklm: {
       reviewScope: "审阅范围",
       reviewSettings: "审阅设置",
       wordWrap: "自动换行",
+      syntaxHighlighting: "语法高亮",
       contextDisplay: "上下文显示",
       fileActions: "文件操作",
       openInternal: "内部打开",
@@ -3476,6 +3477,13 @@ sklm: {
       continue: "继续",
       dismiss: "关闭",
     },
+  },
+  rendererStall: {
+    title: "PI-Desktop 界面无响应",
+    confirm: "要重新加载界面吗？",
+    detail: "正在执行的任务会继续运行。未发送的草稿和其他未保存的更改可能会丢失。",
+    wait: "继续等待",
+    recover: "恢复界面",
   },
   rendererCrash: {
     title: "PI-Desktop 无法启动",
