@@ -1698,6 +1698,8 @@ journeys cover successful reads, saves and directory browsing.
      is no longer dispatched.
   6. Delete the owning session and confirm its temporary paste files are
      removed.
+  7. Open a local-agent session on a remote (SSH) workspace and, separately, a
+     home draft on that workspace. Paste text above the threshold in each.
 - **Expected**:
   - The threshold is persisted as an AI default, defaults to 600 on older
     settings, and accepts only integer values from 1 through 1,000,000.
@@ -1714,6 +1716,9 @@ journeys cover successful reads, saves and directory browsing.
     Removing the chip removes that mapping.
   - Session switching, project switching, unanswered Stop restoration, and
     session deletion respect the existing session ownership and cleanup rules.
+  - In a remote-workspace session or home draft the oversized text is inserted
+    as plain editor text, no `pasted-text-*.txt` chip or local scratch file is
+    created, and the sent prompt contains no local scratch path.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/07-ui-design-system.md` §8.1, `04-ux/08-component-spec.md` §11.7–11.8,
   `04-ux/09-interaction-patterns.md` §8a,
@@ -1724,7 +1729,8 @@ journeys cover successful reads, saves and directory browsing.
   F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`composer-trigger.test.ts`,
-  `apps/desktop/test/composer-paste-files.test.mjs`); full UI journey Draft
+  `apps/desktop/test/composer-paste-files.test.mjs`,
+  `apps/desktop/test/composer-directory-paste.test.mjs`); full UI journey Draft
   (run only in a capable environment when this surface changes)
 
 ## E2E-153: The vendored file manager replaces the built-in Files tool

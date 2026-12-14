@@ -985,7 +985,9 @@ clipboard files and images retain their chip presentation. Word's mixed
 `text/plain` plus generated `image/*` copies selects the text representation
 when the text is not whitespace-only and no file has a native path. That text
 uses the same threshold. Native files, non-image files, and image-only or
-whitespace-plus-image pastes retain their chips.
+whitespace-plus-image pastes retain their chips. Remote sessions and sessions
+bound to a remote workspace never spill text to local scratch: their agent
+reads files on the remote host, so oversized text stays native editor content.
 
 ## 8.2 Composer runtime controls
 
