@@ -296,17 +296,16 @@ test("remote commands share only concurrent reads for one binding and recheck af
   });
 });
 
-test("retiring a remote prewarm prevents reuse across a settings change", async () => {
+test("a remote target is not warmed, so the menu pays for a single remote read", async () => {
   resetComposerCommandCache();
-  const pending = [];
-  await withCommandSource(() => new Promise(resolve => pending.push(resolve)), async () => {
-    const target = { remote: true };
+  const queries = [];
+  await withCommandSource(async query => { queries.push(query); return { commands: COMMANDS }; }, async () => {
+    const target = { sessionId: "session", remote: true };
     const cancel = prewarmComposerCommands("remote-project:draft", "agent", target);
+    await flush();
+    assert.deepEqual(queries, []);
+    assert.deepEqual(await fetchComposerCommands("remote-project:draft", "agent", target), COMMANDS);
+    assert.equal(queries.length, 1);
     cancel();
-    const current = fetchComposerCommands("remote-project:draft", "agent", target);
-    assert.equal(pending.length, 2);
-    pending[1]({ commands: COMMANDS });
-    pending[0]({ commands: [] });
-    assert.deepEqual(await current, COMMANDS);
   });
 });

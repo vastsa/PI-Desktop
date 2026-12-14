@@ -109,27 +109,28 @@ export function fetchComposerCommands(key: string, mode = "", target?: CommandTa
  * failed attempt retries on a short cadence; the lazy menu path stays the
  * fallback and the host list is re-read once the TTL lapses either way.
  *
+ * A remote target is never warmed: its answer is not cached (the remote Host
+ * can change without a renderer event), so a warm read would be discarded and
+ * the menu would scan the remote workspace again anyway.
+ *
  * @returns the cancel handle for the caller's effect cleanup.
  */
 export function prewarmComposerCommands(key: string, mode = "", target?: CommandTarget): () => void {
+  if (target?.remote) return () => {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
   let attempts = 0;
-  let pending: Promise<ComposerCommand[]> | undefined;
   const attempt = (): void => {
-    pending = fetchComposerCommands(key, mode, target);
-    void pending.catch(() => {
+    void fetchComposerCommands(key, mode, target).catch(() => {
       // Expected while the host is still booting; the menu re-reads on demand.
       if (cancelled || attempts >= PREWARM_MAX_ATTEMPTS) return;
       attempts += 1;
       timer = setTimeout(attempt, PREWARM_RETRY_MS);
     });
   };
-  if (target?.remote || !readComposerCommandsCache(key, Date.now(), mode)) attempt();
+  if (!readComposerCommandsCache(key, Date.now(), mode)) attempt();
   return () => {
     cancelled = true;
-    // A changed binding or closed settings page must start a fresh remote read.
-    if (target?.remote && inFlight?.promise === pending) inFlight = null;
     if (timer !== null) clearTimeout(timer);
   };
 }
