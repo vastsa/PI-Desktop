@@ -139,6 +139,16 @@ Render two queued prompts, hold a production refresh, deliver a queueChanged eve
 
 Hold a bounded production session read, publish an idle edit cache with a different history window, then return the older window. Navigate/render from cache and observe the edited content. Also cover unchanged hydration and running live-tail merge. `session-window-cache-race.test.mjs` exercises the runtime API; `e2e-session-window-cache-race.mjs` renders the recovered snapshot through production MessageRow in real Electron. The API is controlled and no provider executes.
 
+## E2E-TRANSCRIPT-idle-task-persistence
+
+Under idle cache pressure, return a persisted Task with outer tool success and
+a nested running delegation while the Renderer already has the terminal result
+under the same ID. Keep the live result on cache trim and history reload.
+Reject missing, clipped, or different results. After the complete matching
+terminal result is visible from the Host, reclaim the snapshot and reload the
+same result. `session-cache-budget.test.mjs` exercises the cache and hydration
+guards with controlled reads for completion, failure, and abort.
+
 ## E2E-TRANSCRIPT-full-read-cache-race
 
 Hold a full-history read, publish a newer streaming snapshot, then resolve the
@@ -937,6 +947,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M5
 - **Status**: Source-level and isolated Host RPC cache regressions covered;
   full large-fixture Electron journey Draft
+
+## E2E-SESSION-idle-transcript-budget
+
+- Open six local sessions with 100 distinct 32 KiB replies each. Revisit a
+  retained pane and then the first session. Check that the three retained
+  panes switch immediately and the evicted page reloads with its latest reply.
+- Delay persistence of a completed reply while idle pages exceed the byte
+  budget. The unflushed reply must survive. Let the Host catch up and apply
+  pressure after the retry interval. Reopening a session during the check
+  must cancel its eviction.
+- `apps/desktop/test/session-cache-budget.test.mjs` covers renderer integration.
+  The full application journey with a delayed outbox remains Draft.
+- See `03-runtime/04-data-storage.md` §6 and ADR 0137.
 
 ## E2E-TRANSCRIPT-invalid-utf8-window-remains-readable
 
@@ -5269,6 +5292,10 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 ## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
 
+- **Non-text rows**: Hold a tool-only or image-only row in view and scroll
+  by one pixel in alternating directions. After initial row capture, verify
+  text anchor capture skips viewport rectangle reads. Insert prose into the
+  same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
 - **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
 - **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.

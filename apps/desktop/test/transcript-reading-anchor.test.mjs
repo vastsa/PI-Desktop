@@ -41,7 +41,7 @@ test("isTranscriptTextAnchorInViewport tracks cached line visibility without DOM
   assert.equal(isTranscriptTextAnchorInViewport({ offset: 40, height: 0 }, 800), false);
 });
 
-test("captureTranscriptTextAnchor records line height alongside viewport offset", (t) => {
+test("a non-text row skips viewport reads and anchors late prose when it becomes visible", (t) => {
   const previousDocument = globalThis.document;
   const previousNodeFilter = globalThis.NodeFilter;
   t.after(() => {
@@ -54,18 +54,33 @@ test("captureTranscriptTextAnchor records line height alongside viewport offset"
   globalThis.document = {
     createTreeWalker: () => ({ nextNode: () => null }),
   };
+  let blockTop = 910;
   const block = {
     dataset: { sourceStart: "10", sourceEnd: "42" },
     textContent: "Anchored paragraph",
-    getBoundingClientRect: () => ({ top: 145, bottom: 169, height: 24 }),
+    getBoundingClientRect: () => ({ top: blockTop, bottom: blockTop + 24, height: 24 }),
   };
+  let reads = 0;
   const scroller = {
-    getBoundingClientRect: () => ({ top: 100, bottom: 900, height: 800 }),
+    getBoundingClientRect() {
+      reads++;
+      return { top: 100, bottom: 900, height: 800 };
+    },
   };
-  const row = {
-    querySelectorAll: () => [block],
-  };
+  const blocks = [];
+  const row = { querySelectorAll: () => blocks };
+  for (let i = 0; i < 120; i++) {
+    assert.equal(captureTranscriptTextAnchor(scroller, row), undefined);
+  }
+  assert.equal(reads, 0);
+  assert.equal(captureTranscriptTextAnchor(scroller, null), undefined);
+  assert.equal(reads, 0);
+
+  blocks.push(block);
+  assert.equal(captureTranscriptTextAnchor(scroller, row), undefined);
+  blockTop = 145;
   const point = captureTranscriptTextAnchor(scroller, row);
+  assert.equal(reads, 2);
   assert.equal(point.offset, 45);
   assert.equal(point.height, 24);
   assert.equal(point.sourceStart, "10");
