@@ -893,10 +893,14 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
 Empty composer placeholder guidance is functional and state-aware. Idle home
 and session composers rotate every four seconds through the resolved
 plugin-launcher shortcut, the launcher's purpose, and `/` plus `@` syntax. The
-rotation uses a vertical in/out motion and honors reduced-motion settings; it
-is independent of focus, draft, and IME state. While a turn is running, the
-placeholder shows TTFT and current TPS with a one-second refresh cap; estimated
-TPS is explicitly marked. Copy stays legible on both light and dark composer
+rotation uses a vertical in/out motion and honors reduced-motion settings.
+The four-second cadence is independent of editor focus, draft, and IME state.
+Suspend idle updates when the window loses focus or visibility, during IME
+composition, or when a draft, plugin suggestion or plan revision covers the
+guidance. On return show the current slot, skipping any elapsed slots.
+While a turn is running, the placeholder shows TTFT and current TPS with a
+one-second refresh cap. Estimated TPS is explicitly marked. Copy stays
+legible on both light and dark composer
 plates and remains synchronized with the accessible placeholder value.
 
 Empty chat home keeps the content and composer in separate vertical regions
@@ -985,7 +989,9 @@ clipboard files and images retain their chip presentation. Word's mixed
 `text/plain` plus generated `image/*` copies selects the text representation
 when the text is not whitespace-only and no file has a native path. That text
 uses the same threshold. Native files, non-image files, and image-only or
-whitespace-plus-image pastes retain their chips.
+whitespace-plus-image pastes retain their chips. Remote sessions and sessions
+bound to a remote workspace never spill text to local scratch: their agent
+reads files on the remote host, so oversized text stays native editor content.
 
 ## 8.2 Composer runtime controls
 
