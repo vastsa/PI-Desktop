@@ -324,6 +324,12 @@ export function createModeRunCoordinator(deps: {
       if (deps.isQuitting() || pendingContinuations.has(sessionId)) return;
       const owner = host();
       const { goal, resumedRun } = result;
+      const restorePause = async () => {
+        if (!goal || !resumedRun || deps.isQuitting() || deps.getHost() !== owner) return;
+        await owner.call("goals.setStatus", {
+          sessionId, status: "paused", expectedRevision: goal.revision, expectedIdleRun: resumedRun,
+        });
+      };
       // Return admission failures to the Goal bar so it can refresh the
       // authoritative status. Never enqueue or replay a busy user's turn.
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -336,11 +342,7 @@ export function createModeRunCoordinator(deps: {
           if (code === "AGENT_BUSY") return;
           if (code !== "AGENT_UNAVAILABLE" || !goal || !resumedRun) throw error;
           if (attempt === 1) {
-            if (!deps.isQuitting() && deps.getHost() === owner) {
-              await owner.call("goals.setStatus", {
-                sessionId, status: "paused", expectedRevision: goal.revision, expectedIdleRun: resumedRun,
-              });
-            }
+            await restorePause();
             throw error;
           }
           await new Promise((resolve) => setTimeout(resolve, MANUAL_RESUME_RETRY_MS));
@@ -348,7 +350,12 @@ export function createModeRunCoordinator(deps: {
           const [{ goal: current }, { run }] = await Promise.all([
             owner.call<GoalResult>("goals.get", { sessionId }),
             owner.call<ModeRunResult>("modes.get", { sessionId }),
-          ]);
+          ]).catch(async (readError: unknown) => {
+            // An inconclusive read cannot authorize retrying admission. The
+            // original Host can still conditionally pause the unchanged run.
+            await restorePause();
+            throw readError;
+          });
           if (
             deps.isQuitting() || deps.getHost() !== owner ||
             current?.status !== "active" || current.revision !== goal.revision || current.nextDueAt !== null ||

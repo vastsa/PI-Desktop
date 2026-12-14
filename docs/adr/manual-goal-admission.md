@@ -16,7 +16,9 @@ Return the resumed run ID and revision alongside the existing continuation
 flag. Desktop waits for manual admission, retries one unavailable start on
 the unchanged idle run and reports persistent failure to the Goal bar.
 Host Core checks both revisions and the absence of a claim or new deadline
-before restoring Pause. Only Main supplies this condition.
+before restoring Pause. If a verification read fails, Main does not retry
+admission. It attempts the same guarded Pause only on the original Host
+while the app is not quitting. Only Main supplies this condition.
 
 ## Consequences
 
