@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { IPC } from "@pi-desktop/shared";
+import { RENDERER_HEALTH_PORT } from "../electron/shared/renderer-health.ts";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 // Only the native Electron edge is substituted. Use the real renderer API,
@@ -17,6 +18,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 let preload;
 const { contextBridge, ipcRenderer } = await import("electron");
+ipcRenderer.on = (channel) => assert.equal(channel, RENDERER_HEALTH_PORT);
 contextBridge.exposeInMainWorld = (key, bridge) => { assert.equal(key, "piDesktop"); preload = bridge; };
 await import("../electron/preload/index.ts");
 const { registerPluginUiIpc } = await import("../electron/main/ipc/plugin-ui-ipc.ts");

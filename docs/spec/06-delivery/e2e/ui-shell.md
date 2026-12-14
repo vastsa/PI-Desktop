@@ -967,7 +967,8 @@
      hero. Hover the mascot and verify that its cadence does not change.
   3. Switch the theme to dark (Settings → Appearance → Interface, or system appearance change).
   4. Re-inspect the same surfaces without reloading.
-  5. Switch back to light and re-inspect.
+  5. Switch back to light and re-inspect. In both themes, switch away from
+     the window, then focus it again with and without reduced motion.
 - **Expected**:
   - Light and dark mode render `src/assets/brand/logo-light.png` /
     `src/assets/brand/logo-dark.png`
@@ -976,7 +977,8 @@
     active theme (`home-mascot-light.gif` / `home-mascot-dark.gif`) with a
     short idle hold and a looping wave. Switching theme swaps the pair live
     without a window reload. Pointer hover does not change the cadence;
-    under reduced motion the matching still first frame remains visible.
+    window blur, document hiding and reduced motion each select the matching
+    still first frame. See `apps/desktop/test/home-mascot-user-path.test.mjs`.
   - Sizes stay stable across theme changes (sidebar 20px, hero 100px, splash
     64px), and the marks stay decorative with no click, keyboard, or focus
     behavior.
@@ -1398,8 +1400,8 @@
 - On empty chat home, the 100px `HomeMascotLogo` GIF renders above the title
   as an eight-frame waving mascot with a short idle hold. Light and dark
   themes each use a dedicated GIF and still PNG.
-- Pointer hover does not change the cadence or geometry; reduced motion shows
-  the matching still first frame. The mascot remains decorative.
+- Pointer hover keeps the cadence and geometry. Inactive windows and reduced
+  motion show the matching still first frame. The mascot remains decorative.
 - Title is 28px / weight 400; active project name uses dotted underline (1px, offset 4px).
 - Composer does not render attachment or appshot controls before their payload
   reaches pi end to end.

@@ -808,8 +808,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
@@ -3817,7 +3819,11 @@ reasoning-level control.
   `largePasteThreshold` keeps the browser's native textarea behavior; a paste
   above it is saved as UTF-8 in the session's scratch `pasted/` directory and
   inserts an inline temporary-file token at the paste position (D197, D209,
-  D262, ADR 0059, ADR 0070, ADR 0131)
+  D262, ADR 0059, ADR 0070, ADR 0131). A session bound to a remote workspace,
+  or a home draft that will materialize into one, keeps oversized text-only
+  pastes as plain editor text instead, because its agent file tools run on the
+  remote host and cannot read local scratch; this matches remote sessions,
+  which never stage attachments
 - The Composer `+` button opens one native file picker with no type-choice menu.
   While that picker or its import is in flight, repeated clicks are ignored so
   only one composer picker can be active at a time.
@@ -4066,8 +4072,9 @@ Anatomy:
   as model images, regardless of vision capability (see
   `03-runtime/svg-attachment-input.md`). Removing
   a chip does not delete
-  scratch bytes. A text-only paste longer than `largePasteThreshold` follows
-  the same bounded session bridge with generated `text/plain` UTF-8 bytes,
+  scratch bytes. A text-only paste longer than `largePasteThreshold` (outside
+  remote-workspace sessions, which keep it as plain text) follows the same
+  bounded session bridge with generated `text/plain` UTF-8 bytes,
   inserts a sentinel-backed `pasted-text-*.txt` chip at the original selection,
   and keeps its canonical path mapping in the renderer draft. Clicking the chip
   or activating it with Enter/Space reads the bounded text file, replaces the
