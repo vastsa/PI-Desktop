@@ -5,8 +5,8 @@
  * only turns the Host's due list into a continuation turn through the existing
  * mode-run admission, so the scheduled runner's single 30 s tick owns it and no
  * second timer exists. The deadline is cleared only after the dispatch has
- * succeeded: a crash before then leaves the goal due for another tick, while a
- * repeated dispatch is rejected by the run claim.
+ * succeeded. If cleanup fails, later ticks retry that cleanup without
+ * dispatching the accepted checkpoint again.
  */
 import type { GoalDueResult, GoalResumeDueRequest, GoalResumeDueResult } from "@pi-desktop/shared";
 
@@ -46,15 +46,27 @@ export function createGoalResumptions(options: {
   isQuitting: () => boolean;
 }): GoalResumptions {
   const inFlight = new Set<string>();
+  type Checkpoint = GoalResumeDueRequest["expectedDue"];
+  const pendingCleanup = new WeakMap<Host, Map<string, Checkpoint>>();
 
-  async function resume(host: Host, request: GoalResumeDueRequest): Promise<void> {
+  async function clearAccepted(
+    host: Host, request: GoalResumeDueRequest, pending: Map<string, Checkpoint>, reportFailure: boolean,
+  ): Promise<void> {
+    if (options.isQuitting() || options.getHost() !== host) return;
+    try {
+      await host.call("goals.setNextDue", { ...request, nextDueAt: null });
+      pending.delete(request.sessionId);
+    } catch (error) {
+      if (errorCode(error) === "GOAL_REVISION_CONFLICT") pending.delete(request.sessionId);
+      else if (reportFailure) options.report(error);
+    }
+  }
+
+  async function resume(host: Host, request: GoalResumeDueRequest): Promise<boolean> {
     const result = await host.call<GoalResumeDueResult>("goals.resumeDue", request);
-    if (!result.continue || options.isQuitting() || options.getHost() !== host) return;
+    if (!result.continue || options.isQuitting() || options.getHost() !== host) return false;
     await options.startContinuation(request.sessionId);
-    // Only a successful dispatch clears the deadline. Until then the goal
-    // stays due, so a crash or a busy session cannot silently lose it; another
-    // tick may dispatch again and the run claim rejects a duplicate.
-    await host.call("goals.setNextDue", { ...request, nextDueAt: null });
+    return true;
   }
 
   return {
@@ -63,6 +75,12 @@ export function createGoalResumptions(options: {
       const host = options.getHost();
       if (!host) return;
       const { goals } = await host.call<GoalDueResult>("goals.due");
+      let pending = pendingCleanup.get(host);
+      if (!pending) pendingCleanup.set(host, pending = new Map());
+      const dueSessions = new Set((goals ?? []).map(goal => goal.sessionId));
+      for (const sessionId of pending.keys()) {
+        if (!dueSessions.has(sessionId) && !inFlight.has(sessionId)) pending.delete(sessionId);
+      }
       for (const goal of goals ?? []) {
         if (options.isQuitting() || options.getHost() !== host) return;
         const { sessionId, revision, nextDueAt, lastRunId } = goal;
@@ -70,33 +88,47 @@ export function createGoalResumptions(options: {
         const request = { sessionId, expectedDue: { revision, nextDueAt, lastRunId } };
         inFlight.add(sessionId);
         try {
-          await resume(host, request);
-        } catch (error) {
-          if (errorCode(error) === "GOAL_REVISION_CONFLICT") continue;
-          options.report(error);
-          if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {
-            // A retriable failure keeps the deadline and is backfilled to now
-            // so an old deadline does not depend on the due-list threshold.
-            await host
-              .call("goals.setNextDue", { ...request, nextDueAt: Date.now() })
-              .catch(options.report);
-          } else {
-            // A permanent failure must leave the due list: every tick would
-            // otherwise rediscover the same goal and report the same error.
-            // Only this checkpoint may be paused or cleared.
-            await host
-              .call("goals.setStatus", {
-                ...request,
-                status: "paused",
-                expectedRevision: revision,
-              })
-              .catch(async (statusError: unknown) => {
-                if (errorCode(statusError) === "GOAL_REVISION_CONFLICT") return;
-                options.report(statusError);
-                await host
-                  .call("goals.setNextDue", { ...request, nextDueAt: null })
-                  .catch(options.report);
-              });
+          const accepted = pending.get(sessionId);
+          if (accepted?.revision === revision && accepted.nextDueAt === nextDueAt && accepted.lastRunId === lastRunId) {
+            await clearAccepted(host, request, pending, false);
+            continue;
+          }
+          pending.delete(sessionId);
+          let dispatched: boolean;
+          try {
+            dispatched = await resume(host, request);
+          } catch (error) {
+            if (errorCode(error) === "GOAL_REVISION_CONFLICT") continue;
+            options.report(error);
+            if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {
+              // A retriable failure keeps the deadline and is backfilled to now
+              // so an old deadline does not depend on the due-list threshold.
+              await host
+                .call("goals.setNextDue", { ...request, nextDueAt: Date.now() })
+                .catch(options.report);
+            } else {
+              // A permanent failure must leave the due list: every tick would
+              // otherwise rediscover the same goal and report the same error.
+              // Only this checkpoint may be paused or cleared.
+              await host
+                .call("goals.setStatus", {
+                  ...request,
+                  status: "paused",
+                  expectedRevision: revision,
+                })
+                .catch(async (statusError: unknown) => {
+                  if (errorCode(statusError) === "GOAL_REVISION_CONFLICT") return;
+                  options.report(statusError);
+                  await host
+                    .call("goals.setNextDue", { ...request, nextDueAt: null })
+                    .catch(options.report);
+                });
+            }
+            continue;
+          }
+          if (dispatched) {
+            pending.set(sessionId, request.expectedDue);
+            await clearAccepted(host, request, pending, true);
           }
         } finally {
           inFlight.delete(sessionId);

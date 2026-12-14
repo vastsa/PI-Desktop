@@ -320,3 +320,40 @@ test("a confirmed pause invalidates a later entry in the same due list", async (
   assert.deepEqual(hostStub.calls.filter(({ params }) => params?.sessionId === "b")
     .map(({ method }) => method), ["goals.resumeDue"]);
 });
+
+test("an admitted checkpoint retries only cleanup, even after its turn settles", async () => {
+  let due = dueGoal;
+  let clearAttempts = 0;
+  let resumes = 0;
+  let admissions = 0;
+  const reported = [];
+  const hostStub = host({
+    "goals.due": () => ({ goals: [due] }),
+    "goals.resumeDue": () => {
+      resumes++;
+      return { continue: true };
+    },
+    "goals.setNextDue": ({ nextDueAt }) => {
+      assert.equal(nextDueAt, null, "never backfill an admitted deadline");
+      if (++clearAttempts < 3) return failure("INTERNAL");
+      return {};
+    },
+    "goals.setStatus": () => assert.fail("never pause an admitted run"),
+  });
+  const runner = createGoalResumptions({
+    getHost: () => hostStub,
+    startContinuation: async () => { admissions++; },
+    report: error => reported.push(error),
+    isQuitting: () => false,
+  });
+  await runner.tick(); // original admission and failed clear
+  await runner.tick(); // would still be claimed
+  await runner.tick(); // would now be idle again with the same deadline
+  assert.equal(admissions, 1);
+  assert.equal(resumes, 1);
+  assert.equal(clearAttempts, 3);
+  assert.equal(reported.length, 1, "report once per admitted checkpoint");
+  due = { ...dueGoal, nextDueAt: 2 };
+  await runner.tick();
+  assert.equal(admissions, 2, "a distinct checkpoint still dispatches");
+});
