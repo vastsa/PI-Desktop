@@ -15,7 +15,9 @@ The visible session alone cannot establish whether it is safe to exit.
 Electron Main skips the warning only after checking work across sessions and
 verifying that the same Host and sidecar still report an idle application.
 The sidecar reports activity in memory so checking native Pi turns needs
-no history scan. If verification fails or exceeds one second, keep the
+no history scan. A pending continuation counts as work even after its process
+exits. A historical claim does not by itself count as work; an active
+successor is detected by Main. If verification fails or exceeds one second, keep the
 cancellable prompt.
 
 ## Consequences

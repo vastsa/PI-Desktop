@@ -96,7 +96,7 @@ export function registerShutdownHandlers({
       if (!host || !sidecar || hasActiveSessionWork()) return confirmQuitDialog();
       const [background, runtime] = await Promise.race([
         Promise.all([
-          host.call<{ tasks: { state: string }[] }>("backgroundTasks.list", {}, QUIT_ACTIVITY_TIMEOUT_MS),
+          host.call<{ tasks: { state: string; continuation?: string }[] }>("backgroundTasks.list", {}, QUIT_ACTIVITY_TIMEOUT_MS),
           sidecar.call<{ busy: boolean }>("sidecar.health"),
         ]),
         new Promise<never>((_, reject) => {
@@ -107,7 +107,11 @@ export function registerShutdownHandlers({
         getHost() === host &&
         getSidecar() === sidecar &&
         runtime.busy === false &&
-        background.tasks.every(({ state }) => ["exited", "failed", "stopped"].includes(state)) &&
+        background.tasks.every(({ state, continuation }) =>
+          ["exited", "failed", "stopped"].includes(state) &&
+          // Started is a claim receipt; live successor turns are checked locally.
+          (continuation === undefined || ["started", "consumed", "cancelled", "failed"].includes(continuation)),
+        ) &&
         !hasActiveSessionWork()
       ) return true;
     } catch {

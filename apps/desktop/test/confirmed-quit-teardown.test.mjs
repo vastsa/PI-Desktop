@@ -32,6 +32,7 @@ const { onConfirmedQuit, resetConfirmedQuitForTests } = await import(
   "../electron/main/bootstrap/confirmed-quit.ts"
 );
 const { createScheduledRunner } = await import("../electron/main/runtime/scheduled-runner.ts");
+const { createBackgroundContinuationCoordinator } = await import("../electron/main/runtime/background-continuations.ts");
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -100,6 +101,64 @@ test("idle Quit skips the dialog and still drains persistence before stopping th
   assert.deepEqual(calls, ["backgroundTasks.list", "sidecar.health", "teardown", "sidecar", "persist", "host"]);
 });
 
+test("cancelled Quit preserves an exited task's pending continuation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let continuation = "pending";
+  let active = false;
+  const starts = [];
+  const errors = [];
+  const host = {
+    async call(method) {
+      if (method === "backgroundTasks.list") return { tasks: [{ state: "exited", continuation }] };
+      assert.equal(method, "backgroundContinuations.list");
+      return { tasks: continuation === "pending" ? [{ id: "job", sessionId: "session" }] : [] };
+    },
+    async dispose() { continuation = undefined; },
+  };
+  const { state, calls } = installIdleHandler(t, {
+    getHost: () => host, hasActiveSessionWork: () => active,
+  });
+  const coordinator = createBackgroundContinuationCoordinator({
+    getHost: () => host,
+    isQuitting: () => state.quitting,
+    log: (...args) => errors.push(args),
+    async start(sessionId, { id }) {
+      starts.push([sessionId, id]);
+      active = true;
+      continuation = "started";
+    },
+  });
+  onConfirmedQuit(() => coordinator.dispose());
+  t.after(() => coordinator.dispose());
+
+  // Do not deliver the background wake until the user cancels Quit.
+  app.quit();
+  await settle();
+  assert.ok(calls.includes("dialog"));
+  assert.equal(state.shutdownPromise, null);
+  assert.equal(state.quitting, false);
+  assert.equal(continuation, "pending");
+
+  for (let i = 0; i < 2; i++) {
+    coordinator.wake();
+    t.mock.timers.tick(100);
+    await settle();
+  }
+  assert.deepEqual(starts, [["session", "job"]]);
+  assert.deepEqual(errors, []);
+  app.quit();
+  await settle();
+  assert.equal(calls.filter(call => call === "dialog").length, 2);
+  assert.equal(state.shutdownPromise, null);
+
+  active = false; // The successful claim receipt stays in task history.
+  app.quit();
+  await settle();
+  await state.shutdownPromise;
+  assert.equal(state.shutdownComplete, true);
+  assert.equal(calls.filter(call => call === "dialog").length, 2);
+});
+
 test("a turn starting during the activity check requires one cancellable decision", async (t) => {
   const pending = Promise.withResolvers();
   let busy = false;
@@ -125,6 +184,7 @@ test("a turn starting during the activity check requires one cancellable decisio
 for (const [reason, call] of [
   ["running background task", async () => ({ tasks: [{ state: "running" }] })],
   ["unknown task state", async () => ({ tasks: [{}] })],
+  ["unknown continuation state", async () => ({ tasks: [{ state: "exited", continuation: "unknown" }] })],
   ["failed check", async () => { throw new Error("unavailable"); }],
   ["timeout", () => new Promise(() => {})],
 ]) {
