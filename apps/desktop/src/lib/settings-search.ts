@@ -438,6 +438,7 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.feedback",
       "updates.title",
       "updates.preferenceTitle",
+      "updates.programTitle",
       "settings.developer",
       "settings.developerMode",
       "settings.devTools",
