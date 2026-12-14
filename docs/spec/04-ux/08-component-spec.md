@@ -808,8 +808,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
