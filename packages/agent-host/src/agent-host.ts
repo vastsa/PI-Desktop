@@ -1375,7 +1375,7 @@ export class AgentHost {
       ...(record.itemType ? { itemType: record.itemType } : {}),
       ...(record.itemId ? { itemId: record.itemId } : {}),
       event: record.event ? { type: record.event.type } : undefined,
-      preview: encoded.slice(0, 2_000),
+      preview: Array.from(encoded.slice(0, 2_000)).join(""), // Detach the slice so V8 can release the full JSON.
     };
   }
 
