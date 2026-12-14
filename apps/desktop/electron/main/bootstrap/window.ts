@@ -143,6 +143,7 @@ export type WindowLifecycleDependencies = {
   askCloseBehavior: (window: BrowserWindow) => Promise<CloseBehavior | null>;
   applyCloseBehavior: (behavior: CloseBehavior) => void;
   createTray: () => void;
+  installRendererMonitor: (window: BrowserWindow, isCurrent: () => boolean) => void;
   browserHost: BrowserHost;
   pluginViews: PluginViewHost;
   logger: Pick<Logger, "app">;
@@ -167,6 +168,7 @@ export async function createWindow({
   askCloseBehavior,
   applyCloseBehavior,
   createTray,
+  installRendererMonitor,
   browserHost,
   pluginViews,
   logger,
@@ -586,6 +588,8 @@ export async function createWindow({
     return { action: "deny" };
   });
   let windowCloseAccepted = false;
+  installRendererMonitor(window, () => isLiveWindow() && !windowCloseAccepted &&
+    !windowState.quitting && !windowState.quitConfirmed && !windowState.closePromptOpen);
   window.webContents.on("did-start-loading", () => {
     browserHost.detachPresentation();
     windowState.notificationViewingSessionId = null;
@@ -606,21 +610,12 @@ export async function createWindow({
       webContentsDestroyed: window.webContents.isDestroyed(),
       reload: () => window.webContents.reload(),
       onCrashLoopDetected: crashLoopFallback.crashLoopDetected,
-      log: (rendererDetails, reloaded) => {
-        logger.app(
-          "diagnostics",
-          rendererDetails.reason === "clean-exit" ? "info" : "warn",
-          "renderer process exited",
-          {
-            event: "rendererProcessGone",
-            data: {
-              reason: rendererDetails.reason,
-              exitCode: rendererDetails.exitCode,
-              reloaded,
-            },
-          },
-        );
-      },
+      log: ({ reason, exitCode }, reloaded) => logger.app(
+        "diagnostics",
+        reason === "clean-exit" ? "info" : "warn",
+        "renderer process exited",
+        { event: "rendererProcessGone", data: { reason, exitCode, reloaded } },
+      ),
     });
   });
 

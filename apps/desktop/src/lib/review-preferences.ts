@@ -2,21 +2,37 @@ import type { ReviewContextLines } from "@pi-desktop/shared";
 
 /** Profile-wide display preference, never session data or snapshot evidence. */
 export const REVIEW_CONTEXT_STORAGE_KEY = "pi.desktop.reviewContextLines";
+export const REVIEW_SYNTAX_STORAGE_KEY = "pi.desktop.reviewSyntaxHighlighting";
 
-export function readReviewContextLines(): ReviewContextLines {
+function readPreference(key: string): string | null {
   try {
-    const value = globalThis.localStorage?.getItem(REVIEW_CONTEXT_STORAGE_KEY);
-    return value === "1" ? 1 : value === "5" ? 5 : 3;
+    return globalThis.localStorage?.getItem(key) ?? null;
   } catch {
-    // Missing, blocked or malformed preferences retain the default display.
-    return 3;
+    return null;
   }
 }
 
-export function rememberReviewContextLines(lines: ReviewContextLines): void {
+function rememberPreference(key: string, value: string): void {
   try {
-    globalThis.localStorage?.setItem(REVIEW_CONTEXT_STORAGE_KEY, String(lines));
+    globalThis.localStorage?.setItem(key, value);
   } catch {
     // Best-effort UI persistence must not prevent changing the current view.
   }
+}
+
+export function readReviewContextLines(): ReviewContextLines {
+  const value = readPreference(REVIEW_CONTEXT_STORAGE_KEY);
+  return value === "1" ? 1 : value === "5" ? 5 : 3;
+}
+
+export function rememberReviewContextLines(lines: ReviewContextLines): void {
+  rememberPreference(REVIEW_CONTEXT_STORAGE_KEY, String(lines));
+}
+
+export function readReviewSyntaxHighlighting(): boolean {
+  return readPreference(REVIEW_SYNTAX_STORAGE_KEY) !== "false";
+}
+
+export function rememberReviewSyntaxHighlighting(enabled: boolean): void {
+  rememberPreference(REVIEW_SYNTAX_STORAGE_KEY, String(enabled));
 }

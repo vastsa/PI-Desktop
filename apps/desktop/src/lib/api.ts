@@ -595,6 +595,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     sidebarRunningRail?: unknown;
     sidebarSessionTime?: unknown;
     updatePreference?: unknown;
+    updateChannel?: unknown;
     lastNotifiedUpdateVersion?: unknown;
     networkProxy?: unknown;
     networkPolicy?: unknown;
@@ -747,6 +748,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     value.updatePreference !== "manual"
   ) {
     throw Object.assign(new Error("updatePreference is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "updateChannel") &&
+    value.updateChannel !== "stable" &&
+    value.updateChannel !== "beta"
+  ) {
+    throw Object.assign(new Error("updateChannel is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }

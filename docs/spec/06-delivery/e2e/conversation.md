@@ -383,6 +383,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   session, clicks an outline dash while follow is pinned, and asserts the
   scroller's distance from the bottom once the exchange has settled.
 
+## E2E-CONVERSATION-release-followed-history
+
+- **Preconditions:** The synthetic Chromium transcript has 150 completed
+  question/answer pairs loaded in a single pane.
+- **Steps:** Scroll upward until all 300 messages are mounted. Return to the
+  bottom with a draft, plugin slot or media in an older row, then with a
+  selection spanning the window boundary. Keep a card inside the trailing
+  window, and click the jump-to-latest button. Expand again and scroll back
+  to the bottom manually.
+- **Expected:** Keep selected and edited history and retain the expanded rows
+  during native motion. Once follow settles without a protected older row,
+  mount 60 history entries and the same tail. Keep the card and the complete
+  300-message data set. Earlier rows can be mounted again.
+- **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
+
 ## E2E-IMAGES-provider-save-feedback
 
 - **Preconditions:** Image configuration UI fixture; English and Chinese.
@@ -836,6 +851,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Hover/focus Temporary, switch to it again to exercise the warm cache, then
   repeat with reduced motion enabled. 6) Observe chat content and workspace
   chrome.
+- **Preview pressure (#2902)**: Visit a session, leave it, then hover for at
+  least 280 ms over each of 20 other sessions without opening them. The
+  visited snapshot survives. Open a destination both during and after its
+  preview. A completed preview may paint its last 30 messages immediately.
+  Both paths load the regular 100-message page with correct history offsets.
+  Late replies cannot undo an edit or restore a deleted session. Store coverage
+  in `session-select-stale-read.test.mjs` and Host read coverage in
+  `scripts/e2e-regenerate-root.mjs` supplement the manual sidebar journey.
 - **Expected**: The sidebar contains no Recents aggregate; retained projects
   have scoped groups and path-less sessions remain under Temporary; each
   transcript loads correctly; selecting Temporary clears project context and
@@ -5076,8 +5099,8 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Preconditions: candidate JavaScript and Rust Host built; isolated temporary
   profile/data/workspace; no provider or running user instance.
 - Command: `node scripts/e2e-review-history.mjs` with `PI_DESKTOP_HOST_BIN` pointing
-  at this candidate's Host binary. The runner writes controlled-data preview PNGs
-  under `docs/public/screenshots/review-history/`.
+  at this candidate's Host binary. Set `PI_REVIEW_SCREENSHOTS_DIR` to direct
+  controlled-data preview PNGs outside the default `docs/public/screenshots/review-history/`.
 - Actions: create modified, newer modified and no-edit rounds through real Host
   RPC; add delegated evidence; select rounds, expand a multi-operation file,
   choose Last round/History, hover the context submenu (only 1/3/5), toggle word
@@ -5087,6 +5110,17 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   isolated profile; verify both the checked menu option and actual diff context
   retain that choice. Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
+- Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only`. Expand a recorded
+  TypeScript change from Last round. Measure rendered token contrast against the
+  composited context, addition and deletion row colors in both themes (4.5:1
+  minimum). While the diff stays open, apply a same-mode plugin theme, edit
+  its palette, then restore the built-in theme. Verify the contrast threshold
+  after each change and confirm the exact diff text stays visible throughout.
+  Open Review settings and verify the checked Syntax highlighting item is
+  immediately below Word wrap. Uncheck it, verify plain text without closing the
+  diff, reopen the file and reload the renderer. Confirm it stays off, then
+  re-enable it and verify highlighting returns. Headers remain plain; capture
+  both themes.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;
   B must immediately retain its own recorded files. Cycling Last round → History

@@ -2048,6 +2048,24 @@ requests that need a live turn (`agent.steer`, `asktool.resolve`,
   reconciliation after abort; they do not change runtime cancellation or roll
   back completed tool effects
 
+### Durable Goal round lifecycle
+
+The Host owns the persisted Goal status, budget and the staged Goal run state.
+One completed durable turn is one round; model/tool sub-steps are not separate
+rounds. A completed but unmet Goal may continue only when Host settlement allows
+it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
+stopped and budget-exhausted runs do not dispatch automatically. Null token
+budget means unlimited; zero is a strict zero cap.
+
+The Host returns the persisted acceptance text and its dedicated acceptance
+revision in the same transaction as each successful claim. Main forwards this
+frozen contract in the validated `ModeTurnContext`; a completion must present
+the matching acceptance revision. Changing acceptance increments that revision,
+invalidating an in-flight report even if the text is later restored. Pause and
+Resume do not change the contract revision. The Goal row presents durable Goal
+identity and the active Goal run's state together, while other staged modes keep
+their normal status controls.
+
 ## 10. Explicit non-goals
 
 - no DOM knowledge

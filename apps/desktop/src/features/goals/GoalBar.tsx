@@ -1,10 +1,13 @@
 import { ChevronDown, ChevronUp, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionGoal } from "@pi-desktop/shared";
+import { isModeRunOpen, type ModeRun, type SessionGoal } from "@pi-desktop/shared";
 import { Badge, Button, TooltipButton } from "../../components/ui";
 import { useAppStore } from "../../stores/app-store";
-import { useSessionModeRun } from "../modes/ModeRunStatusBar";
+import { ModeRunElapsed } from "../modes/ModeRunElapsed";
+import { modesApi } from "../modes/modes-api";
+import { applyRunUpdate } from "../modes/modes-sync";
+import { modeControlRequest, modeRunControls, modeRunRounds, modeRunStateKey, MODE_RUN_STATE_LABEL_KEYS } from "../modes/mode-run-model";
 import { clearGoal, saveGoalEdit, setGoalPaused } from "./goal-actions";
 import {
   GOAL_STATUS_LABEL_KEYS,
@@ -44,29 +47,36 @@ export function useSessionGoal(sessionId: string | null | undefined): SessionGoa
  * exactly as it did before. The bar is the only place a goal is paused,
  * edited or cleared; starting one stays the Goal-mode send in the composer.
  */
-export function GoalBar({ sessionId }: { sessionId: string }) {
+export function GoalBar({ sessionId, currentRun }: { sessionId: string; currentRun?: ModeRun | null }) {
   const goal = useSessionGoal(sessionId);
+  const run = currentRun ?? null;
   if (!goal) return null;
-  // A different session starts collapsed and unedited.
-  return <GoalBarPanel key={sessionId} goal={goal} />;
+  // A different session starts collapsed and unedited. Goal and run share one
+  // composer surface; the goal remains the longer-lived identity.
+  return <GoalBarPanel key={sessionId} goal={goal} run={run} />;
 }
 
-export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionGoal; defaultExpanded?: boolean }) {
+export function GoalBarPanel({ goal, run, defaultExpanded = false }: { goal: SessionGoal; run?: ModeRun | null; defaultExpanded?: boolean }) {
   const { t } = useTranslation();
   const showToast = useAppStore((state) => state.showToast);
-  const run = useSessionModeRun(goal.sessionId);
+
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [editing, setEditing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const detailsId = useId();
   const controls = goalControls(goal);
+  const activeRun = run?.modeId === "goal" && isModeRunOpen(run.state) ? run : null;
+  const runControls = activeRun ? modeRunControls(activeRun) : null;
+  const runState = activeRun ? modeRunStateKey(activeRun) : null;
+  const runRounds = activeRun ? modeRunRounds(activeRun) : null;
   const turns = goalTurns(goal);
 
   // A new revision is a new decision point: an armed Clear does not carry over.
-  useEffect(() => setConfirmClear(false), [goal.revision]);
+  useEffect(() => { setConfirmClear(false); setConfirmStop(false); }, [goal.revision, activeRun?.id, activeRun?.revision]);
 
   const act = async (request: () => Promise<void>): Promise<void> => {
     // One request per decision: a double click must not send a second one.
@@ -85,10 +95,27 @@ export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionG
     }
   };
 
-  const toggleStatus = () =>
-    act(async () => {
-      applyGoalUpdate(goal.sessionId, await setGoalPaused(goal, goal.status === "active"));
-    });
+  const runAction = (action: "pause" | "resume") => act(async () => {
+    if (!activeRun) return;
+    if (action === "resume" && goal.status === "active") {
+      const result = await modesApi.controlRun(modeControlRequest(activeRun, action));
+      applyRunUpdate(goal.sessionId, result.run);
+      return;
+    }
+    const updated = await setGoalPaused(goal, action === "pause");
+    if (updated) applyGoalUpdate(goal.sessionId, updated);
+  });
+
+  const setPersistentPaused = (paused: boolean) => act(async () => {
+    const updated = await setGoalPaused(goal, paused);
+    if (updated) applyGoalUpdate(goal.sessionId, updated);
+  });
+
+  const stopRun = () => act(async () => {
+    if (!activeRun) return;
+    const result = await modesApi.controlRun(modeControlRequest(activeRun, "stop"));
+    applyRunUpdate(goal.sessionId, result.run);
+  });
 
   const clear = () =>
     act(async () => {
@@ -120,21 +147,27 @@ export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionG
       aria-label={t("goalBar.region")}
       aria-busy={busy}
       data-status={goal.status}
+      data-run-state={activeRun ? runState : undefined}
       data-testid="goal-bar"
     >
       <div className="goal-bar-summary">
         <span className="goal-bar-dot" aria-hidden="true" />
-        <Badge tone={STATUS_TONES[goal.status]} className="goal-bar-status">
-          {t(GOAL_STATUS_LABEL_KEYS[goal.status])}
+        <Badge tone={activeRun && runState ? (runState === "running" ? "success" : runState === "error" || runState === "blocked" ? "error" : "neutral") : STATUS_TONES[goal.status]} className="goal-bar-status">
+          {activeRun && runState ? t(MODE_RUN_STATE_LABEL_KEYS[runState]) : t(GOAL_STATUS_LABEL_KEYS[goal.status])}
         </Badge>
         <span className="goal-bar-objective" title={goal.objective}>
           {goal.objective}
         </span>
-        <span className="goal-bar-turns">
-          {turns.max === null
-            ? t("goalBar.turnsUsed", { used: turns.used })
-            : t("goalBar.turns", { used: turns.used, max: turns.max })}
-        </span>
+        {activeRun && runState && runRounds ? (
+          <>
+            <span className="goal-bar-run-stage" title={t("modes.run.stage")}>{activeRun.stageId}</span>
+            <span className="goal-bar-turns">{t("modes.run.rounds", { completed: runRounds.completed, max: runRounds.max })}</span>
+            <ModeRunElapsed run={activeRun} />
+            {activeRun.lastError ? <span className="mode-run-error" title={activeRun.lastError}>{t("modes.run.lastError", { message: activeRun.lastError })}</span> : null}
+          </>
+        ) : (
+          <span className="goal-bar-turns">{turns.max === null ? t("goalBar.turnsUsed", { used: turns.used }) : t("goalBar.turns", { used: turns.used, max: turns.max })}</span>
+        )}
       </div>
       <div className="goal-bar-actions">
         {confirmClear ? (
@@ -151,23 +184,25 @@ export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionG
           </>
         ) : (
           <>
-            {controls.pause ? (
-              <TooltipButton
-                className="icon-btn icon-btn-square"
-                tooltip={t("goalBar.pause")}
-                disabled={busy}
-                onClick={() => void toggleStatus()}
-              >
+            {!activeRun && controls.pause ? (
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("goalBar.pause")} disabled={busy} onClick={() => void setPersistentPaused(true)}>
                 <Pause size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
-            {controls.resume ? (
-              <TooltipButton
-                className="icon-btn icon-btn-square"
-                tooltip={t("goalBar.resume")}
-                disabled={busy}
-                onClick={() => void toggleStatus()}
-              >
+            {activeRun && runControls?.pause ? (
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("goalBar.pause")} disabled={busy}
+                onClick={() => void runAction("pause")}>
+                <Pause size={14} aria-hidden="true" />
+              </TooltipButton>
+            ) : null}
+            {!activeRun && controls.resume ? (
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("goalBar.resume")} disabled={busy} onClick={() => void setPersistentPaused(false)}>
+                <Play size={14} aria-hidden="true" />
+              </TooltipButton>
+            ) : null}
+            {activeRun && runControls?.resume ? (
+              <TooltipButton className="icon-btn icon-btn-square" tooltip={t("goalBar.resume")} disabled={busy}
+                onClick={() => void runAction("resume")}>
                 <Play size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
@@ -196,6 +231,13 @@ export function GoalBarPanel({ goal, defaultExpanded = false }: { goal: SessionG
                 {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
               </TooltipButton>
             ) : null}
+            {activeRun && runControls?.stop ? (confirmStop ? (
+              <>
+                <span className="goal-bar-confirm" role="alert">{t("modes.run.stopConfirm")}</span>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmStop(false)}>{t("modes.run.cancel")}</Button>
+                <Button size="sm" variant="primary" disabled={busy} onClick={() => void stopRun()}>{t("modes.run.stopConfirmAction")}</Button>
+              </>
+            ) : <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmStop(true)}>{t("modes.run.stop")}</Button>) : null}
             {controls.clear ? (
               <TooltipButton
                 className="icon-btn icon-btn-square"
