@@ -1,0 +1,306 @@
+{
+  "$id": "scene.v1.json",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1
+    },
+    "beats": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enter": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120000
+          },
+          "moveMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120000
+          },
+          "holdMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120000
+          },
+          "camera": {
+            "type": "object",
+            "properties": {
+              "select": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+              },
+              "scale": {
+                "type": "number",
+                "minimum": 0.6,
+                "maximum": 2
+              },
+              "text": {
+                "type": "boolean"
+              },
+              "anchorX": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "anchorY": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "state": {
+            "type": "object"
+          },
+          "type": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]*$"
+              },
+              "text": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "zh-CN": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "en",
+                  "zh-CN"
+                ],
+                "additionalProperties": false
+              },
+              "unit": {
+                "enum": [
+                  "grapheme",
+                  "word"
+                ]
+              },
+              "intervalMs": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 120000
+                  },
+                  "zh-CN": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 120000
+                  }
+                },
+                "required": [
+                  "en",
+                  "zh-CN"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "field",
+              "text",
+              "unit",
+              "intervalMs"
+            ],
+            "additionalProperties": false
+          },
+          "activate": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+          },
+          "pointer": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+          },
+          "underline": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+          },
+          "expect": {
+            "type": "object",
+            "properties": {
+              "select": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+              },
+              "text": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "zh-CN": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "en",
+                  "zh-CN"
+                ],
+                "additionalProperties": false
+              },
+              "attribute": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "select"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "enter",
+          "exit",
+          "moveMs",
+          "holdMs"
+        ],
+        "additionalProperties": false,
+        "not": {
+          "required": [
+            "activate",
+            "type"
+          ]
+        }
+      }
+    },
+    "reducedMotion": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "object"
+        },
+        "camera": {
+          "type": "object",
+          "properties": {
+            "select": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.6,
+              "maximum": 2
+            },
+            "text": {
+              "type": "boolean"
+            },
+            "anchorX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "anchorY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "select": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[.#\\[a-zA-Z][^,{};\\n]*$"
+            },
+            "text": {
+              "type": "object",
+              "properties": {
+                "en": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "zh-CN": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "en",
+                "zh-CN"
+              ],
+              "additionalProperties": false
+            },
+            "attribute": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "select"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "purpose",
+    "beats",
+    "reducedMotion"
+  ],
+  "additionalProperties": false
+}

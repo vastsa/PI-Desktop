@@ -10,9 +10,12 @@ import { portalToBody } from "../../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
 import type { AppSettings } from "@pi-desktop/shared";
 import {
+  FONT_FAMILY_KINDS,
   buildFontOptions,
+  fontFamilyPatch,
   loadSystemFonts,
   readableFontFamily,
+  type FontFamilyField,
 } from "../../lib/fonts";
 import {
   buildFontListLayout,
@@ -24,20 +27,29 @@ import { useAppStore } from "../../stores/app-store";
 import { IconCheck, IconChevronDown, IconSearch } from "../icons";
 
 /**
- * Global UI font picker (Settings → Basics → Appearance). Offers the
- * system default and installed system families; the app bundles no fonts of
- * its own. The selected stack is persisted as `AppSettings.fontFamily`
- * and applied to `--font-sans` by App. Selecting the localized system-default
- * option persists an empty stack, which every consumer treats as the built-in
- * token stack. The closed trigger and search haystack use `settings.fontSystemDefault`
- * so the English catalog label in `fonts.ts` never reaches the UI.
+ * Font picker row (Settings → Basics → Appearance). One instance per font
+ * setting: `field` names the `AppSettings` key it owns — which also fixes the
+ * CSS variable the shell applies — and `labelKey` is the i18n key of the row
+ * title and its listbox label.
+ *
+ * Offers the system default and installed system families; the app bundles no
+ * fonts of its own. Selecting the localized system-default option persists an
+ * empty stack, which every consumer treats as the built-in token stack. The
+ * closed trigger and search haystack use `settings.fontSystemDefault` so the
+ * English catalog label in `fonts.ts` never reaches the UI.
  */
 export function FontFamilyRow({
   settings,
   saveSettings,
+  field,
+  labelKey,
 }: {
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  /** Settings key this row reads and writes; also selects the font tier. */
+  field: FontFamilyField;
+  /** i18n key of the row title and the menu's accessible name. */
+  labelKey: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -154,18 +166,19 @@ export function FontFamilyRow({
     );
   }, [closeMenu]);
 
+  const selectedValue = settings[field] ?? "";
+  const stackKind = FONT_FAMILY_KINDS[field];
   const options = useMemo(
-    () => buildFontOptions(systemFonts ?? [], settings.fontFamily),
-    [systemFonts, settings.fontFamily],
+    () => buildFontOptions(systemFonts ?? [], selectedValue, stackKind),
+    [systemFonts, selectedValue, stackKind],
   );
-  const selectedValue = settings.fontFamily ?? "";
   const selectedOption =
     options.find((option) => option.value === selectedValue) ?? null;
   const defaultLabel = t("settings.fontSystemDefault");
   const selectedLabel =
     selectedOption?.group === "default" || selectedValue === ""
       ? defaultLabel
-      : selectedOption?.label ?? readableFontFamily(settings.fontFamily ?? "");
+      : selectedOption?.label ?? readableFontFamily(selectedValue);
   const selectedFamily = selectedOption?.family ?? readableFontFamily(selectedValue);
 
   const filtered = useMemo(() => {
@@ -276,7 +289,7 @@ export function FontFamilyRow({
   const selectOption = async (value: string) => {
     closeMenu();
     try {
-      await saveSettings(value ? { fontFamily: value } : { fontFamily: "" });
+      await saveSettings(fontFamilyPatch(field, value));
     } catch {
       // The generic settings row treats save failures as transient; the
       // store is only updated on success.
@@ -307,7 +320,7 @@ export function FontFamilyRow({
   return (
     <div className="settings-row">
       <div className="settings-row-copy">
-        <div className="settings-row-title">{t("settings.font")}</div>
+        <div className="settings-row-title">{t(labelKey)}</div>
       </div>
       <div className="settings-row-control">
         <div className="settings-font" ref={rootRef} onKeyDown={onKeyDown}>
@@ -332,7 +345,7 @@ export function FontFamilyRow({
                   menuPosition ? " is-open" : ""
                 }`}
                 role="listbox"
-                aria-label={t("settings.font")}
+                aria-label={t(labelKey)}
                 onKeyDown={onKeyDown}
                 style={
                   menuPosition

@@ -86,8 +86,13 @@ AppState mutex while waiting. Cancelling an RPC future does not stop
 spawn_blocking: the blocking task retains the permit until its body ends.
 Unstarted calls are abandoned; a batch close cannot release active disk work.
 Registry limits are 512 calls globally, 128 per batch and 32 MiB of retained
-arguments. Unused metadata expires after 15 minutes; submitted/running calls
-are not expired through a pending permission decision or disk operation.
+arguments plus provider tool-call ids. Host identifiers (`sessionId`,
+`batchId`, `delegationId`) are non-empty and at most 256 bytes. The
+provider-issued `toolCallId` is an opaque token: it must be non-empty and is
+bounded separately at 64 KiB, so long composite ids (for example OpenAI
+Responses `call_<id>|<item_id>`) still register. Unused metadata expires after
+15 minutes; submitted/running calls are not expired through a pending
+permission decision or disk operation.
 
 Host resources replace sidecar PathMutex around calls on the supported path;
 the legacy path retains its original locking. Existing permission, Hashline,
@@ -209,6 +214,10 @@ filesystem, network, timer, or module access.
   tools plus tools activated through `ToolSearch`, allowed in the current mode.
   `ToolSearch`, `asktool`, mode/stage control, `new_context`, `Task`,
   `TaskWait`, `TaskList`, `TaskStop`, and `codemode` are never callable.
+- `api(name, ...)` renders signatures for tools in that same set.
+  `api({ query })` searches those tools. `ALL_TOOLS`, `searchTools()` and
+  `describeTool()` remain available to scripts written for earlier versions.
+  A script still uses ToolSearch before starting to activate on-demand tools.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are

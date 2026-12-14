@@ -6,6 +6,7 @@ import {
   MIN_FONT_SCALE,
   FONT_SCALE_STEP,
   resolveFontScale,
+  resolveFontScaleReply,
 } from "@pi-desktop/shared";
 import { SegmentedControl } from "../ui";
 import { SettingsRow } from "../../features/settings/primitives";
@@ -18,37 +19,49 @@ const PRESETS = [
 ] as const;
 
 /**
- * Global type scale (Settings → General → Appearance). Presets plus a
- * percentage slider persist as `AppSettings.fontScale` and multiply the
- * `--text-*` ramp on `:root`. Window zoom is unchanged.
+ * Type scale row (Settings → Appearance → Interface).
+ *
+ * Two independent axes share this control. `target: "ui"` persists
+ * `AppSettings.fontScale` and multiplies the `--text-*` ramp on `:root`, which
+ * is every piece of chrome. `target: "reply"` persists `AppSettings.fontScaleReply`
+ * and drives `--font-scale-reply`, which only `.prose-chat` and user bubbles
+ * consume — so a reader can enlarge the transcript without enlarging menus.
+ * Window zoom stays independent from both.
  */
 export function FontSizeRow({
   settings,
   saveSettings,
+  target = "ui",
 }: {
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  /** Which type scale this row owns; defaults to the interface scale. */
+  target?: "ui" | "reply";
 }) {
   const { t } = useTranslation();
-  const current = resolveFontScale(settings);
+  const isReply = target === "reply";
+  const current = isReply ? resolveFontScaleReply(settings) : resolveFontScale(settings);
 
   const commit = (next: number) => {
     const scale = resolveFontScale({ fontScale: next });
     if (scale === current) return;
-    void saveSettings({ fontScale: scale }).catch(() => undefined);
+    const patch: Partial<AppSettings> = isReply
+      ? { fontScaleReply: scale }
+      : { fontScale: scale };
+    void saveSettings(patch).catch(() => undefined);
   };
 
+  const titleKey = isReply ? "settings.fontSizeReply" : "settings.fontSize";
+  const descriptionKey = isReply ? "settings.fontSizeReplyDesc" : "settings.fontSizeDesc";
+
   return (
-    <SettingsRow
-      title={t("settings.fontSize")}
-      description={t("settings.fontSizeDesc")}
-    >
+    <SettingsRow title={t(titleKey)} description={t(descriptionKey)}>
       <div className="settings-font-size">
         <SegmentedControl
           value={String(current)}
           onChange={(value) => commit(Number(value))}
           options={PRESETS.map((preset) => ({ value: String(preset.scale), label: t(preset.key) }))}
-          label={t("settings.fontSize")}
+          label={t(titleKey)}
         />
         <div className="settings-font-size-slider">
           <input

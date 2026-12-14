@@ -80,7 +80,9 @@ export async function renderMermaidSvg({
       maxEdges: MAX_MERMAID_EDGES,
       htmlLabels: false,
       theme: theme === "dark" ? "dark" : "default",
-      fontFamily: "var(--font-sans)",
+      // Diagrams render inside the transcript, so they follow the reading
+      // surface's family rather than chrome's.
+      fontFamily: "var(--font-reply)",
       deterministicIds: true,
       deterministicIDSeed: id,
       logLevel: "fatal",

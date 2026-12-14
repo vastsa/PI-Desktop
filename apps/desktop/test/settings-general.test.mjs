@@ -141,7 +141,8 @@ test("settings destinations own one subject each", () => {
   // Appearance is looks only: the machine-level cards moved to System.
   assert.match(appearanceSource, /<ThemeRow /);
   assert.match(appearanceSource, /<LanguageRow /);
-  assert.match(appearanceSource, /<FontFamilyRow /);
+  assert.match(appearanceSource, /<FontFamilyRow\s/);
+  assert.match(appearanceSource, /field="codeFontFamily"/);
   assert.match(appearanceSource, /<FontSizeRow /);
   assert.match(appearanceSource, /<RadialMenuSettings\b/);
   assert.match(appearanceSource, /<StartupAnimationRows\b/);

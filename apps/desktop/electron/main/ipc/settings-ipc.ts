@@ -1,4 +1,9 @@
-import { IPC, isSubagentStyle, type UpdatePreference } from "@pi-desktop/shared";
+import {
+  IPC,
+  isSubagentStyle,
+  type UpdateChannel,
+  type UpdatePreference,
+} from "@pi-desktop/shared";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { IpcRegistrar } from "./types";
@@ -42,6 +47,7 @@ export type SettingsIpcDependencies = {
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
   applyUpdatePreference: (preference: UpdatePreference) => void;
+  applyUpdateChannel: (channel: UpdateChannel) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
   liveCallService?: Pick<LiveCallService, "beginSettingsWrite" | "settingsWritten">;
 };
@@ -64,6 +70,7 @@ export function registerSettingsIpc({
   applyKeepAwakeWhileRunning,
   applyForegroundCacheWarming,
   applyUpdatePreference,
+  applyUpdateChannel,
   resolveEffectiveCommandShell,
   liveCallService,
 }: SettingsIpcDependencies): void {
@@ -121,6 +128,11 @@ export function registerSettingsIpc({
       .updatePreference;
     if (updatePreference === "automatic" || updatePreference === "manual") {
       applyUpdatePreference(updatePreference);
+    }
+    const updateChannel = (validatedSettings as { updateChannel?: unknown })
+      .updateChannel;
+    if (updateChannel === "stable" || updateChannel === "beta") {
+      applyUpdateChannel(updateChannel);
     }
     if (typeof (validatedSettings as { keepAwakeWhileRunning?: unknown })
       .keepAwakeWhileRunning === "boolean") {

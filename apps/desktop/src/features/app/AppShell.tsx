@@ -29,6 +29,7 @@ import { workPanelLayout } from "../../lib/work-panel-resize";
 import { useAppStore } from "../../stores/app-store";
 import { LiveVoiceStatusHost } from "../voice/live/LiveVoiceStatusHost";
 import { AppOverlayHost } from "../startup/AppOverlayHost";
+import { UpdateCardsHost } from "../updates/UpdateCardsHost";
 import { CollapsedTitlebarActions, RoutePending } from "./chrome";
 import { useAppShellRuntime } from "./useAppShellRuntime";
 
@@ -347,6 +348,7 @@ export function AppShell() {
           </TooltipButton>
         </div>
         <AppOverlayHost active={!showSplash} />
+        <UpdateCardsHost active={!showSplash} />
         <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
         <ToastHost anchorElement={toastAnchor} />
         <LiveVoiceStatusHost />

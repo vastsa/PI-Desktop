@@ -39,6 +39,13 @@ export type HostStatusEvent = {
 export type UpdatePreference = "automatic" | "manual";
 
 /**
+ * Release channel the updater follows:
+ *  - stable: GitHub's latest published release only
+ *  - beta: the newest published release, prereleases included (#2846)
+ */
+export type UpdateChannel = "stable" | "beta";
+
+/**
  * Effective update delivery on this install:
  *  - in-app: electron-updater downloads and installs
  *  - manual: detect versions and link to the releases page
@@ -61,6 +68,8 @@ export type UpdateState = {
   preference: UpdatePreference;
   defaultPreference: UpdatePreference;
   automaticSupported: boolean;
+  /** Channel the current discovery follows. */
+  channel: UpdateChannel;
   /** Manual-mode banner is shown once for each discovered version. */
   manualReminder?: boolean;
   status: UpdateStatus;

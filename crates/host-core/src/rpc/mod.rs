@@ -1,9 +1,11 @@
 mod background_continuations;
 mod background_jobs;
+mod browser_keychain_rpc;
 mod computer_rpc;
 mod config_sync_rpc;
 mod file_batches;
 mod gen_ui;
+mod goals_rpc;
 mod market_browse_rpc;
 mod market_install_rpc;
 mod modes_rpc;
@@ -747,7 +749,9 @@ fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
     let rpc_code = match code {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
+        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_THINKING_LEVEL" => {
+            1002
+        }
         "PERMISSION_DENIED" => 1003,
         "NOT_FOUND" => 1007,
         "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "AGENT_BUSY" => 1008,
@@ -1181,6 +1185,15 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             return Err(rpc_err(
                 1002,
                 "updatePreference must be automatic or manual",
+                "INVALID_PARAMS",
+            ));
+        }
+    }
+    if let Some(channel) = object.get("updateChannel") {
+        if !matches!(channel.as_str(), Some("stable") | Some("beta")) {
+            return Err(rpc_err(
+                1002,
+                "updateChannel must be stable or beta",
                 "INVALID_PARAMS",
             ));
         }
@@ -1995,6 +2008,10 @@ async fn handle_request(
         return computer_rpc::handle(state, method, params).await;
     }
 
+    if method.starts_with("goals.") {
+        return goals_rpc::handle(state, &tx, method, params).await;
+    }
+
     if method.starts_with("modes.") {
         return modes_rpc::handle(state, &tx, method, params).await;
     }
@@ -2071,6 +2088,7 @@ async fn handle_request(
             }))
         }
         "window.setNativeCornerPreference" => window_corner_rpc::handle(params),
+        "browser.chromeSafeStoragePassword" => browser_keychain_rpc::handle().await,
         "window.enableNativeSnap" => window_snap_rpc::handle(params),
         "keyboard.setGlobalShortcut" => {
             let binding = params
@@ -11482,6 +11500,8 @@ mod update_settings_tests {
             json!({}),
             json!({"updatePreference": "automatic"}),
             json!({"updatePreference": "manual"}),
+            json!({"updateChannel": "stable"}),
+            json!({"updateChannel": "beta"}),
             json!({"lastNotifiedUpdateVersion": "0.15.9"}),
             json!({"updateDismissedVersion": "0.15.9"}),
             json!({"updateDismissedVersion": null}),
@@ -11491,6 +11511,8 @@ mod update_settings_tests {
         for value in [
             json!({"updatePreference": "sometimes"}),
             json!({"updatePreference": null}),
+            json!({"updateChannel": "nightly"}),
+            json!({"updateChannel": null}),
             json!({"lastNotifiedUpdateVersion": "  "}),
             json!({"lastNotifiedUpdateVersion": 12}),
             json!({"lastNotifiedUpdateVersion": "x".repeat(129)}),

@@ -7,6 +7,7 @@ import {
   keybindingDisplayParts,
   keybindingMatchesEvent,
   resolveFontScale,
+  resolveFontScaleReply,
   resolveKeybinding,
   type ShortcutPlatform,
 } from "@pi-desktop/shared";
@@ -16,11 +17,13 @@ import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
 import { api } from "../../lib/api";
+import { applyRendererPalette } from "../../lib/renderer-palette";
 import { scheduledWorkspaceCache } from "../scheduled/scheduled-workspace-cache";
 import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
+import { startGoalsSync } from "../goals/goals-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
   clampSidebarWidth,
@@ -28,6 +31,7 @@ import {
   saveSidebarWidth,
 } from "../../lib/sidebar-preferences";
 import { DEFAULT_SETTINGS_TAB } from "../../lib/settings-search";
+import { applyFontFamilyOverride } from "../../lib/fonts";
 import { sidebarWidthBudget } from "../../lib/sidebar-resize";
 import { commitWorkPanelPresentation } from "../../lib/work-panel-presentation";
 import {
@@ -56,8 +60,6 @@ const MODIFIER_ONLY_KEYS = new Set([
   "Meta",
   "Shift",
 ]);
-
-const PLUGIN_THEME_STYLE_ID = "pi-plugin-theme";
 
 export function useAppShellRuntime() {
   const { t } = useTranslation();
@@ -591,26 +593,11 @@ export function useAppShellRuntime() {
         ? preference
         : "system";
 
-    let style = document.getElementById(PLUGIN_THEME_STYLE_ID) as HTMLStyleElement | null;
-    if (pluginTheme) {
-      if (!style) {
-        style = document.createElement("style");
-        style.id = PLUGIN_THEME_STYLE_ID;
-        // Appended last so plugin overrides win over the base token sheet.
-        document.head.append(style);
-      }
-      style.textContent = `${pluginTheme.css}\n${pluginTheme.variablesCss ?? ""}`;
-      document.documentElement.dataset.pluginTheme = pluginTheme.id;
-    } else {
-      style?.remove();
-      delete document.documentElement.dataset.pluginTheme;
-    }
-
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
       const resolvedTheme =
         base === "system" ? (mq.matches ? "light" : "dark") : base;
-      document.documentElement.dataset.theme = resolvedTheme;
+      applyRendererPalette(resolvedTheme, pluginTheme);
       // A contributed theme may name the native window background for this
       // palette. Deriving it here (rather than remembering an applied value) is
       // what restores the host default on a switch, a disable, or an uninstall:
@@ -631,25 +618,54 @@ export function useAppShellRuntime() {
     return () => mq.removeEventListener("change", onChange);
   }, [settings?.theme, pluginThemes]);
 
-  // Global UI font: the Settings picker stores a CSS `font-family` stack in
-  // `AppSettings.fontFamily`; absent means the built-in token stack.
+  // Global font: the Settings pickers store CSS `font-family` stacks in
+  // `AppSettings.fontFamily` (interface) and `AppSettings.codeFontFamily`
+  // (code). Each field owns one token and an absent stack means the built-in
+  // one, so the code font can differ from the interface font.
   useEffect(() => {
-    const root = document.documentElement;
-    if (settings?.fontFamily) {
-      root.style.setProperty("--font-sans", settings.fontFamily);
-    } else {
-      root.style.removeProperty("--font-sans");
-    }
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "fontFamily",
+      settings?.fontFamily,
+    );
   }, [settings?.fontFamily]);
 
-  // Global type scale: Settings persists a multiplier in
-  // `AppSettings.fontScale`; the `--text-*` ramp multiplies from `--font-scale`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "codeFontFamily",
+      settings?.codeFontFamily,
+    );
+  }, [settings?.codeFontFamily]);
+
+  // Reading surface font: its own axis, so the transcript and user bubbles can
+  // use a different family from chrome. An empty value clears the override and
+  // `--font-reply` falls back to `var(--font-sans)`.
+  useEffect(() => {
+    applyFontFamilyOverride(
+      document.documentElement.style,
+      "replyFontFamily",
+      settings?.replyFontFamily,
+    );
+  }, [settings?.replyFontFamily]);
+
+  // Interface type scale: `AppSettings.fontScale` drives the `--text-*` ramp on
+  // `:root`, which is every piece of chrome.
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--font-scale",
       String(resolveFontScale(settings ?? {})),
     );
   }, [settings?.fontScale, settings?.fontSize]);
+
+  // Reply type scale: `.prose-chat` and `.message-bubble` re-scope
+  // `--font-scale` to this value, so body copy moves without moving chrome.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--font-scale-reply",
+      String(resolveFontScaleReply(settings ?? {})),
+    );
+  }, [settings?.fontScaleReply, settings?.fontScale, settings?.fontSize]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
@@ -673,6 +689,10 @@ export function useAppShellRuntime() {
   // Mode catalog (Electron main) and run pushes (host-core) for the picker,
   // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
+
+  // The session's durable goal (issue #1995) is pushed by host-core; the
+  // composer's goal bar follows it for whichever session is on screen.
+  useEffect(() => startGoalsSync(), []);
 
   // The Host owns the prompt queue (D375); mirror it whenever the visible
   // session changes so a reload or a switch shows the durable entries.

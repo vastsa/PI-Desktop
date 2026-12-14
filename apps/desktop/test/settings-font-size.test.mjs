@@ -22,14 +22,21 @@ test("Appearance card renders a font-size row after the font family picker", () 
   assert.ok(start >= 0, "the Appearance destination is part of the contract");
   const next = settingsPageSource.indexOf("\n/* features/settings/", start + marker.length);
   const appearanceSource = settingsPageSource.slice(start, next === -1 ? undefined : next);
-  const fontFamily = appearanceSource.indexOf("<FontFamilyRow ");
-  const fontSize = appearanceSource.indexOf("<FontSizeRow ");
+  // Three font pickers share the row component: interface, body, and the
+  // independent code font. The two size rows belong after all of them.
+  const fontFamily = appearanceSource.indexOf("<FontFamilyRow");
+  const lastFontFamily = appearanceSource.lastIndexOf("<FontFamilyRow");
+  const fontSize = appearanceSource.indexOf("<FontSizeRow");
+  const fontSizeReply = appearanceSource.indexOf('<FontSizeRow target="reply"');
   assert.ok(fontFamily >= 0);
-  assert.ok(fontSize > fontFamily);
+  assert.ok(lastFontFamily > fontFamily, "the code font row sits beside the interface and body font rows");
+  assert.ok(fontSize > lastFontFamily);
+  assert.ok(fontSizeReply > fontSize, "the body size row follows the interface size row");
 });
 
 test("presets and the scale slider persist AppSettings.fontScale", () => {
-  assert.match(rowSource, /saveSettings\(\{ fontScale: scale \}\)/);
+  assert.match(rowSource, /fontScale: scale/);
+  assert.match(rowSource, /fontScaleReply: scale/);
   assert.match(rowSource, /FONT_SCALE_PRESETS/);
   assert.match(rowSource, /type="range"/);
   assert.match(rowSource, /settings\.fontSizeSmall/);

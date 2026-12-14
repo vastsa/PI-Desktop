@@ -309,8 +309,9 @@ test("docked views follow the app's type scale and the window zoom", () => {
   // is rescaled in place, and a window zoom re-asserts the composed factor.
   assert.match(
     lifecycleSource,
-    /pluginViews\.setFontScale\(resolveFontScale\(\{ fontScale: settings\?\.fontScale \}\)\)/,
+    /const fontScale = resolveFontScale\(\{ fontScale: settings\?\.fontScale \}\);/,
   );
+  assert.match(lifecycleSource, /pluginViews\.setFontScale\(fontScale\);/);
   assert.match(lifecycleSource, /function resyncDockedPluginZoom\(target: BrowserWindow\)/);
   assert.match(lifecycleSource, /resyncDockedPluginZoom\(target\);/);
   assert.match(viewHostSource, /setFontScale\(scale: number\): void/);

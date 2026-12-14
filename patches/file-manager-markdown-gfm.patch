@@ -1,0 +1,2002 @@
+diff --git a/views-src/package.json b/views-src/package.json
+index 8cef79db0392d8fd7f7e341a339d909e3be699fd..5b8cdcf7cac0e514c1cdd0bf94fdcfb33af25cbf 100644
+--- a/views-src/package.json
++++ b/views-src/package.json
+@@ -56,7 +56,9 @@
+     "codemirror": "^6.0.1",
+     "pdfjs-dist": "6.4.299",
+     "react": "^18.3.1",
+-    "react-dom": "^18.3.1"
++    "react-dom": "^18.3.1",
++    "react-markdown": "10.1.0",
++    "remark-gfm": "4.0.1"
+   },
+   "devDependencies": {
+     "@types/react": "^18.3.12",
+diff --git a/views-src/pnpm-lock.yaml b/views-src/pnpm-lock.yaml
+index 36286c5831133694d5370b207f4e5f1f79fc82de..3bf9d11fd91410c282dbec90d1b6514eb8eee1b7 100644
+--- a/views-src/pnpm-lock.yaml
++++ b/views-src/pnpm-lock.yaml
+@@ -95,6 +95,12 @@ importers:
+       react-dom:
+         specifier: ^18.3.1
+         version: 18.3.1(react@18.3.1)
++      react-markdown:
++        specifier: 10.1.0
++        version: 10.1.0(@types/react@18.3.31)(react@18.3.1)
++      remark-gfm:
++        specifier: 4.0.1
++        version: 4.0.1
+     devDependencies:
+       '@types/react':
+         specifier: ^18.3.12
+@@ -893,9 +899,24 @@ packages:
+   '@types/babel__traverse@7.28.0':
+     resolution: {integrity: sha512-8PvcXf70gTDZBgt9ptxJ8elBeBjcLOAcOtoO/mPJjtji1+CdGbHgm77om1GrsPxsiE+uXIpNSK64UYaIwQXd4Q==}
+
++  '@types/debug@4.1.13':
++    resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
++
++  '@types/estree-jsx@1.0.5':
++    resolution: {integrity: sha512-52CcUVNFyfb1A2ALocQw/Dd1BQFNmSdkuC3BkZ6iqhdMfQz7JWOFRuJFloOzjk+6WijU56m9oKXFAXc7o3Towg==}
++
+   '@types/estree@1.0.9':
+     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
+
++  '@types/hast@3.0.5':
++    resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
++
++  '@types/mdast@4.0.4':
++    resolution: {integrity: sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==}
++
++  '@types/ms@2.1.0':
++    resolution: {integrity: sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==}
++
+   '@types/prop-types@15.7.15':
+     resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
+
+@@ -907,6 +928,15 @@ packages:
+   '@types/react@18.3.31':
+     resolution: {integrity: sha512-vfEqpXTvwT91yhmwdfouStN2hSKwTvyRs8qpLfADyrq/kxDw0hZM7Wk9Ug1FELj8hIby+S/+kQCSRFF32nv2Qw==}
+
++  '@types/unist@2.0.11':
++    resolution: {integrity: sha512-CmBKiL6NNo/OqgmMn95Fk9Whlp2mtvIv+KNpQKN2F4SjvrEesubTRWGYSg+BnWZOnlCaSTU1sMpsBOzgbYhnsA==}
++
++  '@types/unist@3.0.3':
++    resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
++
++  '@ungap/structured-clone@1.4.0':
++    resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
++
+   '@vitejs/plugin-react@4.7.0':
+     resolution: {integrity: sha512-gUu9hwfWvvEDBBmgtAowQCojwZmJ5mcLn3aufeCsitijs3+f2NsrPtlAWIR6OPiqljl96GVCUbLe0HyqIpVaoA==}
+     engines: {node: ^14.18.0 || >=16.0.0}
+@@ -930,6 +960,9 @@ packages:
+     peerDependencies:
+       postcss: ^8.1.0
+
++  bail@2.0.2:
++    resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
++
+   baseline-browser-mapping@2.11.22:
+     resolution: {integrity: sha512-pWc4w51fBFd7mav43/zKRC+RI6f4yfzQoVlfvE8dECePyfkn1bzLp01Fj0QACcyCZyFhiEMyD2qScfKRWgWibA==}
+     engines: {node: '>=6.0.0'}
+@@ -955,6 +988,21 @@ packages:
+   caniuse-lite@1.0.30001810:
+     resolution: {integrity: sha512-TITQPUkaz+aVk5GL6NhOdwk1aEaNTSDPsGFWrTuhKGtjTF70jL/Oht2W4c6rXUe5fu7Ie19VIahAXHIIiWWNeg==}
+
++  ccount@2.0.1:
++    resolution: {integrity: sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==}
++
++  character-entities-html4@2.1.0:
++    resolution: {integrity: sha512-1v7fgQRj6hnSwFpq1Eu0ynr/CDEw0rXo2B61qXrLNdHZmPKgb7fqS1a2JwF0rISo9q77jDI8VMEHoApn8qDoZA==}
++
++  character-entities-legacy@3.0.0:
++    resolution: {integrity: sha512-RpPp0asT/6ufRm//AJVwpViZbGM/MkjQFxJccQRHmISF/22NBtsHqAWmL+/pmkPWoIUJdWyeVleTl1wydHATVQ==}
++
++  character-entities@2.0.2:
++    resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
++
++  character-reference-invalid@2.0.1:
++    resolution: {integrity: sha512-iBZ4F4wRbyORVsu0jPV7gXkOsGYjGHPmAyv+HiHG8gi5PtC9KI2j1+v8/tlibRvjoWX027ypmG/n0HtO5t7unw==}
++
+   chokidar@3.6.0:
+     resolution: {integrity: sha512-7VT13fmjotKpGipCW9JEQAusEPE+Ei8nl6/g4FBAmIm0GOOLMua9NDDo/DWp0ZAxCr3cPq5ZpBqmPAQgDda2Pw==}
+     engines: {node: '>= 8.10.0'}
+@@ -962,6 +1010,9 @@ packages:
+   codemirror@6.0.2:
+     resolution: {integrity: sha512-VhydHotNW5w1UGK0Qj96BwSk/Zqbp9WbnyK2W/eVMv4QyF41INRGpjUhFJY7/uDNuudSc33a/PKr4iDqRduvHw==}
+
++  comma-separated-tokens@2.0.3:
++    resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
++
+   commander@4.1.1:
+     resolution: {integrity: sha512-NOKm8xhkzAjzFx8B2v5OAHT+u5pRQc2UCa2Vq9jYL/31o2wi9mxBA7LIFs3sV5VSC49z6pEhfbMULvShKj26WA==}
+     engines: {node: '>= 6'}
+@@ -989,6 +1040,16 @@ packages:
+       supports-color:
+         optional: true
+
++  decode-named-character-reference@1.3.0:
++    resolution: {integrity: sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==}
++
++  dequal@2.0.3:
++    resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
++    engines: {node: '>=6'}
++
++  devlop@1.1.0:
++    resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
++
+   didyoumean@1.2.2:
+     resolution: {integrity: sha512-gxtyfqMg7GKyhQmb056K7M3xszy/myH8w+B4RT+QXBQsvAOdc3XymqDDPHx1BgPgsdAA5SIifona89YtRATDzw==}
+
+@@ -1016,6 +1077,16 @@ packages:
+     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
+     engines: {node: '>=6'}
+
++  escape-string-regexp@5.0.0:
++    resolution: {integrity: sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw==}
++    engines: {node: '>=12'}
++
++  estree-util-is-identifier-name@3.0.0:
++    resolution: {integrity: sha512-hFtqIDZTIUZ9BXLb8y4pYGyk6+wekIivNVTcmvk8NoOh+VeRn5y6cEHzbURrWbfp1fIqdVipilzj+lfaadNZmg==}
++
++  extend@3.0.2:
++    resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
++
+   fast-glob@3.3.3:
+     resolution: {integrity: sha512-7MptL8U0cqcFdzIzwOTHoilX9x5BrNqye7Z/LuC7kCMRio1EMSyqRK3BEAUD7sXRq4iT4AzTVuZdhgQ2TCvYLg==}
+     engines: {node: '>=8.6.0'}
+@@ -1063,6 +1134,24 @@ packages:
+     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
+     engines: {node: '>= 0.4'}
+
++  hast-util-to-jsx-runtime@2.3.7:
++    resolution: {integrity: sha512-F7DNV2NMcTxA4GqPVHnXzX+mpoPHAIY9rJAVH3CZ1FdBZOcBUEjUuvMkMpHVs/sicEtznh9tMGj5WUR9S4E2rg==}
++
++  hast-util-whitespace@3.0.0:
++    resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
++
++  html-url-attributes@3.0.1:
++    resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
++
++  inline-style-parser@0.2.9:
++    resolution: {integrity: sha512-IttN8BqKLxzUrnTqHI+/hwAJQItBAUjdoHERCDv+oOuX48VP6bzW8+QjOXSfoevzq3YrYAwX1uLHp8TqO9yIeg==}
++
++  is-alphabetical@2.0.1:
++    resolution: {integrity: sha512-FWyyY60MeTNyeSRpkM2Iry0G9hpr7/9kD40mD/cGQEuilcZYS4okz8SN2Q6rLCJ8gbCt6fN+rC+6tMGS99LaxQ==}
++
++  is-alphanumerical@2.0.1:
++    resolution: {integrity: sha512-hmbYhX/9MUMF5uh7tOXyK/n0ZvWpad5caBA17GsC6vyuCqaWliRG5K1qS9inmUhEMaOBIW7/whAnSwveW/LtZw==}
++
+   is-binary-path@2.1.0:
+     resolution: {integrity: sha512-ZMERYes6pDydyuGidse7OsHxtbI7WVeUEozgR/g7rd0xUimYNlvZRE/K2MgZTjWy725IfelLeVcEM97mmtRGXw==}
+     engines: {node: '>=8'}
+@@ -1071,6 +1160,9 @@ packages:
+     resolution: {integrity: sha512-evOr8xfXKxE6qSR0hSXL2r3sd7ALj8+7jQEUvPYcm5sgZFdJ+AYzT6yNmJenvIYQBgIGwfwz08sL8zoL7yq2BA==}
+     engines: {node: '>= 0.4'}
+
++  is-decimal@2.0.1:
++    resolution: {integrity: sha512-AAB9hiomQs5DXWcRB1rqsxGUstbRroFOPPVAomNk/3XHR5JyEZChOyTWe2oayKnsSsr/kcGqF+z6yuH6HHpN0A==}
++
+   is-extglob@2.1.1:
+     resolution: {integrity: sha512-SbKbANkN603Vi4jEZv49LeVJMn4yGwsbzZworEoyEiutsN3nJYdbO36zfhGJ6QEDpOZIFkDtnq5JRxmvl3jsoQ==}
+     engines: {node: '>=0.10.0'}
+@@ -1079,10 +1171,17 @@ packages:
+     resolution: {integrity: sha512-xelSayHH36ZgE7ZWhli7pW34hNbNl8Ojv5KVmkJD4hBdD3th8Tfk9vYasLM+mXWOZhFkgZfxhLSnrwRr4elSSg==}
+     engines: {node: '>=0.10.0'}
+
++  is-hexadecimal@2.0.1:
++    resolution: {integrity: sha512-DgZQp241c8oO6cA1SbTEWiXeoxV42vlcJxgH+B3hi1AiqqKruZR3ZGF8In3fj4+/y/7rHvlOZLZtgJ/4ttYGZg==}
++
+   is-number@7.0.0:
+     resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
+     engines: {node: '>=0.12.0'}
+
++  is-plain-obj@4.1.0:
++    resolution: {integrity: sha512-+Pgi+vMuUNkJyExiMBt5IlFoMyKnr5zhJ4Uspz58WOhBF5QoIZkFyNHIbBAtHwzVAgk5RtndVNsDRN61/mmDqg==}
++    engines: {node: '>=12'}
++
+   jiti@1.21.7:
+     resolution: {integrity: sha512-/imKNG4EbWNrVjoNC/1H5/9GFy+tqjGBHCaSsN+P2RnPqjsLmv6UD3Ej+Kj8nBWaRAwyk7kK5ZUc+OEatnTR3A==}
+     hasBin: true
+@@ -1107,6 +1206,9 @@ packages:
+   lines-and-columns@1.2.4:
+     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
+
++  longest-streak@3.1.0:
++    resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
++
+   loose-envify@1.4.0:
+     resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+     hasBin: true
+@@ -1114,10 +1216,145 @@ packages:
+   lru-cache@5.1.1:
+     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
++  markdown-table@3.1.0:
++    resolution: {integrity: sha512-xpeSCdM+B+6P3ncfgaB7FoDbtJ30xAe6Z18TGT7AgXJsHqCElCICZovQqdRMm7kHgpTyYv36EupqewoFFSB8vw==}
++
++  mdast-util-find-and-replace@3.0.5:
++    resolution: {integrity: sha512-of3wZLEBWpK8mSYy8wmKnwyxfUKjhCkXxGLz45DVBqfcahTP37LscCK+0oAZh+ReZ5OunPDkB2zdGMIxrojLhw==}
++
++  mdast-util-from-markdown@2.1.0:
++    resolution: {integrity: sha512-KRLgmPaP2H1ul2bpoJkOS+9pAcDAAj9Nu1mqLnh8NLeJG5tlvj42TH80PIGBpROWlRXLk0lDrWNuZCFy/tsB4A==}
++
++  mdast-util-gfm-autolink-literal@2.1.2:
++    resolution: {integrity: sha512-rAlbZBGZfv2YRr6lSFGHTN305KkNawOYRRlbldFyPHnTlHJZwlGdzVwyIDvr3fxbhRbmJOSZc06c8H5Fgfu8Ng==}
++
++  mdast-util-gfm-footnote@2.1.0:
++    resolution: {integrity: sha512-sqpDWlsHn7Ac9GNZQMeUzPQSMzR6Wv0WKRNvQRg0KqHh02fpTz69Qc1QSseNX29bhz1ROIyNyxExfawVKTm1GQ==}
++
++  mdast-util-gfm-strikethrough@2.0.1:
++    resolution: {integrity: sha512-OuJHqvr455pwu2OaOrir7dbzqs4jlWKOtlu9L6GjcIjjQwNyw02VntQsr/Ek6/A13vgnXfUhBekWRUP1OkNivw==}
++
++  mdast-util-gfm-table@2.0.1:
++    resolution: {integrity: sha512-fiIjPrAy4kz68/eFbPHhsiWDGHhqUSVoU1XsfLM5DsEPXw7MxgiVVyulUggFRckVWeT1KXQXkg5vm3kv4oMSOA==}
++
++  mdast-util-gfm-task-list-item@2.0.1:
++    resolution: {integrity: sha512-jXVO1hvB2hs82g1esi7I9nIJDqiijbQLIyH2jDUb5s7jIAZMr/79h0VHSq7XHKTqpLARRm+DDNjduB7S9+6XZA==}
++
++  mdast-util-gfm@3.1.0:
++    resolution: {integrity: sha512-0ulfdQOM3ysHhCJ1p06l0b0VKlhU0wuQs3thxZQagjcjPrlFRqY215uZGHHJan9GEAXd9MbfPjFJz+qMkVR6zQ==}
++
++  mdast-util-mdx-expression@2.0.1:
++    resolution: {integrity: sha512-J6f+9hUp+ldTZqKRSg7Vw5V6MqjATc+3E4gf3CFNcuZNWD8XdyI6zQ8GqH7f8169MM6P7hMBRDVGnn7oHB9kXQ==}
++
++  mdast-util-mdx-jsx@3.2.2:
++    resolution: {integrity: sha512-/0FHaZMv2fSjIL3z/NYmXnQTSdzYyamPpI1BXpSCngTUqpSvMNIlERa26ABz+Z6UFQbrh3I5Yhzp448WZsPfMA==}
++
++  mdast-util-mdxjs-esm@2.0.1:
++    resolution: {integrity: sha512-EcmOpxsZ96CvlP03NghtH1EsLtr0n9Tm4lPUJUBccV9RwUOneqSycg19n5HGzCf+10LozMRSObtVr3ee1WoHtg==}
++
++  mdast-util-phrasing@4.1.0:
++    resolution: {integrity: sha512-TqICwyvJJpBwvGAMZjj4J2n0X8QWp21b9l0o7eXyVJ25YNWYbJDVIyD1bZXE6WtV6RmKJVYmQAKWa0zWOABz2w==}
++
++  mdast-util-to-hast@13.2.2:
++    resolution: {integrity: sha512-l2pnmOuqs+SGLVpTVXnRLQu5v1AzvDe181404fbXzzqObVxrAnnVxapAP27pUwzLBL/ABIkgUhGlPVU7QSvIFg==}
++
++  mdast-util-to-markdown@2.2.6:
++    resolution: {integrity: sha512-GDbyC4afP2aT/HEji0xCZw2EC3rx38tYMXPPM9nMPEVd9VF1876GjqxxIgne6IwrmywDRbMv4p1+uBNrmmAROA==}
++
++  mdast-util-to-string@4.0.0:
++    resolution: {integrity: sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==}
++
+   merge2@1.4.1:
+     resolution: {integrity: sha512-8q7VEgMJW4J8tcfVPy8g09NcQwZdbwFEqhe/WZkoIzjn/3TGDwtOCYtXGxA3O8tPzpczCCDgv+P2P5y00ZJOOg==}
+     engines: {node: '>= 8'}
+
++  micromark-core-commonmark@2.0.4:
++    resolution: {integrity: sha512-wxEeE8v8XVvOrxn1TZj74qYhAtTQsSqufHVS3uNVyT1MupXxhyaHk8/9xDNPh9BmL77QNDgWTkZ3RsYHB2ry7w==}
++
++  micromark-extension-gfm-autolink-literal@2.1.0:
++    resolution: {integrity: sha512-oOg7knzhicgQ3t4QCjCWgTmfNhvQbDDnJeVu9v81r7NltNCVmhPy1fJRX27pISafdjL+SVc4d3l48Gb6pbRypw==}
++
++  micromark-extension-gfm-footnote@2.1.0:
++    resolution: {integrity: sha512-/yPhxI1ntnDNsiHtzLKYnE3vf9JZ6cAisqVDauhp4CEHxlb4uoOTxOCJ+9s51bIB8U1N1FJ1RXOKTIlD5B/gqw==}
++
++  micromark-extension-gfm-strikethrough@2.1.0:
++    resolution: {integrity: sha512-ADVjpOOkjz1hhkZLlBiYA9cR2Anf8F4HqZUO6e5eDcPQd0Txw5fxLzzxnEkSkfnD0wziSGiv7sYhk/ktvbf1uw==}
++
++  micromark-extension-gfm-table@2.1.2:
++    resolution: {integrity: sha512-pRzm4kDTu0MjlmBkxmS9yYhw60nncfcEwu9NNdPFSQEFXS95ZKyIIyTSHu/o3ReBUrLKYEq+7YaXCRn/bPB4MA==}
++
++  micromark-extension-gfm-tagfilter@2.0.0:
++    resolution: {integrity: sha512-xHlTOmuCSotIA8TW1mDIM6X2O1SiX5P9IuDtqGonFhEK0qgRI4yeC6vMxEV2dgyr2TiD+2PQ10o+cOhdVAcwfg==}
++
++  micromark-extension-gfm-task-list-item@2.1.0:
++    resolution: {integrity: sha512-qIBZhqxqI6fjLDYFTBIa4eivDMnP+OZqsNwmQ3xNLE4Cxwc+zfQEfbs6tzAo2Hjq+bh6q5F+Z8/cksrLFYWQQw==}
++
++  micromark-extension-gfm@3.0.0:
++    resolution: {integrity: sha512-vsKArQsicm7t0z2GugkCKtZehqUm31oeGBV/KVSorWSy8ZlNAv7ytjFhvaryUiCUJYqs+NoE6AFhpQvBTM6Q4w==}
++
++  micromark-factory-destination@2.0.1:
++    resolution: {integrity: sha512-Xe6rDdJlkmbFRExpTOmRj9N3MaWmbAgdpSrBQvCFqhezUn4AHqJHbaEnfbVYYiexVSs//tqOdY/DxhjdCiJnIA==}
++
++  micromark-factory-label@2.0.1:
++    resolution: {integrity: sha512-VFMekyQExqIW7xIChcXn4ok29YE3rnuyveW3wZQWWqF4Nv9Wk5rgJ99KzPvHjkmPXF93FXIbBp6YdW3t71/7Vg==}
++
++  micromark-factory-space@2.1.0:
++    resolution: {integrity: sha512-fS8hnLIjnjvdQIj39Geug8wWsR0HrYZ43KShKxNfwT7t2LOHo/LbWZEzEaSOjwtjdCsjoE6syHhonEzW0zv0+Q==}
++
++  micromark-factory-title@2.0.1:
++    resolution: {integrity: sha512-5bZ+3CjhAd9eChYTHsjy6TGxpOFSKgKKJPJxr293jTbfry2KDoWkhBb6TcPVB4NmzaPhMs1Frm9AZH7OD4Cjzw==}
++
++  micromark-factory-whitespace@2.0.1:
++    resolution: {integrity: sha512-Ob0nuZ3PKt/n0hORHyvoD9uZhr+Za8sFoP+OnMcnWK5lngSzALgQYKMr9RJVOWLqQYuyn6ulqGWSXdwf6F80lQ==}
++
++  micromark-util-character@2.1.1:
++    resolution: {integrity: sha512-wv8tdUTJ3thSFFFJKtpYKOYiGP2+v96Hvk4Tu8KpCAsTMs6yi+nVmGh1syvSCsaxz45J6Jbw+9DD6g97+NV67Q==}
++
++  micromark-util-chunked@2.0.1:
++    resolution: {integrity: sha512-QUNFEOPELfmvv+4xiNg2sRYeS/P84pTW0TCgP5zc9FpXetHY0ab7SxKyAQCNCc1eK0459uoLI1y5oO5Vc1dbhA==}
++
++  micromark-util-classify-character@2.0.1:
++    resolution: {integrity: sha512-K0kHzM6afW/MbeWYWLjoHQv1sgg2Q9EccHEDzSkxiP/EaagNzCm7T/WMKZ3rjMbvIpvBiZgwR3dKMygtA4mG1Q==}
++
++  micromark-util-combine-extensions@2.0.1:
++    resolution: {integrity: sha512-OnAnH8Ujmy59JcyZw8JSbK9cGpdVY44NKgSM7E9Eh7DiLS2E9RNQf0dONaGDzEG9yjEl5hcqeIsj4hfRkLH/Bg==}
++
++  micromark-util-decode-numeric-character-reference@2.0.2:
++    resolution: {integrity: sha512-ccUbYk6CwVdkmCQMyr64dXz42EfHGkPQlBj5p7YVGzq8I7CtjXZJrubAYezf7Rp+bjPseiROqe7G6foFd+lEuw==}
++
++  micromark-util-decode-string@2.0.1:
++    resolution: {integrity: sha512-nDV/77Fj6eH1ynwscYTOsbK7rR//Uj0bZXBwJZRfaLEJ1iGBR6kIfNmlNqaqJf649EP0F3NWNdeJi03elllNUQ==}
++
++  micromark-util-edit-map@1.0.0:
++    resolution: {integrity: sha512-Pa2ljlsEL6sVwFaYeyrOLSYbQt73JvGbPOYFq+9AElXiSnfI5Q4465RRZ1sHv7lDjDOnGRDDaqPXqClqWK/q1Q==}
++
++  micromark-util-encode@2.0.1:
++    resolution: {integrity: sha512-c3cVx2y4KqUnwopcO9b/SCdo2O67LwJJ/UyqGfbigahfegL9myoEFoDYZgkT7f36T0bLrM9hZTAaAyH+PCAXjw==}
++
++  micromark-util-html-tag-name@2.0.1:
++    resolution: {integrity: sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==}
++
++  micromark-util-normalize-identifier@2.0.1:
++    resolution: {integrity: sha512-sxPqmo70LyARJs0w2UclACPUUEqltCkJ6PhKdMIDuJ3gSf/Q+/GIe3WKl0Ijb/GyH9lOpUkRAO2wp0GVkLvS9Q==}
++
++  micromark-util-resolve-all@2.0.1:
++    resolution: {integrity: sha512-VdQyxFWFT2/FGJgwQnJYbe1jjQoNTS4RjglmSjTUlpUMa95Htx9NHeYW4rGDJzbjvCsl9eLjMQwGeElsqmzcHg==}
++
++  micromark-util-sanitize-uri@2.0.1:
++    resolution: {integrity: sha512-9N9IomZ/YuGGZZmQec1MbgxtlgougxTodVwDzzEouPKo3qFWvymFHWcnDi2vzV1ff6kas9ucW+o3yzJK9YB1AQ==}
++
++  micromark-util-subtokenize@2.1.0:
++    resolution: {integrity: sha512-XQLu552iSctvnEcgXw6+Sx75GflAPNED1qx7eBJ+wydBb2KCbRZe+NwvIEEMM83uml1+2WSXpBAcp9IUCgCYWA==}
++
++  micromark-util-symbol@2.0.1:
++    resolution: {integrity: sha512-vs5t8Apaud9N28kgCrRUdEed4UJ+wWNvicHLPxCa9ENlYuAY31M0ETy5y1vA33YoNPDFTghEbnh6efaE8h4x0Q==}
++
++  micromark-util-types@2.0.3:
++    resolution: {integrity: sha512-oxB2Ik03hI0gv+VNn9tnh1t1YEe9MDPptViAEgfdf3YQHsn0pzGTgCdlSCJXcwhqm8phaEuM7zeEu3QQzVBrPg==}
++
++  micromark@4.0.3:
++    resolution: {integrity: sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw==}
++
+   micromatch@4.0.8:
+     resolution: {integrity: sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA==}
+     engines: {node: '>=8.6'}
+@@ -1149,6 +1386,9 @@ packages:
+     resolution: {integrity: sha512-RSn9F68PjH9HqtltsSnqYC1XXoWe9Bju5+213R98cNGttag9q9yAOTzdbsqvIa7aNm5WffBZFpWYr2aWrklWAw==}
+     engines: {node: '>= 6'}
+
++  parse-entities@4.0.2:
++    resolution: {integrity: sha512-GG2AQYWoLgL877gQIKeRPGO1xF9+eG1ujIb5soS5gPvLQ1y2o8FL90w2QWNdf9I361Mpp7726c+lj3U0qK1uGw==}
++
+   path-parse@1.0.7:
+     resolution: {integrity: sha512-LDJzPVEEEPR+y48z93A0Ed0yXb8pAByGWo/k5YYdYgpY2/2EsOsksJrq7lOHxryrVOn1ejG6oAp8ahvOIQD8sw==}
+
+@@ -1218,6 +1458,9 @@ packages:
+     resolution: {integrity: sha512-RRuzqDtt5Y9h3quz5hWhK+TPnsmVs6WwSU6LkJMeY4HstUEDuYTG8UJSdawMRzmzAtV+KEoG8N3Qg2qLy5vM/A==}
+     engines: {node: ^10 || ^12 || >=14}
+
++  property-information@7.2.0:
++    resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
++
+   queue-microtask@1.2.3:
+     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
+
+@@ -1226,6 +1469,12 @@ packages:
+     peerDependencies:
+       react: ^18.3.1
+
++  react-markdown@10.1.0:
++    resolution: {integrity: sha512-qKxVopLT/TyA6BX3Ue5NwabOsAzm0Q7kAPwq6L+wWDwisYs7R8vZ0nRXqq6rkueboxpkjvLGU9fWifiX/ZZFxQ==}
++    peerDependencies:
++      '@types/react': '>=18'
++      react: '>=18'
++
+   react-refresh@0.17.0:
+     resolution: {integrity: sha512-z6F7K9bV85EfseRCp2bzrpyQ0Gkw1uLoCel9XBVWPg/TjRj94SkJzUTGfOa4bs7iJvBWtQG0Wq7wnI0syw3EBQ==}
+     engines: {node: '>=0.10.0'}
+@@ -1241,6 +1490,18 @@ packages:
+     resolution: {integrity: sha512-hOS089on8RduqdbhvQ5Z37A0ESjsqz6qnRcffsMU3495FuTdqSm+7bhJ29JvIOsBDEEnan5DPu9t3To9VRlMzA==}
+     engines: {node: '>=8.10.0'}
+
++  remark-gfm@4.0.1:
++    resolution: {integrity: sha512-1quofZ2RQ9EWdeN34S79+KExV1764+wCUGop5CPL1WGdD0ocPpu91lzPGbwWMECpEpd42kJGQwzRfyov9j4yNg==}
++
++  remark-parse@11.0.0:
++    resolution: {integrity: sha512-FCxlKLNGknS5ba/1lmpYijMUzX2esxW5xQqjWxw2eHFfS2MSdaHVINFmhjo+qN1WhZhNimq0dZATN9pH0IDrpA==}
++
++  remark-rehype@11.1.2:
++    resolution: {integrity: sha512-Dh7l57ianaEoIpzbp0PC9UKAdCSVklD8E5Rpw7ETfbTl3FqcOOgq5q2LVDhgGCkaBv7p24JXikPdvhhmHvKMsw==}
++
++  remark-stringify@11.0.0:
++    resolution: {integrity: sha512-1OSmLd3awB/t8qdoEOMazZkNsfVTeY4fTsgzcQFdXNq8ToTN4ZGwrMnlda4K6smTFKD+GRV6O48i6Z4iKgPPpw==}
++
+   resolve@1.22.12:
+     resolution: {integrity: sha512-TyeJ1zif53BPfHootBGwPRYT1RUt6oGWsaQr8UyZW/eAm9bKoijtvruSDEmZHm92CwS9nj7/fWttqPCgzep8CA==}
+     engines: {node: '>= 0.4'}
+@@ -1269,9 +1530,18 @@ packages:
+     resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
+     engines: {node: '>=0.10.0'}
+
++  space-separated-tokens@2.0.2:
++    resolution: {integrity: sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q==}
++
++  stringify-entities@4.0.5:
++    resolution: {integrity: sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw==}
++
+   style-mod@4.1.3:
+     resolution: {integrity: sha512-i/n8VsZydrugj3Iuzll8+x/00GH2vnYsk1eomD8QiRrSAeW6ItbCQDtfXCeJHd0iwiNagqjQkvpvREEPtW3IoQ==}
+
++  style-to-object@2.0.2:
++    resolution: {integrity: sha512-QmbXPUylqU80HAgTOJeEOdbA40W9KtxmjMhQy+tq+b8F2aoh3aQLuy82hh2jm2qsC9hR9eI0+eQidTMydKcqRA==}
++
+   sucrase@3.35.1:
+     resolution: {integrity: sha512-DhuTmvZWux4H1UOnWMB3sk0sbaCVOoQZjv8u1rDoTV0HTdGem9hkAZtl4JZy8P2z4Bg0nT+YMeOFyVr4zcG5Tw==}
+     engines: {node: '>=16 || 14 >=14.17'}
+@@ -1301,6 +1571,12 @@ packages:
+     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
+     engines: {node: '>=8.0'}
+
++  trim-lines@3.0.1:
++    resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
++
++  trough@2.2.0:
++    resolution: {integrity: sha512-tmMpK00BjZiUyVyvrBK7knerNgmgvcV/KLVyuma/SC+TQN167GrMRciANTz09+k3zW8L8t60jWO1GpfkZdjTaw==}
++
+   ts-interface-checker@0.1.13:
+     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
+
+@@ -1309,6 +1585,24 @@ packages:
+     engines: {node: '>=14.17'}
+     hasBin: true
+
++  unified@11.0.5:
++    resolution: {integrity: sha512-xKvGhPWw3k84Qjh8bI3ZeJjqnyadK+GEFtazSfZv/rKeTkTjOJho6mFqh2SM96iIcZokxiOpg78GazTSg8+KHA==}
++
++  unist-util-is@6.0.1:
++    resolution: {integrity: sha512-LsiILbtBETkDz8I9p1dQ0uyRUWuaQzd/cuEeS1hoRSyW5E5XGmTzlwY1OrNzzakGowI9Dr/I8HVaw4hTtnxy8g==}
++
++  unist-util-position@5.0.0:
++    resolution: {integrity: sha512-fucsC7HjXvkB5R3kTCO7kUjRdrS0BJt3M/FPxmHMBOm8JQi2BsHAHFsy27E0EolP8rp0NzXsJ+jNPyDWvOJZPA==}
++
++  unist-util-stringify-position@4.0.0:
++    resolution: {integrity: sha512-0ASV06AAoKCDkS2+xw5RXJywruurpbC4JZSm7nr7MOt1ojAzvyyaO+UxZf18j8FCF6kmzCZKcAgN/yu2gm2XgQ==}
++
++  unist-util-visit-parents@6.1.0:
++    resolution: {integrity: sha512-vKXxz6O38sKDj1mtx/k2cWvkkFBuYGx6uGrlzBkVeWCRF/F8sdI0j3Wbkz/5rVNRRuVc8UrgRdbCxNhmYXgP3w==}
++
++  unist-util-visit@5.2.0:
++    resolution: {integrity: sha512-fpsYs/VVoZxfGY9/j3FQpZmN8wdLJaV1Pt38AaJNZu9uKIHcFU3halCdBveEq1HGKO1OEfJY65w1zvoFV1b3qQ==}
++
+   update-browserslist-db@1.3.3:
+     resolution: {integrity: sha512-pJ2sYawQS0R/WI928Gj5GlPhTGzbMelq0+4INtSYNDV9ErKJcX6xjGWkoG/VnB3dpUm00zALaqkrUD77pO5TDQ==}
+     hasBin: true
+@@ -1318,6 +1612,12 @@ packages:
+   util-deprecate@1.0.2:
+     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
+
++  vfile-message@4.0.4:
++    resolution: {integrity: sha512-66ycRswIkNmHH9PHku7ADtv5RVwgIrOcuv3J8Svz6h4qgGRrKVa+9/neuKyJZUXyOpYwLTvS+whZ4R2urHHgQg==}
++
++  vfile@6.0.3:
++    resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
++
+   vite@5.4.21:
+     resolution: {integrity: sha512-o5a9xKjbtuhY6Bi5S3+HvbRERmouabWbyUcpXXUA1u+GNUKoROi9byOJ8M0nHbHYHkYICiMlqxkg1KkYmm25Sw==}
+     engines: {node: ^18.0.0 || >=20.0.0}
+@@ -1355,6 +1655,9 @@ packages:
+   yallist@3.1.1:
+     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
+
++  zwitch@2.0.4:
++    resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
++
+ snapshots:
+
+   '@alloc/quick-lru@5.3.0': {}
+@@ -2077,8 +2380,26 @@ snapshots:
+     dependencies:
+       '@babel/types': 7.29.8
+
++  '@types/debug@4.1.13':
++    dependencies:
++      '@types/ms': 2.1.0
++
++  '@types/estree-jsx@1.0.5':
++    dependencies:
++      '@types/estree': 1.0.9
++
+   '@types/estree@1.0.9': {}
+
++  '@types/hast@3.0.5':
++    dependencies:
++      '@types/unist': 3.0.3
++
++  '@types/mdast@4.0.4':
++    dependencies:
++      '@types/unist': 3.0.3
++
++  '@types/ms@2.1.0': {}
++
+   '@types/prop-types@15.7.15': {}
+
+   '@types/react-dom@18.3.7(@types/react@18.3.31)':
+@@ -2090,6 +2411,12 @@ snapshots:
+       '@types/prop-types': 15.7.15
+       csstype: 3.2.3
+
++  '@types/unist@2.0.11': {}
++
++  '@types/unist@3.0.3': {}
++
++  '@ungap/structured-clone@1.4.0': {}
++
+   '@vitejs/plugin-react@4.7.0(vite@5.4.21)':
+     dependencies:
+       '@babel/core': 7.29.7
+@@ -2120,6 +2447,8 @@ snapshots:
+       postcss: 8.5.28
+       postcss-value-parser: 4.2.0
+
++  bail@2.0.2: {}
++
+   baseline-browser-mapping@2.11.22: {}
+
+   binary-extensions@2.3.0: {}
+@@ -2140,6 +2469,16 @@ snapshots:
+
+   caniuse-lite@1.0.30001810: {}
+
++  ccount@2.0.1: {}
++
++  character-entities-html4@2.1.0: {}
++
++  character-entities-legacy@3.0.0: {}
++
++  character-entities@2.0.2: {}
++
++  character-reference-invalid@2.0.1: {}
++
+   chokidar@3.6.0:
+     dependencies:
+       anymatch: 3.1.3
+@@ -2162,6 +2501,8 @@ snapshots:
+       '@codemirror/state': 6.7.4
+       '@codemirror/view': 6.43.11
+
++  comma-separated-tokens@2.0.3: {}
++
+   commander@4.1.1: {}
+
+   convert-source-map@2.0.0: {}
+@@ -2176,6 +2517,16 @@ snapshots:
+     dependencies:
+       ms: 2.1.3
+
++  decode-named-character-reference@1.3.0:
++    dependencies:
++      character-entities: 2.0.2
++
++  dequal@2.0.3: {}
++
++  devlop@1.1.0:
++    dependencies:
++      dequal: 2.0.3
++
+   didyoumean@1.2.2: {}
+
+   dlv@1.1.3: {}
+@@ -2240,6 +2591,12 @@ snapshots:
+
+   escalade@3.2.0: {}
+
++  escape-string-regexp@5.0.0: {}
++
++  estree-util-is-identifier-name@3.0.0: {}
++
++  extend@3.0.2: {}
++
+   fast-glob@3.3.3:
+     dependencies:
+       '@nodelib/fs.stat': 2.0.5
+@@ -2281,6 +2638,41 @@ snapshots:
+     dependencies:
+       function-bind: 1.1.2
+
++  hast-util-to-jsx-runtime@2.3.7:
++    dependencies:
++      '@types/estree': 1.0.9
++      '@types/hast': 3.0.5
++      '@types/unist': 3.0.3
++      comma-separated-tokens: 2.0.3
++      devlop: 1.1.0
++      estree-util-is-identifier-name: 3.0.0
++      hast-util-whitespace: 3.0.0
++      mdast-util-mdx-expression: 2.0.1
++      mdast-util-mdx-jsx: 3.2.2
++      mdast-util-mdxjs-esm: 2.0.1
++      property-information: 7.2.0
++      space-separated-tokens: 2.0.2
++      style-to-object: 2.0.2
++      unist-util-position: 5.0.0
++      vfile-message: 4.0.4
++    transitivePeerDependencies:
++      - supports-color
++
++  hast-util-whitespace@3.0.0:
++    dependencies:
++      '@types/hast': 3.0.5
++
++  html-url-attributes@3.0.1: {}
++
++  inline-style-parser@0.2.9: {}
++
++  is-alphabetical@2.0.1: {}
++
++  is-alphanumerical@2.0.1:
++    dependencies:
++      is-alphabetical: 2.0.1
++      is-decimal: 2.0.1
++
+   is-binary-path@2.1.0:
+     dependencies:
+       binary-extensions: 2.3.0
+@@ -2289,14 +2681,20 @@ snapshots:
+     dependencies:
+       hasown: 2.0.4
+
++  is-decimal@2.0.1: {}
++
+   is-extglob@2.1.1: {}
+
+   is-glob@4.0.3:
+     dependencies:
+       is-extglob: 2.1.1
+
++  is-hexadecimal@2.0.1: {}
++
+   is-number@7.0.0: {}
+
++  is-plain-obj@4.1.0: {}
++
+   jiti@1.21.7: {}
+
+   js-tokens@4.0.0: {}
+@@ -2309,6 +2707,8 @@ snapshots:
+
+   lines-and-columns@1.2.4: {}
+
++  longest-streak@3.1.0: {}
++
+   loose-envify@1.4.0:
+     dependencies:
+       js-tokens: 4.0.0
+@@ -2317,8 +2717,364 @@ snapshots:
+     dependencies:
+       yallist: 3.1.1
+
++  markdown-table@3.1.0: {}
++
++  mdast-util-find-and-replace@3.0.5:
++    dependencies:
++      '@types/mdast': 4.0.4
++      escape-string-regexp: 5.0.0
++      unist-util-is: 6.0.1
++      unist-util-visit-parents: 6.1.0
++
++  mdast-util-from-markdown@2.1.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++      '@types/unist': 3.0.3
++      decode-named-character-reference: 1.3.0
++      devlop: 1.1.0
++      mdast-util-to-string: 4.0.0
++      micromark: 4.0.3
++      micromark-util-decode-numeric-character-reference: 2.0.2
++      micromark-util-decode-string: 2.0.1
++      micromark-util-normalize-identifier: 2.0.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++      unist-util-stringify-position: 4.0.0
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-gfm-autolink-literal@2.1.2:
++    dependencies:
++      '@types/mdast': 4.0.4
++      ccount: 2.0.1
++      devlop: 1.1.0
++      mdast-util-find-and-replace: 3.0.5
++      micromark-util-character: 2.1.1
++
++  mdast-util-gfm-footnote@2.1.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++      devlop: 1.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++      micromark-util-normalize-identifier: 2.0.1
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-gfm-strikethrough@2.0.1:
++    dependencies:
++      '@types/mdast': 4.0.4
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-gfm-table@2.0.1:
++    dependencies:
++      '@types/mdast': 4.0.4
++      devlop: 1.1.0
++      markdown-table: 3.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++      mdast-util-to-string: 4.0.0
++      unist-util-visit: 5.2.0
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-gfm-task-list-item@2.0.1:
++    dependencies:
++      '@types/mdast': 4.0.4
++      devlop: 1.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-gfm@3.1.0:
++    dependencies:
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-gfm-autolink-literal: 2.1.2
++      mdast-util-gfm-footnote: 2.1.0
++      mdast-util-gfm-strikethrough: 2.0.1
++      mdast-util-gfm-table: 2.0.1
++      mdast-util-gfm-task-list-item: 2.0.1
++      mdast-util-to-markdown: 2.2.6
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-mdx-expression@2.0.1:
++    dependencies:
++      '@types/estree-jsx': 1.0.5
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      devlop: 1.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-mdx-jsx@3.2.2:
++    dependencies:
++      '@types/estree-jsx': 1.0.5
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      '@types/unist': 3.0.3
++      ccount: 2.0.1
++      devlop: 1.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++      parse-entities: 4.0.2
++      stringify-entities: 4.0.5
++      unist-util-stringify-position: 4.0.0
++      vfile-message: 4.0.4
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-mdxjs-esm@2.0.1:
++    dependencies:
++      '@types/estree-jsx': 1.0.5
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      devlop: 1.1.0
++      mdast-util-from-markdown: 2.1.0
++      mdast-util-to-markdown: 2.2.6
++    transitivePeerDependencies:
++      - supports-color
++
++  mdast-util-phrasing@4.1.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++      unist-util-is: 6.0.1
++
++  mdast-util-to-hast@13.2.2:
++    dependencies:
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      '@ungap/structured-clone': 1.4.0
++      devlop: 1.1.0
++      micromark-util-sanitize-uri: 2.0.1
++      trim-lines: 3.0.1
++      unist-util-position: 5.0.0
++      unist-util-visit: 5.2.0
++      vfile: 6.0.3
++
++  mdast-util-to-markdown@2.2.6:
++    dependencies:
++      '@types/mdast': 4.0.4
++      '@types/unist': 3.0.3
++      longest-streak: 3.1.0
++      mdast-util-phrasing: 4.1.0
++      mdast-util-to-string: 4.0.0
++      micromark-util-character: 2.1.1
++      micromark-util-classify-character: 2.0.1
++      micromark-util-decode-string: 2.0.1
++      micromark-util-html-tag-name: 2.0.1
++      unist-util-visit: 5.2.0
++      zwitch: 2.0.4
++
++  mdast-util-to-string@4.0.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++
+   merge2@1.4.1: {}
+
++  micromark-core-commonmark@2.0.4:
++    dependencies:
++      decode-named-character-reference: 1.3.0
++      devlop: 1.1.0
++      micromark-factory-destination: 2.0.1
++      micromark-factory-label: 2.0.1
++      micromark-factory-space: 2.1.0
++      micromark-factory-title: 2.0.1
++      micromark-factory-whitespace: 2.0.1
++      micromark-util-character: 2.1.1
++      micromark-util-chunked: 2.0.1
++      micromark-util-classify-character: 2.0.1
++      micromark-util-edit-map: 1.0.0
++      micromark-util-html-tag-name: 2.0.1
++      micromark-util-normalize-identifier: 2.0.1
++      micromark-util-resolve-all: 2.0.1
++      micromark-util-subtokenize: 2.1.0
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-autolink-literal@2.1.0:
++    dependencies:
++      micromark-util-character: 2.1.1
++      micromark-util-sanitize-uri: 2.0.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-footnote@2.1.0:
++    dependencies:
++      devlop: 1.1.0
++      micromark-core-commonmark: 2.0.4
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-normalize-identifier: 2.0.1
++      micromark-util-sanitize-uri: 2.0.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-strikethrough@2.1.0:
++    dependencies:
++      devlop: 1.1.0
++      micromark-util-chunked: 2.0.1
++      micromark-util-classify-character: 2.0.1
++      micromark-util-resolve-all: 2.0.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-table@2.1.2:
++    dependencies:
++      devlop: 1.1.0
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-tagfilter@2.0.0:
++    dependencies:
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm-task-list-item@2.1.0:
++    dependencies:
++      devlop: 1.1.0
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-extension-gfm@3.0.0:
++    dependencies:
++      micromark-extension-gfm-autolink-literal: 2.1.0
++      micromark-extension-gfm-footnote: 2.1.0
++      micromark-extension-gfm-strikethrough: 2.1.0
++      micromark-extension-gfm-table: 2.1.2
++      micromark-extension-gfm-tagfilter: 2.0.0
++      micromark-extension-gfm-task-list-item: 2.1.0
++      micromark-util-combine-extensions: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-factory-destination@2.0.1:
++    dependencies:
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-factory-label@2.0.1:
++    dependencies:
++      devlop: 1.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-factory-space@2.1.0:
++    dependencies:
++      micromark-util-character: 2.1.1
++      micromark-util-types: 2.0.3
++
++  micromark-factory-title@2.0.1:
++    dependencies:
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-factory-whitespace@2.0.1:
++    dependencies:
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-util-character@2.1.1:
++    dependencies:
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-util-chunked@2.0.1:
++    dependencies:
++      micromark-util-symbol: 2.0.1
++
++  micromark-util-classify-character@2.0.1:
++    dependencies:
++      micromark-util-character: 2.1.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-util-combine-extensions@2.0.1:
++    dependencies:
++      micromark-util-chunked: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-util-decode-numeric-character-reference@2.0.2:
++    dependencies:
++      micromark-util-symbol: 2.0.1
++
++  micromark-util-decode-string@2.0.1:
++    dependencies:
++      decode-named-character-reference: 1.3.0
++      micromark-util-character: 2.1.1
++      micromark-util-decode-numeric-character-reference: 2.0.2
++      micromark-util-symbol: 2.0.1
++
++  micromark-util-edit-map@1.0.0:
++    dependencies:
++      micromark-util-types: 2.0.3
++
++  micromark-util-encode@2.0.1: {}
++
++  micromark-util-html-tag-name@2.0.1: {}
++
++  micromark-util-normalize-identifier@2.0.1:
++    dependencies:
++      micromark-util-symbol: 2.0.1
++
++  micromark-util-resolve-all@2.0.1:
++    dependencies:
++      micromark-util-types: 2.0.3
++
++  micromark-util-sanitize-uri@2.0.1:
++    dependencies:
++      micromark-util-character: 2.1.1
++      micromark-util-encode: 2.0.1
++      micromark-util-symbol: 2.0.1
++
++  micromark-util-subtokenize@2.1.0:
++    dependencies:
++      devlop: 1.1.0
++      micromark-util-chunked: 2.0.1
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++
++  micromark-util-symbol@2.0.1: {}
++
++  micromark-util-types@2.0.3: {}
++
++  micromark@4.0.3:
++    dependencies:
++      '@types/debug': 4.1.13
++      debug: 4.4.3
++      decode-named-character-reference: 1.3.0
++      devlop: 1.1.0
++      micromark-core-commonmark: 2.0.4
++      micromark-factory-space: 2.1.0
++      micromark-util-character: 2.1.1
++      micromark-util-chunked: 2.0.1
++      micromark-util-combine-extensions: 2.0.1
++      micromark-util-decode-numeric-character-reference: 2.0.2
++      micromark-util-edit-map: 1.0.0
++      micromark-util-encode: 2.0.1
++      micromark-util-normalize-identifier: 2.0.1
++      micromark-util-resolve-all: 2.0.1
++      micromark-util-sanitize-uri: 2.0.1
++      micromark-util-subtokenize: 2.1.0
++      micromark-util-symbol: 2.0.1
++      micromark-util-types: 2.0.3
++    transitivePeerDependencies:
++      - supports-color
++
+   micromatch@4.0.8:
+     dependencies:
+       braces: 3.0.3
+@@ -2342,6 +3098,16 @@ snapshots:
+
+   object-hash@3.0.0: {}
+
++  parse-entities@4.0.2:
++    dependencies:
++      '@types/unist': 2.0.11
++      character-entities-legacy: 3.0.0
++      character-reference-invalid: 2.0.1
++      decode-named-character-reference: 1.3.0
++      is-alphanumerical: 2.0.1
++      is-decimal: 2.0.1
++      is-hexadecimal: 2.0.1
++
+   path-parse@1.0.7: {}
+
+   pdfjs-dist@6.4.299:
+@@ -2393,6 +3159,8 @@ snapshots:
+       picocolors: 1.1.1
+       source-map-js: 1.2.1
+
++  property-information@7.2.0: {}
++
+   queue-microtask@1.2.3: {}
+
+   react-dom@18.3.1(react@18.3.1):
+@@ -2401,6 +3169,24 @@ snapshots:
+       react: 18.3.1
+       scheduler: 0.23.2
+
++  react-markdown@10.1.0(@types/react@18.3.31)(react@18.3.1):
++    dependencies:
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      '@types/react': 18.3.31
++      devlop: 1.1.0
++      hast-util-to-jsx-runtime: 2.3.7
++      html-url-attributes: 3.0.1
++      mdast-util-to-hast: 13.2.2
++      react: 18.3.1
++      remark-parse: 11.0.0
++      remark-rehype: 11.1.2
++      unified: 11.0.5
++      unist-util-visit: 5.2.0
++      vfile: 6.0.3
++    transitivePeerDependencies:
++      - supports-color
++
+   react-refresh@0.17.0: {}
+
+   react@18.3.1:
+@@ -2413,6 +3199,40 @@ snapshots:
+     dependencies:
+       picomatch: 2.3.2
+
++  remark-gfm@4.0.1:
++    dependencies:
++      '@types/mdast': 4.0.4
++      mdast-util-gfm: 3.1.0
++      micromark-extension-gfm: 3.0.0
++      remark-parse: 11.0.0
++      remark-stringify: 11.0.0
++      unified: 11.0.5
++    transitivePeerDependencies:
++      - supports-color
++
++  remark-parse@11.0.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++      mdast-util-from-markdown: 2.1.0
++      micromark-util-types: 2.0.3
++      unified: 11.0.5
++    transitivePeerDependencies:
++      - supports-color
++
++  remark-rehype@11.1.2:
++    dependencies:
++      '@types/hast': 3.0.5
++      '@types/mdast': 4.0.4
++      mdast-util-to-hast: 13.2.2
++      unified: 11.0.5
++      vfile: 6.0.3
++
++  remark-stringify@11.0.0:
++    dependencies:
++      '@types/mdast': 4.0.4
++      mdast-util-to-markdown: 2.2.6
++      unified: 11.0.5
++
+   resolve@1.22.12:
+     dependencies:
+       es-errors: 1.3.0
+@@ -2466,8 +3286,19 @@ snapshots:
+
+   source-map-js@1.2.1: {}
+
++  space-separated-tokens@2.0.2: {}
++
++  stringify-entities@4.0.5:
++    dependencies:
++      character-entities-html4: 2.1.0
++      character-entities-legacy: 3.0.0
++
+   style-mod@4.1.3: {}
+
++  style-to-object@2.0.2:
++    dependencies:
++      inline-style-parser: 0.2.9
++
+   sucrase@3.35.1:
+     dependencies:
+       '@jridgewell/gen-mapping': 0.3.13
+@@ -2525,10 +3356,47 @@ snapshots:
+     dependencies:
+       is-number: 7.0.0
+
++  trim-lines@3.0.1: {}
++
++  trough@2.2.0: {}
++
+   ts-interface-checker@0.1.13: {}
+
+   typescript@5.9.3: {}
+
++  unified@11.0.5:
++    dependencies:
++      '@types/unist': 3.0.3
++      bail: 2.0.2
++      devlop: 1.1.0
++      extend: 3.0.2
++      is-plain-obj: 4.1.0
++      trough: 2.2.0
++      vfile: 6.0.3
++
++  unist-util-is@6.0.1:
++    dependencies:
++      '@types/unist': 3.0.3
++
++  unist-util-position@5.0.0:
++    dependencies:
++      '@types/unist': 3.0.3
++
++  unist-util-stringify-position@4.0.0:
++    dependencies:
++      '@types/unist': 3.0.3
++
++  unist-util-visit-parents@6.1.0:
++    dependencies:
++      '@types/unist': 3.0.3
++      unist-util-is: 6.0.1
++
++  unist-util-visit@5.2.0:
++    dependencies:
++      '@types/unist': 3.0.3
++      unist-util-is: 6.0.1
++      unist-util-visit-parents: 6.1.0
++
+   update-browserslist-db@1.3.3(browserslist@4.28.9):
+     dependencies:
+       browserslist: 4.28.9
+@@ -2537,6 +3405,16 @@ snapshots:
+
+   util-deprecate@1.0.2: {}
+
++  vfile-message@4.0.4:
++    dependencies:
++      '@types/unist': 3.0.3
++      unist-util-stringify-position: 4.0.0
++
++  vfile@6.0.3:
++    dependencies:
++      '@types/unist': 3.0.3
++      vfile-message: 4.0.4
++
+   vite@5.4.21:
+     dependencies:
+       esbuild: 0.21.5
+@@ -2548,3 +3426,5 @@ snapshots:
+   w3c-keyname@2.2.8: {}
+
+   yallist@3.1.1: {}
++
++  zwitch@2.0.4: {}
+diff --git a/views-src/src/lib/markdown.tsx b/views-src/src/lib/markdown.tsx
+index 390e46dbab1eeec8ece71f30e847a2e776115c9c..3d0a6ed7ae0e007cef4f2d65ea42a6df4b579260 100644
+--- a/views-src/src/lib/markdown.tsx
++++ b/views-src/src/lib/markdown.tsx
+@@ -1,52 +1,13 @@
+-/**
+- * Markdown 渲染器（预览模式用）。
+- *
+- * 刻意不用 marked / markdown-it + dangerouslySetInnerHTML：
+- * 本视图是沙箱页面，但它的 bridge 通向一个能读写项目文件的插件主进程，
+- * 所以预览里的 XSS 等价于任意文件写入。这里全部产出 React 元素，
+- * 节点由 React 转义，**结构上不存在注入面**——不需要额外的 sanitizer。
+- *
+- * 支持：ATX 标题、围栏代码块（带语法高亮）、引用、分隔线、有序/无序/任务
+- * 列表（按缩进嵌套）、表格、以及行内的 code / 粗体 / 斜体 / 删除线 / 链接 /
+- * Images use the existing bounded file-read bridge, relative to the document.
+- */
+-
+-import { useEffect, useState, type ReactNode } from "react";
+-import { createElement, Fragment } from "react";
++import { createElement, isValidElement, memo, useEffect, useState, type ReactNode } from "react";
++import ReactMarkdown from "react-markdown";
++import remarkGfm from "remark-gfm";
+
+ import type { Base } from "./appearance";
+ import { renderHighlighted, tokenizeCode } from "./highlight";
+ import { isSafeLink } from "./linkSafety";
+ import { loadMarkdownImage } from "./markdownImages";
+
+-// ── 行内 ────────────────────────────────────────────────────────────────────
+-
+-const INLINE_SOURCE = [
+-  "(`+)([\\s\\S]*?)\\1", // 1,2 行内代码
+-  "!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)", // 3,4 图片
+-  "\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)", // 5,6 链接
+-  "<((?:https?|mailto):[^>\\s]+)>", // 7 自动链接
+-  "\\*\\*([\\s\\S]+?)\\*\\*", // 8 粗体
+-  "__([\\s\\S]+?)__", // 9 粗体
+-  "~~([\\s\\S]+?)~~", // 10 删除线
+-  "(?<![*\\w])\\*([^*\\n]+?)\\*(?!\\*)", // 11 斜体
+-  "(?<![_\\w])_([^_\\n]+?)_(?!_)", // 12 斜体
+-].join("|");
+-
+-/**
+- * 每次调用都要新建正则。带 g 的正则是有状态的（lastIndex），而 renderInline
+- * 会递归处理嵌套强调；共用同一个实例时内层调用会把 lastIndex 重置，
+- * 外层循环因此永远走不到结尾——表现为预览卡死并吃光内存。
+- */
+-const newInlinePattern = () => new RegExp(INLINE_SOURCE, "g");
+-
+-type InlineContext = {
+-  base: Base;
+-  onLink: (url: string) => void;
+-  keyPrefix: string;
+-  filePath?: string;
+-  workspacePath?: string;
+-};
++const remarkPlugins = [remarkGfm];
+
+ function MarkdownImage({ source, alt, filePath = "", workspacePath = "" }: {
+   source: string; alt: string; filePath?: string; workspacePath?: string;
+@@ -67,107 +28,6 @@ function MarkdownImage({ source, alt, filePath = "", workspacePath = "" }: {
+     : createElement("span", { className: "md-image", title: source }, `🖼 ${alt || source}`);
+ }
+
+-function renderInline(text: string, context: InlineContext): ReactNode[] {
+-  const nodes: ReactNode[] = [];
+-  const pattern = newInlinePattern();
+-  let cursor = 0;
+-  let index = 0;
+-
+-  let match: RegExpExecArray | null;
+-
+-  while ((match = pattern.exec(text)) !== null) {
+-    if (match.index > cursor) nodes.push(text.slice(cursor, match.index));
+-
+-    const key = `${context.keyPrefix}-i${index++}`;
+-    const [
+-      ,
+-      fence,
+-      codeBody,
+-      imageAlt,
+-      imageSrc,
+-      linkText,
+-      linkHref,
+-      autolink,
+-      boldA,
+-      boldB,
+-      strike,
+-      emA,
+-      emB,
+-    ] = match;
+-
+-    if (fence !== undefined) {
+-      nodes.push(createElement("code", { key, className: "md-inline-code" }, codeBody));
+-    } else if (imageSrc !== undefined) {
+-      nodes.push(
+-        createElement(MarkdownImage, {
+-          key: `${key}:${context.workspacePath}:${context.filePath}:${imageSrc}`,
+-          source: imageSrc, alt: imageAlt ?? "",
+-          filePath: context.filePath, workspacePath: context.workspacePath,
+-        }),
+-      );
+-    } else if (linkHref !== undefined) {
+-      nodes.push(renderLink(linkHref, renderInline(linkText ?? "", { ...context, keyPrefix: key }), key, context));
+-    } else if (autolink !== undefined) {
+-      nodes.push(renderLink(autolink, autolink, key, context));
+-    } else if (boldA !== undefined || boldB !== undefined) {
+-      nodes.push(
+-        createElement(
+-          "strong",
+-          { key },
+-          ...renderInline(boldA ?? boldB ?? "", { ...context, keyPrefix: key }),
+-        ),
+-      );
+-    } else if (strike !== undefined) {
+-      nodes.push(
+-        createElement("del", { key }, ...renderInline(strike, { ...context, keyPrefix: key })),
+-      );
+-    } else if (emA !== undefined || emB !== undefined) {
+-      nodes.push(
+-        createElement("em", { key }, ...renderInline(emA ?? emB ?? "", { ...context, keyPrefix: key })),
+-      );
+-    }
+-
+-    cursor = match.index + match[0].length;
+-  }
+-
+-  if (cursor < text.length) nodes.push(text.slice(cursor));
+-  return nodes;
+-}
+-
+-function renderLink(
+-  href: string,
+-  children: ReactNode,
+-  key: string,
+-  context: InlineContext,
+-): ReactNode {
+-  const safe = isSafeLink(href);
+-  return createElement(
+-    "a",
+-    {
+-      key,
+-      className: safe ? "md-link" : "md-link md-link-unsafe",
+-      href: undefined,
+-      // 通过白名单的链接点一下就交给系统浏览器；不安全协议只把地址摆出来。
+-      title: safe ? href : `${href} (unsupported link protocol)`,
+-      role: "link",
+-      tabIndex: 0,
+-      onClick: (event: React.MouseEvent) => {
+-        event.preventDefault();
+-        context.onLink(href);
+-      },
+-      onKeyDown: (event: React.KeyboardEvent) => {
+-        if (event.key === "Enter" || event.key === " ") {
+-          event.preventDefault();
+-          context.onLink(href);
+-        }
+-      },
+-    },
+-    ...(Array.isArray(children) ? children : [children]),
+-  );
+-}
+-
+-// ── 代码块 ──────────────────────────────────────────────────────────────────
+-
+ function CodeBlock({ code, language, base }: { code: string; language: string; base: Base }) {
+   const [nodes, setNodes] = useState<ReactNode[] | null>(null);
+
+@@ -201,317 +61,7 @@ function CodeBlock({ code, language, base }: { code: string; language: string; b
+   );
+ }
+
+-// ── 块级 ────────────────────────────────────────────────────────────────────
+-
+-type Block =
+-  | { kind: "heading"; level: number; text: string }
+-  | { kind: "code"; language: string; code: string }
+-  | { kind: "hr" }
+-  | { kind: "quote"; lines: string[] }
+-  | { kind: "para"; lines: string[] }
+-  | { kind: "list"; ordered: boolean; items: ListItem[] }
+-  | { kind: "table"; head: string[]; align: Array<"left" | "center" | "right" | null>; rows: string[][] };
+-
+-type ListItem = { text: string; task: boolean | null; children: Block[] };
+-
+-/**
+- * 块级规则的缩进口径按 CommonMark：ATX 标题与围栏代码块的标记前都允许 0–3 个
+- * 空格（4 个及以上是缩进代码块语义，这里不接）。围栏的 info 串允许带空格
+- * （```js title、```ts twoslash 在真实文档里很常见），标记本身取第一段。
+- */
+-const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
+-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*(.*?)\s*$/;
+-const HR = /^(?: {0,3})([-*_])(?:\s*\1){2,}\s*$/;
+-const QUOTE = /^ {0,3}>\s?(.*)$/;
+-const BULLET = /^(\s*)([-*+])\s+(.*)$/;
+-const ORDERED = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
+-const TASK = /^\[([ xX])\]\s+(.*)$/;
+-const TABLE_ROW = /^\s*\|?(.*?)\|?\s*$/;
+-const TABLE_DIVIDER = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+-
+-function splitTableRow(line: string): string[] {
+-  const inner = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+-  return inner.split("|").map((cell) => cell.trim());
+-}
+-/**
+- * 这一行是不是收尾围栏：同种标记、不短于开头（CommonMark 的 ≥ 规则）、后面只有
+- * 空白。不看前导缩进——列表里的围栏本来就带缩进（列表项会先剥掉基缩进），
+- * 而「代码里恰好有一行 ```js」这种内容不该提前把块收掉。
+- */
+-function isClosingFence(line: string, char: string, length: number): boolean {
+-  const match = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+-  return Boolean(match) && match![1][0] === char && match![1].length >= length;
+-}
+-
+-function parseBlocks(lines: string[]): Block[] {
+-  const blocks: Block[] = [];
+-  let index = 0;
+-
+-  while (index < lines.length) {
+-    const line = lines[index];
+-
+-    if (!line.trim()) {
+-      index += 1;
+-      continue;
+-    }
+-
+-    const fence = FENCE.exec(line);
+-    if (fence) {
+-      const fenceChar = fence[1][0];
+-      const fenceLength = fence[1].length;
+-      // info 串只取第一段当语言：`js title` / `ts twoslash` 的语言是 js / ts。
+-      const language = (fence[2].split(/\s+/)[0] ?? "").trim();
+-      const body: string[] = [];
+-      index += 1;
+-      while (index < lines.length && !isClosingFence(lines[index], fenceChar, fenceLength)) {
+-        body.push(lines[index]);
+-        index += 1;
+-      }
+-      index += 1; // 跳过收尾围栏
+-      blocks.push({ kind: "code", language, code: body.join("\n") });
+-      continue;
+-    }
+-
+-    if (HR.test(line)) {
+-      blocks.push({ kind: "hr" });
+-      index += 1;
+-      continue;
+-    }
+-
+-    const heading = HEADING.exec(line);
+-    if (heading) {
+-      blocks.push({ kind: "heading", level: heading[1].length, text: heading[2].trim() });
+-      index += 1;
+-      continue;
+-    }
+-
+-    if (QUOTE.test(line)) {
+-      const body: string[] = [];
+-      while (index < lines.length && (QUOTE.test(lines[index]) || (body.length > 0 && lines[index].trim()))) {
+-        const quoted = QUOTE.exec(lines[index]);
+-        body.push(quoted ? quoted[1] : lines[index]);
+-        index += 1;
+-      }
+-      blocks.push({ kind: "quote", lines: body });
+-      continue;
+-    }
+-
+-    if (BULLET.test(line) || ORDERED.test(line)) {
+-      const ordered = ORDERED.test(line);
+-      const items: ListItem[] = [];
+-      let itemLines: string[] = [];
+-      let itemTask: boolean | null = null;
+-
+-      const flush = () => {
+-        if (itemLines.length === 0) return;
+-        items.push({ text: itemLines[0], task: itemTask, children: parseBlocks(itemLines.slice(1)) });
+-        itemLines = [];
+-        itemTask = null;
+-      };
+-
+-      const baseIndent = (BULLET.exec(line) ?? ORDERED.exec(line))![1].length;
+-      while (index < lines.length) {
+-        const current = lines[index];
+-        if (!current.trim()) {
+-          // 空行只在后面还有同级条目时才属于本列表。
+-          const next = lines[index + 1] ?? "";
+-          const nextIsItem = ordered ? ORDERED.test(next) : BULLET.test(next);
+-          if (!nextIsItem) break;
+-          index += 1;
+-          continue;
+-        }
+-
+-        const match = (ordered ? ORDERED : BULLET).exec(current);
+-        const indent = (BULLET.exec(current) ?? ORDERED.exec(current))?.[1].length ?? Infinity;
+-        if (match && indent <= baseIndent + 1) {
+-          flush();
+-          let content = match[3];
+-          const task = TASK.exec(content);
+-          if (task) {
+-            itemTask = task[1].toLowerCase() === "x";
+-            content = task[2];
+-          }
+-          itemLines = [content];
+-          index += 1;
+-          continue;
+-        }
+-        if (!match && indent < baseIndent + 1 && !current.startsWith(" ")) break;
+-        if (itemLines.length === 0) break;
+-        itemLines.push(current.replace(new RegExp(`^\\s{0,${baseIndent + 2}}`), ""));
+-        index += 1;
+-      }
+-      flush();
+-      blocks.push({ kind: "list", ordered, items });
+-      continue;
+-    }
+-
+-    if (line.includes("|") && TABLE_DIVIDER.test(lines[index + 1] ?? "")) {
+-      const head = splitTableRow(line);
+-      const align = splitTableRow(lines[index + 1]).map((cell) => {
+-        const left = cell.startsWith(":");
+-        const right = cell.endsWith(":");
+-        if (left && right) return "center" as const;
+-        if (right) return "right" as const;
+-        if (left) return "left" as const;
+-        return null;
+-      });
+-      index += 2;
+-      const rows: string[][] = [];
+-      while (index < lines.length && lines[index].includes("|") && lines[index].trim()) {
+-        rows.push(splitTableRow(lines[index]));
+-        index += 1;
+-      }
+-      blocks.push({ kind: "table", head, align, rows });
+-      continue;
+-    }
+-
+-    const paragraph: string[] = [];
+-    while (index < lines.length && lines[index].trim()) {
+-      const current = lines[index];
+-      if (
+-        FENCE.test(current) ||
+-        HR.test(current) ||
+-        HEADING.test(current) ||
+-        QUOTE.test(current) ||
+-        BULLET.test(current) ||
+-        ORDERED.test(current)
+-      ) {
+-        break;
+-      }
+-      paragraph.push(current);
+-      index += 1;
+-    }
+-    if (paragraph.length) blocks.push({ kind: "para", lines: paragraph });
+-  }
+-
+-  return blocks;
+-}
+-
+-// ── 渲染 ────────────────────────────────────────────────────────────────────
+-
+-function renderBlocks(blocks: Block[], context: InlineContext, base: Base): ReactNode[] {
+-  return blocks.map((block, index) => {
+-    const key = `${context.keyPrefix}-b${index}`;
+-
+-    switch (block.kind) {
+-      case "heading":
+-        return createElement(
+-          `h${Math.min(block.level, 6)}`,
+-          { key, className: `md-h${Math.min(block.level, 6)}` },
+-          ...renderInline(block.text, { ...context, keyPrefix: key }),
+-        );
+-
+-      case "code":
+-        return createElement(CodeBlock, { key, code: block.code, language: block.language, base });
+-
+-      case "hr":
+-        return createElement("hr", { key, className: "md-hr" });
+-
+-      case "quote":
+-        return createElement(
+-          "blockquote",
+-          { key, className: "md-quote" },
+-          ...renderBlocks(parseBlocks(block.lines), { ...context, keyPrefix: key }, base),
+-        );
+-
+-      case "list": {
+-        const children = block.items.map((item, itemIndex) => {
+-          const itemKey = `${key}-it${itemIndex}`;
+-          const content: ReactNode[] = [];
+-          if (item.task !== null) {
+-            content.push(
+-              createElement("input", {
+-                key: `${itemKey}-cb`,
+-                type: "checkbox",
+-                checked: item.task,
+-                readOnly: true,
+-                tabIndex: -1,
+-                className: "md-task",
+-              }),
+-            );
+-          }
+-          content.push(
+-            createElement(
+-              "span",
+-              { key: `${itemKey}-tx` },
+-              ...renderInline(item.text, { ...context, keyPrefix: itemKey }),
+-            ),
+-          );
+-          if (item.children.length) {
+-            content.push(...renderBlocks(item.children, { ...context, keyPrefix: itemKey }, base));
+-          }
+-          return createElement(
+-            "li",
+-            { key: itemKey, className: item.task !== null ? "md-li md-li-task" : "md-li" },
+-            ...content,
+-          );
+-        });
+-        return createElement(block.ordered ? "ol" : "ul", { key, className: "md-list" }, ...children);
+-      }
+-
+-      case "table":
+-        return createElement(
+-          "div",
+-          { key, className: "md-table-wrap" },
+-          createElement(
+-            "table",
+-            { className: "md-table" },
+-            createElement(
+-              "thead",
+-              null,
+-              createElement(
+-                "tr",
+-                null,
+-                ...block.head.map((cell, cellIndex) =>
+-                  createElement(
+-                    "th",
+-                    {
+-                      key: `${key}-h${cellIndex}`,
+-                      style: block.align[cellIndex] ? { textAlign: block.align[cellIndex]! } : undefined,
+-                    },
+-                    ...renderInline(cell, { ...context, keyPrefix: `${key}-h${cellIndex}` }),
+-                  ),
+-                ),
+-              ),
+-            ),
+-            createElement(
+-              "tbody",
+-              null,
+-              ...block.rows.map((row, rowIndex) =>
+-                createElement(
+-                  "tr",
+-                  { key: `${key}-r${rowIndex}` },
+-                  ...block.head.map((_, cellIndex) =>
+-                    createElement(
+-                      "td",
+-                      {
+-                        key: `${key}-r${rowIndex}c${cellIndex}`,
+-                        style: block.align[cellIndex] ? { textAlign: block.align[cellIndex]! } : undefined,
+-                      },
+-                      ...renderInline(row[cellIndex] ?? "", {
+-                        ...context,
+-                        keyPrefix: `${key}-r${rowIndex}c${cellIndex}`,
+-                      }),
+-                    ),
+-                  ),
+-                ),
+-              ),
+-            ),
+-          ),
+-        );
+-
+-      case "para":
+-      default:
+-        return createElement(
+-          "p",
+-          { key, className: "md-p" },
+-          ...renderInline(block.lines.join("\n"), { ...context, keyPrefix: key }),
+-        );
+-    }
+-  });
+-}
+-
+-export function MarkdownPreview({
++export const MarkdownPreview = memo(function MarkdownPreview({
+   text,
+   base,
+   onLink,
+@@ -524,10 +74,58 @@ export function MarkdownPreview({
+   filePath?: string;
+   workspacePath?: string;
+ }) {
+-  const blocks = parseBlocks(text.replace(/\r\n?/g, "\n").split("\n"));
+-  return createElement(
+-    Fragment,
+-    null,
+-    ...renderBlocks(blocks, { base, onLink, filePath, workspacePath, keyPrefix: "md" }, base),
++  return (
++    <ReactMarkdown
++      remarkPlugins={remarkPlugins}
++      // These URLs are consumed by the host link gate or the scoped image reader.
++      urlTransform={(url) => url}
++      components={{
++        a: function PreviewLink({ href = "", children }) {
++          const safe = isSafeLink(href);
++          return (
++            <a
++              className={safe ? "md-link" : "md-link md-link-unsafe"}
++              title={safe ? href : `${href} (unsupported link protocol)`}
++              role="link"
++              tabIndex={0}
++              onClick={() => onLink(href)}
++              onKeyDown={(event) => {
++                if (event.key === "Enter" || event.key === " ") {
++                  event.preventDefault();
++                  onLink(href);
++                }
++              }}
++            >
++              {children}
++            </a>
++          );
++        },
++        img: function PreviewImage({ src, alt = "" }) {
++          if (typeof src !== "string") return null;
++          return (
++            <MarkdownImage
++              key={JSON.stringify([workspacePath, filePath, src])}
++              source={src}
++              alt={alt}
++              filePath={filePath}
++              workspacePath={workspacePath}
++            />
++          );
++        },
++        pre: function PreviewCode({ children }) {
++          if (isValidElement<{ className?: string; children?: ReactNode }>(children) &&
++              typeof children.props.children === "string") {
++            const language = children.props.className?.match(/^language-(\S+)/)?.[1] ?? "";
++            return <CodeBlock code={children.props.children} language={language} base={base} />;
++          }
++          return <pre className="md-code">{children}</pre>;
++        },
++        table: function PreviewTable({ children }) {
++          return <div className="md-table-wrap"><table className="md-table">{children}</table></div>;
++        },
++      }}
++    >
++      {text}
++    </ReactMarkdown>
+   );
+-}
++});
+diff --git a/views-src/src/styles/index.css b/views-src/src/styles/index.css
+index 53b5391aa39890a09d7903aeff0666dd7a55789e..89e0e16464f31e74cb7e4247e98400af0b315ab0 100644
+--- a/views-src/src/styles/index.css
++++ b/views-src/src/styles/index.css
+@@ -598,40 +598,35 @@ input:focus-visible {
+   margin-top: 0;
+ }
+
+-.md-h1,
+-.md-h2,
+-.md-h3,
+-.md-h4,
+-.md-h5,
+-.md-h6 {
++.md-body :is(h1, h2, h3, h4, h5, h6) {
+   margin: 1.5em 0 0.6em;
+   font-weight: 600;
+   line-height: 1.3;
+ }
+
+-.md-h1 {
++.md-body h1 {
+   padding-bottom: 0.3em;
+   border-bottom: 1px solid var(--border);
+   font-size: 1.7em;
+ }
+
+-.md-h2 {
++.md-body h2 {
+   padding-bottom: 0.25em;
+   border-bottom: 1px solid var(--border);
+   font-size: 1.4em;
+ }
+
+-.md-h3 { font-size: 1.2em; }
+-.md-h4 { font-size: 1.06em; }
+-.md-h5 { font-size: 1em; color: var(--secondary); }
+-.md-h6 { font-size: 0.94em; color: var(--muted); }
++.md-body h3 { font-size: 1.2em; }
++.md-body h4 { font-size: 1.06em; }
++.md-body h5 { font-size: 1em; color: var(--secondary); }
++.md-body h6 { font-size: 0.94em; color: var(--muted); }
+
+-.md-p {
++.md-body p {
+   margin: 0.75em 0;
+   white-space: pre-wrap;
+ }
+
+-.md-inline-code {
++.md-body :not(pre) > code {
+   border-radius: 4px;
+   padding: 0.12em 0.36em;
+   background: color-mix(in oklab, var(--fg) 9%, transparent);
+@@ -655,35 +650,35 @@ input:focus-visible {
+   white-space: pre;
+ }
+
+-.md-quote {
++.md-body blockquote {
+   margin: 0.9em 0;
+   border-left: 3px solid color-mix(in oklab, var(--fg) 18%, transparent);
+   padding: 0.1em 0 0.1em 1em;
+   color: var(--secondary);
+ }
+
+-.md-hr {
++.md-body hr {
+   height: 1px;
+   margin: 1.6em 0;
+   border: 0;
+   background: var(--border-strong);
+ }
+
+-.md-list {
++.md-body :is(ul, ol) {
+   margin: 0.7em 0;
+   padding-left: 1.5em;
+ }
+
+-.md-li {
++.md-body li {
+   margin: 0.25em 0;
+ }
+
+-.md-li-task {
++.md-body .task-list-item {
+   list-style: none;
+   margin-left: -1.35em;
+ }
+
+-.md-task {
++.md-body .task-list-item input[type="checkbox"] {
+   margin-right: 0.5em;
+   vertical-align: middle;
+   accent-color: var(--accent);
+diff --git a/views-src/verify-markdown.mjs b/views-src/verify-markdown.mjs
+index ca533c648a34ef3a1e9c41fd2c9e30915bf8a01d..5b943ca2640b7e8f59c664d43d887474bb7eaa08 100644
+--- a/views-src/verify-markdown.mjs
++++ b/views-src/verify-markdown.mjs
+@@ -40,7 +40,8 @@ async function loadModule() {
+     external: [],
+   });
+
+-  return import(pathToFileURL(out).href);
++  const mod = await import(pathToFileURL(out).href);
++  return { ...mod, MarkdownPreview: mod.MarkdownPreview.type };
+ }
+
+ /** 把 React 元素树拍平成可断言的文本/标签序列。 */
+@@ -55,6 +56,10 @@ function walk(node, out = []) {
+     return out;
+   }
+   if (typeof node === "object" && node.type) {
++    // Expand the pure Markdown adapters. The image and code components use effects.
++    if (typeof node.type === "function" && /^(?:Markdown|Preview\w+)$/.test(node.type.name)) {
++      return walk(node.type(node.props), out);
++    }
+     out.push({ tag: tagOf(node.type), props: node.props ?? {}, node });
+     walk(node.props?.children, out);
+     return out;
+@@ -138,7 +143,8 @@ const main = async () => {
+   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+   mkdirSync(join(root, "notes"), { recursive: true });
+   mkdirSync(join(root, ".ssh"));
+-  writeFileSync(join(root, "notes/guide.md"), "![figure](../fig%2002.png)");
++  const bareUrl = "https://example.com/x?y=1&z=2";
++  writeFileSync(join(root, "notes/guide.md"), `![figure](../fig%2002.png)\n\nSee ${bareUrl}.`);
+   writeFileSync(join(root, "fig 02.png"), png);
+   writeFileSync(join(root, ".ssh/secret.png"), png);
+   writeFileSync(join(fixture, "outside.png"), png);
+@@ -158,9 +164,17 @@ const main = async () => {
+   try {
+     const document = await plugin.onPanelInvoke("fm.read", { path: "notes/guide.md", workspacePath: root });
+     check(document.ok && document.kind === "text", "User journey reads a real Markdown document");
+-    const tree = mod.MarkdownPreview({ text: document.text, base: "dark", onLink: noop, filePath: document.path, workspacePath: root });
++    let linkRequest;
++    const tree = mod.MarkdownPreview({
++      text: document.text, base: "dark", filePath: document.path, workspacePath: root,
++      onLink: (url) => { linkRequest = mod.openExternalLink(url); },
++    });
+     const rendered = walk(tree).find(item => typeof item === "object" && item.tag === "MarkdownImage");
+     check(await mod.loadMarkdownImage(rendered.props.source, rendered.props.filePath, rendered.props.workspacePath) === `data:image/png;base64,${png.toString("base64")}`, "Document-relative preview reads actual PNG bytes through the plugin");
++    const bareLink = walk(tree).find((item) => item.tag === "a");
++    bareLink?.props.onClick?.({ preventDefault: noop });
++    await linkRequest;
++    check(opened.at(-1) === bareUrl, "Clicking a bare URL in a real Markdown file sends its exact URL to the host");
+     for (const source of ["../missing.png", "../.ssh/secret.png", `../${escapeImage}`, "../large.png"]) {
+       check(await mod.loadMarkdownImage(source, document.path, root) === null, `Real file reader preserves denial/fallback: ${source}`);
+     }
+@@ -231,8 +245,7 @@ const main = async () => {
+   }
+
+   console.log("\n--- 块级元素 ---");
+-  // 期望值按真实产出写：最外层是 fragment，列表项内联内容包在 span 里，
+-  // 代码块由 CodeBlock 组件渲染（组件名可见，内部 pre 要渲染后才有）。
++  // CodeBlock is the existing effectful syntax-highlighting component.
+   const cases = [
+     ["# 标题", ["fragment", "h1"]],
+     ["## 二级", ["fragment", "h2"]],
+@@ -241,13 +254,13 @@ const main = async () => {
+     ["普通段落", ["fragment", "p"]],
+     ["---", ["fragment", "hr"]],
+     ["> 引用", ["fragment", "blockquote", "p"]],
+-    ["- a\n- b", ["fragment", "ul", "li", "span", "li", "span"]],
+-    ["1. a\n2. b", ["fragment", "ol", "li", "span", "li", "span"]],
++    ["- a\n- b", ["fragment", "ul", "li", "li"]],
++    ["1. a\n2. b", ["fragment", "ol", "li", "li"]],
+     ["```ts\nconst a = 1;\n```", ["fragment", "CodeBlock"]],
+     // CommonMark 的 0–3 空格缩进口径（issue #7）：标题与围栏都允许缩进。
+     [" ## 一空格缩进的标题", ["fragment", "h2"]],
+     ["   ### 三空格缩进的标题", ["fragment", "h3"]],
+-    ["    #### 四空格是缩进代码块，不是标题", ["fragment", "p"]],
++    ["    #### 四空格是缩进代码块，不是标题", ["fragment", "CodeBlock"]],
+     [" ```text\na/<hero>\n ```", ["fragment", "CodeBlock"]],
+     ["  ```js title\nconst a = 1;\n  ```", ["fragment", "CodeBlock"]],
+     ["~~~~\ncode\n~~~~", ["fragment", "CodeBlock"]],
+@@ -301,9 +314,7 @@ const main = async () => {
+     check(tags.includes(tag) && body.includes(inner), `${source} → <${tag}>${inner}</${tag}>`);
+   }
+
+-  console.log("\n--- 行内嵌套（回归：共享 g 正则会吃光内存） ---");
+-  // renderInline 递归处理嵌套强调；如果复用同一个带 g 的正则实例，
+-  // 内层调用会破坏外层的 lastIndex，循环永不结束。这里给个短超时兜底。
++  console.log("\n--- Nested inline elements ---");
+   const nestedInline = [
+     ["[**粗链接**](https://example.com)", "strong"],
+     ["**粗 `代码` 粗**", "strong"],
+@@ -311,14 +322,8 @@ const main = async () => {
+     ["**a *b* c**", "strong"],
+   ];
+   for (const [source, tag] of nestedInline) {
+-    let tags = null;
+-    await Promise.race([
+-      Promise.resolve().then(() => {
+-        tags = tagNames(mod.MarkdownPreview({ text: source, base: "dark", onLink: noop }));
+-      }),
+-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000)),
+-    ]).catch(() => {});
+-    check(Boolean(tags?.includes(tag)), `嵌套：${source}`, tags ? tags.join(">") : "超时/未返回");
++    const tags = tagNames(mod.MarkdownPreview({ text: source, base: "dark", onLink: noop }));
++    check(tags.includes(tag), `Nested: ${source}`, tags.join(">"));
+   }
+
+   console.log("\n--- 任务列表 ---");
+@@ -331,6 +336,7 @@ const main = async () => {
+   check(boxes.length === 2, "两个复选框", `got ${boxes.length}`);
+   check(boxes[0]?.props.checked === true, "第一项已勾选");
+   check(boxes[1]?.props.checked === false, "第二项未勾选");
++  check(boxes.every(({ props }) => props.disabled === true), "Preview task checkboxes are read-only");
+
+   console.log("\n--- 嵌套列表 ---");
+   const nested = mod.MarkdownPreview({
+@@ -359,6 +365,20 @@ const main = async () => {
+   check(anchors[0]?.props.href === undefined, "不带 href（不会导航）");
+   anchors[0]?.props.onClick?.({ preventDefault: noop });
+   check(clicked === "https://example.com", "点击回调拿到 URL", clicked);
++  for (const [source, expected] of [
++    ["[Docs](https://example.com/docs(v1))", "https://example.com/docs(v1)"],
++    ["[Docs][doc]\n\n[doc]: https://example.com/docs", "https://example.com/docs"],
++  ]) {
++    clicked = "";
++    const tree = mod.MarkdownPreview({ text: source, base: "dark", onLink: (url) => { clicked = url; } });
++    const link = walk(tree).find((item) => item.tag === "a");
++    link?.props.onKeyDown?.({ key: "Enter", preventDefault: noop });
++    check(clicked === expected, `CommonMark link opens by keyboard: ${expected}`, clicked);
++  }
++  const codeUrls = mod.MarkdownPreview({
++    text: "`https://example.com/inline`\n\n```\nhttps://example.com/code\n```", base: "dark", onLink: noop,
++  });
++  check(!tagNames(codeUrls).includes("a"), "URLs in inline and fenced code remain code");
+
+   console.log("\n--- 危险链接被标记，且仍不导航 ---");
+   const evil = mod.MarkdownPreview({

@@ -142,6 +142,7 @@ import {
   normalizeAskToolOption,
   normalizeSubagentName,
   proposalKindForMode,
+  SUBAGENT_THINKING_LEVELS,
   resolveSubagentToolNames,
   splitInlineContent,
   subagentModelKey,
@@ -279,6 +280,10 @@ import {
   type ModeGateRunResult,
 } from "./modes/complete-stage-tool.js";
 import { createHostModeArtifactReader } from "./modes/mode-artifact-reader.js";
+import {
+  GOAL_CHECKPOINT_TOOL_NAME,
+  createGoalCheckpointTool,
+} from "./modes/goal-checkpoint-tool.js";
 import type { ModeArtifactReader } from "./modes/stage-brief.js";
 import { agentThinkingLevel, clampThinkingLevel, omitThinkingModel } from "./thinking-level.js";
 import {
@@ -4439,6 +4444,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.mode === "agent" ? [this.buildEnterModeTool("plan")] : []),
       ...(this.mode === "plan" ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
+      // Only the builtin Goal may park its own run: the checkpoint pauses the
+      // run and asks the Host to come back later (issue #1995).
+      ...(this.mode === "goal" && this.modeState.modeTurn
+        ? [this.buildGoalCheckpointTool()]
+        : []),
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
@@ -4654,6 +4664,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name === SUBAGENT_SEND_TOOL_NAME ||
       // A stage's completion must never hide behind ToolSearch.
       name === COMPLETE_STAGE_TOOL_NAME ||
+      // Parking a goal must not hide behind ToolSearch either.
+      name === GOAL_CHECKPOINT_TOOL_NAME ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
       (this.modeState.isAgentLevel()
@@ -4819,6 +4831,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const error = { ...classifyAgentError(new Error(failure.message)), code: failure.code, retriable: false };
         this.finalizeCurrentAssistant("error", error);
         this.emit({ type: "error", error });
+      },
+    });
+  }
+
+  /** `GoalCheckpoint` for the goal run turn this prompt claimed (issue #1995). */
+  private buildGoalCheckpointTool(): AgentTool {
+    return createGoalCheckpointTool({
+      host: this.host,
+      sessionId: this.sessionId,
+      context: () => {
+        const modeTurn = this.modeState.activeTurn;
+        return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
+      },
+      endTurn: () => {
+        this.gracefulStopRequested = true;
       },
     });
   }
@@ -5286,7 +5313,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ]),
         "The delegate cannot see this conversation. If the user explicitly names an expert, use that exact role and copy only the relevant, contiguous user text into `userRequest` (required for @expert). Put your paths, assumptions and reporting instructions in `task`, not in `userRequest`. Preserve all user restrictions; report conflicts, and ask for clarification rather than inventing a quote or substituting a role.",
         "Use `scope.write` on a new Task to enforce a one-off write boundary. It only narrows the role's existing access; tools such as Bash that cannot enforce the boundary are withheld. An empty write list forbids writing; omitting scope keeps existing behavior.",
-        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model` and `scope`; its original role and restrictions still apply.",
+        "Make several Task calls in one assistant message to run them concurrently. Use TaskSend for corrections to a running delegate, TaskWait to converge and TaskStop to cancel. For a settled delegate, pass its `resume` delegationId and omit `model`, `thinkingLevel`, and `scope`; its original role and restrictions still apply.",
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
       parameters: Type.Object({
@@ -5311,6 +5338,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           Type.String({
             description:
               "Override the delegate's model for this run, e.g. 'anthropic/claude-sonnet-4-20250514'. Omit to use the subagent's default. Repeating the definition's own Default model key is the same as omitting this parameter. Only choose a different override from the available delegation model catalog. Forbidden when `resume` is set.",
+          }),
+        ),
+        thinkingLevel: Type.Optional(
+          Type.Union([...SUBAGENT_THINKING_LEVELS.map((level) => Type.Literal(level))], {
+            description:
+              "Override the delegate's thinking level for this run, e.g. 'high'; use 'omit' to leave the provider default untouched. Omit to inherit from the subagent definition or parent session. Forbidden when `resume` is set.",
           }),
         ),
         resume: Type.Optional(
@@ -5339,6 +5372,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const task = typeof args.task === "string" ? args.task.trim() : "";
         const resume = typeof args.resume === "string" ? args.resume.trim() : "";
         const modelOverride = typeof args.model === "string" ? args.model.trim() : "";
+        const thinkingOverride = typeof args.thinkingLevel === "string" ? args.thinkingLevel : undefined;
         const fail = (message: string) => this.subagentToolError(toolCallId, message);
         const launchEpoch = this.turnEpoch;
         const launchMode = this.mode;
@@ -5353,6 +5387,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         }
         if (!task) return fail(`Delegating to ${definition.name} needs a non-empty \`task\` brief.`);
         if (resume && modelOverride) return fail("Resuming a subagent cannot change its model. Omit `model` or start a new delegation.");
+        if (args.thinkingLevel !== undefined && (thinkingOverride === undefined || !(SUBAGENT_THINKING_LEVELS as readonly string[]).includes(thinkingOverride))) {
+          return fail(`Unknown thinking level "${String(args.thinkingLevel)}". Use one of: ${SUBAGENT_THINKING_LEVELS.join(", ")}.`);
+        }
+        if (resume && thinkingOverride !== undefined) return fail("Resuming a subagent cannot change its thinking level. Omit `thinkingLevel` or start a new delegation.");
         const parsedScope = parseWriteScope(args.scope);
         if (parsedScope.kind === "invalid") return fail(parsedScope.reason);
         if (resume || args.userRequest !== undefined) await this.loadArchivedTaskHistory();
@@ -5520,7 +5558,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const startedAt = Date.now();
         const controller = new AbortController();
         const inheritedThinkingLevel = resumedChain?.policy?.inheritedThinkingLevel ?? this.thinkingLevel;
-        const thinkingLevel = thinkingForDelegationModel({ role: definition, provider, model: selected, inherited: inheritedThinkingLevel });
+        const thinkingLevel = thinkingForDelegationModel({
+          role: definition,
+          provider,
+          model: selected,
+          inherited: inheritedThinkingLevel,
+          ...(thinkingOverride !== undefined ? { override: thinkingOverride as SubagentThinkingLevel } : {}),
+        });
         policy.inheritedThinkingLevel = inheritedThinkingLevel;
         // Only TaskStop, user Stop, dispose, and a parent fatal error abort a
         // delegate (D328 / D352). The Task tool call returns immediately; tying
@@ -5600,6 +5644,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
             thinkingLevel,
+            ...(thinkingOverride !== undefined ? { thinkingOverride: thinkingOverride as SubagentThinkingLevel } : {}),
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
               key: subagentModelKey(pin),
               provider: this.subagentProviders[subagentModelKey(pin)],

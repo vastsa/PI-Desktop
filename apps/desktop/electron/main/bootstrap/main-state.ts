@@ -4,6 +4,7 @@ import type {
   AppMenuCommand,
   CloseBehavior,
 } from "@pi-desktop/shared";
+import { DEFAULT_FONT_SCALE } from "@pi-desktop/shared";
 import {
   emptyWorkPanelReservationState,
   type WindowBounds,
@@ -97,6 +98,8 @@ export class MainProcessState {
   updaterLocale = "en";
   pluginPanelTheme: PluginPanelTheme = nativeTheme.shouldUseDarkColors ? "dark" : "light";
   appThemePreference = "system";
+  /** Appearance type scale the app paints; plugins read it via `getAppearance`. */
+  fontScale = DEFAULT_FONT_SCALE;
   broadcastAppearanceSignature = "";
 
   approvedExecutionDrain: Promise<void> | null = null;
@@ -356,6 +359,12 @@ export class MainProcessState {
       },
       set appThemePreference(value) {
         self.appThemePreference = value;
+      },
+      get fontScale() {
+        return self.fontScale;
+      },
+      set fontScale(value) {
+        self.fontScale = value;
       },
       get broadcastAppearanceSignature() {
         return self.broadcastAppearanceSignature;

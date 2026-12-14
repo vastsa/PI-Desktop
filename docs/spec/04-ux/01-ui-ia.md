@@ -487,8 +487,9 @@ shared capability contract:
 |---|---|---|
 | Command palette | Cmd/Ctrl+K (also Cmd/Ctrl+Shift+P per D014) | builtin + plugin commands |
 | Model menu | Composer-right model × reasoning chip | configured provider/model choices + settings entry (D091) |
-| Settings dialog | sidebar footer Settings, `Mod+,`, deep links | modal over the current page; waits behind the startup guide and announcement ([06-settings-ia](06-settings-ia.md) §1) |
-| Startup guide / announcement | first launch (once) or Settings → About / first launch of a release with an enabled announcement (once) | [05-onboarding](05-onboarding.md) §3–§5 |
+| Settings dialog | sidebar footer Settings, `Mod+,`, deep links | modal over the current page; waits behind the startup guide ([06-settings-ia](06-settings-ia.md) §1) |
+| Startup guide | first launch (once) or Settings → About | modal; [05-onboarding](05-onboarding.md) §3 |
+| Release update cards | first launch of a release that ships cards (once) or Settings → About → *Open* | a dialog over the shell (scrim + focus trap) whose Down button becomes Close only on the last card; the startup guide and Settings open above it. One card at a time, content fades in place ([05-onboarding](05-onboarding.md) §4–§5) |
 | Notification inbox | none (entry removed, issue #2431) | All/Unread views, task failure rows only (successful completions are hidden, D295), mark-all-read and clear actions (D130/D117) |
 | Toasts | events (plugin toast, backend restored, copy) | top-center of the live main-content safe area; viewport fallback; 4s default, 8s for errors |
 | Project switcher | empty-home underlined project name | sidebar open projects + search + clone git project + open project |

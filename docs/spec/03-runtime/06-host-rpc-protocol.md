@@ -579,10 +579,13 @@ the plugin permission and active Agent tool invocation. They are not renderer
 or general MCP operations:
 
 - `session.collaboration.spawn` — create a bounded Agent worker session that
-  inherits the source project's, thinking, and permission configuration, create
-  its first `task` delivery, and return the real target `sessionId` plus the
-  message record. Worker creation is limited per parent and plugin; a worker
-  cannot create another worker.
+  inherits the source project's and permission configuration, create its first
+  `task` delivery, and return the real target `sessionId`, message record, and
+  effective `modelKey` / `thinkingLevel`. Omitting `thinkingLevel` preserves
+  the source session's existing inherited value. An explicit canonical level is
+  validated against the selected model's configured thinking levels before
+  creation; unsupported levels fail without clamping. Worker creation is limited
+  per parent and plugin; a worker cannot create another worker.
 - `session.collaboration.send` — enqueue a `task` or `message` delivery to an
   existing Agent session. The host binds `sourceSessionId` and `sourceTurnId`
   to the current plugin tool invocation, enforces idempotency, a target inbox
@@ -1577,7 +1580,9 @@ Register takes sessionId, optional delegationId, batchId, ordinal, toolCallId,
 toolName and args, and returns {ticket}. Only builtin file tool names are
 accepted. Seal/Close take sessionId/batchId; Abandon takes sessionId/ticket.
 The latter methods return {ok:true}. Metadata is bounded (512 calls, 128 per
-batch, 32 MiB retained arguments), process-local and never grants permission.
+batch, 32 MiB retained arguments plus toolCallIds), process-local and never
+grants permission. sessionId, batchId and delegationId are at most 256 bytes;
+the provider-issued toolCallId is opaque, non-empty and at most 64 KiB.
 
 The additive tools.execute field fileBatchTicket binds the actual request to a
 sealed single-use registration. Session/delegation, call/name and args must

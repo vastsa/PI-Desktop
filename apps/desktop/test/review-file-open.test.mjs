@@ -10,7 +10,10 @@ function load(relative, imports) {
   new Function("require", "exports", "module", outputText)(id => { assert.ok(Object.hasOwn(imports, id), id); return imports[id]; }, module.exports, module);
   return module.exports;
 }
-const tabs = load("../src/lib/work-panel-tabs.ts", { "./plugin-view-open-request.ts": load("../src/lib/plugin-view-open-request.ts", {}) });
+const tabs = load("../src/lib/work-panel-tabs.ts", {
+  "./plugin-view-open-request.ts": load("../src/lib/plugin-view-open-request.ts", {}),
+  "./file-manager-location.ts": load("../src/lib/file-manager-location.ts", {}),
+});
 const manager = { pluginId: "pi.file-manager", viewId: "manager" };
 function fixture() {
   const calls = { opened: [], revealed: [], reviewed: [], tabs: [], toasts: [], refs: [] };

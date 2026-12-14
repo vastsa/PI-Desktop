@@ -75,32 +75,32 @@ index cc336b6..af858b7 100644
      try { await app?.close(); } finally { await fs.rm(temp, { recursive: true, force: true }); }
    }
 diff --git a/views-src/package.json b/views-src/package.json
-index b383ef3..c413bfc 100644
+index 44793d9..6e18347 100644
 --- a/views-src/package.json
 +++ b/views-src/package.json
-@@ -22,7 +22,8 @@
-     "verify:tree": "node verify-tree.mjs",
-     "verify:theme": "node verify-theme.mjs",
+@@ -24,7 +24,8 @@
      "verify:file-lines": "node verify-file-lines.mjs",
--    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs"
+     "verify:workbench": "node verify-workbench.mjs",
+     "verify:context-card": "node verify-context-card.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
 +    "verify:host-open": "node --test verify-host-open.mjs",
-+    "verify": "node --test verify-host-open.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs"
++    "verify": "node --test verify-host-open.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-context-card.mjs"
    },
    "dependencies": {
      "@codemirror/autocomplete": "^6.18.4",
 diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
-index dd5115c..8785032 100644
+index f2b3ed7..a5a2729 100644
 --- a/views-src/src/App.tsx
 +++ b/views-src/src/App.tsx
-@@ -128,6 +128,7 @@ export default function App() {
+@@ -143,6 +143,7 @@ export default function App() {
    const dirsRef = useRef(directories);
    const revisionRef = useRef(0);
    const openTokenRef = useRef(0);
 +  const hostOpenGenerationRef = useRef(0);
    const watchReadToken = useRef(0);
    const searchTokenRef = useRef(0);
-   /** 差异请求的守卫：连点「刷新」时只有最后一次的结果算数。 */
-@@ -721,6 +722,12 @@ export default function App() {
+   // 每次「从磁盘装载」递增，写进 OpenFile.loadToken：编辑器据此区分
+@@ -712,6 +713,12 @@ export default function App() {
    const applyHostOpen = useCallback(
      (request: HostOpenRequest) => {
        const requestedWorkspace = workspaceKey(workspaceRef.current);
@@ -110,10 +110,10 @@ index dd5115c..8785032 100644
 +      setOpeningPath(null);
 +      const currentRequest = () => generation === hostOpenGenerationRef.current &&
 +        workspaceKey(workspaceRef.current) === requestedWorkspace;
-       setGitOpen(false);
-       setInspectedCommit(null);
-       setShowPreview(false);
-@@ -732,7 +739,7 @@ export default function App() {
+       setView("files");
+       dispatchReview({ type: "document" });
+       const rawPath = request.path;
+@@ -722,7 +729,7 @@ export default function App() {
        const relPath = contained ? contained.rel : rawPath;
  
        const show = () => {
@@ -122,7 +122,7 @@ index dd5115c..8785032 100644
          const revision = revisionRef.current;
          // 已经是这个文件：不重装文档，也就不必为脏缓冲再问一遍。
          if (relPath === openPathRef.current) {
-@@ -751,13 +758,13 @@ export default function App() {
+@@ -741,13 +748,13 @@ export default function App() {
          setExpanded((prev) => new Set([...prev, ...parents]));
          void (async () => {
            for (const parent of parents) {
@@ -140,7 +140,7 @@ index dd5115c..8785032 100644
              setExpanded((prev) => new Set([...prev, relPath]));
              persistPrefs({ treeCollapsed: false });
 diff --git a/views-src/src/lib/hostOpen.ts b/views-src/src/lib/hostOpen.ts
-index 95ac38a..0fe098f 100644
+index 1c9f278..512f949 100644
 --- a/views-src/src/lib/hostOpen.ts
 +++ b/views-src/src/lib/hostOpen.ts
 @@ -1,21 +1,8 @@
@@ -230,7 +230,7 @@ index 95ac38a..0fe098f 100644
  }
  
  /**
-@@ -69,9 +76,16 @@ export function watchHostOpenRequests(
+@@ -94,9 +101,16 @@ export function watchHostOpenRequests(
    onRequest: (request: HostOpenRequest) => void,
  ): () => void {
    let lastPath: string | null = null;
@@ -248,7 +248,7 @@ index 95ac38a..0fe098f 100644
      lastPath = request.path;
      onRequest(request);
    };
-@@ -83,8 +97,8 @@ export function watchHostOpenRequests(
+@@ -108,8 +122,8 @@ export function watchHostOpenRequests(
    });
  
    // ① 查询串同步读掉；它比同一条推送先到，所以推送会被去重挡下。

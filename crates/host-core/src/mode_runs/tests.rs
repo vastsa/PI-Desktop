@@ -149,6 +149,13 @@ pub(super) fn complete(
     turn: &str,
     artifacts: Option<BTreeMap<String, String>>,
 ) -> anyhow::Result<StageOutcome> {
+    let goal_contract = if run.mode_id == "goal" {
+        crate::session_goals::read_goal(&fx.db, &run.session_id)?
+            .map(|g| (g.acceptance, g.acceptance_revision))
+    } else {
+        None
+    };
+    let goal_acceptance_revision = goal_contract.map(|v| v.1);
     complete_stage(
         &fx.db,
         &fx.workspace,
@@ -159,6 +166,7 @@ pub(super) fn complete(
             summary: "done".into(),
             artifacts,
             input: None,
+            goal_acceptance_revision,
             report: None,
         },
     )

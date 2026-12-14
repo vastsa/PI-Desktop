@@ -180,8 +180,11 @@ recency only breaks ties between equally relevant matches.
   existing window. If the window was closed, the same action creates a fresh
   window.
 - The tray menu is localized with the active shipped shell locale and
-  exposes Open, bounded session groups, and an explicit Quit action. Quit uses
-  the existing ordered shutdown path. What closing the window does is the
+  exposes Open, bounded session groups, Reload interface, and Quit. Reload
+  interface offers a native confirmation even if the window has stopped
+  repainting. Cancel is the default. Confirming may discard unsaved edits
+  but does not stop running tasks. Quit uses the existing ordered shutdown
+  path. What closing the window does is the
   user's own choice on Windows/Linux (ADR 0090) and a Dock-lifecycle close on
   macOS; the tray icon itself is created once at startup either way.
 
@@ -353,10 +356,15 @@ no eligible rows the sidebar does not request the collaboration list.
 
 #### Session isolation across tabs
 
-- Selecting a row immediately marks that destination as selected. A 120ms
-  pointer hover or keyboard focus may prefetch its transcript; duplicate reads
-  share one in-flight request and the renderer retains at most five recent
-  transcript snapshots.
+- Selecting a row immediately marks that destination as selected. A 280 ms
+  pointer hover or keyboard focus may prefetch the latest 30 messages. Pointer
+  focus on the way to a click does not start an extra read. Previews share
+  same-session requests, use at most two concurrent reads and keep at most
+  four pages within an estimated 2 MiB, separate from visited transcripts.
+- Selection can paint a completed preview with its own history offsets while
+  loading the normal 100-message page. A pending preview cannot delay or
+  replace this read. A write, background event or deletion invalidates the
+  preview and any outstanding preview response for that session.
 - A transcript window that reports no messages for a session the sidebar counts
   as having history is read as unreadable, not as empty (**D615**, issue #795):
   the selection asks once more, then keeps the snapshot the user already has,
@@ -691,10 +699,30 @@ no eligible rows the sidebar does not request the collaboration list.
 
 - Electron Main checks the fixed release feed 15 seconds after packaged app
   startup and every 6 hours afterward. Development builds remain disabled.
-  The checker always tracks GitHub's latest stable release
-  (`allowPrerelease = false`), so installs that still carry a prerelease
-  version such as `0.2.0-rc.6` are offered the newer stable tag instead of
-  staying pinned to the same prerelease channel.
+- Settings → Info offers a *preview program* instead of a channel selector. It
+  starts unjoined and the row says what joining does. *Join the preview program*
+  opens a consent dialog: test builds arrive first, they share the same local
+  data as the release version, and once a test build has upgraded or migrated
+  that data the installation cannot go back to an older version. Only *Accept
+  and join* joins; cancel, Escape, the close control, and the backdrop leave the
+  state untouched, and a failed save keeps the dialog open with an inline error.
+- A joined install persists the `beta` update channel and shows a joined badge
+  with *Leave the preview program*. Leaving explains that only release versions
+  will follow from then on and that an installed test build stays until the next
+  release ships. Joining again asks for the same consent.
+- The persisted channel decides discovery: the release channel keeps
+  `allowPrerelease = false` against GitHub's latest published release, so
+  installs that still carry a prerelease version such as `0.2.0-rc.6` are
+  offered the newer stable tag instead of staying pinned to that prerelease
+  channel. The preview channel allows prereleases and therefore offers the
+  newest published release. Both force `allowDowngrade = false`, because
+  electron-updater's channel setter enables downgrades and Host data does not
+  migrate backwards: returning to the release channel from a newer test build
+  waits for the next release.
+- Changing the program re-checks immediately and drops a notice the previous
+  channel produced; a download that is already running or already staged keeps
+  its state (#2725). A check that was in flight during the change settles first,
+  and the download it started is cancelled before the new check runs.
 - Settings → Info and application-menu checks share one typed update state.
   Manual checks expose up-to-date or error feedback; automatic failures do not
   open a toast or ambient banner.
@@ -1640,12 +1668,12 @@ Project drag/drop follows these patterns:
   persisted message and model context stay canonical `@path` text. Clicking a
   chip completes the reference through `pi-desktop/fs/resolveRef`, which
   searches the whole open project — its group's folders, primary first
-  (ADR 0263) — and then opens where it resolved: a project file in the bundled
-  `pi.file-manager` work-panel view (the host `file:` tab when that view is not
-  available), a session-scratch or attachment file in the host `file:` tab, and
-  an unpositioned `.html`/`.htm` page from any project folder or the current
-  session's scratch directory in the side browser. HTML navigation uses the
-  resolved absolute path after file-reference resolution checks its roots.
+  (ADR 0263) — and then prefers the bundled `pi.file-manager` work-panel view
+  for local project, scratch, attachment and exact external files. Compatible
+  File Manager versions accept source positions and MIME metadata; unavailable
+  views or older versions use the host `file:` fallback. An unpositioned
+  `.html`/`.htm` page from a project folder or the current session's scratch
+  directory stays in the side browser, using the resolved absolute path.
   No project is required to open a scratch artifact. Missing workspace state
   is normalized consistently across asynchronous session-change guards.
   Local `file:` Markdown URLs are converted to file references before
@@ -1654,6 +1682,12 @@ Project drag/drop follows these patterns:
   from plain text, inline code and Markdown links, including HTML; ranges open
   at their starting line. Ambiguous shorthand paths do not resolve. Unavailable
   browser views report an error without auto-enabling.
+  Source coordinates come from the actual link destination, independent of its
+  displayed label. Positioned files activate source mode and reveal the requested
+  line/column in File Manager without changing ordinary Markdown preview preferences.
+  Repeated clicks reveal the position again and retain unsaved document drafts.
+  Plugin read refusals remain visible and do not trigger a host read workaround.
+  See [the location protocol decision](../../adr/positioned-chat-files-in-file-manager.md).
   The address handed to
   the work panel follows the folder that answered: a file of the primary folder
   travels as a project-relative path, a file of a sibling folder of the same
@@ -1743,7 +1777,14 @@ Project drag/drop follows these patterns:
   latency plus `150ms` can increase the lead, capped at
   `max(base, min(12000px, 12 * clientHeight))`. Cached history mounts before Host
   IO; requests stay single-flight. The actual-message anchor tracks user
-  displacement and corrects prepend/layout changes before paint. Request
+  displacement and corrects prepend/layout changes before paint. While scroll
+  layout is unchanged, continuous scroll tracking advances cached row and line
+  bounds without querying DOM `getBoundingClientRect` or `Range` rects,
+  re-capturing only when the row or anchored line exits the viewport. If the
+  row has no eligible text blocks, skip viewport measurement and check for
+  newly available blocks on subsequent scrolls. Collapsed
+  disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
+  resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its
   actual message and, where available, visible prose block until follow or
   explicit navigation takes over. Row-level resize observation catches changes
@@ -1945,7 +1986,9 @@ Project drag/drop follows these patterns:
 
 ### 9.2 Sidebar scrolling
 
-- When Projects is shown, Recent sessions is capped at ten compact rows.
+- When Projects is shown, Recent sessions is capped at one page of compact rows
+  (ten by default, configurable in Appearance → Sidebar). The section header
+  folds that list away; a folded section renders no rows.
   Recent and Pinned sessions scroll internally as the sidebar gets shorter,
   keeping room for a project header and conversation row.
 - Retained project groups scroll in their own region. If the minimum heights

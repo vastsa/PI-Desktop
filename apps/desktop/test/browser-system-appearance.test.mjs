@@ -5,6 +5,21 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
+/** Function bodies of one module, for a harness that stubs every dependency. */
+function readFunctionSource(path, names) {
+  const text = readFileSync(new URL(path, import.meta.url), "utf8");
+  const ast = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const fragments = [];
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && names.has(node.name?.text)) {
+      fragments.push(node.getText(ast).replace(/^export\s+/, ""));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return fragments.join("\n");
+}
+
 function harness() {
   const source = readFileSync(new URL("../electron/main/bootstrap/app-lifecycle.ts", import.meta.url), "utf8");
   const ast = ts.createSourceFile("lifecycle.ts", source, ts.ScriptTarget.Latest, true);
@@ -16,12 +31,19 @@ function harness() {
     ts.forEachChild(node, visit);
   }
   visit(ast);
+  // `resolveAppearance` delegates its payload rules to this pure module, so the
+  // harness supplies its function the same way it supplies the lifecycle's.
+  const payloadSource = readFunctionSource(
+    "../electron/main/plugin-appearance.ts",
+    new Set(["resolvePluginAppearance"]),
+  );
   const nativeTheme = new EventEmitter();
   nativeTheme.themeSource = "system";
   nativeTheme.systemDark = false;
   Object.defineProperty(nativeTheme, "shouldUseDarkColors", { get: () => nativeTheme.themeSource === "dark" || (nativeTheme.themeSource === "system" && nativeTheme.systemDark) });
   const app = new EventEmitter();
-  const state = { appThemePreference: "system", pluginPanelTheme: "light", updaterLocale: "en", broadcastAppearanceSignature: "" };
+  const state = { appThemePreference: "system", pluginPanelTheme: "light", updaterLocale: "en", fontScale: 1, broadcastAppearanceSignature: "" };
+  const events = [];
   const elements = new Map();
   const root = { dataset: {} };
   const callbacks = new Map();
@@ -38,12 +60,12 @@ function harness() {
     nativeTheme, app, appearanceState: state, appState: state,
     isThemeColorScheme: value => value === "light" || value === "dark",
     plugins: { getThemes: () => [], broadcastEvent() {} },
-    broadcastPluginPanelEvent: (name, value) => callbacks.get(name)?.(value),
+    broadcastPluginPanelEvent: (name, value) => { events.push({ name, value }); callbacks.get(name)?.(value); },
     process: { platform: "linux" }, windowState: {}, state: {}, logger: { app() {} },
   };
-  const code = ts.transpileModule(fragments.join("\n") + "\nglobalThis.apply=applyAppThemePreference;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const code = ts.transpileModule(payloadSource + "\n" + fragments.join("\n") + "\nglobalThis.apply=applyAppThemePreference;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   runInNewContext(code, context);
-  return { nativeTheme, app, root, apply: context.apply, state };
+  return { nativeTheme, app, root, apply: context.apply, state, events };
 }
 
 test("open Browser chrome follows OS light/dark changes without another settings write", async () => {
@@ -51,6 +73,10 @@ test("open Browser chrome follows OS light/dark changes without another settings
   await new Promise(setImmediate);
   h.apply("system");
   assert.equal(h.root.dataset.base, "light");
+  // The push plugins mirror carries the host's type scale, not just the palette.
+  const pushed = h.events.filter((event) => event.name === "appearance:changed").at(-1);
+  assert.equal(pushed.value.fontScale, 1);
+  assert.equal(pushed.value.locale, "en");
   for (const dark of [true, false]) {
     h.nativeTheme.systemDark = dark;
     h.nativeTheme.emit("updated");
