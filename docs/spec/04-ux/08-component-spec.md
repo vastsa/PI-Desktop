@@ -656,7 +656,11 @@ visually distinct from list content.
   folder row offers Set as Primary. Saving a valid promotion stores the selected
   folder first. If another project already uses it as primary, saving reports
   that project's name. A folder may be added as a secondary root even when it
-  serves as another project's primary. Edit rows show other projects that
+  serves as another project's primary. A folder that is still its own standalone
+  project with chats, memory, or scheduled work keeps them: its row is labeled as
+  that project's primary folder, and saving it as an additional folder is refused
+  with a message naming it, while an empty folder saves normally.
+  Edit rows show other projects that
   register the folder. Before saving a new local secondary folder, the create
   and edit dialogs explain that project sessions can read and write there under
   their normal permission mode without a separate external-folder prompt.

@@ -2332,6 +2332,8 @@ sklm: {
     "editSetPrimary": "Establecer como carpeta principal",
     "secondaryFolderAccess": "Las sesiones del proyecto pueden leer y escribir en las carpetas adicionales con su modo de permisos habitual, sin pedir acceso externo por separado.",
     "sharedPrimaryFolder": "Carpeta principal de {{name}}",
+    "independentFolderOwner": "Carpeta principal de {{name}}, todavía un proyecto aparte",
+    "secondaryFolderIndependentOwner": "{{name}} sigue siendo el proyecto de esta carpeta, así que no puede añadirse como carpeta adicional. Conviértela en la carpeta principal de este proyecto o elige otra carpeta.",
     "sharedSecondaryFolder": "También se usa como carpeta adicional en {{names}}",
     "primaryFolderInUse": "{{name}} ya usa esta carpeta como principal. Primero elige otra carpeta principal en ese proyecto.",
     "editInstructions": "Instrucciones del proyecto",

@@ -2324,6 +2324,8 @@ sklm: {
     editSetPrimary: "設為主要資料夾",
     secondaryFolderAccess: "專案對話可依目前權限模式直接讀寫次要資料夾，無需另外核准外部路徑存取。",
     sharedPrimaryFolder: "{{name}} 的主要資料夾",
+    independentFolderOwner: "{{name}} 的主要資料夾，仍是獨立專案",
+    secondaryFolderIndependentOwner: "{{name}} 仍擁有此資料夾中的對話，因此不能作為次要資料夾加入。請將它設為本專案的主要資料夾，或改用其他資料夾。",
     sharedSecondaryFolder: "同時也是 {{names}} 的次要資料夾",
     primaryFolderInUse: "{{name}} 已將此資料夾設為主要資料夾。請先為該專案更換主要資料夾。",
     editInstructions: "專案指示",

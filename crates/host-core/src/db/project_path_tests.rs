@@ -234,3 +234,62 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         .unwrap();
     assert_eq!(db.list_projects().unwrap().len(), 1);
 }
+
+#[test]
+fn extended_length_prefixes_name_the_same_folder() {
+    // `canonicalize` returns the extended-length form on Windows, and an older
+    // spelling can reach the database from the picker or a stored record. Both
+    // must name the folder its plain spelling names, including UNC shares.
+    for (raw, plain) in [
+        (r"\\?\C:\Work\Alpha", "C:/Work/Alpha"),
+        (r"\\?\c:\Work\Alpha", "c:/Work/Alpha"),
+        (r"\\?\UNC\server\share\Alpha", "//server/share/Alpha"),
+        (r"\\?\unc\server\share\Alpha", "//server/share/Alpha"),
+        (r"\\server\share\Alpha", "//server/share/Alpha"),
+        (r"C:\Work\Alpha\", "C:/Work/Alpha"),
+    ] {
+        assert_eq!(super::normalize_project_path(raw).unwrap(), plain, "{raw}");
+    }
+}
+
+#[test]
+fn windows_identity_keys_fold_case_only_for_an_unresolved_spelling() {
+    let stored = "C:/Work/Alpha";
+    // An offline drive or network share keeps no on-disk spelling, so two
+    // spellings of one folder must share a key there.
+    assert_eq!(
+        super::repositories::project_path_key_for(r"\\?\c:\work\ALPHA", true, false),
+        super::repositories::project_path_key_for(stored, true, false)
+    );
+    assert_eq!(
+        super::repositories::project_path_key_for("C:/Work/Alpha/", true, false),
+        super::repositories::project_path_key_for(stored, true, false)
+    );
+    // A folder that resolves keeps its spelling, so two directories that differ
+    // only in case stay two projects on a case-sensitive Windows directory.
+    assert_ne!(
+        super::repositories::project_path_key_for(stored, true, true),
+        super::repositories::project_path_key_for("C:/work/alpha", true, true)
+    );
+    // A case-sensitive platform never folds.
+    assert_ne!(
+        super::repositories::project_path_key_for(stored, false, false),
+        super::repositories::project_path_key_for("c:/work/alpha", false, false)
+    );
+    // The key is a comparison artifact and never the stored spelling.
+    assert_eq!(
+        super::repositories::project_path_key_for(stored, false, false),
+        stored
+    );
+}
+
+#[test]
+fn project_path_key_returns_the_on_disk_spelling_of_a_resolved_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Alpha");
+    std::fs::create_dir(&folder).unwrap();
+    let canonical = super::canonical_project_path(folder.to_str().unwrap()).unwrap();
+    // Every platform keeps a resolved folder's spelling, so distinct existing
+    // directories can never become one owner.
+    assert_eq!(super::project_path_key(&canonical), canonical);
+}

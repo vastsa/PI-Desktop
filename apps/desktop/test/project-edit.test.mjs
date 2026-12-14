@@ -102,6 +102,17 @@ test("only project group creation pre-checks folder existence here", () => {
   assert.doesNotMatch(updateHandler, /must be directories/);
   assert.match(createHandler, /project group folders must be directories/);
 });
+test("an independent project keeps ownership of its folder in the editor", () => {
+  // The owner lookup keeps legacy rows: an independent project still owns its
+  // folder, so the editor names it instead of silently taking the chats over.
+  assert.match(
+    dialogSource,
+    /setOtherGroups\(groups\.filter\(\(candidate\) => candidate\.id !== resolved\.id\)\)/,
+  );
+  assert.match(dialogSource, /owner\.legacy/);
+  assert.match(dialogSource, /project\.independentFolderOwner/);
+});
+
 
 for (const [locale, source] of [["en", enSource], ["zh-CN", zhSource], ["tr", trSource]]) {
   test(`project edit labels are present in ${locale}`, () => {

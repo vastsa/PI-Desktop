@@ -2333,6 +2333,8 @@ sklm: {
     "editSetPrimary": "Als primären Ordner festlegen",
     "secondaryFolderAccess": "Projektsitzungen können in zusätzlichen Ordnern mit ihrem normalen Berechtigungsmodus direkt lesen und schreiben. Eine separate Freigabe für externe Ordner entfällt.",
     "sharedPrimaryFolder": "Primärer Ordner von {{name}}",
+    "independentFolderOwner": "Primärer Ordner von {{name}}, weiterhin ein eigenes Projekt",
+    "secondaryFolderIndependentOwner": "{{name}} besitzt weiterhin die Chats in diesem Ordner, daher kann er nicht als zusätzlicher Ordner hinzugefügt werden. Mach ihn zum primären Ordner dieses Projekts oder wähle einen anderen Ordner.",
     "sharedSecondaryFolder": "Auch als zusätzlicher Ordner von {{names}} verwendet",
     "primaryFolderInUse": "{{name}} verwendet diesen Ordner bereits als primären Ordner. Wähle zuerst einen anderen primären Ordner für dieses Projekt.",
     "editInstructions": "Projektanweisungen",

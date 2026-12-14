@@ -374,6 +374,12 @@ test("delete conflicts distinguish ownership, shared membership and running work
   const message = (details) => localizeProjectDeleteError({ code: "CONFLICT", details }, t).message;
   assert.equal(message({ ownerName: "Alpha" }), "project.primaryFolderInUse/Alpha");
   assert.equal(message({ reason: "SHARED_ROOT" }), "project.deleteSharedRoot");
+  // A folder that is still an independent project keeps its chats, so the
+  // refusal names that project instead of a primary-folder remedy.
+  assert.equal(
+    message({ reason: "INDEPENDENT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderIndependentOwner/Alpha",
+  );
   assert.equal(message({}), "project.deleteRunningBlocked");
   const failure = new Error("offline");
   assert.equal(localizeProjectDeleteError(failure, t), failure);

@@ -2341,6 +2341,8 @@ sklm: {
     editSetPrimary: "Birincil klasör olarak ayarla",
     secondaryFolderAccess: "Proje oturumları, ayrıca harici klasör izni istemeden normal izin moduyla ek klasörlerde doğrudan okuma ve yazma yapabilir.",
     sharedPrimaryFolder: "{{name}} projesinin birincil klasörü",
+    independentFolderOwner: "{{name}} projesinin birincil klasörü, hâlâ ayrı bir proje",
+    secondaryFolderIndependentOwner: "{{name}} bu klasördeki sohbetleri elinde tutuyor, bu yüzden klasör ek klasör olarak eklenemez. Klasörü bu projenin birincil klasörü yapın veya başka bir klasör seçin.",
     sharedSecondaryFolder: "{{names}} tarafından da ek klasör olarak kullanılıyor",
     primaryFolderInUse: "{{name}} bu klasörü zaten birincil klasör olarak kullanıyor. Önce o projede farklı bir birincil klasör seçin.",
     editInstructions: "Proje talimatları",

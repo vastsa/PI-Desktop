@@ -135,6 +135,12 @@ Windows case-insensitive fallback for workspace roots requires a single
 primary match with no distinct registered spelling of the same folded path.
 Project deletion distinguishes primary conflicts (`details.ownerName`) and
 shared membership (`details.reason = "SHARED_ROOT"`) from busy sessions or tasks.
+Adding a folder that still owns chats, memory, or scheduled work as its own
+standalone project is refused with `details.reason = "INDEPENDENT_OWNER"` and
+`details.ownerName`, because that project keeps what it owns. Group ownership,
+membership, and deletion compare one identity key: the resolved on-disk spelling,
+with a Windows case fold only for a spelling that does not resolve, so two
+spellings of one folder never become two owners.
 
 ## 4. Common Response Envelope
 

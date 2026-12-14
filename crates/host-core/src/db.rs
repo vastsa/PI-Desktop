@@ -46,13 +46,13 @@ pub(crate) use migrations::{
 pub(crate) use mode_runs_migration::MODE_RUNS_SCHEMA;
 pub(crate) use model::PlanWorkRow;
 pub use model::{Database, ProjectMemoryEntryRecord, ProjectMemoryRecord, ProjectRecord};
-pub(crate) use project_groups::ProjectPrimaryConflict;
+pub(crate) use project_groups::{ProjectFolderOwnerConflict, ProjectPrimaryConflict};
 pub use project_groups::{
     ProjectGroupContextRecord, ProjectGroupRecord, ProjectGroupRoot, RemoteWorkspace,
     REMOTE_PROJECT_PREFIX,
 };
 pub(crate) use repositories::{
-    canonical_project_path, normalize_project_path, project_display_name,
+    canonical_project_path, normalize_project_path, project_display_name, project_path_key,
     strip_obsolete_plan_approval_permission_mode, upsert_project_row, MAX_PROJECT_MEMORY_BYTES,
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };

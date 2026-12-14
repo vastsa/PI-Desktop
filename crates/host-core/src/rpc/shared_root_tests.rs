@@ -1,0 +1,209 @@
+//! Shared-root ownership rules across `project.group.*` and `projects.remove`.
+//!
+//! A folder can be an additional root of several projects, but ownership stays
+//! with exactly one project. These tests pin the two ways ownership could leak:
+//! adding a folder that is still its own project, and deleting the owner of a
+//! folder another project still uses.
+
+use std::fs;
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::sync::{mpsc, Mutex};
+
+use super::handle_request;
+use crate::sessions;
+use crate::state::AppState;
+
+/// Create the named folders under the temporary data directory and return their
+/// canonical spellings, the way the host stores project roots.
+fn canonical_folders(data: &std::path::Path, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            let folder = data.join(name);
+            fs::create_dir(&folder).unwrap();
+            crate::db::canonical_project_path(folder.to_str().unwrap()).unwrap()
+        })
+        .collect()
+}
+
+fn session_at(db: &crate::db::Database, path: &str) -> String {
+    sessions::create_session_with_options(
+        db,
+        sessions::SessionCreateOptions {
+            project_path: Some(path.to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+fn session_ids(value: &serde_json::Value) -> Vec<String> {
+    value["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn independent_project_folder_keeps_its_chats_instead_of_joining_a_project() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "empty", "standalone"]);
+    let [borrower, empty, standalone] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    // The standalone folder is its own project with a saved chat.
+    let standalone_session = session_at(&app.db, standalone);
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    let group = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let group_id = group["group"]["id"].as_str().unwrap().to_string();
+
+    // A folder with no chats carries no ownership, so sharing it is allowed.
+    call(
+        "project.group.update",
+        json!({ "groupId": group_id, "name": "Borrower", "folders": [borrower, empty] }),
+    )
+    .await
+    .expect("a folder without chats can become an additional folder");
+
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": group_id, "name": "Borrower", "folders": [borrower, empty, standalone] }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "INDEPENDENT_OWNER");
+    assert_eq!(details["ownerName"], "standalone");
+
+    // The refused edit changed nothing: the folder is still its own project with
+    // its chat, and the borrowing project kept the roots it already stored.
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    let independent = listed
+        .iter()
+        .find(|group| group["legacy"] == json!(true))
+        .expect("the standalone project is still listed");
+    assert_eq!(independent["primaryPath"], json!(standalone));
+    let borrowing = listed
+        .iter()
+        .find(|group| group["id"] == json!(group_id))
+        .expect("the borrowing project still exists");
+    assert_eq!(borrowing["roots"].as_array().unwrap().len(), 2);
+    let listed_sessions = call("session.list", json!({})).await.unwrap();
+    assert!(session_ids(&listed_sessions).contains(&standalone_session));
+}
+
+#[tokio::test]
+async fn creating_a_group_merges_independent_projects_with_their_chats() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["alpha", "beta"]);
+    let [alpha, beta] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let alpha_session = session_at(&app.db, alpha);
+    let beta_session = session_at(&app.db, beta);
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    let merged = call(
+        "project.group.create",
+        json!({ "name": "Merged", "folders": [alpha, beta] }),
+    )
+    .await
+    .expect("building one project out of several folders stays the explicit merge path");
+    let group_id = merged["group"]["id"].clone();
+
+    // Both folders resolve group context from the merged project, including the
+    // exclusive additional folder.
+    for path in [alpha, beta] {
+        let context = call("project.group.context", json!({ "path": path }))
+            .await
+            .unwrap();
+        assert_eq!(context["context"]["groupId"], group_id);
+    }
+    let listed_sessions = call("session.list", json!({})).await.unwrap();
+    let ids = session_ids(&listed_sessions);
+    assert!(ids.contains(&alpha_session));
+    assert!(ids.contains(&beta_session));
+}
+
+#[tokio::test]
+async fn deleting_a_shared_root_owner_removes_its_chats_and_keeps_the_borrower() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "owner"]);
+    let [borrower, owner] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let owner_session = session_at(&app.db, owner);
+    let borrower_session = session_at(&app.db, borrower);
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [owner] }),
+    )
+    .await
+    .unwrap();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, owner] }),
+    )
+    .await
+    .expect("a stored owner keeps its folder when the folder is shared");
+
+    let removed = call(
+        "projects.remove",
+        json!({ "path": owner, "deleteGroup": true }),
+    )
+    .await
+    .unwrap();
+    // Only the owner's own root is deleted; the shared folder stays with the
+    // borrowing project instead of being detached from it.
+    assert_eq!(removed["removedPaths"], json!([owner]));
+    assert_eq!(removed["sessionsRemoved"], json!(1));
+
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["id"], json!(borrower_id));
+    // The surviving folder resolves to its sole remaining member rather than an
+    // orphaned owner.
+    let context = call("project.group.context", json!({ "path": owner }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(borrower_id));
+
+    let ids = session_ids(&call("session.list", json!({})).await.unwrap());
+    assert!(ids.contains(&borrower_session));
+    assert!(!ids.contains(&owner_session));
+}

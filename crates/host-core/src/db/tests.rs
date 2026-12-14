@@ -2651,10 +2651,15 @@ fn normalize_project_path_strips_extended_length_prefix() {
         normalize_project_path(r"\\?\C:\Users\mi\project"),
         Some("C:/Users/mi/project".to_string()),
     );
-    // Non-drive UNC paths should NOT be stripped
+    // An extended-length UNC path names the same share as its plain spelling,
+    // so both must normalize to one identity.
     assert_eq!(
         normalize_project_path("//?/UNC/server/share"),
-        Some("//?/UNC/server/share".to_string()),
+        Some("//server/share".to_string()),
+    );
+    assert_eq!(
+        normalize_project_path(r"\\?\UNC\server\share\project"),
+        normalize_project_path(r"\\server\share\project"),
     );
     // Normal paths remain unchanged
     assert_eq!(

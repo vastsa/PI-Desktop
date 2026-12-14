@@ -84,7 +84,9 @@ export function ProjectEditDialog({
           throw new Error(t("project.notFound", { defaultValue: "Project not found" }));
         }
         setGroup(resolved);
-        setOtherGroups(groups.filter((candidate) => candidate.id !== resolved.id && !candidate.legacy));
+        // Legacy rows are kept: an independent project still owns its folder,
+        // and naming it here is what stops the user from silently taking it.
+        setOtherGroups(groups.filter((candidate) => candidate.id !== resolved.id));
         setName(resolved.name);
         setPrimaryPath(resolved.primaryPath);
         setFolders(
@@ -317,7 +319,9 @@ export function ProjectEditDialog({
                           <span className="project-create-folder-path">{group?.remote ? displayPath : folderParent(displayPath)}</span>
                           {owner ? (
                             <span className="project-edit-folder-membership">
-                              {t("project.sharedPrimaryFolder", { name: owner.name })}
+                              {owner.legacy
+                                ? t("project.independentFolderOwner", { name: owner.name })
+                                : t("project.sharedPrimaryFolder", { name: owner.name })}
                             </span>
                           ) : null}
                           {borrowers.length > 0 ? (

@@ -64,3 +64,20 @@ group context through the primary owner. An exclusive secondary keeps its
 existing group context. Group deletion preserves secondary paths another group
 still uses. This reuses the existing per-root containment checks and the stored
 group records without changing the database schema.
+
+Ownership can only be shared when a stored group already holds the folder as its
+primary root. A folder that is still its own standalone project and owns chats,
+memory, or scheduled work has no stored group record that could assert that
+ownership, so registering it as another project's additional root is refused
+with `CONFLICT` / `INDEPENDENT_OWNER` naming that project. An empty folder owns
+nothing and can still be shared. Creating a group from several folders, and
+upgrading a standalone project into a group, remain the explicit merge path and
+still absorb the selected project's chats.
+
+Deleting the primary owner deletes its own chats, memory, and project record.
+The shared folder stays with every group that registers it and resolves its
+group context to a sole remaining member. Two spellings of one folder are one
+owner: ownership, membership, and deletion compare an identity key built from the
+stored spelling, with a Windows case fold only for a spelling that does not
+resolve right now (an offline drive or share), so two case-distinct directories
+stay two projects and the stored spelling is never rewritten.

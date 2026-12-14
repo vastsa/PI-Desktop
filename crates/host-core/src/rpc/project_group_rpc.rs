@@ -15,6 +15,19 @@ pub(super) fn group_error(error: anyhow::Error) -> JsonRpcError {
             data: Some(json!({ "errorCode": "CONFLICT", "ownerName": conflict.owner_name })),
         };
     }
+    if let Some(conflict) = error.downcast_ref::<crate::db::ProjectFolderOwnerConflict>() {
+        // The folder is still its own project, so it keeps its chats; the UI
+        // names that project instead of a primary-folder conflict.
+        return JsonRpcError {
+            code: 1008,
+            message: error.to_string(),
+            data: Some(json!({
+                "errorCode": "CONFLICT",
+                "reason": "INDEPENDENT_OWNER",
+                "ownerName": conflict.owner_name,
+            })),
+        };
+    }
     rpc_err(1002, error.to_string(), "INVALID_PARAMS")
 }
 

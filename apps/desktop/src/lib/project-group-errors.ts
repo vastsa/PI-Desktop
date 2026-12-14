@@ -3,13 +3,15 @@ import type { TFunction } from "i18next";
 
 export function localizeProjectGroupError(error: unknown, t: TFunction): unknown {
   const details = error && typeof error === "object" && "details" in error ? error.details : null;
-  if (
-    details && typeof details === "object" && "ownerName" in details &&
-    typeof details.ownerName === "string"
-  ) {
-    return new Error(t("project.primaryFolderInUse", { name: details.ownerName }));
+  if (!details || typeof details !== "object") return error;
+  const ownerName = "ownerName" in details ? details.ownerName : null;
+  if (typeof ownerName !== "string") return error;
+  // An independent project keeps its chats; the folder is refused instead of
+  // being taken over, so the message names no primary-folder remedy.
+  if ("reason" in details && details.reason === "INDEPENDENT_OWNER") {
+    return new Error(t("project.secondaryFolderIndependentOwner", { name: ownerName }));
   }
-  return error;
+  return new Error(t("project.primaryFolderInUse", { name: ownerName }));
 }
 
 export function localizeProjectDeleteError(error: unknown, t: TFunction): unknown {

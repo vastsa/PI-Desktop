@@ -12,21 +12,30 @@ pub(crate) fn strip_obsolete_plan_approval_permission_mode(value: &mut Value) ->
 const PROJECT_MEMORY_NAMESPACE: &str = "projectMemory";
 pub(crate) const MAX_PROJECT_MEMORY_BYTES: usize = 32 * 1024;
 
+/// Strip a Windows extended-length prefix from an already separator-normalized
+/// path: `//?/C:/dir` → `C:/dir` and `//?/UNC/server/share` →
+/// `//server/share`. Both forms name the same folder as their plain spelling,
+/// so path identity must not depend on which one reached the database.
+fn strip_extended_length_prefix(normalized: String) -> String {
+    let bytes = normalized.as_bytes();
+    if bytes.len() < 5 || !bytes[..4].eq_ignore_ascii_case(b"//?/") {
+        return normalized;
+    }
+    if bytes.len() > 8 && bytes[4..8].eq_ignore_ascii_case(b"UNC/") {
+        return format!("//{}", &normalized[8..]);
+    }
+    if bytes.len() >= 7 && bytes[5] == b':' && bytes[6] == b'/' {
+        return normalized[4..].to_string();
+    }
+    normalized
+}
+
 pub(crate) fn normalize_project_path(path: &str) -> Option<String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let mut normalized = trimmed.replace('\\', "/");
-    // Strip the forward-slash form of the Windows extended-length prefix
-    // (`//?/C:/...` → `C:/...`) which older versions stored in the DB.
-    if normalized.starts_with("//?/")
-        && normalized.len() >= 7
-        && normalized.as_bytes()[5] == b':'
-        && normalized.as_bytes()[6] == b'/'
-    {
-        normalized = normalized[4..].to_string();
-    }
+    let mut normalized = strip_extended_length_prefix(trimmed.replace('\\', "/"));
     while normalized.len() > 1
         && normalized.ends_with('/')
         && !normalized
@@ -40,25 +49,46 @@ pub(crate) fn normalize_project_path(path: &str) -> Option<String> {
 
 /// Canonical storage spelling of a project path: resolve symlinks when the
 /// directory exists (matching `WorkspaceState::set`), then normalize
-/// separators/trailing slashes.
+/// separators, any Windows extended-length prefix (`\\?\C:\`, `\\?\UNC\`), and
+/// trailing slashes.
 pub(crate) fn canonical_project_path(path: &str) -> Option<String> {
     if path.starts_with(super::REMOTE_PROJECT_PREFIX) {
         return normalize_project_path(path);
     }
-    let canonical = std::path::Path::new(path).canonicalize().ok().map(|p| {
-        let s = p.to_string_lossy().to_string();
-        // Strip Windows extended-length prefix `\\?\X:\...` → `X:\...`
-        #[cfg(windows)]
-        {
-            if let Some(rest) = s.strip_prefix(r"\\?\") {
-                if rest.len() >= 3 && rest.as_bytes()[1] == b':' && rest.as_bytes()[2] == b'\\' {
-                    return rest.to_string();
-                }
-            }
-        }
-        s
-    });
+    let canonical = std::path::Path::new(path)
+        .canonicalize()
+        .ok()
+        .map(|p| p.to_string_lossy().to_string());
     normalize_project_path(canonical.as_deref().unwrap_or(path))
+}
+
+/// Identity key for comparing two stored project paths in ownership,
+/// membership, and deletion decisions.
+///
+/// Stored spelling is never rewritten by this key: it only decides whether two
+/// paths name the same folder. A folder that resolves keeps its spelling, so the
+/// on-disk casing `canonical_project_path` already produced unifies the
+/// spellings of one folder and two case-sensitive directories stay two projects
+/// (Windows can enable that per directory). Only a spelling that resolves
+/// nowhere right now — an offline drive or network share — folds case on
+/// Windows, where another spelling of the same folder would otherwise be
+/// registered as a second owner.
+pub(crate) fn project_path_key(path: &str) -> String {
+    let normalized = normalize_project_path(path).unwrap_or_default();
+    let resolved = !normalized.is_empty() && Path::new(&normalized).is_dir();
+    project_path_key_for(&normalized, cfg!(windows), resolved)
+}
+
+/// `resolved` reports whether `path` names a folder that exists, which is what
+/// decides between the on-disk spelling and the Windows case fold. Kept as a
+/// parameter so both branches are testable on any host.
+pub(crate) fn project_path_key_for(path: &str, fold_case: bool, resolved: bool) -> String {
+    let normalized = normalize_project_path(path).unwrap_or_default();
+    if fold_case && !resolved {
+        normalized.to_lowercase()
+    } else {
+        normalized
+    }
 }
 
 pub(crate) fn project_display_name(path: &str) -> String {

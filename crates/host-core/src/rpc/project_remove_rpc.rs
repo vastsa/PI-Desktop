@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::{drop_session_side_data, project_group_rpc::group_error, rpc_err, JsonRpcError};
-use crate::db::{canonical_project_path, Database, ProjectPrimaryConflict};
+use crate::db::{canonical_project_path, project_path_key, Database, ProjectPrimaryConflict};
 use crate::sessions;
 use crate::state::AppState;
 
@@ -41,13 +41,19 @@ pub(super) async fn handle(
         .list_project_groups()
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
     let canonical = canonical_project_path(&primary_path).unwrap_or_else(|| primary_path.clone());
+    let canonical_key = project_path_key(&canonical);
     let group = Database::primary_or_unique_member_group(&groups, &canonical)
         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-    let could_delete = group.is_some_and(|group| !delete_group || group.primary_path == canonical);
+    let could_delete = group.is_some_and(|group| {
+        !delete_group || project_path_key(&group.primary_path) == canonical_key
+    });
     if !could_delete
-        && groups
-            .iter()
-            .any(|group| group.roots.iter().any(|root| root.path == canonical))
+        && groups.iter().any(|group| {
+            group
+                .roots
+                .iter()
+                .any(|root| project_path_key(&root.path) == canonical_key)
+        })
     {
         return Err(JsonRpcError {
             code: 1008,
@@ -58,24 +64,25 @@ pub(super) async fn handle(
 
     let group = group.filter(|group| !group.legacy);
     let mut target_paths = Vec::new();
-    let mut seen_paths = HashSet::new();
+    let mut seen_keys = HashSet::new();
     let mut push_target = |candidate: String| {
-        if seen_paths.insert(candidate.clone()) {
+        if seen_keys.insert(project_path_key(&candidate)) {
             target_paths.push(candidate);
         }
     };
     push_target(primary_path.clone());
     if delete_group {
         if let Some(stored_group) = group {
-            let other_roots: HashSet<_> = groups
+            let other_roots: HashSet<String> = groups
                 .iter()
                 .filter(|group| !group.legacy && group.id != stored_group.id)
-                .flat_map(|group| group.roots.iter().map(|root| root.path.as_str()))
+                .flat_map(|group| group.roots.iter())
+                .map(|root| project_path_key(&root.path))
                 .collect();
+            let stored_primary_key = project_path_key(&stored_group.primary_path);
             for root in &stored_group.roots {
-                if root.path != stored_group.primary_path
-                    && other_roots.contains(root.path.as_str())
-                {
+                let root_key = project_path_key(&root.path);
+                if root_key != stored_primary_key && other_roots.contains(&root_key) {
                     continue;
                 }
                 let resolved = st

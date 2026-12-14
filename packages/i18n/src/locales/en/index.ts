@@ -2356,6 +2356,8 @@ sklm: {
     editSetPrimary: "Set as Primary folder",
     secondaryFolderAccess: "Project sessions can read and write directly in additional folders under their normal permission mode, without a separate external-folder prompt.",
     sharedPrimaryFolder: "Primary folder of {{name}}",
+    independentFolderOwner: "Primary folder of {{name}}, still a separate project",
+    secondaryFolderIndependentOwner: "{{name}} still owns the chats in this folder, so it cannot be added as an additional folder. Make it this project's primary folder, or choose another folder.",
     sharedSecondaryFolder: "Also used as an additional folder by {{names}}",
     primaryFolderInUse: "{{name}} already uses this as its primary folder. Choose a different primary folder in that project first.",
     editInstructions: "Project instructions",

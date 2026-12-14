@@ -40,6 +40,8 @@ mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
 #[cfg(test)]
+mod shared_root_tests;
+#[cfg(test)]
 mod turn_permission_tests;
 #[cfg(test)]
 mod visualization_tests;

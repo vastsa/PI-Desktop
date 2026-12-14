@@ -249,7 +249,12 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`.
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Ownership,
+  membership, and deletion decisions compare one identity key: the resolved
+  on-disk spelling, with a Windows case fold only for a spelling that does not
+  resolve right now, so two spellings of one folder never become two owners while
+  two case-distinct directories stay two projects. The stored spelling is never
+  rewritten.
 - `projects.list` — returns durable project records ordered pinned-first, then
   by last-opened time; includes records materialized by session imports
 - `projects.create({ path })` — upserts a durable project record without
@@ -268,7 +273,9 @@ type ToolBudgetHealth = {
   With `deleteGroup: true`, pass the group's primary path. The host deletes its
   group record, primary root record, and exclusive secondary root records.
   Secondary roots used by another group keep their sessions, memory, scheduled
-  tasks, and project records. `removedPaths` reports only the targeted paths.
+  tasks, and project records. The owner's own chats, memory, and project record
+  are deleted with it, and a surviving shared folder resolves session context to
+  its sole remaining member. `removedPaths` reports only the targeted paths.
   A running session or task on a targeted path blocks the operation before any
   deletion (1008 / `CONFLICT`).
 - `project.memory.get({ path })` — returns the durable memory for the canonical
@@ -293,6 +300,12 @@ type ToolBudgetHealth = {
   are removed and the primary must be one of the submitted folders. A primary
   claim held by another group returns 1008 / `CONFLICT` with `data.ownerName`.
   This applies to creating, editing, and promotion during a single-root delete.
+  A folder that is still its own standalone project and owns chats, memory, or
+  scheduled work cannot become an additional root of an existing group: the save
+  returns 1008 / `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and
+  `data.ownerName`, because that project keeps what it owns. An empty folder can
+  still be shared, and creating a group from several folders and upgrading a
+  standalone project into a group remain the explicit merge path.
   Detached roots keep their sessions. Unused detached paths are suppressed
   as legacy projections. When the old root no longer exists on disk, replacing
   the only root of a legacy or stored single-root group instead relocates its
