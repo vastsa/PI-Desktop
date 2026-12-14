@@ -256,8 +256,9 @@ export function commandMentions(content: string, commands: ComposerCommand[]) {
 /**
  * Steering offers what the menu shows, the project's current catalog, but the
  * running turn's `Skill` tool reads only what that turn published. A selected
- * user Skill whose source differs (added, moved or now shadowed) is refused
- * instead of loading a different document from the one the user picked.
+ * user Skill whose source differs (added, moved, now shadowed, removed or
+ * disabled) is refused instead of loading a different document from the one
+ * the user picked or degrading to plain text.
  */
 export async function expandSteeringSkills(
   content: string, service: ComposerCommandService, session: ComposerSession | undefined,
@@ -269,16 +270,20 @@ export async function expandSteeringSkills(
     return null;
   }
   const current = await sources.current(projectPath, workspace);
+  const published = new Map(sources.published(turn.sessionId, turn.turnId).map((item) => [item.id, item]));
+  // A Skill the turn published but the current catalog lost (removed or
+  // disabled) must still be recognized as a mention, so it is refused below
+  // instead of reaching the running turn as plain text.
+  const withdrawn = [...published.values()].filter((item) => !current.some((entry) => entry.id === item.id));
   const commands = await service.buildComposerCommands(composerProject(session), {
-    remoteWorkspace: workspace, mode: session.mode, userSkills: current,
+    remoteWorkspace: workspace, mode: session.mode, userSkills: [...current, ...withdrawn],
   });
   const skillMentions = commandMentions(content, commands);
   if (!skillMentions?.length) return null;
-  const published = new Map(sources.published(turn.sessionId, turn.turnId).map((item) => [item.id, item]));
   for (const mention of skillMentions) {
     const selected = current.find((item) => item.id === mention.id);
     const source = published.get(mention.id);
-    if (selected && (!source || source.level !== selected.level || source.path !== selected.path || source.name !== selected.name)) {
+    if (selected ? !source || source.level !== selected.level || source.path !== selected.path || source.name !== selected.name : source !== undefined) {
       throw Object.assign(
         new Error(`Skill "${mention.id}" changed after this turn started. Send it again once the turn ends.`),
         { errorCode: "SKILL_SOURCE_CHANGED" },

@@ -1666,7 +1666,8 @@ re-registering that session's project. An admitted turn publishes its sources
 before session observers hear that it started. The prompt resolves Skill
 mentions against that admitted snapshot. Steering a running turn refuses
 (`SKILL_SOURCE_CHANGED`) a selected user Skill whose current source differs
-from the one that turn published. Only a remote project session expands
+from the one that turn published, including one the turn published that has
+since been removed or disabled. Only a remote project session expands
 `/skill:` mentions in a steer; a local session's steer stays literal text, as
 before remote project Skills.
 

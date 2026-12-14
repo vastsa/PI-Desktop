@@ -330,9 +330,12 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
     assert.equal(row.skillMentions?.[0].id, "bound");
     assert.match(row.content, /"bound"/);
   }
+  // A Skill the turn published but the catalog has since lost is refused,
+  // never forwarded to the running turn as plain text.
   enabled = false;
-  await fixture.steer(input);
-  assert.equal(fixture.sidecarCalls.at(-1).params.content, input);
+  const steered = fixture.sidecarCalls.filter(c => c.method === "agent.steer").length;
+  await assert.rejects(fixture.steer(input), { errorCode: "SKILL_SOURCE_CHANGED" });
+  assert.equal(fixture.sidecarCalls.filter(c => c.method === "agent.steer").length, steered);
   assert.ok(localRoots.every(root => root === null));
 });
 

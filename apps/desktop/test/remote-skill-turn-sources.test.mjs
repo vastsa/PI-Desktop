@@ -157,6 +157,20 @@ test("steering accepts an unchanged Skill and refuses one added after the turn s
   assert.equal(f.steered.length, 1);
 });
 
+test("steering refuses a Skill the turn published that was removed or disabled since", async t => {
+  const f = fixture(t);
+  const fresh = { ...f.remoteReview, id: "fresh", name: "fresh", path: ".agents/skills/fresh.md" };
+  f.state.listed = [f.remoteReview, fresh];
+  await f.prompt("start");
+  f.state.listed = [f.remoteReview];
+  await assert.rejects(f.steer("/skill:fresh now"), { errorCode: "SKILL_SOURCE_CHANGED" });
+  await assert.rejects(f.steer("check /skill:fresh"), { errorCode: "SKILL_SOURCE_CHANGED" });
+  assert.equal(f.steered.length, 0);
+  // An unchanged Skill of the same turn still steers.
+  await f.steer("/skill:review inspect");
+  assert.equal(f.steered.at(-1).message.skillMentions[0].id, "review");
+});
+
 test("a prompt resolves Skill mentions against the sources its own turn published", async t => {
   const f = fixture(t);
   // The project gains a Skill after the launch read its catalog.
