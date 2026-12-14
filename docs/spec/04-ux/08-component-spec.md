@@ -304,7 +304,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -2634,6 +2636,13 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   growth trigger. `content-visibility` alone does not bound this cost — it skips
   layout and paint for offscreen rows while retaining their React trees, Markdown
   ASTs, and highlighting tokens.
+- **Return to latest**: after a completed jump or manual scroll restores follow
+  at the bottom of an idle pane, release offscreen history above the most recent
+  60 history entries and the tail. Keep the expanded window while reading,
+  restoring a bookmark, navigating, paging, streaming or holding an anchor.
+  Selection, focus, editing, media and embedded controls in the entries being
+  removed also keep them mounted. The retained entries keep their DOM identity.
+  The loaded messages and pagination cursor remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window
@@ -5100,6 +5109,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

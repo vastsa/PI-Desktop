@@ -109,6 +109,12 @@ async function finishBranch(sessionId, page, active, unloaded = false) {
       const sessions = createSessionSlice({ get: ui.get, set: ui.set, runtime: ui.runtime });
       await sessions.prefetchSession(sessionId);
       assert.equal(reads, 1);
+      assert.equal(ui.runtime.sessionTranscriptCache.has(sessionId), false);
+      const preview = ui.runtime.sessionPreviews.take(sessionId);
+      assert.deepEqual(preview.messages.map((row) => row.id), page.slice(-30).map((row) => row.id));
+      const detail = await ui.runtime.loadSessionDetail(sessionId, { messageLimit: pageSize });
+      assert.equal(reads, 2);
+      assert.deepEqual(detail.session.messages.map((row) => row.id), page.map((row) => row.id));
       assert.deepEqual(ui.runtime.sessionTranscriptCache.get(sessionId).map((row) => row.id), page.map((row) => row.id));
     } finally {
       api.getSession = originalGetSession;
