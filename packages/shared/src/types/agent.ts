@@ -81,15 +81,16 @@ export type AgentSteerRequest = Pick<
   "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin"
 > & {
   expectedTurnId: string;
-  /** Local Composer selection, compared to the exact live turn before replacing it. */
+  /** Mode captured at click time, used only if a new turn can start after settlement. */
   composerMode?: string;
 };
 
 export type AgentPromptResponse = {
   accepted: boolean;
   turnId: string;
-  /** A local Composer replacement was accepted into the durable queue. */
+  /** The input remains in the ordinary durable queue. */
   queued?: true;
+  immediate?: "appended" | "started" | "waiting";
 };
 
 export type AgentExecuteApprovedPlanRequest = {

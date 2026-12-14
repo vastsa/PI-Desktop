@@ -750,6 +750,46 @@ export class AgentHost {
     });
   }
 
+  /** Try one Desktop entry without promoting it or changing its stored intent. */
+  async deliverQueuedTurn<T extends { accepted: boolean; turnId: string }>(
+    principal: Principal, sessionId: string, turnId: string,
+    deliver: (entry: QueuedTurnRecord) => Promise<T>,
+  ): Promise<T> {
+    this.requireRole(principal, "turn/prioritize");
+    const state = this.stateForTurn(turnId);
+    if (state.id !== sessionId) throw racpError("CONFLICT", "queue entry belongs to another session");
+    const record = await this.withAdmission(sessionId, async () => {
+      const turn = this.ensureTurn(state, turnId);
+      const entry = this.queue.list(sessionId).find((row) => row.id === turnId);
+      if (!entry || entry.principalSubject !== principal.subject || entry.permissionCeiling ||
+        entry.sessionMessageId || entry.voiceOrigin || entry.idempotencyKey ||
+        entry.effectivePermissionMode !== state.permissionMode ||
+        turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
+        throw racpError("CONFLICT", "queue entry is not eligible for immediate delivery");
+      }
+      const active = findActiveTurn(state);
+      if (active?.permissionCeiling || (active?.principalSubject && active.principalSubject !== principal.subject)) {
+        throw racpError("CONFLICT", "the active turn has a different execution scope");
+      }
+      turn.deliveryPending = true;
+      return entry;
+    });
+    let result: T | undefined;
+    try {
+      result = await deliver(record);
+      return result;
+    } finally {
+      await this.withAdmission(sessionId, async () => {
+        this.ensureTurn(state, turnId).deliveryPending = false;
+        if (result?.accepted) {
+          this.markDeliveredIntoAnotherTurn(state, turnId, result.turnId);
+          await this.removeDeliveredInput(state, turnId);
+        }
+      });
+      void this.drain(sessionId);
+    }
+  }
+
   /** Promote queued input and deliver it into the active turn when possible. */
   async prioritizeTurn(principal: Principal, turnId: string, prepare?: (record: QueuedTurnRecord) => Promise<QueuePromotion | undefined>): Promise<RacpTurn> {
     this.requireRole(principal, "turn/prioritize");

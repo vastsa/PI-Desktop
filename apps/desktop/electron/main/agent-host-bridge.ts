@@ -12,6 +12,7 @@ import {
   type Principal,
   type QueueEntryView,
   type QueuePromotion,
+  type QueuedTurnRecord,
   type RuntimePort,
   type SubscriptionSink,
   type TurnStartRequest,
@@ -345,6 +346,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async cancelSessionMessage(sessionId: string, messageId: string): Promise<boolean> {
       return forIpc(() => agentHost.cancelSessionMessage(DESKTOP_PRINCIPAL, sessionId, messageId));
     },
+    deliverNow<T extends { accepted: boolean; turnId: string }>(sessionId: string, turnId: string, deliver: (entry: QueuedTurnRecord) => Promise<T>): Promise<T> {
+      return forIpc(() => agentHost.deliverQueuedTurn(DESKTOP_PRINCIPAL, sessionId, turnId, deliver));
+    },
     async prioritize(turnId: string, prepare?: (entry: { sessionId: string; startGoal?: boolean }) => Promise<QueuePromotion | undefined>): Promise<void> {
       await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId, prepare));
     },
@@ -483,9 +487,6 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
       const result = await options.invoke(channel, [{ sessionId: input.sessionId, turnId: input.expectedTurnId }]) as { requested?: boolean; aborted?: boolean; ok?: boolean } | undefined;
       const accepted = input.urgency === "graceful" ? result?.requested === true : result?.aborted === true || result?.ok === true;
       return accepted ? { status: "requested" } : { status: "stale-target" };
-    },
-    canReplaceTurn(sessionId: string, turnId: string): boolean {
-      return agentHost.canReplaceTurn(sessionId, turnId, DESKTOP_PRINCIPAL.subject);
     },
     /** A ledger stores the actual durable turn, which can differ from a queue ID. */
     async interruptSessionMessage(sessionId: string, turnId: string): Promise<boolean> {

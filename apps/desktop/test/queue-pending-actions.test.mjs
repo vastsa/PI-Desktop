@@ -83,14 +83,18 @@ test("sending the first prompt derives a replaceable title instead of renaming",
   }
 });
 
-test("Send now forwards the live target and selected mode without stopping in the renderer", async () => {
+test("Send now warns and leaves the original queue row in place when the workflow remains open", async () => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   const previousWindow = globalThis.window;
+  const toasts = [];
   try {
+    const { default: i18n } = await import("i18next");
+    const { zhCN } = await import("@pi-desktop/i18n");
+    await i18n.init({ lng: "zh-CN", resources: { "zh-CN": { translation: zhCN } } });
     const { createQueueSlice } = await server.ssrLoadModule("/src/stores/slices/queue-slice.ts");
     const invoked = [];
     let entries = [];
@@ -101,7 +105,7 @@ test("Send now forwards the live target and selected mode without stopping in th
         entries = [entry];
         return { ok: true, data: entry };
       }
-      if (channel === IPC.invoke.agentQueuePrioritize) return { ok: true, data: { ok: true } };
+      if (channel === IPC.invoke.agentQueuePrioritize) return { ok: true, data: { ok: true, immediate: "waiting" } };
       if (channel === IPC.invoke.agentStop) return { ok: true, data: { requested: true } };
       if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
       throw new Error(`Unexpected IPC: ${channel}`);
@@ -109,7 +113,7 @@ test("Send now forwards the live target and selected mode without stopping in th
     let state = {
       activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop", mode: "plan" }],
       agentStatuses: { "session-a": { currentTurnId: "live-turn" } },
-      pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: assert.fail,
+      pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: (message, options) => toasts.push({ message, options }),
     };
     const slice = createQueueSlice({
       runtime: { sessionModeSelections: new Map() },
@@ -121,11 +125,16 @@ test("Send now forwards the live target and selected mode without stopping in th
     assert.equal(await slice.sendPrompt("Correct the plan now."), true);
     assert.equal(state.queuedPrompts["session-a"].length, 1);
     assert.equal(invoked.some(([channel]) => channel === IPC.invoke.agentQueuePrioritize), false);
+    const before = structuredClone(state.queuedPrompts["session-a"]);
     await slice.sendQueuedNow("queued-correction");
     assert.deepEqual(invoked.filter(([channel]) => channel === IPC.invoke.agentQueuePrioritize), [[
       IPC.invoke.agentQueuePrioritize,
       { turnId: "queued-correction", sessionId: "session-a", expectedTurnId: "live-turn", composerMode: "plan" },
     ]]);
+    assert.deepEqual(state.queuedPrompts["session-a"], before);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].options.variant, "warning");
+    assert.equal(toasts[0].message, zhCN.chat.sendNowWorkflowWaiting);
     assert.equal(invoked.some(([channel]) => channel === IPC.invoke.agentStop), false);
     assert.equal(state.runningSessions["session-a"], true);
     slice.applyQueueChanged({ sessionId: "session-a", entries: [] });

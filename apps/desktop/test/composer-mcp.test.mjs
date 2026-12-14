@@ -55,34 +55,41 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, i
   const calls = [];
   const sidecarCalls = [];
   let released = false;
+  let selectedMode = immediate?.mode ?? "agent";
+  const activeTurns = new Map(immediate ? [["target", "turn-1"]] : []);
   const host = { async call(method, params) {
     calls.push({ method, params });
     if (method === "settings.get") return {};
-    if (method === "session.getMetadata") return { session: { mode: immediate?.mode ?? "agent" } };
-    if (method === "modes.get") return { run: null };
-    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, messages: [] } };
-    if (method === "session.beginTurn") return { turnId: "turn-1" };
+    if (method === "session.getMetadata") return { session: { mode: selectedMode } };
+    if (method === "session.configure") { selectedMode = params.mode; return {}; }
+    if (method === "modes.get") return { run: immediate?.openRun ?? null };
+    if (method === "session.get") return { session: { id: "target", projectPath, remoteWorkspace, mode: selectedMode, messages: [] } };
+    if (method === "session.beginTurn") return { turnId: immediate?.closing ? "turn-2" : "turn-1" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected RPC ${method}`);
   } };
   registerAgentIpc({
-    modeRuns: immediate?.modeRuns ?? builtinModeRuns,
+    modeRuns: { ...builtinModeRuns, snapshotFor: async () => undefined, async waitForTurnSettlement(sessionId, turnId) {
+      assert.deepEqual([sessionId, turnId], ["target", "turn-1"]);
+      await immediate?.settle?.promise;
+      activeTurns.delete(sessionId);
+    }, ...immediate?.modeRuns },
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => ({ setProjectInstructionRoot() {}, async call(method, params) {
       sidecarCalls.push({ method, params });
       if (method === "agent.steeringContext") return { mode: immediate?.mode ?? "agent", projectPath, remoteWorkspace, supportsVision: false };
-      return { accepted: true, turnId: "turn-1" };
+      return { accepted: true, turnId: method === "agent.prompt" && immediate?.closing ? "turn-2" : "turn-1" };
     } }),
     getAgentHostBridge: () => immediate?.bridge ?? null,
-    isTurnDispatchable: () => true,
+    isTurnDispatchable: () => !immediate?.closing,
     logger: { app() {} }, vendorOAuth: {}, agentExtensions: {}, cancelSessionTools() {},
     persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
-    activeTurns: new Map(immediate ? [["target", "turn-1"]] : []), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
+    activeTurns, activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart() {},
     resolveAgentRuntimeLaunch: async () => ({
       projectPath, providerId: "provider", modelId: "model",
-      sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
+      sidecarParams: { sessionId: "target", mode: selectedMode, provider: { modelConfig: { input: ["text"] } } },
     }),
     acquireSessionOperation: async () => () => { released = true; },
     finishTurn: async () => { assert.fail("no turn failure expected"); },
@@ -97,27 +104,46 @@ function promptFixture(commandService, projectPath = "/repo", remoteWorkspace, i
   };
 }
 
-test("same-mode immediate input is queued before stopping the exact turn", async () => {
-  const actions = [];
+test("same-mode immediate input also appends without replacing the turn", async () => {
   const fixture = promptFixture(service([], []), "/repo", undefined, {
     mode: "agent",
-    bridge: {
-      canReplaceTurn: () => true,
-      queue: { async push(request, onAccepted) {
-        actions.push(["queue", request.content]);
-        await onAccepted();
-        return { id: "replacement" };
-      } },
-      async interruptSessionMessage(sessionId, turnId) {
-        actions.push(["interrupt", sessionId, turnId]);
-        return true;
-      },
-    },
+    bridge: { canReplaceTurn: () => true, get queue() { assert.fail("append must not replace the live turn"); } },
   });
-  const result = await fixture.steer("Use this instead", { composerMode: "agent" });
-  assert.deepEqual(actions, [["queue", "Use this instead"], ["interrupt", "target", "turn-1"]]);
-  assert.equal(result.turnId, "replacement");
+  const result = await fixture.steer("Keep going with this detail", { composerMode: "agent" });
+  assert.equal(result.turnId, "turn-1");
+  const { params } = fixture.sidecarCalls.find(({ method }) => method === "agent.steer");
+  assert.equal(params.expectedTurnId, "turn-1");
+  assert.equal(params.message.content, "Keep going with this detail");
+  assert.ok(!("composerMode" in params || "mode" in params || "startGoal" in params));
+});
+
+test("late immediate input waits for settlement then opens the captured mode once", async () => {
+  const settle = Promise.withResolvers();
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    mode: "agent", closing: true, settle, bridge: { get queue() { assert.fail("a finished workflow must start this input"); } },
+  });
+  const attempt = fixture.steer("The next task", { composerMode: "plan", messageId: "next-user" });
+  await new Promise(setImmediate);
+  assert.ok(!fixture.calls.some(({ method }) => method === "session.beginTurn"));
+  settle.resolve();
+  assert.deepEqual(await attempt, { accepted: true, immediate: "started", turnId: "turn-2" });
+  assert.equal(fixture.calls.find(({ method }) => method === "session.configure").params.mode, "plan");
+  assert.equal(fixture.calls.filter(({ method }) => method === "session.beginTurn").length, 1);
   assert.ok(!fixture.sidecarCalls.some(({ method }) => method === "agent.steer"));
+});
+
+test("late immediate input stays queued without selecting a new mode while a workflow remains open", async () => {
+  const queued = [];
+  const fixture = promptFixture(service([], []), "/repo", undefined, {
+    mode: "agent", closing: true, openRun: { id: "continuing", state: "running" },
+    bridge: { queue: { async push(entry) { queued.push(entry); return { id: "held" }; } } },
+  });
+  const result = await fixture.steer("Hold this message", { composerMode: "goal", messageId: "held-user" });
+  assert.deepEqual(result, { accepted: true, turnId: "held", queued: true, immediate: "waiting" });
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].userMessageId, "held-user");
+  assert.equal(queued[0].startGoal, undefined);
+  assert.ok(!fixture.calls.some(({ method }) => ["session.beginTurn", "session.configure"].includes(method)));
 });
 
 test("different-mode immediate input is only appended to the original turn", async () => {

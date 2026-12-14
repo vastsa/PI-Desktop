@@ -11,15 +11,13 @@ check passes. The default headings are `Objective`, `Acceptance criteria`, and
 `Evidence`. Goal keeps its claim when the input preference resets to Agent. None
 of these defaults changes tool permission policy or rewrites existing run snapshots.
 
-In a busy local chat, **Send now** compares the Composer mode with the live
-turn's mode. For a match, it accepts the new input into the priority queue,
-retires the old run, and interrupts its exact turn before starting fresh in
-the same mode. This preserves chat history but never carries old approvals
-into the replacement. With a different mode selected, Send now delivers a
-plain message to the live turn without changing its mode or stopping it. If
-the promoted row previously requested a fresh Goal, that marker is removed
-in the same queue transaction. Pending artifact decisions and manual Start
-remain separate.
+In a local chat, **Send now** appends ordinary input to the exact live turn
+without sending a mode, replacing the run, or interrupting it. The mode selected
+at the click is separate and is used only if the previous workflow has settled
+and a new turn can start. An accepted append cannot also start a turn. If the
+reply ended but its workflow remains open, show a warning and leave the message
+in the normal queue without promotion or repeated delivery. Artifact approval,
+manual Start, and the normal queue drain remain unchanged.
 
 In **Settings → Modes**, Agent, Plan, and Goal have only an enable switch. The
 application rejects edits to their definitions, prompts, subagents, and private

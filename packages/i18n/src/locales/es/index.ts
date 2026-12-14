@@ -479,6 +479,7 @@ export const es = {
     "editQueuedPromptBusy": "Vacía el campo antes de editar este mensaje en cola",
     sendWhileRunning: "Enviar seguimiento · {{shortcut}} para orientar",
     steeringUnavailable: "Este turno ya no acepta indicaciones. Se conservó el borrador.",
+    sendNowWorkflowWaiting: "La tarea actual no ha terminado. Tu mensaje sigue en cola.",
     nativeSessionBusy: "Esta sesión nativa de Pi sigue respondiendo. Detenla o espera a que termine antes de enviar.",
     "stopGenerating": "Dejar de generar",
     "running": "Trabajando...",

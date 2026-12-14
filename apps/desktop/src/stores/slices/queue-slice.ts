@@ -315,16 +315,17 @@ export function createQueueSlice({
       if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
         return;
       }
-      set((state) => ({
-        queuedPrompts: promoteQueuedPrompt(
-          state.queuedPrompts,
-          sessionId,
-          promptId,
-        ),
-      }));
+      if (!composerMode) {
+        set((state) => ({ queuedPrompts: promoteQueuedPrompt(state.queuedPrompts, sessionId, promptId) }));
+      }
       try {
-        await api.prioritizeQueuedPrompt(promptId, expectedTurnId && composerMode
+        const result = await api.prioritizeQueuedPrompt(promptId, composerMode
           ? { sessionId, expectedTurnId, composerMode } : undefined);
+        if (result?.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result?.immediate === "started") {
+          void get().refreshSessions();
+        }
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
         const detail = error instanceof Error ? error.message : String(error);
@@ -376,11 +377,14 @@ export function createQueueSlice({
           ...(session?.mode ? { composerMode: session.mode } : {}),
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
-        if (result.queued) {
-          runtime.retractOptimisticUserMessage(sessionId, message);
+        if (result.queued) runtime.retractOptimisticUserMessage(sessionId, message);
+        if (result.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result.immediate === "started") {
           if (session?.mode === "goal") resetAcceptedGoalInput(sessionId, selection);
+          void get().refreshSessions();
         }
-        return true;
+        return result.accepted;
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);

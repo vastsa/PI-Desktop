@@ -478,6 +478,7 @@ export const ptBR = {
     editQueuedPromptBusy: "Limpe o campo de entrada antes de editar esta mensagem na fila",
     sendWhileRunning: "Enviar acompanhamento · {{shortcut}} para orientar o agente",
     steeringUnavailable: "Não é mais possível orientar esta rodada. Seu rascunho foi mantido.",
+    sendNowWorkflowWaiting: "A tarefa atual ainda não terminou. Sua mensagem permanece na fila.",
     nativeSessionBusy: "Esta sessão nativa do Pi ainda está respondendo. Interrompa-a ou aguarde a resposta terminar antes de enviar.",
     stopGenerating: "Parar de gerar",
     running: "Em andamento…",

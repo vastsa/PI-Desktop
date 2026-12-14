@@ -487,6 +487,7 @@ export const tr = {
     editQueuedPromptBusy: "Bu sıradaki iletiyi düzenlemeden önce giriş alanını temizle",
     sendWhileRunning: "Takip mesajı gönder · {{shortcut}} ile yönlendir",
     steeringUnavailable: "Bu tur artık yönlendirme kabul edemiyor. Taslağınız korundu.",
+    sendNowWorkflowWaiting: "Mevcut görev henüz bitmedi. Mesajınız kuyrukta kalıyor.",
     nativeSessionBusy: "Bu yerel Pi oturumu hâlâ yanıtlıyor. Göndermeden önce durdurun veya yanıtın bitmesini bekleyin.",
     stopGenerating: "Oluşturmayı durdur",
     running: "Çalışıyor…",

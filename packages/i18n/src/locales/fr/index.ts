@@ -480,6 +480,7 @@ export const fr = {
     "editQueuedPromptBusy": "Videz le champ avant de modifier ce message en attente",
     sendWhileRunning: "Envoyer à la suite · {{shortcut}} pour réorienter",
     steeringUnavailable: "Ce tour ne peut plus recevoir de consignes. Votre brouillon a été conservé.",
+    sendNowWorkflowWaiting: "La tâche en cours n’est pas terminée. Votre message reste en file d’attente.",
     nativeSessionBusy: "Cette session Pi native répond encore. Arrêtez-la ou attendez la fin de la réponse avant d'envoyer.",
     "stopGenerating": "Arrêter de générer",
     "running": "Travailler…",

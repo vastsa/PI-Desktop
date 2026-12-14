@@ -182,6 +182,8 @@ export function createModeRunCoordinator(deps: {
       if (turnRuns.get(turnId)?.sessionId === sessionId) turnRuns.set(turnId, { sessionId, runId });
     },
     assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
+    snapshotFor: (id: string) => deps.catalog.snapshotFor(id),
+    waitForTurnSettlement: (sessionId: string, turnId: string) => deps.waitForTurnSettlement(sessionId, turnId),
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
       const definition = await deps.catalog.definition(modeId);
       // Agent and Plan use the runtime's builtin instructions unless the user

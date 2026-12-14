@@ -35,8 +35,8 @@ terminalRecipe.stages.draft.next.onPass = "finish";
 delete terminalRecipe.stages.implement;
 const terminalSource = stringify(terminalRecipe);
 const queuedScenarios = ["agent", "approve", "reject", "custom-approve", "custom-reject", "manual", "terminal"];
-const immediateScenarios = ["replace-agent", "replace-plan-row", "replace-goal", "append-agent", "append-agent-row"];
-const scenarios = [...queuedScenarios, ...immediateScenarios, "enter", "disabled", "revoked"];
+const immediateScenarios = ["append-same-agent", "append-same-agent-row", "append-goal", "append-agent", "append-agent-row"];
+const scenarios = [...queuedScenarios, ...immediateScenarios, "late-start", "enter", "disabled", "revoked"];
 const records = [];
 let failure;
 let flow;
@@ -179,7 +179,7 @@ try {
   assert.ok(custom.ok && manual.ok && terminal.ok);
   for (const name of scenarios) {
     const recipe = name === "manual" ? manual : name === "terminal" ? terminal : name.startsWith("custom-") ? custom : undefined;
-    const agent = ["agent", "enter", "disabled", "revoked", ...immediateScenarios.filter((scenario) => scenario !== "replace-plan-row")].includes(name);
+    const agent = ["agent", "late-start", "enter", "disabled", "revoked", ...immediateScenarios].includes(name);
     const mode = recipe?.definition.id ?? (agent ? "agent" : "plan");
     const { session } = await seed.call("session.create", { title: name, projectPath: work, providerId: provider.id, modelId: "fixture", mode: "agent" });
     sessions[name] = session.id;
@@ -294,10 +294,12 @@ try {
       : name === "terminal" ? ["draft", "agent"]
       : rejected ? ["draft", "interlude", "draft", "implement"] : ["draft", "interlude", "implement"];
     flow = { name, start: records.length, approved: rejected ? 2 : 1, order };
+    let initialTurnId;
     if (name !== "manual") {
       flow.release = Promise.withResolvers();
       await ipc("agentPrompt", { sessionId: id, content: `${name} initial user request`, messageId: `${name}-request` });
       await until("initial model request", () => records.length === flow.start + 1);
+      initialTurnId = (await readRun(id)).activeTurnId;
     }
     try {
       const entry = await ipc("agentQueuePush", { sessionId: id, content: queuedContent, userMessageId: `${name}-queued` });
@@ -306,6 +308,25 @@ try {
     } finally { flow.release?.resolve(); }
     if (detached) {
       const pending = await nextDecision(id, 1);
+      if (name === "approve") {
+        const before = await readQueue(id);
+        const held = await ipc("agentQueuePrioritize", { sessionId: id, expectedTurnId: initialTurnId,
+          composerMode: "goal", turnId: before[0].id });
+        assert.equal(held.immediate, "waiting");
+        const queueIdentity = (rows) => rows.map(({ id, content, position, priority, startGoal, userMessageId }) =>
+          ({ id, content, position, priority, startGoal, userMessageId }));
+        assert.deepEqual(queueIdentity(await readQueue(id)), queueIdentity(before), "Send now must keep the row and its queue position");
+        assert.deepEqual((await readRun(id)).workflowDecision, pending.workflowDecision);
+        assert.equal(records.length, flow.start + 1);
+        const direct = await ipc("agentSteer", { sessionId: id, expectedTurnId: initialTurnId, composerMode: "goal",
+          content: "Keep in the normal queue", messageId: "held-direct" });
+        assert.equal(direct.immediate, "waiting");
+        assert.equal(direct.queued, true);
+        assert.equal((await readQueue(id)).find(row => row.id === direct.turnId).priority, undefined);
+        assert.equal(records.length, flow.start + 1);
+        await ipc("agentQueueRemove", { turnId: direct.turnId });
+        console.log("PASS still-open workflow: warning outcome, no new turn or promotion");
+      }
       await ipc("sessionConfigure", id, { mode: "agent" });
       assert.equal((await readSession(id)).mode, "agent");
       assert.deepEqual((await readRun(id)).workflowDecision, pending.workflowDecision);
@@ -356,58 +377,63 @@ try {
   }
   for (const name of immediateScenarios) {
     const id = sessions[name];
-    const replace = name.startsWith("replace");
-    const mode = name === "replace-plan-row" ? "plan" : name === "replace-goal" ? "goal" : "agent";
-    const content = `${name} new request`;
-    flow = { name, start: records.length, order: Array(2).fill(mode === "plan" ? "draft" : "agent"),
+    const mode = name === "append-goal" ? "goal" : "agent";
+    const selected = name.startsWith("append-same") || mode === "goal" ? mode : "goal";
+    const content = name + " additional details";
+    flow = { name, start: records.length, order: ["agent", "agent"],
       release: Promise.withResolvers(), releaseReplacement: Promise.withResolvers() };
-    await ipc("agentPrompt", { sessionId: id, content: `${name} original request`, startGoal: mode === "goal" });
+    await ipc("agentPrompt", { sessionId: id, content: name + " original request", startGoal: mode === "goal" });
     await until("original model request", () => records.length === flow.start + 1);
     const original = await readRun(id);
     assert.ok(original?.activeTurnId);
-    const target = { sessionId: id, expectedTurnId: original.activeTurnId, composerMode: replace ? mode : "goal" };
-    if (name.endsWith("-row")) {
-      const entry = await ipc("agentQueuePush", { sessionId: id, content, startGoal: !replace });
-      assert.deepEqual((await readQueue(id)).map((row) => row.id), [entry.id]);
-      await ipc("agentQueuePrioritize", { ...target, turnId: entry.id });
-    } else {
-      const result = await ipc("agentSteer", { ...target, content });
-      assert.equal(Boolean(result.queued), replace);
-    }
-    if (!replace) {
-      const running = await readRun(id);
-      assert.deepEqual([running.id, running.activeTurnId], [original.id, original.activeTurnId]);
-      flow.release.resolve();
-    }
+    const target = { sessionId: id, expectedTurnId: original.activeTurnId, composerMode: selected };
     try {
-      await until("model request with new input", () => records.length === flow.start + 2);
+      const result = name.endsWith("-row")
+        ? await ipc("agentQueuePrioritize", { ...target, turnId: (await ipc("agentQueuePush", {
+          sessionId: id, content, startGoal: selected === "goal",
+        })).id })
+        : await ipc("agentSteer", { ...target, content });
+      assert.equal(result.immediate, "appended");
+      const beforeRelease = await readRun(id);
+      assert.deepEqual([beforeRelease.id, beforeRelease.activeTurnId], [original.id, original.activeTurnId]);
+      flow.release.resolve();
+      await until("model request with added input", () => records.length === flow.start + 2);
       const running = await readRun(id);
-      assert.equal(running.modeId, mode);
-      assert.equal(running.id === original.id, !replace);
-      assert.equal(running.activeTurnId === original.activeTurnId, !replace);
-      assert.equal(running.workflowDecision, undefined);
+      assert.deepEqual([running.id, running.activeTurnId, running.modeId], [original.id, original.activeTurnId, mode]);
       assert.equal(records.at(-1).user, content);
       const users = (await readSession(id)).messages.filter(({ role }) => role === "user");
-      assert.deepEqual(users.map(row => row.content), [`${name} original request`, content]);
-      assert.equal(Boolean(users.at(-1).steering), !replace);
-      if (replace) {
-        const stale = await raw("agentSteer", { ...target, content: "Do not interrupt the replacement" });
-        assert.equal(stale.ok, false);
-        assert.equal((await readRun(id)).activeTurnId, running.activeTurnId);
-      }
+      assert.deepEqual(users.map(row => row.content), [name + " original request", content]);
+      assert.equal(users.at(-1).steering, true);
       if (mode === "goal") {
-        assert.equal(running.input, content);
+        assert.equal(running.input, name + " original request");
         await ipc("modesRunControl", { sessionId: id, runId: running.id, expectedRevision: running.revision, action: "stop" });
       }
     } finally {
       flow.release.resolve();
       flow.releaseReplacement.resolve();
     }
-    if (mode === "plan") await nextDecision(id, 1);
-    else await until("immediate input final reply", async () => !(await readRun(id))?.activeTurnId);
+    await until("immediate input final reply", async () => !(await readRun(id))?.activeTurnId);
     assert.deepEqual(await readQueue(id), []);
-    console.log(`PASS ${name}: ${replace ? "fresh run after interrupt" : "plain message in the original turn"}`);
+    console.log("PASS " + name + ": plain message in the original turn");
   }
+
+  const lateSession = sessions["late-start"];
+  flow = { name: "late-start", start: records.length, order: ["agent", "draft"], release: Promise.withResolvers() };
+  await ipc("agentPrompt", { sessionId: lateSession, content: "Finish the old Agent request" });
+  await until("outgoing Agent request", () => records.length === flow.start + 1);
+  const oldRun = await readRun(lateSession);
+  flow.release.resolve();
+  await until("terminal Agent workflow", async () => !(await readRun(lateSession)));
+  const restarted = await ipc("agentSteer", { sessionId: lateSession, expectedTurnId: oldRun.activeTurnId,
+    composerMode: "plan", content: "Draft a new plan", messageId: "fa0a44c0-2b41-49cf-a1eb-fadb1c1b8e18" });
+  assert.equal(restarted.immediate, "started");
+  assert.notEqual(restarted.turnId, oldRun.activeTurnId);
+  const latePlan = await nextDecision(lateSession, 1);
+  assert.equal(latePlan.modeId, "plan");
+  assert.notEqual(latePlan.id, oldRun.id);
+  const lateMessages = (await readSession(lateSession)).messages.filter(m => m.role === "user" && m.content === "Draft a new plan");
+  assert.deepEqual(lateMessages.map(m => [m.id, m.turnId]), [["fa0a44c0-2b41-49cf-a1eb-fadb1c1b8e18", restarted.turnId]]);
+  console.log("PASS late start: settled Agent followed by one new Plan turn");
   console.log(`PASS ${APP_VERSION} Desktop, Host, and sidecar (${records.length} loopback requests)`);
 } catch (error) {
   console.error(error);
