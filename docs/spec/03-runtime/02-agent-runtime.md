@@ -1651,7 +1651,10 @@ send-time resolver use the selected project's remote Skill metadata. Local
 per-project overrides of global Skills apply to the opaque project identity.
 Remote project Skills cannot be disabled from Desktop yet: Settings lists them
 read-only and every listed document is active. Project records shadow
-matching global IDs or names even when disabled. A session retains the source
+matching global IDs or names even when disabled. A legacy remote session whose
+project path is the remote directory itself, not an opaque project identity,
+sees only the locally activated global Skills; that path is never scanned as a
+local project root. A session retains the source
 of its published entries separately from menu refreshes; `Skill` fetches a
 remote body by ID only on demand and reports a remote resource location.
 A changed session binding or stale document invalidates the read. Source

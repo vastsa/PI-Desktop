@@ -126,3 +126,29 @@ test("an unsupported Host keeps the project's globals; other failures expose not
   boot.workspaceFiles = async () => { throw Object.assign(new Error("denied"), { code: "REMOTE_PATH_FORBIDDEN" }); };
   assert.deepEqual(await active(), []);
 });
+
+test("a legacy remote session keeps its globals without scanning its remote path locally", async t => {
+  const { host, boot, resolver } = fixture(t);
+  const legacyPath = "/srv/legacy-repo";
+  const remote = { hostKey: "A", path: legacyPath };
+  const lint = { id: "lint", name: "lint", level: "global", enabled: true, path: "/home/u/.agents/skills/lint.md" };
+  const audit = { ...lint, id: "audit", name: "Audit", path: "/home/u/.agents/skills/audit.md" };
+  const disabledHere = { ...lint, id: "draft", name: "draft", enabled: false };
+  const calls = [];
+  host.call = async (method, params) => {
+    calls.push([method, params]);
+    if (method === "skills.list") return { skills: [lint, disabledHere, audit] };
+    if (method === "skills.read") return { skill: lint, body: "GLOBAL BODY" };
+    assert.fail(`unexpected Host RPC ${method}`);
+  };
+  boot.workspaceFiles = async () => assert.fail("a legacy session has no remote project catalog");
+  assert.deepEqual(await resolver.activeUserSkills(legacyPath, remote), [audit, lint]);
+  // Globals keep the activation the session's own identity selects; no
+  // project-level read can resolve the remote path on this machine.
+  assert.deepEqual(calls, [["skills.list", { level: "global", projectPath: legacyPath }]]);
+  const prepared = resolver.prepareLaunch("L", remote);
+  prepared(legacyPath, await resolver.activeUserSkills(legacyPath, remote))("turn-l");
+  assert.equal((await resolver.loadUserSkillBody("lint", legacyPath, "L")).body, "GLOBAL BODY");
+  assert.deepEqual(calls.at(-1), ["skills.read", { id: "lint", projectPath: legacyPath, level: "global" }]);
+  await assert.rejects(resolver.loadUserSkillBody("draft", legacyPath, "L"), /NO_LONGER_AVAILABLE/);
+});

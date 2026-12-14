@@ -22,7 +22,17 @@ export function createUserSkillResolver(
         });
         return state.host === host ? result.active : [];
       }
-      if (remote) throw new Error("REMOTE_SKILLS_BINDING_CHANGED");
+      if (remote) {
+        // A legacy remote session stores the remote directory itself as its
+        // project path. Keep the globals it always saw, activated against that
+        // identity, but never scan the path as a local project root.
+        const result = await host.call<{ skills: UserSkillRecord[] }>("skills.list", {
+          level: "global", projectPath: projectPath ?? null,
+        });
+        if (state.host !== host) return [];
+        return (result.skills ?? []).filter((skill) => skill.enabled)
+          .sort((left, right) => left.name.toLowerCase().localeCompare(right.name.toLowerCase()));
+      }
       const result = await host.call<{ skills: UserSkillRecord[] }>("skills.active", {
         projectPath: projectPath ?? null,
       });
