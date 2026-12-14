@@ -45,30 +45,69 @@ rules, `AppOverlayHost.tsx` owns presentation).
 - Not shown in screenshot capture (`window.__PI_CAPTURE__`) or after
   automation calls `window.__PI_DESKTOP__.skipStartupOverlays()` (the shared
   E2E renderer client does this on connect); suppression records nothing as
-  seen and also keeps the announcement off.
+  seen and also keeps the release cards off.
 
-## 4. Release announcement
+## 4. Release update cards
 
-A reserved, normally-off modal for a plain-language note about an important
-release change. Content is Markdown (text + images) bundled with the release
-under `features/startup/announcements/` (see its README); there is no server
-component.
+Release notes are a card group over the shell: a centered card with a narrow
+rail on its right. It is a dialog — the scrim blocks the shell, Tab stays
+inside, and native plugin views are hidden while it is up — but not a task
+dialog: only the rail walks it or retires it. Copy is bundled per release under
+`apps/desktop/src/features/updates/content/` — English is required and is the
+baseline, and a locale without its own copy falls back to it.
 
-- Off while `RELEASE_ANNOUNCEMENT` is `null` (the default) or its English
-  content is missing. Its id is the release version.
-- Shown at most once per release: it is recorded as seen as soon as it is on
-  screen and never repeats for that id. State: `localStorage`
-  `pi.desktop.announcement` `{ shownIds }` (bounded).
-- Locale fallback: exact locale → base language → English.
-- Images must be bundled assets under the announcement's `assets/` folder;
-  any other image reference is dropped. Links open in the system browser
-  (`https://` only). Raw HTML is not rendered.
+- Off while `RELEASE_UPDATE_CARDS` is empty (the default) or the release has
+  no cards. Its id is the release version.
+- Shown at most once per release. The record is written when the cards are
+  actually on screen, so a capture or automation run never marks them seen.
+  State: `localStorage` `pi.desktop.announcement` `{ shownIds }` (bounded —
+  the key the old announcement record used, so a release already announced is
+  not repeated as cards after upgrading).
+- One card at a time, in place: there is no stacked-card peek and no slide.
+  The frame, the rail and the scrim stay put and only the content column fades,
+  so stepping through cards never flashes the whole surface.
+- Navigation: Up walks back (disabled on the first card) and Down walks
+  forward; on the last card Down *is* Close. `ArrowUp`/`ArrowDown` do the same
+  from inside the card and `Escape` closes only on the last card. There is no
+  always-on close button, so a release cannot be retired before it was read.
+- Card anatomy: category chip, title, two short paragraphs, the credit for the
+  change (`implemented by @author · PR #nnnn`, both linking to GitHub or the
+  plugin changelog), one preview of the real surface, and one destination. A
+  preview is a 1:1 slice that runs that surface's own state machine — composer
+  runtime metrics (and the stop form its send button takes while a turn runs),
+  thinking excerpt, the goal bar above the composer, the sidebar's Recent
+  sessions section, browser tab mute, file list, memory list, memory compaction
+  — never an illustration.
+- A card whose change is a preference carries the shipped controls: Show
+  thinking and Fold finished thinking on the reasoning card, and the page size
+  plus Allow folding Recent sessions on the sidebar card. They start at the
+  current values, write the real setting when clicked (optimistically, rolled
+  back if the save fails), and replay the slice — the preview and the app never
+  disagree. A slice that needs the room keeps one card height and trades
+  description height for a taller stage; the Recent sessions list scrolls past
+  ten rows, like the sidebar it copies.
+- Destinations: Settings (a dialog above this one — the cards are unmounted
+  while it is open and come back on the same card), a built-in page, a plugin
+  page (navigating retires the cards), and `https://` links only for the system
+  browser.
+- Settings → About lists one row per shipped release — version number, how many
+  cards it has, and *Open* — above the update-method row. Only releases that
+  actually carry cards are listed, newest first, and at most five of them; a
+  release marked upcoming says so on its row. Versions coexist: opening an older
+  one does not consume the newer one, and any release can be opened again.
+- Opening a row closes Settings first so the cards get the screen back. A replay
+  opens the chosen release at its first card, never clears the seen record, and
+  never re-arms the automatic show.
 
-## 5. Modal priority
+## 5. Modal priority and cooperation
 
-The startup guide, the release announcement and the Settings dialog share one
-host and only one is mounted: **guide > announcement > settings**. At launch the
-guide is decided first; when it ends, an enabled and not-yet-shown
-announcement follows. A Settings request made while either is open is kept
-and opens afterwards. The model configuration inside the guide is part of the
-guide, not a Settings request.
+The startup guide and the Settings dialog share one host and only one is
+mounted: **guide > settings**. At launch the guide is decided first; a Settings
+request made while it is open is kept and opens afterwards. The model
+configuration inside the guide is part of the guide, not a Settings request.
+
+The update cards are their own dialog and win nothing by being earlier: while
+the startup guide or Settings is up, `AppOverlayHost` owns the screen, the cards
+are not mounted at all, and they appear after that dialog closes — on the same
+card they were on. That is why a first launch shows the guide first and the
+cards second.

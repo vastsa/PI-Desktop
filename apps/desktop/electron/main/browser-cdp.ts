@@ -1,5 +1,4 @@
 import type { WebContents } from "electron";
-
 /** Chrome DevTools Protocol revision attached to the work-panel guest. */
 export const BROWSER_CDP_PROTOCOL = "1.3";
 
@@ -40,6 +39,12 @@ const MAX_EVALUATE_CHARS = 64 * 1024;
 const MAX_CONSOLE_MESSAGES = 100;
 const SCREENSHOT_MAX_WIDTH = 1280;
 const SCREENSHOT_MAX_HEIGHT = 2048;
+
+/** Largest scale (at most 1) that keeps a CSS-pixel area inside the screenshot limits once rendered at `ratio`. */
+function screenshotScale(width: number, height: number, ratio: number): number {
+  if (!(width > 0) || !(height > 0)) return 1;
+  return Math.min(1, SCREENSHOT_MAX_WIDTH / (width * ratio), SCREENSHOT_MAX_HEIGHT / (height * ratio));
+}
 
 export type BrowserConsoleMessage = {
   type: string;
@@ -304,21 +309,20 @@ export class BrowserCdp {
     input: { fullPage?: boolean } = {},
   ): Promise<{ mimeType: string; data: string }> {
     await this.attach(wc);
+    const metrics = (await wc.debugger.sendCommand("Page.getLayoutMetrics")) as {
+      contentSize?: { width?: number; height?: number };
+      cssContentSize?: { width?: number; height?: number };
+      cssVisualViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number };
+    };
+    // A viewport capture uses Chromium's visible viewport directly. Supplying
+    // a CSS clip here is unsafe: page zoom changes the clip coordinate space.
+    const ratio = await this.devicePixelRatio(wc);
     let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
     if (input.fullPage) {
-      const metrics = (await wc.debugger.sendCommand("Page.getLayoutMetrics")) as {
-        contentSize?: { width?: number; height?: number };
-        cssContentSize?: { width?: number; height?: number };
-      };
       const size = metrics.cssContentSize ?? metrics.contentSize ?? { width: 0, height: 0 };
       const width = Math.max(1, Number(size.width) || 1);
       const height = Math.max(1, Number(size.height) || 1);
-      const scale = Math.min(
-        1,
-        SCREENSHOT_MAX_WIDTH / width,
-        SCREENSHOT_MAX_HEIGHT / height,
-      );
-      clip = { x: 0, y: 0, width, height, scale };
+      clip = { x: 0, y: 0, width, height, scale: screenshotScale(width, height, ratio) };
     }
     const result = (await wc.debugger.sendCommand("Page.captureScreenshot", {
       format: "jpeg",
@@ -328,7 +332,47 @@ export class BrowserCdp {
     if (typeof result?.data !== "string" || !result.data) {
       throw new Error("screenshot produced no data");
     }
-    return { mimeType: "image/jpeg", data: result.data };
+    const { nativeImage } = await import("electron");
+    if (!nativeImage) {
+      if (process.versions.electron) {
+        throw new Error("screenshot image normalization is unavailable in Electron");
+      }
+      return { mimeType: "image/jpeg", data: result.data };
+    }
+    const image = nativeImage.createFromBuffer(Buffer.from(result.data, "base64"));
+    const size = image.getSize();
+    if (size.width < 1 || size.height < 1) {
+      throw new Error("screenshot produced an invalid image");
+    }
+    if (size.width <= SCREENSHOT_MAX_WIDTH && size.height <= SCREENSHOT_MAX_HEIGHT) {
+      return { mimeType: "image/jpeg", data: result.data };
+    }
+    const scale = Math.min(
+      SCREENSHOT_MAX_WIDTH / size.width,
+      SCREENSHOT_MAX_HEIGHT / size.height,
+    );
+    const resized = image.resize({
+      width: Math.max(1, Math.floor(size.width * scale)),
+      height: Math.max(1, Math.floor(size.height * scale)),
+    });
+    const resizedSize = resized.getSize();
+    if (resizedSize.width > SCREENSHOT_MAX_WIDTH || resizedSize.height > SCREENSHOT_MAX_HEIGHT) {
+      throw new Error("screenshot could not be resized to provider-safe dimensions");
+    }
+    return { mimeType: "image/jpeg", data: resized.toJPEG(70).toString("base64") };
+  }
+
+  private async devicePixelRatio(wc: WebContents): Promise<number> {
+    try {
+      const evaluated = (await wc.debugger.sendCommand("Runtime.evaluate", {
+        expression: "window.devicePixelRatio",
+        returnByValue: true,
+      })) as { result?: { value?: unknown } };
+      const value = Number(evaluated?.result?.value);
+      return Number.isFinite(value) && value > 0 ? value : 1;
+    } catch {
+      return 1;
+    }
   }
 
   async click(wc: WebContents, uid: string): Promise<void> {

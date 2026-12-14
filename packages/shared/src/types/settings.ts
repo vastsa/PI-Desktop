@@ -9,7 +9,7 @@ import type { GlobalPermissionMode } from "./permissions.js";
 import type { PluginMarketSource } from "./plugins.js";
 import type { SpeechSettings } from "./speech.js";
 import type { ThinkingLevel } from "./models.js";
-import type { UpdatePreference } from "./platform.js";
+import type { UpdateChannel, UpdatePreference } from "./platform.js";
 import type { LiveVoiceSettings } from "./live-voice.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
@@ -85,6 +85,8 @@ export type AppSettings = {
   defaultModelId?: string;
   /** Per-install update behavior; absent uses the package's safe default. */
   updatePreference?: UpdatePreference;
+  /** Release channel the updater follows; absent follows stable. */
+  updateChannel?: UpdateChannel;
   /** Last manually announced release; kept local to avoid repeating notices. */
   lastNotifiedUpdateVersion?: string;
   /** Host speech bindings. Absent means voice actions stay disabled. */
@@ -154,10 +156,30 @@ export type AppSettings = {
    */
   fontFamily?: string;
   /**
-   * Global UI type scale (D343). `1` is the product `--text-*` ramp.
+   * Transcript / markdown reply font stack (CSS `font-family` value) applied
+   * to `--font-reply`. Absent and `""` both mean the built-in body stack —
+   * system sans plus an explicit CJK tier — which is independent of
+   * `fontFamily`, so choosing an interface font never changes the transcript.
+   */
+  replyFontFamily?: string;
+  /**
+   * Code/monospace font stack (CSS `font-family` value) applied to
+   * `--font-mono`, independent of `fontFamily`, which styles the interface.
+   * Absent and `""` both mean the bundled JetBrains Mono token stack, so a
+   * stored value from an older build needs no migration.
+   */
+  codeFontFamily?: string;
+  /**
+   * Interface type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
    */
   fontScale?: number;
+  /**
+   * Reply type scale, applied only inside `.prose-chat` and the prompt
+   * message bubbles. Absent inherits `fontScale`, so splitting the axes never
+   * changes the size an existing installation already shows.
+   */
+  fontScaleReply?: number;
   /**
    * Show model reasoning in the transcript. Off keeps the live thinking
    * indicator visible and hides completed reasoning rows and excerpts; absent
@@ -307,6 +329,25 @@ export type AppSettings = {
    * disabled, so a fresh install shows a clean sidebar until the user opts in.
    */
   sidebarSessionTime?: boolean;
+  /**
+   * How many recent sessions the sidebar lists per page (issue #2714).
+   *
+   * Absent means 10, the released page size, so an existing installation keeps
+   * the list it has always shown. The value is an integer in 3..50; a persisted
+   * value that is not a number or falls outside that range reads as 10 rather
+   * than failing the settings read.
+   */
+  recentSessionsPageSize?: number;
+  /**
+   * Allow folding the sidebar's Recent sessions section (issues #2706 / #2811).
+   *
+   * Absent and `true` keep the fold control: the heading can fold the section,
+   * and folding only hides the rows — it never changes which sessions exist, the
+   * project groups below, or what the host has running. `false` removes the
+   * control: the heading stays expanded and every row stays listed. The fold
+   * itself is view state, so a section always opens expanded.
+   */
+  sidebarRecentSessionsFoldable?: boolean;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released

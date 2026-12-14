@@ -289,7 +289,7 @@ const SPAWN_PROVIDERS = [
     models: [
       { id: "default-model" },
       { id: "private-model" },
-      { id: "delegable-model", availableForSubagents: true },
+      { id: "delegable-model", availableForSubagents: true, thinkingLevels: ["off", "low", "high"] },
     ],
   },
 ];
@@ -344,6 +344,42 @@ test("spawn accepts a model enabled for AI delegation (#386)", async () => {
   assert.equal(spawns.length, 1);
   assert.equal(spawns[0].params.providerId, "provider-a");
   assert.equal(spawns[0].params.modelId, "delegable-model");
+});
+
+test("spawn validates and forwards an explicit supported thinking level", async () => {
+  const host = spawnHost();
+  const { service } = createService({ getHost: () => host, activeTurns: { "source-session": "turn-1" } });
+
+  await invokeSpawn(service, { task: "Review the diff", modelKey: "provider-a/delegable-model", thinkingLevel: "high" });
+
+  const spawns = methodCalls(host, "session.collaboration.spawn");
+  assert.equal(spawns.length, 1);
+  assert.equal(spawns[0].params.thinkingLevel, "high");
+});
+
+test("spawn rejects malformed or unsupported thinking levels before host creation", async () => {
+  for (const [thinkingLevel, code] of [["omit", "INVALID_ARGUMENT"], ["max", "UNSUPPORTED_THINKING_LEVEL"], [7, "INVALID_ARGUMENT"], [null, "INVALID_ARGUMENT"]]) {
+    const host = spawnHost();
+    const { service } = createService({ getHost: () => host, activeTurns: { "source-session": "turn-1" } });
+    await assert.rejects(
+      invokeSpawn(service, { task: "Review the diff", modelKey: "provider-a/delegable-model", thinkingLevel }),
+      { code },
+    );
+    assert.deepEqual(methodCalls(host, "session.collaboration.spawn"), []);
+  }
+});
+
+test("send rejects the spawn-only thinking level argument", async () => {
+  const host = createHost("host-1", () => ({}));
+  const { service } = createService({ getHost: () => host, activeTurns: { "source-session": "turn-1" } });
+  await assert.rejects(
+    service.invoke({
+      operation: "session/collaboration/send", source: "plugin", args: [{ sessionId: "target", content: "hello", thinkingLevel: "high" }],
+      pluginContext: { pluginId: "demo-plugin", sessionId: "source-session", turnId: "turn-1", invocationId: "invocation-1" },
+    }),
+    { code: "INVALID_ARGUMENT", message: "thinkingLevel is only valid for spawn" },
+  );
+  assert.deepEqual(host.calls, []);
 });
 
 test("spawn treats the default model's own key as inheritance, not a selection (#386)", async () => {

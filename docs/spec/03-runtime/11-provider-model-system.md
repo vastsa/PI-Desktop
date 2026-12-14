@@ -490,8 +490,8 @@ is the endpoint that vendor actually publishes:
   with the account id taken from the access token. The endpoint requires
   `client_version` and hides models whose minimum Codex client is newer, so
   the value is a pinned Codex CLI version (`CODEX_MODELS_CLIENT_VERSION`) that
-  is bumped when an account model goes missing (0.169.1 since `gpt-6.2-sol` and
-  `gpt-6.2-astra` require 0.166.0, #2411). A `{ data: [...] }` payload is
+  is bumped when an account model goes missing (0.177.1 since `gpt-6.3-astra`
+  requires 0.177.0). A `{ data: [...] }` payload is
   not accepted. A newly published id such as `gpt-6-luna` is selectable
   without a client update when that response includes it.
 - GitHub Copilot: `GET {base}/models` with the pinned IDE identity headers and
@@ -517,6 +517,13 @@ the selected pi-ai adapter still handles transport. Pi's OAuth account list
 cannot add an id the account endpoint did not return. A vendor
 may span wire APIs — Copilot serves Anthropic, Chat Completions and Responses
 models — so the row's `apiStyle` follows the selected model.
+
+GPT-6.3 Astra uses Responses on OpenAI API-key accounts and Codex Responses on
+ChatGPT accounts. Both expose `low`, `medium`, `high`, `xhigh`, and `max`.
+The OpenAI API uses the 1,050,000-token models.dev window. The official ChatGPT
+deployment defaults to 272,000 tokens, matching Codex and Pi's documented model
+record. Both routes have a published 128,000-token output limit.
+
 Deleting a row calls the normal host `providers.delete` path, which removes its
 OAuth secret and metadata; it never logs out or deletes another row with the
 same vendor key.

@@ -569,7 +569,9 @@ export class PluginViewHost {
     if (this.wantedKey === key) this.wantedKey = null;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
-    if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+    // Electron clears the getter before emitting "destroyed".
+    const page = entry.view.webContents;
+    if (page && !page.isDestroyed()) page.close();
   }
 
   /**

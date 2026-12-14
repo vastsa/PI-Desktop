@@ -81,13 +81,15 @@ function harness(read = async () => summary, sidecar = null) {
 
 function rendererApi(invoke) {
   let bridge;
+  const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "../shared/renderer-health": rendererHealth,
     electron: {
       contextBridge: { exposeInMainWorld: (name, value) => {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { invoke, on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); } },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
@@ -107,6 +109,11 @@ function rendererApi(invoke) {
       i18next: { default: i18n },
     }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
+    // Pure resolver for the recent-session preferences: no IPC surface.
+    "./sidebar-recent-sessions-settings.ts": load(
+      "../src/lib/sidebar-recent-sessions-settings.ts",
+      {},
+    ),
   }, {
     window: { piDesktop: bridge },
   });

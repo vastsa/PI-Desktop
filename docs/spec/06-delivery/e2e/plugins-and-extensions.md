@@ -1250,6 +1250,8 @@ window; opening a normal panel afterward must still work.
      Manager).
   9. Re-enable, reopen, then edit the plugin's HTML on disk to trigger a
      development reload. Confirm the view reloads rather than going blank.
+  10. With the plugin view open, quit the app and check the main-process log.
+      Confirm shutdown produces no `PluginViewHost.destroy` exception.
 - **Expected**: A plugin view is reachable, isolated, correctly positioned, and
   bounded by the plugin's lifecycle and activation scope. The panel remains an
   in-flow internal column; its renderer-owned divider resizes the panel and
@@ -1264,7 +1266,9 @@ window; opening a normal panel afterward must still work.
   `apps/desktop/test/plugin-work-panel-views.test.mjs` (addressing, launcher
   grouping, isolation parity, scope filtering, lifecycle teardown),
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
-  is Draft (run only in a capable environment when this surface changes)
+  is Draft (run only in a capable environment when this surface changes).
+  Native page destruction ordering is covered by
+  `apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs`.
 
 ## E2E-PLUGIN-file-manager-ssh-agent
 
@@ -2298,6 +2302,26 @@ window; opening a normal panel afterward must still work.
 - **Milestone**: M6+
 - **Status**: Unit/source-contract-covered; full UI journey Draft (run only in a capable environment when this surface changes)
 
+## E2E-SUBAGENT-task-thinking-override
+
+- **Preconditions**: A configured reasoning model is available for delegation,
+  a subagent definition pins one thinking level, and the parent session uses
+  another.
+- **Steps**: 1) Start a `Task` with `thinkingLevel: "high"` while the definition
+  pins `medium` and the parent session is `low`. 2) Inspect the immediate Task
+  result and its lifecycle snapshot. 3) Repeat with `max` on a model whose
+  highest advertised level is `high`. 4) Repeat with `omit`, then resume the
+  settled delegation with a `thinkingLevel` argument.
+- **Expected**: The per-run value wins over the definition and parent levels;
+  unsupported levels clamp to the nearest supported level; `omit` sends no
+  provider override; a resume refuses any thinking-level change; every result
+  exposes the effective level.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, ADR 0202
+- **Acceptance**: B (model configuration) + C (chat/stream) + Quality
+- **Milestone**: M6+
+- **Status**: Unit-covered (`runtime.test.ts`, `subagent.test.ts`); full UI
+  journey Draft (run only in a capable environment when this surface changes)
+
 ## E2E-214: Plugin session import and ownership boundary
 
 - **Preconditions**: A test plugin declares two `contributes.sessionSources`
@@ -2555,7 +2579,10 @@ window; opening a normal panel afterward must still work.
   and autonomous callback loops fail closed. A `spawn` naming a model the user
   has not enabled for AI delegation is refused with `PERMISSION_DENIED` before
   a worker exists, while omitting `modelKey` — or naming the default model's
-  own key — still inherits. Unrelated sessions and the
+  own key — still inherits. An explicit supported `thinkingLevel` is persisted
+  before the worker's first task and appears in its spawn receipt and status;
+  an unsupported level is rejected without creating a worker, while omission
+  keeps the parent's existing inherited level. Unrelated sessions and the
   existing Task family are unchanged, and no localhost MCP call or token
   access occurs. Bursts of worker notifications serialize and coalesce
   session-list refreshes while preserving the final worker list and the

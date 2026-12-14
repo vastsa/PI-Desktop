@@ -76,6 +76,9 @@ export type ModeClaimResult = {
   enteredStage: boolean;
   /** Snapshot the run executes; the runtime never re-reads the user file. */
   definition?: ModeDefinition;
+  /** Acceptance criteria read in the same transaction as the claim. */
+  goalAcceptance?: string;
+  goalAcceptanceRevision?: number;
 };
 
 /** Outcome of `modes.completeStage` and `modes.gateResult`. */
@@ -129,6 +132,9 @@ export type ModeTurnContext = {
   enteredStage: boolean;
   input: string;
   artifactPaths: Record<string, string>;
+  /** Durable Goal acceptance criteria frozen for this turn. */
+  goalAcceptance?: string;
+  goalAcceptanceRevision?: number;
 };
 
 /** Renderer-facing catalog entry. Unavailable entries carry diagnostics. */

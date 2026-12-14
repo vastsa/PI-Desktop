@@ -830,6 +830,14 @@ its own (ADR 0299).
   projection: the chip label may already show the staged mode, but it does
   not pulse until the in-flight turn projects `planning`.
 
+The builtin Agent's user prompt override is sent as the current turn's mode
+definition and is parsed by the production sidecar before runtime admission.
+Because the builtin Agent is a simple mode whose normal return target is itself,
+the sidecar accepts that self-return only for an Agent definition with Agent
+permission and no stages. It does not relax self-return validation for Plan, a
+custom mode, or any staged workflow. Restoring the builtin removes the override
+from the next prompt; a failed definition never becomes a model request.
+
 The live planning state is derived and projected as:
 
 ```ts
@@ -1082,7 +1090,7 @@ intentional override.
 job controls belong to the core set, not the on-demand catalog of §7.1.
 Execution requires an agent-level mode or stage:
 
-- `Task(agent, task, description?, model?, resume?, userRequest?, scope?)` — validates its arguments (an
+- `Task(agent, task, description?, model?, thinkingLevel?, resume?, userRequest?, scope?)` — validates its arguments (an
   unknown `agent`, an empty `task`, an unresolvable model pin and a definition
   whose tools are all unavailable each return a tool error explaining the
   failure rather than throwing), starts the delegate **in the background**, and
@@ -1120,8 +1128,14 @@ Execution requires an agent-level mode or stage:
   Explicit global inclusion adds only active, project-authorized definitions;
   private names win. A role pin is not a dispatcher permission: switching away
   from a private role's primary pin requires explicit approval for that task,
-  in addition to model availability. Each fallback may select its own thinking
-  level. Neither the bundle nor a task can change the parent session model.
+  in addition to model availability. Neither the bundle nor a task can change
+  the parent session model.
+  `Task.thinkingLevel` accepts the canonical levels and `omit`. Resolution is
+  `Task.thinkingLevel` → selected model pin level → definition level → parent
+  session level, followed by clamping against the resolved model. `omit` sends
+  no provider override and stays in force across fallback models; otherwise a
+  fallback may select its own pin level. A resume cannot change the thinking
+  level.
   Electron Main keeps the bundle in the catalog and complete Host snapshots.
   The sidecar receives the mode's execution definition without bundle metadata
   on prompt dispatch and run release; resolved skill and subagent catalogs
@@ -1476,7 +1490,10 @@ delivery ledger, permission ceiling, actual target turn, completion callback,
 cancellation, restart fence, and transcript provenance. Existing sessions keep
 their own project, model, context, and permission configuration; a newly
 spawned worker inherits the initiating session's project and permission
-ceiling.
+ceiling. The plugin may explicitly request a canonical thinking level for the
+selected model; host-core validates model capability and persists the effective
+level before the first task is admitted. An omitted level preserves the
+initiating session's existing thinking setting.
 
 Session messages are framed as agent-provided task data and never become new
 human authorization. Completion callbacks are durable and at-most-once per
@@ -2030,6 +2047,24 @@ requests that need a live turn (`agent.steer`, `asktool.resolve`,
 - renderer smart-stop transcript undo and structured Composer restoration are
   reconciliation after abort; they do not change runtime cancellation or roll
   back completed tool effects
+
+### Durable Goal round lifecycle
+
+The Host owns the persisted Goal status, budget and the staged Goal run state.
+One completed durable turn is one round; model/tool sub-steps are not separate
+rounds. A completed but unmet Goal may continue only when Host settlement allows
+it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
+stopped and budget-exhausted runs do not dispatch automatically. Null token
+budget means unlimited; zero is a strict zero cap.
+
+The Host returns the persisted acceptance text and its dedicated acceptance
+revision in the same transaction as each successful claim. Main forwards this
+frozen contract in the validated `ModeTurnContext`; a completion must present
+the matching acceptance revision. Changing acceptance increments that revision,
+invalidating an in-flight report even if the text is later restored. Pause and
+Resume do not change the contract revision. The Goal row presents durable Goal
+identity and the active Goal run's state together, while other staged modes keep
+their normal status controls.
 
 ## 10. Explicit non-goals
 

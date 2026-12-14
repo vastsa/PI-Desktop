@@ -39,6 +39,19 @@ proposes a goal statement, acceptance criteria, and boundaries, and its
 execution keeps working — choosing its own approach — until every acceptance
 criterion is verified or a boundary blocks it.
 
+Goal is carried by **a staged run plus one persisted session goal** (issue
+#1995). A Goal send starts the staged run as it always did, and then records
+that run's objective as the session's goal record: an existing open goal is
+edited to the new objective, a paused one is resumed, and a final one is
+replaced — so there is never a second "start goal" entry point. The run state
+machine stays authoritative for execution; the goal record owns the
+longer-lived contract — status (`active | paused | achieved | abandoned`, the
+last two final), the budget, the usage counters, the last run that carried it,
+and the next resumption deadline. Every goal mutation is a revision
+compare-and-swap, so a stale window can never overwrite a newer decision.
+Completion evidence is model-reported: the Host audits the structure of a
+checkpoint, it does not independently verify that the work was done.
+
 Mode and configuration changes through the UI/session API are allowed only
 while idle. Approval is not a generic tool permission: it is a separate
 host-owned state transition. A host restart interrupts every pending approval
@@ -247,4 +260,7 @@ transcript-file line first, index transaction second.
     queued, or running work
 13. A Goal execution reports each acceptance criterion's outcome before ending
     the turn, and a scheduled/unattended Goal run is rejected with
-    `PLAN_REQUIRES_INTERACTIVE_SESSION` exactly like Plan
+    `PLAN_REQUIRES_INTERACTIVE_SESSION` exactly like Plan. A checkpoint
+    (`goals.checkpoint`) is the only way the Host learns when to come back:
+    with `resumeInMinutes` the goal resumes on its own after that delay,
+    without it the goal waits for the user, and a closed goal never resumes.

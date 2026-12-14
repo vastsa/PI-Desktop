@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.25.0-beta.2",
+  "version": "0.25.0-beta.4",
   "desktopName": "pi-desktop.desktop",
   "private": true,
   "description": "PI-Desktop Electron application",
@@ -36,8 +36,8 @@
     "electron-updater": "^6.8.9"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-mcp": "1.8.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-mcp": "1.10.0",
     "@pi-desktop/agent-host": "workspace:*",
     "@pi-desktop/computer-use": "workspace:*",
     "@pi-desktop/agent-runtime": "workspace:*",
@@ -128,7 +128,7 @@
     ],
     "extraResources": [
       {
-        "from": "build/icon.png",
+        "from": "build/tray-icon.png",
         "to": "tray-icon.png"
       },
       {

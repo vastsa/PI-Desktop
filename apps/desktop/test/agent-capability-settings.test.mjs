@@ -425,6 +425,58 @@ test("Settings lists shipped builtin subagents with a switch of their own", () =
   assert.match(api, /setBuiltinSubagentEnabled: \(id: string, enabled: boolean\) =>/);
 });
 
+test("a builtin row shows a disabled edit button that routes to Copy as mine", () => {
+  const builtinRow = subagents.slice(
+    subagents.indexOf("const renderBuiltin"),
+    subagents.indexOf("const renderRow"),
+  );
+  const ownedRow = subagents.slice(
+    subagents.indexOf("const renderRow"),
+    subagents.indexOf("const addButton"),
+  );
+
+  // The entry point stays visible so the row reads like a personal one, but a
+  // builtin owns no document: the pencil is disabled and its tooltip names the
+  // only route to an editable copy.
+  assert.match(builtinRow, /<IconPencil size=\{15\} \/>/);
+  assert.match(builtinRow, /label=\{t\("extensions\.subagents\.builtinEditLocked"\)\}/);
+  // A disabled button gets no pointer events, so the tooltip anchors on the
+  // wrapper span instead of the button itself.
+  assert.match(builtinRow, /className="agent-capability-locked-action"/);
+  assert.match(
+    builtinRow,
+    /className="settings-icon-button"[\s\S]{0,400}?\n\s+disabled\n/,
+    "the builtin pencil must render as a disabled button",
+  );
+  assert.match(builtinRow, /aria-label=\{t\("extensions\.subagents\.edit"\)\}/);
+  assert.match(builtinRow, /aria-describedby=\{`builtin-subagent-locked-\$\{handle\}`\}/);
+  assert.match(builtinRow, /className="sr-only"/);
+  // Nothing behind the button: no document read, no editor, no row mutation.
+  assert.doesNotMatch(
+    builtinRow,
+    /openEdit|draftFromRecord|readUserSubagent|revealSubagent|removeUserSubagent|setUserSubagentEnabled/,
+  );
+  // Copy as mine, the hinted route, is still there beside it.
+  assert.match(builtinRow, /tooltip=\{t\("extensions\.subagents\.copy"\)\}/);
+
+  // A personal row keeps a live pencil: same icon, still enabled and wired to
+  // the editor.
+  assert.match(ownedRow, /<IconPencil size=\{15\} \/>/);
+  assert.match(ownedRow, /tooltip=\{t\("extensions\.subagents\.edit"\)\}/);
+  assert.match(ownedRow, /disabled=\{busy\}/);
+  assert.match(ownedRow, /onClick=\{\(\) => void openEdit\(subagent\)\}/);
+  assert.doesNotMatch(ownedRow, /builtinEditLocked|agent-capability-locked-action/);
+  assert.doesNotMatch(ownedRow, /^\s+disabled$/m, "a personal pencil is not hard-disabled");
+
+  // The wrapper carries the row-actions reveal, and the inert button hands the
+  // pointer to it so the tooltip can open.
+  assert.match(styles, /\.agent-capability-row-actions > \.agent-capability-locked-action,/);
+  assert.match(
+    styles,
+    /\.agent-capability-locked-action \.settings-icon-button:disabled \{[\s\S]{0,120}?pointer-events: none/,
+  );
+});
+
 test("a capability can be moved between the global and a project level", () => {
   const api = read("../src/lib/api.ts");
   const protocol = read("../../../packages/shared/src/protocol.ts");

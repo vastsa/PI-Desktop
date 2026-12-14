@@ -22,6 +22,7 @@ import { installApplicationMenu } from "../application-menu";
 import { isWindowFullScreen, setWindowFullScreen } from "../window-fullscreen";
 import { planMaximizeToggle, windowedRestoreBounds } from "../window-maximize";
 import { createTraySessions } from "../tray-sessions";
+import { createRendererStallRecovery } from "./renderer-stall";
 import { createWindow, type WindowLifecycleState } from "./window";
 import { windowToggleAction } from "./window-visibility";
 import type { BrowserHost } from "../browser-host";
@@ -32,6 +33,7 @@ import type { HostProcess } from "../host-process";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
+import { resolvePluginAppearance } from "../plugin-appearance";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -44,6 +46,8 @@ export type ApplicationAppearanceState = {
   updaterLocale: string;
   pluginPanelTheme: "light" | "dark";
   appThemePreference: string;
+  /** Appearance type scale the app is painting (D343 / ADR 0180). */
+  fontScale: number;
   broadcastAppearanceSignature: string;
 };
 
@@ -112,6 +116,8 @@ export function createApplicationLifecycle({
   getHost,
   getRunningSessionIds,
 }: ApplicationLifecycleDependencies) {
+  const getLocale = () => appearanceState.updaterLocale || app.getLocale();
+  const recovery = createRendererStallRecovery(logger, getLocale, getRunningSessionIds);
   const traySessions = createTraySessions({
     getHost,
     getRunningSessionIds,
@@ -141,13 +147,12 @@ export function createApplicationLifecycle({
     const resourceRoot = app.isPackaged
       ? process.resourcesPath
       : join(app.getAppPath(), "build");
+    // tray-icon.png is icon.png cropped to its tile so the mark fills the
+    // tray slot like neighboring icons (issue #2818).
     const candidates =
       process.platform === "darwin"
-        ? [
-          join(resourceRoot, "tray-icon-mac.png"),
-          join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png"),
-          ]
-        : [join(resourceRoot, app.isPackaged ? "tray-icon.png" : "icon.png")];
+        ? [join(resourceRoot, "tray-icon-mac.png"), join(resourceRoot, "tray-icon.png")]
+        : [join(resourceRoot, "tray-icon.png")];
     return candidates.find((candidate) => existsSync(candidate)) ?? null;
   }
 
@@ -230,13 +235,11 @@ export function createApplicationLifecycle({
     restoreMainWindow();
   }
 
-  function updateTrayMenu(locale = appearanceState.updaterLocale || app.getLocale()) {
+  function updateTrayMenu(locale = getLocale()) {
     if (!state.tray) return;
     const catalog = catalogs[resolveLocale(locale)];
     const labels = catalog.tray;
-    const template: MenuItemConstructorOptions[] = [
-      { label: labels.open, click: restoreMainWindow },
-    ];
+    const template: MenuItemConstructorOptions[] = [{ label: labels.open, click: restoreMainWindow }];
     for (const group of traySessions.getGroups()) {
       template.push({ type: "separator" }, { label: labels[group.kind], enabled: false });
       for (const session of group.sessions) {
@@ -250,13 +253,12 @@ export function createApplicationLifecycle({
         template.push({ label: labels.viewMore, click: () => dispatchTrayActivation(null) });
       }
     }
-    state.tray.setContextMenu(
-      Menu.buildFromTemplate([
-        ...template,
-        { type: "separator" },
-        { label: labels.quit, click: () => app.quit() },
-      ]),
+    template.push(
+      { type: "separator" },
+      recovery.trayItem(catalog.rendererStall.recover, restoreMainWindow),
+      { label: labels.quit, click: () => app.quit() },
     );
+    state.tray.setContextMenu(Menu.buildFromTemplate(template));
   }
 
   function loadTraySource() {
@@ -366,7 +368,7 @@ export function createApplicationLifecycle({
 
   function createWindowForLifecycle(): Promise<void> {
     return createWindow({
-      state: state,
+      state, installRendererMonitor: recovery.install,
       dataDir,
       windowMinWidth,
       windowMinHeight,
@@ -747,12 +749,18 @@ export function createApplicationLifecycle({
         // a language change into an unhandled rejection.
         .catch(() => {});
     }
+    // One read of the Appearance type scale feeds both consumers: the docked
+    // plugin views (as their page zoom) and the `PluginAppearance` payload
+    // plugins read. It is stored before the theme push below so a scale-only
+    // change still reaches plugins inside that single `appearance:changed`.
+    const fontScale = resolveFontScale({ fontScale: settings?.fontScale });
+    appearanceState.fontScale = fontScale;
     applyAppThemePreference(settings?.theme);
     // A docked plugin view is its own web page, so the renderer's `--font-scale`
     // cannot reach it. The host repeats the Appearance type scale as that page's
     // zoom, which is what keeps the bundled Browser and Files panels in
     // proportion with the app (D343 / ADR 0180).
-    pluginViews.setFontScale(resolveFontScale({ fontScale: settings?.fontScale }));
+    pluginViews.setFontScale(fontScale);
     // Persisted keybindings can still carry the retired window ids (D438); the
     // main process is the only reader when the window never opens, so it folds
     // them itself instead of relying on a renderer write-back.
@@ -784,21 +792,17 @@ export function createApplicationLifecycle({
    * The resolved `base` mirrors the window-chrome logic in `applyApplicationMenuSettings`:
    * an explicit light/dark preference wins, a `plugin:` preference resolves through
    * the contributed theme registry (falling back to `system` when the theme is gone),
-   * and anything else follows the OS.
+   * and anything else follows the OS. `fontScale` is the Appearance type scale, not
+   * the docked page's composed zoom, because plugins use it as a logical factor.
    */
   function resolveAppearance(): PluginAppearance {
-    let base: PluginAppearance["base"] = appearanceState.pluginPanelTheme;
-    let pluginTheme: PluginAppearance["pluginTheme"] = null;
-    if (appearanceState.appThemePreference.startsWith("plugin:")) {
-      const theme = plugins.getThemes().find((item) => item.id === appearanceState.appThemePreference);
-      if (theme) {
-        base = theme.base;
-        pluginTheme = { id: theme.id, base: theme.base, css: theme.css };
-      } else {
-        base = "system";
-      }
-    }
-    return { theme: appearanceState.appThemePreference, base, locale: appearanceState.updaterLocale, pluginTheme };
+    return resolvePluginAppearance({
+      themePreference: appearanceState.appThemePreference,
+      panelTheme: appearanceState.pluginPanelTheme,
+      locale: appearanceState.updaterLocale,
+      fontScale: appearanceState.fontScale,
+      themes: plugins.getThemes(),
+    });
   }
 
   /**

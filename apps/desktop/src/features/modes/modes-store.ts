@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 import { isModeRunOpen, type ModeCatalog, type ModeRun } from "@pi-desktop/shared";
 
@@ -66,6 +67,17 @@ export async function loadModeRun(
   const run = await read(sessionId);
   if ((runEvents.get(sessionId) ?? 0) !== seen) return;
   writeRun(sessionId, run);
+}
+
+export function sessionModeRun(sessionId: string | null | undefined): ModeRun | null {
+  if (!sessionId) return null;
+  return useModesStore.getState().runs[sessionId] ?? null;
+}
+
+/** Subscribing hook shared by composer surfaces. */
+export function useSessionModeRun(sessionId: string | null | undefined): ModeRun | null {
+  const run = useModesStore((state) => (sessionId ? state.runs[sessionId] ?? null : null));
+  return run && isModeRunOpen(run.state) ? run : null;
 }
 
 export function openModeRun(sessionId: string | null | undefined): ModeRun | null {

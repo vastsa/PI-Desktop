@@ -698,6 +698,9 @@ compaction injection.
   before queue release, and a distinct new run starts with the second input.
   Stop it, and verify no further continuation. Restored transcript assistant
   rows retain distinct turn ids and contain only the two actual user inputs.
+  Each Goal claim atomically freezes durable acceptance criteria and its dedicated acceptance revision;
+  a stale completion is refused. Completed rounds continue only under Host permission and
+  remaining budget; blockers, aborts, errors, pause and exhaustion wait.
 - `scripts/e2e-goal-layout.mjs` renders the production run status bar with
   the built stylesheet in isolated Electron. Check English/Chinese layouts at
   320, 480, 720 and 1120 pixels, long objectives/day durations, metadata order,
@@ -830,3 +833,29 @@ A-to-B-to-A without replaying the consumed command. Disk contents stay intact.
 plan-history fixture proves renderer routing and fallback only. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
+
+## E2E-MODE-agent-prompt-override
+
+- **Preconditions**: An isolated Host session in Agent mode, a temporary mode
+  catalog, the production Node sidecar, and a deterministic HTTP/SSE model
+  fixture bound only to loopback. No provider credentials or Desktop profile.
+- **Steps**: Read the shipped Agent document through the catalog service, append
+  one instruction and save it. Resolve the prompt definition through the mode
+  coordinator and send a real `agent.prompt` through the production sidecar.
+  Inspect the fixture's model request. Remove the override and send a second
+  prompt through the same sidecar/runtime. Separately test sidecar parsing for
+  builtin Agent, builtin Plan, a simple custom mode and staged self-return.
+- **Expected**: The edited prompt reaches the model request and the turn completes.
+  Restoring defaults sends a later request without the added line. Only the
+  simple Agent self-return is accepted; Plan, custom, and staged self-return
+  definitions remain rejected without changing permission, source identity, or
+  snapshot behavior.
+- **Specs linked**: `03-runtime/02-agent-runtime.md` §5b,
+  [ADR mode-definitions](../../../adr/mode-definitions.md) §9.
+- **Acceptance criterion**: C (conversation), E (permissions), F (persistence),
+  H (diagnostics), Quality.
+- **Milestone**: M6+.
+- **Status**: Automated by `node scripts/e2e-agent-prompt-override.mjs` with a
+  real production sidecar, isolated Host, and loopback-only HTTP fixture; runtime
+  positive/negative parsing and desktop catalog/coordinator coverage are also
+  automated.
