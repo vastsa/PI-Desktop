@@ -593,74 +593,123 @@ export async function turnProcessProbe() {
         flushSync(() => callbacks.forEach((callback) => callback()));
       };
       setSettings({ transcriptDisplayMode: "flat" });
-      const firstBlock = "想".repeat(23) + "🙂";
-      thinking(firstBlock.slice(0, 23));
+      const painted = () => excerpt()?.textContent ?? "";
+      const paintedChars = () => Array.from(painted()).length;
+      const opening = "想".repeat(23) + "🙂";
+      thinking(opening);
       const [earlierRow, liveRow] = container.querySelectorAll<HTMLElement>(".tool-row.thinking");
+      const shimmer = () => liveRow?.querySelector<HTMLElement>(".tool-row-name .text-shimmer");
+      // The excerpt contract below is the collapsed header's: make sure this row
+      // is folded even when the fixture auto-opened the live reasoning row.
+      const liveHeader = () => liveRow.querySelector<HTMLButtonElement>(".tool-row-header");
+      if (liveHeader()?.getAttribute("aria-expanded") === "true") click(liveHeader());
       assert(liveRow && earlierRow, "both reasoning rows are mounted");
-      check(excerpts().length === 1 && excerptTimers.size === 0, "the live excerpt waits for a full block");
-      thinking(firstBlock);
+      check(excerpts().length === 1 && excerptTimers.size === 1 &&
+        !liveRow.querySelector(".thinking-excerpt"),
+        "a delta opens one merge window and paints nothing before it closes");
       const firstTimer = [...excerptTimers.keys()][0];
-      check(firstTimer !== undefined && !liveRow.querySelector(".thinking-excerpt"), "the first full block waits for the merge window");
-      let text = firstBlock;
+      let text = opening;
       for (const character of "一二三四五六七八九十") {
         text += character.repeat(24);
         thinking(text);
       }
       thinking(text + "尾部");
-      check(excerptTimers.size === 1 && excerptTimers.has(firstTimer), "ten more blocks share the original merge window");
+      check(excerptTimers.size === 1 && excerptTimers.has(firstTimer),
+        "deltas inside one window replace its value instead of queueing");
       flushExcerptTimers();
-      check(excerpt()?.textContent === `…${"十".repeat(24)}`, "only the newest completed block is painted");
       const committedExcerpt = excerpt();
-      check(committedExcerpt?.getAnimations()[0]?.effect?.getComputedTiming().activeDuration === 300,
-        "the committed excerpt starts one 300ms rise");
+      check(painted().startsWith("…") && painted().endsWith("尾部"),
+        "closing the window paints the newest reasoning");
+      const rise = committedExcerpt?.getAnimations()[0];
+      check(rise?.effect?.getComputedTiming().activeDuration === 300,
+        "the excerpt rises once when it appears");
+      // The label carries the live cue too: the whole-word sweep runs while this
+      // row is the reasoning the turn is producing.
+      check(shimmer()?.getAttribute("data-active") === "true" &&
+        getComputedStyle(shimmer()?.querySelector<HTMLElement>(".text-shimmer-peak") ?? liveRow).animationName ===
+          "text-shimmer-sweep",
+        "the live label sweeps while the reasoning streams");
       thinking(text + "尾部内容");
-      check(excerpt() === committedExcerpt && excerptTimers.size === 0, "a partial block leaves the excerpt still");
+      check(excerptTimers.size === 1 && excerpt() === committedExcerpt,
+        "the next delta waits for its own window instead of repainting");
+      flushExcerptTimers();
+      check(painted().endsWith("尾部内容") && excerpt()?.getAnimations()[0] === rise,
+        "a later commit moves the newest text without restarting the rise");
+      // The excerpt spends the row's free width: the same reasoning paints more
+      // characters in a wide message column than in a narrow one.
+      const headerRect = liveRow.querySelector(".tool-row-header")?.getBoundingClientRect();
+      const excerptRect = excerpt()?.getBoundingClientRect();
+      const wideChars = paintedChars();
+      check(headerRect !== undefined && excerptRect !== undefined &&
+        excerptRect.width > 400 &&
+        headerRect.right - excerptRect.right > 0 && headerRect.right - excerptRect.right < 30,
+        "the excerpt fills the row's free width and stops before the caret");
+      rise?.finish();
+      container.style.width = "420px";
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      check(paintedChars() < wideChars && painted().endsWith("尾部内容") &&
+        (excerpt()?.scrollWidth ?? 1) <= (excerpt()?.clientWidth ?? 0) + 1,
+        "a narrower column refits the excerpt to fewer characters");
 
       setSettings({ transcriptDisplayMode: "flat", showThinking: false });
       const indicator = liveRow.querySelector<HTMLElement>("[role=status]");
       click(indicator);
       check(earlierRow.hidden && visible(indicator) && visible(row("excerpt-read")) &&
-        excerpt()?.textContent === committedExcerpt?.textContent &&
+        painted().endsWith("尾部内容") && excerpt()?.getAnimations().length === 0 &&
         !liveRow.querySelector(".tool-row-header, [aria-controls], .tool-row-caret") &&
-        !visible(liveRow.querySelector(".tool-row-body")) && excerpt()?.getAnimations().length === 0,
+        !visible(liveRow.querySelector(".tool-row-body")),
         "Show thinking off leaves tools and a non-interactive live excerpt without replaying the rise");
       click(processHeaders()[0] ?? null);
       click(processHeaders()[0] ?? null); // Keep the process manually open after the turn settles.
       reducedMotion = true;
       text += "收".repeat(24);
       thinking(text);
-      check(excerptTimers.size === 1, "a later block can start a new merge window");
+      check(excerptTimers.size === 1, "a later delta can start a new merge window");
       flushExcerptTimers();
-      check(excerpt()?.textContent === `…${"收".repeat(24)}` && excerpt()?.getAnimations().length === 0,
-        "reduced motion keeps full-block commits static");
+      // How many characters fit is font dependent, so assert the painted tail
+      // rather than a fixed width.
+      check(painted().startsWith("…") && painted().endsWith("收".repeat(8)) &&
+        excerpt()?.getAnimations().length === 0,
+        "reduced motion keeps the newest commit static");
       text += "束".repeat(24);
       thinking(text);
       const replacedTimer = [...excerptTimers.keys()][0];
       const replacement = "新".repeat(24);
       thinking(replacement);
       check(replacedTimer !== undefined && excerptTimers.size === 1 && !excerptTimers.has(replacedTimer) && !excerpt(),
-        "replacing a stream clears its pending and committed excerpts");
+        "replacing a stream clears its pending and painted excerpts");
       thinking(replacement + "最终结果", false);
       check(excerptTimers.size === 0 && liveRow.hidden && earlierRow.hidden && visible(row("excerpt-read")),
         "settling cancels a pending commit and keeps the tool visible with thinking off");
       setSettings({ transcriptDisplayMode: "flat" });
       const settledHeader = liveRow.querySelector<HTMLButtonElement>(".tool-row-header");
-      check(visible(settledHeader) && excerpt()?.textContent === `…${"新".repeat(20)}最终结果` &&
-        excerpt()?.getAnimations().length === 0, "the restored settled excerpt includes the short tail and stays still");
+      check(visible(settledHeader) && painted().endsWith("最终结果") &&
+        Array.from(painted()).length <= replacement.length + 5 &&
+        excerpt()?.getAnimations().length === 0 &&
+        shimmer()?.getAttribute("data-active") === "false",
+        "the restored settled excerpt keeps the newest reasoning and the label stops sweeping");
       assert(settledHeader, "missing restored disclosure");
       container.style.width = "244px";
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
       for (const theme of ["light", "dark"]) {
         document.documentElement.dataset.theme = theme;
         const snippet = excerpt();
         check(snippet && getComputedStyle(snippet).whiteSpace === "nowrap" &&
           settledHeader.scrollWidth === settledHeader.clientWidth &&
+          (snippet.scrollWidth ?? 1) <= snippet.clientWidth + 1 &&
           (settledHeader.querySelector(".tool-row-caret")?.getBoundingClientRect().right ?? Infinity) <=
             settledHeader.getBoundingClientRect().right,
           `${theme}: the narrow excerpt stays on one line and leaves room for the caret`);
       }
       click(settledHeader);
-      check(liveRow.querySelector(".thinking-prose")?.textContent?.includes(replacement + "最终结果"),
-        "the disclosure restores full reasoning");
+      // The open body owns the text: the header keeps the slot but stops painting
+      // the excerpt, so nothing repeats and the caret does not move.
+      const openedExcerpt = excerpt();
+      check(liveRow.querySelector(".thinking-prose")?.textContent?.includes(replacement + "最终结果") &&
+        openedExcerpt !== undefined && getComputedStyle(openedExcerpt).visibility === "hidden" &&
+        settledHeader.getAttribute("aria-describedby") === null,
+        "the disclosure restores full reasoning and unpaints the header excerpt");
+      click(settledHeader);
     } finally {
       window.setTimeout = browserSetTimeout;
       window.clearTimeout = browserClearTimeout;
@@ -891,7 +940,7 @@ export async function turnProcessProbe() {
       settledThinkingGroupHeader?.getAttribute("aria-expanded") === "false" &&
         settledThinkingHeaders.length === 2 &&
         settledThinkingHeaders.every((header) => header.getAttribute("aria-expanded") === "false") &&
-        container.textContent?.includes("Earlier reasoning remains available.") === false &&
+        !container.querySelector(".thinking-prose") &&
         !visible(row("read")),
       "a settled process settles both its group and its reasoning",
     );

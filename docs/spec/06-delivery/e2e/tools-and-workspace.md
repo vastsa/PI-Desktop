@@ -45,7 +45,10 @@ journeys cover successful reads, saves and directory browsing.
   It drives real parent/delegate pi loops through the real Host: independent
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
-  source orders, individual review rollback and simultaneous ask-mode approvals.
+  source orders, individual review rollback, an all-Read batch whose provider
+  tool-call ids are 458-byte Responses-style composites (registered and
+  executed, not rejected by the Host id budget) and simultaneous ask-mode
+  approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
@@ -758,26 +761,35 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-BROWSER-capture-resize: Capture preserves live placement and restores the latest viewport
 
-- **Preconditions**: Isolated Electron profile and a local responsive page
-  taller than the visible browser viewport. No provider account is needed.
-- **Steps**: Start a full-page screenshot for pages taller than 2048px and
-  verify proportional scaling to at most 1280×2048 output pixels. Keep one
-  capture pending while resizing the browser hole twice. Repeat with raw
-  `Page.captureScreenshot`, which retains caller-supplied capture settings.
+- **Preconditions**: Isolated Electron profile and a local responsive page taller
+  than the visible browser viewport. No provider account is needed.
+- **Steps**: Start a full-page screenshot for pages taller than 2048px and verify
+  proportional scaling to at most 1280×2048 output pixels. On a real Electron
+  guest at device scale factor 2, test viewport and full-page capture at 80% and
+  125% page zoom, including a scrolled viewport over a distinct colored region.
+  Shadow the page's `window.devicePixelRatio` with a false value and verify that
+  the final encoded image still meets both dimension bounds. Decode the returned
+  image to assert its actual pixel size and verify the viewport screenshot
+  depicts the visible scrolled region rather than a coordinate-shifted clip.
+  Keep one capture pending while resizing the browser hole twice. Repeat with
+  raw `Page.captureScreenshot`, which retains caller-supplied capture settings.
   While a capture is pending, maximize, restore, enter fullscreen, and leave
   fullscreen so the panel moves or changes size. Also queue overlapping
   captures, switch resource tabs, hide and restore a captured page, fail a
   capture, close a tab with a queued capture, and recreate a destroyed guest.
-- **Expected**: Full-page Browser captures are proportionally bounded to
-  1280×2048; viewport captures are unchanged. During capture, the native guest
-  follows the panel's current position and remains clipped within its bounds;
-  it never covers the conversation. Its capture-time viewport stays stable
-  until completion, then `innerWidth`/`innerHeight` match the latest requested
-  bounds. Captures on one page serialize without blocking a sibling page.
-  Failed capture releases resize handling. Hiding or closing a page cannot
-  expose it or redirect its queued capture to another page. A destroyed guest
-  leaves no orphan native view when it is recreated or disposed. No screenshot
-  is repeated to repair layout.
+- **Expected**: Full-page and viewport Browser captures are proportionally
+  bounded to 1280×2048 actual encoded pixels independent of the page-reported
+  device pixel ratio or page zoom; a viewport capture that already fits keeps
+  its native size and is not clipped. Zoomed, scrolled captures retain the
+  visible page region. During capture, the native guest follows the panel's
+  current position and remains clipped within its bounds; it never covers the
+  conversation. Its capture-time viewport stays stable until completion, then
+  `innerWidth`/`innerHeight` match the latest requested bounds. Captures on one
+  page serialize without blocking a sibling page. Failed capture releases
+  resize handling. Hiding or closing a page cannot expose it or redirect its
+  queued capture to another page. A destroyed guest leaves no orphan native
+  view when it is recreated or disposed. No screenshot is repeated to repair
+  layout.
 - **Image failure recovery**: If a full-page image cannot be normalized, the tool
   result keeps its screenshot path/text and replaces the image with an omission
   message; the failed image is absent from later model requests.
@@ -1686,6 +1698,8 @@ journeys cover successful reads, saves and directory browsing.
      is no longer dispatched.
   6. Delete the owning session and confirm its temporary paste files are
      removed.
+  7. Open a local-agent session on a remote (SSH) workspace and, separately, a
+     home draft on that workspace. Paste text above the threshold in each.
 - **Expected**:
   - The threshold is persisted as an AI default, defaults to 600 on older
     settings, and accepts only integer values from 1 through 1,000,000.
@@ -1702,6 +1716,9 @@ journeys cover successful reads, saves and directory browsing.
     Removing the chip removes that mapping.
   - Session switching, project switching, unanswered Stop restoration, and
     session deletion respect the existing session ownership and cleanup rules.
+  - In a remote-workspace session or home draft the oversized text is inserted
+    as plain editor text, no `pasted-text-*.txt` chip or local scratch file is
+    created, and the sent prompt contains no local scratch path.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/07-ui-design-system.md` §8.1, `04-ux/08-component-spec.md` §11.7–11.8,
   `04-ux/09-interaction-patterns.md` §8a,
@@ -1712,7 +1729,8 @@ journeys cover successful reads, saves and directory browsing.
   F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`composer-trigger.test.ts`,
-  `apps/desktop/test/composer-paste-files.test.mjs`); full UI journey Draft
+  `apps/desktop/test/composer-paste-files.test.mjs`,
+  `apps/desktop/test/composer-directory-paste.test.mjs`); full UI journey Draft
   (run only in a capable environment when this surface changes)
 
 ## E2E-153: The vendored file manager replaces the built-in Files tool
@@ -2511,24 +2529,34 @@ are withdrawn with ADR 0165.
   rebuilt runtime continues. The release RPC used by the fixture exists only
   under `PI_DESKTOP_PLAN_UI_PROBE=1`.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-262: Conversation files open and locate source in File Manager
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- **Preconditions:** Isolated Electron/Chromium, deterministic filesystem
+  fixtures, and the shipped File Manager with the positioned-location protocol.
+- **Steps:** Click a production conversation `ProductCatalogService.java:311`
+  reference and a Markdown link labelled `FilesTab.tsx` whose target ends in
+  `:125:8`. Repeat the same click after scrolling away, open another position,
+  retain a dirty document while switching files, and try a scratch/worktree file
+  and an extensionless MIME-labelled attachment. Exercise cold and warm views,
+  Markdown source navigation, empty documents, out-of-range positions, and rapid
+  successive requests. Repeat with an older plugin and unavailable grants.
+- **Expected:** Supported local files use File Manager and show the target
+  line/column beside its existing gutter. Tabs and drafts are reused without
+  writes or page reloads. Latest valid requests win; obsolete session/workspace
+  results are ignored. True resolved paths and attachment MIME survive.
+  Malformed protocol requests and plugin read refusals show errors. Older or
+  unavailable views retain the host read/line-scroll fallback with a notice.
+  Unpositioned HTML browser routing and remote read-only behavior are preserved.
+- **Specs:** `04-ux/08` §7.4 and §11.8; `04-ux/09` §8a.2;
+  [positioned file decision](../../../adr/positioned-chat-files-in-file-manager.md).
+- **Acceptance:** Correct source destination, source navigation and draft safety.
+- **Milestone:** Post-MVP maintenance.
+- **Automation:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
+  conversation components with filesystem IPC fixtures. Run
+  `node --test apps/desktop/test/file-manager-position-location-user-path.e2e.mjs`
+  against the shipped plugin main/view, plus `file-manager-location.test.mjs`
+  and the directory/theme journeys. No real project or provider is used.
+- **Status:** Automated; record the tested candidate and environment in delivery.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 
@@ -2938,13 +2966,16 @@ session data is used.
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
 - Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
-  run a script that reads a file, calls a never-activated on-demand tool, lists
-  models and requests a sub-model completion. Activate a plugin tool with
+  run a script that uses `api()` to inspect a callable file tool and an
+  unavailable control tool, then reads a file. Run a script that calls a
+  never-activated on-demand tool, lists models and requests a sub-model
+  completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
   whose nested Bash call is held by Host. Replay a transcript that contains a
   nested row. Toggle the Settings switch.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only; the inactive tool is absent from the sandbox; Host denial rejects inside
+  only. `api()` shows the callable tool's signature and excludes the
+  unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
   the script; Stop sends `tools.abort` for the nested call; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows

@@ -13,9 +13,12 @@ the page underneath keeps its state.
   dialog that handles it keeps the dialog open. Navigating to a page
   (`setPage`), selecting a session, creating a project, or **New task** closes
   the dialog, as leaving the former full-window page did.
-- Settings is the lowest of the three app-level modals. It waits while the
-  startup guide or the release announcement is open and appears after them
-  (priority guide > announcement > settings, see `05-onboarding.md`).
+- Settings is the lower of the two app-level modals. It waits while the
+  startup guide is open and appears after it (priority guide > settings, see
+  `05-onboarding.md` §5). The release update cards are not modal: they hide
+  while Settings is open and return on the same card afterwards.
+- Settings → About carries the startup-guide replay and the release-notes group
+  (one row per shipped version, newest first).
 - The dialog is up to 1080 × 760px inside a 24px viewport margin (12px below
   760px wide), portaled to the `#pi-desktop-overlays` host on the dialog layer
   (z 40). Native plugin views beneath are hidden while it is open.
@@ -49,7 +52,12 @@ the page underneath keeps its state.
   the dialog's close button sits at its top-right corner.
 - The dialog is not a window drag region.
 - Info (About) carries a **Startup guide** row that replays the startup guide
-  (`05-onboarding.md` §3) without resetting its first-launch marker.
+  (`05-onboarding.md` §3) without resetting its first-launch marker, and above
+  the update-method row a **release-notes group**: one row per release that
+  ships update cards (version number, card count, *Open*), newest first, at most
+  five, with an *Upcoming* note on a release that has not shipped yet. A row
+  closes Settings and opens that version's cards, because they are not a modal
+  (`05-onboarding.md` §4–§5).
 - A compact navigation directory with short, parallel labels and icons, in this
   exact order. **One destination owns one subject** (D684 / ADR 0345): a
   destination is never the landing place for whatever did not fit elsewhere,
@@ -241,7 +249,8 @@ D684.
 ### System
 
 This installation rather than the product's look or the agent's behavior:
-**Network**, **Storage**, **Power**, and on Windows/Linux **Close behavior**.
+**Network**, **Storage**, **Browser login state**, **Power**, and on
+Windows/Linux **Close behavior**.
 Platform-specific close behavior lives here because it changes
 application-window behavior rather than agent behavior.
 
@@ -271,6 +280,22 @@ application-window behavior rather than agent behavior.
   by the host. Environment-controlled profiles display why maintenance is disabled.
   Confirmation gets keyboard focus, asynchronous errors remain visible, and all
   visible copy is localized. These operations affect only this local installation.
+- **Browser login state** card (macOS only; other platforms show the reason and
+  disable import): copies cookies from a local Google Chrome profile into the
+  in-app browser jar (`persist:work-browser`) so sites open signed in. It runs
+  only when the user clicks Import — opening Settings, the agent, and plugins
+  never trigger it. The user picks a Chrome profile (from `Local State`, only
+  profiles with a cookie store) and every cookie of that profile is imported.
+  The "Chrome Safe Storage" Keychain item is read by host-core
+  (`browser.chromeSafeStoragePassword`, fixed service/account, not on the
+  sidecar `host.proxy` allowlist) only when the store has cookies, so the macOS
+  consent prompt names the signed host binary; "Always Allow" binds to its code
+  signature and later imports do not prompt. Main copies
+  the cookie database to a temporary directory, decrypts `v10` values (verifying
+  the database-version-24 host-key hash), skips expired cookies, and reports
+  imported / skipped / failed counts; values never reach the renderer. **Clear**
+  removes every in-app browser cookie after an inline confirmation. Channels
+  `pi-desktop/browserCookies/{status,import,clear}` accept only the main window.
 - **Network** card:
   - **Proxy**: a segmented control — System, Direct, Custom. System is the
     default and lets Chromium follow the OS proxy; Direct disables the proxy;
@@ -951,8 +976,10 @@ system while preserving their different data ownership:
   by provider and every option comes from the configured catalog, so there is
   no hand-typed pin entry (issue #60). With no providers configured it shows
   an empty state whose action opens Models. A builtin keeps its Built-in row,
-  which is switched but never edited; the picker is for new and user-owned
-  subagents only.
+  which carries its own switch and an edit button that is shown but disabled:
+  a builtin is never edited in place, and the button's tooltip says so and
+  points at **Copy as mine**, whose copy is the only editable document. The
+  picker is for new and user-owned subagents only.
   The create/edit sheet stays compact at desktop sizes: form controls are
   local filled wells with restrained padding, the prompt editor is the only
   intentionally tall control, and Advanced remains a compact disclosure. Hover

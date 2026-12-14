@@ -526,7 +526,7 @@ describe("native continuation review regressions", () => {
       expect(identities).toHaveLength(1);
       expect(identities[0]).toMatchObject({
         userAgent: "detailed",
-        version: "1.8.0",
+        version: "1.10.0",
         attribution: PI_ATTRIBUTION,
       });
     } finally {

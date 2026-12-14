@@ -1,4 +1,4 @@
-import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
+import { isRemoteSession, sessionAllows, usesRemoteWorkspace } from "../lib/remote-session-safety";
 import { inheritedSessionModelBinding } from "../lib/session-model";
 import {
   useEffect,
@@ -13,11 +13,15 @@ import type {
   PermissionMode,
 } from "@pi-desktop/shared";
 import {
+  KEYBOARD_SHORTCUTS,
   imageGenerationBindings,
   initialThinkingLevelForBinding,
   initialThinkingLevelForUnmatchedModel,
   isImageOnlyChatModel,
+  keybindingDisplayParts,
   normalizeLargePasteThreshold,
+  resolveKeybinding,
+  type ShortcutPlatform,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { latestTurnContextInspector } from "../lib/latest-turn-context";
@@ -34,10 +38,11 @@ import { AskToolCard } from "./AskToolCard";
 import { PlanApprovalBar } from "./PlanApprovalBar";
 import { TaskDock } from "./TaskDock";
 import { ModeRunStatusBar } from "../features/modes/ModeRunStatusBar";
+import { useSessionModeRun } from "../features/modes/use-session-mode-run";
+import { GoalBar, useSessionGoal } from "../features/goals/GoalBar";
 import {
   COMPOSER_MAX_VISIBLE_ROWS,
   COMPOSER_MIN_HEIGHT_PX,
-  PLACEHOLDER_KEYS,
   cssPixels,
   isPermissionMode,
   isThinkingLevel,
@@ -59,6 +64,7 @@ import { useComposerModelMenu } from "../features/chat/composer/hooks/useCompose
 import { useVoiceInput } from "../features/voice/useVoiceInput";
 import { ComposerToolbar } from "../features/chat/composer/ComposerToolbar";
 import { ComposerStatus } from "../features/chat/composer/ComposerStatus";
+import { useComposerPlaceholder } from "../hooks/useComposerPlaceholder";
 
 const EMPTY_QUEUED_PROMPTS: QueuedPrompt[] = [];
 
@@ -86,6 +92,9 @@ export function Composer({
   const sendQueuedNow = useAppStore((s) => s.sendQueuedNow);
   const abort = useAppStore((s) => s.abort);
   const isRunning = useAppStore((s) => s.isRunning);
+  const agentStatus = useAppStore((s) =>
+    s.activeSessionId ? s.agentStatuses[s.activeSessionId] : undefined,
+  );
   const planningState = useAppStore((s) =>
     s.activeSessionId ? s.planningStates[s.activeSessionId] : undefined,
   );
@@ -97,6 +106,8 @@ export function Composer({
   );
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
+  const durableGoal = useSessionGoal(activeSessionId);
+  const activeModeRun = useSessionModeRun(activeSessionId);
   const activeSessionSummary = sessions.find(
     (session) => session.id === activeSessionId,
   );
@@ -117,6 +128,7 @@ export function Composer({
     nativeSession && activeSessionSummary.capabilities?.canPrompt !== true;
   const nativeInputBlocked = nativeReadOnly || !promptAllowed || ((nativeSession || remoteSession) && isRunning);
   const localWorkspacePath = useAppStore((s) => s.workspace?.path ?? "");
+  const workspaceRemote = useAppStore((s) => Boolean(s.workspace?.remote));
   const workspacePath = remoteSession ? "" : localWorkspacePath;
   const providers = useAppStore((s) => s.providers);
   const providerModels = useAppStore((s) => s.providerModels);
@@ -197,7 +209,6 @@ export function Composer({
     setComposing,
     inputFocused,
     setInputFocused,
-    placeholderIndex,
     activeFileReferences,
     fileReferencesRef,
     applyEditorDraft,
@@ -227,6 +238,7 @@ export function Composer({
     activeSessionId,
     draftKey,
     largePasteThreshold,
+    largePasteAsFile: !usesRemoteWorkspace(activeSessionSummary, activeSessionId, workspaceRemote),
     t,
     draft: {
       ref,
@@ -267,11 +279,58 @@ export function Composer({
     }
     editQueuedPrompt(id);
   };
-  const placeholderKeys = PLACEHOLDER_KEYS[variant];
-  const placeholderKey =
-    placeholderKeys[placeholderIndex % placeholderKeys.length] ?? placeholderKeys[0];
-  const placeholderText = t(revisionPlan ? "plan.revisionPrompt" : placeholderKey);
-
+  const waitingForFirstResponse =
+    isRunning && agentStatus?.activity?.phase === "waiting-model";
+  // A plugin suggestion takes the place of ordinary guidance (ADR 0333).
+  const pluginSuggestion = useComposerSuggestion();
+  const suggestion = approvalPending ? null : pluginSuggestion;
+  const composerPlaceholder = useComposerPlaceholder({
+    activeSessionId,
+    running: isRunning,
+    allowIdleRotation: value.length === 0 && !composing && !revisionPlan && !suggestion,
+    messages: liveMessages,
+    waitingForFirstResponse,
+  });
+  const shortcutDefinition = KEYBOARD_SHORTCUTS.find(
+    (shortcut) => shortcut.id === "openPluginLauncher",
+  );
+  const shortcutPlatform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
+  const shortcutBinding = shortcutDefinition
+    ? resolveKeybinding(shortcutDefinition, settings?.keybindings, shortcutPlatform)
+    : null;
+  const shortcutLabel = shortcutBinding
+    ? keybindingDisplayParts(shortcutBinding, shortcutPlatform).join(
+        shortcutPlatform === "darwin" ? "" : "+",
+      )
+    : t("settings.shortcutUnbound");
+  const compactHintKeys = [
+    "chat.placeholderPluginShortcut",
+    "chat.placeholderPluginPurpose",
+    "chat.placeholderFunctionalHint",
+  ] as const;
+  const compactHintKey = compactHintKeys[composerPlaceholder.compactIndex % compactHintKeys.length];
+  const compactHintText = t(compactHintKey, { shortcut: shortcutLabel });
+  const runtimeMetrics = composerPlaceholder.metrics;
+  const placeholderText = revisionPlan
+    ? t("plan.revisionPrompt")
+    : isRunning
+      ? runtimeMetrics?.ttftMs === undefined
+        ? t("chat.placeholderRuntimeWaiting")
+        : runtimeMetrics.tps === undefined
+          ? t("chat.placeholderRuntimeMetricsTpsWaiting", {
+              seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
+            })
+          : t(
+              runtimeMetrics.estimated
+                ? "chat.placeholderRuntimeMetricsEstimated"
+                : "chat.placeholderRuntimeMetrics",
+              {
+                seconds: (runtimeMetrics.ttftMs / 1000).toFixed(1),
+                tps: runtimeMetrics.tps,
+              },
+            )
+      : compactHintText;
+  const placeholderRotationKey = `${variant}-${composerPlaceholder.compactIndex}-${placeholderText}`;
   const textareaMetricsRef = useRef<{ lineHeight: number; verticalChrome: number } | null>(null);
   const appliedHeightRef = useRef<number | null>(null);
   const appliedOverflowRef = useRef<string | null>(null);
@@ -518,9 +577,6 @@ export function Composer({
 
   // Plugin draft and attachment actions reach this composer while it takes input.
   usePluginComposerBridge({ ...draft, inputBlocked: inputBlocked || approvalPending, enabled: localToolsAllowed });
-  // A plugin may have offered one line for this empty draft; it shows in the
-  // placeholder layer and `Tab` takes it (ADR 0333).
-  const suggestion = useComposerSuggestion();
 
   // Keep the transcript's bottom reserve in sync with the composer's real
   // height (it grows with multi-line input) so the last message sits just
@@ -557,7 +613,10 @@ export function Composer({
             header, so the gate now covers both the way it already covered the
             todo dock. */}
         {activeSessionId && localToolsAllowed ? <TaskDock sessionId={activeSessionId} /> : null}
-        {activeSessionId ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
+        {/* The durable goal sits above the run that carries it: the goal is the
+            longer-lived thing, the run reports on this execution of it. */}
+        {activeSessionId ? <GoalBar sessionId={activeSessionId} currentRun={activeModeRun} /> : null}
+        {activeSessionId && (!durableGoal || activeModeRun?.modeId !== "goal") ? <ModeRunStatusBar sessionId={activeSessionId} /> : null}
         {planCheckpoint?.status === "pending" ? (
           <PlanApprovalBar proposal={planCheckpoint} />
         ) : null}
@@ -606,13 +665,15 @@ export function Composer({
             inputRef={ref}
             value={value}
             placeholderText={placeholderText}
-            placeholderKey={`${variant}-${placeholderIndex}-${placeholderText}`}
+            placeholderKey={placeholderRotationKey}
+            placeholderRotating={!isRunning && !revisionPlan}
+            placeholderIndex={composerPlaceholder.compactIndex}
             inputBlocked={inputBlocked}
             pasting={pasting}
             enterToSend={enterToSend}
             runActive={runActive}
             composerAc={completions.ac}
-            suggestion={approvalPending ? null : suggestion}
+            suggestion={suggestion}
             onPaste={pasteClipboardFiles}
             onAcceptCompletion={completions.acceptCompletion}
             onSubmit={(steering) => void submitFromComposer(steering)}

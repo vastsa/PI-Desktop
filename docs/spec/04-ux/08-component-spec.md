@@ -304,7 +304,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -806,8 +808,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
@@ -1113,11 +1117,18 @@ count.
 With `Show thinking` on, streaming Thinking rows start expanded and finished rows
 follow `Auto-fold finished thinking` in every display mode. Each header shows a
 single-line excerpt, and an expanded row also shows the full reasoning markdown.
-The live excerpt advances in blocks of 24 Unicode code points. The first full
-block starts a 100 ms merge window, and the newest full block in that window is
-the one shown. The excerpt rises once per commit and stays still between commits.
-When reasoning settles the header shows the final 24 code points, including any
-partial block, without motion.
+The excerpt is a live status, not a summary: it claims the row's free width, so a
+wide message column reads more of the newest reasoning than a narrow one instead
+of stopping at a fixed character budget. A delta opens a 100 ms merge window, and
+the newest reasoning in that window is the one shown; the text is then trimmed to
+the width the row actually has, and a dropped start is marked with an ellipsis, so
+resizing the column refits it. The excerpt rises once when it appears and stays
+still between commits. When reasoning settles the header keeps the newest
+reasoning without motion. While the reasoning streams, the `Thinking` label
+carries a whole-word shimmer: it is the live cue that does not depend on the
+excerpt changing, and it stops when the reasoning settles or the row opens.
+Opening the row hands the text to the body: the excerpt keeps its slot but is not
+painted, so nothing repeats and the caret does not move.
 
 With `Show thinking` off, the current reasoning row is a compact status with the
 live excerpt and no disclosure control. Other reasoning rows stay mounted and
@@ -1330,6 +1341,10 @@ entirely inside the plugin's isolated page:
   being decoded, and every viewer names its own bound — 2 MiB for text, 8 MiB
   for images, 24 MiB for media, none for databases, whose bytes stay out of
   the page.
+- Markdown Preview uses `react-markdown` and GitHub Flavored Markdown. Bare
+  HTTP and HTTPS URLs and ordinary Markdown links open through the existing
+  Host external-link permission. URLs in code remain literal. Raw HTML
+  displays as text, and project-relative images still use scoped reads.
 - The local Git sidebar shows changes, diffs and history. Repository setup,
   staging, commits, fetch, pull and push are explicit user actions; force push
   requires confirmation and a lease for the reviewed remote commit. Remote SSH
@@ -1799,9 +1814,13 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with ten roots;
-  Load more appends ten roots per click. In Recent and each project, group
-  eligible reciprocal creator/worker links before pagination: all children of
+  a temporary conversation appears only in Recent. Recent opens with one page —
+  ten roots unless Appearance → Sidebar sets another page size (3–50) — and
+  Load more appends that same number of roots per click. The section header is
+  its fold control (#2706 / #2811): a folded section renders no rows at all,
+  and its sessions stay reachable from their project groups. In Recent and
+  each project, group eligible reciprocal creator/worker links before
+  pagination: all children of
   a visible creator share its single slot, folded or expanded. Pinned, archived,
   orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
@@ -1893,10 +1912,12 @@ storage but compose into one assistant turn until the next user message.
   expanded content's left rule is a pointer and keyboard-focusable collapse
   control.
 - Hover code block: copy button appears
-- Click a transcript file reference with `:line[:column]`: resolve the file
-  first, then open it in the host `file:` tab and scroll the requested line into
-  view. Plain project-file references still prefer the bundled file view, whose
-  open contract does not carry a line position.
+- Click a transcript file reference with `:line[:column]`: resolve the file,
+  then activate its source document in a compatible File Manager and reveal
+  that line/column beside the editor's line-number gutter. The displayed link
+  label may omit the position; the actual link destination remains authoritative.
+  Repeated opens retain drafts and reveal the position again. Incompatible or
+  unavailable plugins retain the host `file:` tab and its line-scroll fallback.
 - Hover or focus a minimap marker: show the localized sender and a bounded
   plaintext preview of that user message; nearby markers magnify horizontally
   without reflowing the rail
@@ -2122,12 +2143,12 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Clicking a chip
    completes the reference through `pi-desktop/fs/resolveRef` — the whole open
    project is searched, its group's folders primary first (ADR 0263) — and opens
-   where it resolved: a project file in the bundled `pi.file-manager` work-panel
-   view (the host `file:` tab when that view is unavailable), a session-scratch
-   or attachment file — or an `external` file named by its exact absolute path
-   outside every managed root (ADR 0339) — in the host `file:` tab, which shows
-   an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
-   primary folder in the side browser. A primary-folder file is addressed to the
+   local files in the bundled `pi.file-manager` work-panel view, including
+   session-scratch, attachments and exact external absolute paths (ADR 0339).
+   Unsupported or unavailable plugins retain the host `file:` fallback. The
+   plugin's credential-path refusals remain visible without a host retry.
+   Unpositioned project/scratch `.html`/`.htm` pages stay in the side browser;
+   external HTML is source. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
    which is also how scratch and attachment files are addressed. An image
    attachment chip whose preview did not load resolves and opens the same
@@ -2617,6 +2638,13 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   growth trigger. `content-visibility` alone does not bound this cost — it skips
   layout and paint for offscreen rows while retaining their React trees, Markdown
   ASTs, and highlighting tokens.
+- **Return to latest**: after a completed jump or manual scroll restores follow
+  at the bottom of an idle pane, release offscreen history above the most recent
+  60 history entries and the tail. Keep the expanded window while reading,
+  restoring a bookmark, navigating, paging, streaming or holding an anchor.
+  Selection, focus, editing, media and embedded controls in the entries being
+  removed also keep them mounted. The retained entries keep their DOM identity.
+  The loaded messages and pagination cursor remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window
@@ -2814,9 +2842,9 @@ twice.
   the summary path of a `Read`, `Write`, `Edit`, or `fetch` row, or a path in a
   result's file list or match groups, completes the reference through the same
   opener a chat chip uses (`pi-desktop/fs/resolveRef`) and opens where it
-  resolved — a project file in the bundled `pi.file-manager` view, a
-  session-scratch or attachment file in the host `file:` tab, and a `.html` /
-  `.htm` page of the project's primary folder in the side browser (ADR 0262,
+  resolved — local project, scratch and attachment files prefer the bundled
+  `pi.file-manager` view with source-position/MIME support and host fallback;
+  unpositioned project/scratch HTML pages stay in the side browser (ADR 0262,
   ADR 0263). Such a click opens the file instead of toggling the row's
   disclosure, and a reference that matches nothing reports itself without
   opening a panel. A tool surface picks no destination of its own.
@@ -3339,6 +3367,27 @@ reasoning-level control.
   The run status bar remains visible and its controls target the Host run.
   A newer picker selection is not overwritten by a delayed send response;
   queued model/thinking/permission changes are retained.
+- The durable Goal and its open Goal run share one compact composer row; the
+  Goal's objective persists while the run badge reports current execution state,
+  stage, rounds, elapsed time and error. A session without a Goal remains
+  unchanged, and a non-Goal staged run retains its ordinary status bar. When no
+  run is open, the row shows durable Goal status and cumulative usage. Null
+  budget means unlimited; a zero token budget is exhausted.
+- Expanded, the goal bar adds the full objective, the acceptance criteria when
+  the goal has any, both budget limits, the usage so far, and one sentence that
+  stays literal in every locale: completion evidence is self-reported by the
+  model, the host only audits its structure, and that is not an independent
+  verification.
+- A final goal (`achieved` / `abandoned`) shows its status and Clear only, never
+  an edit, pause or resume: the Host's status machine cannot reopen it. Clear
+  asks for confirmation in the row before the goal is removed.
+- Edit opens the inline editor for objective, acceptance criteria and budgets,
+  saving against the displayed revision. Each newly claimed Goal turn receives
+  the durable acceptance criteria. Editing acceptance invalidates completion
+  evidence from a prior contract revision; conflicts offer Reload.
+- Every goal control is keyboard reachable and named by a localized label; the
+  details toggle carries `aria-expanded` and `aria-controls`, and no label is
+  hard-coded.
 - The mode-run status bar shows elapsed immediately after completed/max rounds.
   Show every nonzero day/hour/minute/second unit, or zero seconds; do not wrap
   days into a clock or pad unused units. Visible units are always `d`, `h`, `m`
@@ -3413,14 +3462,16 @@ reasoning-level control.
   so the transcript does not shift when overflow appears while the minimap
   does not create a matching blank strip on the left.
 - Bottom-anchored: fixed at bottom of MainChat area
-- Placeholder guidance: home uses `chat.placeholderHome`,
-  `chat.placeholderHomeHint`, and `chat.placeholderShortcut`; a session
-  composer uses `chat.placeholder`, `chat.placeholderHint`, and the same
-  shortcut hint. The selected copy stays stable while the page/session context
-  is unchanged. Switching home/session views or active conversations advances
-  to the next hint; there is no timer tied to focus, draft, or IME state. The
-  visible copy is a keyed opacity fade while the native `placeholder` value
-  remains in the textarea for assistive technology.
+- Placeholder guidance is functional, not a welcome message. While the active
+  session is idle, an empty composer rotates every four seconds through the
+  resolved plugin-launcher shortcut, the launcher's purpose, and `/` commands
+  plus `@` file references. Each change uses a vertical in/out motion; reduced
+  motion keeps the copy change with near-zero duration. While the session is
+  running, the placeholder shows TTFT immediately after the first assistant
+  response. Until a TPS sample is available, it shows TTFT with a separate TPS
+  measuring state; TPS then refreshes at most once per second. Streaming TPS is
+  labeled as estimated when no exact provider output usage is available. The native
+  `aria-placeholder` stays synchronized for assistive technology.
 - Queue rows: while a session is running, each accepted prompt is held in a
   renderer-owned FIFO list above the shell. Rows show the visible prompt (or
   file-reference names), expose independent Remove and Send now actions, and
@@ -3761,7 +3812,11 @@ reasoning-level control.
   `largePasteThreshold` keeps the browser's native textarea behavior; a paste
   above it is saved as UTF-8 in the session's scratch `pasted/` directory and
   inserts an inline temporary-file token at the paste position (D197, D209,
-  D262, ADR 0059, ADR 0070, ADR 0131)
+  D262, ADR 0059, ADR 0070, ADR 0131). A session bound to a remote workspace,
+  or a home draft that will materialize into one, keeps oversized text-only
+  pastes as plain editor text instead, because its agent file tools run on the
+  remote host and cannot read local scratch; this matches remote sessions,
+  which never stage attachments
 - The Composer `+` button opens one native file picker with no type-choice menu.
   While that picker or its import is in flight, repeated clicks are ignored so
   only one composer picker can be active at a time.
@@ -4010,8 +4065,9 @@ Anatomy:
   as model images, regardless of vision capability (see
   `03-runtime/svg-attachment-input.md`). Removing
   a chip does not delete
-  scratch bytes. A text-only paste longer than `largePasteThreshold` follows
-  the same bounded session bridge with generated `text/plain` UTF-8 bytes,
+  scratch bytes. A text-only paste longer than `largePasteThreshold` (outside
+  remote-workspace sessions, which keep it as plain text) follows the same
+  bounded session bridge with generated `text/plain` UTF-8 bytes,
   inserts a sentinel-backed `pasted-text-*.txt` chip at the original selection,
   and keeps its canonical path mapping in the renderer draft. Clicking the chip
   or activating it with Enter/Space reads the bounded text file, replaces the
@@ -4072,12 +4128,11 @@ Anatomy:
 - Sent `@path` file references (quoted or unquoted) render as the same compact
   leaf-name chip as the draft. Clicking one completes the reference through
   `pi-desktop/fs/resolveRef` — against the whole open project, its group's
-  folders primary first (ADR 0263) — and opens where it resolved: a project file
-  in the bundled `pi.file-manager` view (the host `file:` tab when that view is
-  unavailable), a session-scratch or attachment file in the host `file:` tab,
-  and a `.html`/`.htm` page of the primary folder in the side browser. A
-  positioned `path:line` reference uses the host read-only `file:` tab and
-  scrolls the requested line into view. A
+  folders primary first (ADR 0263) — and prefers the bundled `pi.file-manager`
+  view for local project, scratch, attachment and exact external files. Compatible
+  versions reveal positioned references in source mode with line numbers; older
+  or unavailable views retain the host read-only fallback. Unpositioned project
+  and scratch HTML pages stay in the side browser. A
   primary-folder file is addressed to the view as a project-relative path and a
   sibling-folder file as an absolute one, which is also how scratch and
   attachment files are addressed. A reference that matches no file opens nothing
@@ -5061,6 +5116,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

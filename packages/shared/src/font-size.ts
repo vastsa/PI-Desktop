@@ -59,3 +59,32 @@ export function resolveFontScale(settings: {
   }
   return fontScaleFromLegacyFontSize(settings.fontSize) ?? DEFAULT_FONT_SCALE;
 }
+
+/**
+ * Interface type scale. This is the value `resolveFontScale` has always
+ * returned, named for the axis it now owns: chrome, sidebar, menus, settings.
+ */
+export function resolveFontScaleUi(settings: {
+  fontScale?: unknown;
+  fontSize?: unknown;
+}): number {
+  return resolveFontScale(settings);
+}
+
+/**
+ * Reply type scale — assistant prose and the prompt bubble only.
+ *
+ * Absent inherits the interface scale, so an installation that only ever
+ * stored `fontScale` keeps exactly the transcript size it had before the two
+ * axes were split. That inheritance is the migration.
+ */
+export function resolveFontScaleReply(settings: {
+  fontScale?: unknown;
+  fontSize?: unknown;
+  fontScaleReply?: unknown;
+}): number {
+  if (settings.fontScaleReply !== undefined) {
+    return normalizeFontScale(settings.fontScaleReply);
+  }
+  return resolveFontScale(settings);
+}

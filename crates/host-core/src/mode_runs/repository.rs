@@ -98,6 +98,15 @@ pub fn open_run(conn: &Connection, session_id: &str) -> Result<Option<ModeRun>> 
 }
 
 /// A run that belongs to `session_id`, in any state.
+pub(crate) fn by_id(conn: &Connection, id: &str) -> Result<ModeRun> {
+    let sid: String = conn.query_row(
+        "SELECT session_id FROM mode_runs WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    owned(conn, &sid, id)
+}
+
 pub fn owned(conn: &Connection, session_id: &str, run_id: &str) -> Result<ModeRun> {
     conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM mode_runs WHERE id = ?1 AND session_id = ?2"

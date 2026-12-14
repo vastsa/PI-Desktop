@@ -74,6 +74,9 @@ const HOST_PROXY_ALLOWED = new Set([
   // Host validates the live session/run/turn claim; user controls stay private.
   "modes.completeStage",
   "modes.gateResult",
+  // The model's own "come back later" signal for a Goal run; the Host owns the
+  // goal, its deadline and the run pause (issue #1995).
+  "goals.checkpoint",
   "project.instructions.resolve",
   "provider.resolveAuth",
   "provider.resolveSubagentModel",

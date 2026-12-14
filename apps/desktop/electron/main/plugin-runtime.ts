@@ -106,6 +106,7 @@ import {
   type PluginComposerTransformMeta,
   type PluginWorkspaceInfo,
   BUILTIN_SPEECH_PROTOCOL_IDS,
+  DEFAULT_FONT_SCALE,
   isBrowserAction,
   type BrowserAction,
   workPanelViews,
@@ -5719,6 +5720,9 @@ export class PluginRuntime {
             base: "system",
             locale: this.services.getLocale?.() ?? "en",
             pluginTheme: null,
+            // The host always fills `fontScale`; this fallback serves a services
+            // object that predates the field, so plugin math keeps a sane 1×.
+            fontScale: DEFAULT_FONT_SCALE,
           },
         setTheme: async (themeId: string) => {
           this.assertPermission(loaded, "ui.theme");

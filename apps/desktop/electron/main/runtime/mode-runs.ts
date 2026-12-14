@@ -128,6 +128,12 @@ export function createModeRunCoordinator(deps: {
       return Boolean(run && run.state === "running" && !run.activeTurnId);
     },
 
+    /** Resume a Goal already transitioned by the Host status RPC. */
+    async continueGoal(sessionId: string): Promise<void> {
+      const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
+      if (run?.modeId === "goal" && run.state === "running" && !run.activeTurnId) scheduleContinuation(sessionId, "host");
+    },
+
     /**
      * Claim the session's run for a durable turn, or return a simple mode's
      * definition without a claim. A continuation that cannot claim throws, so the
@@ -202,6 +208,8 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
+          ...(claim.goalAcceptance !== undefined ? { goalAcceptance: claim.goalAcceptance } : {}),
+          ...(claim.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: claim.goalAcceptanceRevision } : {}),
         },
       };
     },
@@ -300,6 +308,15 @@ export function createModeRunCoordinator(deps: {
       const result = await host().call<ModeSettleResult>("modes.resolve", request);
       if (result.continue) scheduleContinuation(request.sessionId, "approval");
       return result;
+    },
+
+    /**
+     * The Host resumed the session's goal run and no turn holds it:
+     * `goals.setStatus` answered `continue`. That change cleared the goal's
+     * deadline, so nothing else starts its next turn.
+     */
+    continueResumedGoal(sessionId: string): void {
+      scheduleContinuation(sessionId, "host");
     },
 
     /**

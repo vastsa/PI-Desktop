@@ -11,6 +11,7 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { CodemodeTool } from "@earendil-works/pi-codemode";
 import { renderToolSample, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
+import { discover, type DiscoveryTool } from "@earendil-works/pi-codemode/discovery";
 import { CodemodeSourceError, parseCodemodeSource } from "@earendil-works/pi-codemode/source";
 import { Type } from "typebox";
 import { CODEMODE_LIMITS, CODEMODE_TOOL_NAME } from "./limits.js";
@@ -46,7 +47,7 @@ export type CodemodeToolOptions = {
 function description(models: boolean): string {
   return [
     "Run JavaScript in an isolated QuickJS sandbox to batch, chain, or filter tool calls locally, so only the final result enters the conversation. `code` is the body of an async function: top-level `await` and `return` work. There is no Node API, filesystem, network, timer, or module access.",
-    "- `await tools.<Name>(args)` runs one of the tools currently available to you through the normal permission and approval flow. It resolves to the tool's text result and rejects with an Error on failure. On-demand tools must be activated with ToolSearch before a script can call them. `ALL_TOOLS` lists callable tools; `await searchTools(query)` finds them and `await describeTool(name)` shows a tool's arguments.",
+    "- `await tools.<Name>(args)` runs a callable tool through the normal permission and approval flow. It resolves to the tool's text result and rejects with an Error on failure. On-demand tools must be activated with ToolSearch first. Use `await api(name, ...)` for signatures or `await api({ query })` to search. `ALL_TOOLS` lists callable tools.",
     "- Read, Glob, and Grep calls may overlap (for example with `Promise.all`); every other tool runs one call at a time.",
     "- `text(value)`, `console.log(...)`, `image(dataUrl)`, and `return value` produce output; `exit()` ends the script early. Calls still running when the script ends are cancelled.",
     ...(models ? ["- `await models.list()`, `await models.complete({ prompt, system?, maxOutputTokens? })`, `await models.classify({ state, questions })` and `await models.generateImages(args)` reach this session's auxiliary models when they are configured."] : []),
@@ -55,13 +56,13 @@ function description(models: boolean): string {
   ].join("\n");
 }
 
-function sample(tool: AgentTool): string {
-  return renderToolSample({
+function declaration(tool: AgentTool): DiscoveryTool {
+  return {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.parameters as Record<string, unknown>,
     outputSchema: (tool.outputSchema as Record<string, unknown> | undefined) ?? { type: "string" },
-  });
+  };
 }
 
 function clamp(value: number | undefined, fallback: number, max: number): number {
@@ -119,7 +120,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
       };
       const tools: CodemodeTool[] = callable.map((tool) => ({
         name: tool.name,
-        description: sample(tool),
+        description: renderToolSample(declaration(tool)),
         execute: (args, context) => runNested(tool.name, args, context.signal),
       }));
       const describe: CodemodeTool = {
@@ -128,7 +129,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
         execute: (name) => {
           if (typeof name !== "string") throw new Error("describeTool() expects a tool name.");
           const tool = callable.find((candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name);
-          return tool ? sample(tool) : undefined;
+          return tool ? renderToolSample(declaration(tool)) : undefined;
         },
       };
       const search: CodemodeTool = {
@@ -146,7 +147,13 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
             .map((tool) => ({ name: toCodemodeIdentifier(tool.name), description: tool.description.split("\n")[0] }));
         },
       };
+      const api: CodemodeTool = {
+        name: "api",
+        spread: true,
+        execute: (args) => discover({ tools: callable.map(declaration), namespaces: [] }, "api", Array.isArray(args) ? args : []),
+      };
       const globals = [
+        api,
         describe,
         search,
         ...createModelGlobals({
