@@ -81,13 +81,15 @@ function harness(read = async () => summary, sidecar = null) {
 
 function rendererApi(invoke) {
   let bridge;
+  const rendererHealth = load("../electron/shared/renderer-health.ts", {});
   load("../electron/preload/index.ts", {
+    "../shared/renderer-health": rendererHealth,
     electron: {
       contextBridge: { exposeInMainWorld: (name, value) => {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { invoke, on(channel) { assert.equal(channel, rendererHealth.RENDERER_HEALTH_PORT); } },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
