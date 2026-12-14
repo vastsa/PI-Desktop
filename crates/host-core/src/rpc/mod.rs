@@ -1188,6 +1188,15 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             ));
         }
     }
+    if let Some(channel) = object.get("updateChannel") {
+        if !matches!(channel.as_str(), Some("stable") | Some("beta")) {
+            return Err(rpc_err(
+                1002,
+                "updateChannel must be stable or beta",
+                "INVALID_PARAMS",
+            ));
+        }
+    }
     if let Some(version) = object.get("lastNotifiedUpdateVersion") {
         let Some(version) = version.as_str() else {
             return Err(rpc_err(
@@ -11489,6 +11498,8 @@ mod update_settings_tests {
             json!({}),
             json!({"updatePreference": "automatic"}),
             json!({"updatePreference": "manual"}),
+            json!({"updateChannel": "stable"}),
+            json!({"updateChannel": "beta"}),
             json!({"lastNotifiedUpdateVersion": "0.15.9"}),
             json!({"updateDismissedVersion": "0.15.9"}),
             json!({"updateDismissedVersion": null}),
@@ -11498,6 +11509,8 @@ mod update_settings_tests {
         for value in [
             json!({"updatePreference": "sometimes"}),
             json!({"updatePreference": null}),
+            json!({"updateChannel": "nightly"}),
+            json!({"updateChannel": null}),
             json!({"lastNotifiedUpdateVersion": "  "}),
             json!({"lastNotifiedUpdateVersion": 12}),
             json!({"lastNotifiedUpdateVersion": "x".repeat(129)}),
