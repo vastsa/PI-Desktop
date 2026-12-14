@@ -37,22 +37,22 @@ test("empty-home stack gap stays within the 24px workstation ceiling", () => {
 test("scrollbars use native macOS overlay bars and compact reveal rules on other platforms", () => {
   assert.match(
     styles,
-    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar\s*\{[\s\S]*?width:\s*6px;[\s\S]*?height:\s*6px;/,
+    /:where\(:root:not\(\[data-platform="darwin"\]\)\) ::-webkit-scrollbar\s*\{[\s\S]*?width:\s*6px;[\s\S]*?height:\s*6px;/,
   );
   // Rest state: the bare thumb rule paints nothing on non-macOS platforms.
   assert.match(
     styles,
-    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent;/,
+    /:where\(:root:not\(\[data-platform="darwin"\]\)\) ::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent;/,
   );
   // Revealed by the owning scroller's hover/focus state or scroll-reveal mark.
   assert.match(
     styles,
-    /:root:not\(\[data-platform="darwin"\]\) :hover::-webkit-scrollbar-thumb,\s*\n:root:not\(\[data-platform="darwin"\]\) :focus-within::-webkit-scrollbar-thumb,\s*\n:root:not\(\[data-platform="darwin"\]\) \[data-scrolling\]::-webkit-scrollbar-thumb\s*\{[^}]*color-mix\([^;]*16%/,
+    /:where\(:root:not\(\[data-platform="darwin"\]\)\) :hover::-webkit-scrollbar-thumb,\s*\n:where\(:root:not\(\[data-platform="darwin"\]\)\) :focus-within::-webkit-scrollbar-thumb,\s*\n:where\(:root:not\(\[data-platform="darwin"\]\)\) \[data-scrolling\]::-webkit-scrollbar-thumb\s*\{[^}]*color-mix\([^;]*16%/,
   );
   // Strengthens under the pointer and while dragged.
   assert.match(
     styles,
-    /:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb:hover,\s*\n:root:not\(\[data-platform="darwin"\]\) ::-webkit-scrollbar-thumb:active\s*\{[^}]*color-mix\([^;]*28%/,
+    /:where\(:root:not\(\[data-platform="darwin"\]\)\) ::-webkit-scrollbar-thumb:hover,\s*\n:where\(:root:not\(\[data-platform="darwin"\]\)\) ::-webkit-scrollbar-thumb:active\s*\{[^}]*color-mix\([^;]*28%/,
   );
 });
 
