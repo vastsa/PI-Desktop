@@ -174,9 +174,14 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
       const key = Object.keys(IPC.invoke).find((key) => IPC.invoke[key] === channel);
       assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));
       return { ok: true, data: await ipc.invoke(key, input) };
-    } } }, "@pi-desktop/shared": shared, "@pi-desktop/shared/protocol": shared,
+    }, on: () => {}, removeListener: () => {} } }, "@pi-desktop/shared": shared, "@pi-desktop/shared/protocol": shared,
     // Boot-animation descriptor decoding (D679); no argument, nothing to read.
     "@pi-desktop/shared/startup-animation": { decodeStartupAnimationArgument: () => null },
+    // Health checks need a MessagePort this harness never opens.
+    "../shared/renderer-health": {
+      attachRendererHealthPort: () => {},
+      RENDERER_HEALTH_PORT: "pi-desktop/window/event/renderer-health",
+    },
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared, "./plan-history": {}, "./remote-session-safety": safety,

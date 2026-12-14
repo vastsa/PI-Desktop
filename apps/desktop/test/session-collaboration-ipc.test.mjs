@@ -87,7 +87,7 @@ function rendererApi(invoke) {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { invoke, on: () => {}, removeListener: () => {} },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
@@ -96,6 +96,11 @@ function rendererApi(invoke) {
     // (D679); with no such argument there is nothing to decode.
     "@pi-desktop/shared/startup-animation": {
       decodeStartupAnimationArgument: () => null,
+    },
+    // Health checks need a MessagePort this harness never opens.
+    "../shared/renderer-health": {
+      attachRendererHealthPort: () => {},
+      RENDERER_HEALTH_PORT: "pi-desktop/window/event/renderer-health",
     },
   });
   const { api } = load("../src/lib/api.ts", {
