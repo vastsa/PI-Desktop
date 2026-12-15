@@ -300,16 +300,12 @@ impl HashlineStore {
             _ => seen_lines.clone(),
         };
 
-        if let Some(existing) = session
-            .paths
-            .get_mut(canonical_path)
-            .and_then(|history| {
-                history
-                    .versions
-                    .iter_mut()
-                    .find(|snap| snap.tag == tag && snap.text == file.text)
-            })
-        {
+        if let Some(existing) = session.paths.get_mut(canonical_path).and_then(|history| {
+            history
+                .versions
+                .iter_mut()
+                .find(|snap| snap.tag == tag && snap.text == file.text)
+        }) {
             existing.recorded_at = Instant::now();
             let mut to_persist: Option<BTreeSet<u32>> = None;
             match (&mut existing.seen_lines, merged_seen) {
@@ -419,16 +415,12 @@ impl HashlineStore {
             return;
         };
         let mut persisted_update: Option<(String, BTreeSet<u32>)> = None;
-        if let Some(snap) = session
-            .paths
-            .get_mut(canonical_path)
-            .and_then(|history| {
-                history
-                    .versions
-                    .iter_mut()
-                    .find(|snap| snap.retained && snap.text == text)
-            })
-        {
+        if let Some(snap) = session.paths.get_mut(canonical_path).and_then(|history| {
+            history
+                .versions
+                .iter_mut()
+                .find(|snap| snap.retained && snap.text == text)
+        }) {
             match &mut snap.seen_lines {
                 Some(set) => {
                     set.extend(extra.iter().copied());
@@ -755,13 +747,7 @@ mod tests {
         let store = HashlineStore::new();
         let file = normalize_file(b"a\nb\nc\n");
         let tag = tag_of_lf_text(&file.text);
-        store.record(
-            "s",
-            "/ws/f.txt",
-            &file,
-            &tag,
-            Some(BTreeSet::from([1, 2])),
-        );
+        store.record("s", "/ws/f.txt", &file, &tag, Some(BTreeSet::from([1, 2])));
         store.record("s", "/ws/f.txt", &file, &tag, Some(BTreeSet::from([2, 3])));
         let snap = store
             .latest_matching_text("s", "/ws/f.txt", &file.text)
