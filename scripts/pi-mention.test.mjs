@@ -106,9 +106,33 @@ test("help replies once in the conversation without selecting a provider or invo
   const english = helpFixture("issue_comment", "@pi help");
   english.context.payload.issue.pull_request = {};
   await english.prepare();
+  assert.match(english.comments[0].body, /Pi 命令速查[\s\S]+Pi commands/);
   assert.match(english.comments[0].body, /read-only/i);
   assert.match(english.comments[0].body, /open a PR/);
-  assert.equal((await fixture("@pi helpful change").prepare()), "");
+  const change = fixture("@pi helpful change");
+  await change.prepare();
+  assert.equal(change.outputs.stage, "implementation");
+});
+
+test("static help follows the original post, not a different-language comment or bilingual form", async () => {
+  for (const [description, secondGuide] of [
+    ["恢复任务时找不到模型。", null], ["I cannot resume the task.", "Pi commands"],
+    ["保存後に再開できません。", "Pi コマンド"], ["작업을 재개할 수 없습니다.", "Pi 명령어"],
+  ]) {
+    const state = helpFixture("issue_comment", secondGuide ? "@pi help 怎么用" : "@pi help please");
+    state.context.payload.issue.body = `### What happened? / 问题描述\n\n${description}\n\n### Logs / 日志\n\n\`\`\`shell\n中文日志\n\`\`\``;
+    await state.prepare();
+    const [reply] = state.comments;
+    assert.match(reply.body, /Pi 命令速查/);
+    assert.equal(reply.body.match(/^### /gm).length, secondGuide ? 2 : 1);
+    if (secondGuide) assert.ok(reply.body.indexOf(secondGuide) > reply.body.indexOf("Pi 命令速查"));
+    assert.deepEqual(state.outputs, { stage: "help" });
+  }
+  const titleOnly = helpFixture("pull_request_review", "@pi help please");
+  Object.assign(titleOnly.context.payload.pull_request, { title: "修复导出", body: "## Summary / 概要\nCloses #123" });
+  await titleOnly.prepare();
+  assert.match(titleOnly.comments[0].body, /Pi 命令速查/);
+  assert.doesNotMatch(titleOnly.comments[0].body, /Pi commands/);
 });
 
 test("help does not post or fall back to a model for non-writers, bots or an actor mismatch", async () => {
@@ -126,7 +150,7 @@ test("help does not post or fall back to a model for non-writers, bots or an act
   }
 });
 
-test("read-only mentions follow separate short-answer contracts; normal change requests stay untouched", async () => {
+test("read-only mentions follow separate short-answer contracts without restricting normal changes", async () => {
   for (const [command, stage, contract] of [
     ["refine", "refine", /3-5 .*acceptance/], ["analyze", "analysis", /counterexample/], ["review", "analysis", /blockers/],
   ]) {
@@ -142,13 +166,32 @@ test("read-only mentions follow separate short-answer contracts; normal change r
     assert.doesNotMatch(prompt, /PRIVATE_COMMENT|--tools|actions\/runs/);
   }
   const change = fixture("@pi fix this and open a PR");
-  assert.equal(await change.prepare(), "");
+  assert.doesNotMatch(await change.prepare(), /This is read-only|usage story|counterexample/);
   assert.equal(change.outputs.stage, "implementation");
   const issue = fixture();
   issue.context.eventName = "issues";
   issue.context.payload = { issue: { body: "@pi fix this" } };
   assert.match(await issue.prepare(), /counterexample/);
   assert.equal(issue.outputs.stage, "analysis");
+});
+
+test("all modeled replies use the original post language without putting author text into CLI arguments", async () => {
+  for (const [message, target] of [
+    ["@pi review 请复核", { title: "Fix export", body: "## Summary / 概要\nImpossible de télécharger le fichier." }],
+    ["@pi analyze explain", { title: "无法导出", body: "### What happened? / 问题描述\n点击后没有反应。" }],
+    ["@pi refine 整理一下", { title: "Export", body: "El archivo no se guarda." }],
+    ["@pi fix this", { title: "設定が保存されません", body: "" }],
+  ]) {
+    const state = fixture(message);
+    Object.assign(state.context.payload.issue, target, { body: target.body + " PRIVATE_TEXT ' --tools bash" });
+    if (!message.includes("review")) delete state.context.payload.issue.pull_request;
+    const args = await state.prepare();
+    assert.match(args, /^--append-system-prompt '[^']+'$/);
+    assert.match(args, /original issue or PR.*author/i);
+    assert.match(args, /Chinese only.*Chinese first.*original language/i);
+    assert.match(args, /same .*evidence.*uncertainty/i);
+    assert.doesNotMatch(args, /language of the request|PRIVATE_TEXT|--tools|Impossible de télécharger|无法导出/);
+  }
 });
 
 test("issue analysis and PR replies explain the user journey without a follow-up request", async () => {

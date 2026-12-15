@@ -691,16 +691,26 @@ The checkout that supplies the model configuration is always trusted.
   Use `@pi help` to post a short command guide in the issue or PR conversation.
   The trusted step checks the human author and write access, skips duplicate
   replies on reruns, and uses the workflow token without invoking the model
-  action. The guide is Chinese when the request or title contains Han text,
-  otherwise English. Opening an issue can still trigger independent triage.
+  action. The static guide uses the original post, not the triggering comment.
+  Chinese posts get Chinese only. Other posts get Chinese followed by a
+  Japanese or Korean guide when kana or Hangul is present, otherwise English.
+  Opening an issue can still trigger independent triage.
   Use `@pi refine` for a proposed rewrite in a reply, preserving the issue,
   or `@pi analyze` and `@pi review` for read-only analysis. A command followed
   by punctuation, including `:` or `：`, retains its read-only tools and cannot
   create a PR. Other comments use the implementation profile. Changes require
   an explicit request.
-- Read-only replies lead with the answer in the request language. Prompt
-  defaults target at most 400 Chinese characters or 150 English words in
-  the visible body, with revision-pinned links and optional technical detail
+- Model-written public replies, including implementation updates, follow the
+  language of the original issue or PR. Use the author's main prose, then
+  the title, ignoring bilingual form text, code, logs, quotes, linked issues
+  and later comments. Chinese posts get Chinese only. For other languages,
+  put Chinese first and then the original language in two labeled sections
+  with equivalent conclusions, examples, evidence, caveats and next steps.
+  Use Chinese and English when the source language cannot be determined.
+  This affects replies only, not the language of code or commits.
+- Read-only replies lead with the answer in each language. Prompt defaults
+  target at most 400 Chinese characters or 150 English words or equivalent
+  per visible version, with revision-pinned links and optional technical detail
   folded away. Explicit scope and example counts take precedence. Refinement
   separates observable acceptance checks from proposed implementations;
   analysis contrasts the working and failing paths and gives a counterexample;
@@ -737,9 +747,12 @@ The checkout that supplies the model configuration is always trusted.
   context and UI evidence. Separate jobs review security, data safety and
   documentation in parallel. The documentation report supplies usage context
   separately from findings when available. A fourth model call uses only the
-  reports to produce a single advisory reply per PR head. A failed stage is
-  identified in the comment and fails the run. If synthesis fails, the available individual
-  findings appear together. The publisher rechecks the head, base, CI and
+  reports to produce a single advisory reply per PR head. Each text report
+  follows the same language rule so the summary can retain the second
+  language without receiving raw PR text. If synthesis fails, the available
+  reports appear together. A failed stage is identified in the comment and
+  fails the run. Fixed review notices and usage labels use Chinese for
+  Chinese posts and English otherwise. The publisher rechecks the head, base, CI and
   prior comments. No review job executes PR code or gives the model tools.
   Only a human decides whether to accept or merge a PR.
 - The report shows measured per-stage token usage and totals for this review,
@@ -764,6 +777,7 @@ The checkout that supplies the model configuration is always trusted.
 .github/pi-triage.yml             label vocabulary and comment templates
 .github/workflows/pi.yml          mention-triggered answers and edits
 scripts/pi-mention.cjs            read-only reply formats and PR snapshot
+scripts/pi-reply-language.cjs     public reply language and static locale selection
 scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment

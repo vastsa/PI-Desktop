@@ -19,6 +19,10 @@
   where a user can start a task but cannot resume it with two accounts enabled.
   Review a proposed fix that must still reject a different account. Compare
   the automatic summary, then repeat with no usable scenario evidence.
+  Trigger an English review request on a Chinese PR and a Chinese request on
+  a French PR. Use bilingual form headings, a quoted log in a third language
+  and an English commit title. Repeat with a Japanese issue, a title-only
+  issue, a failed summary and a Chinese UI PR with incomplete evidence.
   Review a fork with a green historical base
   check but a newer main revision, one passing browser test and one skipped
   Node test. Repeat with missing logs, a pending retry and a changed head.
@@ -37,6 +41,14 @@
   AI review does not execute PR code, inspect pixels or decide on a merge.
   Help posts one localized guide per authorized run, with no model selection,
   PR inspection or code changes. Unauthorized help requests post nothing.
+  The original post controls the reply language, not the trigger or form.
+  Chinese posts get a single Chinese answer. For other posts, model replies
+  give Chinese followed by the author's language, not always English. Both
+  versions agree on the story, evidence, uncertainty and next action. The
+  automatic summary and its fallback preserve the same language choice.
+  Chinese review notices, coverage gaps and usage labels remain readable
+  with intact artifact links. The static guide uses Chinese plus Japanese
+  or Korean for kana or Hangul, with English as the other-language fallback.
   Punctuated commands get no shell, editing or PR creation. Read-only answers
   lead with a concise conclusion, respect the requested example count and
   link evidence at the correct revision. Analysis, review and the automatic

@@ -135,6 +135,54 @@ test("automatic review distinguishes usage context from findings without forward
   assert.ok(state.comments[0].body.includes(report.data));
 });
 
+test("a French PR carries Chinese and French through the reports, summary and fallback", async (context) => {
+  const state = await fixture(context);
+  state.pr.body = "## Summary / 概要\nImpossible de sauvegarder la session. Closes #567";
+  await state.prepare();
+  const bilingual = "中文\n保存会丢失修改。\nFrançais\nLes modifications sont perdues.";
+  const summary = await state.execute({ data: { REVIEW: JSON.stringify({ text: bilingual }) } });
+  for (const stage of ["security", "data", "docs"]) {
+    assert.match(state.tasks[stage], /Chinese only.*Chinese first.*original language/i);
+    assert.match(state.tasks[stage], /Impossible de sauvegarder/);
+  }
+  assert.match(summary, /second language.*reports/i);
+  assert.match(summary, /Chinese only.*Chinese first.*original language/i);
+  assert.doesNotMatch(summary, /reviewers' language|Impossible de sauvegarder|\+save\(\)/);
+  assert.ok(summary.includes(JSON.stringify(bilingual)));
+  await state.publish({ CONCLUSION: "failure" });
+  assert.match(state.comments[0].body, /保存会丢失修改。[\s\S]+Les modifications sont perdues/);
+});
+
+test("a Chinese PR with an English commit title gets Chinese review notices and usage labels", async (context) => {
+  const state = await fixture(context);
+  state.pr.body = "## Summary / 概要\n修复导出时文件丢失的问题。";
+  await state.prepare();
+  await state.execute();
+  await state.publish({ REVIEW: JSON.stringify({ text: "未发现阻塞问题。" }) });
+  const body = state.comments[0].body;
+  assert.match(body, /仅供参考[\s\S]+1 个文件[\s\S]+未发现阻塞问题/);
+  assert.match(body, /用量/);
+  assert.doesNotMatch(body, /Advisory only|Text patches|Token usage|Workflow run/);
+});
+
+test("Chinese partial UI reviews preserve failure notices, safe file names, usage gaps and artifact links", async (context) => {
+  const state = await fixture(context);
+  state.pr.title = "修复工作区导出按钮";
+  state.files[0].filename = "apps/desktop/src/components/Export.tsx";
+  state.files.push({ filename: "@sample.png" });
+  state.pr.changed_files = 2;
+  await state.prepare();
+  await state.execute({ docs: { CONCLUSION: "failure", USAGE: "" } });
+  assert.doesNotMatch(state.tasks.demo.split("\n\n")[0], /Chinese first/);
+  await state.publish({ REVIEW: JSON.stringify({ text: "文档检查未完成。" }) });
+  const body = state.comments[0].body;
+  assert.ok(state.failure);
+  for (const text of ["仅 1/2", "未完成的阶段** — 文档", "修改前", "修改后", "已知小计", "不完整的补丁", "/artifacts/12345"]) {
+    assert.ok(body.includes(text), text);
+  }
+  assert.doesNotMatch(body, /@sample|Incomplete stages|Partial coverage|Cache read|Generated HTML/);
+});
+
 test("a failed documentation stage cannot supply a story to the summary", async (context) => {
   const state = await fixture(context);
   await state.prepare();
