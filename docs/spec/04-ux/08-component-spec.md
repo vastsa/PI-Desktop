@@ -1265,20 +1265,25 @@ singleton without duplicating it:
 
 ```text
 +---------------------------------------+
-|                 New                   |  launcher title
-|        ◫ Review   ▤ Files              |
-|        ◉ Browser                       |  tool rows
+|         [ ± Review         › ]        |
+|         [ ◉ Browser        › ]        |  centered card list
+|         [ ▤ File Manager   › ]        |
 +---------------------------------------+
 ```
 
-The launcher fills and is bounded by the panel body: the title does not shrink
-or scroll, while the tool list uses the remaining height. Rows retain their
-40px hit targets and scroll independently when the data-driven set outgrows
-the available height, so every row remains reachable (#2026). The list reserves
-a stable scrollbar gutter and shows a quiet, theme-aware thumb whenever it
-overflows, even before hover; short lists have no scrollbar. Long labels stay
-ellipsized without horizontal scrolling, and wheel input at either end does
-not chain into the surrounding shell.
+The body centers a single vertical stack of monochrome card buttons on both
+axes, without repeating the New tab title. Cards are 46px high, 8px apart,
+and fixed at the regular panel minimum minus two 10px insets (224px). Below
+the regular minimum they shrink to preserve the insets. Each has an 18px
+leading icon (file diff, globe, open folder, or the contributed icon / initial),
+a single-line label and a decorative trailing chevron. Below 210px panel width
+the chevron yields to the label. The group retains its accessible name.
+
+When the stack outgrows the body, the list starts at the first card and scrolls
+independently without shrinking hit targets (#2026). Symmetric stable gutters
+keep the cards centered. A quiet, theme-aware thumb appears only on overflow,
+even before hover. Long labels ellipsize without horizontal scrolling, and
+wheel input at either end does not chain into the surrounding shell.
 
 The Work panel's read-only file viewer wraps source text to the available
 width, including long tokens without spaces. Original line breaks,
@@ -1304,8 +1309,8 @@ indentation, and line-link targets are preserved.
   the solid accent reserved for keyboard focus and an in-progress drag
 - Browser URL and empty-tool chrome share the light inset field treatment used
   by Settings controls (D148)
-- Every empty state in the panel — the no-resource body and each tab's own —
-  uses the proportions the rest of the app already uses (`.ext-empty`,
+- Empty states inside individual tools, unlike the New launcher, use the
+  proportions the rest of the app already uses (`.ext-empty`,
   `.projects-empty`): a 38px round tiled icon, a title at
   `--text-base-plus` / `--font-weight-medium-plus`, and muted `--text-md` copy.
   Copy wraps at 34ch rather than 48ch because the panel can be 244px wide. No
