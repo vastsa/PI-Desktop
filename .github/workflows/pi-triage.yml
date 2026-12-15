@@ -31,13 +31,23 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Select triage model
+        id: model
+        uses: actions/github-script@v8
+        with:
+          script: require('./scripts/pi-models.cjs').select(core, 'triage')
 
       - uses: Tioit-Wang/pi-agent-action@v1
         with:
           triage: "true"
           issue_number: ${{ inputs.issue_number }}
-          provider: custom
-          model: hy4-flash
-          base_url: https://platform.aimom.net/v1
-          api_style: openai-completions
+          provider: ${{ steps.model.outputs.provider }}
+          model: ${{ steps.model.outputs.model }}
+          thinking: ${{ steps.model.outputs.thinking }}
+          base_url: ${{ steps.model.outputs.base_url }}
+          api_style: ${{ steps.model.outputs.api_style }}
           api_key: ${{ secrets.API_KEY }}
