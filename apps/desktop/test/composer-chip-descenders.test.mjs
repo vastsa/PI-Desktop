@@ -81,8 +81,8 @@ test("mode chip cross-fades on switch and pulses while planning is live", () => 
   assert.match(composerSource, /className="composer-mode-chip-face"/);
   assert.match(
     composerSource,
-    // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
-    /const planningLive =\s*isRunning && planningState === "planning" && mode === "plan";/,
+    // A pending picker selection cannot claim the live turn's planning indicator.
+    /const planningLive =\s*!pendingMode && isRunning && planningState === "planning" && mode === "plan";/,
   );
   assert.match(
     styles,

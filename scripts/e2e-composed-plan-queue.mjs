@@ -504,7 +504,12 @@ try {
       const running = await readRun(id);
       assert.deepEqual([running.id, running.activeTurnId, running.modeId], [original.id, original.activeTurnId, mode]);
       assert.equal(records.at(-1).user, content);
-      const users = (await readSession(id)).messages.filter(({ role }) => role === "user");
+      // Dispatch and the persistence outbox run independently. Hold the second
+      // reply until the appended row is durable, then check order and identity.
+      const users = await until("persisted steering input", async () => {
+        const rows = (await readSession(id)).messages.filter(({ role }) => role === "user");
+        return rows.some(row => row.content === content) && rows;
+      });
       assert.deepEqual(users.map(row => row.content), [name + " original request", content]);
       assert.equal(users.at(-1).steering, true);
       if (mode === "goal") {
@@ -517,6 +522,8 @@ try {
     }
     await until("immediate input final reply", async () => !(await readRun(id))?.activeTurnId);
     assert.deepEqual(await readQueue(id), []);
+    assert.deepEqual((await readSession(id)).messages.filter(row => row.role === "user").map(row => row.content),
+      [name + " original request", content]);
     console.log("PASS " + name + ": plain message in the original turn");
   }
 

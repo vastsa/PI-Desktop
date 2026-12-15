@@ -62,6 +62,13 @@ jobs:
       - name: Test Pi PR automation
         run: node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
 
+      - name: Annotate failed Node and Vitest cases
+        run: |
+          cat > "$RUNNER_TEMP/test-cases.json" <<'JSON'
+          {"problemMatcher":[{"owner":"test-cases","pattern":[{"regexp":"^.*(?:not ok [0-9]+ - |✖ |× | FAIL +)(.{1,300})$","message":1}]}]}
+          JSON
+          echo "::add-matcher::$RUNNER_TEMP/test-cases.json"
+
       - name: Unit tests
         run: pnpm -r --if-present test
 
