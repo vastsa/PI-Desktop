@@ -4,6 +4,7 @@ const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { isDesktopUI } = require("./pi-ui-paths.cjs");
 const { formatReview } = require("./pi-review-report.cjs");
+const { staticLocale } = require("./pi-reply-language.cjs");
 
 const workflows = new Map([
   [".github/workflows/ci.yml", "CI"],
@@ -197,12 +198,18 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
   core.setOutput("number", String(pr.number));
   core.setOutput("base", pr.base.sha);
   core.setOutput("incomplete", JSON.stringify(incomplete.slice(0, 10).map((name) => name.slice(0, 200))));
-  core.setOutput("coverage", included === pr.changed_files
-    ? `Text patches supplied for all ${included} changed files.`
-    : `Partial coverage — ${included}/${pr.changed_files} complete text patches. Inspect omitted, binary or truncated changes manually.`);
+  const complete = included === pr.changed_files;
+  const coverage = `${included}/${pr.changed_files}`;
+  if (staticLocale(pr) === "zh") {
+    core.setOutput("coverage", complete ? `已提供全部 ${included} 个文件的文本补丁。` :
+      `仅 ${coverage} 个文件有完整文本补丁。请人工检查遗漏、二进制或被截断的改动。`);
+  } else {
+    core.setOutput("coverage", complete ? `Text patches supplied for all ${included} changed files.` :
+      `Partial coverage — ${coverage} complete text patches. Inspect omitted, binary or truncated changes manually.`);
+  }
 }
 
-async function captureLinks(api, ci, sha) {
+async function captureLinks(api, ci, sha, chinese) {
   if (!ci) return [];
   const { github, context, core } = api;
   const { owner, repo } = context.repo;
@@ -212,9 +219,10 @@ async function captureLinks(api, ci, sha) {
     });
     return ["before", "after"].map((side) => {
       const artifact = artifacts.find((item) => !item.expired && item.name === `pi-desktop-${side}-${sha}`);
+      const label = chinese ? (side === "before" ? "修改前" : "修改后") : side;
       return artifact && Number.isSafeInteger(artifact.id)
-        ? `[Electron ${side}](${context.serverUrl}/${owner}/${repo}/actions/runs/${ci}/artifacts/${artifact.id})`
-        : `Electron ${side} unavailable`;
+        ? `[Electron ${label}](${context.serverUrl}/${owner}/${repo}/actions/runs/${ci}/artifacts/${artifact.id})`
+        : `Electron ${label} ${chinese ? "截图不可用" : "unavailable"}`;
     });
   } catch {
     core.warning("Could not list Electron evidence for the CI run.");
@@ -228,10 +236,11 @@ async function publish(api, env) {
   const { pr, marker, latest } = ready;
   const ci = latest.get(".github/workflows/ci.yml");
   if (String(ci?.id ?? "") !== env.CI_RUN) return;
-  const captures = env.UI === "true" ? await captureLinks(api, env.CI_RUN, pr.head.sha) : [];
+  const chinese = staticLocale(pr) === "zh";
+  const captures = env.UI === "true" ? await captureLinks(api, env.CI_RUN, pr.head.sha, chinese) : [];
   const { owner, repo } = api.context.repo;
   const url = `${api.context.serverUrl}/${owner}/${repo}/actions/runs/${api.context.runId}`;
-  const { body, failed } = formatReview(env, { marker, sha: pr.head.sha, captures, url });
+  const { body, failed } = formatReview(env, { marker, sha: pr.head.sha, captures, url, chinese });
   await api.github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
   if (failed) api.core.setFailed("One or more Pi stages did not complete. The comment reports partial coverage.");
 }
