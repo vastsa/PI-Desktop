@@ -167,7 +167,11 @@ export function buildProjectEntries(input: ProjectEntriesInput): ProjectEntry[] 
     const existing = byKey.get(key);
     if (existing) {
       existing.open ||= open;
-      if (name && existing.name === projectName(existing.path)) existing.name = name;
+      if (identity && normalized !== normalizeProjectPath(rawPath)) {
+        existing.meta = mergeEntryMeta(existing.meta, lookupProjectMeta(projectMeta, rawPath));
+      }
+      if (existing.meta.name?.trim()) existing.name = existing.meta.name.trim();
+      else if (name && existing.name === projectName(existing.path)) existing.name = name;
       if (branch && !existing.branch) existing.branch = branch;
       return;
     }

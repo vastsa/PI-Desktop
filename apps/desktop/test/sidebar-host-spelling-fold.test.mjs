@@ -375,6 +375,31 @@ test("identity inputs are deduplicated, Windows-shaped only, and stable", () => 
   assert.deepEqual(parseHostProjectIdentities(undefined), []);
 });
 
+test("confirmed project preferences survive either tab order, with Host fields taking precedence", () => {
+  const host = "C:/Software/AI";
+  const alias = "C:/SoftWare/AI";
+  for (const openProjectPaths of [[host, alias], [alias, host]]) {
+    const entries = buildProjectEntries({
+      openProjectPaths,
+      openProjects: [{ path: host, name: "Workspace" }],
+      sessions: [],
+      projectMeta: {
+        [host]: { archived: false },
+        [alias]: { name: "Work", pinned: true, collapsed: true, order: 3, archived: true },
+      },
+      showArchived: false,
+      displayProjectSort: "manual",
+      compareSessions: () => 0,
+      hostIdentities: identitiesFor([[host, 7], [alias, 7, host]]),
+    });
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].name, "Work");
+    assert.deepEqual(entries[0].meta, {
+      name: "Work", pinned: true, collapsed: true, order: 3, archived: false,
+    });
+  }
+});
+
 test("project meta saved under the alias spelling still applies to the merged entry", () => {
   // #2664 review (saved project settings): a #2663 user saved pins, custom
   // names, order, collapsed and archived flags under the alias spelling
