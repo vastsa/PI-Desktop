@@ -25,6 +25,17 @@ const VIEWPORT = { width: 1440, height: 900 };
 const PANE = { left: 276, right: 1120 };
 const POPOVER = { width: 376, height: 220 };
 
+test("both inspectors stay in the visible intersection when the pane has a wider layout floor", () => {
+  const viewport = { width: 330, height: 410 };
+  const pane = { left: -20, right: 430 };
+  const trigger = { left: 130, top: 325, bottom: 347 };
+  for (const placement of [placeTurnUsage(trigger, pane, viewport),
+    placeContextInspector({ trigger, pane, viewport, popover: POPOVER })]) {
+    assert.equal(placement.left, 16);
+    assert.equal(placement.maxWidth, 298);
+  }
+});
+
 test("turn details grow upward without drifting, scroll above the capsule, and avoid the work panel", () => {
   assert.deepEqual(placeTurnUsage({ left: 1080, top: 200, bottom: 222 }, PANE, VIEWPORT),
     { left: 776, maxWidth: 812, bottom: 708, maxHeight: 176 });

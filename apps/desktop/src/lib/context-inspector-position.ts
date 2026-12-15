@@ -58,8 +58,8 @@ export function placeContextInspector({
   margin?: number;
   gap?: number;
 }): ContextInspectorPlacement | null {
-  const left = (pane ? pane.left : 0) + margin;
-  const right = (pane ? pane.right : viewport.width) - margin;
+  const left = Math.max(0, pane?.left ?? 0) + margin;
+  const right = Math.min(viewport.width, pane?.right ?? viewport.width) - margin;
   const maxWidth = Math.floor(right - left);
   if (maxWidth <= 0) return null;
 
