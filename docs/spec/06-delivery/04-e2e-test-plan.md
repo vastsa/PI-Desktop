@@ -224,6 +224,7 @@ identify the platform validation still needed.
 
 | Acceptance | Scenarios |
 |---|---|
+| Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
