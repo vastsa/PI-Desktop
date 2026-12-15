@@ -1,6 +1,7 @@
 const models = require("./pi-models.cjs");
 const { workflows, latestPullRuns, uniquePullNumber } = require("./pi-pr-review.cjs");
 const { testEvidence } = require("./pi-mention-evidence.cjs");
+const { storyGuidance } = require("./pi-review-report.cjs");
 
 const common = `Write only the public GitHub reply, in the language of the request. This is read-only: do not edit the issue, code or PR.
 Start with one plain-language sentence answering the question and the next action. Follow explicit limits on scope, length and example count. By default keep the visible body within 400 Chinese characters or 150 English words. Use short bullets, no wide tables, internal status codes, process checklists or repeated summaries.
@@ -8,8 +9,10 @@ Use 1-3 clickable revision-pinned source links for important claims when availab
 
 const tasks = {
   refine: `Preserve the original intent. State the user problem and expected outcome, then 3-5 observable acceptance checks. Prefer one compact example; preserve literal paths and punctuation in inline code. Do not promote proposed implementations to requirements. Label assumptions and ask only genuinely blocking questions.`,
-  analyze: `Explain the likely cause in user terms. Contrast the working and failing paths using the smallest decisive evidence, not a call trace. State any condition that limits the conclusion, one remaining check and a counterexample that would disprove the fix. For authorization changes include a denial case.`,
-  review: `Lead with confirmed blockers and the next action, or say none identified within scope. Separate verified results, unresolved checks and non-blocking suggestions. Compare prior concerns with what the code actually exercises. Missing evidence alone is not a failed test. Never infer a test ran from green CI. Cite the run or job for CI claims. A positive behind_by requires syncing the default branch and validating again even if an earlier base check passed. Do not approve or merge.`,
+  analyze: `Explain the likely cause in user terms. ${storyGuidance}
+Contrast the working and failing paths using the smallest decisive evidence. State any condition that limits the conclusion, one remaining check and a counterexample that would disprove the fix. Reuse the contrasting story where possible. For authorization changes include a denial case.`,
+  review: `Lead with confirmed blockers and the next action, or say none identified within scope. ${storyGuidance}
+Separate verified results, unresolved checks and non-blocking suggestions. Compare prior concerns with what the code actually exercises. Missing evidence alone is not a failed test. Never infer a test ran from green CI. Cite the run or job for CI claims. A positive behind_by requires syncing the default branch and validating again even if an earlier base check passed. Do not approve or merge.`,
 };
 
 async function optional(core, name, read) {

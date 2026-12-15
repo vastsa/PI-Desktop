@@ -151,6 +151,25 @@ test("read-only mentions follow separate short-answer contracts; normal change r
   assert.equal(issue.outputs.stage, "analysis");
 });
 
+test("issue analysis and PR replies explain the user journey without a follow-up request", async () => {
+  const issue = fixture("@pi analyze 为什么能新建却不能继续？");
+  delete issue.context.payload.issue.pull_request;
+  const review = fixture("@pi review 分析这个 PR 做了什么");
+  const analysis = fixture("@pi analyze: explain the change in one example");
+  for (const state of [issue, review, analysis]) {
+    const prompt = await state.prepare();
+    assert.match(prompt, /after the opening answer.*usage story.*visible/i);
+    assert.match(prompt, /reported .*expected behavior/i);
+    assert.match(prompt, /prior behavior .*intended change/i);
+    assert.match(prompt, /contrasting story.*boundary/i);
+    assert.match(prompt, /missing context.*inventing/i);
+    assert.match(prompt, /explicit limits on scope, length and example count/i);
+  }
+  assert.match(review.outputs.pi_args, /Lead with confirmed blockers/);
+  assert.match(issue.outputs.pi_args, /counterexample/);
+  assert.doesNotMatch(await fixture("@pi refine").prepare(), /usage story/);
+});
+
 test("#2780 reports the pinned base gap and distinct Chromium pass and Node skip without quoting logs", async () => {
   const state = fixture();
   state.runs.push({ ...run, id: 50, head_sha: main }, { ...run, id: 51, head_repository: { id: 9 } },

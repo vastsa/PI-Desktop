@@ -15,7 +15,11 @@
   and a submitted review. Rerun the same request; repeat as a non-writer
   and a bot. Try `@pi review:`, `@pi analyze:` and `@pi refine：` on comments and
   reviews. Request one literal Windows path comparison and a brief explanation
-  of an authorization failure. Review a fork with a green historical base
+  of an authorization failure. Without asking for examples, analyze an issue
+  where a user can start a task but cannot resume it with two accounts enabled.
+  Review a proposed fix that must still reject a different account. Compare
+  the automatic summary, then repeat with no usable scenario evidence.
+  Review a fork with a green historical base
   check but a newer main revision, one passing browser test and one skipped
   Node test. Repeat with missing logs, a pending retry and a changed head.
   Change or rename a Windows snap file, starting without the snap
@@ -35,8 +39,14 @@
   PR inspection or code changes. Unauthorized help requests post nothing.
   Punctuated commands get no shell, editing or PR creation. Read-only answers
   lead with a concise conclusion, respect the requested example count and
-  link evidence at the correct revision. Review identifies the base gap as
-  blocking, distinguishes passing from skipped tests and never substitutes
+  link evidence at the correct revision. Analysis, review and the automatic
+  summary put a visible story after the opening answer: a user can start a
+  task but loses access to its context on resume. Distinguish the expected
+  or proposed outcome from verified behavior. Contrast continuing with the
+  original authorized account against refusing a switch to another account.
+  Readers need no code identifiers to follow either case. Missing context is
+  disclosed, not filled in with fictional results. Review identifies the base
+  gap as blocking, distinguishes passing from skipped tests and never substitutes
   stale or absent evidence. Raw logs and test titles do not enter system
   instructions. Neither automatic review nor publication proceeds with
   missing applicable checks or an
