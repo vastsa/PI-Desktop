@@ -256,11 +256,21 @@ try {
     child.once("exit", resolve);
     child.once("error", (error) => { failure ??= error; resolve(); });
   });
-  for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-4000); });
+  // Chromium can emit more than the diagnostic tail between polls on Linux.
+  // Retain the endpoint independently, including when its line spans chunks.
+  let devtoolsOrigin;
+  for (const stream of [child.stdout, child.stderr]) {
+    let partial = "";
+    stream.on("data", chunk => {
+      const text = partial + chunk;
+      devtoolsOrigin ??= /DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)\/devtools\/browser\//i.exec(text)?.[1];
+      partial = text.slice(-128);
+      output = (output + chunk).slice(-4000);
+    });
+  }
   const page = await until("Desktop renderer", async () => {
-    const match = output.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-z-]+)/i);
-    if (!match) return undefined;
-    const targets = await fetch("http://" + new URL(match[1]).host + "/json/list", { signal: AbortSignal.timeout(2000) }).then(r => r.json());
+    if (!devtoolsOrigin) return undefined;
+    const targets = await fetch(`http://${devtoolsOrigin}/json/list`, { signal: AbortSignal.timeout(2000) }).then(r => r.json());
     return targets.find(p => p.type === "page" && p.url.includes("/out/renderer/index.html") && !new URL(p.url).searchParams.has("surface"));
   }, 45_000);
   socket = new WebSocket(page.webSocketDebuggerUrl);
@@ -750,6 +760,10 @@ try {
 
   console.log(`PASS ${APP_VERSION} Desktop, Host, and sidecar (${records.length} loopback requests)`);
 } catch (error) {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    const reason = String(error).split("\n")[0].slice(0, 240).replaceAll("%", "%25").replaceAll("\r", "%0D");
+    console.error(`::error title=Composed workflow E2E::${flow?.name ?? "startup"} (requests: ${records.length}): ${reason}`);
+  }
   console.error(error);
   if (socket?.readyState === WebSocket.OPEN) {
     console.error(await evaluate(`({ title: document.title, ready: document.readyState,
