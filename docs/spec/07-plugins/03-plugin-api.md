@@ -1281,6 +1281,35 @@ sends `Runtime.enable` through `cdp` opts its page into that observable state.
 `BrowserPreview` remains confined to its session's workspace/scratch roots and
 loads independently of renderer mounting.
 
+Element picking (#2393) is a host-owned affordance of the bundled Browser
+chrome, not a `pi.browser` API. Main answers the panel channels
+`browser.pickElement` and `browser.cancelElementPick` only for the
+`pi.browser` chrome view while it holds `browser.cdp`; other plugins' calls
+fall through to the normal panel bridge. A pick runs Chromium inspect mode on
+the visible page only, one at a time. Out-of-process (cross-origin) iframes,
+including nested ones, are auto-attached for the duration of the pick and
+inspected in their own CDP sessions; other auto-attached targets are detached
+at once, and every frame session is detached when the pick ends. A pick ends
+on a click, Escape (page or
+chrome), main-frame navigation, a tab/session switch, hiding or closing the
+page, renderer reload, or a newer pick. A pseudo-element or text node under
+the pointer stands for the element it belongs to. The picked element and its
+descendants are serialized in Main with `<script>` elements and `on*` attributes removed,
+password, hidden, and credential-autocomplete input values redacted, long
+attribute values capped, and markup capped at 100,000 characters. The click is
+the user's choice, so a completed pick is added to the chat at once: Main
+requires the page to still belong to the session it was picked in and relays
+`pi-desktop/composer/event/browserElement` `{ sessionId, markup }` to the main
+window, focusing it. The chrome learns only `{ status: "added" }` or
+`{ status: "cancelled" }` and restores its address bar; a refused add stays in
+the pick bar until closed. The Composer of that session, when it accepts
+input, stores the markup as a pasted `<date>_<time>_<label>.html` file in the
+session scratch and inserts its card at the caret, where the user writes the
+request; otherwise it shows an error toast. The text is an HTML comment header
+(page URL, title, the frame's document URL when the element is inside an
+iframe, selector within that document, accessible role/name) followed by the
+markup.
+
 Full-page `screenshot` captures are proportionally scaled to no more than
 1280×2048 output pixels. Viewport screenshots and raw `Page.captureScreenshot`
 CDP calls retain their existing dimensions.
