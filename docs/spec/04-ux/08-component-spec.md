@@ -304,7 +304,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -806,8 +808,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
@@ -3808,7 +3812,11 @@ reasoning-level control.
   `largePasteThreshold` keeps the browser's native textarea behavior; a paste
   above it is saved as UTF-8 in the session's scratch `pasted/` directory and
   inserts an inline temporary-file token at the paste position (D197, D209,
-  D262, ADR 0059, ADR 0070, ADR 0131)
+  D262, ADR 0059, ADR 0070, ADR 0131). A session bound to a remote workspace,
+  or a home draft that will materialize into one, keeps oversized text-only
+  pastes as plain editor text instead, because its agent file tools run on the
+  remote host and cannot read local scratch; this matches remote sessions,
+  which never stage attachments
 - The Composer `+` button opens one native file picker with no type-choice menu.
   While that picker or its import is in flight, repeated clicks are ignored so
   only one composer picker can be active at a time.
@@ -4057,8 +4065,9 @@ Anatomy:
   as model images, regardless of vision capability (see
   `03-runtime/svg-attachment-input.md`). Removing
   a chip does not delete
-  scratch bytes. A text-only paste longer than `largePasteThreshold` follows
-  the same bounded session bridge with generated `text/plain` UTF-8 bytes,
+  scratch bytes. A text-only paste longer than `largePasteThreshold` (outside
+  remote-workspace sessions, which keep it as plain text) follows the same
+  bounded session bridge with generated `text/plain` UTF-8 bytes,
   inserts a sentinel-backed `pasted-text-*.txt` chip at the original selection,
   and keeps its canonical path mapping in the renderer draft. Clicking the chip
   or activating it with Enter/Space reads the bounded text file, replaces the
@@ -5107,6 +5116,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

@@ -143,9 +143,9 @@ Codex as a visual reference. The identity contract is deliberately small:
   idle hold on the first frame. CSS selects the pair from
   `document.documentElement[data-theme]`; anything other than `light` uses the
   dark artwork. Playback is native to the GIF. There is no random pose
-  selection, JavaScript timer, or hover-driven speed change. Reduced motion
-  swaps the GIF for the matching first-frame PNG without changing the 100px
-  slot.
+  selection, JavaScript timer, or hover-driven speed change. Only a visible,
+  focused window with motion enabled plays the GIF. Otherwise the matching
+  first-frame PNG occupies the same 100px slot.
   `BrandLogo` remains 20px/18px in the expanded/collapsed sidebar and 64px in
   the startup splash. Composer prompt rows do not render a leading brand icon
   in either home or thread-docked mode.
@@ -893,10 +893,14 @@ High-frequency workstation feedback must remain compositor-friendly and bounded:
 Empty composer placeholder guidance is functional and state-aware. Idle home
 and session composers rotate every four seconds through the resolved
 plugin-launcher shortcut, the launcher's purpose, and `/` plus `@` syntax. The
-rotation uses a vertical in/out motion and honors reduced-motion settings; it
-is independent of focus, draft, and IME state. While a turn is running, the
-placeholder shows TTFT and current TPS with a one-second refresh cap; estimated
-TPS is explicitly marked. Copy stays legible on both light and dark composer
+rotation uses a vertical in/out motion and honors reduced-motion settings.
+The four-second cadence is independent of editor focus, draft, and IME state.
+Suspend idle updates when the window loses focus or visibility, during IME
+composition, or when a draft, plugin suggestion or plan revision covers the
+guidance. On return show the current slot, skipping any elapsed slots.
+While a turn is running, the placeholder shows TTFT and current TPS with a
+one-second refresh cap. Estimated TPS is explicitly marked. Copy stays
+legible on both light and dark composer
 plates and remains synchronized with the accessible placeholder value.
 
 Empty chat home keeps the content and composer in separate vertical regions
@@ -930,8 +934,8 @@ model):
 - Empty-home branding stays quiet: the 100px eight-frame mascot GIF is the
   sole animated hero mark. Light and dark themes each use a dedicated asset
   pair. It loops a short wave with an idle hold so the composer remains the
-  primary task surface. Pointer hover does not change the cadence; reduced
-  motion shows the matching still first frame.
+  primary task surface. Hover keeps the same cadence. Inactive windows and
+  reduced motion show the matching still first frame.
 - Night home composer plate styles are **dark-scoped only** (elevated-primary
   `#212121f5` + standard elevation-prominent)
 - Empty draft row keeps **one visible line / 28px optical minimum** so the
@@ -985,7 +989,9 @@ clipboard files and images retain their chip presentation. Word's mixed
 `text/plain` plus generated `image/*` copies selects the text representation
 when the text is not whitespace-only and no file has a native path. That text
 uses the same threshold. Native files, non-image files, and image-only or
-whitespace-plus-image pastes retain their chips.
+whitespace-plus-image pastes retain their chips. Remote sessions and sessions
+bound to a remote workspace never spill text to local scratch: their agent
+reads files on the remote host, so oversized text stays native editor content.
 
 ## 8.2 Composer runtime controls
 
