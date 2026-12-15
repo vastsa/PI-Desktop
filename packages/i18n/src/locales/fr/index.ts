@@ -2335,6 +2335,7 @@ sklm: {
     "sharedPrimaryFolder": "Dossier principal de {{name}}",
     "independentFolderOwner": "Dossier principal de {{name}}, toujours un projet séparé",
     "secondaryFolderIndependentOwner": "{{name}} conserve les conversations de ce dossier : il ne peut donc pas être ajouté comme dossier supplémentaire. Faites-en le dossier principal de ce projet ou choisissez un autre dossier.",
+    "secondaryFolderNeedsPrimaryOwner": "{{name}} utilise ce dossier comme dossier supplémentaire : ses conversations y restent. Faites-en d’abord le dossier principal de ce projet ou choisissez un autre dossier.",
     "sharedSecondaryFolder": "Également utilisé comme dossier supplémentaire par {{names}}",
     "primaryFolderInUse": "{{name}} utilise déjà ce dossier comme dossier principal. Choisissez d’abord un autre dossier principal dans ce projet.",
     "editInstructions": "Instructions du projet",

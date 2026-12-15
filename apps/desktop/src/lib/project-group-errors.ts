@@ -6,10 +6,13 @@ export function localizeProjectGroupError(error: unknown, t: TFunction): unknown
   if (!details || typeof details !== "object") return error;
   const ownerName = "ownerName" in details ? details.ownerName : null;
   if (typeof ownerName !== "string") return error;
-  // An independent project keeps its chats; the folder is refused instead of
-  // being taken over, so the message names no primary-folder remedy.
+  // A folder keeps its chats with the project that owns it, so the message
+  // names that project and the reason picks the matching remedy.
   if ("reason" in details && details.reason === "INDEPENDENT_OWNER") {
     return new Error(t("project.secondaryFolderIndependentOwner", { name: ownerName }));
+  }
+  if ("reason" in details && details.reason === "SECONDARY_WITHOUT_OWNER") {
+    return new Error(t("project.secondaryFolderNeedsPrimaryOwner", { name: ownerName }));
   }
   return new Error(t("project.primaryFolderInUse", { name: ownerName }));
 }

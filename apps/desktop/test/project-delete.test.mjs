@@ -380,6 +380,12 @@ test("delete conflicts distinguish ownership, shared membership and running work
     message({ reason: "INDEPENDENT_OWNER", ownerName: "Alpha" }),
     "project.secondaryFolderIndependentOwner/Alpha",
   );
+  // A folder that is only another project's additional folder has no owner of
+  // its own, so the remedy is to promote it there first.
+  assert.equal(
+    message({ reason: "SECONDARY_WITHOUT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderNeedsPrimaryOwner/Alpha",
+  );
   assert.equal(message({}), "project.deleteRunningBlocked");
   const failure = new Error("offline");
   assert.equal(localizeProjectDeleteError(failure, t), failure);

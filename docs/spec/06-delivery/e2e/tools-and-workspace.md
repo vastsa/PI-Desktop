@@ -587,6 +587,9 @@ journeys cover successful reads, saves and directory browsing.
      folder label, and save. Replace it with the empty folder and save. Open the
      third project's editor, check the label of the folder it borrows, then
      delete the first project and reopen the third project.
+  7. Try to add the older chat's exclusive folder to a second project, then
+     promote that folder to primary in the project that uses it and add it
+     again.
 - **Expected**: The editor names the primary owner and other secondary project.
   The access hint appears while a new secondary folder is pending. It clears
   when the folder is removed or marked primary. The primary conflict names the
@@ -594,7 +597,10 @@ journeys cover successful reads, saves and directory browsing.
   without the access hint. A folder that is still an independent project is
   labeled as that project's primary folder, and saving it as an additional
   folder is refused with a message naming it, while an empty folder saves
-  normally. The shared root permits in-place writes under the
+  normally. A folder another project already uses as an additional folder is
+  refused the same way until it becomes a primary folder, after which both
+  projects register it and the folder keeps the owner's context. The shared root
+  permits in-place writes under the
   session's permission mode, while an unrelated path follows the external-path
   approval flow. The older chat still resolves its sole group's instructions,
   memory, and roots. Search and totals include the shared root, with the chat

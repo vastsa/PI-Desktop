@@ -2335,6 +2335,7 @@ sklm: {
     "sharedPrimaryFolder": "Primärer Ordner von {{name}}",
     "independentFolderOwner": "Primärer Ordner von {{name}}, weiterhin ein eigenes Projekt",
     "secondaryFolderIndependentOwner": "{{name}} besitzt weiterhin die Chats in diesem Ordner, daher kann er nicht als zusätzlicher Ordner hinzugefügt werden. Mach ihn zum primären Ordner dieses Projekts oder wähle einen anderen Ordner.",
+    "secondaryFolderNeedsPrimaryOwner": "{{name}} verwendet diesen Ordner als zusätzlichen Ordner, daher bleiben seine Chats dort. Leg ihn zuerst in diesem Projekt als primären Ordner fest oder wähle einen anderen Ordner.",
     "sharedSecondaryFolder": "Auch als zusätzlicher Ordner von {{names}} verwendet",
     "primaryFolderInUse": "{{name}} verwendet diesen Ordner bereits als primären Ordner. Wähle zuerst einen anderen primären Ordner für dieses Projekt.",
     "editInstructions": "Projektanweisungen",

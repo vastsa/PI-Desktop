@@ -2304,6 +2304,7 @@ export const ptBR = {
     sharedPrimaryFolder: "Pasta principal de {{name}}",
     independentFolderOwner: "Pasta principal de {{name}}, ainda um projeto separado",
     secondaryFolderIndependentOwner: "{{name}} ainda é o projeto desta pasta, então ela não pode ser adicionada como pasta adicional. Torne esta pasta a pasta principal deste projeto ou escolha outra pasta.",
+    secondaryFolderNeedsPrimaryOwner: "{{name}} usa esta pasta como pasta adicional, então as conversas ficam lá. Torne-a primeiro a pasta principal desse projeto ou escolha outra pasta.",
     sharedSecondaryFolder: "Também usada como pasta adicional por {{names}}",
     primaryFolderInUse: "{{name}} já usa esta pasta como principal. Primeiro, escolha outra pasta principal nesse projeto.",
     editInstructions: "Instruções do projeto",

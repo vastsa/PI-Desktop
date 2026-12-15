@@ -303,9 +303,13 @@ type ToolBudgetHealth = {
   A folder that is still its own standalone project and owns chats, memory, or
   scheduled work cannot become an additional root of an existing group: the save
   returns 1008 / `CONFLICT` with `data.reason = "INDEPENDENT_OWNER"` and
-  `data.ownerName`, because that project keeps what it owns. An empty folder can
-  still be shared, and creating a group from several folders and upgrading a
-  standalone project into a group remain the explicit merge path.
+  `data.ownerName`, because that project keeps what it owns. A folder that is only
+  another group's additional root and owns chats, memory, or scheduled work is
+  refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
+  registering it again would leave it without an owner; it must become a primary
+  folder first. An empty folder can still be shared, and creating a group from
+  several folders and upgrading a standalone project into a group remain the
+  explicit merge path.
   Detached roots keep their sessions. Unused detached paths are suppressed
   as legacy projections. When the old root no longer exists on disk, replacing
   the only root of a legacy or stored single-root group instead relocates its

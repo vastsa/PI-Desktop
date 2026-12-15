@@ -66,18 +66,24 @@ still uses. This reuses the existing per-root containment checks and the stored
 group records without changing the database schema.
 
 Ownership can only be shared when a stored group already holds the folder as its
-primary root. A folder that is still its own standalone project and owns chats,
-memory, or scheduled work has no stored group record that could assert that
-ownership, so registering it as another project's additional root is refused
-with `CONFLICT` / `INDEPENDENT_OWNER` naming that project. An empty folder owns
-nothing and can still be shared. Creating a group from several folders, and
-upgrading a standalone project into a group, remain the explicit merge path and
-still absorb the selected project's chats.
+primary root. A folder that owns chats, memory, or scheduled work but has no
+stored owner — a standalone project, or a folder that is only another group's
+additional root — is refused as another project's additional root with
+`CONFLICT` naming the project it belongs to: `INDEPENDENT_OWNER` or
+`SECONDARY_WITHOUT_OWNER`. An empty folder owns nothing and can still be shared.
+Creating a group from several folders, and upgrading a standalone project into a
+group, remain the explicit merge path and still absorb the selected project's
+chats.
 
 Deleting the primary owner deletes its own chats, memory, and project record.
 The shared folder stays with every group that registers it and resolves its
-group context to a sole remaining member. Two spellings of one folder are one
-owner: ownership, membership, and deletion compare an identity key built from the
-stored spelling, with a Windows case fold only for a spelling that does not
-resolve right now (an offline drive or share), so two case-distinct directories
-stay two projects and the stored spelling is never rewritten.
+group context to a sole remaining member. A folder registered by several groups
+with no primary owner carries no session context and attributes no chats: no
+borrower lists them, while counts and search still see the folder. The host
+refuses to create that state for a folder that owns data, so it only describes
+records saved before this rule, and the folder has to become a primary folder to
+regain context. Two spellings of one folder are one owner: ownership, membership,
+and deletion compare an identity key built from the stored spelling, with a
+Windows case fold only for a spelling that does not resolve right now (an offline
+drive or share), so two case-distinct directories stay two projects and the
+stored spelling is never rewritten.

@@ -2348,6 +2348,7 @@ sklm: {
     sharedPrimaryFolder: "{{name}}의 기본 폴더",
     independentFolderOwner: "{{name}}의 기본 폴더, 여전히 별도 프로젝트",
     secondaryFolderIndependentOwner: "{{name}}이(가) 이 폴더의 대화를 계속 소유하므로 추가 폴더로 넣을 수 없습니다. 이 폴더를 이 프로젝트의 기본 폴더로 지정하거나 다른 폴더를 선택하세요.",
+    secondaryFolderNeedsPrimaryOwner: "{{name}}이(가) 이 폴더를 추가 폴더로 사용하고 있어 대화가 그곳에 남습니다. 먼저 해당 프로젝트에서 이 폴더를 기본 폴더로 지정하거나 다른 폴더를 선택하세요.",
     sharedSecondaryFolder: "{{names}}에서도 추가 폴더로 사용 중",
     primaryFolderInUse: "{{name}}에서 이미 이 폴더를 기본 폴더로 사용 중입니다. 먼저 해당 프로젝트에서 다른 기본 폴더를 선택하세요.",
     editInstructions: "프로젝트 지침",

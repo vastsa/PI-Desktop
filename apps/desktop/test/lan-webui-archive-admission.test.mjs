@@ -146,3 +146,17 @@ test("shared roots follow the primary project for listing, admission and archive
   owner.roots.push({ ...borrower.roots[1], position: 1 });
   assert.equal((await phone.request("GET", "/v1/sessions/s-b1")).status, 404);
 });
+
+test("a folder two projects share without an owner attributes no chats", async (t) => {
+  const { phone, groups, sessionIn } = await setup(t);
+  const beta = groups.find((group) => group.id === "g-b");
+  // `/work/b2` now belongs to two projects and to no primary owner, the state
+  // the Host refuses to create with chats and older data can still hold.
+  groups.push({
+    id: "g-c", name: "Gamma", primaryPath: "/work/c", pinned: false, lastOpenedAt: 0, createdAt: 0, updatedAt: 0,
+    roots: [{ path: "/work/c", name: "c", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }],
+  });
+  assert.equal(await sessionIn(beta.id, "s-b1"), undefined);
+  assert.equal(await sessionIn("g-c", "s-b1"), undefined);
+  assert.equal((await phone.request("GET", "/v1/sessions/s-b1")).status, 404);
+});

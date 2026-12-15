@@ -194,3 +194,47 @@ test("a shared root contributes to search and counts while its owner keeps the s
     assert.deepEqual(displayedProjectSessions(sessions, borrowerItem, "", borrowed).displayed, []);
   }
 });
+
+test("a folder two projects share without an owner keeps its chats out of both cards", () => {
+  // The Host refuses to create this state with chats, so it only describes data
+  // saved before that rule: the folder has no primary owner, so neither group's
+  // card claims its sessions while counts and search still see the folder.
+  const first = {
+    id: "first", name: "First", primaryPath: "/first", lastOpenedAt: 0,
+    roots: [
+      { path: "/first", name: "First", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const second = {
+    id: "second", name: "Second", primaryPath: "/second", lastOpenedAt: 0,
+    roots: [
+      { path: "/second", name: "Second", position: 0 },
+      { path: "/shared", name: "Shared", position: 1 },
+    ],
+  };
+  const durableProjects = [first, second];
+  const sessions = [{ id: "s1", title: "Ownerless conversation", projectPath: "/shared" }];
+  const items = buildProjectIndex({
+    durableProjects, recents: [], sessionProjects: [{ path: "/shared", name: "Shared", updatedAt: 10 }],
+    projectMeta: {},
+  });
+  const groupItems = items.filter((item) => !item.legacy);
+  assert.equal(groupItems.length, 2);
+  for (const item of groupItems) {
+    const owned = projectDeletionPaths(item, durableProjects);
+    assert.equal(owned.has("/shared"), false);
+    assert.deepEqual(displayedProjectSessions(sessions, item, "", owned).displayed, []);
+  }
+  // The chats stay reachable through the standalone row the folder itself gets,
+  // so an ownerless shared folder never hides a conversation completely.
+  const standalone = items.find((item) => item.legacy);
+  assert.equal(standalone.path, "/shared");
+  assert.deepEqual(
+    displayedProjectSessions(sessions, standalone, "", projectDeletionPaths(standalone, durableProjects))
+      .displayed,
+    sessions,
+  );
+  assert.equal(countProjectSessions(items, sessions).get("/first"), 1);
+  assert.equal(filterArchiveItems(items, sessions, "Ownerless").length, 3);
+});

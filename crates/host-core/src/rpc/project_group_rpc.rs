@@ -16,14 +16,14 @@ pub(super) fn group_error(error: anyhow::Error) -> JsonRpcError {
         };
     }
     if let Some(conflict) = error.downcast_ref::<crate::db::ProjectFolderOwnerConflict>() {
-        // The folder is still its own project, so it keeps its chats; the UI
-        // names that project instead of a primary-folder conflict.
+        // The folder keeps its chats with the project that owns it, so the UI
+        // names that project and the reason picks the matching remedy.
         return JsonRpcError {
             code: 1008,
             message: error.to_string(),
             data: Some(json!({
                 "errorCode": "CONFLICT",
-                "reason": "INDEPENDENT_OWNER",
+                "reason": conflict.reason,
                 "ownerName": conflict.owner_name,
             })),
         };

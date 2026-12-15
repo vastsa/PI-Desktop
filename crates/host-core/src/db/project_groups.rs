@@ -23,17 +23,20 @@ pub(crate) struct ProjectPrimaryConflict {
     pub path: String,
 }
 
-/// A folder that is still its own standalone project keeps its chats,
-/// instructions, and memory. A standalone project has no stored group record
-/// that asserts that ownership, so registering the folder as another project's
-/// additional folder would silently move those chats into the borrower. The
-/// edit is refused instead: the folder must stay its own project or become the
-/// primary folder of the project that wants it.
+/// A folder that already owns chats, memory, or scheduled work keeps them with
+/// the project that owns it. Registering it as another project's additional
+/// folder would either move that work into the borrower or leave the folder with
+/// no owner at all, so the edit is refused and the UI names the owning project.
 #[derive(Debug, thiserror::Error)]
-#[error("folder is still the project {owner_name} with its own chats: {path}")]
+#[error("folder still belongs to project {owner_name}: {path}")]
 pub(crate) struct ProjectFolderOwnerConflict {
     pub owner_name: String,
     pub path: String,
+    /// `INDEPENDENT_OWNER` when the folder is still its own standalone project,
+    /// `SECONDARY_WITHOUT_OWNER` when it is only another project's additional
+    /// root. Each names a different remedy, so the wire reason distinguishes
+    /// them.
+    pub reason: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -333,13 +336,17 @@ impl Database {
     }
 
     /// Additional folders added to an existing project never take chats away
-    /// from the project that owns them.
+    /// from the project that owns them, and never leave a folder's chats without
+    /// an owner.
     ///
-    /// A stored group keeps its primary folder even when another group borrows
-    /// it, but a standalone project has no stored record asserting ownership, so
-    /// registering its folder as another project's additional root would move
-    /// its chats, memory, and scheduled work into that project. Creating or
-    /// upgrading a group from several folders stays the explicit merge path.
+    /// Sharing a folder a stored group holds as its primary root is the real
+    /// sharing case: that owner keeps the chats. A standalone project, or a
+    /// folder that is only another group's additional root, has no stored owner
+    /// to fall back on, so registering it here would either move its chats into
+    /// this project or make the folder a member of several groups with no owner
+    /// at all. Both are refused; the folder has to become a primary folder
+    /// first. Creating or upgrading a group from several folders stays the
+    /// explicit merge path.
     fn ensure_added_roots_keep_their_owner(
         &self,
         current: &ProjectGroupRecord,
@@ -368,13 +375,19 @@ impl Database {
             let Some(owner) = Self::primary_or_unique_member_group(groups, path)? else {
                 continue;
             };
-            if owner.legacy {
-                return Err(ProjectFolderOwnerConflict {
-                    owner_name: owner.name.clone(),
-                    path: path.clone(),
-                }
-                .into());
+            let reason = if owner.legacy {
+                "INDEPENDENT_OWNER"
+            } else if project_path_key(&owner.primary_path) == key {
+                continue;
+            } else {
+                "SECONDARY_WITHOUT_OWNER"
+            };
+            return Err(ProjectFolderOwnerConflict {
+                owner_name: owner.name.clone(),
+                path: path.clone(),
+                reason,
             }
+            .into());
         }
         Ok(())
     }

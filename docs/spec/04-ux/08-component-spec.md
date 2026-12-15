@@ -659,7 +659,9 @@ visually distinct from list content.
   serves as another project's primary. A folder that is still its own standalone
   project with chats, memory, or scheduled work keeps them: its row is labeled as
   that project's primary folder, and saving it as an additional folder is refused
-  with a message naming it, while an empty folder saves normally.
+  with a message naming it, while an empty folder saves normally. The same
+  refusal covers a folder another project already uses as an additional folder:
+  it has no primary owner of its own, so it must be promoted there first.
   Edit rows show other projects that
   register the folder. Before saving a new local secondary folder, the create
   and edit dialogs explain that project sessions can read and write there under

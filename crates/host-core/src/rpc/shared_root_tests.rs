@@ -207,3 +207,75 @@ async fn deleting_a_shared_root_owner_removes_its_chats_and_keeps_the_borrower()
     assert!(ids.contains(&borrower_session));
     assert!(!ids.contains(&owner_session));
 }
+
+#[tokio::test]
+async fn a_folder_another_project_uses_as_an_additional_folder_needs_a_primary_owner_first() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "first", "shared"]);
+    let [borrower, first, shared] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    // The first project uses the folder as an additional root and it owns a chat.
+    let first_group = call(
+        "project.group.create",
+        json!({ "name": "First", "folders": [first, shared] }),
+    )
+    .await
+    .unwrap();
+    let first_id = first_group["group"]["id"].as_str().unwrap().to_string();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, shared);
+    }
+    let second = call(
+        "project.group.create",
+        json!({ "name": "Second", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let second_id = second["group"]["id"].as_str().unwrap().to_string();
+
+    // Sharing it now would leave that chat a member of two projects with no
+    // owner, so the save is refused and nothing changes.
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": second_id, "name": "Second", "folders": [borrower, shared] }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SECONDARY_WITHOUT_OWNER");
+    assert_eq!(details["ownerName"], "First");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let second_group = listed
+        .iter()
+        .find(|group| group["id"] == json!(second_id))
+        .expect("the refused save changed nothing");
+    assert_eq!(second_group["roots"].as_array().unwrap().len(), 1);
+
+    // Promoting the folder to the first project's primary folder gives it an
+    // owner, and the same save then shares it.
+    call(
+        "project.group.update",
+        json!({ "groupId": first_id, "name": "First", "folders": [first, shared], "primary": shared }),
+    )
+    .await
+    .expect("an additional folder can be promoted to primary");
+    call(
+        "project.group.update",
+        json!({ "groupId": second_id, "name": "Second", "folders": [borrower, shared] }),
+    )
+    .await
+    .expect("a stored primary owner can be shared");
+    let context = call("project.group.context", json!({ "path": shared }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(first_id));
+}
