@@ -28,6 +28,7 @@ window.setInterval = (callback, delay) => {
   intervals.set(id, { callback, delay });
   return id;
 };
+window.clearInterval = (id) => intervals.delete(id);
 window.advanceClock = (milliseconds) => { clock += milliseconds; };
 window.fireIntervals = (delay) => {
   let fired = 0;
@@ -90,6 +91,7 @@ function ComposerProbe() {
   const view = useComposerPlaceholder({
     activeSessionId,
     running,
+    allowIdleRotation: true,
     messages,
     waitingForFirstResponse: running && messages.every((message) => message.role === "user"),
   });
@@ -108,6 +110,70 @@ function ComposerProbe() {
     readOnly: true,
     value: "",
   });
+}
+
+// Exercise the idle timer with a controlled clock in the same Electron renderer.
+function checkIdleGuidance() {
+  let now = 0;
+  let focused = true;
+  let hidden = false;
+  Object.defineProperty(performance, "now", { value: () => now });
+  Object.defineProperty(document, "hasFocus", { value: () => focused });
+  Object.defineProperty(document, "hidden", { get: () => hidden });
+  const timeouts = new Map();
+  window.setTimeout = (callback, delay) => {
+    const id = ++nextInterval;
+    timeouts.set(id, { callback, at: now + delay });
+    return id;
+  };
+  window.clearTimeout = (id) => timeouts.delete(id);
+  const root = createRoot(document.getElementById("root"));
+  function Hint({ visible }) {
+    const { compactIndex } = useComposerPlaceholder({
+      activeSessionId: null, running: false, messages: [], waitingForFirstResponse: false,
+      allowIdleRotation: visible,
+    });
+    return String(compactIndex);
+  }
+  const render = (visible) => flushSync(() => root.render(React.createElement(Hint, { visible })));
+  const expectHint = (index, next) => {
+    const text = document.getElementById("root").textContent;
+    const due = [...timeouts.values()].map(timer => timer.at);
+    if (text !== String(index) || intervals.size || due.length !== next.length || due[0] !== next[0]) {
+      throw new Error("unexpected hint or scheduled work: " + JSON.stringify({ now, text, due, intervals: intervals.size }));
+    }
+  };
+  render(true);
+  expectHint(0, [4000]);
+  focused = false;
+  window.dispatchEvent(new Event("blur"));
+  expectHint(0, []);
+  hidden = true;
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+  expectHint(0, []);
+  now = 10500;
+  hidden = false;
+  flushSync(() => document.dispatchEvent(new Event("visibilitychange")));
+  expectHint(2, [12000]);
+  hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expectHint(2, []);
+  hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  now = 12000;
+  const [id, timer] = timeouts.entries().next().value;
+  timeouts.delete(id);
+  flushSync(() => timer.callback());
+  expectHint(0, [16000]);
+  render(false);
+  expectHint(0, []);
+  now = 16500;
+  render(true);
+  expectHint(1, [20000]);
+  root.unmount();
+  window.dispatchEvent(new Event("focus"));
+  if (timeouts.size) throw new Error("hint work survived unmount");
 }
 
 store.setState({ activeSessionId: "session-a", messages: [user("session-a")], isRunning: true });
@@ -159,12 +225,13 @@ window.composerMetricsProbe = async () => {
   if (value() !== "") throw new Error("metrics survived turn completion: " + value());
 
   rootNode.unmount();
+  checkIdleGuidance();
   window.restoreIntervals();
   return { passed: true };
 };
 `;
 
-test("composer metrics render Host events, throttle TPS, and clear across session lifecycle", {
+test("composer skips hidden idle updates, preserves hint cadence and samples active turns", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "pi-composer-metrics-"));

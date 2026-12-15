@@ -744,21 +744,21 @@
   user-select: none;
 }
 
-:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
-:root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
-  display: block;
+@media (prefers-reduced-motion: no-preference) {
+  .home-mascot-logo[data-active="true"] {
+    --mascot-motion-display: block;
+    --mascot-still-display: none;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
-  :root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
-    display: none;
-  }
+:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
+:root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
+  display: var(--mascot-motion-display, none);
+}
 
-  :root:not([data-theme="light"]) .home-mascot-logo .home-mascot-still.home-mascot-dark,
-  :root[data-theme="light"] .home-mascot-logo .home-mascot-still.home-mascot-light {
-    display: block;
-  }
+:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-still.home-mascot-dark,
+:root[data-theme="light"] .home-mascot-logo .home-mascot-still.home-mascot-light {
+  display: var(--mascot-still-display, block);
 }
 
 .empty-hero h1 {
