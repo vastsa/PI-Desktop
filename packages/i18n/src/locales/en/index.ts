@@ -3394,7 +3394,7 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     captureDesc: "Screenshots of the window being operated may be saved in the conversation.",
     captureA11yOnly: "Accessibility only",
     captureWithPixels: "Accessibility and screenshots",
-    stepsLeft: "{{count}} steps left",
+    stepsLeft: "Actions left: {{count}}",
     stop: "Stop",
   },
   liveVoice: {

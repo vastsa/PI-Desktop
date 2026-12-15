@@ -20,6 +20,7 @@ export const COMPUTER_ACTION_KINDS: readonly ComputerActionKind[] = [
   "click",
   "double_click",
   "right_click",
+  "long_press",
   "set_value",
   "press_keys",
   "scroll",
@@ -133,6 +134,9 @@ export function parseLoopAnswer(text: string): AnswerParse {
     return reject("unknown action kind");
   }
   const action: ComputerAction = { kind: actionKind as ComputerActionKind };
+  if (action.kind === "long_press" && Object.keys(body).some((key) => key !== "kind" && key !== "uid")) {
+    return reject("long_press accepts only an element id");
+  }
 
   if (body.uid !== undefined) {
     const uid = boundedString(body.uid, 256);
@@ -214,12 +218,18 @@ export function validateAnswerAction(
   inspection: ComputerInspection,
 ): ValidationResult {
   if (inspection.secureInput) return { ok: false, reason: "secure input is active" };
+  if (action.kind === "long_press" && (!action.uid || action.point)) {
+    return { ok: false, reason: "long_press requires an element, not a point" };
+  }
   const next: ComputerAction = { ...action };
   let node: ComputerNode | undefined;
   if (action.uid) {
     node = inspection.nodes.find((candidate) => candidate.uid === action.uid);
     if (!node) return { ok: false, reason: "the element is not in the current observation" };
     if (!node.enabled) return { ok: false, reason: "the element is disabled" };
+    if (action.kind === "long_press" && (!node.bounds || node.bounds.width <= 0 || node.bounds.height <= 0)) {
+      return { ok: false, reason: "long_press requires a measured element" };
+    }
     if (action.kind === "set_value") {
       if (!node.hasValue) return { ok: false, reason: "the element holds no value" };
     } else if (action.kind !== "press_keys" && !node.actions.includes(action.kind)) {

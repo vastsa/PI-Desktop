@@ -3379,7 +3379,7 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
     captureDesc: "Screenshots of the window being operated may be saved in the conversation.",
     captureA11yOnly: "Accessibility only",
     captureWithPixels: "Accessibility and screenshots",
-    stepsLeft: "{{count}} steps left",
+    stepsLeft: "남은 작업: {{count}}회",
     stop: "Stop",
   },
   liveVoice: {

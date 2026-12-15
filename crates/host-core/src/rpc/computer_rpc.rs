@@ -27,6 +27,18 @@ fn invalid(message: &str) -> JsonRpcError {
     rpc_err(1002, message.to_string(), "INVALID_PARAMS")
 }
 
+fn parse_action(value: &Value) -> Result<Action, JsonRpcError> {
+    if value.get("kind").and_then(Value::as_str) == Some("long_press")
+        && value
+            .as_object()
+            .is_some_and(|body| body.keys().any(|key| key != "kind" && key != "uid"))
+    {
+        return Err(invalid("long_press accepts only an element id"));
+    }
+    serde_json::from_value(value.clone())
+        .map_err(|error| invalid(&format!("action is invalid: {error}")))
+}
+
 /// Computer use is an Agent-mode capability (ADR mode-definitions): the
 /// Host refuses it for any other persisted session mode, whatever the
 /// caller claims.
@@ -188,6 +200,7 @@ pub(crate) async fn handle(
                 }
                 st.computer_stopped_at = None;
             }
+            st.computer_press.ensure_idle().map_err(refusal_err)?;
             let grant = policy::create_grant(
                 desktop.as_ref(),
                 st.computer_grant.as_ref(),
@@ -242,6 +255,7 @@ pub(crate) async fn handle(
 
         "computer.grantRevoke" => {
             let mut st = state.lock().await;
+            st.computer_press.cancel();
             let reason = string_param(&params, "reason").unwrap_or_else(|| "user".into());
             if reason == "user" {
                 // Recorded even when there is nothing to revoke: Stop has to
@@ -294,6 +308,7 @@ pub(crate) async fn handle(
             let now = Instant::now();
             let denylist = denylist_from_settings(&state).await;
             let mut st = state.lock().await;
+            st.computer_press.ensure_idle().map_err(refusal_err)?;
             let grant = policy::usable_grant(
                 st.computer_grant.as_mut(),
                 &grant_id,
@@ -335,17 +350,18 @@ pub(crate) async fn handle(
             let expected_revision = params
                 .get("expectedRevision")
                 .and_then(Value::as_u64)
-                .map(|value| value as u32);
-            let action: Action = serde_json::from_value(
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|_| invalid("expectedRevision exceeds the revision range"))?;
+            let action = parse_action(
                 params
                     .get("action")
-                    .cloned()
                     .ok_or_else(|| invalid("action is required"))?,
-            )
-            .map_err(|error| invalid(&format!("action is invalid: {error}")))?;
+            )?;
             let now = Instant::now();
             let denylist = denylist_from_settings(&state).await;
             let mut st = state.lock().await;
+            st.computer_press.ensure_idle().map_err(refusal_err)?;
             if let Some(owner) = st
                 .computer_grant
                 .as_ref()
@@ -371,7 +387,19 @@ pub(crate) async fn handle(
                 now,
             );
             match result {
-                Ok(outcome) => {
+                Ok((outcome, hold)) => {
+                    if outcome.remaining_budget == 0 {
+                        st.computer_grant = None;
+                    }
+                    let completion = if let Some(press) = hold {
+                        st.computer_press.track(&press);
+                        drop(st);
+                        let result = press.finish().await;
+                        st = state.lock().await;
+                        result
+                    } else {
+                        Ok(())
+                    };
                     // The audit line records identity and shape, never content:
                     // typed text appears as a length, and no pixels are stored.
                     audit_computer(
@@ -388,8 +416,14 @@ pub(crate) async fn handle(
                             "remainingBudget": outcome.remaining_budget,
                         }),
                     );
-                    if outcome.remaining_budget == 0 {
-                        st.computer_grant = None;
+                    if let Err(refusal) = completion {
+                        audit_computer(
+                            &st,
+                            "computer.act.interrupted",
+                            Some(&owner),
+                            json!({ "grantId": grant_id, "action": "long_press", "code": refusal.code() }),
+                        );
+                        return Err(refusal_err(refusal));
                     }
                     Ok(serde_json::to_value(outcome)
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?)
@@ -421,5 +455,33 @@ pub(crate) async fn handle(
             format!("method not found: {method}"),
             "NOT_FOUND",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_press_rejects_extra_input_fields_before_deserialization() {
+        let action = json!({ "kind": "long_press", "uid": "1#abc" });
+        assert_eq!(
+            parse_action(&action).unwrap().kind,
+            Some(computer::ActionKind::LongPress)
+        );
+        for key in [
+            "durationMs",
+            "button",
+            "keys",
+            "point",
+            "basis",
+            "text",
+            "option",
+            "scroll",
+        ] {
+            let mut invalid = action.clone();
+            invalid[key] = json!(9000);
+            assert!(parse_action(&invalid).is_err(), "accepted {key}");
+        }
     }
 }
