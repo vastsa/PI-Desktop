@@ -309,6 +309,7 @@ export const zhCN = {
     sessionMovedToTemporary: "已移出项目",
     moveRunningSessionBlocked: "请先停止运行中的会话，再移动它。",
 deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
+sessionDeleteNotPersisted: "这个会话已不在宿主列表里，没有删除任何内容。",
     moveSessionUnavailable: "该会话无法移动到目标项目。",
     dropFolderToAddProject: "拖入文件夹即可添加为项目。",
     dismissFolderDrop: "关闭",

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   INITIAL_VISIBLE_SESSION_COUNT,
   buildProjectIndex,
+  countProjectSessions,
   displayedProjectSessions,
   filterArchiveItems,
   groupArchiveRows,
@@ -157,4 +158,60 @@ test("one row click opens that row's card and closes the open one", () => {
   // missing: the click re-selected the row and the card stayed up.
   assert.equal(nextArchiveOpenPath("/a", "/a"), null);
   assert.equal(nextArchiveOpenPath(null, "/a"), "/a");
+});
+
+test("the archive counts a project's sessions exactly as the sidebar groups them", () => {
+  const project = {
+    path: "/repo",
+    name: "repo",
+    openedAt: 1,
+    groupId: "g",
+    roots: [{ path: "/repo", name: "repo", position: 0 }],
+    legacy: false,
+  };
+  const sessions = [
+    {
+      id: "local-1",
+      title: "Local work",
+      projectPath: "/repo",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      source: "desktop",
+    },
+    // A remote Host's session is never a row of this local project: the
+    // sidebar refuses to group it, so deleting every sidebar row left the
+    // archive count unchanged and the two surfaces disagreed.
+    {
+      id: "remote:abc",
+      title: "Remote work",
+      projectPath: "/repo",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+      source: "remote",
+    },
+    {
+      id: "remote:def",
+      title: "Remote work without a source tag",
+      projectPath: "/repo",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-04T00:00:00.000Z",
+    },
+  ];
+
+  assert.equal(sessionMatchesIndexProject(sessions[0], project), true);
+  assert.equal(sessionMatchesIndexProject(sessions[1], project), false);
+  // The id prefix alone identifies a remote session, so an inventory entry
+  // that arrives without `source` cannot slip back into the count.
+  assert.equal(sessionMatchesIndexProject(sessions[2], project), false);
+
+  assert.equal(countProjectSessions([project], sessions).get("/repo"), 1);
+  assert.deepEqual(
+    displayedProjectSessions(sessions, project, "").related.map((session) => session.id),
+    ["local-1"],
+  );
+  // A remote-only session title must not keep the project in a search result.
+  assert.deepEqual(
+    filterArchiveItems([project], sessions, "Remote work").map((item) => item.path),
+    [],
+  );
 });

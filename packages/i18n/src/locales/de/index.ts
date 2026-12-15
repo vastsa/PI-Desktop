@@ -307,6 +307,7 @@ export const de = {
     "sessionMovedToTemporary": "Aus dem Projekt entfernt",
     "moveRunningSessionBlocked": "Beende zuerst die laufende Sitzung.",
     "deleteRunningSessionBlocked": "Beenden Sie die laufende Sitzung, bevor Sie sie löschen.",
+    "sessionDeleteNotPersisted": "Diese Sitzung ist nicht mehr im Host-Bestand. Es wurde nichts gelöscht.",
     "moveSessionUnavailable": "Diese Sitzung kann nicht in dieses Projekt verschoben werden.",
     "dropFolderToAddProject": "Ordner ablegen, um ihn als Projekt hinzuzufügen.",
     "dismissFolderDrop": "Schließen",

@@ -306,6 +306,7 @@ export const ptBR = {
     sessionMovedToTemporary: "Removido do projeto",
     moveRunningSessionBlocked: "Interrompa a sessão em execução antes de movê-la.",
     deleteRunningSessionBlocked: "Encerre a sessão em execução antes de excluí-la.",
+    sessionDeleteNotPersisted: "Esta sessão não está mais no inventário do host. Nada foi excluído.",
     moveSessionUnavailable: "Esta sessão não pode ser movida para esse projeto.",
     dropFolderToAddProject: "Solte uma pasta para adicioná-la como projeto.",
     dismissFolderDrop: "Dispensar",

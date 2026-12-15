@@ -309,6 +309,7 @@ export const zhTW = {
     sessionMovedToTemporary: "已移出專案",
     moveRunningSessionBlocked: "請先停止執行中的工作階段，再移動它。",
 deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
+sessionDeleteNotPersisted: "這個會話已不在宿主清單裡，沒有刪除任何內容。",
     moveSessionUnavailable: "此工作階段無法移動到目標專案。",
     dropFolderToAddProject: "拖入資料夾即可新增為專案。",
     dismissFolderDrop: "關閉",

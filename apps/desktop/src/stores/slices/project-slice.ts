@@ -218,6 +218,12 @@ function clearLocalSessionState(
       planCheckpoints,
       sessionCompactions,
       sessionHistory,
+      // Reading ranges and host Todo snapshots are keyed by session too: a
+      // leftover range would paint an already-deleted transcript, and a
+      // leftover snapshot would answer a reused id with the previous run's
+      // list. `releaseSessionPane` above only covers the pane projection.
+      transcriptViews: withoutRecordKey(state.transcriptViews, id),
+      sessionTodos: withoutRecordKey(state.sessionTodos, id),
       navStack,
       navIndex: Math.min(state.navIndex, navStack.length - 1),
     };
@@ -585,8 +591,9 @@ export function createProjectSlice({
 
     deleteSession: async (id) => {
       if (!id) return;
+      let result: { ok?: boolean } | undefined;
       try {
-        await api.deleteSession(id);
+        result = await api.deleteSession(id);
       } catch (error) {
         // The main-side running guard is the backstop for races the sidebar's
         // pre-check cannot see (issue #2291); surface it translated instead
@@ -596,6 +603,14 @@ export function createProjectSlice({
           return;
         }
         throw error;
+      }
+      // The host answers `{ ok: false }` when it holds no such row. Dropping
+      // local state on that answer is what makes a session look deleted and
+      // then reappear on the next inventory refresh, leaving the project
+      // archive showing a count the sidebar already reduced.
+      if (result?.ok === false) {
+        get().showToast(i18n.t("nav.sessionDeleteNotPersisted"), { variant: "warning" });
+        return;
       }
       void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
         .catch((error) => get().showToast(String(error), { variant: "error" }));

@@ -316,6 +316,7 @@ export const tr = {
     sessionMovedToTemporary: "Projeden çıkarıldı",
     moveRunningSessionBlocked: "Taşımadan önce çalışan oturumu durdurun.",
     deleteRunningSessionBlocked: "Silmeden önce çalışan oturumu durdurun.",
+    sessionDeleteNotPersisted: "Bu oturum artık ana makine envanterinde değil. Hiçbir şey silinmedi.",
     moveSessionUnavailable: "Bu oturum o projeye taşınamaz.",
     dropFolderToAddProject: "Proje olarak eklemek için bir klasör bırakın.",
     dismissFolderDrop: "Kapat",

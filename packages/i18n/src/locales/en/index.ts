@@ -314,6 +314,7 @@ export const en = {
     sessionMovedToTemporary: "Moved out of the project",
     moveRunningSessionBlocked: "Stop the running session before moving it.",
 deleteRunningSessionBlocked: "Stop the running session before deleting it.",
+sessionDeleteNotPersisted: "This session is no longer in the host inventory. Nothing was deleted.",
     moveSessionUnavailable: "This session cannot move to that project.",
     dropFolderToAddProject: "Drop a folder to add it as a project.",
     dismissFolderDrop: "Dismiss",
