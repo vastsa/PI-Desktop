@@ -45,7 +45,10 @@ journeys cover successful reads, saves and directory browsing.
   It drives real parent/delegate pi loops through the real Host: independent
   read dispatch, ordered results, prompt isolation, mixed Read/Write dispatch,
   a successful real-tag Edit, differently named hard-link Read/Write in both
-  source orders, individual review rollback and simultaneous ask-mode approvals.
+  source orders, individual review rollback, an all-Read batch whose provider
+  tool-call ids are 458-byte Responses-style composites (registered and
+  executed, not rejected by the Host id budget) and simultaneous ask-mode
+  approvals.
   File symbolic links run where the OS grants creation; otherwise record an
   explicit skip and retain hard-link coverage. This is dispatch/content evidence,
   not a production throughput or Electron UI measurement.
@@ -1758,6 +1761,8 @@ journeys cover successful reads, saves and directory browsing.
      is no longer dispatched.
   6. Delete the owning session and confirm its temporary paste files are
      removed.
+  7. Open a local-agent session on a remote (SSH) workspace and, separately, a
+     home draft on that workspace. Paste text above the threshold in each.
 - **Expected**:
   - The threshold is persisted as an AI default, defaults to 600 on older
     settings, and accepts only integer values from 1 through 1,000,000.
@@ -1774,6 +1779,9 @@ journeys cover successful reads, saves and directory browsing.
     Removing the chip removes that mapping.
   - Session switching, project switching, unanswered Stop restoration, and
     session deletion respect the existing session ownership and cleanup rules.
+  - In a remote-workspace session or home draft the oversized text is inserted
+    as plain editor text, no `pasted-text-*.txt` chip or local scratch file is
+    created, and the sent prompt contains no local scratch path.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/07-ui-design-system.md` §8.1, `04-ux/08-component-spec.md` §11.7–11.8,
   `04-ux/09-interaction-patterns.md` §8a,
@@ -1784,7 +1792,8 @@ journeys cover successful reads, saves and directory browsing.
   F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`composer-trigger.test.ts`,
-  `apps/desktop/test/composer-paste-files.test.mjs`); full UI journey Draft
+  `apps/desktop/test/composer-paste-files.test.mjs`,
+  `apps/desktop/test/composer-directory-paste.test.mjs`); full UI journey Draft
   (run only in a capable environment when this surface changes)
 
 ## E2E-153: The vendored file manager replaces the built-in Files tool
@@ -3020,13 +3029,16 @@ session data is used.
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
 - Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
-  run a script that reads a file, calls a never-activated on-demand tool, lists
-  models and requests a sub-model completion. Activate a plugin tool with
+  run a script that uses `api()` to inspect a callable file tool and an
+  unavailable control tool, then reads a file. Run a script that calls a
+  never-activated on-demand tool, lists models and requests a sub-model
+  completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
   whose nested Bash call is held by Host. Replay a transcript that contains a
   nested row. Toggle the Settings switch.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
-  only; the inactive tool is absent from the sandbox; Host denial rejects inside
+  only. `api()` shows the callable tool's signature and excludes the
+  unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
   the script; Stop sends `tools.abort` for the nested call; only the script
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows

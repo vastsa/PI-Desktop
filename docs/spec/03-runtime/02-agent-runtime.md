@@ -830,6 +830,14 @@ its own (ADR 0299).
   projection: the chip label may already show the staged mode, but it does
   not pulse until the in-flight turn projects `planning`.
 
+The builtin Agent's user prompt override is sent as the current turn's mode
+definition and is parsed by the production sidecar before runtime admission.
+Because the builtin Agent is a simple mode whose normal return target is itself,
+the sidecar accepts that self-return only for an Agent definition with Agent
+permission and no stages. It does not relax self-return validation for Plan, a
+custom mode, or any staged workflow. Restoring the builtin removes the override
+from the next prompt; a failed definition never becomes a model request.
+
 The live planning state is derived and projected as:
 
 ```ts
@@ -2039,6 +2047,24 @@ requests that need a live turn (`agent.steer`, `asktool.resolve`,
 - renderer smart-stop transcript undo and structured Composer restoration are
   reconciliation after abort; they do not change runtime cancellation or roll
   back completed tool effects
+
+### Durable Goal round lifecycle
+
+The Host owns the persisted Goal status, budget and the staged Goal run state.
+One completed durable turn is one round; model/tool sub-steps are not separate
+rounds. A completed but unmet Goal may continue only when Host settlement allows
+it and the budget remains. Blocked, approval-waiting, paused, aborted, failed,
+stopped and budget-exhausted runs do not dispatch automatically. Null token
+budget means unlimited; zero is a strict zero cap.
+
+The Host returns the persisted acceptance text and its dedicated acceptance
+revision in the same transaction as each successful claim. Main forwards this
+frozen contract in the validated `ModeTurnContext`; a completion must present
+the matching acceptance revision. Changing acceptance increments that revision,
+invalidating an in-flight report even if the text is later restored. Pause and
+Resume do not change the contract revision. The Goal row presents durable Goal
+identity and the active Goal run's state together, while other staged modes keep
+their normal status controls.
 
 ## 10. Explicit non-goals
 

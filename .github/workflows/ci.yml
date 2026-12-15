@@ -59,6 +59,9 @@ jobs:
       - name: Unit-test the Pi patch checks
         run: node --test scripts/pi-patch-hash.test.mjs
 
+      - name: Test Pi PR automation
+        run: node --test scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
+
       - name: Unit tests
         run: pnpm -r --if-present test
 
@@ -237,3 +240,87 @@ jobs:
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-theme
       - name: Run File Manager directory location E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory
+
+  ui-paths:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      capture: ${{ steps.changes.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: changes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { isDesktopUI } = require('./scripts/pi-ui-paths.cjs')
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: context.issue.number, per_page: 100,
+            })
+            return files.some(file => isDesktopUI(file.filename) || isDesktopUI(file.previous_filename))
+
+  ui-evidence:
+    needs: ui-paths
+    if: needs.ui-paths.outputs.capture == 'true'
+    name: Electron screenshots · ${{ matrix.side }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.side == 'before' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .pi-evidence-driver
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/pi-ui-capture.mjs
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the isolated revision
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes openbox xauth x11-utils xvfb
+          pnpm install --frozen-lockfile
+          pnpm --filter @pi-desktop/desktop exec install-electron
+          sandbox=apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+          cargo build -p host-core --locked
+      - name: Capture with an isolated profile and synthetic project
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+        run: |
+          xvfb-run --auto-servernum -s '-screen 0 1600x1000x24' sh scripts/e2e/with-openbox.sh \
+            node .pi-evidence-driver/scripts/pi-ui-capture.mjs . "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pi-desktop-${{ matrix.side }}-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/screens/workspace.png
+            ${{ runner.temp }}/screens/settings.png
+            ${{ runner.temp }}/screens/revision.txt
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

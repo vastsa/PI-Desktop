@@ -228,6 +228,7 @@ identify the platform validation still needed.
 
 | Acceptance | Scenarios |
 |---|---|
+| Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
@@ -247,6 +248,7 @@ identify the platform validation still needed.
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |
+| A / H / Quality — Recover a frozen window during a live turn | E2E-RUNTIME-renderer-stall |
 | C / F / Quality — Project folder with chats detaches and deletes safely | E2E-048c |
 | B / F / Security — Provider copy | E2E-PROVIDER-copy-config-without-credentials |
 | C / Quality — Self-hosted endpoint receives the session id | E2E-PROVIDER-custom-endpoint-session-identity |
@@ -278,6 +280,7 @@ identify the platform validation still needed.
 | Quality (turn changed-files disclosure) | E2E-CHAT-turn-changed-files-summary |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-130-kernel-upgrade |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-140-kernel-upgrade |
+| C / E / F / H / Quality — Built-in Agent prompt override reaches the model | E2E-MODE-agent-prompt-override |
 | C / E / G / Quality — Pi kernel upgrade | E2E-PI-180-kernel-upgrade |
 | C — Conversation & stream (IME slash alias) | E2E-255 |
 | E — Tools & permissions (Skill residency) | E2E-254 |
@@ -375,6 +378,7 @@ identify the platform validation still needed.
 | F — Persistence (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
 | Quality (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
 | M6+ (catalog window provenance) | E2E-MODEL-catalog-window-correction-reaches-saved-bindings |
+| M6+ (Agent prompt override) | E2E-MODE-agent-prompt-override |
 | C — Conversation & stream (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
 | Quality (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
 | M6+ (delegate context budget) | E2E-SUBAGENT-context-overflow-compacts-before-failing, E2E-SUBAGENT-context-overflow-reports-actionable-failure, E2E-SUBAGENT-resume-seeds-within-context-budget |
@@ -420,6 +424,14 @@ open locations in the shipped plugin and verifies visible source coordinates,
 repeat navigation, drafts and external attachment metadata. E2E-262 in
 `e2e/tools-and-workspace.md` pairs it with the production conversation click
 journey (`scripts/e2e-file-ref-line-scroll.mjs`) and legacy fallback checks.
+For Markdown Preview, open a document with a bare HTTPS URL followed by
+punctuation, a reference link, and a named link whose target contains
+parentheses. Click or press Enter and verify that the exact targets open in
+the system browser while the view stays on the document. Verify that code
+URLs remain literal, raw HTML renders as text, unsafe protocols do not open,
+and refusal by the Host shows the address. The source `verify-markdown.mjs`
+fixture covers document read, link rendering, activation, and the plugin
+receiver with a mocked host shell.
 `e2e-remote-file-manager.mjs` checks scoped SSH reads and local/remote switches
 through the Desktop bridge. The pinned source and its document-tab, Git and
 loading checks are recorded in the bundled plugin’s `UPSTREAM.md`.

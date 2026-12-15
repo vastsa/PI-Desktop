@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PI-Desktop UI Demo Scene Pair",
+  "description": "Bounded, declarative model-generated description of a before/after UI comparison for the offline PI-Desktop demo renderer. The renderer accepts only these primitives and never embeds, executes, or resolves model-provided HTML, CSS, scripts, URLs, or external resources. All string lengths, array lengths, and numeric ranges are hard limits enforced by the schema and by the renderer validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "title", "before", "after"],
+  "properties": {
+    "version": { "const": 1, "description": "Schema version. Must be 1." },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "summary": { "type": "string", "maxLength": 400 },
+    "beforeLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "afterLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "defaultAppearance": { "enum": ["light", "dark"], "description": "Appearance used for the before/after screenshots and as the initial interactive state." },
+    "before": { "$ref": "#/$defs/scene" },
+    "after": { "$ref": "#/$defs/scene" }
+  },
+  "$defs": {
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocks"],
+      "description": "One mock PI-Desktop application state. Every field maps to a fixed renderer component; none accepts markup or styling.",
+      "properties": {
+        "sidebar": { "$ref": "#/$defs/sidebar" },
+        "header": { "$ref": "#/$defs/header" },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/block" }
+        },
+        "composer": { "$ref": "#/$defs/composer" },
+        "statusBar": { "$ref": "#/$defs/statusBar" }
+      }
+    },
+    "tone": { "enum": ["neutral", "accent", "success", "warning", "danger"] },
+    "blockTone": { "enum": ["neutral", "info", "success", "warning", "danger"] },
+    "icon": {
+      "enum": ["check", "close", "plus", "search", "send", "stop", "settings", "play", "download", "sparkle", "sidebar", "terminal", "file"]
+    },
+    "button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "variant": { "enum": ["primary", "secondary", "ghost", "danger"] },
+        "icon": { "$ref": "#/$defs/icon" },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "kind": { "enum": ["file", "image", "diff"] }
+      }
+    },
+    "keyValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tone": { "$ref": "#/$defs/tone" }
+      }
+    },
+    "sidebar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "items"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subtitle": { "type": "string", "maxLength": 80 },
+        "actionLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "footer": { "type": "string", "maxLength": 80 },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "meta": { "type": "string", "maxLength": 60 },
+              "badge": { "type": "string", "minLength": 1, "maxLength": 12 },
+              "active": { "type": "boolean" },
+              "tone": { "$ref": "#/$defs/tone" }
+            }
+          }
+        }
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "tabs": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+              "active": { "type": "boolean" }
+            }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/button" }
+        }
+      }
+    },
+    "composer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "placeholder": { "type": "string", "maxLength": 100 },
+        "value": { "type": "string", "maxLength": 400 },
+        "model": { "type": "string", "maxLength": 40 },
+        "hint": { "type": "string", "maxLength": 100 },
+        "sendLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "disabled": { "type": "boolean" },
+        "attachments": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/attachment" }
+        }
+      }
+    },
+    "statusBar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "tone": { "$ref": "#/$defs/tone" }
+            }
+          }
+        }
+      }
+    },
+    "block": {
+      "oneOf": [
+        { "$ref": "#/$defs/headingBlock" },
+        { "$ref": "#/$defs/messageBlock" },
+        { "$ref": "#/$defs/toolCallBlock" },
+        { "$ref": "#/$defs/cardBlock" },
+        { "$ref": "#/$defs/listBlock" },
+        { "$ref": "#/$defs/formBlock" }
+      ]
+    },
+    "headingBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "heading" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "level": { "enum": [1, 2] }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content"],
+      "properties": {
+        "language": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1200 }
+      }
+    },
+    "messageBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "role", "text"],
+      "properties": {
+        "type": { "const": "message" },
+        "role": { "enum": ["user", "assistant", "system"] },
+        "author": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "status": { "enum": ["done", "streaming", "error"] },
+        "code": { "$ref": "#/$defs/code" },
+        "attachments": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/attachment" }
+        }
+      }
+    },
+    "toolCallBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "name"],
+      "properties": {
+        "type": { "const": "toolCall" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "enum": ["pending", "running", "success", "error"] },
+        "summary": { "type": "string", "maxLength": 200 },
+        "input": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/keyValue" }
+        },
+        "output": { "type": "string", "maxLength": 600 }
+      }
+    },
+    "cardBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "title"],
+      "properties": {
+        "type": { "const": "card" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "body": { "type": "string", "maxLength": 500 },
+        "tone": { "$ref": "#/$defs/blockTone" },
+        "items": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/keyValue" }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/button" }
+        }
+      }
+    },
+    "listBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "items"],
+      "properties": {
+        "type": { "const": "list" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "description": { "type": "string", "maxLength": 160 },
+              "checked": { "type": "boolean" },
+              "badge": { "type": "string", "minLength": 1, "maxLength": 20 },
+              "tone": { "$ref": "#/$defs/tone" }
+            }
+          }
+        }
+      }
+    },
+    "formBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "fields"],
+      "properties": {
+        "type": { "const": "form" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/field" }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/button" }
+        }
+      }
+    },
+    "field": {
+      "oneOf": [
+        { "$ref": "#/$defs/textField" },
+        { "$ref": "#/$defs/textareaField" },
+        { "$ref": "#/$defs/selectField" },
+        { "$ref": "#/$defs/toggleField" },
+        { "$ref": "#/$defs/sliderField" }
+      ]
+    },
+    "textField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label"],
+      "properties": {
+        "type": { "const": "text" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 120 },
+        "placeholder": { "type": "string", "maxLength": 80 },
+        "hint": { "type": "string", "maxLength": 120 },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "textareaField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label"],
+      "properties": {
+        "type": { "const": "textarea" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 600 },
+        "placeholder": { "type": "string", "maxLength": 120 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 8 },
+        "hint": { "type": "string", "maxLength": 120 },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "selectField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label", "options"],
+      "properties": {
+        "type": { "const": "select" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 40 },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "hint": { "type": "string", "maxLength": 120 },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "toggleField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label"],
+      "properties": {
+        "type": { "const": "toggle" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "boolean" },
+        "hint": { "type": "string", "maxLength": 120 },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "sliderField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label"],
+      "properties": {
+        "type": { "const": "slider" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "type": "number", "minimum": 0, "maximum": 100 },
+        "min": { "type": "number", "minimum": 0, "maximum": 100 },
+        "max": { "type": "number", "minimum": 0, "maximum": 100 },
+        "step": { "type": "number", "minimum": 1, "maximum": 50 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "hint": { "type": "string", "maxLength": 120 },
+        "disabled": { "type": "boolean" }
+      }
+    }
+  }
+}

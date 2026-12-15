@@ -317,6 +317,20 @@ describe("codemode tool", () => {
     expect(value.sample).toContain("Read");
   });
 
+  it("looks up callable tool signatures with api() and dispatches the matching tool", async () => {
+    const read = textTool("Read", "parallel", async () => "fixture file");
+    const { run } = harness([read]);
+    const result = await run(`
+      const signatures = await api("read", "TaskStop");
+      return { signatures, contents: await tools.read({ value: "fixture.txt" }) };
+    `);
+    expect(result.isError).not.toBe(true);
+    expect(text(result)).toContain("fixture file");
+    expect(text(result)).toMatch(/Read.*value/s);
+    expect(text(result)).not.toContain("tools.TaskStop");
+    expect(result.details.calls.map((call) => call.name)).toEqual(["Read"]);
+  });
+
   it("reports missing sandbox assets as a sandbox failure with no nested calls", async () => {
     const tool = createCodemodeTool({
       runner: new NestedToolRunner({

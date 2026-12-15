@@ -23,6 +23,7 @@ export type SessionGoal = {
   sessionId: string;
   objective: string;
   acceptance: string | null;
+  acceptanceRevision: number;
   status: SessionGoalStatus;
   /** Compare-and-swap token; every committed change bumps it. */
   revision: number;
@@ -77,6 +78,14 @@ export type GoalSetStatusRequest = {
   status: SessionGoalStatus;
   expectedRevision: number;
 };
+
+/**
+ * `goals.setStatus` answer. `continue` is true when the Host resumed the
+ * goal's run and no turn holds it: the same change cleared the goal's
+ * deadline, so Main has to start the next turn, as it does for
+ * `modes.control`. An older Host omits it.
+ */
+export type GoalSetStatusResult = GoalResult & { continue?: boolean };
 
 /** `goals.changed` payload; `goal` is null once the session has none. */
 export type GoalChangedEvent = { sessionId: string; goal: SessionGoal | null };

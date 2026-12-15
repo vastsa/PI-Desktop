@@ -662,24 +662,70 @@ This workflow spec itself is accepted when:
 
 - [ ] All indexes updated (NAV, delivery README, spec README, docs README, BOARD).
 
-## 9. Issue Automation (`@pi`)
+## 9. Issue and PR automation (`@pi`)
 
-Two workflows in `.github/workflows` drive issue triage and answer mentions.
-Both call the public [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
-at the `v1` tag, so an action release reaches this repository without a commit
-here.
+The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
+at the `v1` tag. Change provider, model and thinking level independently for
+each stage in `.github/pi-models.json`. The endpoint and API style are shared.
+The checkout that supplies the model configuration is always trusted.
 
-- `pi.yml` — someone with write access comments `@pi <request>` and the agent
-  answers in the tracking comment. Analysis only: the tool set is
-  `read,grep,find,ls` and there is no turn budget, so `timeout-minutes` is the
-  only bound. A greeting returns a sentence; a task returns an investigation.
+| Stage | Default model | Thinking |
+|---|---|---|
+| Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
+| Analysis, implementation, security, data safety, demo and summary | DeepSeek V4.1 Flash | max |
+| Documentation | HY4 Flash | max |
+
+- `pi.yml` accepts `@pi <request>` from a human with repository write access.
+  Questions and reviews receive a tracking comment. Mentions in a new issue
+  body retain read-only tools. An explicit change request in an issue comment
+  such as `@pi fix this and open a PR` authorizes a commit and a push to a
+  run-specific branch. After a successful push with a nonempty, current diff,
+  Pi opens or reuses a linked PR and returns its URL. On an open PR, a general
+  comment, inline comment or submitted review can request a commit on the
+  existing same-repository topic branch. Forks, closed PRs, default branches
+  and PR authors without write access retain read-only tools. For Pi issue
+  PRs authored by `github-actions[bot]`, the action verifies the original
+  successful workflow attempt and the initiating human's write permission.
+  Use `@pi refine` for a proposed rewrite in a reply, preserving the issue,
+  or `@pi analyze` and `@pi review` for read-only analysis. Other comments
+  use the implementation profile. Changes require an explicit request.
+- `pi-pr-review.yml` listens for successful pull request completions of CI,
+  PR base, Docs check and Windows native snap acceptance. It verifies the
+  current head and latest PR workflow results, including path-filtered runs.
+  PR base must be present. Markdown and docs-only changes may skip CI.
+  The review uses trusted policy and spec excerpts. It treats PR text, patches
+  and up to three explicitly linked local issues as untrusted data. It checks
+  [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
+  context and UI evidence. Separate jobs review security, data safety and
+  documentation in parallel. A fourth model call combines the findings for a
+  single advisory reply per PR head. A failed stage is identified in the
+  comment and fails the run. If synthesis fails, the available individual
+  findings appear together. The publisher rechecks the head, base, CI and
+  prior comments. No review job executes PR code or gives the model tools.
+  Only a human decides whether to accept or merge a PR.
+- The report shows measured per-stage token usage and totals for this review,
+  including synthesis and the optional demo. Cache reads and writes are shown
+  separately and already included in total tokens. Missing usage produces a
+  known subtotal. Separate mentions and triage have their own run accounting.
+- Desktop UI paths selected by `scripts/pi-ui-paths.cjs` also trigger an
+  independent text-only demo job. Chrome renders a validated scene pair into
+  offline `demo.html`, `before.png` and `after.png`, with a comparison PNG
+  when available. These illustrate the expected change. In regular PR CI,
+  separate read-only jobs build the actual base and head without provider
+  credentials and capture the workspace and settings overview in Electron.
+  The comment links to 30-day artifacts. Check the recorded revision and the
+  changed surface manually. Deeper navigation may need additional captures.
+  Attach relevant screenshots to the PR body under #2137. Artifacts do not
+  satisfy the attachment requirement by themselves. No vision model runs.
 - `pi-triage.yml` — a newly opened issue gets a type label and a priority, and
   when it duplicates an earlier issue the two are linked in both directions.
   This one is silent: it posts no comment unless it finds a duplicate.
 
 ```text
 .github/pi-triage.yml             label vocabulary and comment templates
-.github/workflows/pi.yml          mention-triggered answers
+.github/workflows/pi.yml          mention-triggered answers and edits
+.github/workflows/pi-pr-review.yml   automatic review of green PRs
+scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
 .github/workflows/pi-triage.yml   opened-issue triage
 ```
 
@@ -688,11 +734,21 @@ so this repository decides its own words. The action enforces three rules at
 startup: `bug` must be one of the type labels, a duplicate label must be named,
 and every label mentioned must exist in the repository.
 
-Requirements before these workflows can run:
+The type group is marked `replace: true`, so triage owns that label instead of
+adding to it. Both issue forms pre-apply a label, and a report filed through the
+wrong form would otherwise carry two type labels — `bug` from the form next to
+the `enhancement` the model chose. The run removes the type label it did not
+choose before it adds its own; the priority and state groups stay additive.
 
-- the `AIMOM_API_KEY` repository secret, holding the provider credential;
-- the labels listed in `.github/pi-triage.yml`;
-- `issues: write` and `pull-requests: write`, already declared in both files.
+Set the `API_KEY` repository secret for the provider and configure the labels
+listed in `.github/pi-triage.yml`. The mention job needs write access to
+contents, issues and pull requests. With `GITHUB_TOKEN`, enable **Allow GitHub
+Actions to create and approve pull requests** under Actions settings. GitHub
+limits downstream workflows triggered by this token. For automatic CI after
+bot pushes, set `PI_GITHUB_TOKEN` to a repository-scoped token with those
+permissions plus Actions read access. Keep it limited to the mention workflow. Automatic review uses
+the workflow token with Actions, issues and contents read access plus pull request
+write access for the report.
 
 Validate the configuration without publishing a test issue by dispatching the
 triage workflow with `issue_number` set to an existing issue. The run then

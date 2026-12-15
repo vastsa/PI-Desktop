@@ -63,7 +63,7 @@ containment and Projects search and counts. Shared paths resolve sessions and
 group context through the primary owner. An exclusive secondary keeps its
 existing group context. Group deletion preserves secondary paths another group
 still uses. This reuses the existing per-root containment checks and the stored
-group records; schema v38 records that sharing may exist, so a build that
+group records; schema v39 records that sharing may exist, so a build that
 predates sharing refuses the database instead of applying its own delete rules
 to an owner's chats.
 

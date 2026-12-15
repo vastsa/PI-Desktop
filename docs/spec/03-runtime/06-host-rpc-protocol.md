@@ -249,7 +249,7 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v38 records
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v39 records
   that shared project roots may exist, so a build that predates sharing refuses
   the database instead of deleting an owner's chats with a borrowing project.
   Ownership, membership, and deletion decisions compare one identity key: the
@@ -1622,7 +1622,9 @@ Register takes sessionId, optional delegationId, batchId, ordinal, toolCallId,
 toolName and args, and returns {ticket}. Only builtin file tool names are
 accepted. Seal/Close take sessionId/batchId; Abandon takes sessionId/ticket.
 The latter methods return {ok:true}. Metadata is bounded (512 calls, 128 per
-batch, 32 MiB retained arguments), process-local and never grants permission.
+batch, 32 MiB retained arguments plus toolCallIds), process-local and never
+grants permission. sessionId, batchId and delegationId are at most 256 bytes;
+the provider-issued toolCallId is opaque, non-empty and at most 64 KiB.
 
 The additive tools.execute field fileBatchTicket binds the actual request to a
 sealed single-use registration. Session/delegation, call/name and args must

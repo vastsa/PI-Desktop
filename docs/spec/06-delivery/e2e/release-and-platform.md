@@ -3,6 +3,30 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Packaging, boot, hardening, storage, configuration sync, power, and platform integration.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-1176: GitHub mention changes and automatic PR review
+
+- **Preconditions** — A test repository with Pi configured, a writable topic
+  branch, a fork PR, and permission to run the provider.
+- **Steps** — Ask a question, then request a change with `@pi` on an issue.
+  Request a follow-up in a PR comment. Exercise an untrusted PR and a
+  non-writer mention. Deliver successful, pending, failed, repeated and
+  superseded PR workflow runs. Include a docs-only PR and a binary change.
+- **Expected** — Questions, forks and non-writers produce no code changes.
+  A successful issue change links to a new PR, and a trusted topic PR gets an
+  additional commit. Only a current green head receives a single report on
+  security, data safety and documentation, with incomplete coverage disclosed.
+  Check the three parallel reports and AI summary, simulate one failed review
+  and missing usage, and verify a single comment with a measured subtotal.
+  For a desktop UI PR, open the offline demo and compare both preview PNGs
+  with the separate base and head Electron artifacts and revision records.
+  AI review does not execute PR code, inspect pixels or decide on a merge.
+- **Spec** — [AI development workflow](../03-ai-development-workflow.md), §9.
+- **Acceptance** — Security and Quality, M6+.
+- **Status** — Partially automated with
+  `node --test scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
+  the CI Electron capture matrix and upstream mention tests. Live delivery requires an
+  authorized test repository.
+
 ## Windows background process snapshot clock
 
 - **Preconditions:** Isolated Windows Host and a synthetic background task.
@@ -666,7 +690,8 @@
   ADR 0022
 - **Acceptance**: A (app startup), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`auto-update.test.mjs` asserts
+- **Status**: Unit-covered (`auto-update.test.mjs` and
+  `update-preference.test.mjs` assert the stable channel keeps
   `allowPrerelease = false`); packaged discovery scenario Draft
 
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
@@ -728,6 +753,40 @@
 - **Milestone**: M5
 - **Status**: Script-covered (`scripts/check-release-docs.mjs`); manual release
   rehearsal Draft
+
+## E2E-067D: Preview program selects the discovery feed (D692/#2846)
+
+- **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
+  newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+- **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
+  *Preview program* with a *Join the preview program* action. 2) Check for
+  updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
+  it once, then join by accepting. 4) Inspect the row and the check that
+  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
+  build, leave the program and read the leaving dialog. 7) While a download is
+  in flight, join or leave again.
+- **Expected**: The row starts unjoined and the dialog names all three facts —
+  test builds arrive first, they share local data with the release version, and
+  a migrated data set cannot be rolled back. Cancelling leaves the state
+  untouched; accepting persists `beta` and the row then shows a joined badge
+  with *Leave the preview program*. The release channel keeps
+  `allowPrerelease = false`, so only the latest published release is offered.
+  The preview channel sets `allowPrerelease = true` with the `beta` provider
+  channel and offers the newest published release, prerelease or release; the
+  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
+  state. The choice survives the restart. Neither program offers a downgrade:
+  leaving from a newer test build reports up-to-date until the next release. A
+  download that was already running when the program changed keeps downloading;
+  a check that was in flight is superseded, its download cancelled, and the
+  channel's discovery replaces the old notice. No IPC channel is added and the
+  renderer still cannot supply a feed URL.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
+  `03-runtime/07-process-model.md`, `05-security/01-security.md`,
+  `08-meta/decisions-log.md` (D692), ADR 0022
+- **Acceptance**: A (app startup), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`updater-channel.test.mjs`,
+  `update-preference.test.mjs`); packaged discovery scenario Draft
 
 ## E2E-070: Native select menus follow the Windows theme across the app
 
@@ -1184,6 +1243,25 @@
 - **Milestone**: M3+
 - **Status**: source-contract covered by
   `apps/desktop/test/host-boot-diagnostics.test.mjs`
+
+## E2E-RUNTIME-renderer-stall
+
+- **Preconditions**: Built desktop, isolated profile, local streaming provider,
+  real sidecar and Host, and a visible window without DevTools open. The
+  fixture supplies OS focus and dialog responses, not renderer health.
+- **Steps**: Hold a turn open and stall the renderer event loop. Confirm the
+  native reload action, reopen the running session, then finish the stream.
+  Use the native tray recovery entry twice: cancel first, then confirm.
+- **Expected**: One prompt with waiting as the default, one renderer exit,
+  a fresh renderer in the same window, Stop available on the running session,
+  and the original reply completed once. The diagnostics identify the stall
+  without recording conversation content. No app restart or prompt replay.
+  Tray cancellation leaves the renderer intact; confirmation replaces it.
+- **Automation**: `pnpm test:e2e:renderer-stall` (Playwright via
+  `PI_TEST_PLAYWRIGHT` or local installation); `renderer-stall.test.mjs`
+  covers frame-only stalls, delayed answers, backgrounding, waiting and the
+  manual tray action. This does not simulate a physical GPU failure.
+- **Specs linked**: `03-runtime/07-process-model.md`, `03-runtime/09-logging-and-observability.md`.
 
 ## E2E-RUNTIME-renderer-crash-recovery
 
