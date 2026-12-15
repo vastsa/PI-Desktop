@@ -665,7 +665,9 @@ This workflow spec itself is accepted when:
 ## 9. Issue and PR automation (`@pi`)
 
 The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
-at the `v1` tag. Change provider, model and thinking level independently for
+at the `v1` tag for mentions and review. Triage pins the action and its
+configuration checker to the same revision; update both together.
+Change provider, model and thinking level independently for
 each stage in `.github/pi-models.json`. The endpoint and API style are shared.
 The checkout that supplies the model configuration is always trusted.
 
@@ -686,13 +688,41 @@ The checkout that supplies the model configuration is always trusted.
   and PR authors without write access retain read-only tools. For Pi issue
   PRs authored by `github-actions[bot]`, the action verifies the original
   successful workflow attempt and the initiating human's write permission.
+  Use `@pi help` to post a short command guide in the issue or PR conversation.
+  The trusted step checks the human author and write access, skips duplicate
+  replies on reruns, and uses the workflow token without invoking the model
+  action. The guide is Chinese when the request or title contains Han text,
+  otherwise English. Opening an issue can still trigger independent triage.
   Use `@pi refine` for a proposed rewrite in a reply, preserving the issue,
-  or `@pi analyze` and `@pi review` for read-only analysis. Other comments
-  use the implementation profile. Changes require an explicit request.
+  or `@pi analyze` and `@pi review` for read-only analysis. A command followed
+  by punctuation, including `:` or `：`, retains its read-only tools and cannot
+  create a PR. Other comments use the implementation profile. Changes require
+  an explicit request.
+- Read-only replies lead with the answer in the request language. Prompt
+  defaults target at most 400 Chinese characters or 150 English words in
+  the visible body, with revision-pinned links and optional technical detail
+  folded away. Explicit scope and example counts take precedence. Refinement
+  separates observable acceptance checks from proposed implementations;
+  analysis contrasts the working and failing paths and gives a counterexample;
+  review separates blockers, verified results, open checks and suggestions.
+- For `@pi review` on an open PR, the default-branch step compares the checked
+  out default revision with the current head and identifies the latest PR
+  workflow attempts for that revision. A green historical base check cannot
+  override a newer base gap. The step can match up to five newly declared
+  literal Node tests per suite against the JS and Electron job logs (2 MiB
+  and 10 seconds per log). Only bounded source locations, status labels and
+  GitHub links reach the prompt, never raw patches, test names or log text
+  from this step. Log observations are advisory, not trusted merge gates.
+  Missing, conflicting or stale evidence is unknown, not a pass or failure.
+  The action still authorizes the actor and enforces its tool restrictions.
 - `pi-pr-review.yml` listens for successful pull request completions of CI,
   PR base, Docs check and Windows native snap acceptance. It verifies the
   current head and latest PR workflow results, including path-filtered runs.
   PR base must be present. Markdown and docs-only changes may skip CI.
+  Before inference and again before publishing, require a complete file list
+  and successful Docs check and Windows native snap acceptance runs whenever
+  their paths match, including the original paths of renamed files. Missing
+  patch text is a coverage gap, not a missing filename.
   The review uses trusted policy and spec excerpts. It treats PR text, patches
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
@@ -724,9 +754,12 @@ The checkout that supplies the model configuration is always trusted.
 ```text
 .github/pi-triage.yml             label vocabulary and comment templates
 .github/workflows/pi.yml          mention-triggered answers and edits
+scripts/pi-mention.cjs            read-only reply formats and PR snapshot
+scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
-.github/workflows/pi-triage.yml   opened-issue triage
+.github/workflows/pi-triage.yml   configuration validation and live triage
+scripts/pi-triage.cjs             manual write authorization and target check
 ```
 
 The label vocabulary lives in `.github/pi-triage.yml` rather than in the action,
@@ -740,16 +773,54 @@ wrong form would otherwise carry two type labels — `bug` from the form next to
 the `enhancement` the model chose. The run removes the type label it did not
 choose before it adds its own; the priority and state groups stay additive.
 
-Set the `API_KEY` repository secret for the provider and configure the labels
-listed in `.github/pi-triage.yml`. The mention job needs write access to
-contents, issues and pull requests. With `GITHUB_TOKEN`, enable **Allow GitHub
-Actions to create and approve pull requests** under Actions settings. GitHub
-limits downstream workflows triggered by this token. For automatic CI after
-bot pushes, set `PI_GITHUB_TOKEN` to a repository-scoped token with those
-permissions plus Actions read access. Keep it limited to the mention workflow. Automatic review uses
-the workflow token with Actions, issues and contents read access plus pull request
-write access for the report.
+### Configure Pi automation
 
-Validate the configuration without publishing a test issue by dispatching the
-triage workflow with `issue_number` set to an existing issue. The run then
-reports the labels it would apply.
+1. Enable the workflows in [Actions](https://github.com/vastsa/PI-Desktop/actions).
+   Keep the default token permissions read-only. Do not grant secrets or
+   write tokens to fork CI. Jobs request their own permissions below.
+2. In [Actions secrets](https://github.com/vastsa/PI-Desktop/settings/secrets/actions),
+   use **New repository secret** to set `API_KEY` to the model gateway key.
+   The key must cover all configured models. Do not put it in a variable,
+   `.env` file, issue or committed configuration. No Actions variables or
+   named environment are required. In `.github/pi-models.json`, use a trusted
+   HTTPS `base_url` without credentials, query or fragment and an `api_style`
+   of `openai-completions` or `openai-responses`. Review endpoint changes
+   carefully: the configured service receives the key and model inputs.
+3. To open PRs with the built-in `GITHUB_TOKEN`, go to
+   [Actions → General](https://github.com/vastsa/PI-Desktop/settings/actions),
+   **Workflow permissions**, enable **Allow GitHub Actions to create and
+   approve pull requests** and save. This repository-wide switch does not
+   make Pi approve or merge PRs. It is not needed for triage or review.
+4. Create any missing [labels](https://github.com/vastsa/PI-Desktop/labels)
+   named in `.github/pi-triage.yml`. On the default branch, run
+   [Pi Triage](https://github.com/vastsa/PI-Desktop/actions/workflows/pi-triage.yml)
+   with **Apply** unchecked. This only checks the configuration and repository
+   label vocabulary. It ignores `issue_number`, uses no model key and does not
+   predict labels, modify issues or post comments. An older workflow without
+   this checkbox performs live triage; do not dispatch it for validation.
+5. To re-triage an actual issue, explicitly set `apply=true` and supply its
+   positive `issue_number` (not a PR). This calls the model, can remove type
+   labels, add labels and post duplicate comments on both issues. Opening a
+   new issue still triggers live triage automatically. Existing manual callers
+   passing only `issue_number` now validate instead of applying changes.
+
+| Job | GitHub permissions | Credential |
+|---|---|---|
+| Mention | Actions read; Contents, Issues and Pull requests write | `PI_GITHUB_TOKEN` if set, otherwise `github.token` |
+| Validate triage | Contents and Issues read | `github.token` |
+| Apply triage | Contents read; Issues write | `github.token` |
+| Gate / inspect / publish review | Gate: Actions, Contents, Issues and Pull requests read. Inspect: Contents read. Publish: Actions, Contents and Issues read; Pull requests write. | `github.token` |
+
+By default, GitHub supplies a short-lived workflow token. For PRs opened,
+updated or reopened with that token, a writer must select **Approve workflows
+to run**. Ordinary pushes with it do not start `push` workflows. See
+[GitHub's workflow triggering rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+Only if unattended downstream CI is required, the repository owner can
+create a short-lived [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+for `vastsa/PI-Desktop` alone with the mention permissions above. Store it as
+`PI_GITHUB_TOKEN` in Actions secrets. It acts as its owner, not as the
+workflow bot. The mention workflow prefers it; an invalid or expired value
+does not fall back. Rotate it or delete the secret and revoke the token to
+return to the built-in path. For a long-lived integration, mint short-lived
+GitHub App tokens at runtime instead of storing an installation token.

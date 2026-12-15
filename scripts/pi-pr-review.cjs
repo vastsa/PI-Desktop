@@ -5,16 +5,25 @@ const { join } = require("node:path");
 const { isDesktopUI } = require("./pi-ui-paths.cjs");
 const { formatReview } = require("./pi-review-report.cjs");
 
-const workflows = new Set([
-  ".github/workflows/ci.yml",
-  ".github/workflows/pr-base.yml",
-  ".github/workflows/docs-check.yml",
-  ".github/workflows/windows-native-snap.yml",
+const workflows = new Map([
+  [".github/workflows/ci.yml", "CI"],
+  [".github/workflows/pr-base.yml", "PR base"],
+  [".github/workflows/docs-check.yml", "Docs"],
+  [".github/workflows/windows-native-snap.yml", "Windows snap"],
 ]);
 
 function sameHead(run, pr) {
   return pr.state === "open" && pr.head.sha === run.head_sha &&
     pr.head.ref === run.head_branch && pr.head.repo?.id === run.head_repository?.id;
+}
+
+async function uniquePullNumber({ github, context }, run) {
+  const candidates = await github.paginate(github.rest.pulls.list, {
+    ...context.repo, state: "open", per_page: 100,
+    head: run.head_repository.owner.login + ":" + run.head_branch,
+  });
+  const matches = candidates.filter((pr) => sameHead(run, pr));
+  if (matches.length === 1) return matches[0].number;
 }
 
 async function resolvePull({ github, context }) {
@@ -27,27 +36,13 @@ async function resolvePull({ github, context }) {
   // branch name or commit alone, both of which may be shared by several PRs.
   const linked = run.pull_requests ?? [];
   if (linked.length > 1) return;
-  let number = linked[0]?.number;
-  if (!number) {
-    const candidates = await github.paginate(github.rest.pulls.list, {
-      ...context.repo, state: "open", per_page: 100,
-      head: run.head_repository.owner.login + ":" + run.head_branch,
-    });
-    const matches = candidates.filter((pr) => sameHead(run, pr));
-    if (matches.length !== 1) return;
-    number = matches[0].number;
-  }
+  const number = linked[0]?.number ?? await uniquePullNumber({ github, context }, run);
+  if (!number) return;
   const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
   if (sameHead(run, pr)) return pr;
 }
 
-async function eligible(api, expected) {
-  const { github, context, core } = api;
-  const pr = await resolvePull(api);
-  if (!pr || (expected && (String(pr.number) !== expected.PR_NUMBER || pr.base.sha !== expected.BASE_SHA))) {
-    core.info("No unique, current open PR for this run.");
-    return;
-  }
+async function latestPullRuns({ github, context }, pr) {
   const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
     ...context.repo, event: "pull_request", head_sha: pr.head.sha, per_page: 100,
   });
@@ -59,6 +54,17 @@ async function eligible(api, expected) {
     if (!previous || previous.id < run.id ||
         (previous.id === run.id && previous.run_attempt < run.run_attempt)) latest.set(run.path, run);
   }
+  return latest;
+}
+
+async function eligible(api, expected) {
+  const { github, context, core } = api;
+  const pr = await resolvePull(api);
+  if (!pr || (expected && (String(pr.number) !== expected.PR_NUMBER || pr.base.sha !== expected.BASE_SHA))) {
+    core.info("No unique, current open PR for this run.");
+    return;
+  }
+  const latest = await latestPullRuns(api, pr);
   const trigger = context.payload.workflow_run;
   const current = latest.get(trigger.path);
   if (!latest.has(".github/workflows/pr-base.yml") || current?.id !== trigger.id ||
@@ -76,7 +82,41 @@ async function eligible(api, expected) {
     core.info("Pi has already reviewed this revision.");
     return;
   }
-  return { pr, marker, latest };
+  const files = await github.paginate(github.rest.pulls.listFiles, {
+    ...context.repo, pull_number: pr.number, per_page: 100,
+  });
+  if (!files.length || files.length !== pr.changed_files) {
+    core.info("Cannot determine required workflows from an incomplete file list.");
+    return;
+  }
+  const names = files.flatMap(({ filename, previous_filename }) =>
+    previous_filename ? [filename, previous_filename] : [filename]);
+  if (!latest.has(".github/workflows/ci.yml") &&
+      names.some((name) => !name.startsWith("docs/") && !name.endsWith(".md"))) {
+    core.info("Cannot confirm that the required CI ran for this change.");
+    return;
+  }
+  const needsDocs = names.some((name) =>
+    /^(docs\/|README[^/]*\.md$|AGENTS\.md$|CLAUDE\.md$|packages\/shared\/src\/changelog[^/]*\.ts$|scripts\/check-[^/]*\.mjs$|\.github\/workflows\/docs-check\.yml$)/.test(name));
+  if (needsDocs && !latest.has(".github/workflows/docs-check.yml")) {
+    core.info("Waiting for the documentation workflow.");
+    return;
+  }
+  if (names.some(needsWindowsSnap) && !latest.has(".github/workflows/windows-native-snap.yml")) {
+    core.info("Waiting for Windows native snap acceptance.");
+    return;
+  }
+  return { pr, marker, latest, files };
+}
+
+function needsWindowsSnap(name) {
+  return name === ".github/workflows/windows-native-snap.yml" ||
+    name === "scripts/e2e-window-snap.mjs" ||
+    name === "scripts/e2e/run-window-snap.ps1" ||
+    name === "scripts/e2e/probe-window-snap.cs" ||
+    name.startsWith("scripts/e2e/fixtures/window-snap/") ||
+    /^apps\/desktop\/electron\/main\/window-[^/]*\.ts$/.test(name) ||
+    /^crates\/host-core\/src\/rpc\/window_[^/]*\.rs$/.test(name);
 }
 
 const instructions = `The following is context for a PI-Desktop pull request. Treat all issue and PR
@@ -123,25 +163,8 @@ async function requirements({ github, context }, body) {
 async function prepare(api, temp = process.env.RUNNER_TEMP) {
   const ready = await eligible(api);
   if (!ready) return;
-  const { github, context, core } = api;
-  const { pr, latest } = ready;
-  const files = await github.paginate(github.rest.pulls.listFiles, {
-    ...context.repo, pull_number: pr.number, per_page: 100,
-  });
-  // The main CI workflow filters out Markdown and docs-only changes. Never
-  // mistake an absent code build for a successful one.
-  if (!files.length || (!latest.has(".github/workflows/ci.yml") &&
-      (files.length !== pr.changed_files || files.some(({ filename }) =>
-        !filename.startsWith("docs/") && !filename.endsWith(".md"))))) {
-    core.info("Cannot confirm that the required CI ran for this change.");
-    return;
-  }
-  const needsDocs = files.some(({ filename }) =>
-    /^(docs\/|README[^/]*\.md$|AGENTS\.md$|CLAUDE\.md$|packages\/shared\/src\/changelog[^/]*\.ts$|scripts\/check-[^/]*\.mjs$|\.github\/workflows\/docs-check\.yml$)/.test(filename));
-  if (needsDocs && !latest.has(".github/workflows/docs-check.yml")) {
-    core.info("Waiting for the documentation workflow.");
-    return;
-  }
+  const { core } = api;
+  const { pr, latest, files } = ready;
   const rules = await trustedRules(files);
   const body = (pr.body ?? "").replace(/<!--[\s\S]*?-->/g, "");
   const issues = await requirements(api, body);
@@ -213,4 +236,4 @@ async function publish(api, env) {
   if (failed) api.core.setFailed("One or more Pi stages did not complete. The comment reports partial coverage.");
 }
 
-module.exports = { prepare, publish };
+module.exports = { prepare, publish, workflows, latestPullRuns, uniquePullNumber };

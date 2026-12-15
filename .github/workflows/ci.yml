@@ -60,7 +60,7 @@ jobs:
         run: node --test scripts/pi-patch-hash.test.mjs
 
       - name: Test Pi PR automation
-        run: node --test scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
+        run: node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
 
       - name: Unit tests
         run: pnpm -r --if-present test
