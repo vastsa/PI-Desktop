@@ -5,6 +5,7 @@ export const enEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Hover over a reply’s usage to see cache, output and model call details. The context panel now compares the last request, this turn and the full session.",
       "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
       "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",

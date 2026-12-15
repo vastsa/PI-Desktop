@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
-const { CONTEXT_INSPECTOR_MARGIN, placeContextInspector } = await import(
+const { CONTEXT_INSPECTOR_MARGIN, placeContextInspector, placeTurnUsage } = await import(
   "../src/lib/context-inspector-position.ts"
 );
 
@@ -24,6 +24,14 @@ const VIEWPORT = { width: 1440, height: 900 };
 /** Sidebar 276px, then the conversation pane; the work panel starts at 1120. */
 const PANE = { left: 276, right: 1120 };
 const POPOVER = { width: 376, height: 220 };
+
+test("turn details grow upward without drifting, scroll above the capsule, and avoid the work panel", () => {
+  assert.deepEqual(placeTurnUsage({ left: 1080, top: 200, bottom: 222 }, PANE, VIEWPORT),
+    { left: 776, maxWidth: 812, bottom: 708, maxHeight: 176 });
+  assert.deepEqual(placeTurnUsage({ left: 10, top: 40, bottom: 62 }, { left: 0, right: 250 }, VIEWPORT),
+    { left: 16, maxWidth: 218, top: 70, maxHeight: 814 });
+  assert.equal(placeTurnUsage({ left: 60, top: -48, bottom: -26 }, null, VIEWPORT), null);
+});
 
 const place = (trigger, pane = PANE, popover = POPOVER) =>
   placeContextInspector({ trigger, popover, pane, viewport: VIEWPORT });

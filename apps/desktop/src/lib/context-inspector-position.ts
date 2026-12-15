@@ -84,3 +84,21 @@ export function placeContextInspector({
 
   return { top, left: clampedLeft, maxWidth };
 }
+
+export function placeTurnUsage(
+  trigger: ContextInspectorTrigger,
+  pane: ContextInspectorBox | null,
+  viewport: { width: number; height: number },
+) {
+  const placement = placeContextInspector({ trigger, pane, viewport, popover: { width: 328, height: 0 } });
+  if (!placement || trigger.bottom <= 0 || trigger.top >= viewport.height) return null;
+  const { left, maxWidth } = placement;
+  const bottom = viewport.height - trigger.top + CONTEXT_INSPECTOR_GAP;
+  const top = trigger.bottom + CONTEXT_INSPECTOR_GAP;
+  const above = viewport.height - bottom - CONTEXT_INSPECTOR_MARGIN;
+  const below = viewport.height - top - CONTEXT_INSPECTOR_MARGIN;
+  if (Math.max(above, below) <= 0) return null;
+  return above >= 152 || above >= below
+    ? { left, maxWidth, bottom, maxHeight: above }
+    : { left, maxWidth, top, maxHeight: below };
+}

@@ -5,6 +5,7 @@ export const trEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Önbellek, çıktı ve model çağrılarını görmek için yanıtın kullanım bilgisinin üzerine gelin. Bağlam panelinde son istek, tur ve oturum arasında geçiş yapabilirsiniz.",
       "Pencere donarsa uyarıda veya sistem tepsisi menüsünde “Arayüzü yeniden yükle” seçeneğini kullanabilirsiniz. Çalışan görevler kesintiye uğramaz.",
       "Yerel inceleme, kaydedilen farklarda kod sözdizimini açık veya koyu temaya uygun şekilde vurgular.",
       "Computer use artık Windows'ta UI Automation ile çalışıyor; erişilebilirlik eylemi sunmayan denetimlerde gerçek fare ve klavye girdisine geçiyor.",

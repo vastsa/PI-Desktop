@@ -2307,14 +2307,21 @@ Single message render — either user (plaintext) or assistant (markdown streami
 - Assistant meta: optional model badge under the answer, followed immediately
   by the turn usage capsule whenever that completed visual turn has usage. The
   capsule always shows the turn's average generation speed and compact total
-  tokens; hovering or keyboard-focusing it opens a fixed-position popover with
-  the compact total, the cache-read/input/output composition bar, exact
-  cache-read/input/output counts (cache write only when non-zero), and an
-  exact total. The total is `input + output + cacheRead + cacheWrite` summed
+  tokens. Hover for 100 ms or focus to inspect the exact total. A 160 ms
+  entrance rises from the capsule, with its lower edge anchored 8 px above
+  the trigger. Cap height, scroll internally and keep the heading visible;
+  prefer below only if less than 152 px is available above and below is larger.
+  Group read, uncached and written tokens under input. Use all three for the
+  cache-share bar. Split output only when reasoning is known. Preserve reported
+  zeroes. The total is `input + output + cacheRead + cacheWrite` summed
   across the visual turn's assistant messages; `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again, and subagent
-  spend is not included (D103). Speed is summed output tokens over summed
-  response duration. When pay-as-you-go requests in the turn have a price, the
+  spend is not included (D103). The model-call row opens on 130 ms hover
+  or activation, expanding in 150 ms and remaining open while reading. Show
+  observed call count, elapsed request time, total output divided by total
+  request time including wait, per-call speed extrema, first-token mean/range
+  and stop-reason counts. Missing call data falls back to legacy capsule
+  throughput, not invented samples. When pay-as-you-go requests in the turn have a price, the
   capsule appends the turn cost after the total and its accessible name ends
   with it; the popover then adds a cost row and a one-line explanation
   (provider-billed, catalog estimate, lower bound, or subscription). Turns with
@@ -2324,14 +2331,13 @@ Single message render — either user (plaintext) or assistant (markdown streami
   accessible name states the speed and total and that activating it shows the
   breakdown. The popover portals to the document body, clamps to the
   conversation pane, repositions on scroll, resize, and pane geometry, closes
-  on pointer leave after a short grace delay (unless the trigger still has
+  on pointer leave after 140 ms grace and 90 ms exit (unless the dialog or trigger has
   keyboard focus), Escape, or an outside pointer press, and disables its
-  transition under reduced motion. The compact
+  animations under reduced motion. The compact
   Codex-style context inspector lives in the composer right toolbar,
   immediately left of the model × reasoning chip, and always mirrors the
   newest assistant turn that reported usage (D347). Occupancy, remaining
-  capacity, used/window counts, turn total, and provider
-  input/output/cache/reasoning/hit-rate are that turn's newest usage-bearing
+  capacity and used/window counts use that turn's newest usage-bearing
   assistant message (the last model request), using
   `input + output + cacheRead + cacheWrite` (D355; `output` already carries the
   reasoning tokens, so `reasoningTokens` is never added again). They are not
@@ -2347,7 +2353,7 @@ Single message render — either user (plaintext) or assistant (markdown streami
   regardless of display mode, without making color the only signal.
   Clicking the trigger (or activating it from the keyboard) toggles a
   non-modal panel whose heading follows the same display-mode figure,
-  followed by used/window counts, unboxed turn/speed summary values, a cost
+  followed by used/window counts, a capacity bar, turn total and speed, a cost
   row, and the elapsed session time. The cost row shows the newest turn's cost
   and the whole-session total; the session figure is read from Host
   (`session/usageCost`) only while the panel is open, refreshes in place when
@@ -2363,10 +2369,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   and streamed response are separate; parallel top-level tools count overlapping
   time once, and nested delegate timing is excluded. Older messages retain the
   existing response duration for the model row but cannot contribute request
-  wait. Model usage is compressed into one
-  inline summary row that retains exact last-request
-  input/output/cache/reasoning values
-  and the provider-reported cache hit rate when available. Tool usage is
+  wait. A scope selector switches the shared token and call breakdown between
+  the last request, visual turn and full session (default) without changing
+  capacity. Session usage shares the timing history read, counts only settled
+  parent messages, deduplicates physical operation IDs, and is unavailable
+  while history is loading or failed. Tool usage is
   compressed into one aggregate row showing tool types, calls, and estimated
   tokens; per-tool rows, share bars, source badges, and the explanatory
   estimate note are intentionally omitted from the default view. Rows below

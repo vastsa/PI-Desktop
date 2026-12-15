@@ -5,6 +5,7 @@ export const frEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Survolez la consommation d’une réponse pour voir le cache, la sortie et les appels au modèle. Le panneau de contexte compare la dernière requête, le tour et la session.",
       "Si la fenêtre se fige, choisissez « Recharger l’interface » dans la boîte de dialogue ou le menu de la zone de notification sans interrompre les tâches en cours.",
       "La vue de révision locale colore la syntaxe du code dans les diff enregistrés et suit le thème clair ou sombre.",
       "Computer use fonctionne désormais sous Windows via UI Automation et bascule sur de vraies saisies souris et clavier lorsqu’un contrôle ne propose aucune action d’accessibilité.",

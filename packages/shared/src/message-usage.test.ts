@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUsage, contextOccupancyTokens, withUsageIdentity, type MessageUsage } from "./types.js";
+import { addUsage, contextOccupancyTokens, summarizeMessageUsage, summarizeModelCalls, withUsageIdentity, type MessageUsage } from "./types.js";
 
 const parent: MessageUsage = {
   inputTokens: 200,
@@ -13,6 +13,44 @@ const subagent: MessageUsage = {
   cacheReadTokens: 10,
   totalTokens: 160,
 };
+
+describe("model statistics", () => {
+  const first = { ...parent, operationId: "first", modelCall: { durationMs: 1000, firstTokenMs: 0, stopReason: "toolUse" } } as const;
+  const second = { ...parent, operationId: "second", modelCall: { durationMs: 3000, firstTokenMs: 500, stopReason: "stop" } } as const;
+
+  it("unions physical calls across pages and weights output by elapsed request time", () => {
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: first },
+      { role: "assistant", usage: second },
+      { role: "assistant", usage: subagent, parentToolCallId: "child" },
+      { role: "assistant", usage: subagent, status: "streaming" },
+      { role: "tool", usage: subagent },
+    ], first);
+    expect(usage?.totalTokens).toBe(560);
+    expect(summarizeModelCalls(usage!)).toEqual({
+      count: 2, complete: true, durationMs: 4000, average: 40,
+      rates: { fastest: 80, slowest: 80 / 3 },
+      latency: { count: 2, average: 250, earliest: 0, latest: 500 },
+      reasons: new Map([["toolUse", 1], ["stop", 1]]),
+    });
+  });
+
+  it("omits unavailable samples instead of averaging in zeros or inferring stop reasons", () => {
+    expect(summarizeModelCalls(parent)).toBeUndefined();
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: { ...first, reasoningTokens: 0, modelCall: { durationMs: 0 } } },
+      { role: "assistant", usage: parent },
+    ]);
+    expect(usage?.reasoningTokens).toBeUndefined();
+    expect(summarizeModelCalls(usage!)).toMatchObject({ count: 1, complete: false, average: undefined, latency: undefined, reasons: new Map() });
+  });
+
+  it("keeps measurements when a duplicate operation carries only billing fields", () => {
+    const replay = { ...parent, operationId: first.operationId };
+    expect(addUsage(first, replay)?.operations?.[0].modelCall).toEqual(first.modelCall);
+    expect(addUsage(replay, first)?.operations?.[0].modelCall).toEqual(first.modelCall);
+  });
+});
 
 describe("contextOccupancyTokens", () => {
   it("uses the request buckets even when the reported total disagrees", () => {

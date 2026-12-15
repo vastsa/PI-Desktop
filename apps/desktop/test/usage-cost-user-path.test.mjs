@@ -73,12 +73,86 @@ async function until(predicate, message) {
   }
   check(false, message);
 }
-const inspector = (turnUsage) => <ContextUsageInspector usage={turnUsage} turnUsage={turnUsage}
+const inspector = (turnUsage) => <ContextUsageInspector usage={{ inputTokens: 5, outputTokens: 1, totalTokens: 6 }} turnUsage={turnUsage}
   contextWindow={128000} tools={[]} />;
+
+async function verifyHover(billed) {
+  const schedule = window.setTimeout;
+  const cancel = window.clearTimeout;
+  const timers = new Map();
+  let clock = 0;
+  let id = 0;
+  window.setTimeout = (callback, delay) => {
+    timers.set(++id, { callback, due: clock + delay });
+    return id;
+  };
+  window.clearTimeout = (key) => timers.delete(key);
+  const advance = (ms) => {
+    clock += ms;
+    for (const [key, timer] of timers) {
+      if (timer.due > clock) continue;
+      timers.delete(key);
+      flushSync(timer.callback);
+    }
+  };
+  const pointer = async (node, type, relatedTarget = null) => {
+    node.dispatchEvent(new PointerEvent(type, { pointerType: "mouse", bubbles: true, relatedTarget }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  };
+  const panel = () => document.querySelector(".turn-usage-popover");
+  const escape = () => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  try {
+    await pointer(billed, "pointerover");
+    advance(99);
+    check(!panel(), "quick pass opened the panel");
+    await pointer(billed, "pointerout");
+    advance(120);
+    check(!panel(), "leave did not cancel open");
+    await pointer(billed, "pointerover");
+    escape();
+    advance(100);
+    check(!panel(), "Escape did not cancel pending hover");
+    await pointer(billed, "pointerover");
+    advance(100);
+    const popover = panel();
+    check(popover && billed.getAttribute("aria-controls") === popover.id, "hover did not open dialog");
+    check(popover.textContent.includes("Cache miss") && popover.textContent.includes("75%"), "cache breakdown missing");
+    await pointer(billed, "pointerout");
+    advance(135);
+    await pointer(popover, "pointerover");
+    advance(200);
+    check(panel() === popover, "crossing the gap dismissed the panel");
+    const details = popover.querySelector(".usage-call-toggle");
+    await pointer(details, "pointerover");
+    advance(129);
+    check(details.getAttribute("aria-expanded") === "false", "disclosure opened too soon");
+    advance(1);
+    await pointer(details, "pointerout", popover);
+    check(details.getAttribute("aria-expanded") === "true", "disclosure collapsed while reading");
+    check(popover.textContent.includes("Tool call") && popover.textContent.includes("0.25"), "call details missing");
+    await pointer(popover, "pointerout");
+    advance(140);
+    advance(90);
+    check(!panel(), "leaving both surfaces did not close");
+    flushSync(() => {
+      billed.focus();
+      if (!document.hasFocus()) billed.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    check(panel()?.querySelector(".usage-call-toggle").getAttribute("aria-expanded") === "false", "focus did not reopen collapsed");
+    flushSync(() => billed.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+    check(document.activeElement.classList.contains("usage-call-toggle"), "disclosure is unreachable by keyboard");
+    escape();
+    check(!panel() && document.activeElement === billed, "Escape lost keyboard focus");
+  } finally {
+    window.setTimeout = schedule;
+    window.clearTimeout = cancel;
+  }
+}
 
 window.usageCostProbe = async () => {
   // Opening the inspector shows the turn at once and the session once the host answers.
   const first = usage("api", "estimated", 0.042);
+  useAppStore.setState({ messages: [first, usage("api", "reported", 0.01, 40)].map((usage) => ({ role: "assistant", usage })) });
   flushSync(() => rootNode.render(inspector(first)));
   check(!document.querySelector(".context-inspector-cost"), "closed inspector shows no cost");
   check(calls.length === 0, "closed inspector must not read the host rollup");
@@ -86,6 +160,15 @@ window.usageCostProbe = async () => {
   await until(() => cells()["Turn cost"] === "≈$0.042", "turn cost missing");
   check(cells()["Session total"] === "…", "session total should be loading");
   check(calls.length === 1 && calls[0].sessionId === "s1", "one rollup read for s1");
+  const scopes = document.querySelectorAll(".context-statistics [role=radio]");
+  const tokenTotal = () => document.querySelector(".usage-details-heading strong")?.textContent;
+  check(tokenTotal() === "52", "session total missing");
+  const capacity = document.querySelector(".context-inspector-window").textContent;
+  flushSync(() => scopes[0].click());
+  check(tokenTotal() === "6", "request breakdown includes other requests");
+  flushSync(() => scopes[1].click());
+  check(tokenTotal() === "12", "turn breakdown includes other turns");
+  check(document.querySelector(".context-inspector-window").textContent === capacity, "scope changed capacity");
   calls[0].resolve({ sessionId: "s1", turnCount: 2, requestCount: 4, providers: [bucket("api", 1.25, 3, 3, 1)] });
   await until(() => cells()["Session total"] === "≥$1.25", "session lower bound missing");
 
@@ -115,7 +198,8 @@ window.usageCostProbe = async () => {
 
   // The capsule carries a billed turn's price inline; subscription turns stay quiet.
   flushSync(() => rootNode.render(<>
-    <div id="billed"><TurnUsageCapsule usage={usage("api", "estimated", 0.042)} throughput={50} /></div>
+    <div id="billed"><TurnUsageCapsule usage={{ ...first, cacheReadTokens: 30, cacheWriteTokens: 0,
+      modelCall: { durationMs: 1000, firstTokenMs: 250, stopReason: "toolUse" } }} throughput={50} /></div>
     <div id="sub"><TurnUsageCapsule usage={usage("max", "estimated", 0.5)} throughput={50} /></div>
   </>));
   await settle();
@@ -123,6 +207,7 @@ window.usageCostProbe = async () => {
   check(billed.querySelector(".turn-usage-cost-value")?.textContent === "≈$0.042", "capsule price missing");
   check(billed.getAttribute("aria-label").endsWith("Cost ≈$0.042"), "capsule aria lacks the price");
   check(!document.querySelector("#sub .turn-usage-cost-value"), "subscription turn must not show a price inline");
+  await verifyHover(billed);
   billed.click();
   await until(() => document.querySelector(".turn-usage-cost strong")?.textContent === "≈$0.042", "popover cost row");
   const note = document.querySelector(".turn-usage-cost-help")?.textContent;
