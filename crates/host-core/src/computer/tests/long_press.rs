@@ -16,6 +16,10 @@ impl LeftButton for Button {
     fn release(&self) -> Result<(), DesktopError> {
         Ok(())
     }
+
+    fn is_up(&self) -> bool {
+        true
+    }
 }
 
 pub(super) fn dispatch() -> Result<Dispatch, DesktopError> {

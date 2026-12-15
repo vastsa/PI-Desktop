@@ -114,6 +114,12 @@ impl LeftButton for HoldTarget {
     fn release(&self) -> Result<(), DesktopError> {
         send(&[mouse_event(MOUSEEVENTF_LEFTUP)]).map_err(DesktopError::Failed)
     }
+
+    fn is_up(&self) -> bool {
+        !secure_desktop_active()
+            && unsafe { GetCursorPos(&mut POINT::default()) }.is_ok()
+            && unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) >= 0 }
+    }
 }
 
 /// Press and release one button at the pointer's current position.

@@ -179,8 +179,10 @@ integrity, secure desktop and existing mouse-button state before pressing.
 One delivered left-button down spends one input, not two. The host releases
 after 650 ms, or early on Stop, loss of focus or pointer displacement. It also
 attempts release if the pending operation is dropped. New actions, grant creation
-and rebinding cannot overlap a hold. A failed or interrupted hold stops the
-loop without replaying the down. Other platforms do not advertise it.
+and rebinding cannot overlap a hold. If release and cleanup fail, these operations
+remain blocked until Windows reports the left button up on the accessible input
+desktop. A failed or interrupted hold stops the loop without replaying the down.
+Other platforms do not advertise it.
 
 Element identity is accessibility-first. A `uid` is opaque, minted per grant,
 and invalidated by a revision change. `inspect` returns no element values, only

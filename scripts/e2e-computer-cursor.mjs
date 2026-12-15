@@ -33,6 +33,9 @@ async function runProbe(directory) {
   overlay.apply({ ...move, action: "click" });
   await loaded;
   const evaluate = (code) => cursor.webContents.executeJavaScript(code);
+  const policy = await evaluate(`document.querySelector('meta[http-equiv="Content-Security-Policy"]').content`);
+  assert.match(policy, /script-src 'self';/);
+  assert.match(policy, /connect-src 'none';/);
   const inspect = async (action, time) => {
     const state = await evaluate(`(async () => {
       const frame = () => new Promise(requestAnimationFrame);

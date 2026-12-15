@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{ComputerResult, DesktopError, Refusal};
@@ -8,64 +8,83 @@ use super::{ComputerResult, DesktopError, Refusal};
 const HOLD: Duration = Duration::from_millis(650);
 const CHECK_INTERVAL: Duration = Duration::from_millis(15);
 
-pub trait LeftButton: Debug + Send {
+pub trait LeftButton: Debug + Send + Sync {
     #[cfg(any(windows, test))]
     fn press(&self) -> Result<(), DesktopError>;
     fn on_target(&self) -> bool;
     fn release(&self) -> Result<(), DesktopError>;
+    fn is_up(&self) -> bool;
+}
+
+#[derive(Debug)]
+struct PressState {
+    button: Box<dyn LeftButton>,
+    cancelled: AtomicBool,
+    released: AtomicBool,
 }
 
 #[derive(Default)]
-pub struct PressSlot(Weak<AtomicBool>);
+pub struct PressSlot(Option<Arc<PressState>>);
 
 impl PressSlot {
-    pub fn ensure_idle(&self) -> ComputerResult<()> {
-        if self.0.strong_count() != 0 {
-            return Err(Refusal::GrantInUse);
+    pub fn ensure_idle(&mut self) -> ComputerResult<()> {
+        if let Some(state) = &mut self.0 {
+            let state = Arc::get_mut(state).ok_or(Refusal::GrantInUse)?;
+            if !*state.released.get_mut() && !state.button.is_up() {
+                return Err(Refusal::Internal(
+                    "left button release unconfirmed; release the mouse button before continuing"
+                        .into(),
+                ));
+            }
+            self.0 = None;
         }
         Ok(())
     }
 
     pub fn track(&mut self, press: &LongPress) {
-        self.0 = Arc::downgrade(&press.cancelled);
+        self.0 = Some(press.state.clone());
     }
 
     pub fn cancel(&self) {
-        if let Some(cancelled) = self.0.upgrade() {
-            cancelled.store(true, Ordering::Release);
+        if let Some(state) = &self.0 {
+            state.cancelled.store(true, Ordering::Release);
         }
     }
 }
 
 #[derive(Debug)]
 pub struct LongPress {
-    button: Box<dyn LeftButton>,
+    state: Arc<PressState>,
     started: Instant,
-    cancelled: Arc<AtomicBool>,
-    released: bool,
 }
 
 impl LongPress {
     #[cfg(any(windows, test))]
     pub fn begin(button: impl LeftButton + 'static) -> Result<Self, DesktopError> {
-        let mut press = Self {
+        let state = Arc::new(PressState {
             button: Box::new(button),
+            cancelled: AtomicBool::new(false),
+            released: AtomicBool::new(false),
+        });
+        state.button.press()?;
+        Ok(Self {
+            state,
             started: Instant::now(),
-            cancelled: Arc::default(),
-            released: true,
-        };
-        press.button.press()?;
-        press.released = false;
-        press.started = Instant::now();
-        Ok(press)
+        })
     }
 
-    pub async fn finish(mut self) -> ComputerResult<()> {
+    fn release(&self) -> Result<(), DesktopError> {
+        self.state.button.release()?;
+        self.state.released.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub async fn finish(self) -> ComputerResult<()> {
         let result = loop {
-            if self.cancelled.load(Ordering::Acquire) {
+            if self.state.cancelled.load(Ordering::Acquire) {
                 break Err(Refusal::NoGrant);
             }
-            if !self.button.on_target() {
+            if !self.state.button.on_target() {
                 break Err(Refusal::ElementNotActionable);
             }
             let remaining = HOLD.saturating_sub(self.started.elapsed());
@@ -74,16 +93,15 @@ impl LongPress {
             }
             tokio::time::sleep(remaining.min(CHECK_INTERVAL)).await;
         };
-        self.button.release().map_err(Refusal::from)?;
-        self.released = true;
+        self.release().map_err(Refusal::from)?;
         result
     }
 }
 
 impl Drop for LongPress {
     fn drop(&mut self) {
-        if !self.released {
-            if let Err(error) = self.button.release() {
+        if !self.state.released.load(Ordering::Acquire) {
+            if let Err(error) = self.release() {
                 tracing::error!(?error, "computer-use left button release failed");
             }
         }
@@ -101,6 +119,7 @@ mod tests {
         refuse: bool,
         moved: bool,
         fail_release: bool,
+        stuck: Arc<AtomicBool>,
     }
 
     impl LeftButton for Button {
@@ -116,10 +135,14 @@ mod tests {
             !self.moved
         }
 
+        fn is_up(&self) -> bool {
+            !self.stuck.load(Ordering::Acquire)
+        }
+
         fn release(&self) -> Result<(), DesktopError> {
             let mut events = self.events.lock().unwrap();
             events.push("up");
-            if self.fail_release && events.len() == 2 {
+            if self.stuck.load(Ordering::Acquire) || (self.fail_release && events.len() == 2) {
                 return Err(DesktopError::Failed("release failed".into()));
             }
             Ok(())
@@ -181,5 +204,31 @@ mod tests {
         };
         assert!(LongPress::begin(button.clone()).is_err());
         assert!(button.events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_cleanup_blocks_input_until_the_button_is_up() {
+        for dropped in [false, true] {
+            let button = Button {
+                moved: true,
+                stuck: Arc::new(AtomicBool::new(true)),
+                ..Button::default()
+            };
+            let mut slot = PressSlot::default();
+            let press = LongPress::begin(button.clone()).unwrap();
+            slot.track(&press);
+            if dropped {
+                drop(press);
+            } else {
+                assert!(matches!(press.finish().await, Err(Refusal::Internal(_))));
+            }
+            assert!(matches!(slot.ensure_idle(), Err(Refusal::Internal(_))));
+            slot.cancel();
+            assert!(slot.ensure_idle().is_err());
+            button.stuck.store(false, Ordering::Release);
+            assert_eq!(slot.ensure_idle(), Ok(()));
+            let events = button.events.lock().unwrap();
+            assert_eq!(events.iter().filter(|event| **event == "down").count(), 1);
+        }
     }
 }

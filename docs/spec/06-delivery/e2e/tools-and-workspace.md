@@ -2764,7 +2764,8 @@ permission-request UI below has isolated fixture automation.
   `another_session_cannot_use_the_active_grant`,
   `an_idle_grant_expires_and_stays_expired`, and
   `the_budget_closes_the_grant_and_refuses_the_next_action` in host-core;
-  `computer::long_press::tests` covers release and cancellation. The ignored
+  `computer::long_press::tests` covers release, cancellation and blocking new
+  input after failed cleanup until the left button is up. The ignored
   Windows test `the_target_receives_a_timed_left_press_and_release` requires
   explicit device approval and measures real events in its own WinForms window.
   `apps/desktop/test/computer-use-service.test.mjs` covers the automatic mint,
@@ -2773,7 +2774,8 @@ permission-request UI below has isolated fixture automation.
   covers live updates and Stop. `apps/desktop/test/computer-cursor-overlay.test.mjs`
   simulates 150% Windows scaling and a secondary monitor. After building Desktop,
   `node scripts/e2e-computer-cursor.mjs` checks the real cursor document, preload,
-  IPC, transparent pixels and teardown without operating a target application. Device:
+  production script and connection restrictions, IPC, transparent pixels and
+  teardown without operating a target application. Device:
   `scripts/e2e-computer-use-device.mjs`.
 - **Status**: PARTIAL — the device probe confirmed the automatic desktop grant
   binding the frontmost usable window (with our own window refused in front of
