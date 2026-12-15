@@ -5,7 +5,6 @@
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  scrollbar-width: thin;
   padding: 0 16px 10px;
   border: 1px solid var(--ds-border-default);
   border-radius: var(--radius-md-plus);
