@@ -52,6 +52,7 @@
     "test:e2e:transcript": "node scripts/e2e-transcript-render.mjs",
     "test:e2e:gen-ui": "node scripts/e2e-gen-ui.mjs",
     "test:e2e:renderer-responsiveness": "node scripts/e2e-renderer-responsiveness.mjs",
+    "test:e2e:renderer-stall": "node scripts/e2e-renderer-stall.mjs",
     "test:e2e:transcript-minimap-jump": "node scripts/e2e-transcript-minimap-jump.mjs",
     "test:e2e:copy-tex": "node scripts/e2e-copy-tex.mjs",
     "test:e2e:radial-menu": "node scripts/e2e-radial-menu.mjs",

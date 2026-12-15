@@ -303,7 +303,9 @@ export function mergeLiveSessionMessages(
     const liveIndex = liveIndexById.get(durableMessage.id);
     const live =
       liveIndex === undefined ? undefined : liveNormalized[liveIndex];
-    push(preservePlanHistory(live && isInFlightMessage(live) ? live : durableMessage, live));
+    const keepLive = live && (isInFlightMessage(live) ||
+      (hasTerminalTaskResult(live) && !sameDurableTaskResult(durableMessage, live)));
+    push(preservePlanHistory(keepLive ? live : durableMessage, live));
     // Live-only rows between two durable ids belong in the overlap. Trailing
     // rows after the last shared id wait until the durable page is complete
     // so a not-yet-cached user echo stays ahead of the streaming tail.
@@ -332,19 +334,67 @@ function isInFlightMessage(message: UiMessage): boolean {
   return message.status === "streaming" || message.toolStatus === "running";
 }
 
+export function isTaskMessage(message: UiMessage): boolean {
+  return message.role === "tool" && message.toolName?.toLowerCase() === "task";
+}
+
+function jsonObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+function hasTerminalTaskResult(message: UiMessage): boolean {
+  if (!isTaskMessage(message)) return false;
+  const details = jsonObject(jsonObject(message.toolResult)?.details);
+  const status = details?.status;
+  return typeof details?.delegationId === "string" && details.delegationId.length > 0 &&
+    (status === "completed" || status === "failed" || status === "aborted" ||
+     status === "timed_out" || status === "stopped");
+}
+
+function isDisplayPreview(text: string): boolean {
+  return text.includes("[truncated for display");
+}
+
+function sameUnclippedJson(stored: unknown, live: unknown): boolean {
+  if (typeof stored === "string") return stored === live && !isDisplayPreview(stored);
+  if (Array.isArray(stored)) {
+    return Array.isArray(live) && stored.length === live.length &&
+      stored.every((item, index) => sameUnclippedJson(item, live[index]));
+  }
+  const storedObject = jsonObject(stored);
+  if (!storedObject) return stored === live;
+  const liveObject = jsonObject(live);
+  if (!liveObject || Object.hasOwn(storedObject, "_truncated")) return false;
+  const keys = Object.keys(storedObject);
+  return keys.length === Object.keys(liveObject).length &&
+    keys.every(key => Object.hasOwn(liveObject, key) &&
+      sameUnclippedJson(storedObject[key], liveObject[key]));
+}
+
+function sameDurableTaskResult(stored: UiMessage, live: UiMessage): boolean {
+  // Task may settle its tool call while the delegation remains running. The
+  // later result replaces the same row; only the complete terminal payload
+  // proves that this snapshot can be dropped.
+  return hasTerminalTaskResult(stored) && hasTerminalTaskResult(live) &&
+    stored.toolCallId === live.toolCallId && stored.toolStatus === live.toolStatus &&
+    stored.content === live.content && !isDisplayPreview(stored.content) &&
+    sameUnclippedJson(stored.toolResult, live.toolResult);
+}
+
 /**
- * Whether a durable session page already contains every live row.
- *
- * Live provenance can drop only after this is true. Assistant/tool rows are
- * not persisted until the outbox drains, so an idle switch that replaced the
- * snapshot with the durable page would drop replies that were already on
- * screen (D324).
+ * Whether a durable session page already contains every live row. Normal
+ * outbox rows are covered by ID (D324); Task rewrites its result under the
+ * same ID and needs a stronger, untruncated persistence check.
  */
 export function durableCoversLiveSessionMessages(
   durableMessages: UiMessage[],
   liveMessages: UiMessage[] | undefined,
 ): boolean {
   if (!liveMessages || liveMessages.length === 0) return true;
-  const durableIds = new Set(durableMessages.map((message) => message.id));
-  return liveMessages.every((message) => durableIds.has(message.id));
+  const byId = new Map(durableMessages.map(message => [message.id, message]));
+  return liveMessages.every(message => {
+    const stored = byId.get(message.id);
+    return stored !== undefined && (!isTaskMessage(message) || sameDurableTaskResult(stored, message));
+  });
 }

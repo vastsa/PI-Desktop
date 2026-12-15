@@ -53,7 +53,7 @@ test("theme changes synchronize the native window background on every platform",
   );
   assert.match(
     appSource,
-    /document\.documentElement\.dataset\.theme = resolvedTheme;/,
+    /applyRendererPalette\(resolvedTheme, pluginTheme\);[\s\S]*?api\s*\.setWindowBackgroundColor\(\s*resolvedTheme,/,
   );
   assert.ok(
     appSource.includes(
