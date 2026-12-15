@@ -3,11 +3,13 @@
 //! stands in for the native one: the rules being checked are policy's, not the
 //! platform's.
 
+mod long_press;
+
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::backend::{
-    Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
+    Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
 use super::policy::{self, Denylist, GrantRequest};
 use super::{
@@ -146,15 +148,19 @@ impl Desktop for FakeDesktop {
         _target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         let result = self.perform_result.lock().unwrap().clone();
+        if action.kind == Some(ActionKind::LongPress) {
+            result?;
+            return long_press::dispatch();
+        }
         if result.is_ok() {
             self.performed
                 .lock()
                 .unwrap()
                 .push((uid.map(str::to_string), action.kind.unwrap()));
         }
-        result
+        result.map(Dispatch::Complete)
     }
 
     fn self_pids(&self) -> Vec<i32> {
@@ -457,7 +463,7 @@ fn the_budget_closes_the_grant_and_refuses_the_next_action() {
     let mut grant = grant_for(&desktop, "w1");
     grant.remaining_budget = 1;
 
-    let first = policy::act(
+    let (first, _) = policy::act(
         &desktop,
         &mut grant,
         &Denylist::default(),
@@ -739,7 +745,7 @@ fn an_automatic_grant_skips_a_window_whose_tree_cannot_be_opened() {
             target: &TargetRef,
             uid: Option<&str>,
             action: &Action,
-        ) -> Result<Dispatched, DesktopError> {
+        ) -> Result<Dispatch, DesktopError> {
             self.0.perform(target, uid, action)
         }
         fn self_pids(&self) -> Vec<i32> {
