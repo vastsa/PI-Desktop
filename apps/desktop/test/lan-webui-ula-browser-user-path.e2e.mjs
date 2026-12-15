@@ -122,11 +122,11 @@ test("Chromium pairs over an IPv6 ULA and retains its authenticated session afte
     sendToRenderer: () => {},
     log: () => {},
   });
+  disposed = false;
   const restored = await service.admin({ kind: "state" });
   assert.equal(restored.running, true);
   assert.equal(restored.address, address);
   assert.equal(restored.origin, origin);
-  disposed = false;
 
   const afterRestart = await runChromiumProbe(
     electronBinary,

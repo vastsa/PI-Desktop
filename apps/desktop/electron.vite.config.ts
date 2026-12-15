@@ -9,7 +9,12 @@ function tightenCsp(): Plugin {
   return {
     name: "pi-tighten-csp",
     apply: "build",
-    transformIndexHtml(html) {
+    transformIndexHtml(html, { filename }) {
+      if (filename.endsWith("computer-cursor.html")) {
+        return html
+          .replace(/script-src [^;]*;/, "script-src 'self';")
+          .replace(/connect-src [^;]*;/, "connect-src 'none';");
+      }
       return html
         .replace(" 'unsafe-eval'", "")
         .replace(
@@ -154,6 +159,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, "index.html"),
+          "computer-cursor": resolve(__dirname, "computer-cursor.html"),
         },
       },
     },

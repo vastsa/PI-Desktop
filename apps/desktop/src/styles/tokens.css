@@ -83,6 +83,8 @@
    */
   --ds-bg-dock: var(--ds-bg-secondary);
   --ds-bg-dock-raised: transparent;
+  --ds-work-panel-card: color-mix(in oklab, var(--ds-bg-dock), var(--ds-text-primary) 7%);
+  --ds-work-panel-card-shadow: 0 1px 4px #0002;
   --ds-bg-elevated: color-mix(in oklab, var(--gray-800) 96%, transparent);
   --ds-bg-elevated-opaque: var(--gray-750);
   --ds-bg-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
@@ -274,6 +276,8 @@
   /* Dock column reads as quiet inset paper on the white chat pane (D419). */
   --ds-bg-dock: #fafafa;
   --ds-bg-dock-raised: #ffffff;
+  --ds-work-panel-card: var(--ds-bg-elevated-opaque);
+  --ds-work-panel-card-shadow: 0 1px 2px #121d2910, 0 3px 12px #26364d08;
   --ds-bg-elevated: color-mix(in oklab, #ffffff 70%, transparent);
   --ds-bg-elevated-opaque: #ffffff;
   --ds-bg-hover: color-mix(in oklab, #1a1c1f 5%, transparent);

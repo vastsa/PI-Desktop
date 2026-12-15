@@ -5,6 +5,7 @@ import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
 import { WorkPanel } from "../../apps/desktop/src/components/workpanel/WorkPanel";
+import { WORK_PANEL_MIN_WIDTH } from "../../apps/desktop/src/lib/work-panel-resize";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 type Scenario = {
@@ -92,6 +93,7 @@ globalThis.launcherOverflowProbe = async (scenario) => {
         ref: `fixture.tool-${order}/main`,
         title: `${scenario.language === "en" ? "Tool" : "工具"} ${order} ${"Long localized tool name ".repeat(8)}`,
         pluginName: `Fixture ${order}`,
+        icon: ["browser", "folder"][order],
         order,
       })),
     });
@@ -107,7 +109,7 @@ globalThis.launcherOverflowProbe = async (scenario) => {
   await rendered();
 
   const list = element(".work-panel-launcher-list");
-  const title = element(".work-panel-launcher-title");
+  const header = element(".work-panel-header");
   const rows = [...host.querySelectorAll<HTMLElement>(".work-panel-launcher-row")];
   const first = rows[0];
   const last = rows.at(-1);
@@ -118,20 +120,37 @@ globalThis.launcherOverflowProbe = async (scenario) => {
   check(launcher.top >= body.top - 1 && launcher.bottom <= body.bottom + 1,
     "Launcher grows outside the panel body");
   check(list.scrollWidth === list.clientWidth, "Long labels create horizontal scrolling");
-  for (const row of rows) {
-    check(row.getBoundingClientRect().height === 40, "Tool hit targets were compressed");
+  const cardWidth = Math.min(WORK_PANEL_MIN_WIDTH, body.width) - 20;
+  for (const [index, row] of rows.entries()) {
+    const box = row.getBoundingClientRect();
+    check(box.width === cardWidth && box.height === 46, `Unexpected launcher card size: ${box.width}x${box.height}`);
+    check(Math.abs(box.left + box.right - body.left - body.right) <= 1, "Tool card is not centered horizontally");
+    const icon = row.querySelector(".work-panel-launcher-icon");
+    check(index < 3 ? icon?.querySelector("svg") : icon?.textContent?.length === 1,
+      "Missing tool icon or fallback initial");
+    const chevron = row.querySelector(".work-panel-launcher-chevron[aria-hidden=true]");
+    check(chevron && (chevron.getBoundingClientRect().width > 0) === (body.width >= 210),
+      "Unexpected launcher chevron visibility");
+    check(row.scrollWidth === row.clientWidth, "Long tool name pushes the chevron out of the card");
   }
-  const overflows = rows.length * 40 + (rows.length - 1) * 2 > list.clientHeight;
+  const stackHeight = rows.length * 46 + (rows.length - 1) * 8;
+  const overflows = stackHeight + 20 > list.clientHeight;
   check((list.scrollHeight > list.clientHeight) === overflows,
     "The tool list does not own vertical overflow");
+  if (!overflows) {
+    const top = first.getBoundingClientRect().top;
+    const bottom = last.getBoundingClientRect().bottom;
+    check(Math.abs(top + bottom - body.top - body.bottom) <= 1, "Cards are not vertically centered in the panel body");
+    check(bottom - top === stackHeight, "Incorrect gap between cards");
+  }
   const thumb = getComputedStyle(list, "::-webkit-scrollbar-thumb").backgroundColor;
   check(!["rgba(0, 0, 0, 0)", "transparent"].includes(thumb) && !/\s0\)$/.test(thumb),
     "The tool list hides its scroll affordance at rest");
-  const titleTop = title.getBoundingClientRect().top;
+  const headerTop = header.getBoundingClientRect().top;
   list.scrollTop = list.scrollHeight;
   await rendered();
   visibleRow(last, list);
-  check(title.getBoundingClientRect().top === titleTop, "Scrolling moves the launcher title");
+  check(header.getBoundingClientRect().top === headerTop, "Scrolling moves the panel header");
 
   // Browser focus must reveal off-screen rows without moving the panel shell.
   first.focus();
@@ -140,7 +159,7 @@ globalThis.launcherOverflowProbe = async (scenario) => {
   last.focus();
   await rendered();
   visibleRow(last, list);
-  check(title.getBoundingClientRect().top === titleTop, "Keyboard focus moves the launcher title");
+  check(header.getBoundingClientRect().top === headerTop, "Keyboard focus moves the panel header");
   check(host.scrollHeight <= host.clientHeight, "Tool navigation scrolls the outer shell");
 
   const result = { ok: true as const, rows: rows.length,

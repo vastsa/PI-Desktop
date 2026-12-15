@@ -3342,7 +3342,7 @@ sklm: {
     captureDesc: "Screenshots of the window being operated may be saved in the conversation.",
     captureA11yOnly: "Accessibility only",
     captureWithPixels: "Accessibility and screenshots",
-    stepsLeft: "{{count}} steps left",
+    stepsLeft: "Acciones restantes: {{count}}",
     stop: "Stop",
   },
   liveVoice: {
