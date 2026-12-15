@@ -328,3 +328,80 @@ fn apply_bundle_revalidates_instruction_file_before_overwrite_and_delete() -> Re
     assert_eq!(std::fs::read_to_string(&agents_path)?, "local-edit-2");
     Ok(())
 }
+
+#[test]
+fn group_memory_import_follows_the_group_identity_across_a_primary_change() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut st = AppState::open(dir.path())?;
+    let (mut config, key) = test_config_and_key()?;
+    config.include_memory = true;
+    save_config(&st, &config)?;
+
+    // Two folders form one project, with the first as its primary.
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let first_path = first.path().to_string_lossy().to_string();
+    let second_path = second.path().to_string_lossy().to_string();
+    let group = st
+        .db
+        .create_project_group("Grouped", &[first_path.clone(), second_path.clone()])?;
+    st.db.set_project_group_memory(
+        &group.id,
+        &json!([{ "id": "note-1", "title": "Note", "content": "local memory" }]),
+    )?;
+
+    let local_before = capture_manifest(&mut st, &config, &key)?;
+    let memory_entity = local_before
+        .entities
+        .iter()
+        .find(|entity| {
+            entity.domain == domains::DOMAIN_MEMORY
+                && entity.payload["projectGroupLogicalId"].is_string()
+        })
+        .cloned()
+        .ok_or_else(|| anyhow!("group memory entity was not captured"))?;
+    let logical_id = memory_entity.payload["projectGroupLogicalId"]
+        .as_str()
+        .ok_or_else(|| anyhow!("group memory entity has no logical id"))?
+        .to_string();
+    config
+        .project_group_mappings
+        .insert(logical_id, vec![first_path.clone(), second_path.clone()]);
+    save_config(&st, &config)?;
+
+    // Locally the second folder became primary, so the mapped list no longer
+    // starts at the group's primary folder.
+    st.db.update_project_group(
+        &group.id,
+        "Grouped",
+        &[first_path.clone(), second_path.clone()],
+        Some(&second_path),
+    )?;
+
+    let mut remote_entity = memory_entity.clone();
+    remote_entity.payload["memory"] = json!({
+        "entries": [{ "id": "remote-1", "title": "Remote", "content": "remote memory" }],
+    });
+    domains::refresh_digest(&mut remote_entity);
+    let bundle = instruction_bundle(local_before.clone(), remote_entity, "rev-mem-1");
+    apply_bundle_locked(&mut st, &mut config, &key, None, &local_before, &bundle)?;
+
+    let stored: Vec<_> = st
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .filter(|group| !group.legacy)
+        .collect();
+    assert_eq!(
+        stored.len(),
+        1,
+        "the import must not create a second project"
+    );
+    assert_eq!(stored[0].id, group.id);
+    assert!(st
+        .db
+        .get_project_group_memory(&group.id)?
+        .content
+        .contains("remote memory"));
+    Ok(())
+}

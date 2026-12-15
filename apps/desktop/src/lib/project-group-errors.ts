@@ -20,6 +20,20 @@ export function localizeProjectGroupError(error: unknown, t: TFunction): unknown
   return new Error(t("project.primaryFolderInUse", { name: ownerName }));
 }
 
+/**
+ * A refusal that only reports running work: a conflict without an owner or a
+ * shared-folder detail is the busy case the delete dialog answers by stopping
+ * the listed sessions, while every other conflict names what must change first.
+ */
+export function isBusyProjectDeleteError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("code" in error) || error.code !== ErrorCodes.CONFLICT) {
+    return false;
+  }
+  const details = "details" in error ? error.details : null;
+  if (!details || typeof details !== "object") return true;
+  return !("ownerName" in details) && !("reason" in details);
+}
+
 export function localizeProjectDeleteError(error: unknown, t: TFunction): unknown {
   if (!error || typeof error !== "object" || !("code" in error) || error.code !== ErrorCodes.CONFLICT) {
     return error;

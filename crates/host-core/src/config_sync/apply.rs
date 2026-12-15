@@ -334,10 +334,20 @@ fn apply_entity(
         let is_group_memory =
             group_logical_id.is_some() && entity.payload.get("projectRootPosition").is_none();
         if is_group_memory {
-            let group = st
-                .db
-                .primary_group_for_path(&paths[0])?
-                .filter(|group| !group.legacy);
+            // Follow the group by its synced identity first: the mapped paths
+            // are ordered by the sender, and a primary-folder change there must
+            // not turn this import into a second project that takes the memory.
+            let group = match group_logical_id {
+                Some(logical_id) => domains::project_group_by_logical_id(st, logical_id)?,
+                None => None,
+            };
+            let group = match group {
+                Some(group) => Some(group),
+                None => st
+                    .db
+                    .primary_group_for_path(&paths[0])?
+                    .filter(|group| !group.legacy),
+            };
             let group_id = if let Some(group) = group {
                 group.id
             } else if entity.deleted {

@@ -504,6 +504,32 @@ fn project_group_logical_id(
     Ok(identity)
 }
 
+/// Resolve the stored group that carries a synced logical identity, so an
+/// import follows the group across a primary-folder change instead of creating
+/// a second project out of the mapped paths.
+pub(crate) fn project_group_by_logical_id(
+    st: &mut AppState,
+    logical_id: &str,
+) -> Result<Option<crate::db::ProjectGroupRecord>> {
+    let identities = st
+        .db
+        .kv_get(PROJECT_IDENTITY_NAMESPACE, PROJECT_GROUP_IDENTITY_KEY)?
+        .map(serde_json::from_value::<BTreeMap<String, String>>)
+        .transpose()?
+        .unwrap_or_default();
+    let Some(group_id) = identities
+        .into_iter()
+        .find_map(|(group_id, identity)| (identity == logical_id).then_some(group_id))
+    else {
+        return Ok(None);
+    };
+    Ok(st
+        .db
+        .list_project_groups()?
+        .into_iter()
+        .find(|group| !group.legacy && group.id == group_id))
+}
+
 fn project_identity_for_path(st: &mut AppState, path: &str) -> Result<String> {
     let project = st
         .db
