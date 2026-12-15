@@ -15,11 +15,17 @@ function profile(stage, source = config) {
     base_url: source.base_url, api_style: source.api_style };
 }
 
+function mentionCommand(context) {
+  const opened = context.eventName === "issues";
+  const payload = context.payload ?? {};
+  const text = opened ? payload.issue?.body : payload.comment?.body ?? payload.review?.body;
+  const command = /(?:^|\s)@pi[\s\p{P}]+(help|refine|analyze|review)(?![\p{L}\p{M}\p{N}_])/iu.exec(text ?? "")?.[1].toLowerCase();
+  return opened && command !== "help" ? "analyze" : command;
+}
+
 function mentionStage(context) {
-  if (context.eventName === "issues") return "analysis";
-  const text = context.payload.comment?.body ?? context.payload.review?.body ?? "";
-  const command = /(?:^|\s)@pi\s+(refine|analyze|review)(?=\s|$)/i.exec(text)?.[1].toLowerCase();
-  if (command === "refine") return "refine";
+  const command = mentionCommand(context);
+  if (command === "help" || command === "refine") return command;
   return command ? "analysis" : "implementation";
 }
 
@@ -27,4 +33,4 @@ function select(core, stage) {
   for (const [key, value] of Object.entries(profile(stage))) core.setOutput(key, value);
 }
 
-module.exports = { profile, select, mentionStage };
+module.exports = { profile, select, mentionCommand, mentionStage };

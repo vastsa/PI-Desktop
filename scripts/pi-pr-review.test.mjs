@@ -6,6 +6,7 @@ import test from "node:test";
 import review from "./pi-pr-review.cjs";
 import reports from "./pi-review-report.cjs";
 import models from "./pi-models.cjs";
+import triage from "./pi-triage.cjs";
 import paths from "./pi-ui-paths.cjs";
 
 const sha = "a".repeat(40);
@@ -222,6 +223,56 @@ test("wait for applicable docs checks and load only default-branch policy excerp
   assert.ok((await s.prompt()).includes("docs/spec/03-runtime/04-data-storage.md"));
 });
 
+test("every Windows snap PR path waits for a successful run, including renames", async (context) => {
+  const workflow = await readFile(new URL("../.github/workflows/windows-native-snap.yml", import.meta.url), "utf8");
+  const filters = workflow.split("  pull_request:")[1].split("\n\n")[0];
+  const examples = Array.from(filters.matchAll(/- '([^']+)'/g), ([, pattern]) =>
+    pattern.replace("**", "replay/frame.png").replace("*", "native"));
+  assert.ok(examples.includes("apps/desktop/electron/main/window-native.ts"));
+  for (const filename of examples) {
+    const state = await fixture(context);
+    state.files[0].filename = filename;
+    assert.equal(await state.prepare(), undefined, filename);
+    state.files[0] = { filename: "other.ts", previous_filename: filename, status: "renamed" };
+    assert.equal(await state.prepare(), undefined, filename);
+    const snap = run("windows-native-snap", 6);
+    state.runs.push({ ...snap, status: "queued", conclusion: null });
+    assert.equal(await state.prepare(), undefined, filename);
+    state.runs.push({ ...snap, run_attempt: 2 });
+    assert.equal(await state.prepare(), "123", filename);
+  }
+});
+
+test("recheck path-filtered workflows before publishing and reject missing file names", async (context) => {
+  const state = await fixture(context);
+  state.files[0].filename = "apps/desktop/electron/main/window-native-behavior.ts";
+  state.files.push({ filename: "docs/page.md" });
+  state.pr.changed_files = 2;
+  const docs = run("docs-check", 5);
+  const snap = run("windows-native-snap", 6);
+  state.runs.push(docs, snap);
+  assert.equal(await state.prepare(), "123");
+  await state.execute();
+  state.runs.pop();
+  await state.publish();
+  assert.equal(state.comments.length, 0);
+  state.runs.splice(-1, 1, snap);
+  await state.publish();
+  assert.equal(state.comments.length, 0);
+  state.runs.push(docs);
+  state.files.pop();
+  assert.equal(await state.prepare(), undefined);
+});
+
+test("unrelated files next to Windows snap paths do not require that workflow", async (context) => {
+  const state = await fixture(context);
+  for (const filename of ["apps/desktop/electron/main/window.ts", "apps/desktop/electron/main/window-api/read.ts",
+    "crates/host-core/src/rpc/window.rs", "scripts/e2e/fixtures/window-snap-old/frame.png"]) {
+    state.files[0].filename = filename;
+    assert.equal(await state.prepare(), "123", filename);
+  }
+});
+
 test("#2137 review includes linked requirements and PR text, treating screenshot links as unverified", async (t) => {
   const s = await fixture(t);
   s.pr.body = "<!-- Refs #2137 --> Closes #567\n![Before](https://invalid.example/before.png)";
@@ -267,6 +318,54 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
     const workflow = (await load(name)).match(/^name: (.+)$/m)[1];
     assert.ok(automatic.includes(workflow));
   }
+});
+
+test("punctuated read-only commands never enable the implementation tools or PR creation", () => {
+  for (const [body, stage] of [
+    ["@pi review: check #2926", "analysis"], ["@pi refine：只整理需求", "refine"],
+    ["@pi analyze: explain #2859", "analysis"], ["Please @PI REVIEW，检查一下", "analysis"],
+    ["@pi: refine!", "refine"], ["@pi, analyze?", "analysis"], ["@pi fix this\n@pi review。", "analysis"],
+    ["@pi ：refine：整理一下", "refine"],
+    ["@pi reviewer assignment", "implementation"], ["@pi refine2", "implementation"],
+  ]) {
+    for (const key of ["comment", "review"]) {
+      assert.equal(models.mentionStage({ payload: { [key]: { body } } }), stage, body);
+    }
+  }
+});
+
+test("manual triage defaults to a separate read-only config check with no model or issue writes", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/pi-triage.yml", import.meta.url), "utf8");
+  assert.match(workflow, /apply:\n(?: +[^\n]+\n)*? +type: boolean\n +default: false/);
+  const [validate, apply] = workflow.split("\n  triage:\n");
+  assert.match(validate, /if: github.event_name == 'workflow_dispatch' && !inputs.apply/);
+  assert.match(validate, /issues: read/);
+  assert.match(validate, /check-triage-config\.ts .*--repo "\$GITHUB_REPOSITORY"/);
+  assert.doesNotMatch(validate, /: write|secrets\.|triage: "true"/);
+  assert.match(apply, /if: github.event_name == 'issues' \|\| inputs.apply/);
+  assert.match(apply, /issues: write/);
+  assert.match(apply, /triage: "true"/);
+  assert.match(apply, /pi-triage\.cjs'\).checkTarget/);
+  const checkerRevision = validate.match(/ref: ([0-9a-f]{40})/)[1];
+  assert.ok(apply.includes(`Tioit-Wang/pi-agent-action@${checkerRevision}`));
+});
+
+test("triage writes require an opened issue or explicit apply to a verified issue number", async () => {
+  await triage.checkTarget({ context: { eventName: "issues", payload: { action: "opened" } } });
+  const repo = { owner: "org", repo: "app" };
+  const manual = (apply, number, github) => triage.checkTarget({ github, context: {
+    eventName: "workflow_dispatch", repo, payload: { inputs: { apply, issue_number: number } },
+  } });
+  for (const apply of [undefined, "false"]) await assert.rejects(manual(apply, "2859"), /explicit approval/);
+  for (const number of [undefined, "", "0", "-1", "1e3", "9007199254740992"]) {
+    await assert.rejects(manual("true", number), /positive issue number/);
+  }
+  const github = { rest: { issues: { get: ({ owner, repo: name, issue_number }) => {
+    assert.deepEqual({ owner, repo: name }, repo);
+    return { data: issue_number === 2780 ? { pull_request: {} } : {} };
+  } } } };
+  await assert.rejects(manual("true", "2780", github), /not a pull request/);
+  await manual("true", "2859", github);
 });
 
 test("mention commands, review models and effort are independent", () => {

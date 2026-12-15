@@ -11,6 +11,17 @@
   Request a follow-up in a PR comment. Exercise an untrusted PR and a
   non-writer mention. Deliver successful, pending, failed, repeated and
   superseded PR workflow runs. Include a docs-only PR and a binary change.
+  Try `@pi help` in a new issue, an issue or PR comment, an inline comment
+  and a submitted review. Rerun the same request; repeat as a non-writer
+  and a bot. Try `@pi review:`, `@pi analyze:` and `@pi refine：` on comments and
+  reviews. Request one literal Windows path comparison and a brief explanation
+  of an authorization failure. Review a fork with a green historical base
+  check but a newer main revision, one passing browser test and one skipped
+  Node test. Repeat with missing logs, a pending retry and a changed head.
+  Change or rename a Windows snap file, starting without the snap
+  run, then deliver a pending run and a success. Remove the successful run
+  before publication. Dispatch Pi Triage with just an issue number, then
+  explicitly apply to a test issue. Try an invalid number and a PR number.
 - **Expected** — Questions, forks and non-writers produce no code changes.
   A successful issue change links to a new PR, and a trusted topic PR gets an
   additional commit. Only a current green head receives a single report on
@@ -20,10 +31,23 @@
   For a desktop UI PR, open the offline demo and compare both preview PNGs
   with the separate base and head Electron artifacts and revision records.
   AI review does not execute PR code, inspect pixels or decide on a merge.
+  Help posts one localized guide per authorized run, with no model selection,
+  PR inspection or code changes. Unauthorized help requests post nothing.
+  Punctuated commands get no shell, editing or PR creation. Read-only answers
+  lead with a concise conclusion, respect the requested example count and
+  link evidence at the correct revision. Review identifies the base gap as
+  blocking, distinguishes passing from skipped tests and never substitutes
+  stale or absent evidence. Raw logs and test titles do not enter system
+  instructions. Neither automatic review nor publication proceeds with
+  missing applicable checks or an
+  incomplete file list. Default manual triage validates configuration and
+  labels without model calls or issue writes. Explicit apply rejects invalid
+  targets before inference; valid issues and new issue events retain live
+  labeling and duplicate detection.
 - **Spec** — [AI development workflow](../03-ai-development-workflow.md), §9.
 - **Acceptance** — Security and Quality, M6+.
 - **Status** — Partially automated with
-  `node --test scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
+  `node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
   the CI Electron capture matrix and upstream mention tests. Live delivery requires an
   authorized test repository.
 

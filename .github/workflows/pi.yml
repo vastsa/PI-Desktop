@@ -28,20 +28,23 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        id: base
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Select mention model from the default branch
+      - name: Prepare mention from the default branch
         id: model
         uses: actions/github-script@v8
+        env:
+          BASE_SHA: ${{ steps.base.outputs.commit }}
         with:
           script: |
-            const models = require('./scripts/pi-models.cjs')
-            models.select(core, models.mentionStage(context))
+            await require('./scripts/pi-mention.cjs').prepare({ github, context, core }, process.env.BASE_SHA)
 
       - uses: Tioit-Wang/pi-agent-action@v1
+        if: steps.model.outputs.model != ''
         with:
           provider: ${{ steps.model.outputs.provider }}
           model: ${{ steps.model.outputs.model }}
@@ -54,6 +57,5 @@ jobs:
           trusted_mention_workflow: .github/workflows/pi.yml
           allowed_tools: ${{ steps.model.outputs.stage == 'implementation' && 'read,grep,find,ls,bash,edit,write' || 'read,grep,find,ls' }}
           create_pull_request: ${{ steps.model.outputs.stage == 'implementation' }}
-          pi_args: >-
-            ${{ steps.model.outputs.stage == 'refine' && '--append-system-prompt "Refine the requirement into background, expected outcome, testable acceptance criteria and open questions. Preserve the original intent, label assumptions and keep the original issue intact. Answer in its language."' || '' }}
+          pi_args: ${{ steps.model.outputs.pi_args }}
           branch_name_template: 'pi/{{entityType}}-{{entityNumber}}-${{ github.run_id }}-${{ github.run_attempt }}'
