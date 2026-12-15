@@ -262,6 +262,7 @@ const updater = new AppUpdaterController({
     if (!host?.isAvailable()) throw new Error("host unavailable");
     return host.call<{
       updatePreference?: unknown;
+      updateChannel?: unknown;
       lastNotifiedUpdateVersion?: unknown;
     }>("settings.get");
   },
@@ -1220,6 +1221,11 @@ registerApplicationStartup({
 registerShutdownHandlers({
   hasSingleInstanceLock,
   state: shutdownState,
+  requiresQuitConfirmationForFocus: () => {
+    if (process.platform !== "win32") return false;
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused !== null && focused !== getMainWindow();
+  },
   hasActiveSessionWork: () =>
     activeTurns.size > 0 ||
     sessionCoordination.turnFinalizations.size > 0 ||

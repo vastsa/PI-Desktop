@@ -368,9 +368,11 @@ mapping is fixed:
 the terminal's bounded replay ring (§6.2), never from the event log.
 
 An event payload that would exceed `maxFrameBytes` is emitted with
-`payload.truncated: true` and a bounded preview; the complete item is
-retrievable through `session/history` by `itemId`. Events are never dropped
-to satisfy the frame limit.
+`payload.truncated: true` and a bounded preview. The Host copies the first
+2,000 UTF-16 code units of the encoded payload so the replay log retains
+only the preview. The complete item is retrievable through
+`session/history` by `itemId`. Events are never dropped to satisfy the frame
+limit.
 
 ### 5.4 Snapshot
 

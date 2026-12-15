@@ -101,6 +101,28 @@ test("idle Quit skips the dialog and still drains persistence before stopping th
   assert.deepEqual(calls, ["backgroundTasks.list", "sidecar.health", "teardown", "sidecar", "persist", "host"]);
 });
 
+for (const alreadyFocused of [true, false]) {
+  test(`Quit confirms when a secondary window is focused ${alreadyFocused ? "before" : "during"} the idle check`, async (t) => {
+    let secondaryFocused = alreadyFocused;
+    const response = Promise.withResolvers();
+    const { state, calls } = installIdleHandler(t, {
+      getHost: (() => {
+        const host = { call: () => response.promise };
+        return () => host;
+      })(),
+      requiresQuitConfirmationForFocus: () => secondaryFocused,
+    });
+    app.quit();
+    if (!alreadyFocused) {
+      secondaryFocused = true;
+      response.resolve({ tasks: [] });
+    }
+    await settle();
+    assert.equal(state.quitting, false);
+    assert.deepEqual(calls, alreadyFocused ? ["dialog"] : ["sidecar.health", "dialog"]);
+  });
+}
+
 test("cancelled Quit preserves an exited task's pending continuation", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let continuation = "pending";

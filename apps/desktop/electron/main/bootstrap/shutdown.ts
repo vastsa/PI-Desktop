@@ -54,6 +54,7 @@ export type ShutdownDependencies = {
   logger: Pick<Logger, "app">;
   confirmQuitDialog: () => Promise<boolean>;
   hasActiveSessionWork: () => boolean;
+  requiresQuitConfirmationForFocus?: () => boolean;
   disposePowerSaveBlockers: () => void;
   liveCallService?: Pick<LiveCallService, "endForLifecycle">;
   disposeSystemProxyRelay?: () => Promise<void>;
@@ -81,6 +82,7 @@ export function registerShutdownHandlers({
   logger,
   confirmQuitDialog,
   hasActiveSessionWork,
+  requiresQuitConfirmationForFocus = () => false,
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
@@ -93,7 +95,9 @@ export function registerShutdownHandlers({
     try {
       const host = getHost();
       const sidecar = getSidecar();
-      if (!host || !sidecar || hasActiveSessionWork()) return confirmQuitDialog();
+      if (!host || !sidecar || requiresQuitConfirmationForFocus() || hasActiveSessionWork()) {
+        return confirmQuitDialog();
+      }
       const [background, runtime] = await Promise.race([
         Promise.all([
           host.call<{ tasks: { state: string; continuation?: string }[] }>("backgroundTasks.list", {}, QUIT_ACTIVITY_TIMEOUT_MS),
@@ -112,6 +116,7 @@ export function registerShutdownHandlers({
           // Started is a claim receipt; live successor turns are checked locally.
           (continuation === undefined || ["started", "consumed", "cancelled", "failed"].includes(continuation)),
         ) &&
+        !requiresQuitConfirmationForFocus() &&
         !hasActiveSessionWork()
       ) return true;
     } catch {

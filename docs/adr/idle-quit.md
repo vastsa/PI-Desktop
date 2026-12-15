@@ -18,7 +18,8 @@ The sidecar reports activity in memory so checking native Pi turns needs
 no history scan. A pending continuation counts as work even after its process
 exits. A historical claim does not by itself count as work; an active
 successor is detected by Main. If verification fails or exceeds one second, keep the
-cancellable prompt.
+cancellable prompt. On Windows a focused secondary window also retains the
+confirmation, even when the app reports idle.
 
 ## Consequences
 

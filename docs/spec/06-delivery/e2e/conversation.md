@@ -139,6 +139,16 @@ Render two queued prompts, hold a production refresh, deliver a queueChanged eve
 
 Hold a bounded production session read, publish an idle edit cache with a different history window, then return the older window. Navigate/render from cache and observe the edited content. Also cover unchanged hydration and running live-tail merge. `session-window-cache-race.test.mjs` exercises the runtime API; `e2e-session-window-cache-race.mjs` renders the recovered snapshot through production MessageRow in real Electron. The API is controlled and no provider executes.
 
+## E2E-TRANSCRIPT-idle-task-persistence
+
+Under idle cache pressure, return a persisted Task with outer tool success and
+a nested running delegation while the Renderer already has the terminal result
+under the same ID. Keep the live result on cache trim and history reload.
+Reject missing, clipped, or different results. After the complete matching
+terminal result is visible from the Host, reclaim the snapshot and reload the
+same result. `session-cache-budget.test.mjs` exercises the cache and hydration
+guards with controlled reads for completion, failure, and abort.
+
 ## E2E-TRANSCRIPT-full-read-cache-race
 
 Hold a full-history read, publish a newer streaming snapshot, then resolve the
@@ -372,6 +382,21 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the production `ChatTranscript` in a real Chromium page with a synthetic
   session, clicks an outline dash while follow is pinned, and asserts the
   scroller's distance from the bottom once the exchange has settled.
+
+## E2E-CONVERSATION-release-followed-history
+
+- **Preconditions:** The synthetic Chromium transcript has 150 completed
+  question/answer pairs loaded in a single pane.
+- **Steps:** Scroll upward until all 300 messages are mounted. Return to the
+  bottom with a draft, plugin slot or media in an older row, then with a
+  selection spanning the window boundary. Keep a card inside the trailing
+  window, and click the jump-to-latest button. Expand again and scroll back
+  to the bottom manually.
+- **Expected:** Keep selected and edited history and retain the expanded rows
+  during native motion. Once follow settles without a protected older row,
+  mount 60 history entries and the same tail. Keep the card and the complete
+  300-message data set. Earlier rows can be mounted again.
+- **Automation:** `pnpm test:e2e:transcript-minimap-jump` in Electron.
 
 ## E2E-IMAGES-provider-save-feedback
 
@@ -826,6 +851,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Hover/focus Temporary, switch to it again to exercise the warm cache, then
   repeat with reduced motion enabled. 6) Observe chat content and workspace
   chrome.
+- **Preview pressure (#2902)**: Visit a session, leave it, then hover for at
+  least 280 ms over each of 20 other sessions without opening them. The
+  visited snapshot survives. Open a destination both during and after its
+  preview. A completed preview may paint its last 30 messages immediately.
+  Both paths load the regular 100-message page with correct history offsets.
+  Late replies cannot undo an edit or restore a deleted session. Store coverage
+  in `session-select-stale-read.test.mjs` and Host read coverage in
+  `scripts/e2e-regenerate-root.mjs` supplement the manual sidebar journey.
 - **Expected**: The sidebar contains no Recents aggregate; retained projects
   have scoped groups and path-less sessions remain under Temporary; each
   transcript loads correctly; selecting Temporary clears project context and
@@ -914,6 +947,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Milestone**: M5
 - **Status**: Source-level and isolated Host RPC cache regressions covered;
   full large-fixture Electron journey Draft
+
+## E2E-SESSION-idle-transcript-budget
+
+- Open six local sessions with 100 distinct 32 KiB replies each. Revisit a
+  retained pane and then the first session. Check that the three retained
+  panes switch immediately and the evicted page reloads with its latest reply.
+- Delay persistence of a completed reply while idle pages exceed the byte
+  budget. The unflushed reply must survive. Let the Host catch up and apply
+  pressure after the retry interval. Reopening a session during the check
+  must cancel its eviction.
+- `apps/desktop/test/session-cache-budget.test.mjs` covers renderer integration.
+  The full application journey with a delayed outbox remains Draft.
+- See `03-runtime/04-data-storage.md` §6 and ADR 0137.
 
 ## E2E-TRANSCRIPT-invalid-utf8-window-remains-readable
 
@@ -1509,22 +1555,19 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Preconditions**: English and zh-CN locales are available; a provider is
   configured; at least one Skill is active; both an empty home and two
   conversations can be opened.
-- **Steps**: 1) On empty home, record the welcome placeholder and wait longer
-  than 4 seconds to confirm it is unchanged. 2) Open conversation A, record
-  its guidance, type and clear text, focus and blur the textarea, and wait;
-  confirm the copy is unchanged. 3) Switch to conversation B and then back to
-  A, recording each guidance change. 4) Switch between home and a conversation
-  and inspect the command/file and keyboard hints. 5) Type `/` and inspect the
+- **Steps**: 1) On empty home, record the guidance for three four-second
+  intervals. 2) Open conversation A, move focus between the editor and another
+  control, then type and clear text. 3) Switch to conversation B and back to
+  A. 4) Switch between home and a conversation and inspect the launcher and
+  command/file hints. 5) Type `/` and inspect the
   slash menu. Include Skills with long English/CJK descriptions, short/no
   descriptions, a separate title/argument hint, and an exceptionally long slash
   name; also inspect a long filename in `@` mode. Repeat at 800px and 1680px
   viewport widths with 320px and 640px composer widths. 6) Switch to zh-CN and
   repeat the context-switch checks.
-- **Expected**: The initially rendered context starts with its welcome copy and stays stable until
-  the page/session context changes. Each context switch advances to the next
-  localized command/file or keyboard hint with an opacity fade; no timer-driven
-  changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
-  command/file hint includes `/` and `@`. The slash menu still contains `/new`,
+- **Expected**: Empty home and idle conversations cycle through the launcher
+  shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
+  window leaves the cadence intact. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
@@ -1533,8 +1576,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed
   Skill name; inactive and unknown Skills must not resolve. zh-CN shows the
-  matching localized copy, including
-  `Shift+Enter for newline · Use Send to submit`.
+  matching localized copy.
   Long descriptions use only the space remaining after command names and
   hints, so short names stay fully visible. Descriptions and oversized names
   ellipsize within the row without horizontal overflow; file names retain the
@@ -2091,14 +2133,16 @@ this does not claim an installed full-app settings journey.
 - **Steps**: 1) Inspect the expanded and collapsed sidebar. 2) Inspect the
   empty-home hero and docked composer. 3) Observe the eight-frame mascot GIF
   looping in place, move the pointer over it, and confirm its cadence and
-  geometry do not change. Enable reduced motion and confirm the still first
-  frame is shown. 4) Focus the footer Settings and Plugins icons, then each
+  geometry do not change. Switch to another app with the hero still visible,
+  then hide and restore the window. Repeat with reduced motion enabled.
+  4) Focus the footer Settings and Plugins icons, then each
   project/Temporary session create control. 5) Open Settings and the composer
   input.
 - **Expected**: Visible shell identity reads `PI-Desktop`; the empty-home hero
   renders the theme-matching 100px `HomeMascotLogo` GIF with a short idle hold
-  and a looping wave. Pointer hover does not alter the cadence or geometry,
-  and reduced motion shows the matching still first frame.
+  and a looping wave. Hover preserves cadence and geometry. The theme's still
+  first frame replaces the GIF on blur or hide. The wave returns only with
+  visibility and window focus, and only when reduced motion is off.
   The expanded/collapsed
   sidebar renders the derived `src/assets/brand/logo-*.png` asset through `BrandLogo`
   and the docked composer prompt row has no leading
@@ -5053,8 +5097,8 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
 - Preconditions: candidate JavaScript and Rust Host built; isolated temporary
   profile/data/workspace; no provider or running user instance.
 - Command: `node scripts/e2e-review-history.mjs` with `PI_DESKTOP_HOST_BIN` pointing
-  at this candidate's Host binary. The runner writes controlled-data preview PNGs
-  under `docs/public/screenshots/review-history/`.
+  at this candidate's Host binary. Set `PI_REVIEW_SCREENSHOTS_DIR` to direct
+  controlled-data preview PNGs outside the default `docs/public/screenshots/review-history/`.
 - Actions: create modified, newer modified and no-edit rounds through real Host
   RPC; add delegated evidence; select rounds, expand a multi-operation file,
   choose Last round/History, hover the context submenu (only 1/3/5), toggle word
@@ -5064,6 +5108,17 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   isolated profile; verify both the checked menu option and actual diff context
   retain that choice. Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
+- Syntax variant: run `node scripts/e2e-review-history.mjs --syntax-only`. Expand a recorded
+  TypeScript change from Last round. Measure rendered token contrast against the
+  composited context, addition and deletion row colors in both themes (4.5:1
+  minimum). While the diff stays open, apply a same-mode plugin theme, edit
+  its palette, then restore the built-in theme. Verify the contrast threshold
+  after each change and confirm the exact diff text stays visible throughout.
+  Open Review settings and verify the checked Syntax highlighting item is
+  immediately below Word wrap. Uncheck it, verify plain text without closing the
+  diff, reopen the file and reload the renderer. Confirm it stays off, then
+  re-enable it and verify highlighting returns. Headers remain plain; capture
+  both themes.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;
   B must immediately retain its own recorded files. Cycling Last round → History
@@ -5227,14 +5282,29 @@ Build two actual runtimes with identical configuration and different scratch dir
 
 - **Preconditions**: A provider/model is configured, the composer draft is empty, and the plugin launcher shortcut is available.
 - **Steps**: 1) With no active turn, observe the composer placeholder over several rotation intervals and confirm it cycles through the resolved plugin-launcher shortcut, the launcher's purpose, and `/`/`@` guidance with a vertical motion. 2) Enable reduced motion and confirm the wording still changes without a visible long animation. 3) Send a prompt that streams output and observe the placeholder while the draft stays empty. 4) Confirm assistant rows carrying the Host-assigned `turn_...` id show TTFT and TPS, TPS updates no more than once per second, and estimated TPS is labeled when exact output usage is unavailable. 5) Complete or stop the turn and switch to another session; confirm no stale metrics remain. 6) Type into the draft and confirm the placeholder is hidden.
-- **Expected**: The empty composer acts as a rotating functional guide while idle. While running, it immediately shows measured TTFT after the first assistant response, then shows TPS when the throttled sample is available; accessible placeholder text, locale copy, suggestion/Plan-revision precedence, and draft editing behavior are unchanged.
+- **Idle checks**: Blur the window, hide it and return. Repeat with a draft,
+  active IME composition, a suggestion and a plan revision. Keep each state
+  for longer than two intervals and inspect timer activity.
+- **Expected**: No idle hint updates run in those states. On return the
+  current four-second slot appears without replaying missed transitions.
+  While running, the composer immediately shows measured TTFT after the first
+  assistant response, then shows TPS when the throttled sample is available.
+  Accessible placeholder text, locale copy, suggestion and plan revision
+  precedence, and draft editing behavior are unchanged.
 - **Specs linked**: `docs/spec/04-ux/07-ui-design-system.md`, `docs/spec/04-ux/08-component-spec.md`
 - **Acceptance criterion**: C (composer)
 - **Milestone**: M6
-- **Status**: Documented (the Electron user-path regression test `composer-placeholder-metrics-user-path.test.mjs` verifies Host-assigned `turn_...` ids, immediate TTFT, one-second TPS sampling, and lifecycle clearing; source-contract coverage remains in `composer-placeholder-context.test.mjs`)
+- **Status**: The Electron test `composer-placeholder-metrics-user-path.test.mjs`
+  covers the idle schedule and cleanup, Host-assigned `turn_...` ids, immediate
+  TTFT, one-second TPS sampling and lifecycle clearing. Source checks remain
+  in `composer-placeholder-context.test.mjs`.
 
 ## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
 
+- **Non-text rows**: Hold a tool-only or image-only row in view and scroll
+  by one pixel in alternating directions. After initial row capture, verify
+  text anchor capture skips viewport rectangle reads. Insert prose into the
+  same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
 - **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
 - **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.

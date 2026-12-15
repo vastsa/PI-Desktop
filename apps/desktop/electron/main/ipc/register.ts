@@ -30,6 +30,7 @@ import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerSidebarCollaborationIpc } from "./sidebar-collaboration-ipc";
 import { registerStorageIpc } from "../storage/ipc";
+import { registerBrowserCookiesIpc } from "../browser-cookies/ipc";
 import { registerConfigSyncIpc } from "./config-sync-ipc";
 import { registerBackgroundTasksIpc } from "./background-tasks-ipc";
 import { registerGoalsIpc } from "./goals-ipc";
@@ -286,6 +287,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     updater,
   });
   registerStorageIpc({ registrar, getMainWindow, restart: dependencies.restartForStorage });
+  registerBrowserCookiesIpc({ registrar, getHost });
   registerNotificationIpc({
     registrar,
     getHost,
@@ -337,6 +339,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyKeepAwakeWhileRunning,
     applyForegroundCacheWarming,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
+    applyUpdateChannel: (channel) => void updater.setChannel(channel),
     resolveEffectiveCommandShell,
     liveCallService,
   });
@@ -349,9 +352,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
   });
-  // The session's durable goal (issue #1995): the Host owns every rule and its
-  // `goals.changed` push keeps the bar current. A goal resumed while its run
-  // has no turn is the one answer Main acts on.
+  // The Host returns the authoritative continuation decision after Goal resume.
   registerGoalsIpc({
     registrar,
     getHost,
