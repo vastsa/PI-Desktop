@@ -10,6 +10,7 @@ const { createSessionSlice } = await import(
   "../src/stores/slices/session-slice.ts"
 );
 const { api } = await import("../src/lib/api.ts");
+const { createModeSelectionLock } = await import("../src/stores/runtime/mode-selection-lock.ts");
 
 function deferred() {
   let resolve;
@@ -141,6 +142,7 @@ function sessionHarness(t, initialSessions) {
   };
   t.mock.method(api, "listSessions", () => host.read());
   const slice = createSessionSlice({
+    runtime: { modeSelectionLock: createModeSelectionLock() },
     get: () => state,
     set: (update) => {
       const patch = typeof update === "function" ? update(state) : update;
