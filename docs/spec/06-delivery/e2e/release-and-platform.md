@@ -3,6 +3,30 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Packaging, boot, hardening, storage, configuration sync, power, and platform integration.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-1176: GitHub mention changes and automatic PR review
+
+- **Preconditions** — A test repository with Pi configured, a writable topic
+  branch, a fork PR, and permission to run the provider.
+- **Steps** — Ask a question, then request a change with `@pi` on an issue.
+  Request a follow-up in a PR comment. Exercise an untrusted PR and a
+  non-writer mention. Deliver successful, pending, failed, repeated and
+  superseded PR workflow runs. Include a docs-only PR and a binary change.
+- **Expected** — Questions, forks and non-writers produce no code changes.
+  A successful issue change links to a new PR, and a trusted topic PR gets an
+  additional commit. Only a current green head receives a single report on
+  security, data safety and documentation, with incomplete coverage disclosed.
+  Check the three parallel reports and AI summary, simulate one failed review
+  and missing usage, and verify a single comment with a measured subtotal.
+  For a desktop UI PR, open the offline demo and compare both preview PNGs
+  with the separate base and head Electron artifacts and revision records.
+  AI review does not execute PR code, inspect pixels or decide on a merge.
+- **Spec** — [AI development workflow](../03-ai-development-workflow.md), §9.
+- **Acceptance** — Security and Quality, M6+.
+- **Status** — Partially automated with
+  `node --test scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
+  the CI Electron capture matrix and upstream mention tests. Live delivery requires an
+  authorized test repository.
+
 ## Windows background process snapshot clock
 
 - **Preconditions:** Isolated Windows Host and a synthetic background task.
