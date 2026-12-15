@@ -522,31 +522,19 @@ impl Database {
                 None
             }
         };
-        // Detaching a folder another project still registers would hand its
-        // chats to that borrower, whose deletion would then take them along.
+        // A folder that loses its primary owner here keeps its chats only while no
+        // other project registers it: otherwise it would belong to two groups with
+        // no owner, and its chats would lose their context. Relocation keeps the
+        // folder's identity, so it is the one edit that may hand the old path to
+        // the borrower.
         for path in &removed {
-            if relocation_source.as_deref() == Some(*path)
-                || !other_roots.contains(&project_path_key(path))
-                || !super::project_path_migration::project_path_owns_data(&self.conn, path)?
-            {
+            if relocation_source.as_deref() == Some(*path) {
                 continue;
             }
-            let key = project_path_key(path);
-            let borrower = groups
-                .iter()
-                .filter(|group| !group.legacy && group.id != current.id)
-                .find(|group| {
-                    group
-                        .roots
-                        .iter()
-                        .any(|root| project_path_key(&root.path) == key)
-                });
-            return Err(ProjectFolderOwnerConflict {
-                owner_name: borrower.map(|group| group.name.clone()).unwrap_or_default(),
-                path: path.to_string(),
-                reason: "SHARED_ROOT_IN_USE",
-            }
-            .into());
+            self.ensure_detached_root_keeps_owner(&groups, &current.id, path)?;
+        }
+        if primary_key != current_primary_key && relocation_source.is_none() {
+            self.ensure_detached_root_keeps_owner(&groups, &current.id, &current_primary)?;
         }
         let mut removed_without_sessions = Vec::new();
         for path in &removed {

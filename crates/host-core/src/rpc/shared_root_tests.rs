@@ -517,3 +517,80 @@ async fn relocating_a_shared_folder_updates_the_borrowing_project() {
         .unwrap();
     assert_eq!(context["context"]["groupId"], json!(owner_id));
 }
+
+#[tokio::test]
+async fn demoting_a_primary_another_project_borrows_keeps_its_chats() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["a", "b", "borrower"]);
+    let [a, b, borrower] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    let owner = call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [a, b] }),
+    )
+    .await
+    .unwrap();
+    let owner_id = owner["group"]["id"].as_str().unwrap().to_string();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, a] }),
+    )
+    .await
+    .expect("a stored primary owner can be shared");
+    {
+        let app = state.lock().await;
+        session_at(&app.db, a);
+    }
+
+    // Demoting the shared folder would leave it a member of both projects with no
+    // owner, so the save is refused and the stored primary is unchanged.
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": owner_id, "name": "Owner", "folders": [b, a], "primary": b }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SHARED_ROOT_IN_USE");
+    assert_eq!(details["ownerName"], "Borrower");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let owner_after = listed
+        .iter()
+        .find(|group| group["id"] == json!(owner_id))
+        .expect("the refused edit changed nothing");
+    assert_eq!(owner_after["primaryPath"], json!(a));
+
+    // Once the borrower drops the folder it has one member again, so the
+    // demotion keeps its chats in the owner.
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .expect("the borrowing project can stop registering the folder");
+    call(
+        "project.group.update",
+        json!({ "groupId": owner_id, "name": "Owner", "folders": [b, a], "primary": b }),
+    )
+    .await
+    .expect("a folder with one member can stop being primary");
+    let context = call("project.group.context", json!({ "path": a }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(owner_id));
+}

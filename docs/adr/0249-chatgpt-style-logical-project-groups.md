@@ -77,9 +77,10 @@ stored owner is refused in every other entry point:
   end up with no owner at all;
 - claiming it as a primary root while another project uses it as an additional
   root, because that project's deletion would then take the chats along;
-- detaching it from the project that owns it while another project still
-  registers it (`SHARED_ROOT_IN_USE`), because the borrower would inherit chats
-  it does not own.
+- detaching it from the project that owns it, or demoting it from the primary
+  root, while another project still registers it (`SHARED_ROOT_IN_USE`), because
+  the borrower would inherit chats it does not own or the folder would end up
+  with two members and no owner.
 
 An empty folder owns nothing and can still be shared. Creating a group from
 several standalone projects, and upgrading a standalone project into a group,

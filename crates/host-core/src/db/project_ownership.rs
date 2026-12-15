@@ -148,6 +148,48 @@ impl Database {
             reason,
         }))
     }
+    /// A folder that loses its primary owner in `current` keeps its chats only
+    /// while no other project registers it, or while one of them holds it as its
+    /// own primary root. Otherwise it would belong to two groups with no owner,
+    /// so the edit is refused until that project drops it.
+    pub(super) fn ensure_detached_root_keeps_owner(
+        &self,
+        groups: &[ProjectGroupRecord],
+        current_id: &str,
+        path: &str,
+    ) -> Result<()> {
+        let key = project_path_key(path);
+        let borrowers = groups
+            .iter()
+            .filter(|group| !group.legacy && group.id != current_id)
+            .filter(|group| {
+                group
+                    .roots
+                    .iter()
+                    .any(|root| project_path_key(&root.path) == key)
+            })
+            .collect::<Vec<_>>();
+        let Some(borrower) = borrowers.first() else {
+            return Ok(());
+        };
+        // The project that holds the folder as its primary root keeps the chats,
+        // so stopping a secondary registration here moves nothing.
+        if borrowers
+            .iter()
+            .any(|group| project_path_key(&group.primary_path) == key)
+        {
+            return Ok(());
+        }
+        if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
+            return Ok(());
+        }
+        Err(ProjectFolderOwnerConflict {
+            owner_name: borrower.name.clone(),
+            path: path.to_string(),
+            reason: "SHARED_ROOT_IN_USE",
+        }
+        .into())
+    }
 
     /// A relocated folder keeps one identity, so every project that registered
     /// the old path as an additional root follows it to the new path instead of
