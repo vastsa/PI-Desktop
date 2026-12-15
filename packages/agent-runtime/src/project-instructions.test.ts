@@ -211,6 +211,35 @@ describe("loadInstructionChain", () => {
       ],
     });
   });
+
+  it("honors a configured global instruction byte limit", async () => {
+    root = await mkdtemp(join(tmpdir(), "pi-desktop-instructions-"));
+    const globalPath = join(root, "global-AGENTS.md");
+    const globalContent = "a".repeat(64 * 1024);
+    await writeFile(globalPath, globalContent);
+    await writeFile(join(root, "AGENTS.md"), "Use project conventions.");
+
+    await expect(
+      loadInstructionChain(root, undefined, globalPath, 64 * 1024),
+    ).resolves.toEqual({
+      entries: [
+        { source: "~/.pi/agent/AGENTS.md", content: globalContent },
+        { source: "AGENTS.md", content: "Use project conventions." },
+      ],
+    });
+
+    await expect(
+      loadInstructionChain(root, undefined, globalPath, 48 * 1024),
+    ).resolves.toEqual({
+      entries: [
+        {
+          source: "~/.pi/agent/AGENTS.md",
+          content: `${"a".repeat(48 * 1024)}\n\n[PI-Desktop truncated ~/.pi/agent/AGENTS.md: loaded the first 49152 of 65536 bytes; the rest of this file is not in context.]`,
+        },
+        { source: "AGENTS.md", content: "Use project conventions." },
+      ],
+    });
+  });
 });
 
 describe("projectInstructionsPrompt", () => {

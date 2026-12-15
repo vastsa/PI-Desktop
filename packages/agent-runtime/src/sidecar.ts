@@ -38,6 +38,7 @@ import {
 } from "./modes/mode-params.js";
 import {
   isCommandShellOption,
+  normalizeMaxGlobalInstructionBytes,
   normalizeNetworkProxy,
   OAUTH_AUTH_KIND,
   readNdjsonLines,
@@ -161,6 +162,7 @@ type RuntimeParams = {
   workspaceRoot?: string;
   customSystemPrompt?: CustomSystemPrompt;
   projectInstructions?: ProjectInstructions;
+  maxGlobalInstructionBytes?: number;
   projectMemory?: string;
   compactionSettings?: ContextCompactionSettings;
   attachmentsDir?: string;
@@ -272,6 +274,7 @@ async function runtimeFor(
     computerUseEnabled: params.computerUseEnabled === true,
     codemodeEnabled: params.codemodeEnabled === true,
     projectInstructions: params.projectInstructions,
+    maxGlobalInstructionBytes: normalizeMaxGlobalInstructionBytes(params.maxGlobalInstructionBytes),
     customSystemPrompt: params.customSystemPrompt,
     projectMemory: params.projectMemory,
     projectPath: params.projectPath,
@@ -348,6 +351,7 @@ async function runtimeFor(
     workspaceRoot: params.workspaceRoot,
     customSystemPrompt: params.customSystemPrompt,
     projectInstructions: params.projectInstructions,
+    maxGlobalInstructionBytes: normalizeMaxGlobalInstructionBytes(params.maxGlobalInstructionBytes),
     projectMemory: params.projectMemory,
     scratchDir:
       typeof params.scratchDir === "string" && params.scratchDir

@@ -13,7 +13,7 @@ import {
   listPendingToolRequests,
 } from "@pi-desktop/host-runtime";
 import { DeviceTokenAuthenticator, RacpServer, bindRacpWebSocket, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { APP_VERSION, normalizeMaxGlobalInstructionBytes, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { PiHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
@@ -162,7 +162,19 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     });
     sidecar.setProjectInstructionResolver(async ({ projectPath, path }) => {
       const { loadInstructionChain } = await import("@pi-desktop/agent-runtime");
-      return loadInstructionChain(projectPath, path);
+      let maxGlobalInstructionBytes: number | undefined;
+      try {
+        const host = getHost();
+        const settings = host
+          ? await host.call<{ maxGlobalInstructionBytes?: unknown }>("settings.get")
+          : undefined;
+        maxGlobalInstructionBytes = normalizeMaxGlobalInstructionBytes(
+          settings?.maxGlobalInstructionBytes,
+        );
+      } catch {
+        // An unreadable settings read keeps the shipped default limit.
+      }
+      return loadInstructionChain(projectPath, path, undefined, maxGlobalInstructionBytes);
     });
     sidecar.setLocalTool("Skill", async ({ args, sessionId }) => {
       const id = String((args as { id?: unknown })?.id ?? "").trim();

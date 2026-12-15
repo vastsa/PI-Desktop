@@ -6,6 +6,7 @@ import {
   OAUTH_AUTH_KIND,
   isActiveInProject,
   isCommandShellCatalog,
+  normalizeMaxGlobalInstructionBytes,
   normalizeMode,
   resolveBindingLimits,
   trustedExtensionAgentKeyFromProviderId,
@@ -257,7 +258,15 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     );
     const projectPath =
       typeof session.projectPath === "string" && session.projectPath.trim() ? session.projectPath.trim() : undefined;
-    let projectInstructions = await loadInstructionChain(projectPath);
+    const maxGlobalInstructionBytes = normalizeMaxGlobalInstructionBytes(
+      settings.maxGlobalInstructionBytes,
+    );
+    let projectInstructions = await loadInstructionChain(
+      projectPath,
+      undefined,
+      undefined,
+      maxGlobalInstructionBytes,
+    );
     let projectMemory: string | undefined;
     if (projectPath) {
       try {
@@ -381,6 +390,7 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
         attachmentsDir: join(dataDir, "attachments"),
         projectPath,
         projectInstructions,
+        maxGlobalInstructionBytes,
         projectMemory,
         provider: {
           id: provider.id,

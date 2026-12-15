@@ -991,6 +991,9 @@ system while preserving their different data ownership:
 - Show the resolved instruction-file path and save through the host-backed
   instruction API; project instructions remain managed from the active project
   menu and are resolved after the global layer.
+- Provide the global instruction byte limit (`maxGlobalInstructionBytes`,
+  default 32768 bytes, 1 KiB–1 MiB) below the global editor. Changes persist
+  through app settings and apply to the next prompt without a restart.
 
 ### Inline import workbenches
 - Model configuration, external skills, and external MCP scans live inside

@@ -27,6 +27,7 @@ import {
   type ModelBinding,
   type ModelInfo,
   modelWireIdsEqual,
+  normalizeMaxGlobalInstructionBytes,
   normalizeMode,
   type Risk,
   type SessionThinkingLevel,
@@ -520,8 +521,14 @@ export function createSessionLaunchRuntime({
     const workspaceRoot = remoteWorkspace
       ? undefined
       : await isolatedWorkspaceRoot(sessionId, session);
+    const maxGlobalInstructionBytes = normalizeMaxGlobalInstructionBytes(
+      settings.maxGlobalInstructionBytes,
+    );
     let projectInstructions = await loadInstructionChain(
       remoteWorkspace ? undefined : (workspaceRoot ?? projectPath),
+      undefined,
+      undefined,
+      maxGlobalInstructionBytes,
     );
     if (remoteWorkspace) {
       projectInstructions = await loadRemoteWorkspaceInstructions(
@@ -850,6 +857,7 @@ export function createSessionLaunchRuntime({
         ...(workspaceRoot ? { workspaceRoot } : {}),
         customSystemPrompt,
         projectInstructions,
+        maxGlobalInstructionBytes,
         projectMemory,
         provider: {
           id: provider.id,

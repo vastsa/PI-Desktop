@@ -3,7 +3,8 @@
 - Status: Accepted
 - Date: 2026-07-30
 - Updated: 2026-10-08 (independent global and project budgets; visible
-  truncation notice, issue #1490)
+  truncation notice, issue #1490); 2026-12-16 (configurable global instruction
+  byte limit)
 - Related: [Agent runtime](../spec/03-runtime/02-agent-runtime.md)
 
 ## Context
@@ -22,11 +23,14 @@ workspace file access in Electron main and host-core.
    IPC that accepts only a host-core-registered project root.
 2. Per project directory the first non-empty candidate wins:
    `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`.
-3. Sources concatenate from root to target directory under independent 32 KiB
-   UTF-8 budgets for the global file and the project chain, so an oversized
-   global file never removes project instructions. A file cut at its budget keeps
-   whole UTF-8 characters and gets a notice naming the source with loaded and
-   total byte counts, and project files after a truncated one are not loaded.
+3. Sources concatenate from root to target directory under independent UTF-8
+   budgets: the project chain has a fixed 32 KiB budget and the global file
+   defaults to 32 KiB with its byte limit configurable through
+   `AppSettings.maxGlobalInstructionBytes` (1 KiB–1 MiB, Settings →
+   Instructions), so an oversized global file never removes project
+   instructions. A file cut at its budget keeps whole UTF-8 characters and gets
+   a notice naming the source with loaded and total byte counts, and project
+   files after a truncated one are not loaded.
 4. The root chain loads at runtime creation. Before a file-path tool executes,
    the sidecar may request a path-specific chain through the Electron-owned
    `project.instructions.resolve` local proxy and never reads instruction files

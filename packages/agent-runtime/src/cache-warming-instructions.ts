@@ -14,9 +14,10 @@ export async function matchesCacheWarmingInstructions(
   customPromptRoot: string | undefined,
   expectedInstructions: ProjectInstructions | undefined,
   expectedPrompt: CustomSystemPrompt | undefined,
+  maxGlobalInstructionBytes?: number,
 ): Promise<boolean> {
   const [instructions, customPrompt] = await Promise.all([
-    loadInstructionChain(instructionRoot, instructionPath),
+    loadInstructionChain(instructionRoot, instructionPath, undefined, maxGlobalInstructionBytes),
     loadCustomSystemPrompt(customPromptRoot),
   ]);
   // Host-owned group instructions are invalidated by successful configuration writes.

@@ -267,3 +267,46 @@ test("the code font stack crosses both settings boundaries and old data still re
     else globalThis.window = previousWindow;
   }
 });
+
+test("global instruction limit defaults to 32 KiB and rejects out-of-range writes", () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { piDesktop: { platform: "win32" } };
+  try {
+    const base = { defaultMode: "agent", theme: "light" };
+    for (const normalize of [
+      renderer.normalizeSettings,
+      main.normalizeSettings,
+    ]) {
+      assert.equal(normalize(base).maxGlobalInstructionBytes, 32768);
+      assert.equal(
+        normalize({ ...base, maxGlobalInstructionBytes: 131072 })
+          .maxGlobalInstructionBytes,
+        131072,
+      );
+      assert.equal(
+        normalize({ ...base, maxGlobalInstructionBytes: 0 })
+          .maxGlobalInstructionBytes,
+        32768,
+      );
+    }
+    for (const validate of [
+      renderer.validateSettingsWrite,
+      main.validateSettingsWrite,
+    ]) {
+      assert.equal(
+        validate({ ...base, maxGlobalInstructionBytes: 131072 })
+          .maxGlobalInstructionBytes,
+        131072,
+      );
+      for (const value of [0, 1023, 1024 * 1024 + 1, 1.5, "65536", null]) {
+        assert.throws(
+          () => validate({ ...base, maxGlobalInstructionBytes: value }),
+          /maxGlobalInstructionBytes is invalid/,
+        );
+      }
+    }
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});

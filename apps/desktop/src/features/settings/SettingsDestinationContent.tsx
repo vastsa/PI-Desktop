@@ -30,6 +30,7 @@ const SETTINGS_BACKED_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>([
   "system",
   "shortcuts",
   "agent",
+  "instructions",
 ]);
 
 /**
@@ -124,7 +125,12 @@ export function SettingsDestinationContent({
 
       {tab === "modes" && <ModesSettingsPage />}
 
-      {tab === "instructions" && <AgentInstructionsSection />}
+      {tab === "instructions" && settings && (
+        <AgentInstructionsSection
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+      )}
 
       {tab === "projects" && <ProjectsPage />}
 
