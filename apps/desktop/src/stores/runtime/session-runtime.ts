@@ -33,6 +33,7 @@ import { withTranscriptTurnId } from "../../lib/transcript-turn-id";
 import type { AppState, SessionHistoryWindow } from "../app-state";
 import type { StoreAccess } from "../slices/types";
 import { estimateTranscriptBytes } from "./transcript-size";
+import { createModeSelectionLock } from "./mode-selection-lock";
 
 export const SESSION_TRANSCRIPT_CACHE_LIMIT = 20;
 const IDLE_TRANSCRIPT_BYTES = 16 * 1024 * 1024;
@@ -75,6 +76,7 @@ export type SessionRuntime = {
   readonly pendingSessionConfigurations: Map<string, SessionConfiguration>;
   readonly sessionConfigurationFlushes: Map<string, Promise<void>>;
   readonly sessionModeSelections: Map<string, number>;
+  readonly modeSelectionLock: ReturnType<typeof createModeSelectionLock>;
   readonly sessionPreviews: ReturnType<typeof createSessionPreviews>;
   beginNavigationIntent: () => number;
   navigationIntentIsCurrent: (intent: number) => boolean;
@@ -546,6 +548,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     pendingSessionConfigurations,
     sessionConfigurationFlushes,
     sessionModeSelections,
+    modeSelectionLock: createModeSelectionLock(),
     sessionPreviews,
     beginNavigationIntent: () => navigationIntents.begin(),
     navigationIntentIsCurrent: (intent) => navigationIntents.isCurrent(intent),

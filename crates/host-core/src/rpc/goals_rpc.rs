@@ -145,6 +145,34 @@ pub(super) async fn handle(
         }
         "goals.checkpoint" => {
             let p: session_goals::CheckpointParams = parse(params)?;
+            let mut notify_on_exit = false;
+            if p.resume_in_minutes.is_some() {
+                use crate::background_tasks::continuations::ContinuationState;
+                for entry in st.background_tasks.continuations.values() {
+                    if matches!(
+                        entry.state,
+                        ContinuationState::Pending | ContinuationState::Started
+                    ) && (entry.source_turn_id == p.turn_id
+                        || crate::mode_runs::deferred::tracks_turn(
+                            &st.db,
+                            &p.run_id,
+                            &entry.source_turn_id,
+                        )
+                        .map_err(error)?)
+                    {
+                        notify_on_exit = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(run) =
+                crate::mode_runs::deferred::checkpoint(&st.db, &p, notify_on_exit).map_err(error)?
+            {
+                let response = json!({"run": run.wire()});
+                drop(guard);
+                crate::rpc::modes_rpc::notify(tx, &run).await;
+                return Ok(response);
+            }
             let checkpoint = session_goals::checkpoint_goal(&st.db, p).map_err(error)?;
             let announce = Announce {
                 session_id: checkpoint.goal.session_id.clone(),

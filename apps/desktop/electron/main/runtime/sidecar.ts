@@ -8,10 +8,6 @@ import {
   sidecarCrashErrorCode,
 } from "@pi-desktop/agent-runtime";
 import { publishLanAgentEvent } from "../lan-webui/agent-tap";
-import {
-  assertBuiltinSkillEnabled,
-  loadBuiltinSkillBody,
-} from "../builtin-skills";
 import { createImageGenerationTool } from "../services/image-generation-service";
 import { createComputerUseTool } from "../computer-use/service";
 import { resolveComputerUseProvider } from "../computer-use/provider";
@@ -30,7 +26,7 @@ import type { ModelsDevCatalog } from "../models-dev-catalog";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
-import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
+import { createSkillTool, type SkillToolDependencies } from "./skill-tool";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
 
 export type SidecarRuntimeDependencies = {
@@ -64,18 +60,10 @@ export type SidecarRuntimeDependencies = {
   browserHost: BrowserHost;
   plugins: PluginRuntime;
   sessionProjects: Map<string, string | null>;
-  loadUserSkillBody: (
-    id: string,
-    projectPath: string | null,
-  ) => Promise<LoadedSkillDocument | null>;
-  activeUserSkills: (projectPath: string | undefined) => Promise<any[]>;
-  /**
-   * Load a mode-private skill for the `Skill` tool. `null` means "not a mode
-   * skill"; a stale selection (mode switched, skill disabled or moved) throws so
-   * the model cannot fall back to a same-named global skill (issue #2544 §3).
-   */
-  loadModeSkillBody?: (id: string, sessionId: string) => Promise<LoadedSkillDocument | null>;
-  disabledBuiltinSkills: () => Promise<string[]>;
+  loadUserSkillBody: SkillToolDependencies["loadUserSkillBody"];
+  activeUserSkills: SkillToolDependencies["activeUserSkills"];
+  loadModeSkillBody?: SkillToolDependencies["loadModeSkillBody"];
+  disabledBuiltinSkills: SkillToolDependencies["disabledBuiltinSkills"];
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   currentNetworkProxy: () => any;
   /** The agent's drawn cursor. Visualization only (ADR 0342 §10). */
@@ -664,55 +652,15 @@ export function createSidecarRuntime({
       content: `Opened a new Browser tab for ${raw}. Its page stays available in the background, and live reload updates it when the file or sibling assets change.`,
     };
   });
-  // Plugin skills (D174): the model loads a declared skill document by id.
-  // Served in main because the plugin runtime — and the plugin directories —
-  // live here, not in host-core.
-  s.setLocalTool("Skill", async ({ args, sessionId }) => {
-    const id = String((args as { id?: unknown })?.id ?? "").trim();
-    if (!id) {
-      return {
-        ok: false,
-        isError: true,
-        content: "Skill: `id` is required. Use an id from the Skills section.",
-      };
-    }
-    const projectPath = sessionProjects.get(sessionId) ?? null;
-    try {
-      await assertBuiltinSkillEnabled(id, disabledBuiltinSkills);
-      // A mode-private id resolves against the session's *current* mode, so a
-      // selection made before a disable, a move or a mode switch is refused
-      // here instead of loading another document (issue #2544 §3).
-      const modeSkill = await loadModeSkillBody?.(id, sessionId);
-      // Bundled skills answer first; they are not owned by any plugin. A user
-      // skill is looked up next, and only then a plugin's — the ids cannot
-      // collide, since a plugin skill id always carries a `<pluginId>/` prefix.
-      const skill: LoadedSkillDocument =
-        modeSkill ??
-        loadBuiltinSkillBody(id) ??
-        (await loadUserSkillBody(id, projectPath)) ??
-        plugins.loadSkillBody(id);
-      return {
-        ok: true,
-        content: formatSkillToolContent(skill),
-      };
-    } catch (error) {
-      const userIds = (await activeUserSkills(projectPath ?? undefined)).map(
-        (skill) => skill.id,
-      );
-      const pluginIds = plugins
-        .getSkills()
-        .filter((skill) => pluginActiveInProject(skill.pluginId, projectPath))
-        .map((skill) => skill.id);
-      const available = [...userIds, ...pluginIds].join(", ");
-      return {
-        ok: false,
-        isError: true,
-        content: `Skill: ${error instanceof Error ? error.message : String(error)}.${
-          available ? ` Available skills: ${available}.` : ""
-        }`,
-      };
-    }
-  });
+  s.setLocalTool("Skill", createSkillTool({
+    sessionProjects,
+    plugins,
+    pluginActiveInProject,
+    activeUserSkills,
+    loadUserSkillBody,
+    loadModeSkillBody,
+    disabledBuiltinSkills,
+  }));
   // Plugin authoring (D171): scaffold, validate and package a plugin without
   // leaving the session. Paths stay inside the open workspace.
   registerPluginDevTools(s, {

@@ -11,6 +11,7 @@ import {
 import { type AppState, useAppStore } from "../../../stores/app-store";
 import { ComposerModePicker } from "./ComposerModePicker";
 import { modeErrorMessage } from "../../modes/mode-run-model";
+import { useModesStore } from "../../modes/modes-store";
 import { ComposerPermissionPicker } from "./ComposerPermissionPicker";
 import { ContextUsageInspector } from "../../../components/ContextUsageInspector";
 import { ComposerControlSlots } from "./ComposerControlSlots";
@@ -26,6 +27,15 @@ import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
 import { ComputerUseIndicator } from "../../computer-use/ComputerUseIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import type { useComposerModelMenu } from "./hooks/useComposerModelMenu";
+
+function interruptStageTarget(sessionId: string | undefined) {
+  const runs = sessionId ? useModesStore.getState().runs[sessionId] ?? [] : [];
+  const run = runs.find((row) => row.activeTurnId) ?? runs.find((row) => row.state === "running" && !row.workflowDecision);
+  return run?.composition ? {
+    runId: run.id, stageId: run.stageId, expectedRevision: run.revision,
+    ...(run.activeTurnId ? { turnId: run.activeTurnId } : {}),
+  } : undefined;
+}
 
 type ModelMenuController = ReturnType<typeof useComposerModelMenu>;
 type ContextUsage = Parameters<typeof ContextUsageInspector>[0];
@@ -116,6 +126,9 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
+  const canInterruptGoal = useModesStore((state) => Boolean(workSessionId && state.runs[workSessionId]?.some(
+    (run) => run.modeId === "goal" && run.composition && run.activeTurnId,
+  )));
   return (
     <div className="composer-toolbar">
       <div className="composer-left">
@@ -145,18 +158,19 @@ export function ComposerToolbar({
           open={modeOpen}
           setOpen={setModeOpen}
           controlsBlocked={controlsBlocked}
+          canInterruptGoal={canInterruptGoal}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
             setPermissionOpen(false);
           }}
-          onSelect={async (next) => {
+          onSelect={async (next, timing) => {
             try {
               await configureActiveSession({
                 mode: next,
                 providerId,
                 modelId,
                 thinkingLevel,
-              });
+              }, timing);
             } catch (error) {
               // MODE_RUN_ACTIVE / MODE_NOT_FOUND are named, not shown raw.
               showToast(modeErrorMessage(t, error), {
@@ -251,7 +265,7 @@ export function ComposerToolbar({
             tooltip={t("chat.stopGenerating")}
             ariaLabel={t("chat.stopGenerating")}
             disabled={!stopAllowed}
-            onClick={() => void abort().catch((error) => {
+            onClick={() => void abort(interruptStageTarget(workSessionId)).catch((error) => {
               showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
             })}
           >

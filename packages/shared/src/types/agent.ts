@@ -81,11 +81,16 @@ export type AgentSteerRequest = Pick<
   "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin"
 > & {
   expectedTurnId: string;
+  /** Mode captured at click time, used only if a new turn can start after settlement. */
+  composerMode?: string;
 };
 
 export type AgentPromptResponse = {
   accepted: boolean;
   turnId: string;
+  /** The input remains in the ordinary durable queue. */
+  queued?: true;
+  immediate?: "appended" | "started" | "waiting";
 };
 
 export type AgentExecuteApprovedPlanRequest = {
@@ -271,7 +276,7 @@ export function formatAskToolOutput(
 
 export type AgentEvent =
   | { type: "agent_start" }
-  | { type: "agent_end"; messageIds: string[] }
+  | { type: "agent_end"; messageIds: string[]; workflowHandoff?: string }
   | { type: "turn_start" }
   | { type: "usage"; usage: MessageUsage }
   | { type: "turn_end"; subagentUsage?: MessageUsage }

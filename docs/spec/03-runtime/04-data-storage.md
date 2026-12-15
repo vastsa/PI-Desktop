@@ -2212,7 +2212,7 @@ Mode ids remain in `sessions.mode`; `chat` still normalizes to `plan`.
 A run references an immutable definition snapshot, its current stage, revision,
 claim, permission origin, budgets, token usage and completed-round count.
 Gate results record the stage, action, outcome and bounded evidence. At most
-one open run exists per session. Restart clears in-flight claims and pauses
+one open run exists per session through schema 37. Schema 38 permits one additional parked Goal as described below. Restart clears in-flight claims and pauses
 those runs without replaying work. Deleting a session cascades its run records.
 
 Host-started custom modes evaluate Auto as Accept edits; builtin Goal retains
@@ -2290,3 +2290,25 @@ upgrade chain first. Reopening schema 33 does not repeat the repair or replace
 the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
+
+### Composed mode snapshots, decisions and Goal checkpoints (schema 39)
+
+The transactional schema 39 upgrade backs up the starting database before
+adding workflow storage. `mode_workflows` freezes the original request and
+holds the manual-start fence. When approval leads to manual start, the fence
+also names the exact approved artifact revision. `mode_workflow_artifacts`
+stores immutable submitted bytes, per-version decisions and bounded rejection
+feedback. `mode_workflow_turns` retains claim ownership for rejecting stale
+tool calls; `mode_workflow_handoffs` records at most one declared handoff per
+settled turn. All four tables cascade with their parent run.
+
+The migration widens `mode_gate_results.action` to include `approve` and
+`check`, preserving existing rows, IDs and evidence. It does not rewrite
+legacy runs, snapshots, sessions or Plan approvals. Fresh databases use the
+same schema; startup retains pending decisions but does not replay claims.
+Older Host binaries reject schema 39. Use the compatible backup to roll back;
+do not manually lower the version marker. See [composed modes](mode-composition.md).
+
+### Single executing run with a parked Goal
+
+Schema 39 reconciles the distinct official and composed layouts that previously shared versions 37 and 38. It preserves legacy session Goal records, run IDs, snapshots, budgets, exact pending decisions, and transcripts. A paused, settled builtin composed Goal may remain while a separate builtin composed Plan owns the foreground. A parked run cannot claim over another run. A composed appointment uses `mode_workflows.resume_at_ms` and optional `resume_note`, owned by its run rather than the legacy session-goal table.

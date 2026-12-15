@@ -307,7 +307,12 @@ pub enum ReorderDirection {
 /// are delivered in the order they were requested. Promotion is one-way: an
 /// entry that already has a priority is a conflict (`ALREADY_PRIORITIZED`)
 /// instead of being moved again. `Ok(None)` means the entry is not queued.
+#[cfg(test)]
 pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
+    prioritize_input(db, id, false)
+}
+
+pub fn prioritize_input(db: &Database, id: &str, plain_input: bool) -> Result<Option<QueuedTurn>> {
     let conn = db.conn();
     let tx = conn.unchecked_transaction()?;
     let Some((session_id, priority)) = tx
@@ -327,10 +332,16 @@ pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
         params![session_id],
         |row| row.get(0),
     )?;
-    tx.execute(
-        "UPDATE turn_queue SET priority = ?1 WHERE id = ?2",
-        params![next_priority, id],
+    let changed = tx.execute(
+        "UPDATE turn_queue SET priority = ?1,
+         start_goal = CASE WHEN ?3 THEN 0 ELSE start_goal END
+         WHERE id = ?2 AND (NOT ?3 OR (session_message_id IS NULL
+         AND voice_origin_json IS NULL AND idempotency_key IS NULL AND permission_ceiling IS NULL))",
+        params![next_priority, id, plain_input],
     )?;
+    if changed != 1 {
+        return Err(anyhow!("QUEUE_INPUT_NOT_EDITABLE"));
+    }
     let entry = tx
         .prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
         .query_row(params![id], row_to_entry)?;
@@ -674,6 +685,31 @@ mod tests {
             .into_iter()
             .map(|entry| entry.content)
             .collect()
+    }
+
+    #[test]
+    fn prioritizing_as_plain_clears_goal_intent_durably() {
+        let (_dir, db, session_id) = open_with_session();
+        let mut queued = input(&session_id, "plain reply", None);
+        queued.start_goal = true;
+        let entry = push(&db, queued).unwrap();
+        let promoted = prioritize_input(&db, &entry.id, true).unwrap().unwrap();
+        assert!(!promoted.start_goal);
+        assert_eq!(promoted.priority, Some(1));
+        assert!(!list(&db, Some(&session_id)).unwrap()[0].start_goal);
+        let mut protected = input(&session_id, "protected Goal", Some("protected-key"));
+        protected.start_goal = true;
+        let protected = push(&db, protected).unwrap();
+        assert_eq!(
+            prioritize_input(&db, &protected.id, true)
+                .unwrap_err()
+                .to_string(),
+            "QUEUE_INPUT_NOT_EDITABLE"
+        );
+        let unchanged = list(&db, Some(&session_id)).unwrap().pop().unwrap();
+        assert_eq!(unchanged.id, protected.id);
+        assert!(unchanged.start_goal);
+        assert!(unchanged.priority.is_none());
     }
 
     #[test]

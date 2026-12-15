@@ -163,6 +163,8 @@ export function createQueueSlice({
     enqueuePrompt: async (content, draft, requestedSessionId) => {
       const sessionId = requestedSessionId ?? get().activeSessionId;
       if (!sessionId) return false;
+      const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+      if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
       if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return false;
       const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -304,6 +306,11 @@ export function createQueueSlice({
     sendQueuedNow: async (promptId) => {
       const sessionId = get().activeSessionId;
       if (!sessionId) return;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return;
+      const state = get();
+      const expectedTurnId = state.agentStatuses[sessionId]?.currentTurnId;
+      const composerMode = state.sessions.find((session) => session.id === sessionId)?.mode;
       const item = queuedPromptForSession(
         get().queuedPrompts,
         sessionId,
@@ -312,17 +319,17 @@ export function createQueueSlice({
       if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
         return;
       }
-      set((state) => ({
-        queuedPrompts: promoteQueuedPrompt(
-          state.queuedPrompts,
-          sessionId,
-          promptId,
-        ),
-      }));
+      if (!composerMode) {
+        set((state) => ({ queuedPrompts: promoteQueuedPrompt(state.queuedPrompts, sessionId, promptId) }));
+      }
       try {
-        // The Host delivers promoted input into the active turn, or keeps it
-        // queued when that turn can no longer accept steering.
-        await api.prioritizeQueuedPrompt(promptId);
+        const result = await api.prioritizeQueuedPrompt(promptId, composerMode
+          ? { sessionId, expectedTurnId, composerMode } : undefined);
+        if (result?.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result?.immediate === "started") {
+          void get().refreshSessions();
+        }
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
         const detail = error instanceof Error ? error.message : String(error);
@@ -350,9 +357,14 @@ export function createQueueSlice({
     },
 
     steerPrompt: async (content, draft) => {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return false;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return false;
       const state = get();
-      const sessionId = state.activeSessionId;
-      if (!sessionAllows(state.sessions.find((session) => session.id === sessionId), "canSteer")) return false;
+      const session = state.sessions.find((row) => row.id === sessionId);
+      if (!sessionAllows(session, "canSteer")) return false;
+      const selection = sessionId ? runtime.sessionModeSelections.get(sessionId) ?? 0 : 0;
       const expectedTurnId = sessionId ? state.agentStatuses[sessionId]?.currentTurnId : undefined;
       if (
         !sessionId || !expectedTurnId || !state.runningSessions[sessionId] ||
@@ -367,11 +379,19 @@ export function createQueueSlice({
       message.steering = true;
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
-        await api.steer({
+        const result = await api.steer({
           sessionId, expectedTurnId, content, messageId: message.id,
+          ...(session?.mode ? { composerMode: session.mode } : {}),
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
-        return true;
+        if (result.queued) runtime.retractOptimisticUserMessage(sessionId, message);
+        if (result.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result.immediate === "started") {
+          if (session?.mode === "goal") resetAcceptedGoalInput(sessionId, selection);
+          void get().refreshSessions();
+        }
+        return result.accepted;
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);
@@ -420,6 +440,10 @@ export function createQueueSlice({
       pendingSubmissions.add(submissionKey);
       let materializedKey: string | undefined;
       try {
+        if (sessionId) {
+          const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+          if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
+        }
         if (sessionId && get().pendingPlans[sessionId]?.status === "pending") {
           return false;
         }

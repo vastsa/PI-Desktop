@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use super::artifacts;
 use super::completion_report::{CompletionReport, CompletionStatus};
-use super::engine::{apply_finish, pass_transition, Transition, GOAL_MODE_ID};
+use super::engine::{apply_finish, pass_transition, run_mode_selected, Transition, GOAL_MODE_ID};
 use super::model::{
     tail, CompleteStageParams, GateResultParams, ModeRun, RunState, StageOutcome, StageStatus,
     WaitReason, MAX_TEXT_BYTES,
@@ -196,6 +196,9 @@ fn evaluate_from(
                     records,
                 });
             }
+            ModeGate::Approve { .. } | ModeGate::Check { .. } => {
+                return Err(snapshot::invalid("composed gates require a v2 stage"));
+            }
         }
     }
     let status = match pass_transition(run, definition) {
@@ -265,6 +268,13 @@ fn claimed_run(
             "MODE_SNAPSHOT_INVALID",
             "run stage is missing or mismatched",
         ));
+    }
+    if definition.composition.is_some()
+        && (run.advanced_in_turn
+            || run.workflow_decision.is_some()
+            || (!run.has_continuation_claim() && !run_mode_selected(db.conn(), &run, true)?))
+    {
+        return Err(mode_error("MODE_CLAIM_MISMATCH"));
     }
     Ok((run, definition))
 }
@@ -374,7 +384,7 @@ fn record_refused_audit(
 pub fn complete_stage(
     db: &Database,
     workspace: &Path,
-    params: CompleteStageParams,
+    mut params: CompleteStageParams,
 ) -> Result<StageOutcome> {
     if params.summary.len() > MAX_TEXT_BYTES {
         return Err(mode_error_detail(
@@ -382,25 +392,33 @@ pub fn complete_stage(
             "summary is too long",
         ));
     }
-    let report = params.report.map(CompletionReport::parse).transpose()?;
+    let report = params
+        .report
+        .take()
+        .map(CompletionReport::parse)
+        .transpose()?;
     let (mut run, definition) =
         claimed_run(db, &params.session_id, &params.run_id, &params.turn_id)?;
-    // The user edited the objective while this turn ran: its evidence is for
-    // the old objective. The next claim carries the new one. Reports must
-    // include that frozen input; legacy calls without reports remain valid.
-    if run.mode_id == GOAL_MODE_ID {
-        let actual = crate::session_goals::read_goal(db, &params.session_id)?;
+    let composed = definition.composition.is_some();
+    // Only legacy Goal claims carry the session Goal's acceptance revision.
+    if !composed && run.mode_id == GOAL_MODE_ID {
+        let actual = session_goals::read_goal(db, &params.session_id)?;
         if actual.as_ref().map(|goal| goal.acceptance_revision) != params.goal_acceptance_revision {
             return Err(mode_error("MODE_GOAL_CONTRACT_CHANGED"));
         }
     }
-    if (report.is_some() && params.input.is_none())
+    // Composed stages and completion reports require the exact claim input.
+    // Legacy calls without a report may omit it, but cannot send a stale one.
+    if ((report.is_some() || composed) && params.input.is_none())
         || params
             .input
             .as_ref()
             .is_some_and(|input| *input != run.input)
     {
         return Err(mode_error("MODE_INPUT_CHANGED"));
+    }
+    if composed {
+        return super::workflow::complete(db, workspace, run, &definition, params, report);
     }
     if let Some(artifacts) = &params.artifacts {
         artifacts::write_declared(workspace, &run.artifact_paths, artifacts)?;

@@ -1,6 +1,7 @@
 import type { RecentModel } from "../lib/recent-models";
 import type { RemoteProjectTarget } from "../lib/remote-project-session";
 import type {
+  ModeInterruptTarget,
   AgentEventEnvelope,
   BrowserState,
   AgentQueueChangedEvent,
@@ -247,7 +248,7 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }) => Promise<void>;
+  }, planTiming?: "pauseAfterTurn" | "interrupt") => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,
@@ -292,7 +293,7 @@ export type AppState = {
     messageId: string,
     snapshotId: string,
   ) => Promise<ReviewRollbackResult | null>;
-  abort: () => Promise<void>;
+  abort: (modeInterrupt?: ModeInterruptTarget) => Promise<void>;
   openProject: (options?: { remoteHostKey?: string }) => Promise<void>;
   closeProjectDialog: () => void;
   createProjectFromRemote: (input: {

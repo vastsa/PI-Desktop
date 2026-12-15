@@ -1347,8 +1347,8 @@ export const api = {
     invoke<SpeechSynthesizeResult>(IPC.invoke.speechSynthesize, req),
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
-  abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+  abort: (sessionId: string, modeInterrupt?: import("@pi-desktop/shared").ModeInterruptTarget) =>
+    invoke(IPC.invoke.agentAbort, { sessionId, ...(modeInterrupt ? { modeInterrupt } : {}) }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>
@@ -1359,8 +1359,8 @@ export const api = {
     invoke<{ entries: QueuedTurnSummary[] }>(IPC.invoke.agentQueueList, { sessionId }),
   removeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
-  prioritizeQueuedPrompt: (turnId: string) =>
-    invoke(IPC.invoke.agentQueuePrioritize, { turnId }),
+  prioritizeQueuedPrompt: (turnId: string, target?: { sessionId: string; expectedTurnId?: string; composerMode: string }) =>
+    invoke<{ immediate?: "appended" | "started" | "waiting" }>(IPC.invoke.agentQueuePrioritize, { turnId, ...target }),
   reorderQueuedPrompt: (turnId: string, direction: "up" | "down") =>
     invoke<{ moved: boolean }>(IPC.invoke.agentQueueReorder, { turnId, direction }),
   getStatus: (sessionId: string) =>

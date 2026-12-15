@@ -735,6 +735,7 @@ const backgroundContinuations = createBackgroundContinuationCoordinator({
 
 const modeServices = createModeServices({
   getHost,
+  waitForTurnSettlement: sessionCoordination.waitForTurnSettlement,
   getAgentHostBridge: () => mainState.agentHostBridge,
   getSidecar,
   sendToRenderer,
@@ -776,6 +777,7 @@ const planRuntime = createPlanRuntime({
     eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
+  assertModeEnabled: modeServices.catalog.assertEnabled,
   isQuitting: () => mainState.quitting,
   onTurnSettled: async (sessionId, turnId) => {
     try { await sessionCollaboration.settle(sessionId, turnId); } finally { backgroundContinuations.wake(); }
@@ -886,6 +888,7 @@ const { startHost } = createHostRuntime({
   pluginActiveInProject,
   sendToRenderer,
   settleModeReturn: (sessionId, run) => modeServices.runs.settleReturn(sessionId, run),
+  observeModeClaimTransfer: (sessionId, turnId, runId) => modeServices.runs.observeClaimTransfer(sessionId, turnId, runId),
   emitAgentEvent,
   togglePluginLauncher,
   finishTurn,
@@ -1166,6 +1169,11 @@ app.once("will-quit", () => liveVoiceWidget.close());
  * scheduled runner's tick so the app keeps a single timer.
  */
 const goalResumptions = createGoalResumptions({
+  startDeferredContinuation: (sessionId, resume) => {
+    const bridge = mainState.agentHostBridge;
+    if (!bridge) throw Object.assign(new Error("Agent Host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
+    return bridge.startModeContinuation(sessionId, "host", GOAL_RESUME_CONTENT, false, resume);
+  },
   getHost,
   startContinuation: async (sessionId) => {
     const bridge = mainState.agentHostBridge;
@@ -1185,6 +1193,7 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  queuedTurnDisposition: (sessionId, ordinary) => modeServices.runs.queuedTurnDisposition(sessionId, ordinary),
   getHost,
   getMainWindow,
   sendToRenderer,

@@ -1,53 +1,61 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ModeDocumentValidation } from "@pi-desktop/shared";
+import type { ModeBundleDraft } from "./mode-bundle-model";
 import { modesApi } from "./modes-api";
 
-export const MODE_VALIDATION_DELAY_MS = 400;
+type Draft = string | ModeBundleDraft;
 
-/**
- * Debounced `modesValidate` for the source editor. Only the newest request
- * may answer, and an answer only applies to the exact text it checked, so a
- * slow reply never labels newer text. A failed request shows nothing rather
- * than a stale verdict.
- */
+/** A blur and the subsequent Save can share a read-only check, never a write. */
 export function useModeSourceValidation(
-  id: string | null,
-  source: string,
-  enabled: boolean,
-  delayMs: number = MODE_VALIDATION_DELAY_MS,
-): {
-  validation: ModeDocumentValidation | null;
-  pending: boolean;
-  /** Record an answer that came from elsewhere (a rejected save). */
-  record: (source: string, result: ModeDocumentValidation) => void;
-} {
-  // `result: null` records a failed request for that text.
-  const [answer, setAnswer] = useState<{ source: string; result: ModeDocumentValidation | null } | null>(null);
-  const sequence = useRef(0);
+  document: { id: string } | null,
+  draft: Draft | null,
+  previewLegacy: boolean,
+  localProblem: string | undefined,
+) {
+  const key = useMemo(() => ({ document, draft, localProblem }), [document, draft, localProblem]);
+  const active = useRef<typeof key | null>(null);
+  const task = useRef<Promise<ModeDocumentValidation> | null>(null);
+  const notified = useRef(false);
+  const [answer, setAnswer] = useState<{ key: typeof key; result: ModeDocumentValidation | null } | null>(null);
+  useLayoutEffect(() => {
+    active.current = key;
+    return () => { active.current = null; task.current = null; notified.current = false; };
+  }, [key]);
+
+  const check = useCallback(async (notifyOnce = false) => {
+    const { document, draft, localProblem } = key;
+    if (active.current !== key || !document || draft === null || (notifyOnce && notified.current)) return null;
+    if (notifyOnce) notified.current = true;
+    try {
+      task.current ??= localProblem
+        ? Promise.resolve({ ok: false, errors: [localProblem], warnings: [] })
+        : modesApi.validate(typeof draft === "string" ? { id: document.id, source: draft, format: "legacy" } : { id: document.id, ...draft });
+      const result = await task.current;
+      if (active.current !== key) return null;
+      setAnswer({ key, result });
+      return result;
+    } catch (error) {
+      if (active.current !== key) return null;
+      task.current = null;
+      notified.current = false;
+      setAnswer({ key, result: null });
+      throw error;
+    }
+  }, [key]);
 
   useEffect(() => {
-    sequence.current += 1;
-    if (!enabled || !id) return;
-    const ticket = sequence.current;
-    const timer = window.setTimeout(() => {
-      void modesApi.validate({ id, source }).then(
-        (result) => {
-          if (ticket === sequence.current) setAnswer({ source, result });
-        },
-        (error: unknown) => {
-          if (ticket !== sequence.current) return;
-          console.warn("[modes] validation failed", error);
-          setAnswer({ source, result: null });
-        },
-      );
-    }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [id, source, enabled, delayMs]);
+    if (previewLegacy) void check().catch((error: unknown) => console.warn("[modes] validation failed", error));
+  }, [check, previewLegacy]);
 
-  const current = enabled && answer?.source === source ? answer : null;
+  const current = answer?.key === key ? answer : null;
   return {
+    check,
     validation: current?.result ?? null,
-    pending: enabled && !!id && !current,
-    record: (checked, result) => setAnswer({ source: checked, result }),
+    pending: previewLegacy && !!document && draft !== null && !current,
+    record: (result: ModeDocumentValidation) => {
+      if (active.current !== key) return;
+      task.current = Promise.resolve(result);
+      setAnswer({ key, result });
+    },
   };
 }

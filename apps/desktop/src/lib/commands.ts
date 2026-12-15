@@ -1,5 +1,7 @@
 import i18n from "i18next";
 import { api } from "./api";
+import { canInvokeMode } from "../features/modes/mode-picker-model";
+import { useModesStore } from "../features/modes/modes-store";
 import { useAppStore } from "../stores/app-store";
 import { toggleSessionFastMode } from "./fast-mode-command";
 import { trustedExtensionCommandName, type Mode } from "@pi-desktop/shared";
@@ -29,6 +31,7 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
         : commandId.endsWith("goal")
           ? "goal"
           : "agent";
+      if (!canInvokeMode(useModesStore.getState().catalog, mode)) throw new Error(i18n.t("modes.picker.unavailable"));
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;

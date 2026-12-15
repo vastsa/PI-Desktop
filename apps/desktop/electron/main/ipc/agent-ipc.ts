@@ -1,9 +1,10 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
-import { modePermissionFor } from "@pi-desktop/shared";
+import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/shared";
+import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
-import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
+import { isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
@@ -60,12 +61,23 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
-  modeRuns: Pick<ModeRunCoordinator, "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput">;
+  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "snapshotFor" | "waitForTurnSettlement" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
   if (sessionId.startsWith("native-pi:")) {
     throw Object.assign(new Error("Operation is unsupported for native Pi sessions"), { errorCode: "NATIVE_PI_UNSUPPORTED" });
+  }
+}
+
+// This preflight protects the live turn; session.truncateFrom independently
+// checks the persisted decision under the Host lock before changing history.
+async function assertNoPendingWorkflowDecision(host: HostProcess, sessionId: string): Promise<void> {
+  const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+  if (run?.workflowDecision) {
+    throw Object.assign(new Error("Resolve the pending workflow decision before editing or regenerating a message"), {
+      errorCode: "MODE_CLAIM_REJECTED",
+    });
   }
 }
 
@@ -138,7 +150,7 @@ export function registerAgentIpc({
       return fn(...args);
     });
   };
-  handle(IPC.invoke.agentSteer, async (req: AgentSteerRequest) => {
+  async function steerToLiveTurn(req: AgentSteerRequest): Promise<AgentPromptResponse> {
     if (!host || !sidecar) throw new Error("backend unavailable");
     if (
       !req?.sessionId || typeof req.content !== "string" || !req.expectedTurnId ||
@@ -156,7 +168,7 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
     }
-    const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
+    const context = await sidecar.call<{ mode: string; projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
       "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
     );
     const localProjectPath = context.remoteWorkspace ? undefined : context.projectPath;
@@ -192,6 +204,7 @@ export function registerAgentIpc({
     };
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
+    await modeRuns.assertEnabled(context.mode);
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
@@ -203,21 +216,76 @@ export function registerAgentIpc({
         ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
       })),
     });
+  }
+
+  const waiting = (turnId: string): AgentPromptResponse => ({ accepted: false, turnId, immediate: "waiting" });
+
+  async function sendImmediately(req: AgentSteerRequest, entryId?: string): Promise<AgentPromptResponse> {
+    const currentHost = host;
+    const currentSidecar = sidecar;
+    const bridge = agentHostBridge;
+    const mode = req.composerMode;
+    if (!currentHost || !currentSidecar || !bridge || !mode) return steerToLiveTurn(req);
+    if (req.expectedTurnId) {
+      try {
+        const result = await steerToLiveTurn(req);
+        if (result.accepted) return { ...result, immediate: "appended" };
+      } catch (error) {
+        if ((error as { errorCode?: string })?.errorCode !== ErrorCodes.TURN_NOT_FOUND) throw error;
+      }
+    }
+    const { session } = await currentHost.call<{ session?: { remoteWorkspace?: unknown } }>("session.getMetadata", { id: req.sessionId });
+    if (!session || session.remoteWorkspace || req.sessionId.startsWith("native-pi:")) {
+      throw Object.assign(new Error("The target turn is not accepting input"), { errorCode: ErrorCodes.TURN_NOT_FOUND });
+    }
+    const hold = async () => {
+      if (getHost() !== currentHost) throw new Error("Desktop Host changed during immediate delivery");
+      if (entryId) return waiting(entryId);
+      const entry = await bridge.queue.push({
+        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments,
+      });
+      return { ...waiting(entry.id), accepted: true, queued: true as const };
+    };
+    const previous = req.expectedTurnId || activeTurns.get(req.sessionId);
+    if (previous && isTurnDispatchable(req.sessionId, previous)) {
+      // A live runtime may refuse steering for a pending decision. That is not
+      // a terminal signal and must not wait indefinitely or start a new turn.
+      const { status } = await currentSidecar.call<{ status?: { isRunning: boolean } }>("agent.getStatus", { sessionId: req.sessionId });
+      if (status?.isRunning && isTurnDispatchable(req.sessionId, previous)) return hold();
+    }
+    if (previous) await modeRuns.waitForTurnSettlement(req.sessionId, previous);
+    if (getHost() !== currentHost) throw new Error("Desktop Host changed during immediate delivery");
+    const result = await submitPrompt({
+      sessionId: req.sessionId, content: req.content, messageId: req.messageId, attachments: req.attachments,
+      startGoal: mode === "goal",
+    }, { mode, host: currentHost });
+    return result.immediate === "waiting" ? hold() : { ...result, immediate: "started" };
+  }
+
+  handle(IPC.invoke.agentSteer, async (req: AgentSteerRequest) => {
+    if (!req?.sessionId || typeof req.content !== "string" || !req.expectedTurnId ||
+      (!req.content.trim() && !req.attachments?.length)) return steerToLiveTurn(req);
+    return req.composerMode && !req.voiceOrigin && !req.sessionId.startsWith("native-pi:")
+      ? sendImmediately(req) : steerToLiveTurn(req);
   });
 
   async function queueGoal(request: AgentQueuePushRequest) {
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    await modeRuns.assertEnabled("goal");
     await modeRuns.definitionForPrompt("goal");
     return agentHostBridge.queue.push(request, async () => {
+      await modeRuns.assertEnabled("goal");
       await modeRuns.replaceGoal(request.sessionId);
       await modeRuns.resetGoalInput(request.sessionId);
     });
   }
 
-  handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
+  async function submitPrompt(req: AgentPromptRequest, immediate?: { mode: string; host: HostProcess }): Promise<AgentPromptResponse> {
     // Set only on an in-process request built by the Agent Host bridge for a
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
+    const deferredResume = modeDeferredResume(req);
+    const planInterlude = isQueuedPlanInterlude(req);
     const background = backgroundContinuationOrigin(req);
     const sessionMessageId = sessionMessageIdForPrompt(req);
     const startGoal = goalStartRequested(req);
@@ -249,6 +317,7 @@ export function registerAgentIpc({
           errorCode: ErrorCodes.INVALID_ARGUMENT,
         });
       }
+      await modeRuns.assertEnabled("agent");
       setNotificationViewingSessionId(req.sessionId);
       return sidecar.call("agent.prompt", {
         sessionId: req.sessionId,
@@ -258,11 +327,23 @@ export function registerAgentIpc({
     }
     if (!host) throw new Error("host unavailable");
     if (background && background.host !== host) throw new Error("Background continuation belongs to an expired Host");
-    if (startGoal && activeTurns.has(req.sessionId)) {
+    const truncateFromMessageId =
+      typeof req.truncateFromMessageId === "string"
+        ? req.truncateFromMessageId.trim()
+        : "";
+    const truncateBefore =
+      typeof req.truncateBefore === "number" &&
+      Number.isFinite(req.truncateBefore) &&
+      req.truncateBefore >= 0
+        ? Math.floor(req.truncateBefore)
+        : undefined;
+    const rewritesHistory = !!truncateFromMessageId || truncateBefore !== undefined;
+    if (!immediate && startGoal && activeTurns.has(req.sessionId)) {
       // Re-queueing under the Desktop principal would drop the ceiling.
       if (permissionCeiling) {
         throw Object.assign(new Error("Session already has an active turn"), { errorCode: ErrorCodes.AGENT_BUSY });
       }
+      if (rewritesHistory) await assertNoPendingWorkflowDecision(host, req.sessionId);
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
     }
@@ -277,7 +358,20 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.AGENT_BUSY,
       });
     }
-    // Install the renderer's prompt-time snapshot before any asynchronous
+    if (immediate) {
+      if (getHost() !== immediate.host || host !== immediate.host) throw new Error("Desktop Host changed during immediate delivery");
+      const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: req.sessionId });
+      if (run || activeTurns.has(req.sessionId)) return waiting(run?.id ?? req.sessionId);
+      const { session: current } = await host.call<{ session?: { mode: string; remoteWorkspace?: unknown } }>("session.getMetadata", { id: req.sessionId });
+      if (!current || current.remoteWorkspace) throw new Error("Immediate delivery requires a local session");
+      await modeRuns.assertEnabled(immediate.mode);
+      if (immediate.mode !== current.mode) {
+        const snapshot = await modeRuns.snapshotFor(immediate.mode);
+        await host.call("session.configure", { id: req.sessionId, mode: immediate.mode, ...(snapshot ? { modeSnapshot: snapshot } : {}) });
+      }
+    }
+    if (rewritesHistory) await assertNoPendingWorkflowDecision(host, req.sessionId);
+    // Install the renderer's prompt-time snapshot before asynchronous turn
     // setup. This closes the gap where a fast completion could beat the
     // effect that reports the active chat session. Missing or mismatched
     // context is deliberately fail-safe.
@@ -288,7 +382,7 @@ export function registerAgentIpc({
         ? requestedViewingSessionId
         : null,
     );
-    if (modeOrigin && !(await modeRuns.canContinue(req.sessionId))) {
+    if (modeOrigin && !deferredResume && !(await modeRuns.canContinue(req.sessionId))) {
       // The run was paused, stopped or claimed meanwhile: open no durable turn.
       throw Object.assign(new Error("mode run cannot continue"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
     }
@@ -303,12 +397,17 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
+    if (planInterlude && (session.remoteWorkspace || startGoal || sessionMessageId || voiceOrigin || rewritesHistory)) {
+      throw Object.assign(new Error("Stage queue interlude is no longer available"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+    }
+    // Reject stale selections before regenerate can abort a turn or truncate its history.
+    if (!modeOrigin) await modeRuns.assertEnabled(goalPromptMode(session.mode ?? "agent", req.startGoal));
     if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
       throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
     }
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const mcpExpansion = !sessionMessageId && /^\/mcp:\S/.test(req.content)
+    const mcpExpansion = !planInterlude && !sessionMessageId && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
@@ -319,18 +418,8 @@ export function registerAgentIpc({
         )
       : null;
 
-    const truncateFromMessageId =
-      typeof req.truncateFromMessageId === "string"
-        ? req.truncateFromMessageId.trim()
-        : "";
-    const truncateBefore =
-      typeof req.truncateBefore === "number" &&
-      Number.isFinite(req.truncateBefore) &&
-      req.truncateBefore >= 0
-        ? Math.floor(req.truncateBefore)
-        : undefined;
     let revisionMeta: { rootUserId: string; revisionCount: number; activeRevision: number } | undefined;
-    if (truncateFromMessageId || truncateBefore !== undefined) {
+    if (rewritesHistory) {
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
@@ -435,15 +524,22 @@ export function registerAgentIpc({
     let preparedMode: PreparedModeTurn | undefined;
     let modeDefinition: PreparedModeTurn["definition"] | undefined;
     try {
-      preparedMode = await modeRuns.prepareTurn({
-        sessionId: req.sessionId,
-        turnId: durableTurnId,
-        sessionMode: typeof session.mode === "string" ? session.mode : "agent",
-        content: sessionMessage?.content ?? req.content,
-        origin: modeOrigin ?? "user",
-        startGoal: req.startGoal,
-      });
-      modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+      if (!modeOrigin) await modeRuns.assertEnabled(promptMode);
+      if (planInterlude) {
+        await modeRuns.registerPlanInterlude(req.sessionId, durableTurnId);
+      } else {
+        preparedMode = await modeRuns.prepareTurn({
+          sessionId: req.sessionId,
+          turnId: durableTurnId,
+          sessionMode: typeof session.mode === "string" ? session.mode : "agent",
+          content: sessionMessage?.content ?? req.content,
+          origin: modeOrigin ?? "user",
+          ...(deferredResume ? { deferredResume } : {}),
+          startGoal: req.startGoal,
+          remoteWorkspace: Boolean(session.remoteWorkspace),
+        });
+        modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+      }
     } catch (error) {
       await finishTurn(req.sessionId, modeOrigin ? "aborted" : "error", (error as any)?.errorCode, {
         turnId: durableTurnId,
@@ -464,7 +560,7 @@ export function registerAgentIpc({
     let skillMentions: UiMessage["skillMentions"];
     let agentMentions: UiMessage["agentMentions"];
     const hasSlashToken = !sessionMessage && /(^|\s)\/\S/.test(req.content);
-    if (!sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
+    if (!planInterlude && !sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
@@ -680,7 +776,8 @@ export function registerAgentIpc({
           // The host-created durable turn is the approval identity used by
           // Rust. The runtime must not replace it with a provider-local UUID.
           turnId: durableTurnId,
-          cacheWarmingEligible: !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
+          ...(planInterlude ? { planInterlude: true } : {}),
+          cacheWarmingEligible: !planInterlude && !background && !voiceOrigin && !launch.sidecarParams.remoteWorkspace &&
             !scheduledRunsBySession?.has(req.sessionId) && !isAutomationRequest(req),
           content: background ? "" : modelContent,
           ...(completion ? { backgroundCompletion: completion } : {}),
@@ -736,7 +833,8 @@ export function registerAgentIpc({
     } finally {
       releaseSessionOperation();
     }
-  });
+  }
+  handle(IPC.invoke.agentPrompt, (req: AgentPromptRequest) => submitPrompt(req));
 
   handle(IPC.invoke.agentCompact, async (req: { sessionId: string }) => {
     rejectNativeAgentOperation(req.sessionId);
@@ -821,8 +919,10 @@ export function registerAgentIpc({
     }
   });
 
-  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string }) => {
+  handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string; modeInterrupt?: ModeInterruptTarget }) => {
     if (!sidecar) throw new Error("sidecar unavailable");
+    const modeInterrupt = req.modeInterrupt;
+    const requestedModeTurn = modeInterrupt?.turnId ?? activeTurns.get(req.sessionId);
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -832,6 +932,23 @@ export function registerAgentIpc({
     try {
     const abortedTurnId = activeTurns.get(req.sessionId);
     if (req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
+    if (modeInterrupt) {
+      if (abortedTurnId && requestedModeTurn !== abortedTurnId) {
+        throw Object.assign(new Error("The active turn changed before Stop"), { errorCode: "MODE_REVISION_CONFLICT" });
+      }
+      const host = getHost();
+      if (!host) throw new Error("host unavailable");
+      await host.call("modes.interruptStage", {
+        sessionId: req.sessionId,
+        runId: modeInterrupt.runId,
+        stageId: modeInterrupt.stageId,
+        expectedRevision: modeInterrupt.expectedRevision,
+        ...(requestedModeTurn ? { turnId: requestedModeTurn } : {}),
+      });
+      // A stage can still be stopped after its last reply has settled. Do not
+      // issue a session-wide abort that could cancel a different turn.
+      if (!abortedTurnId || activeTurns.get(req.sessionId) !== abortedTurnId) return { ok: true, aborted: false };
+    }
     logger.app("session", "info", "prompt aborted", { sessionId: req.sessionId });
     agentHostBridge?.markAborting(req.sessionId);
     // Lock the abort reason before the first await: the cancel RPC can take a
@@ -849,7 +966,8 @@ export function registerAgentIpc({
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
       result = await sidecar.call("agent.abort", {
-        ...req,
+        sessionId: req.sessionId,
+        ...(req.turnId ? { turnId: req.turnId } : {}),
         ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
       });
     } finally {
@@ -914,6 +1032,10 @@ export function registerAgentIpc({
     if (!agentHostBridge) throw new Error("agent host unavailable");
     const sessionMessageId = sessionMessageIdForPrompt(req);
     if (goalStartRequested(req)) return queueGoal(req);
+    if (!host) throw new Error("host unavailable");
+    const { session } = await host.call<{ session?: { mode: string } }>("session.getMetadata", { id: req.sessionId });
+    if (!session) throw Object.assign(new Error("Session not found"), { errorCode: ErrorCodes.NOT_FOUND });
+    await modeRuns.assertEnabled(goalPromptMode(session.mode, req.startGoal));
     return agentHostBridge.queue.push(sessionMessageId ? { ...req, sessionMessageId } : req);
   });
   handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
@@ -926,10 +1048,18 @@ export function registerAgentIpc({
     await agentHostBridge.queue.remove(req.turnId);
     return { ok: true };
   });
-  handle(IPC.invoke.agentQueuePrioritize, async (req: { turnId: string }) => {
+  handle(IPC.invoke.agentQueuePrioritize, async (req: { turnId: string; sessionId?: string; expectedTurnId?: string; composerMode?: string }) => {
     if (!agentHostBridge) throw new Error("agent host unavailable");
-    await agentHostBridge.queue.prioritize(req.turnId);
-    return { ok: true };
+    const { sessionId, expectedTurnId, composerMode } = req;
+    if (!sessionId || !composerMode) {
+      await agentHostBridge.queue.prioritize(req.turnId);
+      return { ok: true };
+    }
+    const result = await agentHostBridge.queue.deliverNow(sessionId, req.turnId, (entry) => sendImmediately({
+      sessionId, expectedTurnId: expectedTurnId ?? "", composerMode: entry.startGoal ? "goal" : composerMode,
+      content: entry.content, attachments: entry.attachments, messageId: entry.userMessageId ?? entry.id,
+    }, entry.id));
+    return { ok: true, immediate: result.immediate };
   });
 
   handle(
@@ -1032,6 +1162,7 @@ export function registerAgentIpc({
         });
       }
       targetPermissionMode = resolution.targetPermissionMode;
+      await modeRuns.assertEnabled("agent");
     }
     const version =
       typeof resolution?.version === "number" &&

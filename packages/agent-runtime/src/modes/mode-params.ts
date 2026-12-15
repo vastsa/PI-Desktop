@@ -7,25 +7,32 @@
  */
 import type { ModeTurnNoticeParams } from "./mode-state.js";
 import {
+  COMPOSED_MODE_SNAPSHOT_VERSION,
   MODE_DEFINITION_VERSION,
   MODE_ID_RE,
   MODE_LIMITS,
   normalizeMode,
+  substituteModeVariables,
   type Mode,
   type ModeDefinition,
   type ModeTurnContext,
 } from "@pi-desktop/shared";
+import { readWorkflowBudget, readWorkflowInputs, workflowRecord, workflowRootIsValid, workflowStageProblem } from "./workflow-context.js";
 
 /** Serialized snapshot ceiling, the same bound host-core enforces. */
-export const MODE_DEFINITION_MAX_BYTES = 256 * 1024;
+export const MODE_DEFINITION_MAX_BYTES = MODE_LIMITS.snapshotBytes;
 
 const TURN_KEYS = ["runId", "stageId", "origin", "enteredStage", "input", "artifactPaths"] as const;
-const OPTIONAL_TURN_KEYS = new Set(["goalAcceptance", "goalAcceptanceRevision"]);
+const LEGACY_TURN_KEYS = new Set([...TURN_KEYS, "goalAcceptance", "goalAcceptanceRevision"]);
 const DEFINITION_KEYS = new Set([
   "version", "id", "label", "description", "permission", "prompt", "source", "artifacts", "budget", "returnTo", "stages",
 ]);
 const ARTIFACT_KEYS = new Set(["id", "path", "template", "requiredHeadings"]);
 const STAGE_KEYS = new Set(["id", "prompt", "permission", "loop", "onEnter", "onCompaction", "exit", "next"]);
+const WORKFLOW_DEFINITION_KEYS = new Set([...DEFINITION_KEYS, "composition"]);
+const WORKFLOW_ARTIFACT_KEYS = new Set([...ARTIFACT_KEYS, "storage"]);
+const WORKFLOW_STAGE_KEYS = new Set([...STAGE_KEYS, "composition"]);
+const WORKFLOW_TURN_KEYS = new Set([...TURN_KEYS, "workflowInputs", "workflowBudget"]);
 
 type Rejection = { message: string; errorCode: string };
 
@@ -62,8 +69,10 @@ export function parseModeParam(value: unknown): Mode {
 
 /** Why a definition snapshot is malformed, or undefined when it is sound. */
 export function modeDefinitionProblem(value: unknown): string | undefined {
-  if (!isRecord(value) || !onlyKeys(value, DEFINITION_KEYS)) return "expected a mode definition object";
-  if (value.version !== MODE_DEFINITION_VERSION) return "unsupported version";
+  if (!isRecord(value)) return "expected a mode definition object";
+  const composed = value.version === COMPOSED_MODE_SNAPSHOT_VERSION;
+  if (!onlyKeys(value, composed ? WORKFLOW_DEFINITION_KEYS : DEFINITION_KEYS)) return "expected a mode definition object";
+  if (!composed && value.version !== MODE_DEFINITION_VERSION) return "unsupported version";
   if (!isModeIdString(value.id)) return "id is invalid";
   if (typeof value.label !== "string" || typeof value.description !== "string" || typeof value.prompt !== "string") {
     return "label, description and prompt must be strings";
@@ -72,7 +81,9 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
   if (value.source !== "builtin" && value.source !== "user") return "source must be builtin or user";
   const simpleAgentSelfReturn = value.id === "agent" && value.permission === "agent"
     && Array.isArray(value.stages) && value.stages.length === 0;
-  if (!isModeIdString(value.returnTo) || (value.returnTo === value.id && !simpleAgentSelfReturn)) return "returnTo is invalid";
+  const composedBuiltinAgent = composed && value.id === "agent" && value.source === "builtin";
+  if (!isModeIdString(value.returnTo)
+    || (value.returnTo === value.id && !simpleAgentSelfReturn && !composedBuiltinAgent)) return "returnTo is invalid";
   const budget = value.budget;
   if (!isRecord(budget) || !onlyKeys(budget, new Set(["maxTurns", "maxTokens"]))
     || !(budget.maxTurns === null || isBoundedInteger(budget.maxTurns, 1, MODE_LIMITS.maxTurns))
@@ -81,14 +92,19 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
   }
   if (!Array.isArray(value.artifacts) || value.artifacts.length > MODE_LIMITS.artifacts) return "artifacts are invalid";
   const artifactIds = new Set<string>();
+  const snapshotIds = new Set<string>();
   for (const artifact of value.artifacts) {
-    if (!isRecord(artifact) || !onlyKeys(artifact, ARTIFACT_KEYS) || !isModeIdString(artifact.id)
+    if (!isRecord(artifact) || !onlyKeys(artifact, composed ? WORKFLOW_ARTIFACT_KEYS : ARTIFACT_KEYS) || !isModeIdString(artifact.id)
       || artifactIds.has(artifact.id) || typeof artifact.path !== "string" || !artifact.path
       || (artifact.template !== undefined && typeof artifact.template !== "string")
       || !Array.isArray(artifact.requiredHeadings)
       || artifact.requiredHeadings.length > MODE_LIMITS.requiredHeadings
       || artifact.requiredHeadings.some((heading) => typeof heading !== "string")) {
       return "artifacts are invalid";
+    }
+    if (composed && artifact.storage !== undefined) {
+      if (artifact.storage !== "snapshot" || artifact.template !== undefined) return "artifact storage is invalid";
+      snapshotIds.add(artifact.id);
     }
     artifactIds.add(artifact.id);
   }
@@ -98,8 +114,11 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
     if (!isRecord(stage) || !isModeIdString(stage.id) || stageIds.has(stage.id)) return "stages are invalid";
     stageIds.add(stage.id);
   }
+  const root = value.composition;
+  if (composed && (!workflowRootIsValid(root, value.id, value.source, stageIds) || !workflowRecord(root))) return "composition is invalid";
   for (const stage of value.stages as Record<string, unknown>[]) {
-    const problem = stageProblem(stage, stageIds, artifactIds);
+    const problem = stageProblem(stage, stageIds, artifactIds, composed)
+      ?? (composed && workflowRecord(root) ? workflowStageProblem(stage, root, stageIds, artifactIds, snapshotIds) : undefined);
     if (problem) return `stage ${String(stage.id)}: ${problem}`;
   }
   return undefined;
@@ -120,14 +139,15 @@ function onFailProblem(value: unknown, stageIds: ReadonlySet<string>): boolean {
     || (value.goto !== undefined && !(typeof value.goto === "string" && stageIds.has(value.goto)));
 }
 
-function stageProblem(stage: Record<string, unknown>, stageIds: ReadonlySet<string>, artifactIds: ReadonlySet<string>): string | undefined {
-  if (!onlyKeys(stage, STAGE_KEYS)) return "unknown key";
+function stageProblem(stage: Record<string, unknown>, stageIds: ReadonlySet<string>, artifactIds: ReadonlySet<string>, composed: boolean): string | undefined {
+  if (!onlyKeys(stage, composed ? WORKFLOW_STAGE_KEYS : STAGE_KEYS)) return "unknown key";
   if (typeof stage.prompt !== "string") return "prompt must be a string";
   if (!isPermission(stage.permission)) return "permission must be agent or contract";
   if (typeof stage.loop !== "boolean") return "loop must be a boolean";
   if (injectsProblem(stage.onEnter, artifactIds) || injectsProblem(stage.onCompaction, artifactIds)) return "injects are invalid";
   if (stage.next !== undefined && !(typeof stage.next === "string" && stageIds.has(stage.next))) return "next is invalid";
   if (!Array.isArray(stage.exit) || stage.exit.length > MODE_LIMITS.gatesPerStage) return "exit is invalid";
+  if (composed) return undefined; // The v2 stage validator checks its own gate vocabulary.
   for (const gate of stage.exit) {
     if (!isRecord(gate)) return "exit is invalid";
     if (gate.kind === "ask") {
@@ -179,7 +199,10 @@ export function parseModeLaunchParams(params: { mode?: unknown; modeDefinition?:
  * runs: without it the stage, its permission and its gates are unknown.
  */
 export function parseModePromptTurn(value: unknown, launch: ModeLaunchParams): ModeTurnContext | undefined {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined || value === null) {
+    if (launch.modeDefinition?.composition) return reject({ message: "composed prompts require a live Host claim", errorCode: "MODE_TURN_INVALID" });
+    return undefined;
+  }
   if (!launch.modeDefinition) {
     return reject({ message: "invalid modeTurn: it requires the modeDefinition of the run's mode", errorCode: "MODE_TURN_INVALID" });
   }
@@ -194,9 +217,10 @@ export function parseModePromptTurn(value: unknown, launch: ModeLaunchParams): M
 export function parseModeTurn(value: unknown, definition?: ModeDefinition): ModeTurnContext | undefined {
   if (value === undefined || value === null) return undefined;
   const invalid = (message: string): never => reject({ message: `invalid modeTurn: ${message}`, errorCode: "MODE_TURN_INVALID" });
-  if (!isRecord(value) || !TURN_KEYS.every((key) => Object.hasOwn(value, key))
-    || Object.keys(value).some((key) => !(TURN_KEYS as readonly string[]).includes(key) && !OPTIONAL_TURN_KEYS.has(key))) {
-    return invalid(`expected exactly ${TURN_KEYS.join(", ")}`);
+  const composed = definition?.version === COMPOSED_MODE_SNAPSHOT_VERSION;
+  const admitted = composed ? WORKFLOW_TURN_KEYS : LEGACY_TURN_KEYS;
+  if (!isRecord(value) || !onlyKeys(value, admitted) || !TURN_KEYS.every((key) => Object.hasOwn(value, key))) {
+    return invalid(`expected exactly ${[...(composed ? WORKFLOW_TURN_KEYS : TURN_KEYS)].join(", ")}`);
   }
   if (typeof value.runId !== "string" || !value.runId.trim() || value.runId.length > 200) return invalid("runId");
   if (!isModeIdString(value.stageId)) return invalid("stageId");
@@ -214,6 +238,17 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
     if (definition.stages.length === 0) return invalid(`mode "${definition.id}" has no stages`);
     if (!definition.stages.some((stage) => stage.id === value.stageId)) return invalid(`unknown stage "${value.stageId}"`);
   }
+  const stage = composed ? definition?.stages.find((entry) => entry.id === value.stageId)?.composition : undefined;
+  const workflowInputs = stage && definition ? readWorkflowInputs(value.workflowInputs, stage, definition, value.stageId) : undefined;
+  const workflowBudget = stage ? readWorkflowBudget(value.workflowBudget) : undefined;
+  if (composed && (!workflowInputs || !workflowBudget)) return invalid("workflow inputs or budget do not match the stage");
+  if (composed && definition) {
+    const runId = value.runId;
+    const expected = definition.artifacts.filter((artifact) => artifact.storage !== "snapshot");
+    if (Object.keys(paths).length !== expected.length || expected.some((artifact) => paths[artifact.id] !== substituteModeVariables(artifact.path, { runId }))) {
+      return invalid("workflow artifact paths do not match the definition");
+    }
+  }
   return {
     runId: value.runId,
     stageId: value.stageId,
@@ -223,6 +258,7 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
     artifactPaths: Object.fromEntries(Object.entries(paths).map(([id, path]) => [id, String(path)])),
     ...(typeof value.goalAcceptance === "string" ? { goalAcceptance: value.goalAcceptance } : {}),
     ...(typeof value.goalAcceptanceRevision === "number" ? { goalAcceptanceRevision: value.goalAcceptanceRevision } : {}),
+    ...(workflowInputs && workflowBudget ? { workflowInputs, workflowBudget } : {}),
   };
 }
 

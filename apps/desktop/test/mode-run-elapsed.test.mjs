@@ -45,18 +45,6 @@ await build({
 const require = createRequire(import.meta.url);
 const { modeRunElapsedMs, formatModeRunElapsed, renderPanel, EN_TRANSLATION, ZH_TRANSLATION } = require(entry);
 const EN_UNITS = { day: "d", hour: "h", minute: "m", second: "s" };
-const ZH_UNITS = { day: "天", hour: "小时", minute: "分", second: "秒" };
-const translation = (units) => ({
-  settings: { modeGoal: "Goal" },
-  modes: { run: {
-    rounds: "Rounds {{completed}}/{{max}}",
-    elapsed: EN_TRANSLATION.modes.run.elapsed,
-    elapsedDayUnit: units.day,
-    elapsedHourUnit: units.hour,
-    elapsedMinuteUnit: units.minute,
-    elapsedSecondUnit: units.second,
-  } },
-});
 const RUN = {
   id: "run-1", sessionId: "session-1", modeId: "goal", snapshotHash: "hash",
   input: "finish", stageId: "work", state: "paused", revision: 2,
@@ -120,30 +108,39 @@ test("legacy runs ignore createdAt, and invalid or backward clocks cannot add ti
 
 test("the real status panel renders spaced Latin units in both languages immediately after rounds", async (t) => {
   t.mock.method(Date, "now", () => 90_061_000);
-  const html = await renderPanel({ ...RUN, state: "running", elapsedMs: 0, activeSinceMs: 0 }, "en", translation(EN_UNITS));
-  assert.match(html, /class="mode-run-rounds">Rounds 2\/20<\/span><span class="mode-run-elapsed"/);
+  const html = await renderPanel({ ...RUN, state: "running", activeTurnId: "turn-3", elapsedMs: 0, activeSinceMs: 0 }, "en", EN_TRANSLATION);
+  assert.match(html, /class="mode-run-rounds">Round 3 \/ 20<\/span><span class="mode-run-elapsed"/);
   assert.match(html, /title="Elapsed 1 d 1 h 1 m 1 s" aria-label="Elapsed 1 d 1 h 1 m 1 s">1 d 1 h 1 m 1 s<\/span>/);
   assert.ok(html.indexOf("mode-run-elapsed") < html.indexOf("mode-run-actions"));
-  const legacy = await renderPanel({ ...RUN, state: "running", revision: 3 }, "en", translation(EN_UNITS));
+  const legacy = await renderPanel({ ...RUN, state: "running", revision: 3 }, "en", EN_TRANSLATION);
   assert.match(legacy, /class="mode-run-elapsed"[^>]*>0 s<\/span>/);
-  const chinese = await renderPanel({ ...RUN, revision: 4, elapsedMs: 86_401_000 }, "zh-CN", ZH_TRANSLATION);
+  const chinese = await renderPanel({ ...RUN, revision: 4, maxTurns: null, elapsedMs: 86_401_000 }, "zh-CN", ZH_TRANSLATION);
+  assert.match(chinese, /class="mode-run-rounds">第 2 轮<\/span><span class="mode-run-elapsed"/);
   assert.match(chinese, /class="mode-run-elapsed"[^>]*>1 d 1 s<\/span>/);
   assert.ok(chinese.includes(ZH_TRANSLATION.modes.run.elapsed.replace("{{duration}}", "1 d 1 s")));
 });
 
-test("Resume, Pause, Edit and Remove are icon-only with localized accessible names; Stop stays text", async () => {
+test("Goal and legacy runs offer named icon controls and details, not a separate Stop action", async () => {
   for (const [language, catalog] of [["en", EN_TRANSLATION], ["zh-CN", ZH_TRANSLATION]]) {
-    for (const state of ["paused", "running"]) {
-      const html = await renderPanel({ ...RUN, state }, language, catalog);
-      const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
-      for (const action of [state === "running" ? "pause" : "resume", "edit", "remove"]) {
-        const button = buttons.find(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run[action]}"`));
-        assert.ok(button, `${language}/${state}: ${action} accessible name missing`);
-        assert.match(button[2], /<svg\b[^>]*aria-hidden="true"/);
-        assert.equal(button[2].replace(/<[^>]*>/g, "").trim(), "", `${action} must not show text`);
-        assert.doesNotMatch(button[1], /\bdisabled/);
+    for (const run of [
+      { ...RUN, composition: { objective: true, ui: { overlays: ["goal"] } } },
+      { ...RUN, modeId: "legacy-review" },
+    ]) {
+      for (const state of ["paused", "running"]) {
+        const html = await renderPanel({ ...run, state }, language, catalog);
+        const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
+        for (const action of [state === "running" ? "pause" : "resume", "edit", "remove"]) {
+          const button = buttons.find(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run[action]}"`));
+          assert.ok(button, `${language}/${run.modeId}/${state}: ${action} accessible name missing`);
+          assert.match(button[2], /<svg\b[^>]*aria-hidden="true"/);
+          assert.equal(button[2].replace(/<[^>]*>/g, "").trim(), "", `${action} must not show text`);
+          assert.doesNotMatch(button[1], /\bdisabled/);
+        }
+        assert.ok(buttons.some(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run.objective}"`)
+          && attrs.includes('aria-expanded="false"')), "objective disclosure is available");
+        assert.ok(!buttons.some(([, attrs, body]) => body.replace(/<[^>]*>/g, "").trim() === catalog.modes.run.stop
+          || attrs.includes(`aria-label="${catalog.modes.run.stop}"`)), "no separate Stop action");
       }
-      assert.ok(buttons.some(([, , body]) => body === catalog.modes.run.stop), "Stop remains a text action");
     }
   }
 });

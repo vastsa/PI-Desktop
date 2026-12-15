@@ -1,0 +1,235 @@
+# 设计草案，非现有软件可直接导入的配置。
+# 单阶段直接交付。不写 inputs、output、next、repeat 时，依次默认取启动请求、回聊天正文、结束、不自动重复。
+# 配置语法版本；不是产品版本或轮次数。
+version: 1
+# 唯一标识，只用于定位这份定义；改名不会改变执行策略。
+id: direct-agent
+# 界面显示名，可改；不参与权限或阶段判断。
+label: 直接处理
+# 模式外观：图标必填；悬浮条只展示已有状态，不控制执行。
+ui:
+  icon: terminal  # 必填，使用宿主已登记的图标。
+  # 待办和后台运行按实际内容共用一条；没有内容时不显示。
+  overlays: [todo, background]
+# 首次启动进入这个阶段；值必须与下方的阶段 ID 一致。
+entry: work
+# 阶段定义；先后次序由 entry 和 next 指定，不靠书写位置。
+stages:
+  # 工作阶段 ID；不是内置关键字。
+  work:
+    # 允许在实际授权范围内实施；不等于工具免审批。
+    permission: work
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 完成用户请求，说明实际结果和验证情况。
+---
+# 设计草案，非现有软件可直接导入的配置。
+# 只读阶段提交方案；用户批准的是本次运行中的具体快照。实施阶段只消费获批版本，默认回复后结束。
+# 配置语法版本；不是产品版本或轮次数。
+version: 1
+# 唯一标识，只用于定位这份定义；改名不会改变执行策略。
+id: reviewed-change
+# 界面显示名，可改；不参与权限或阶段判断。
+label: 批准后实施
+# 模式外观：图标必填；悬浮条只展示已有状态，不控制执行。
+ui:
+  icon: clipboard  # 必填，使用宿主已登记的图标。
+  # 待办和后台运行按实际内容共用一条；没有内容时不显示。
+  overlays: [todo, background]
+# 首次启动进入这个阶段；值必须与下方的阶段 ID 一致。
+entry: draft
+# 本次运行可引用的文件产物；声明本身不生成文件。
+artifacts:
+  # 产物 ID，供 output、approve 和 approved 引用；不是切换到 Plan 模式。
+  plan:
+    # 不可变快照，由宿主保存；修改方案要创建新版本并重新取得批准。
+    storage: snapshot
+    # 按运行 ID 与修订版本分别保存，避免新草稿覆盖获批文件。
+    path: plans/{runId}/{revision}.md
+# 阶段定义；先后次序由 entry 和 next 指定，不靠书写位置。
+stages:
+  # 规划阶段：先调查、再提交计划，不能在此实施。
+  draft:
+    # 只读调查，不允许任意修改项目；提交声明的快照由宿主处理。
+    permission: inspect
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 只读调查，提交完整方案、风险和验收步骤。
+    # 本阶段提交名为 plan 的已声明产物；提交不等于验收通过。
+    output: artifact:plan
+    # 等待用户批准本阶段提交的这版快照；拒绝不进入实施，不构成工具授权。
+    gates: [{approve: plan}]
+    # 两个分支使用上面的验收结果；尚在等待用户审阅时不选分支。
+    next:
+      # 这版计划已获批：确认开工后按该版本实施。
+      onPass:
+        stage: implement
+        approval: manual  # 改为 none 则验收通过后自动开始。
+      # 计划未达标：按反馈修订，新版本仍须验收。
+      onUnmet:
+        stage: draft
+        approval: none    # 自动开启只读修订轮，不另等开工确认。
+  # 实施阶段：计划已获批且启动条件已满足；确认开工不等于再次验收计划。
+  implement:
+    # 允许在实际授权范围内实施；不等于工具免审批。
+    permission: work
+    # 输入原始请求和确切获批的 plan 快照；未取得有效批准不能进入。
+    inputs: [request, 'approved:plan']
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 仅实施获批版本；变更范围时停止并请求重新确认。
+---
+# 设计草案，非现有软件可直接导入的配置。
+# 持续目标、自动续轮、产物验收是三个独立选择。产物门槛通过时结束；未达标时回到 work 继续。
+# 配置语法版本；不是产品版本或轮次数。
+version: 1
+# 唯一标识，只用于定位这份定义；改名不会改变执行策略。
+id: evidence-task
+# 界面显示名，可改；不参与权限或阶段判断。
+label: 按目标续跑
+# 模式外观：图标必填；悬浮条只展示已有状态，不控制执行。
+ui:
+  icon: target  # 必填，使用宿主已登记的图标。
+  # Goal 单独成条；待办和后台运行共用另一条。有有限轮数上限才显示分母。
+  overlays: [goal, todo, background]
+# 首次启动进入这个阶段；值必须与下方的阶段 ID 一致。
+entry: work
+# 把启动请求绑定为持续目标；仅有这个字段不会自动开始下一轮。
+objective: fromRequest
+# 任务级预算：maxTurns 最多 20 个正常结算轮次，不是工具调用次数。maxTokens: null 表示不设 Token 上限。
+budget: {maxTurns: 20, maxTokens: null}
+# 本次运行可引用的文件产物；声明本身不生成文件。
+artifacts:
+  # 工作证据文档；省略 storage 时默认为 working，可逐轮更新。
+  evidence:
+    # 工作区相对路径；不同运行使用不同文件，同一运行内可更新。
+    path: reports/{runId}/evidence.md
+    # require 验收时检查这些标题是否存在，不证明标题下的内容真实。
+    headings: [目标, 证据]
+# 阶段定义；先后次序由 entry 和 next 指定，不靠书写位置。
+stages:
+  # 工作阶段 ID；不是内置关键字。
+  work:
+    # 允许在实际授权范围内实施；不等于工具免审批。
+    permission: work
+    # 读取目标；有本次运行的交接才带入 history，首轮只传目标。
+    inputs: [objective, history]
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 用新鲜证据核对原始要求。
+    # plan 提醒拆解任务；review 提醒复盘，completionAudit 提醒完成前对照证据，blockerAudit 提醒报阻塞前核实原因。仅添加提示，不强制验收。
+    guidance: [plan, review, completionAudit, blockerAudit]
+    # 本阶段提交名为 evidence 的已声明产物；提交不等于验收通过。
+    output:
+      - artifact:evidence  # 本轮证据报告
+      - history  # 只追加本轮交接，供后续轮次读取。
+    # 程序检查所引用文件及其声明的标题；验证内容或测试结果需另有证据。
+    gates: [{require: evidence}]
+    # 这里只检查证据文件及标题，不独立证明任务成果正确。
+    next:
+      onPass: finish      # 门槛通过：结束，不再派发新轮。
+      onUnmet:
+        stage: work       # 门槛未达标：在同一任务下开启新的工作轮。
+        approval: none    # 不另等人确认；预算不重置。
+---
+# 设计草案，非现有软件可直接导入的配置。
+# 只读也可以多轮核查。这里不声明文件产物或审批门，审阅结论直接写入回复。
+# 配置语法版本；不是产品版本或轮次数。
+version: 1
+# 唯一标识，只用于定位这份定义；改名不会改变执行策略。
+id: evidence-review
+# 界面显示名，可改；不参与权限或阶段判断。
+label: 只复核，不实施
+# 模式外观：图标必填；悬浮条只展示已有状态，不控制执行。
+ui:
+  icon: search  # 必填，使用宿主已登记的图标。
+  # 待办和后台运行按实际内容共用一条；没有内容时不显示。
+  overlays: [todo, background]
+# 首次启动进入这个阶段；值必须与下方的阶段 ID 一致。
+entry: inspect-evidence
+# 把启动请求绑定为持续目标；仅有这个字段不会自动开始下一轮。
+objective: fromRequest
+# 任务级预算：maxTurns 最多 4 个正常结算轮次，不是工具调用次数。未写 maxTokens，默认不设 Token 上限。
+budget: {maxTurns: 4}
+# 阶段定义；先后次序由 entry 和 next 指定，不靠书写位置。
+stages:
+  # 自定义阶段名。只读靠 permission 保证，不靠名字。
+  inspect-evidence:
+    # 只读调查，不允许任意修改项目；提交声明的快照由宿主处理。
+    permission: inspect
+    # 读取目标；有本次运行的交接才带入 history，首轮只传目标。
+    inputs: [objective, history]
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 只读核查已有结果，报告证据与缺口；不得修改被审对象。
+    # review 提醒复盘，completionAudit 提醒完成前对照证据。仅添加提示，不强制验收。
+    guidance: [review, completionAudit]
+    # 本阶段主交付是聊天回复，不要求生成文件。
+    output:
+      - reply  # 本轮审阅结论
+      - history  # 只追加本轮交接，供后续轮次读取。
+    # 本轮正常结束且阶段未完成时才能申请再开一轮；暂停、阻塞、权限和预算限制仍优先。
+    repeat: whileIncomplete
+---
+# 设计草案，非现有软件可直接导入的配置。
+# 先批后续跑：规划阶段等审批，交付阶段才允许自动重复。两个阶段共用同一目标与同一预算。
+# 配置语法版本；不是产品版本或轮次数。
+version: 1
+# 唯一标识，只用于定位这份定义；改名不会改变执行策略。
+id: approved-delivery
+# 界面显示名，可改；不参与权限或阶段判断。
+label: 计划与目标同时作为实施输入
+# 模式外观：图标必填；悬浮条只展示已有状态，不控制执行。
+ui:
+  icon: clipboard  # 必填，使用宿主已登记的图标。
+  # 待办和后台运行按实际内容共用一条；没有内容时不显示。
+  overlays: [todo, background]
+# 首次启动进入这个阶段；值必须与下方的阶段 ID 一致。
+entry: propose
+# 把启动请求绑定为持续目标；仅有这个字段不会自动开始下一轮。
+objective: fromRequest
+# 任务级预算：maxTurns 最多 12 个正常结算轮次，不是工具调用次数。未写 maxTokens，默认不设 Token 上限。
+budget: {maxTurns: 12}
+# 本次运行可引用的文件产物；声明本身不生成文件。
+artifacts:
+  # 待审批的方案产物；下游按获批版本引用。
+  design:
+    # 不可变快照，由宿主保存；修改方案要创建新版本并重新取得批准。
+    storage: snapshot
+    # 按运行 ID 与修订版本分别保存，避免新草稿覆盖获批文件。
+    path: proposals/{runId}/{revision}.md
+  # 交付证据文档；默认 working，和不可变的方案快照分开。
+  proof:
+    # 工作区相对路径；不同运行使用不同文件，同一运行内可更新。
+    path: delivery/{runId}/proof.md
+    # require 验收时检查这些标题是否存在，不证明标题下的内容真实。
+    headings: [范围, 验证结果]
+# 阶段定义；先后次序由 entry 和 next 指定，不靠书写位置。
+stages:
+  # 方案阶段，不设 repeat；等待审批时不会自己开轮。
+  propose:
+    # 只读调查，不允许任意修改项目；提交声明的快照由宿主处理。
+    permission: inspect
+    # 读取绑定的持续目标，回复中的转述不能覆盖用户目标。
+    inputs: [objective]
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 只读调查，定义范围、步骤和验收标准，提交完整方案。
+    # 本阶段提交名为 design 的已声明产物；提交不等于验收通过。
+    output: artifact:design
+    # 等待用户批准本阶段提交的这版快照；拒绝不进入实施，不构成工具授权。
+    gates: [{approve: design}]
+    # 只有本阶段全部门槛通过后才转入该阶段；等待、拒绝、过期不触发跳转。
+    next: deliver
+  # 交付阶段；读取目标和获批范围，在预算内推进。
+  deliver:
+    # 允许在实际授权范围内实施；不等于工具免审批。
+    permission: work
+    # 读取目标和获批的 design 快照；有此前交接时再带入 history，不读取最新草稿。
+    inputs: [objective, 'approved:design', history]
+    # 本阶段给模型的工作指令；不能替代工具授权、用户审批或程序验收。
+    prompt: 在获批范围内逐轮实施；遇到范围冲突先停下，不自行扩大授权。
+    # plan 提醒拆解任务；review 提醒复盘，completionAudit 提醒完成前对照证据，blockerAudit 提醒报阻塞前核实原因。仅添加提示，不强制验收。
+    guidance: [plan, review, completionAudit, blockerAudit]
+    # 本阶段提交名为 proof 的已声明产物；提交不等于验收通过。
+    output:
+      - artifact:proof  # 本轮交付证据
+      - history  # 只追加本轮交接，供后续轮次读取。
+    # 程序检查所引用文件及其声明的标题；验证内容或测试结果需另有证据。
+    gates: [{require: proof}]
+    # 本轮正常结束且阶段未完成时才能申请再开一轮；暂停、阻塞、权限和预算限制仍优先。
+    repeat: whileIncomplete

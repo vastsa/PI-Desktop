@@ -443,6 +443,8 @@ fn completion_report_completed_preserves_explicit_user_approval() {
             run_id: run.id,
             expected_revision: settled.run.revision,
             action: ResolveAction::Approve,
+            artifact_revision: None,
+            feedback: None,
         },
     )
     .unwrap();

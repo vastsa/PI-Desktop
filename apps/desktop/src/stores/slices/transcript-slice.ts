@@ -480,7 +480,7 @@ export function createTranscriptSlice({
       }
     },
 
-    abort: async () => {
+    abort: async (modeInterrupt) => {
       const stateBeforeAbort = get();
       const sessionId = stateBeforeAbort.activeSessionId;
       if (!sessionId) return;
@@ -537,7 +537,7 @@ export function createTranscriptSlice({
         sessionId,
       );
       const [abortResult, ...denials] = await Promise.allSettled([
-        api.abort(sessionId),
+        modeInterrupt ? api.abort(sessionId, modeInterrupt) : api.abort(sessionId),
         ...pendingForSession.map((permission) =>
           api.resolvePermission({
             requestId: permission.requestId,
