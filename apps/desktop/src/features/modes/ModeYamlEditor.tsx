@@ -1,7 +1,7 @@
 import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ThemedToken } from "shiki";
-import { useHighlightedTokens } from "../../components/Markdown";
+import { useHighlightedTokens } from "../../hooks/use-highlighted-tokens";
 import { Textarea } from "../../components/ui";
 import { modeYamlCompletions, type ModeYamlCompletions } from "./mode-yaml-completion";
 
