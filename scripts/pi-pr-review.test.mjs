@@ -29,7 +29,7 @@ async function fixture(t) {
   };
   const s = {
     pr, pulls: [pr], runs: [run("ci", 2), run("pr-base", 1)], comments: [],
-    trigger: run("ci", 2), outputs: {},
+    trigger: run("ci", 2), outputs: {}, tasks: {},
     files: [{ filename: "save.ts", changes: 1, patch: "@@ -1 +1 @@\n+save()" }],
   };
   const api = {
@@ -77,6 +77,7 @@ async function fixture(t) {
     for (const stage of JSON.parse(s.outputs.stages)) {
       await reports.prepareStage(api.core, stage, temp);
       const task = await readFile(join(temp, "task.txt"), "utf8");
+      s.tasks[stage] = task;
       assert.ok(task.startsWith(reports.promptFor(stage)));
       assert.ok(task.includes("untrusted data"));
       await reports.saveStage({RUNNER_TEMP: temp, STAGE: stage, CONCLUSION: "success", USAGE: usage,
@@ -115,6 +116,35 @@ test("a green fork PR without an event number gets one three-part report for its
   assert.ok(!s.failure);
   assert.equal(await s.prepare(), undefined);
   assert.equal(s.comments.length, 2);
+});
+
+test("automatic review distinguishes usage context from findings without forwarding raw patches", async (context) => {
+  const state = await fixture(context);
+  state.pr.body = "Closes #567";
+  await state.prepare();
+  const story = "A reader wants to share a session. The PR proposes saving it as Markdown instead of copying each message.";
+  const summary = await state.execute({ docs: { REVIEW: JSON.stringify({ text: `Context: ${story}\nNo findings` }) } });
+  assert.match(state.tasks.docs, /context \(not a finding\).*prior vs intended outcome/i);
+  assert.match(state.tasks.docs, /Save the current session as Markdown/);
+  assert.match(summary, /after the opening answer.*usage story.*visible/i);
+  assert.match(summary, /usage context separate from findings/i);
+  assert.ok(summary.includes(story));
+  assert.doesNotMatch(summary, /\+save\(\)|Closes #567/);
+  await state.publish({ REVIEW: JSON.stringify({ text: `Check for lost edits.\n${story}\n${report.data}` }) });
+  assert.ok(state.comments[0].body.includes(story));
+  assert.ok(state.comments[0].body.includes(report.data));
+});
+
+test("a failed documentation stage cannot supply a story to the summary", async (context) => {
+  const state = await fixture(context);
+  await state.prepare();
+  const summary = await state.execute({ docs: { CONCLUSION: "failure", REVIEW: JSON.stringify({ text: "Discard this story" }) } });
+  assert.match(summary, /missing context.*inventing/i);
+  assert.match(summary, /"stage":"docs","text":null/);
+  assert.doesNotMatch(summary, /Discard this story/);
+  await state.publish({ REVIEW: JSON.stringify({ text: "The affected workflow is unknown." }) });
+  assert.match(state.comments[0].body, /Incomplete stages.*docs/);
+  assert.ok(state.failure);
 });
 
 test("a linked docs-only PR can finish when the path-filtered CI did not run", async (t) => {

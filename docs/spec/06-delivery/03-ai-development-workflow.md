@@ -705,6 +705,14 @@ The checkout that supplies the model configuration is always trusted.
   separates observable acceptance checks from proposed implementations;
   analysis contrasts the working and failing paths and gives a counterexample;
   review separates blockers, verified results, open checks and suggestions.
+- By default, `@pi analyze`, `@pi review` and automatic PR summaries follow
+  the opening answer with a short, visible usage story before technical
+  evidence. Explain the goal, action, observable result and impact in plain
+  language. Contrast reported and expected behavior for issues, or previous
+  behavior and the intended change for PRs. Internal changes can use a caller
+  or maintainer workflow. Add a second story when a supported contrast helps
+  explain another path or a boundary that must hold. Identify missing context
+  rather than inventing steps, and never present examples as verified results.
 - For `@pi review` on an open PR, the default-branch step compares the checked
   out default revision with the current head and identifies the latest PR
   workflow attempts for that revision. A green historical base check cannot
@@ -727,9 +735,10 @@ The checkout that supplies the model configuration is always trusted.
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
   context and UI evidence. Separate jobs review security, data safety and
-  documentation in parallel. A fourth model call combines the findings for a
-  single advisory reply per PR head. A failed stage is identified in the
-  comment and fails the run. If synthesis fails, the available individual
+  documentation in parallel. The documentation report supplies usage context
+  separately from findings when available. A fourth model call uses only the
+  reports to produce a single advisory reply per PR head. A failed stage is
+  identified in the comment and fails the run. If synthesis fails, the available individual
   findings appear together. The publisher rechecks the head, base, CI and
   prior comments. No review job executes PR code or gives the model tools.
   Only a human decides whether to accept or merge a PR.
