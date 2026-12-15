@@ -2344,6 +2344,7 @@ sklm: {
     independentFolderOwner: "{{name}} projesinin birincil klasörü, hâlâ ayrı bir proje",
     secondaryFolderIndependentOwner: "{{name}} bu klasördeki sohbetleri elinde tutuyor, bu yüzden klasör ek klasör olarak eklenemez. Klasörü bu projenin birincil klasörü yapın veya başka bir klasör seçin.",
     secondaryFolderNeedsPrimaryOwner: "{{name}} bu klasörü ek klasör olarak kullanıyor, bu yüzden sohbetler orada kalır. Önce o projede bu klasörü birincil klasör yapın veya başka bir klasör seçin.",
+    sharedRootStillOwnsChats: "{{name}} bu klasörü de kullanıyor ve sohbetler hâlâ buraya ait. Önce o projeden klasörü kaldırın.",
     sharedSecondaryFolder: "{{names}} tarafından da ek klasör olarak kullanılıyor",
     primaryFolderInUse: "{{name}} bu klasörü zaten birincil klasör olarak kullanıyor. Önce o projede farklı bir birincil klasör seçin.",
     editInstructions: "Proje talimatları",

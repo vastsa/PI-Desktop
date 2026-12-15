@@ -2359,6 +2359,7 @@ sklm: {
     independentFolderOwner: "Primary folder of {{name}}, still a separate project",
     secondaryFolderIndependentOwner: "{{name}} still owns the chats in this folder, so it cannot be added as an additional folder. Make it this project's primary folder, or choose another folder.",
     secondaryFolderNeedsPrimaryOwner: "{{name}} uses this folder as an additional folder, so its chats stay there. Set it as that project's primary folder first, or choose another folder.",
+    sharedRootStillOwnsChats: "{{name}} also uses this folder, and its chats still belong here. Remove it from that project first.",
     sharedSecondaryFolder: "Also used as an additional folder by {{names}}",
     primaryFolderInUse: "{{name}} already uses this as its primary folder. Choose a different primary folder in that project first.",
     editInstructions: "Project instructions",

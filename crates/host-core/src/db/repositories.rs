@@ -65,30 +65,17 @@ pub(crate) fn canonical_project_path(path: &str) -> Option<String> {
 /// Identity key for comparing two stored project paths in ownership,
 /// membership, and deletion decisions.
 ///
-/// Stored spelling is never rewritten by this key: it only decides whether two
-/// paths name the same folder. A folder that resolves keeps its spelling, so the
-/// on-disk casing `canonical_project_path` already produced unifies the
-/// spellings of one folder and two case-sensitive directories stay two projects
-/// (Windows can enable that per directory). Only a spelling that resolves
-/// nowhere right now — an offline drive or network share — folds case on
-/// Windows, where another spelling of the same folder would otherwise be
-/// registered as a second owner.
+/// The key is the normalized stored spelling: separators, trailing slashes, and
+/// any Windows extended-length prefix (`\\?\C:\`, `\\?\UNC\`) are unified, and
+/// nothing else changes. Case is decided by the filesystem instead —
+/// `canonical_project_path` returns the on-disk casing of a folder that exists,
+/// so two spellings of one folder share a key while two case-sensitive
+/// directories stay two projects (Windows can enable that per directory). It
+/// also keeps this key free of filesystem probes, so ownership decisions never
+/// block on an offline drive and never depend on whether the folder is mounted
+/// at the moment of comparison.
 pub(crate) fn project_path_key(path: &str) -> String {
-    let normalized = normalize_project_path(path).unwrap_or_default();
-    let resolved = !normalized.is_empty() && Path::new(&normalized).is_dir();
-    project_path_key_for(&normalized, cfg!(windows), resolved)
-}
-
-/// `resolved` reports whether `path` names a folder that exists, which is what
-/// decides between the on-disk spelling and the Windows case fold. Kept as a
-/// parameter so both branches are testable on any host.
-pub(crate) fn project_path_key_for(path: &str, fold_case: bool, resolved: bool) -> String {
-    let normalized = normalize_project_path(path).unwrap_or_default();
-    if fold_case && !resolved {
-        normalized.to_lowercase()
-    } else {
-        normalized
-    }
+    normalize_project_path(path).unwrap_or_default()
 }
 
 pub(crate) fn project_display_name(path: &str) -> String {
@@ -259,7 +246,7 @@ impl Database {
             31 => {}
             32 => {}
             33 => {}
-            34 | 35 | 36 => {}
+            34 | 35 | 36 | 37 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -362,6 +349,10 @@ impl Database {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if (36..=37).contains(&version) {
             super::session_goal_migration::migrate(&conn, path)?;
+        }
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 37 {
+            super::shared_root_migration::migrate_v37_to_v38(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

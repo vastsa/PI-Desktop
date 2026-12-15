@@ -44,9 +44,19 @@ pub(super) async fn handle(
     let canonical_key = project_path_key(&canonical);
     let group = Database::primary_or_unique_member_group(&groups, &canonical)
         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-    let could_delete = group.is_some_and(|group| {
-        !delete_group || project_path_key(&group.primary_path) == canonical_key
-    });
+    let owned_here =
+        group.is_some_and(|group| project_path_key(&group.primary_path) == canonical_key);
+    // Retrying a delete whose project record is already gone must not detach the
+    // folder from the project that still registers it as an additional root.
+    let project_row_exists = st
+        .db
+        .project_id_at_path(&primary_path)
+        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+        .is_some();
+    if group.is_some() && !owned_here && !project_row_exists {
+        return Ok(json!({ "removed": false, "sessionsRemoved": 0, "removedPaths": [] }));
+    }
+    let could_delete = owned_here || (group.is_some() && !delete_group);
     if !could_delete
         && groups.iter().any(|group| {
             group
@@ -65,12 +75,20 @@ pub(super) async fn handle(
     let group = group.filter(|group| !group.legacy);
     let mut target_paths = Vec::new();
     let mut seen_keys = HashSet::new();
-    let mut push_target = |candidate: String| {
-        if seen_keys.insert(project_path_key(&candidate)) {
-            target_paths.push(candidate);
+    let mut push_target = |candidate: String| -> Result<(), JsonRpcError> {
+        // The stored spelling owns the project row: an alias must never queue
+        // first and leave the real project row and its sessions behind.
+        let stored = st
+            .db
+            .stored_project_path(&candidate)
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+            .unwrap_or(candidate);
+        if seen_keys.insert(project_path_key(&stored)) {
+            target_paths.push(stored);
         }
+        Ok(())
     };
-    push_target(primary_path.clone());
+    push_target(primary_path.clone())?;
     if delete_group {
         if let Some(stored_group) = group {
             let other_roots: HashSet<String> = groups
@@ -85,12 +103,7 @@ pub(super) async fn handle(
                 if root_key != stored_primary_key && other_roots.contains(&root_key) {
                     continue;
                 }
-                let resolved = st
-                    .db
-                    .stored_project_path(&root.path)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .unwrap_or_else(|| root.path.clone());
-                push_target(resolved);
+                push_target(root.path.clone())?;
             }
         }
     }
@@ -339,7 +352,7 @@ mod tests {
         .await
         .unwrap();
         let borrower_id = &borrowing["group"]["id"];
-        call(
+        let third_group = call(
             "project.group.create",
             json!({
                 "name": "Third", "folders": [third, shared]
@@ -347,6 +360,7 @@ mod tests {
         )
         .await
         .unwrap();
+        let third_id = third_group["group"]["id"].as_str().unwrap().to_string();
         call(
             "project.group.update",
             json!({
@@ -482,6 +496,26 @@ mod tests {
         .unwrap_err();
         assert_eq!(duplicate.data.unwrap()["ownerName"], "Z owner");
 
+        // A folder another project still uses as an additional folder keeps its
+        // chats with that project, so it cannot be claimed as a new primary.
+        let claimed = call(
+            "project.group.create",
+            json!({
+                "name": "New owner", "folders": [shared]
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(claimed.data.unwrap()["ownerName"], "Third");
+
+        // Once the third project drops the folder, it is its own project again
+        // and a new group can adopt it.
+        call(
+            "project.group.update",
+            json!({ "groupId": third_id, "name": "Third", "folders": [third] }),
+        )
+        .await
+        .expect("the borrowing project can stop registering the folder");
         let new_owner = call(
             "project.group.create",
             json!({

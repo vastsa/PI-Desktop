@@ -360,7 +360,7 @@ mod tests {
 
     /// The first v37 build stamped the database without adding `run_base_*`.
     /// Reopening that file must add the three columns in place, preserve its
-    /// goal row, and keep the version at 37.
+    /// goal row, and then continue into the sharing schema.
     #[test]
     fn schema_37_without_run_base_columns_is_repaired_in_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -382,6 +382,7 @@ mod tests {
                     )
                     .unwrap();
             }
+            db.conn().pragma_update(None, "user_version", 37).unwrap();
         }
         let conn = Connection::open(&path).unwrap();
         assert_eq!(version(&conn), 37);
@@ -398,7 +399,7 @@ mod tests {
         drop(conn);
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(version(db.conn()), 37);
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for column in ["run_base_turns", "run_base_tokens", "run_base_elapsed_ms"] {
             let present: bool = db
                 .conn()
@@ -426,6 +427,6 @@ mod tests {
         // A second open with all columns present is a no-op.
         drop(db);
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(version(reopened.conn()), 37);
+        assert_eq!(version(reopened.conn()), SCHEMA_VERSION);
     }
 }

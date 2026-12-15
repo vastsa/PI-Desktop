@@ -386,6 +386,11 @@ test("delete conflicts distinguish ownership, shared membership and running work
     message({ reason: "SECONDARY_WITHOUT_OWNER", ownerName: "Alpha" }),
     "project.secondaryFolderNeedsPrimaryOwner/Alpha",
   );
+  // A root another project still registers keeps its chats here.
+  assert.equal(
+    message({ reason: "SHARED_ROOT_IN_USE", ownerName: "Alpha" }),
+    "project.sharedRootStillOwnsChats/Alpha",
+  );
   assert.equal(message({}), "project.deleteRunningBlocked");
   const failure = new Error("offline");
   assert.equal(localizeProjectDeleteError(failure, t), failure);

@@ -253,33 +253,22 @@ fn extended_length_prefixes_name_the_same_folder() {
 }
 
 #[test]
-fn windows_identity_keys_fold_case_only_for_an_unresolved_spelling() {
+fn project_path_keys_keep_case_and_unify_extended_spellings() {
     let stored = "C:/Work/Alpha";
-    // An offline drive or network share keeps no on-disk spelling, so two
-    // spellings of one folder must share a key there.
+    // One folder written with a Windows extended-length or UNC prefix shares a
+    // key with its plain spelling.
+    assert_eq!(super::project_path_key(r"\\?\C:\Work\Alpha"), stored);
     assert_eq!(
-        super::repositories::project_path_key_for(r"\\?\c:\work\ALPHA", true, false),
-        super::repositories::project_path_key_for(stored, true, false)
+        super::project_path_key(r"\\?\UNC\server\share\project"),
+        super::project_path_key(r"\\server\share\project")
     );
-    assert_eq!(
-        super::repositories::project_path_key_for("C:/Work/Alpha/", true, false),
-        super::repositories::project_path_key_for(stored, true, false)
-    );
-    // A folder that resolves keeps its spelling, so two directories that differ
-    // only in case stay two projects on a case-sensitive Windows directory.
+    assert_eq!(super::project_path_key("C:/Work/Alpha/"), stored);
+    // Case is decided by the filesystem, never by the key: two directories that
+    // differ only in case keep distinct keys, so neither claims the other's
+    // chats and neither loses its identity when a volume goes offline.
     assert_ne!(
-        super::repositories::project_path_key_for(stored, true, true),
-        super::repositories::project_path_key_for("C:/work/alpha", true, true)
-    );
-    // A case-sensitive platform never folds.
-    assert_ne!(
-        super::repositories::project_path_key_for(stored, false, false),
-        super::repositories::project_path_key_for("c:/work/alpha", false, false)
-    );
-    // The key is a comparison artifact and never the stored spelling.
-    assert_eq!(
-        super::repositories::project_path_key_for(stored, false, false),
-        stored
+        super::project_path_key(stored),
+        super::project_path_key("c:/work/alpha")
     );
 }
 

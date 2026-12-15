@@ -599,7 +599,9 @@ journeys cover successful reads, saves and directory browsing.
   folder is refused with a message naming it, while an empty folder saves
   normally. A folder another project already uses as an additional folder is
   refused the same way until it becomes a primary folder, after which both
-  projects register it and the folder keeps the owner's context. The shared root
+  projects register it and the folder keeps the owner's context. Detaching a root
+  another project still registers is refused until that project drops it. The
+  shared root
   permits in-place writes under the
   session's permission mode, while an unrelated path follows the external-path
   approval flow. The older chat still resolves its sole group's instructions,

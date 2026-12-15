@@ -2327,6 +2327,7 @@ sklm: {
     independentFolderOwner: "{{name}} 的主文件夹，仍是独立项目",
     secondaryFolderIndependentOwner: "{{name}} 仍拥有此文件夹中的会话，因此不能作为副文件夹加入。请把它设为本项目的主文件夹，或换一个文件夹。",
     secondaryFolderNeedsPrimaryOwner: "{{name}} 已将此文件夹作为副文件夹使用，其中的会话归它所有。请先在该项目中把它设为主文件夹，或换一个文件夹。",
+    sharedRootStillOwnsChats: "{{name}} 也在使用此文件夹，其中的会话仍归本项目所有。请先从该项目中移除它。",
     sharedSecondaryFolder: "同时也是 {{names}} 的副文件夹",
     primaryFolderInUse: "{{name}} 已将此文件夹设为主文件夹。请先为该项目更换主文件夹。",
     editInstructions: "项目指令",

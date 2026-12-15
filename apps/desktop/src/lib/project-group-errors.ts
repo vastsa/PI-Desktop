@@ -14,6 +14,9 @@ export function localizeProjectGroupError(error: unknown, t: TFunction): unknown
   if ("reason" in details && details.reason === "SECONDARY_WITHOUT_OWNER") {
     return new Error(t("project.secondaryFolderNeedsPrimaryOwner", { name: ownerName }));
   }
+  if ("reason" in details && details.reason === "SHARED_ROOT_IN_USE") {
+    return new Error(t("project.sharedRootStillOwnsChats", { name: ownerName }));
+  }
   return new Error(t("project.primaryFolderInUse", { name: ownerName }));
 }
 

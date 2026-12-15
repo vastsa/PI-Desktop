@@ -249,12 +249,14 @@ type ToolBudgetHealth = {
   prefers the stored selected path; it must not delete another stored project
   merely because a symlink now resolves there. Missing paths, distinct
   case-sensitive directories and opaque remote ids are preserved. See storage
-  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Ownership,
-  membership, and deletion decisions compare one identity key: the resolved
-  on-disk spelling, with a Windows case fold only for a spelling that does not
-  resolve right now, so two spellings of one folder never become two owners while
-  two case-distinct directories stay two projects. The stored spelling is never
-  rewritten.
+  schema v28 and `E2E-PROJECT-case-alias-upgrade-and-delete`. Schema v38 records
+  that shared project roots may exist, so a build that predates sharing refuses
+  the database instead of deleting an owner's chats with a borrowing project.
+  Ownership, membership, and deletion decisions compare one identity key: the
+  normalized stored spelling (separators, trailing slashes, Windows
+  extended-length and UNC prefixes), with case left to `canonicalize`, so two
+  spellings of one folder never become two owners while two case-distinct
+  directories stay two projects. The stored spelling is never rewritten.
 - `projects.list` — returns durable project records ordered pinned-first, then
   by last-opened time; includes records materialized by session imports
 - `projects.create({ path })` — upserts a durable project record without
@@ -268,14 +270,19 @@ type ToolBudgetHealth = {
   root if available and removing the group record when the last root is deleted.
   A path-only request cannot select between multiple secondary memberships.
   Ambiguous removal or a group delete through a secondary returns
-  `CONFLICT` with `data.reason = "SHARED_ROOT"`. A blocked promotion includes
+  `CONFLICT` with `data.reason = "SHARED_ROOT"`. This is a deliberate tightening:
+  a group delete must name the group's primary path, because accepting a borrowed
+  folder as the entry point let one delete remove the whole owning group.
+  A blocked promotion includes
   `data.ownerName` so the UI can identify the conflicting project.
   With `deleteGroup: true`, pass the group's primary path. The host deletes its
   group record, primary root record, and exclusive secondary root records.
   Secondary roots used by another group keep their sessions, memory, scheduled
   tasks, and project records. The owner's own chats, memory, and project record
   are deleted with it, and a surviving shared folder resolves session context to
-  its sole remaining member. `removedPaths` reports only the targeted paths.
+  its sole remaining member. Replaying a delete whose project record is already
+  gone changes nothing when another project still registers the folder as an
+  additional root. `removedPaths` reports only the targeted paths.
   A running session or task on a targeted path blocks the operation before any
   deletion (1008 / `CONFLICT`).
 - `project.memory.get({ path })` — returns the durable memory for the canonical
@@ -307,15 +314,21 @@ type ToolBudgetHealth = {
   another group's additional root and owns chats, memory, or scheduled work is
   refused the same way with `data.reason = "SECONDARY_WITHOUT_OWNER"`, because
   registering it again would leave it without an owner; it must become a primary
-  folder first. An empty folder can still be shared, and creating a group from
-  several folders and upgrading a standalone project into a group remain the
-  explicit merge path.
+  folder first. `project.group.create` applies the same rule to its additional
+  folders but still merges standalone projects, which is the explicit merge path.
+  Claiming a folder another project uses as an additional root returns
+  `data.ownerName` while that folder owns data, and detaching a root another
+  project still registers returns `data.reason = "SHARED_ROOT_IN_USE"`. An empty
+  folder can still be shared, and creating a group from several folders and
+  upgrading a standalone project into a group remain the explicit merge path.
   Detached roots keep their sessions. Unused detached paths are suppressed
   as legacy projections. When the old root no longer exists on disk, replacing
   the only root of a legacy or stored single-root group instead relocates its
   existing project row. The canonical path and
   path-scoped memory move while the project id, chats, scheduled tasks, and
-  group id remain stable. An empty shadow row at the new path is absorbed; a
+  group id remain stable. A folder another project registered as an additional
+  root follows the relocation to the new path. An empty shadow row at the new
+  path is absorbed; a
   target with its own chats, tasks, or memory is rejected, and every database
   change rolls back together on failure. If the old root still exists, the
   replacement is an ordinary swap and nothing is relocated. The two-step repair

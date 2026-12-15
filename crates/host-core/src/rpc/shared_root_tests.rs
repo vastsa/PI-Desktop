@@ -279,3 +279,241 @@ async fn a_folder_another_project_uses_as_an_additional_folder_needs_a_primary_o
         .unwrap();
     assert_eq!(context["context"]["groupId"], json!(first_id));
 }
+
+#[tokio::test]
+async fn a_new_group_cannot_register_another_projects_additional_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "first", "shared"]);
+    let [borrower, first, shared] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "First", "folders": [first, shared] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, shared);
+    }
+
+    // Creating a second project that also registers the folder would leave the
+    // folder with no owner of its own.
+    let conflict = call(
+        "project.group.create",
+        json!({ "name": "Second", "folders": [borrower, shared] }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SECONDARY_WITHOUT_OWNER");
+    assert_eq!(details["ownerName"], "First");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    assert_eq!(groups["groups"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn detaching_a_root_another_project_uses_keeps_its_chats() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "other", "owner"]);
+    let [borrower, other, owner] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    let owner_group = call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [owner, other] }),
+    )
+    .await
+    .unwrap();
+    let owner_id = owner_group["group"]["id"].as_str().unwrap().to_string();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, owner] }),
+    )
+    .await
+    .expect("a stored primary owner can be shared");
+    {
+        let app = state.lock().await;
+        session_at(&app.db, owner);
+    }
+
+    // Dropping the folder here would hand its chats to the borrower, so the edit
+    // is refused while the borrower still registers it.
+    let conflict = call(
+        "project.group.update",
+        json!({ "groupId": owner_id, "name": "Owner", "folders": [other], "primary": other }),
+    )
+    .await
+    .unwrap_err();
+    let details = conflict.data.unwrap();
+    assert_eq!(details["reason"], "SHARED_ROOT_IN_USE");
+    assert_eq!(details["ownerName"], "Borrower");
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let owner_after = listed
+        .iter()
+        .find(|group| group["id"] == json!(owner_id))
+        .expect("the refused edit changed nothing");
+    assert_eq!(owner_after["primaryPath"], json!(owner));
+    assert_eq!(owner_after["roots"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn retrying_a_group_delete_after_it_is_gone_changes_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "owner"]);
+    let [borrower, owner] = folders.as_slice() else {
+        unreachable!()
+    };
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let owner_session = session_at(&app.db, owner);
+    let borrower_session = session_at(&app.db, borrower);
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [owner] }),
+    )
+    .await
+    .unwrap();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, owner] }),
+    )
+    .await
+    .unwrap();
+
+    let removed = call(
+        "projects.remove",
+        json!({ "path": owner, "deleteGroup": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed["removedPaths"], json!([owner]));
+    assert_eq!(removed["sessionsRemoved"], json!(1));
+
+    // Replaying the delete must not detach the folder from the project that
+    // still registers it.
+    for request in [
+        json!({ "path": owner, "deleteGroup": true }),
+        json!({ "path": owner }),
+    ] {
+        let replay = call("projects.remove", request).await.unwrap();
+        assert_eq!(replay["removed"], json!(false));
+        assert_eq!(replay["sessionsRemoved"], json!(0));
+        assert_eq!(replay["removedPaths"], json!([]));
+    }
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["roots"].as_array().unwrap().len(), 2);
+    let ids = session_ids(&call("session.list", json!({})).await.unwrap());
+    assert!(ids.contains(&borrower_session));
+    assert!(!ids.contains(&owner_session));
+}
+
+#[tokio::test]
+async fn relocating_a_shared_folder_updates_the_borrowing_project() {
+    let data = tempfile::tempdir().unwrap();
+    let folders = canonical_folders(data.path(), &["borrower", "old"]);
+    let [borrower, old] = folders.as_slice() else {
+        unreachable!()
+    };
+    let moved = data.path().join("moved");
+    let mut app = AppState::open(data.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let call =
+        |method, params| handle_request(state.clone(), method, params, mpsc::unbounded_channel().0);
+
+    call(
+        "project.group.create",
+        json!({ "name": "Owner", "folders": [old] }),
+    )
+    .await
+    .unwrap();
+    let borrowing = call(
+        "project.group.create",
+        json!({ "name": "Borrower", "folders": [borrower] }),
+    )
+    .await
+    .unwrap();
+    let borrower_id = borrowing["group"]["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": borrower_id, "name": "Borrower", "folders": [borrower, old] }),
+    )
+    .await
+    .unwrap();
+    {
+        let app = state.lock().await;
+        session_at(&app.db, old);
+    }
+
+    // The folder is renamed outside the app, then repaired in the owner.
+    fs::rename(old, &moved).unwrap();
+    let new_path = crate::db::canonical_project_path(moved.to_str().unwrap()).unwrap();
+    let owner_group = {
+        let groups = call("project.groups.list", json!({})).await.unwrap();
+        let listed = groups["groups"].as_array().unwrap().to_vec();
+        listed
+            .into_iter()
+            .find(|group| group["primaryPath"] == json!(old))
+            .expect("owner group still points at the old path")
+    };
+    let owner_id = owner_group["id"].as_str().unwrap().to_string();
+    call(
+        "project.group.update",
+        json!({ "groupId": owner_id, "name": "Owner", "folders": [new_path], "primary": new_path }),
+    )
+    .await
+    .expect("the stale root is replaced by its new path");
+
+    let groups = call("project.groups.list", json!({})).await.unwrap();
+    let listed = groups["groups"].as_array().unwrap();
+    let borrower_group = listed
+        .iter()
+        .find(|group| group["id"] == json!(borrower_id))
+        .expect("borrower still exists");
+    let roots: Vec<_> = borrower_group["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|root| root["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(roots, vec![borrower.clone(), new_path.clone()]);
+    let context = call("project.group.context", json!({ "path": new_path }))
+        .await
+        .unwrap();
+    assert_eq!(context["context"]["groupId"], json!(owner_id));
+}

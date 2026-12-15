@@ -8,7 +8,7 @@ use super::repositories::{
     project_path_key, render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
 };
 
-const GROUP_NAMESPACE: &str = "projectGroups";
+pub(super) const GROUP_NAMESPACE: &str = "projectGroups";
 const GROUP_MEMORY_NAMESPACE: &str = "projectGroupMemory";
 const GROUP_INSTRUCTIONS_NAMESPACE: &str = "projectGroupInstructions";
 pub const MAX_PROJECT_GROUP_NAME_CHARS: usize = 80;
@@ -21,22 +21,6 @@ pub const REMOTE_PROJECT_PREFIX: &str = "remote-project:";
 pub(crate) struct ProjectPrimaryConflict {
     pub owner_name: String,
     pub path: String,
-}
-
-/// A folder that already owns chats, memory, or scheduled work keeps them with
-/// the project that owns it. Registering it as another project's additional
-/// folder would either move that work into the borrower or leave the folder with
-/// no owner at all, so the edit is refused and the UI names the owning project.
-#[derive(Debug, thiserror::Error)]
-#[error("folder still belongs to project {owner_name}: {path}")]
-pub(crate) struct ProjectFolderOwnerConflict {
-    pub owner_name: String,
-    pub path: String,
-    /// `INDEPENDENT_OWNER` when the folder is still its own standalone project,
-    /// `SECONDARY_WITHOUT_OWNER` when it is only another project's additional
-    /// root. Each names a different remedy, so the wire reason distinguishes
-    /// them.
-    pub reason: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -322,76 +306,6 @@ impl Database {
         Ok(Self::primary_or_unique_member_group(&groups, &canonical)?.cloned())
     }
 
-    fn ensure_primary_available(&self, path: &str, group_id: Option<&str>) -> Result<()> {
-        if let Some(owner) = self.primary_group_for_path(path)? {
-            if !owner.legacy && Some(owner.id.as_str()) != group_id {
-                return Err(ProjectPrimaryConflict {
-                    owner_name: owner.name,
-                    path: path.to_string(),
-                }
-                .into());
-            }
-        }
-        Ok(())
-    }
-
-    /// Additional folders added to an existing project never take chats away
-    /// from the project that owns them, and never leave a folder's chats without
-    /// an owner.
-    ///
-    /// Sharing a folder a stored group holds as its primary root is the real
-    /// sharing case: that owner keeps the chats. A standalone project, or a
-    /// folder that is only another group's additional root, has no stored owner
-    /// to fall back on, so registering it here would either move its chats into
-    /// this project or make the folder a member of several groups with no owner
-    /// at all. Both are refused; the folder has to become a primary folder
-    /// first. Creating or upgrading a group from several folders stays the
-    /// explicit merge path.
-    fn ensure_added_roots_keep_their_owner(
-        &self,
-        current: &ProjectGroupRecord,
-        groups: &[ProjectGroupRecord],
-        ordered: &[String],
-        primary: &str,
-    ) -> Result<()> {
-        if current.legacy {
-            return Ok(());
-        }
-        let primary_key = project_path_key(primary);
-        for path in ordered {
-            let key = project_path_key(path);
-            if key == primary_key
-                || current
-                    .roots
-                    .iter()
-                    .any(|root| project_path_key(&root.path) == key)
-            {
-                continue;
-            }
-            // An empty folder owns nothing, so sharing it moves nothing.
-            if !super::project_path_migration::project_path_owns_data(&self.conn, path)? {
-                continue;
-            }
-            let Some(owner) = Self::primary_or_unique_member_group(groups, path)? else {
-                continue;
-            };
-            let reason = if owner.legacy {
-                "INDEPENDENT_OWNER"
-            } else if project_path_key(&owner.primary_path) == key {
-                continue;
-            } else {
-                "SECONDARY_WITHOUT_OWNER"
-            };
-            return Err(ProjectFolderOwnerConflict {
-                owner_name: owner.name.clone(),
-                path: path.clone(),
-                reason,
-            }
-            .into());
-        }
-        Ok(())
-    }
-
     /// Delete a stored project group record together with its group-scoped
     /// memory and instructions. The underlying project rows are left untouched;
     /// callers remove those separately when appropriate.
@@ -432,6 +346,8 @@ impl Database {
             .ok_or_else(|| anyhow!("project group requires at least one folder"))?;
         let transaction = self.conn.unchecked_transaction()?;
         self.ensure_primary_available(primary, None)?;
+        let groups = self.list_project_groups()?;
+        self.ensure_new_group_shares_only_owned_folders(&groups, &canonical_paths)?;
 
         let now = now_ms();
         let roots = canonical_paths
@@ -606,6 +522,32 @@ impl Database {
                 None
             }
         };
+        // Detaching a folder another project still registers would hand its
+        // chats to that borrower, whose deletion would then take them along.
+        for path in &removed {
+            if relocation_source.as_deref() == Some(*path)
+                || !other_roots.contains(&project_path_key(path))
+                || !super::project_path_migration::project_path_owns_data(&self.conn, path)?
+            {
+                continue;
+            }
+            let key = project_path_key(path);
+            let borrower = groups
+                .iter()
+                .filter(|group| !group.legacy && group.id != current.id)
+                .find(|group| {
+                    group
+                        .roots
+                        .iter()
+                        .any(|root| project_path_key(&root.path) == key)
+                });
+            return Err(ProjectFolderOwnerConflict {
+                owner_name: borrower.map(|group| group.name.clone()).unwrap_or_default(),
+                path: path.to_string(),
+                reason: "SHARED_ROOT_IN_USE",
+            }
+            .into());
+        }
         let mut removed_without_sessions = Vec::new();
         for path in &removed {
             if relocation_source.as_deref() == Some(*path) {
@@ -626,6 +568,7 @@ impl Database {
         }
         if let Some(source) = relocation_source.as_deref() {
             super::project_path_migration::relocate_project_path(&self.conn, source, &primary)?;
+            self.rewrite_shared_root_registrations(&groups, &current.id, source, &primary)?;
         } else {
             for path in &ordered {
                 self.ensure_project(path, false)?;
