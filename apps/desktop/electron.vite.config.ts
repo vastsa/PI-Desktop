@@ -154,6 +154,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, "index.html"),
+          "computer-cursor": resolve(__dirname, "computer-cursor.html"),
         },
       },
     },

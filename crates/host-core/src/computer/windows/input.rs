@@ -18,19 +18,23 @@
 
 use std::time::Duration;
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE,
+    GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
-    VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LBUTTON,
+    VK_LEFT, VK_LWIN, VK_MBUTTON, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WHEEL_DELTA,
+    GetCursorPos, GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
 };
+
+use super::super::long_press::{LeftButton, LongPress};
+use super::{foreground_is, secure_desktop_active, window_at, DesktopError};
 
 /// Which pointer button an event belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +66,54 @@ pub(super) fn move_pointer(x: f64, y: f64) -> Result<(), String> {
         return Err("the pointer could not be moved to the target".into());
     }
     Ok(())
+}
+
+#[derive(Debug)]
+struct HoldTarget {
+    window: isize,
+    left: f64,
+    top: f64,
+}
+
+pub(super) fn long_press(window: HWND, left: f64, top: f64) -> Result<LongPress, DesktopError> {
+    LongPress::begin(HoldTarget {
+        window: window.0 as isize,
+        left,
+        top,
+    })
+}
+
+fn button_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 })
+}
+
+impl LeftButton for HoldTarget {
+    fn press(&self) -> Result<(), DesktopError> {
+        if button_down() || secure_desktop_active() || !foreground_is(HWND(self.window as _)) {
+            return Err(DesktopError::NotActionable);
+        }
+        move_pointer(self.left, self.top).map_err(DesktopError::Failed)?;
+        if !self.on_target() || button_down() {
+            return Err(DesktopError::NotActionable);
+        }
+        send(&[mouse_event(MOUSEEVENTF_LEFTDOWN)]).map_err(DesktopError::Failed)
+    }
+
+    fn on_target(&self) -> bool {
+        let mut cursor = POINT::default();
+        let window = HWND(self.window as _);
+        foreground_is(window)
+            && unsafe { GetCursorPos(&mut cursor) }.is_ok()
+            && cursor.x == self.left.round() as i32
+            && cursor.y == self.top.round() as i32
+            && window_at(self.left, self.top) == Some(window)
+    }
+
+    fn release(&self) -> Result<(), DesktopError> {
+        send(&[mouse_event(MOUSEEVENTF_LEFTUP)]).map_err(DesktopError::Failed)
+    }
 }
 
 /// Press and release one button at the pointer's current position.

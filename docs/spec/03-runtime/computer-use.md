@@ -165,11 +165,22 @@ Underneath, main drives these host operations. They are not agent-facing.
 | `computer.act` | high | One validated action addressed by `uid`, or by coordinates against a `basis`, after re-measuring the bound window |
 
 `computer.act` supports `click`, `double_click`, `right_click`, `set_value`,
-`press_keys`, `scroll`, and `select`. Each is dispatched through the platform
-accessibility action when one exists, and falls back to a window-targeted event
-only when it does not. Capture is performed in main over Chromium's
+`press_keys`, `scroll`, `select`, and the Windows-only `long_press`. Platform
+accessibility actions take priority; Windows also uses audited physical input
+where no pattern expresses the action. Capture is performed in main over Chromium's
 `desktopCapturer`, cropped to the geometry host-core measured, and is refused
 under an `a11y-only` grant.
+
+`long_press` requires the current `expectedRevision` on `computer.act`. Its
+action body accepts only `kind` and an advertised element `uid`, not a point,
+button, duration or free-standing down/up events. Windows re-resolves the
+enabled, bounded, non-password element and checks the foreground, hit target,
+integrity, secure desktop and existing mouse-button state before pressing.
+One delivered left-button down spends one input, not two. The host releases
+after 650 ms, or early on Stop, loss of focus or pointer displacement. It also
+attempts release if the pending operation is dropped. New actions, grant creation
+and rebinding cannot overlap a hold. A failed or interrupted hold stops the
+loop without replaying the down. Other platforms do not advertise it.
 
 Element identity is accessibility-first. A `uid` is opaque, minted per grant,
 and invalidated by a revision change. `inspect` returns no element values, only
@@ -215,28 +226,42 @@ The loop is a pure module in `packages/computer-use`, independent of Electron:
    budget, and a refusal from the host is recorded as that step rather than
    ending the run.
 
-The loop stops on `done`, on the step limit (the call's `maxSteps` clamped by
-the grant's action budget), on revocation, on expiry, or on repeated failure of
-the same step. Model prose never reaches a tool result unparsed: the summary is
+The per-call decision limit (`maxSteps`, default 12, maximum 40) and the
+grant's input budget (default 40 across calls) are independent. Each model
+decision uses a loop step. Only a successful host input dispatch spends one
+action; reads, switches and pre-dispatch refusals do not. When `computer.act` returns zero
+remaining, record the successful action and stop with `budget-exhausted` even
+on the final step. Do not re-inspect a closed grant or report a revocation.
+The tool asks the outer agent to wait for the user's instruction before retrying.
+
+The loop also stops on `done`, `ask`, the step limit, revocation, expiry, or
+repeated failure of the same step. Model prose never reaches a tool result
+unparsed: the summary is
 assembled from what the loop actually did, and a switch is never counted as
 work done on the machine. Nothing in the model's answer can widen the scope,
 reach a refused window, raise the budget, or disable a refusal.
 
 ## The agent's cursor is drawn, not stolen
 
-Actions are dispatched through accessibility actions or window-targeted events,
-so the real system cursor never warps. The user keeps their mouse and keyboard
-while the agent works, and a platform path that could only act by warping the
-real pointer is refused rather than taken.
+The overlay never moves the real pointer. Windows may dispatch physical input
+under [ADR 0347](../../adr/0347-windows-computer-use-patterns-with-physical-fallback.md).
+Host re-measurement remains authoritative; the drawn tip indicates the planned
+element center or explicit point, not a measurement of physical input.
 
-A separate frameless, transparent, click-through, always-on-top overlay window
-draws the agent's own cursor: it travels to the element about to be acted on and
-shows a press when the action is dispatched. The overlay is visualization only.
-It owns no part of the action, never receives input (it is created with mouse
-events ignored), and a failure to draw it neither blocks an action nor stands in
-for one. It is also not the source of truth for where an action landed — the
-host's re-measurement is, and the overlay follows it. The overlay closes with
-the grant.
+The overlay is a pointer-sized transparent, click-through document, never a
+preview, label or copy of the operated window. It stays hidden until a point
+is available. Main converts physical Windows pixels to display-independent
+coordinates and supplies the overlay origin with the point. Older events
+without this hint use the renderer's screen origin. A window switch clears the
+previous target, and a late load cannot revive a closed overlay.
+
+The black arrow has a white outline. A successful click shows one ring, a
+double click two, and a secondary click a filled right half. Only an explicit
+`move.action` of `long_press` starts the amber hold ring. It represents the
+pending request, not a measurement of the physical button. A successful
+release pulses amber; refusal or interruption clears the ring without a
+success pulse. Slow clicks never become holds. Reduced motion uses stationary
+feedback. Failure to draw never blocks or replaces input.
 
 ## Permission flow
 
@@ -268,7 +293,7 @@ measured — so only inspection and input are platform work.
 | Platform | Inspection and input | Stage | Notes |
 |---|---|---|---|
 | macOS | `AXUIElement` actions behind the Accessibility TCC grant; `CGEventPostToPid` for keys into the granted app | 1 | Hand-declared framework FFI, no new crates; secure input refuses both capture and input. The accessibility window is joined to the `CGWindowList` entry by window id through `_AXUIElementGetWindow`, resolved with `dlsym` and falling back to a geometry match (D683) — the window server and accessibility disagree about a window's frame whenever Stage Manager shows a thumbnail, so geometry alone refuses every off-stage window. A grant's geometry is accessibility's frame, because element bounds, the coordinate clamp, the drawn cursor, and the capture crop are all in it |
-| Windows | UI Automation patterns first: `InvokePattern`/`LegacyIAccessible` for a click, `ValuePattern` for text, `SelectionItemPattern` for selection, `ScrollItem`/`Scroll` for scrolling, all reported as `accessibility-action`. When a pattern is absent — and always for right-click, double-click, and key chords, which have none — the action falls back to real pointer or keyboard input and reports `physical-input` | 2 | Input is refused only when the target integrity level is above ours: the check compares integrity RIDs (so a medium-plus target above a medium agent is caught, where an elevation flag would not be), re-runs on every action, and names both levels. A physical action also re-resolves the window under its click point, and verifies the foreground window before a key chord, so a window that moved or was covered between inspection and dispatch is refused instead of clicked. UI Automation is created through `CUIAutomation8` so `IUIAutomation2` connection and transaction timeouts bound a hung provider, and a timeout is reported as `COMPUTER_TIMEOUT` rather than as a missing element |
+| Windows | UI Automation patterns first: `InvokePattern`/`LegacyIAccessible` for a click, `ValuePattern` for text, `SelectionItemPattern` for selection, `ScrollItem`/`Scroll` for scrolling, all reported as `accessibility-action`. When a pattern is absent — and always for right-click, double-click, long press, and key chords, which have none — the action falls back to real pointer or keyboard input and reports `physical-input` | 2 | Input is refused when the target integrity level is above ours: the check compares integrity RIDs (so a medium-plus target above a medium agent is caught, where an elevation flag would not be), re-runs on every action, and names both levels. A physical action also re-resolves the window under its click point, and verifies the foreground window before a key chord, so a window that moved or was covered between inspection and dispatch is refused instead of clicked. UI Automation is created through `CUIAutomation8` so `IUIAutomation2` connection and transaction timeouts bound a hung provider, and a timeout is reported as `COMPUTER_TIMEOUT` rather than as a missing element |
 | Linux / X11 | AT-SPI actions, best effort | 2 | Requires an accessibility bus; absent toolkit support is reported, not guessed |
 | Linux / Wayland | Input refused | — | No portable synthetic input exists; capture stays available through the portal |
 
@@ -333,13 +358,14 @@ never a no-op reported as success.
 - There is no target picker and no grant card. The renderer cannot enumerate
   windows or mint a grant, so neither surface exists to be bypassed.
 - The grant indicator is visible for the whole life of a grant, names the window
-  bound right now and follows every rebind, shows the remaining budget and the
+  bound right now and follows every rebind, shows the host's remaining input
+  actions after each dispatch (not model turns) and the
   capture mode, and carries Stop. It stays visible while the app is in the
   background, and it is absent whenever no grant is live.
 - Stop revokes the grant and aborts the turn that holds it when that turn
   belongs to the session on screen. It never aborts another session's work.
-- The cursor overlay appears with the first observation of a grant, re-frames
-  the window on a switch, and closes with the grant.
+- The cursor overlay prepares invisibly on the first actionable observation,
+  draws only at a target point, and closes with the call or grant.
 
 Component-level wording for the indicator, the overlay, and the doctor view
 lands with the implementing change.
@@ -351,7 +377,9 @@ grant identity, scope, who minted it (`agent` or `user`), target identity,
 action kind, element role and `uid`, and outcome. A rebind appends
 `computer.grant.rebound` with the application it moved to, so the trail shows
 which applications a desktop grant actually touched. Typed text is recorded as a
-length, never as a value. Pixels are never written to the audit log.
+length, never as a value. An interruption after a delivered `long_press`
+records `computer.act.interrupted` with the refusal code in addition to the
+physical dispatch and debit. Pixels are never written to the audit log.
 
 Screenshots that reach the model are tool images on the existing lossless
 tool-image storage path, cropped to the granted scope and downscaled; under
