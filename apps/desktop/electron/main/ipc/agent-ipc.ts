@@ -4,7 +4,7 @@ import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMen
 import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/shared";
 import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
-import { isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
+import { isAdmittedModePrompt, isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
@@ -61,7 +61,7 @@ export type AgentIpcDependencies = {
   composerCommandService: Pick<ComposerCommandService, "buildComposerCommands">;
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Staged mode runs: claim before the sidecar starts a turn (ADR mode-definitions). */
-  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "snapshotFor" | "waitForTurnSettlement" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude">;
+  modeRuns: Pick<ModeRunCoordinator, "assertEnabled" | "hasPendingDecision" | "snapshotFor" | "waitForTurnSettlement" | "definitionForPrompt" | "canContinue" | "prepareTurn" | "abandonTurn" | "replaceGoal" | "resetGoalInput" | "registerPlanInterlude" | "isInterlude">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -205,6 +205,9 @@ export function registerAgentIpc({
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
     await modeRuns.assertEnabled(context.mode);
+    if (await modeRuns.hasPendingDecision(req.sessionId)) {
+      throw Object.assign(new Error("The workflow is waiting for a decision"), { errorCode: ErrorCodes.TURN_NOT_FOUND });
+    }
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
@@ -226,6 +229,15 @@ export function registerAgentIpc({
     const bridge = agentHostBridge;
     const mode = req.composerMode;
     if (!currentHost || !currentSidecar || !bridge || !mode) return steerToLiveTurn(req);
+    const hold = async () => {
+      if (getHost() !== currentHost) throw new Error("Desktop Host changed during immediate delivery");
+      if (entryId) return waiting(entryId);
+      const entry = await bridge.queue.push({
+        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments,
+      });
+      return { ...waiting(entry.id), accepted: true, queued: true as const };
+    };
+    if (await modeRuns.hasPendingDecision(req.sessionId)) return hold();
     if (req.expectedTurnId) {
       try {
         const result = await steerToLiveTurn(req);
@@ -238,14 +250,6 @@ export function registerAgentIpc({
     if (!session || session.remoteWorkspace || req.sessionId.startsWith("native-pi:")) {
       throw Object.assign(new Error("The target turn is not accepting input"), { errorCode: ErrorCodes.TURN_NOT_FOUND });
     }
-    const hold = async () => {
-      if (getHost() !== currentHost) throw new Error("Desktop Host changed during immediate delivery");
-      if (entryId) return waiting(entryId);
-      const entry = await bridge.queue.push({
-        sessionId: req.sessionId, content: req.content, userMessageId: req.messageId, attachments: req.attachments,
-      });
-      return { ...waiting(entry.id), accepted: true, queued: true as const };
-    };
     const previous = req.expectedTurnId || activeTurns.get(req.sessionId);
     if (previous && isTurnDispatchable(req.sessionId, previous)) {
       // A live runtime may refuse steering for a pending decision. That is not
@@ -358,6 +362,9 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.AGENT_BUSY,
       });
     }
+    if (background && (await host.call<ModeRunResult>("modes.get", { sessionId: req.sessionId })).run) {
+      throw Object.assign(new Error("A workflow owns this session"), { errorCode: ErrorCodes.AGENT_BUSY });
+    }
     if (immediate) {
       if (getHost() !== immediate.host || host !== immediate.host) throw new Error("Desktop Host changed during immediate delivery");
       const { run } = await host.call<ModeRunResult>("modes.get", { sessionId: req.sessionId });
@@ -371,6 +378,12 @@ export function registerAgentIpc({
       }
     }
     if (rewritesHistory) await assertNoPendingWorkflowDecision(host, req.sessionId);
+    if (!immediate && !modeOrigin && !background && !planInterlude && await modeRuns.hasPendingDecision(req.sessionId)) {
+      if (permissionCeiling || voiceOrigin || sessionMessageId || isAdmittedModePrompt(req)) {
+        throw Object.assign(new Error("The workflow is waiting for a decision"), { errorCode: "MODE_CLAIM_REJECTED" });
+      }
+      return waiting(req.sessionId);
+    }
     // Install the renderer's prompt-time snapshot before asynchronous turn
     // setup. This closes the gap where a fast completion could beat the
     // effect that reports the active chat session. Missing or mismatched
@@ -534,6 +547,7 @@ export function registerAgentIpc({
           sessionMode: typeof session.mode === "string" ? session.mode : "agent",
           content: sessionMessage?.content ?? req.content,
           origin: modeOrigin ?? "user",
+          ...(background ? { background: true } : {}),
           ...(deferredResume ? { deferredResume } : {}),
           startGoal: req.startGoal,
           remoteWorkspace: Boolean(session.remoteWorkspace),
@@ -754,6 +768,7 @@ export function registerAgentIpc({
       );
     // Only the Host claim can enable a silent completion reply on this turn.
     if (isTrustedCompletionNotice) completionNoticeTurns.add(durableTurnId);
+    let receiptClaimed = false;
     try {
       let completion: UiMessage | undefined;
       if (background) {
@@ -761,6 +776,7 @@ export function registerAgentIpc({
           throw new Error("Background continuation admission expired");
         }
         const snapshot = await host.call("backgroundContinuations.claim", { sessionId: req.sessionId, id: background.id, turnId: durableTurnId });
+        receiptClaimed = true;
         completion = backgroundCompletionMessage(background.id, durableTurnId, snapshot);
         await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
         emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
@@ -811,7 +827,8 @@ export function registerAgentIpc({
         },
       );
     } catch (e) {
-      if (background) await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id: background.id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
+      const busyReceipt = background && !receiptClaimed && (e as { errorCode?: string } | null)?.errorCode === ErrorCodes.AGENT_BUSY;
+      if (background && !busyReceipt) await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id: background.id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
       completionNoticeTurns.delete(durableTurnId);
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(req.sessionId, "error", (e as any)?.errorCode, {
@@ -834,7 +851,17 @@ export function registerAgentIpc({
       releaseSessionOperation();
     }
   }
-  handle(IPC.invoke.agentPrompt, (req: AgentPromptRequest) => submitPrompt(req));
+  handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
+    const result = await submitPrompt(req);
+    if (result.immediate !== "waiting") return result;
+    // Release the session operation before entering Agent Host queue admission.
+    if (!agentHostBridge) throw new Error("agent host unavailable");
+    const entry = await agentHostBridge.queue.push({
+      sessionId: req.sessionId, content: req.content, userMessageId: req.messageId,
+      attachments: req.attachments, startGoal: goalStartRequested(req),
+    });
+    return { accepted: true, turnId: entry.id, queued: true };
+  });
 
   handle(IPC.invoke.agentCompact, async (req: { sessionId: string }) => {
     rejectNativeAgentOperation(req.sessionId);
@@ -923,6 +950,7 @@ export function registerAgentIpc({
     if (!sidecar) throw new Error("sidecar unavailable");
     const modeInterrupt = req.modeInterrupt;
     const requestedModeTurn = modeInterrupt?.turnId ?? activeTurns.get(req.sessionId);
+    const stoppingInterlude = modeInterrupt && requestedModeTurn && modeRuns.isInterlude(req.sessionId, requestedModeTurn);
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -932,7 +960,10 @@ export function registerAgentIpc({
     try {
     const abortedTurnId = activeTurns.get(req.sessionId);
     if (req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
-    if (modeInterrupt) {
+    // A queued answer has its own turn, not a claim on the destination.
+    // A Stop captured for it must not fall through to a later stage.
+    if (stoppingInterlude && requestedModeTurn !== abortedTurnId) return { ok: false, aborted: false };
+    if (modeInterrupt && !stoppingInterlude) {
       if (abortedTurnId && requestedModeTurn !== abortedTurnId) {
         throw Object.assign(new Error("The active turn changed before Stop"), { errorCode: "MODE_REVISION_CONFLICT" });
       }

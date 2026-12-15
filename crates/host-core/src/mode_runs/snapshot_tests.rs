@@ -337,3 +337,6 @@ fn composed_snapshot_rejects_mixed_author_and_normalized_constraints() {
         "{err}"
     );
 }
+
+#[path = "composition_graph_tests.rs"]
+mod composition_graph_tests;

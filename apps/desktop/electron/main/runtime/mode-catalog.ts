@@ -40,16 +40,19 @@ import {
   type ModeDefinition,
   type ModeDocumentReadResult,
   type ModeDocumentValidation,
+  type ModeWriteOptions,
 } from "@pi-desktop/shared";
 import {
   copyModeBundle,
   inspectModeDirectory,
+  modeAlreadyExists,
   modeSkillsDirectory,
   readLegacyModeTemplates,
   readModeBundle,
   readModeBundleFile,
   readUserModeBundle,
   removeModeFiles,
+  unreadableModeFile,
   writeLegacyMode,
   writeModeBundle,
 } from "./mode-bundle-storage";
@@ -258,7 +261,7 @@ export function createModeCatalogService(options: {
     if (draft === undefined && isModeBundleSource(source)) {
       return validateBundle(id, modeDir, source);
     }
-    const templates = await readLegacyModeTemplates(modeDir, source);
+    const templates = await readLegacyModeTemplates(modeDir, source, draft === "legacy");
     const result = loadModeDefinitions({
       userDocuments: [{ dirName: basename(modeDir), filePath: join(modeDir, MODE_DOCUMENT_NAME), source, templates }],
     });
@@ -283,7 +286,7 @@ export function createModeCatalogService(options: {
     }
     let contents: Awaited<ReturnType<typeof readUserModeBundle>>;
     try {
-      contents = await readUserModeBundle(modeDir, draft ? { draft } : { source });
+      contents = await readUserModeBundle(modeDir, draft ? { draft, strict: true } : { source });
     } catch (error) {
       if (!(error instanceof Error && "errorCode" in error && error.errorCode === "MODE_DEFINITION_INVALID")) throw error;
       return { ok: false, errors: [error.message], warnings: [] };
@@ -304,18 +307,23 @@ export function createModeCatalogService(options: {
     const warnings = diagnostic?.warnings ?? [];
     const loaded = result.definitions.find((definition) => definition.id === id && definition.bundle !== undefined);
     if (!loaded) return { ok: false, errors: errors.length ? errors : [draft ? "id: must match the mode being edited" : "the bundle could not be loaded"], warnings };
-    return { ok: errors.length === 0, errors, warnings, ...modeAuthoringWarnings(loaded), ...legacyCompatibility(loaded) };
+    const simulation = draft && loaded.composition && errors.length === 0 ? {
+      ...loaded, bundle: undefined, prompt: "",
+      artifacts: loaded.artifacts.map(({ template: _template, ...artifact }) => artifact),
+      stages: loaded.stages.map((stage) => ({ ...stage, prompt: "", onEnter: [], onCompaction: [] })),
+    } : undefined;
+    return { ok: errors.length === 0, errors, warnings, ...(simulation ? { simulation } : {}),
+      ...modeAuthoringWarnings(loaded), ...legacyCompatibility(loaded) };
   }
 
   /** Read one bundle: the `mode.yaml` text and every document it names. */
-  async function readBundle(id: string): Promise<{ source: string; prompt: string; agents: Record<string, string> }> {
+  async function readBundle(id: string): Promise<ModeBundleContents> {
     assertWritableId(id);
     const shipped = shippedSource(id);
     if (shipped !== undefined) return { source: shipped, prompt: "", agents: {} };
     const { modeDir } = await locate(id, true);
-    const contents = await readModeBundle(modeDir);
+    const contents = await readModeBundle(modeDir, { strict: true });
     if (contents.source === null) {
-      if (contents.problem) throw modeError("MODE_BUNDLE_UNREADABLE", `Mode "${id}" ${MODE_BUNDLE_FILE}: ${contents.problem}`);
       throw modeError("MODE_NOT_FOUND", `Mode "${id}" has no ${MODE_BUNDLE_FILE}`);
     }
     return { source: contents.source, prompt: contents.prompt, agents: contents.agents };
@@ -368,8 +376,9 @@ export function createModeCatalogService(options: {
       const { modeDir } = await locate(id, true);
       for (const reference of [MODE_BUNDLE_FILE, MODE_DOCUMENT_NAME]) {
         const file = await readModeBundleFile(modeDir, reference, MODE_LIMITS.fileBytes);
-        if (file.problem) throw modeError("MODE_BUNDLE_UNREADABLE", `${reference}: ${file.problem}`);
+        if (file.problem) throw unreadableModeFile(reference, file.problem);
         if (file.text !== null) {
+          if (reference === MODE_DOCUMENT_NAME) await readLegacyModeTemplates(modeDir, file.text, true);
           return { id, source: file.text, filePath: join(modeDir, reference), builtin: builtin !== undefined };
         }
       }
@@ -385,20 +394,26 @@ export function createModeCatalogService(options: {
      * that only edits `mode.yaml` cannot accidentally erase the documents it
      * references. A Markdown source keeps the legacy behaviour exactly.
      */
-    async write(id: string, source: string, format?: "legacy"): Promise<ModeCatalog> {
+    async write(id: string, source: string, format?: "legacy", writeOptions: ModeWriteOptions = {}): Promise<ModeCatalog> {
       assertWritableId(id);
       assertEditable(id);
       if (format === undefined && isModeBundleSource(source)) {
-        const current = await readBundle(id).catch(() => undefined);
+        const current = writeOptions.createOnly ? undefined : await readBundle(id).catch((error: unknown) => {
+          if (error instanceof Error && "errorCode" in error && error.errorCode === "MODE_NOT_FOUND") return undefined;
+          throw error;
+        });
         return writeBundle(id, {
           source,
           prompt: current?.prompt ?? "",
           agents: current?.agents ?? {},
-        });
+        }, writeOptions);
       }
-      const { modeDir, known } = await locate(id, true);
+      const { modeDir, known, occupiedBy } = await locate(id, true);
+      if (writeOptions.createOnly && (known || occupiedBy !== undefined || isBuiltinId(id))) {
+        throw modeAlreadyExists(id);
+      }
       assertValidDefinition(await validate(id, source, format));
-      await writeLegacyMode(modeDir, source, known);
+      await writeLegacyMode(modeDir, source, known && !writeOptions.createOnly);
       options.logger?.app("settings", "info", "mode definition saved", { data: { id } });
       return refresh();
     },
@@ -430,10 +445,14 @@ export function createModeCatalogService(options: {
   async function writeBundle(
     id: string,
     contents: ModeBundleContents,
+    writeOptions: ModeWriteOptions = {},
   ): Promise<ModeCatalog> {
     assertWritableId(id);
     assertEditable(id);
     const { modeDir, occupiedBy, known } = await locate(id, true);
+    if (writeOptions.createOnly && (known || occupiedBy !== undefined || isBuiltinId(id))) {
+      throw modeAlreadyExists(id);
+    }
     if (occupiedBy !== undefined) {
       throw modeError(
         "MODE_DEFINITION_INVALID",
@@ -441,7 +460,7 @@ export function createModeCatalogService(options: {
       );
     }
     assertValidDefinition(await validateBundle(id, modeDir, contents.source, contents));
-    await writeModeBundle(modeDir, contents, known);
+    await writeModeBundle(modeDir, contents, known && !writeOptions.createOnly);
     options.logger?.app("settings", "info", "mode bundle saved", { data: { id } });
     return refresh();
   }

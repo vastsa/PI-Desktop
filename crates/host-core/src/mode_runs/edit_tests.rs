@@ -20,6 +20,7 @@ fn update_run(
     update(
         &fx.db,
         UpdateParams {
+            acceptance: None,
             session_id: run.session_id.clone(),
             run_id: run.id.clone(),
             expected_revision: run.revision,

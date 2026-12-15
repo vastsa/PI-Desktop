@@ -17,6 +17,7 @@ stages:
   work:
     permission: work
     prompt: [agent-1]
+    output: reply
     next:
       onPass: finish
       onUnmet: none
@@ -33,7 +34,7 @@ stages:
   draft:
     permission: inspect
     prompt: [plan-1]
-    output: artifact:plan
+    output: ['artifact:plan', reply]
     gates: [{approve: plan}]
     next:
       onPass: {stage: implement, approval: none}
@@ -43,6 +44,7 @@ stages:
     permission: work
     inputs: [request, 'approved:plan']
     prompt: [plan-2]
+    output: reply
     next:
       onPass: finish
       onUnmet: none
@@ -65,8 +67,8 @@ stages:
     inputs: [objective, history]
     prompt: [goal-1]
     guidance: {firstTurn: goal-start, hasHistory: goal-review, lastTurn: goal-final}
-    output: ['artifact:evidence', history]
-    gates: [{check: {name: 'artifact:evidence', artifact: evidence}}]
+    output: ['artifact:evidence', reply, history]
+    gates: [{check: {name: 'check:evidence', artifact: evidence}}]
     next:
       onPass: finish
       onUnmet: {stage: work, approval: none}
@@ -87,6 +89,7 @@ stages:
   inspect:
     permission: inspect
     prompt: [instructions]
+    output: reply
     next:
       onPass: finish
       onUnmet: none

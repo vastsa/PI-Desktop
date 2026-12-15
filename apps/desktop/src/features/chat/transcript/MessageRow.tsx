@@ -15,6 +15,7 @@ import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
 import { sessionAllows } from "../../../lib/remote-session-safety";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useHistoryMutationDecision } from "../../modes/modes-store";
 import { Markdown } from "../../../components/Markdown";
 import {
   IconChevronLeft,
@@ -101,6 +102,10 @@ export const MessageRow = memo(function MessageRow({
   const activateMessageRevision = useAppStore((s) => s.activateMessageRevision);
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const paneSessionId = useSlotSessionId();
+  const historyDecision = useHistoryMutationDecision(paneSessionId);
+  const historyDisabled = isRunning || Boolean(historyDecision);
+  const historyTooltip = historyDecision === "start" ? t("modes.run.waitingStart")
+    : historyDecision === "approval" ? t("modes.run.states.waitingApproval") : undefined;
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const isUser = message.role === "user";
@@ -233,7 +238,7 @@ export const MessageRow = memo(function MessageRow({
     </span>
   ) : null;
   const beginEdit = async () => {
-    if (!editableUserMessage || isRunning || loadingEdit) return;
+    if (!editableUserMessage || historyDisabled || loadingEdit) return;
     const request = new AbortController();
     editRequest.current?.abort();
     editRequest.current = request;
@@ -266,7 +271,7 @@ export const MessageRow = memo(function MessageRow({
   };
   const retryEdit = async () => {
     const next = editValue.trim();
-    if (!editableUserMessage || retryingEdit || (!next && !message.attachments?.length)) return;
+    if (!editableUserMessage || historyDisabled || retryingEdit || (!next && !message.attachments?.length)) return;
     setRetryingEdit(true);
     const saved = await editUserMessage(message.id, next, message.attachments);
     setRetryingEdit(false);
@@ -289,7 +294,7 @@ export const MessageRow = memo(function MessageRow({
           editing ? ".message-edit-input" : ".message-bubble",
         ),
         editable: editableUserMessage && !editing && !loadingEdit,
-        running: isRunning,
+        running: historyDisabled,
         revision: !editing && showRevisionPager
           ? { count: revisionCount, active: activeRevision }
           : null,
@@ -333,7 +338,7 @@ export const MessageRow = memo(function MessageRow({
                   spellCheck={false}
                   autoCorrect="off"
                   autoCapitalize="off"
-                  disabled={retryingEdit}
+                  disabled={Boolean(historyDecision) || retryingEdit}
                   onChange={(event) => setEditValue(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -357,7 +362,8 @@ export const MessageRow = memo(function MessageRow({
                   <button
                     type="submit"
                     className="send-btn message-edit-submit"
-                    disabled={retryingEdit || (!editValue.trim() && !message.attachments?.length)}
+                    disabled={historyDisabled || retryingEdit || (!editValue.trim() && !message.attachments?.length)}
+                    title={historyTooltip}
                   >
                     {retryingEdit ? t("chat.retryingEdit") : t("chat.retryEdit")}
                   </button>
@@ -415,9 +421,9 @@ export const MessageRow = memo(function MessageRow({
               <div className="message-revision-pager" role="group" aria-label={t("chat.revisions")}>
                 <TooltipButton
                   className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionPrev")}
+                  tooltip={historyTooltip ?? t("chat.revisionPrev")}
                   ariaLabel={t("chat.revisionPrev")}
-                  disabled={isRunning || activeRevision <= 1}
+                  disabled={historyDisabled || activeRevision <= 1}
                   onClick={() =>
                     void activateMessageRevision(message.id, Math.max(1, activeRevision - 1))
                   }
@@ -432,9 +438,9 @@ export const MessageRow = memo(function MessageRow({
                 </span>
                 <TooltipButton
                   className="copy-btn icon revision-nav"
-                  tooltip={t("chat.revisionNext")}
+                  tooltip={historyTooltip ?? t("chat.revisionNext")}
                   ariaLabel={t("chat.revisionNext")}
-                  disabled={isRunning || activeRevision >= revisionCount}
+                  disabled={historyDisabled || activeRevision >= revisionCount}
                   onClick={() =>
                     void activateMessageRevision(
                       message.id,
@@ -450,9 +456,9 @@ export const MessageRow = memo(function MessageRow({
             {editableUserMessage ? (
               <TooltipButton
                 className="copy-btn icon"
-                tooltip={editLabel}
+                tooltip={historyTooltip ?? editLabel}
                 ariaLabel={editLabel}
-                disabled={isRunning || loadingEdit}
+                disabled={historyDisabled || loadingEdit}
                 onClick={() => void beginEdit()}
               >
                 <IconPencil size={13} />
@@ -461,9 +467,9 @@ export const MessageRow = memo(function MessageRow({
             {editableUserMessage ? (
               <TooltipButton
                 className="copy-btn icon danger"
-                tooltip={deleteLabel}
+                tooltip={historyTooltip ?? deleteLabel}
                 ariaLabel={deleteLabel}
-                disabled={isRunning}
+                disabled={historyDisabled}
                 onClick={() => void deleteMessage(message.id)}
               >
                 <IconTrash size={13} />

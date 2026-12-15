@@ -133,10 +133,9 @@ impl AppState {
         }
         // A staged mode run's claim dies with the process that dispatched
         // its turn: such runs pause and nothing is replayed.
-        match crate::mode_runs::recover(&db) {
-            Ok(0) => {}
-            Ok(count) => tracing::info!(count, "paused mode runs with stale claims"),
-            Err(error) => tracing::error!(%error, "mode run recovery failed"),
+        let paused = crate::mode_runs::recover(&db)?;
+        if paused > 0 {
+            tracing::info!(count = paused, "paused mode runs and withdrawn resumptions");
         }
         let secrets = SecretStore::open(data_dir)?;
         // The marketplace channel is read before the manager builds its first

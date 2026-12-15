@@ -93,6 +93,12 @@ export function modeUpdateRequestArg(value: unknown): ModeUpdateRequest {
     }
     update.input = request.input;
   }
+  if (request.acceptance !== undefined) {
+    if (typeof request.acceptance !== "string" || new TextEncoder().encode(request.acceptance.trim()).length > 8_000) {
+      throw invalid("acceptance is invalid");
+    }
+    update.acceptance = request.acceptance;
+  }
   if (request.budget !== undefined) {
     const budget = (request.budget ?? {}) as Record<string, unknown>;
     if (typeof request.budget !== "object" || request.budget === null || !("maxTurns" in budget) || !("maxTokens" in budget)) {
@@ -103,13 +109,14 @@ export function modeUpdateRequestArg(value: unknown): ModeUpdateRequest {
       maxTokens: budgetLimitArg(budget.maxTokens, "budget.maxTokens"),
     } satisfies ModeRunBudget;
   }
-  if (update.input === undefined && update.budget === undefined) throw invalid("nothing to update");
+  if (update.input === undefined && update.acceptance === undefined && update.budget === undefined) throw invalid("nothing to update");
   return update;
 }
 const RESOLVE_ACTIONS: readonly ModeResolveAction[] = ["approve", "reject", "start"];
 
 /**
  * A bundle write: the map plus exactly the documents it names.
+ * A save can also say it is the first save of a new draft.
  *
  * Every document text is a string here; whether a reference stays inside the
  * mode directory and whether the map is well-formed is decided where the files
@@ -132,7 +139,14 @@ function bundleWriteArg(value: unknown): ModeBundleWriteRequest {
     source: sourceArg(request.source),
     prompt: sourceArg(request.prompt),
     agents,
+    ...createOnlyArg(request.createOnly),
   };
+}
+
+function createOnlyArg(value: unknown): { createOnly?: boolean } {
+  if (value === undefined) return {};
+  if (typeof value !== "boolean") throw invalid("createOnly must be a boolean");
+  return { createOnly: value };
 }
 
 function legacyFormatArg(value: unknown): "legacy" | undefined {
@@ -192,8 +206,8 @@ export function registerModesIpc({ registrar, catalog, runs, openPath, invalidat
     return catalog.validate(modeIdArg(id), sourceArg(source), legacyFormatArg(format));
   });
   registrar.handle(IPC.invoke.modesWrite, async (request: unknown) => {
-    const { id, source, format } = (request ?? {}) as Record<string, unknown>;
-    return writeMode(catalog.write(modeIdArg(id), sourceArg(source), legacyFormatArg(format)));
+    const { id, source, format, createOnly } = (request ?? {}) as Record<string, unknown>;
+    return writeMode(catalog.write(modeIdArg(id), sourceArg(source), legacyFormatArg(format), createOnlyArg(createOnly)));
   });
   registrar.handle(IPC.invoke.modesDelete, async (id: unknown) => writeMode(catalog.remove(modeIdArg(id))));
 
@@ -235,8 +249,8 @@ export function registerModesIpc({ registrar, catalog, runs, openPath, invalidat
   registrar.handle(IPC.invoke.modesBundleRead, async (id: unknown) => catalog.readBundle(modeIdArg(id)));
   registrar.handle(IPC.invoke.modesBundleWrite, async (value: unknown) => {
     const request = bundleWriteArg(value);
-    const { id, ...contents } = request;
-    return writeMode(catalog.writeBundle(id, contents));
+    const { id, createOnly, ...contents } = request;
+    return writeMode(catalog.writeBundle(id, contents, createOnly ? { createOnly } : undefined));
   });
   registrar.handle(IPC.invoke.modesCopy, async (value: unknown) => {
     const { fromId, toId } = copyArg(value);

@@ -14,7 +14,7 @@ const COLUMNS: &str = "id, session_id, mode_id, snapshot_hash, input, stage_id, 
     wait_reason, last_error, revision, active_turn_id, active_origin, stage_entered, \
     advanced_in_turn, pending_gate, retry_counts, rounds_completed, tokens_used, max_turns, \
     max_tokens, artifact_paths, settled_turns, created_at, updated_at, finished_at, \
-    elapsed_ms, active_since_ms, completion_report_json";
+    elapsed_ms, active_since_ms, completion_report_json, stage_accounting_json";
 
 const OPEN_STATES: &str = "('running', 'waiting', 'paused', 'budget_exhausted')";
 
@@ -27,7 +27,24 @@ fn conversion(
 
 fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let raw: String = row.get(index)?;
-    serde_json::from_str(&raw).map_err(|error| conversion(index, error))
+    decode_json_column(&raw, index)
+}
+
+fn optional_json_column<T: serde::de::DeserializeOwned>(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(index)?
+        .as_deref()
+        .map(|raw| decode_json_column(raw, index))
+        .transpose()
+}
+
+fn decode_json_column<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    index: usize,
+) -> rusqlite::Result<T> {
+    serde_json::from_str(raw).map_err(|error| conversion(index, error))
 }
 
 #[derive(Debug)]
@@ -48,7 +65,6 @@ fn parsed<T>(index: usize, raw: String, parse: impl Fn(&str) -> Option<T>) -> ru
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
     let wait_reason: Option<String> = row.get(7)?;
     let active_origin: Option<String> = row.get(11)?;
-    let completion_report: Option<String> = row.get(27)?;
     Ok(ModeRun {
         workflow_decision: None,
         composition: None,
@@ -73,6 +89,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
         advanced_in_turn: row.get(13)?,
         pending_gate: row.get(14)?,
         retry_counts: json_column(row, 15)?,
+        logical_rounds: false,
         rounds_completed: row.get(16)?,
         tokens_used: row.get(17)?,
         max_turns: row.get(18)?,
@@ -84,9 +101,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ModeRun> {
         finished_at: row.get(24)?,
         elapsed_ms: row.get(25)?,
         active_since_ms: row.get(26)?,
-        completion_report: completion_report
-            .map(|raw| serde_json::from_str(&raw).map_err(|error| conversion(27, error)))
-            .transpose()?,
+        completion_report: optional_json_column(row, 27)?,
+        stage_accounting: optional_json_column(row, 28)?,
     })
 }
 
@@ -128,14 +144,17 @@ pub fn owned(conn: &Connection, session_id: &str, run_id: &str) -> Result<ModeRu
 }
 
 fn hydrate_workflow(conn: &Connection, run: &mut ModeRun) -> Result<()> {
-    let projection: Option<String> = conn
+    let projection: Option<(String, bool)> = conn
         .prepare_cached(
-            "SELECT json_extract(s.json, '$.composition') FROM mode_workflows w
+            "SELECT json_extract(s.json, '$.composition'), w.logical_rounds FROM mode_workflows w
          JOIN mode_snapshots s ON s.hash=?2 WHERE w.run_id=?1",
         )?
-        .query_row(params![run.id, run.snapshot_hash], |row| row.get(0))
+        .query_row(params![run.id, run.snapshot_hash], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()?;
-    if let Some(projection) = projection {
+    if let Some((projection, logical_rounds)) = projection {
+        run.logical_rounds = logical_rounds;
         run.composition = Some(serde_json::from_str(&projection)?);
         if run.state.is_open() {
             run.workflow_decision = super::workflow_store::decision(conn, &run.id)?;
@@ -151,7 +170,7 @@ pub fn insert(conn: &Connection, run: &ModeRun) -> Result<()> {
         .prepare_cached(&format!(
             "INSERT INTO mode_runs ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
              ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
-             ?26, ?27, ?28)"
+             ?26, ?27, ?28, ?29)"
         ))?
         .execute(params![
             run.id,
@@ -182,6 +201,10 @@ pub fn insert(conn: &Connection, run: &ModeRun) -> Result<()> {
             run.elapsed_ms,
             run.active_since_ms,
             run.completion_report
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            run.stage_accounting
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?,
@@ -237,6 +260,11 @@ pub(super) fn save_at(conn: &Connection, run: &mut ModeRun, now: i64) -> Result<
     // than charging that already-covered interval again when it catches up.
     let active_since_ms = (run.state == RunState::Running)
         .then_some(running_since.map_or(now, |since| since.max(now)));
+    if run.active_turn_id.is_none() {
+        if let Some(accounting) = &mut run.stage_accounting {
+            accounting.release();
+        }
+    }
     let changed = conn
         .prepare_cached(
             "UPDATE mode_runs SET stage_id = ?3, state = ?4, wait_reason = ?5, last_error = ?6,
@@ -247,7 +275,7 @@ pub(super) fn save_at(conn: &Connection, run: &mut ModeRun, now: i64) -> Result<
                  max_tokens = ?21, elapsed_ms = ?22, active_since_ms = ?23,
                  parked_goal = CASE WHEN ?4='paused' THEN parked_goal ELSE 0 END,
                  pause_after_turn = CASE WHEN ?8 IS NULL THEN 0 ELSE pause_after_turn END,
-                 completion_report_json = ?24
+                 completion_report_json = ?24, stage_accounting_json = ?25
              WHERE id = ?1 AND revision = ?2",
         )?
         .execute(params![
@@ -275,6 +303,10 @@ pub(super) fn save_at(conn: &Connection, run: &mut ModeRun, now: i64) -> Result<
             elapsed_ms,
             active_since_ms,
             run.completion_report
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            run.stage_accounting
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?,
@@ -361,10 +393,9 @@ pub fn host_turn_active(conn: &Connection, session_id: &str) -> Result<bool> {
         .query_row(params![session_id], |row| row.get(0))?)
 }
 
-/// Startup recovery: neither claims nor an uncheckpointed running interval
-/// survive their process. Keep only durable elapsed time, discard the active
-/// anchor and pause even between turns, excluding all offline time. A blocked
-/// run keeps its durable user-only waiting state when its claim is released.
+/// Drop process-local claims, running intervals, and open-run appointments at
+/// startup. A checkpointed appointment is stale even when no turn holds it
+/// and its deadline is still in the future. Keep durable user decisions.
 pub fn release_stale_claims(conn: &Connection) -> Result<Vec<String>> {
     release_stale_claims_at(conn, now_ms())
 }
@@ -372,8 +403,10 @@ pub fn release_stale_claims(conn: &Connection) -> Result<Vec<String>> {
 pub(super) fn release_stale_claims_at(conn: &Connection, now: i64) -> Result<Vec<String>> {
     let ids = conn
         .prepare(&format!(
-            "SELECT id FROM mode_runs WHERE state IN {OPEN_STATES}
-               AND (active_turn_id IS NOT NULL OR state = 'running' OR active_since_ms IS NOT NULL)
+            "SELECT id FROM mode_runs WHERE (state IN {OPEN_STATES}
+               AND (active_turn_id IS NOT NULL OR state = 'running' OR active_since_ms IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM mode_workflows w WHERE w.run_id=mode_runs.id
+                               AND w.resume_at_ms IS NOT NULL)))
                OR (state IN ('finished','stopped') AND active_turn_id IS NOT NULL AND EXISTS
                    (SELECT 1 FROM mode_workflows w WHERE w.run_id=mode_runs.id))"
         ))?
@@ -383,17 +416,20 @@ pub(super) fn release_stale_claims_at(conn: &Connection, now: i64) -> Result<Vec
         conn.execute(
             "UPDATE mode_runs SET active_turn_id = NULL, active_origin = NULL,
                  pending_gate = NULL, pause_after_turn = 0,
-                 state = CASE WHEN state IN ('finished','stopped') THEN state
-                   WHEN wait_reason = 'blocked' OR (wait_reason = 'approval' AND
-                   EXISTS(SELECT 1 FROM mode_workflows WHERE run_id = mode_runs.id)) THEN 'waiting' ELSE 'paused' END,
-                 wait_reason = CASE WHEN wait_reason = 'blocked' OR (wait_reason = 'approval' AND
-                   EXISTS(SELECT 1 FROM mode_workflows WHERE run_id = mode_runs.id)) THEN wait_reason ELSE NULL END,
+                 stage_accounting_json = json_remove(stage_accounting_json, '$.claimStage'),
+                 state = CASE WHEN state IN ('finished','stopped','budget_exhausted') THEN state
+                   WHEN state = 'waiting' AND wait_reason IN ('blocked','approval') THEN state
+                   ELSE 'paused' END,
+                 wait_reason = CASE WHEN state IN ('finished','stopped','budget_exhausted')
+                   OR (state = 'waiting' AND wait_reason IN ('blocked','approval'))
+                   THEN wait_reason ELSE NULL END,
                  advanced_in_turn = 0, active_since_ms = NULL,
                  revision = revision + 1, updated_at = ?2
              WHERE id = ?1",
             params![id, now],
         )
         .map_err(|error| mode_error_detail("MODE_RECOVERY_FAILED", error))?;
+        super::deferred::clear(conn, id)?;
     }
     Ok(ids)
 }

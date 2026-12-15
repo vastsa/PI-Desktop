@@ -548,7 +548,14 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     pendingSessionConfigurations,
     sessionConfigurationFlushes,
     sessionModeSelections,
-    modeSelectionLock: createModeSelectionLock(),
+    modeSelectionLock: createModeSelectionLock((sessionId, mode) => {
+      set((state) => {
+        const pendingSessionModes = { ...state.pendingSessionModes };
+        if (mode === undefined) delete pendingSessionModes[sessionId];
+        else pendingSessionModes[sessionId] = mode;
+        return { pendingSessionModes };
+      });
+    }),
     sessionPreviews,
     beginNavigationIntent: () => navigationIntents.begin(),
     navigationIntentIsCurrent: (intent) => navigationIntents.isCurrent(intent),

@@ -8,7 +8,11 @@ import type { HostProcess } from "../host-process";
 import { createModeCatalogService, type ModeCatalogService } from "./mode-catalog";
 import { createModeRunCoordinator, type ModeRunCoordinator } from "./mode-runs";
 
-export type ModeServices = { catalog: ModeCatalogService; runs: ModeRunCoordinator };
+export type ModeServices = {
+  catalog: ModeCatalogService;
+  runs: ModeRunCoordinator;
+  assertQueuedModeAvailable: (id: string, kind: "ordinary" | "goal" | "interlude") => Promise<void>;
+};
 
 export function createModeServices(deps: {
   getHost: () => HostProcess | null;
@@ -33,7 +37,7 @@ export function createModeServices(deps: {
       if (!bridge) throw Object.assign(new Error("agent host unavailable"), { errorCode: "AGENT_UNAVAILABLE" });
       return bridge.startModeContinuation(sessionId, origin, content, afterQueuedInterlude);
     },
-    wakeQueue: (sessionId) => deps.getAgentHostBridge()?.agentHost.kick(sessionId),
+    wakeQueue: (sessionId) => deps.getAgentHostBridge()?.agentHost.kick(sessionId, true),
     abortTurn: async (sessionId, turnId) => {
       const bridge = deps.getAgentHostBridge();
       if (!bridge) throw new Error("agent host unavailable");
@@ -48,5 +52,14 @@ export function createModeServices(deps: {
     logger: deps.logger,
     isQuitting: deps.isQuitting,
   });
-  return { catalog, runs };
+  return {
+    catalog, runs,
+    async assertQueuedModeAvailable(id, kind) {
+      // An interlude uses no editable recipe or tools. The frozen workflow
+      // remains independent of the current Composer selection.
+      if (kind === "interlude") return catalog.assertEnabled(id);
+      if (!catalog.isShippedBuiltin(id)) await catalog.refresh();
+      await catalog.snapshotFor(id);
+    },
+  };
 }

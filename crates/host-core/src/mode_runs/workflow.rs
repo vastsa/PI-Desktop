@@ -7,20 +7,28 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
-use super::artifacts;
 use super::completion_report::{CompletionReport, CompletionStatus};
-use super::composition_snapshot::{Check, Destination, StageComposition, StartApproval, Storage};
+use super::composition_snapshot::{
+    Destination, StageComposition, StartApproval, Storage, Terminal,
+};
 use super::engine::{apply_finish, finish};
 use super::model::{
     CompleteStageParams, ContinueResult, ModeRun, ResolveAction, ResolveParams, RunState,
     StageOutcome, StageStatus, WaitReason,
 };
-use super::repository::{self, GateRecord};
-use super::snapshot::{self, ModeArtifact, ModeDefinition, ModeGate, ModeStage};
+use super::repository;
+use super::snapshot::{self, ModeDefinition, ModeGate, ModeStage};
 use super::workflow_store::{self as store, ArtifactVersion, Decision};
 use super::{mode_error, mode_error_detail};
-use crate::db::{now_ms, Database, PLAN_APPROVAL_TIMEOUT_MS};
-use crate::session_goals;
+use crate::db::{now_ms, Database};
+
+#[path = "workflow_gates.rs"]
+mod gates;
+#[path = "workflow_outputs.rs"]
+mod outputs;
+#[cfg(test)]
+#[path = "workflow_rules_tests.rs"]
+mod rules_tests;
 
 fn stage<'a>(
     run: &ModeRun,
@@ -37,10 +45,70 @@ fn stage<'a>(
         .ok_or_else(|| snapshot::invalid("composed run's stage is missing"))
 }
 
+/// Resolve an objective source against the same transactional workflow state
+/// as a claim. Only a reviewed snapshot may satisfy an approved binding.
+pub(super) fn artifact_input(
+    conn: &Connection,
+    run: &ModeRun,
+    definition: &ModeDefinition,
+    id: &str,
+    approved: bool,
+    initial: bool,
+) -> Result<String> {
+    if approved {
+        let artifact = definition
+            .artifact(id)
+            .ok_or_else(|| snapshot::invalid("unknown artifact input"))?;
+        if artifact.storage != Some(Storage::Snapshot) {
+            return Err(snapshot::invalid(
+                "approved input must reference a snapshot",
+            ));
+        }
+        return Ok(store::approved(conn, &run.id, id)?.content);
+    }
+    working_input(conn, run, definition, id, initial)?
+        .ok_or_else(|| mode_error_detail("MODE_ARTIFACT_NOT_FOUND", id))
+}
+
+fn working_input(
+    conn: &Connection,
+    run: &ModeRun,
+    definition: &ModeDefinition,
+    id: &str,
+    initial: bool,
+) -> Result<Option<String>> {
+    let artifact = definition
+        .artifact(id)
+        .ok_or_else(|| snapshot::invalid("unknown artifact input"))?;
+    if artifact.storage == Some(Storage::Snapshot) {
+        return Err(snapshot::invalid(
+            "working input cannot reference a snapshot",
+        ));
+    }
+    let workspace = store::working_workspace(conn, &run.session_id)?;
+    let text = outputs::read_working(&workspace, outputs::relative(run, id)?)?;
+    // Template files are seeded only after the start transaction commits.
+    // Never revive a deleted file on subsequent turns or stage visits.
+    Ok(if initial && text.is_none() {
+        artifact.template.clone()
+    } else {
+        text
+    })
+}
+
 pub(super) fn claim_inputs(
     conn: &Connection,
     run: &ModeRun,
     definition: &ModeDefinition,
+) -> Result<Option<Value>> {
+    collect_inputs(conn, run, definition, false)
+}
+
+pub(super) fn collect_inputs(
+    conn: &Connection,
+    run: &ModeRun,
+    definition: &ModeDefinition,
+    initial: bool,
 ) -> Result<Option<Value>> {
     if definition.composition.is_none() {
         return Ok(None);
@@ -48,6 +116,7 @@ pub(super) fn claim_inputs(
     let (_, composition) = stage(run, definition)?;
     let mut input = Map::new();
     let mut approved = BTreeMap::new();
+    let mut working = BTreeMap::new();
     for source in &composition.inputs {
         match source.as_str() {
             "request" => {
@@ -57,21 +126,29 @@ pub(super) fn claim_inputs(
                 input.insert("objective".into(), json!(run.input));
             }
             "history" => {
-                let history = store::history(conn, &run.id)?;
+                let history = store::history(conn, run)?;
                 if !history.is_empty() {
                     input.insert("history".into(), json!(history));
                 }
             }
             other => {
-                let artifact = other
-                    .strip_prefix("approved:")
-                    .ok_or_else(|| snapshot::invalid("invalid input source"))?;
-                approved.insert(artifact, store::approved(conn, &run.id, artifact)?);
+                if let Some(id) = other.strip_prefix("approved:") {
+                    approved.insert(id, store::approved(conn, &run.id, id)?);
+                } else if let Some(id) = other.strip_prefix("artifact:") {
+                    if let Some(text) = working_input(conn, run, definition, id, initial)? {
+                        working.insert(id, text);
+                    }
+                } else {
+                    return Err(snapshot::invalid("invalid input source"));
+                }
             }
         }
     }
     if !approved.is_empty() {
         input.insert("approved".into(), json!(approved));
+    }
+    if !working.is_empty() {
+        input.insert("artifacts".into(), json!(working));
     }
     if let Some(revision) = store::revision_context(conn, run)? {
         input.insert("revisionContext".into(), json!(revision));
@@ -79,13 +156,72 @@ pub(super) fn claim_inputs(
     Ok(Some(Value::Object(input)))
 }
 
-fn advance(
+const FINISH: Destination = Destination::Terminal(Terminal::Finish);
+const WAIT: Destination = Destination::Terminal(Terminal::Wait);
+
+fn aggregate_unmet(composition: &StageComposition) -> &Destination {
+    composition.on_unmet.as_ref().unwrap_or_else(|| {
+        if composition.unmet_wait || composition.output.reply.is_none() {
+            &WAIT
+        } else {
+            &FINISH
+        }
+    })
+}
+
+#[derive(Clone, Copy)]
+struct Route<'a> {
+    branch: &'a Destination,
+    passed: bool,
+    failure: Option<&'a str>,
+    approved: Option<&'a ArtifactVersion>,
+}
+
+impl<'a> Route<'a> {
+    fn pass(branch: &'a Destination) -> Self {
+        Self {
+            branch,
+            passed: true,
+            failure: None,
+            approved: None,
+        }
+    }
+
+    fn unmet(branch: &'a Destination, message: &'a str) -> Self {
+        Self {
+            branch,
+            passed: false,
+            failure: Some(message),
+            approved: None,
+        }
+    }
+}
+
+fn route(
     conn: &Connection,
     run: &mut ModeRun,
-    branch: &Destination,
-    approved: Option<&ArtifactVersion>,
+    definition: &ModeDefinition,
+    selection: Route<'_>,
 ) -> Result<StageStatus> {
-    match branch {
+    let Route {
+        branch,
+        passed,
+        failure,
+        approved,
+    } = selection;
+    if let Some(message) = failure {
+        run.last_error = Some(message.into());
+    }
+    if matches!(branch, Destination::Terminal(Terminal::Wait)) {
+        run.set_waiting(WaitReason::TurnEnd);
+        return Ok(StageStatus::Blocked {
+            message: failure
+                .unwrap_or("The workflow is waiting for another turn.")
+                .into(),
+        });
+    }
+    run.settle_workflow_round();
+    let status = match branch {
         Destination::Terminal(_) => {
             store::clear_revision_context(conn, &run.id)?;
             // Keep the completing claim just long enough to settle its usage.
@@ -95,48 +231,39 @@ fn advance(
                 run.active_turn_id = Some(turn);
                 run.active_origin = Some(origin);
             }
-            Ok(StageStatus::Finished)
+            StageStatus::Finished
         }
         Destination::Stage(target) => {
-            if run.stage_id != target.stage || approved.is_some() {
+            let from = run.stage_id.clone();
+            if from != target.stage || approved.is_some() {
                 store::clear_revision_context(conn, &run.id)?;
             }
             run.enter_stage(&target.stage);
+            super::stage_usage::transition(conn, run, definition, &from, passed)?;
             if target.approval == StartApproval::Manual {
                 run.workflow_decision = Some(store::require_start(conn, &run.id, approved)?);
                 run.set_waiting(WaitReason::Approval);
-                Ok(StageStatus::AwaitingApproval)
+                StageStatus::AwaitingApproval
             } else {
                 run.set_state(RunState::Running);
                 run.workflow_decision = None;
-                Ok(StageStatus::Advanced {
+                StageStatus::Advanced {
                     next_stage_id: target.stage.clone(),
-                })
+                }
             }
         }
-    }
-}
-
-fn unmet(
-    conn: &Connection,
-    run: &mut ModeRun,
-    composition: &StageComposition,
-    message: String,
-) -> Result<StageStatus> {
-    run.last_error = Some(message.clone());
-    if let Some(branch) = &composition.on_unmet {
-        return match advance(conn, run, branch, None)? {
-            StageStatus::Advanced { next_stage_id } => Ok(StageStatus::Goto {
-                next_stage_id,
-                message,
-            }),
-            StageStatus::Finished => Ok(StageStatus::FinishedUnmet { message }),
-            StageStatus::AwaitingApproval => Ok(StageStatus::AwaitingStartUnmet { message }),
-            status => Ok(status),
-        };
-    }
-    run.set_waiting(WaitReason::TurnEnd);
-    Ok(StageStatus::Blocked { message })
+    };
+    Ok(match (failure.map(str::to_owned), status) {
+        (Some(message), StageStatus::Advanced { next_stage_id }) => StageStatus::Goto {
+            next_stage_id,
+            message,
+        },
+        (Some(message), StageStatus::Finished) => StageStatus::FinishedUnmet { message },
+        (Some(message), StageStatus::AwaitingApproval) => {
+            StageStatus::AwaitingStartUnmet { message }
+        }
+        (_, status) => status,
+    })
 }
 
 /// Route a normal turn with no CompleteStage. Missing a submission is not a
@@ -147,15 +274,29 @@ pub(super) fn settle_without_submission(
     definition: &ModeDefinition,
 ) -> Result<bool> {
     let (stage, composition) = stage(run, definition)?;
-    let status = if composition.on_unmet.is_some() {
-        unmet(
+    let status = if composition.output.reply.is_some() {
+        if stage.exit.is_empty() && outputs::declared(composition).is_empty() {
+            route(conn, run, definition, Route::pass(&composition.on_pass))?
+        } else {
+            route(
+                conn,
+                run,
+                definition,
+                Route::unmet(
+                    aggregate_unmet(composition),
+                    "The turn ended without a stage submission.",
+                ),
+            )?
+        }
+    } else if let Some(branch) = &composition.on_unmet {
+        route(
             conn,
             run,
-            composition,
-            "The turn ended without a stage submission.".into(),
+            definition,
+            Route::unmet(branch, "The turn ended without a stage submission."),
         )?
     } else if stage.exit.is_empty() && composition.output.artifact.is_none() {
-        advance(conn, run, &composition.on_pass, None)?
+        route(conn, run, definition, Route::pass(&composition.on_pass))?
     } else {
         run.set_waiting(WaitReason::TurnEnd);
         return Ok(false);
@@ -164,161 +305,6 @@ pub(super) fn settle_without_submission(
         status,
         StageStatus::Advanced { .. } | StageStatus::Goto { .. }
     ))
-}
-
-fn artifact_text(
-    workspace: &Path,
-    run: &ModeRun,
-    artifact: &ModeArtifact,
-    submission: Option<&ArtifactVersion>,
-) -> Result<Option<String>> {
-    if artifact.storage == Some(Storage::Snapshot) {
-        return Ok(submission
-            .filter(|version| version.artifact_id == artifact.id)
-            .map(|version| version.content.clone()));
-    }
-    let relative = run
-        .artifact_paths
-        .get(&artifact.id)
-        .ok_or_else(|| snapshot::invalid("missing artifact path"))?;
-    artifacts::read(workspace, relative)
-}
-
-fn record(
-    conn: &Connection,
-    run: &ModeRun,
-    index: usize,
-    action: &'static str,
-    passed: Option<bool>,
-    evidence: &str,
-) -> Result<()> {
-    repository::record_gate(
-        conn,
-        &run.id,
-        GateRecord {
-            stage_id: &run.stage_id,
-            gate_index: index,
-            action,
-            passed,
-            evidence: Some(evidence),
-            tool_call_id: None,
-        },
-    )
-}
-
-fn require_headings(artifact: &ModeArtifact, content: &str) -> Result<(), String> {
-    let missing = artifacts::missing_headings(content, &artifact.required_headings);
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "artifact {} is missing headings: {}",
-            artifact.id,
-            missing.join(", ")
-        ))
-    }
-}
-
-fn check_evidence(artifact: &ModeArtifact, content: &str) -> Result<(), String> {
-    require_headings(artifact, content)?;
-    let audit = session_goals::audit_goal_artifact(content);
-    // The legacy audit accepts prose-only criteria; this explicit check does not.
-    if audit.criteria_count == 0 {
-        return Err(format!(
-            "artifact {} needs at least one nonempty list item under `Acceptance criteria`",
-            artifact.id
-        ));
-    }
-    if audit.is_insufficient() {
-        return Err(format!("artifact {}: {}", artifact.id, audit.reason));
-    }
-    Ok(())
-}
-
-fn evaluate_stage(
-    conn: &Connection,
-    workspace: &Path,
-    run: &mut ModeRun,
-    definition: &ModeDefinition,
-    submission: Option<&ArtifactVersion>,
-) -> Result<StageStatus> {
-    let (stage, composition) = stage(run, definition)?;
-    for (index, gate) in stage.exit.iter().enumerate() {
-        let (action, id) = match gate {
-            ModeGate::Require { artifact, .. } => ("require", artifact),
-            ModeGate::Check { artifact, .. } => ("check", artifact),
-            ModeGate::Approve { artifact } => ("approve", artifact),
-            _ => return Err(snapshot::invalid("unsupported composed gate")),
-        };
-        let artifact = definition
-            .artifact(id)
-            .ok_or_else(|| snapshot::invalid("unknown artifact"))?;
-        let result = match (gate, artifact_text(workspace, run, artifact, submission)?) {
-            (_, None) => Err(format!("artifact {id} is missing")),
-            (ModeGate::Require { .. }, Some(content)) => require_headings(artifact, &content),
-            (
-                ModeGate::Check {
-                    name: Check::ArtifactEvidence,
-                    ..
-                },
-                Some(content),
-            ) => check_evidence(artifact, &content),
-            (
-                ModeGate::Check {
-                    name: Check::ArtifactNonempty,
-                    ..
-                }
-                | ModeGate::Approve { .. },
-                Some(content),
-            ) => {
-                if content.trim().is_empty() {
-                    Err(format!("artifact {id} is empty"))
-                } else {
-                    Ok(())
-                }
-            }
-            _ => return Err(snapshot::invalid("unsupported composed gate")),
-        };
-        if let Err(message) = result {
-            record(conn, run, index, action, Some(false), &message)?;
-            return unmet(conn, run, composition, message);
-        }
-        if let ModeGate::Approve { .. } = gate {
-            let version =
-                submission.ok_or_else(|| snapshot::invalid("approval has no submission"))?;
-            store::change_decision(conn, &run.id, version, "pending")?;
-            run.set_waiting(WaitReason::Approval);
-            run.workflow_decision = Some(Decision::Approval {
-                artifact_id: version.artifact_id.clone(),
-                artifact_revision: version.revision,
-                expires_at_ms: version.created_at.saturating_add(PLAN_APPROVAL_TIMEOUT_MS),
-            });
-            record(
-                conn,
-                run,
-                index,
-                action,
-                None,
-                &format!("awaiting revision {}", version.revision),
-            )?;
-            return Ok(StageStatus::AwaitingApproval);
-        }
-        record(conn, run, index, action, Some(true), "passed")?;
-    }
-    if let Some(id) = &composition.output.artifact {
-        let output = definition
-            .artifact(id)
-            .ok_or_else(|| snapshot::invalid("unknown output"))?;
-        if artifact_text(workspace, run, output, submission)?.is_none() {
-            return unmet(
-                conn,
-                run,
-                composition,
-                format!("output artifact {id} is missing"),
-            );
-        }
-    }
-    advance(conn, run, &composition.on_pass, None)
 }
 
 pub(super) fn complete(
@@ -331,27 +317,15 @@ pub(super) fn complete(
 ) -> Result<StageOutcome> {
     let (_, composition) = stage(&run, definition)?;
     let tx = db.conn().unchecked_transaction()?;
-    let mut submission = None;
-    for (id, text) in params.artifacts.into_iter().flatten() {
-        if composition.output.artifact.as_deref() != Some(id.as_str()) {
-            return Err(mode_error_detail("MODE_ARTIFACT_UNKNOWN", id));
-        }
-        if text.len() > artifacts::MAX_ARTIFACT_BYTES {
-            return Err(mode_error("MODE_ARTIFACT_TOO_LARGE"));
-        }
-        let artifact = definition
-            .artifact(&id)
-            .ok_or_else(|| snapshot::invalid("unknown output"))?;
-        if artifact.storage == Some(Storage::Snapshot) {
-            submission = Some(store::submit(&tx, &run, &params.turn_id, &id, &text)?);
-        } else {
-            let relative = run
-                .artifact_paths
-                .get(&id)
-                .ok_or_else(|| snapshot::invalid("missing artifact path"))?;
-            artifacts::write(workspace, relative, &text)?;
-        }
-    }
+    let submission = outputs::Submissions::write(
+        &tx,
+        workspace,
+        &run,
+        definition,
+        composition,
+        &params.turn_id,
+        params.artifacts.unwrap_or_default(),
+    )?;
     let blocked_reason = report
         .as_ref()
         .filter(|report| report.status == CompletionStatus::Blocked)
@@ -360,24 +334,19 @@ pub(super) fn complete(
         run.completion_report = Some(report);
     }
     if composition.output.history && blocked_reason.is_none() {
-        store::append_handoff(
-            &tx,
-            &run.id,
-            &params.turn_id,
-            run.rounds_completed.saturating_add(1),
-            &params.summary,
-        )?;
+        store::append_handoff(&tx, &run, &params.turn_id, &params.summary)?;
     }
     let status = if let Some(message) = blocked_reason {
         run.set_waiting(WaitReason::Blocked);
         run.last_error = Some(message.clone());
         StageStatus::Blocked { message }
     } else {
-        evaluate_stage(&tx, workspace, &mut run, definition, submission.as_ref())?
+        gates::evaluate_stage(&tx, workspace, &mut run, definition, &submission)?
     };
     repository::save(&tx, &mut run)?;
     apply_finish(&tx, &run, definition)?;
     tx.commit()?;
+    submission.commit();
     Ok(StageOutcome { status, run })
 }
 
@@ -398,9 +367,7 @@ pub(super) fn resolve(
     {
         return Err(mode_error("MODE_RUN_ACTIVE"));
     }
-    if !super::engine::run_mode_selected(conn, &run, false)?
-        && crate::sessions::session_has_running_turn(db, &run.session_id)?
-    {
+    if crate::sessions::session_has_running_turn(db, &run.session_id)? {
         return Err(mode_error("MODE_TURN_ACTIVE"));
     }
     let tx = conn.unchecked_transaction()?;
@@ -438,7 +405,7 @@ pub(super) fn resolve(
             if Some(artifact_revision) != params.artifact_revision {
                 return Err(mode_error("MODE_ARTIFACT_REVISION_CONFLICT"));
             }
-            let (stage, composition) = stage(&run, definition)?;
+            let (stage, _) = stage(&run, definition)?;
             let Some((index, ModeGate::Approve { artifact })) =
                 stage.exit.iter().enumerate().last()
             else {
@@ -461,42 +428,15 @@ pub(super) fn resolve(
             } else {
                 "rejected"
             };
-            store::change_decision(&tx, &run.id, &version, verdict)?;
-            record(
+            gates::resolve_approval(
                 &tx,
-                &run,
+                &mut run,
+                definition,
                 index,
-                "approve",
-                Some(approved),
-                &format!("revision {artifact_revision}: {verdict}"),
-            )?;
-            run.workflow_decision = None;
-            if approved {
-                advance(&tx, &mut run, &composition.on_pass, Some(&version))?
-            } else if expired {
-                let message = "The artifact approval expired; submit a new revision.".to_owned();
-                run.last_error = Some(message.clone());
-                run.set_waiting(WaitReason::TurnEnd);
-                StageStatus::Blocked { message }
-            } else {
-                let status = unmet(
-                    &tx,
-                    &mut run,
-                    composition,
-                    "The user rejected the submitted revision.".into(),
-                )?;
-                let revision_stage = match &composition.on_unmet {
-                    Some(Destination::Stage(target)) => Some(target.stage.as_str()),
-                    _ => None,
-                };
-                let feedback = params
-                    .feedback
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty());
-                store::record_rejection(&tx, &run.id, &version, feedback, revision_stage)?;
-                status
-            }
+                &version,
+                verdict,
+                params.feedback.as_deref(),
+            )?
         }
         _ => return Err(mode_error("MODE_NOT_AWAITING_APPROVAL")),
     };
@@ -518,6 +458,39 @@ pub(super) fn resolve(
         continue_run,
         changed: true,
     })
+}
+
+/// A queued answer is not a workflow claim. If it fails, preserve the exact
+/// authorized stage and require an explicit Start without re-running its gates.
+pub(crate) fn defer_interlude(
+    db: &Database,
+    session_id: &str,
+    run_id: &str,
+    stage_id: &str,
+    expected_revision: i64,
+) -> Result<ModeRun> {
+    let tx = db.conn().unchecked_transaction()?;
+    let mut run = repository::owned(&tx, session_id, run_id)?;
+    if run.revision != expected_revision {
+        return Err(mode_error("MODE_REVISION_CONFLICT"));
+    }
+    if run.composition.is_none()
+        || run.state != RunState::Running
+        || !run.stage_entered
+        || run.stage_id != stage_id
+        || run.active_turn_id.is_some()
+        || run.workflow_decision.is_some()
+        || super::handoff::other_owner(&tx, &run, None)?
+        || crate::sessions::session_has_running_turn(db, session_id)?
+    {
+        return Err(mode_error("MODE_CLAIM_MISMATCH"));
+    }
+    run.workflow_decision = Some(store::require_start(&tx, run_id, None)?);
+    run.set_waiting(WaitReason::Approval);
+    run.last_error = Some("MODE_INTERLUDE_INTERRUPTED".into());
+    repository::save(&tx, &mut run)?;
+    tx.commit()?;
+    Ok(run)
 }
 
 pub fn review_artifact(
@@ -543,4 +516,84 @@ pub fn review_artifact(
                 && version.decision == "pending"
         })
         .ok_or_else(|| mode_error("MODE_ARTIFACT_REVISION_CONFLICT"))
+}
+
+#[cfg(test)]
+mod interlude_tests {
+    use super::*;
+    use crate::mode_runs::tests::{configure, fixture, session, settle, start_run};
+    use crate::mode_runs::{self, model::TurnOutcome};
+    use crate::sessions;
+
+    #[test]
+    fn selected_mode_cannot_approve_over_an_unrelated_turn() {
+        let fx = fixture();
+        let sid = session(&fx, "agent");
+        let recipe: Value = serde_json::from_str(include_str!(
+            "../../../../packages/agent-runtime/test/fixtures/composed-plan-snapshot.json"
+        ))
+        .unwrap();
+        configure(&fx.db, &sid, recipe["id"].as_str().unwrap(), Some(&recipe)).unwrap();
+        let run = start_run(&fx, &sid, "draft").run;
+        let result = mode_runs::complete_stage(
+            &fx.db,
+            &fx.workspace,
+            serde_json::from_value(json!({
+                "sessionId": sid, "runId": run.id, "turnId": "draft", "input": run.input,
+                "summary": "For review", "artifacts": {"plan":"Only this revision"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let waiting = settle(&fx, &result.run, "draft", TurnOutcome::Completed).run;
+        let turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
+        let decide = |run: &ModeRun, action, artifact_revision| {
+            mode_runs::resolve(
+                &fx.db,
+                ResolveParams {
+                    session_id: sid.clone(),
+                    run_id: run.id.clone(),
+                    expected_revision: run.revision,
+                    action,
+                    artifact_revision,
+                    feedback: None,
+                },
+            )
+        };
+        assert_eq!(
+            decide(&waiting, ResolveAction::Approve, Some(1))
+                .unwrap_err()
+                .to_string(),
+            "MODE_TURN_ACTIVE"
+        );
+        assert_eq!(
+            mode_runs::open_run(&fx.db, &sid).unwrap(),
+            Some(waiting.clone())
+        );
+        sessions::end_turn(&fx.db, &turn, "completed", None, None, false).unwrap();
+        let ready = decide(&waiting, ResolveAction::Approve, Some(1))
+            .unwrap()
+            .run;
+        let started = decide(&ready, ResolveAction::Start, Some(1)).unwrap().run;
+        assert_eq!(started.stage_id, "implement");
+        let defer = || defer_interlude(&fx.db, &sid, &started.id, "implement", started.revision);
+        let held = defer().unwrap();
+        assert!(defer().is_err());
+        assert_eq!(held.rounds_completed, started.rounds_completed);
+        assert_eq!(held.tokens_used, started.tokens_used);
+        assert_eq!(held.wire()["workflowDecision"]["kind"], "start");
+        assert!(decide(&held, ResolveAction::Approve, Some(1)).is_err());
+        let restart = decide(&held, ResolveAction::Start, None).unwrap();
+        assert!(restart.continue_run);
+        let claim = mode_runs::tests::claim(
+            &fx,
+            &restart.run,
+            "next",
+            mode_runs::model::Origin::Approval,
+        );
+        assert_eq!(
+            claim.workflow_inputs.unwrap()["approved"]["plan"]["content"],
+            "Only this revision"
+        );
+    }
 }

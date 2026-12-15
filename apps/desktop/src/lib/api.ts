@@ -2165,11 +2165,16 @@ export const api = {
       listener(payload as TrustedExtensionStatusEvent),
     );
   },
-  onToast: (listener: (message: string) => void) => {
+  onToast: (listener: (message: string | { session: string; mode: string }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
-    return window.piDesktop.on(IPC.event.toast, (payload) =>
-      listener((payload as { message: string }).message),
-    );
+    return window.piDesktop.on(IPC.event.toast, (payload) => {
+      const notice = payload as { kind?: string; message?: string; session?: string; mode?: string };
+      if (notice?.kind === "queueModeUnavailable" && typeof notice.session === "string" && typeof notice.mode === "string") {
+        listener({ session: notice.session, mode: notice.mode });
+      } else if (typeof notice?.message === "string") {
+        listener(notice.message);
+      }
+    });
   },
   onInsecureEndpointNotice: (listener: (payload: { host: string }) => void) => {
     if (!window.piDesktop?.on) return () => undefined;

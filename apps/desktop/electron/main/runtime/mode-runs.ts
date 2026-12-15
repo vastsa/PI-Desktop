@@ -47,6 +47,16 @@ export const MODE_CONTINUATION_CONTENT =
 
 const continuationOrigins = new WeakMap<object, Exclude<ModeTurnOrigin, "user">>();
 const queuedPlanInterludes = new WeakSet<object>();
+// Queue admission already holds the per-session queue lock while dispatching.
+const admittedModePrompts = new WeakSet<object>();
+
+export function admitModePromptRequest(request: object): void {
+  admittedModePrompts.add(request);
+}
+
+export function isAdmittedModePrompt(request: object): boolean {
+  return admittedModePrompts.has(request);
+}
 
 export function queuedPlanInterludeRequest<T extends object>(request: T): T {
   queuedPlanInterludes.add(request);
@@ -182,6 +192,10 @@ export function createModeRunCoordinator(deps: {
       if (turnRuns.get(turnId)?.sessionId === sessionId) turnRuns.set(turnId, { sessionId, runId });
     },
     assertEnabled: (id: string) => deps.catalog.assertEnabled(id),
+    async hasPendingDecision(sessionId: string): Promise<boolean> {
+      const { run } = await host().call<ModeRunResult>("modes.get", { sessionId });
+      return Boolean(run?.workflowDecision);
+    },
     snapshotFor: (id: string) => deps.catalog.snapshotFor(id),
     waitForTurnSettlement: (sessionId: string, turnId: string) => deps.waitForTurnSettlement(sessionId, turnId),
     async definitionForPrompt(modeId: string): Promise<ModeDefinition | undefined> {
@@ -195,12 +209,16 @@ export function createModeRunCoordinator(deps: {
       return definition;
     },
     async queuedTurnDisposition(sessionId: string, ordinaryDesktopInput: boolean): Promise<"dispatch" | "hold" | "interlude"> {
-      const { run, hasStageTransition } = await this.get(sessionId);
+      const { run } = await this.get(sessionId);
       if (transitionsInFlight.has(sessionId)) return "hold";
       const boundary = stageBoundary(sessionId, run);
-      if (hasStageTransition && run?.workflowDecision) return "hold";
+      if (run?.workflowDecision) return "hold";
       if (boundary) return ordinaryDesktopInput ? "interlude" : "hold";
       return "dispatch";
+    },
+
+    isInterlude(sessionId: string, turnId: string): boolean {
+      return interludeTurns.get(turnId) === sessionId;
     },
 
     async registerPlanInterlude(sessionId: string, turnId: string): Promise<void> {
@@ -237,6 +255,7 @@ export function createModeRunCoordinator(deps: {
       startGoal?: boolean;
       remoteWorkspace?: boolean;
       deferredResume?: DeferredModeResume;
+      background?: boolean;
     }): Promise<PreparedModeTurn | undefined> {
       const sessionMode = goalPromptMode(input.sessionMode, input.startGoal);
       // Host-origin continuations own an existing snapshot. Only new user input is gated.
@@ -248,9 +267,17 @@ export function createModeRunCoordinator(deps: {
       if (plain && input.origin === "user" && !newGoal && !composedBuiltin) return undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
+      // A job receipt may start a fresh Agent reply, never a user claim on a
+      // newer (possibly paused) workflow. The Host verifies the job source.
+      if (input.background && run) {
+        throw Object.assign(new Error("A workflow owns this session"), { errorCode: "AGENT_BUSY" });
+      }
       const boundary = stageBoundary(input.sessionId, run);
       if (boundary && input.origin !== boundary.origin) {
         throw Object.assign(new Error("The stage continuation is reserved"), { errorCode: "AGENT_BUSY" });
+      }
+      if (run?.workflowDecision) {
+        throw Object.assign(new Error("The workflow is waiting for a decision"), { errorCode: "MODE_CLAIM_REJECTED" });
       }
       const continuesFrozenRun = input.origin !== "user"
         && Boolean(run?.composition || (run?.modeId === "goal" && sessionMode === "agent"));
@@ -310,6 +337,7 @@ export function createModeRunCoordinator(deps: {
         await this.abandonTurn(input.sessionId, input.turnId);
         throw Object.assign(new Error("Mode run snapshot is unavailable"), { errorCode: "MODE_NOT_FOUND" });
       }
+      const acceptance = claim.goalAcceptance ?? claim.run.details?.acceptance;
       return {
         // The run executes the snapshot it started with; editing the file
         // during a run never changes it.
@@ -321,13 +349,15 @@ export function createModeRunCoordinator(deps: {
           enteredStage: claim.enteredStage,
           input: claim.run.input,
           artifactPaths: claim.run.artifactPaths,
-         ...(claim.goalAcceptance !== undefined ? { goalAcceptance: claim.goalAcceptance } : {}),
+         ...(acceptance !== undefined ? { goalAcceptance: acceptance } : {}),
+         ...(claim.run.details?.mayInitializeAcceptance ? { mayInitializeGoalAcceptance: true as const } : {}),
          ...(claim.goalAcceptanceRevision !== undefined ? { goalAcceptanceRevision: claim.goalAcceptanceRevision } : {}),
          ...(claim.workflowInputs ? {
            workflowInputs: claim.workflowInputs,
            workflowBudget: {
              roundsCompleted: claim.run.roundsCompleted, tokensUsed: claim.run.tokensUsed,
              maxTurns: claim.run.maxTurns, maxTokens: claim.run.maxTokens,
+             ...(claim.run.stageUsage ? { stageUsage: claim.run.stageUsage } : {}),
            },
          } : {}),
         },
@@ -343,7 +373,7 @@ export function createModeRunCoordinator(deps: {
     async replaceGoal(sessionId: string): Promise<void> {
       for (let attempt = 0; attempt < 3; attempt++) {
         const { run } = await this.get(sessionId);
-        if (!run || run.modeId !== "goal") return;
+        if (!run || run.modeId !== "goal" || run.workflowDecision) return;
         try {
           await this.control({ sessionId, runId: run.id, expectedRevision: run.revision, action: "stop" });
           return;
@@ -365,7 +395,17 @@ export function createModeRunCoordinator(deps: {
         interludeTurns.delete(turnId);
         const { run } = await this.get(sessionId);
         const boundary = stageBoundary(sessionId, run);
-        if (boundary) scheduleContinuation(sessionId, boundary.origin);
+        if (!boundary || !run) return;
+        if (end.reason === "completed") {
+          scheduleContinuation(sessionId, boundary.origin);
+        } else {
+          // Preserve the authorized destination but never treat a failed or
+          // cancelled answer as permission to silently proceed to work.
+          await transition(sessionId, boundary.origin, () => host().call<ModeSettleResult>("modes.deferInterlude", {
+            sessionId, runId: run.id, stageId: run.stageId, expectedRevision: run.revision,
+          }));
+          if (stageBoundaries.get(sessionId) === boundary) stageBoundaries.delete(sessionId);
+        }
         return;
       }
       const entry = turnRuns.get(turnId);
@@ -432,6 +472,9 @@ export function createModeRunCoordinator(deps: {
             });
           })().catch(warn("mode run remove could not release the turn"));
         }
+      }
+      if (!active && result.run?.composition && result.run.state === "stopped" && !deps.isQuitting()) {
+        deps.wakeQueue?.(request.sessionId);
       }
       continueRun(request.sessionId, result, "approval");
       return result;

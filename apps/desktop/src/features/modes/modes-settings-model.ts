@@ -5,6 +5,7 @@ import {
   type ModeCatalogEntry,
   type ModeDocumentValidation,
 } from "@pi-desktop/shared";
+import { modeErrorCode, modeErrorMessage } from "./mode-run-model";
 
 /**
  * Pure rules of Settings → Modes (ADR mode-definitions). Electron main owns
@@ -110,4 +111,22 @@ export function rejectedValidation(error: unknown): ModeDocumentValidation | nul
   const list = (value: unknown) =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   return { ok: false, errors: list(errors), warnings: list(warnings) };
+}
+
+/** File failures are retriable: show the path without recording draft validation errors. */
+export function modeSettingsErrorMessage(
+  t: (key: string, options?: Record<string, string>) => string,
+  error: unknown,
+): string {
+  const details = error instanceof Error && "details" in error ? error.details : undefined;
+  if (details && typeof details === "object") {
+    const code = modeErrorCode(error);
+    if (code === "MODE_BUNDLE_UNREADABLE" && "reference" in details && typeof details.reference === "string") {
+      return t("modes.settings.fileReadFailed", { reference: details.reference });
+    }
+    if (code === "MODE_ALREADY_EXISTS" && "id" in details && typeof details.id === "string") {
+      return t("modes.settings.modeAlreadyExists", { id: details.id });
+    }
+  }
+  return modeErrorMessage(t, error);
 }

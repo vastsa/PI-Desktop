@@ -241,6 +241,8 @@ export type AppState = {
   }) => Promise<void>;
   forkSession: (id: string) => Promise<void>;
   forkAssistantMessage: (messageId: string) => Promise<void>;
+  /** Proposed Composer input mode until the Host confirms the setting. */
+  pendingSessionModes: Partial<Record<string, Mode>>;
   configureActiveSession: (config: {
     mode: Mode;
     providerId?: string;
@@ -248,7 +250,7 @@ export type AppState = {
     thinkingLevel: SessionThinkingLevel;
     permissionMode?: PermissionMode;
     fastMode?: boolean;
-  }, planTiming?: "pauseAfterTurn" | "interrupt") => Promise<void>;
+  }, options?: { confirmMode?: boolean }) => Promise<void>;
   /** Returns true once accepted unless concurrent smart Stop restores it. */
   sendPrompt: (
     content: string,

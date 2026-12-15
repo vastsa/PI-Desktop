@@ -10,6 +10,7 @@
  */
 
 import type { SubagentDefinition } from "./subagent-definition.js";
+import { stageRoutes } from "./mode-stage-routes.js";
 
 /** Tool policy level. `contract` is the Plan hard deny; `agent` is Agent. */
 export type ModePermission = "agent" | "contract";
@@ -128,26 +129,38 @@ export const MODE_INTERRUPT_POLICIES = ["pause", "stop"] as const;
 export type ModeIcon = (typeof MODE_ICONS)[number];
 export type ModeOverlay = (typeof MODE_OVERLAYS)[number];
 export type ModeGuidance = (typeof MODE_GUIDANCE)[number];
-export const MODE_GUIDANCE_CONDITIONS = ["firstTurn", "hasHistory", "lastTurn"] as const;
+export const MODE_GUIDANCE_CONDITIONS = [
+  "firstTurn", "firstStageTurn", "hasHistory", "lastTurn", "lastStageTurn", "afterOnPass", "afterOnUnmet",
+] as const;
 export type ModeGuidanceCondition = (typeof MODE_GUIDANCE_CONDITIONS)[number];
 /** String references retain their legacy unconditional behavior. */
 export type ModeStageGuidance = ModeGuidance | { text: string; when?: ModeGuidanceCondition };
 export const MODE_GUIDANCE_LIMIT = 32;
 export type ModeCheck = (typeof MODE_CHECKS)[number];
-export type ModeInput = "request" | "objective" | "history" | `approved:${string}`;
+export type ModeInput = "request" | "objective" | "history" | `artifact:${string}` | `approved:${string}`;
+export type ModeStageObjective = "fromRequest" | `artifact:${string}` | `approved:${string}` | { text: string };
 export type ModeDestination = "finish" | { stage: string; approval: "manual" | "none" };
 export type ModeComposition = {
   entry: string;
+  /** Absent on previously frozen compositions. */
+  rulesVersion?: 2;
   objective: boolean;
   ui: { icon: ModeIcon; overlays: ModeOverlay[] };
 };
 export type ModeStageComposition = {
   inputs: ModeInput[];
-  output: { artifact?: string; history: boolean };
+  output: { artifact?: string; artifacts?: string[]; history: boolean; reply?: boolean };
   guidance: ModeStageGuidance[];
   roundReplyFallback: boolean;
   onPass: ModeDestination;
   onUnmet?: ModeDestination;
+  unmetWait?: true;
+  /** IDs parallel to exit; gate definitions remain unchanged on the wire. */
+  gateIds?: (string | null)[];
+  passById?: Record<string, ModeDestination>;
+  unmetById?: Record<string, ModeDestination | "wait">;
+  objective?: ModeStageObjective;
+  budget?: ModeBudget;
   /** Absent on snapshots compiled from the original manifest grammar. */
   onInterrupt?: (typeof MODE_INTERRUPT_POLICIES)[number];
 };
@@ -257,8 +270,11 @@ export function isStagedMode(definition: Pick<ModeDefinition, "stages">): boolea
 /** A stage edge, including a self-transition, counts; a terminal result or repeat alone does not. */
 export function hasModeStageTransition(definition: Pick<ModeDefinition, "stages">): boolean {
   const ids = new Set(definition.stages.map(({ id }) => id));
-  return definition.stages.some(({ composition, next }) => {
+  return definition.stages.some(({ composition, next, exit }) => {
     if (!composition) return next !== undefined && ids.has(next);
+    if (composition.output.reply !== undefined) {
+      return stageRoutes({ composition, exit }).some(({ to }) => typeof to === "object" && ids.has(to.stage));
+    }
     return [composition.onPass, composition.onUnmet].some((destination) =>
       typeof destination === "object" && ids.has(destination.stage));
   });

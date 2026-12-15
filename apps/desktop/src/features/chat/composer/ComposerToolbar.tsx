@@ -43,6 +43,7 @@ type ContextUsage = Parameters<typeof ContextUsageInspector>[0];
 export type ComposerToolbarProps = {
   t: TFunction;
   mode: Mode;
+  modePending?: boolean;
   planningLive: boolean;
   providerId?: string;
   modelId?: string;
@@ -87,6 +88,7 @@ export type ComposerToolbarProps = {
 export function ComposerToolbar({
   t,
   mode,
+  modePending,
   planningLive,
   providerId,
   modelId,
@@ -126,9 +128,6 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const platform = (window.piDesktop?.platform ?? "darwin") as ShortcutPlatform;
   const steeringShortcut = keybindingDisplayParts("Alt+Enter", platform).join("+");
-  const canInterruptGoal = useModesStore((state) => Boolean(workSessionId && state.runs[workSessionId]?.some(
-    (run) => run.modeId === "goal" && run.composition && run.activeTurnId,
-  )));
   return (
     <div className="composer-toolbar">
       <div className="composer-left">
@@ -154,23 +153,23 @@ export function ComposerToolbar({
         <ComposerModePicker
           t={t}
           mode={mode}
+          modePending={modePending}
           planningLive={planningLive}
           open={modeOpen}
           setOpen={setModeOpen}
           controlsBlocked={controlsBlocked}
-          canInterruptGoal={canInterruptGoal}
           onCloseOtherMenus={() => {
             modelMenu.setOpen(false);
             setPermissionOpen(false);
           }}
-          onSelect={async (next, timing) => {
+          onSelect={async (next) => {
             try {
               await configureActiveSession({
                 mode: next,
                 providerId,
                 modelId,
                 thinkingLevel,
-              }, timing);
+              });
             } catch (error) {
               // MODE_RUN_ACTIVE / MODE_NOT_FOUND are named, not shown raw.
               showToast(modeErrorMessage(t, error), {

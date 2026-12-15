@@ -63,8 +63,8 @@ fn version_from_row(row: &Row<'_>) -> rusqlite::Result<ArtifactVersion> {
 
 pub(super) fn insert(conn: &Connection, run: &ModeRun, request: &str) -> Result<()> {
     conn.execute(
-        "INSERT INTO mode_workflows(run_id, request) VALUES (?1, ?2)",
-        params![run.id, request],
+        "INSERT INTO mode_workflows(run_id, request, logical_rounds) VALUES (?1, ?2, ?3)",
+        params![run.id, request, run.logical_rounds],
     )?;
     Ok(())
 }
@@ -75,6 +75,84 @@ pub(super) fn request(conn: &Connection, run_id: &str) -> Result<String> {
         [run_id],
         |row| row.get(0),
     )?)
+}
+
+/// Only an unresolved approval needs its preceding gate outcomes persisted.
+/// The gate log is audit history, not a cursor: retries and self-loops can
+/// legitimately produce multiple results for the same stage and gate index.
+pub(super) fn set_gate_results<T: Serialize>(
+    conn: &Connection,
+    run_id: &str,
+    results: Option<&T>,
+) -> Result<()> {
+    let value = results.map(serde_json::to_string).transpose()?;
+    if conn.execute(
+        "UPDATE mode_workflows SET gate_results_json=?2 WHERE run_id=?1",
+        params![run_id, value],
+    )? != 1
+    {
+        return Err(mode_error("MODE_WORKFLOW_MISSING"));
+    }
+    Ok(())
+}
+
+pub(super) fn take_gate_results<T: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    run_id: &str,
+) -> Result<T> {
+    let stored: Option<String> = conn.query_row(
+        "SELECT gate_results_json FROM mode_workflows WHERE run_id=?1",
+        [run_id],
+        |row| row.get(0),
+    )?;
+    let results =
+        serde_json::from_str(&stored.ok_or_else(|| mode_error("MODE_GATE_RESULTS_MISSING"))?)?;
+    set_gate_results::<()>(conn, run_id, None)?;
+    Ok(results)
+}
+
+/// Resolve the owning session's local tool root using the active transaction.
+/// Never fall back from an isolated worktree to its main checkout.
+pub(super) fn working_workspace(conn: &Connection, session_id: &str) -> Result<std::path::PathBuf> {
+    use std::path::Path;
+
+    type WorkspaceRow = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let (project, worktree, prefix, status): WorkspaceRow = conn.query_row(
+        "SELECT p.path, w.path, w.prefix, w.status
+           FROM sessions s LEFT JOIN projects p ON p.id=s.project_id
+           LEFT JOIN worktrees w ON w.session_id=s.id AND w.delegation_id IS NULL
+          WHERE s.id=?1 AND s.deleted_at IS NULL",
+        [session_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    if let (Some(root), Some(prefix), Some(status)) = (worktree, prefix, status) {
+        let root = Path::new(&root);
+        if matches!(status.as_str(), "creating" | "missing")
+            || Path::new(&prefix)
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || !crate::session_worktrees::remove::is_real_dir_chain(root, &prefix)
+        {
+            return Err(mode_error("MODE_ARTIFACT_WORKSPACE_UNAVAILABLE"));
+        }
+        return Ok(root.join(prefix));
+    }
+    if let Some(project) = project {
+        let root = Path::new(&project);
+        if root.is_absolute() {
+            return Ok(root.to_path_buf());
+        }
+        return Err(mode_error("MODE_ARTIFACT_WORKSPACE_UNAVAILABLE"));
+    }
+    conn.path()
+        .and_then(|path| Path::new(path).parent())
+        .and_then(|data_dir| crate::scratch::session_dir(data_dir, session_id))
+        .ok_or_else(|| mode_error("MODE_ARTIFACT_WORKSPACE_UNAVAILABLE"))
 }
 
 pub(super) fn require_start(
@@ -278,34 +356,47 @@ pub(super) fn record_rejection(
 pub(super) fn clear_decision(conn: &Connection, run_id: &str) -> Result<()> {
     clear_start(conn, run_id)?;
     clear_revision_context(conn, run_id)?;
+    set_gate_results::<()>(conn, run_id, None)?;
     conn.execute("UPDATE mode_workflow_artifacts SET decision='rejected' WHERE run_id=?1 AND decision='pending'", [run_id])?;
     Ok(())
 }
 
 pub(super) fn append_handoff(
     conn: &Connection,
-    run_id: &str,
+    run: &ModeRun,
     turn_id: &str,
-    round: i64,
     content: &str,
 ) -> Result<()> {
     if content.trim().is_empty() {
         return Ok(());
     }
+    let round = run.rounds_completed.saturating_add(1);
+    if run.logical_rounds {
+        // Keep one handoff for the round even if drafting took several model turns.
+        conn.execute(
+            "DELETE FROM mode_workflow_handoffs WHERE run_id=?1 AND round=?2 AND turn_id<>?3",
+            params![run.id, round, turn_id],
+        )?;
+    }
     conn.execute(
         "INSERT INTO mode_workflow_handoffs(run_id, turn_id, round, content) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(run_id, turn_id) DO NOTHING",
-        params![run_id, turn_id, round, tail(content, 8192)],
+        params![run.id, turn_id, round, tail(content, 8192)],
     )?;
     Ok(())
 }
 
-pub(super) fn history(conn: &Connection, run_id: &str) -> Result<Vec<String>> {
+pub(super) fn history(conn: &Connection, run: &ModeRun) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT content FROM (SELECT rowid, round, content FROM mode_workflow_handoffs WHERE run_id=?1 ORDER BY round DESC, rowid DESC LIMIT 8) ORDER BY round, rowid",
+        "SELECT content FROM (SELECT rowid, round, content FROM mode_workflow_handoffs
+         WHERE run_id=?1 AND (NOT ?2 OR round<=?3) ORDER BY round DESC, rowid DESC LIMIT 8)
+         ORDER BY round, rowid",
     )?;
     let items = stmt
-        .query_map([run_id], |row| row.get(0))?
+        .query_map(
+            params![run.id, run.logical_rounds, run.rounds_completed],
+            |row| row.get(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(items)
 }

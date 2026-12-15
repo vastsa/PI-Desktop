@@ -299,6 +299,7 @@ fn completion_report_cannot_override_control_claim_session_or_frozen_input() {
                     update(
                         &fx.db,
                         UpdateParams {
+                            acceptance: None,
                             session_id: run.session_id.clone(),
                             run_id: run.id.clone(),
                             expected_revision: run.revision,
@@ -459,6 +460,7 @@ fn completion_report_blocked_cannot_reset_budget_or_replace_snapshot_authority()
     let limited = update(
         &fx.db,
         UpdateParams {
+            acceptance: None,
             session_id: run.session_id.clone(),
             run_id: run.id.clone(),
             expected_revision: run.revision,

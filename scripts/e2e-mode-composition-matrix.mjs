@@ -33,7 +33,7 @@ function explicitBranches(stages) {
     const next = typeof stage.next === "string" ? { onPass: stage.next } : stage.next;
     return [id, { ...stage, next: {
       onPass: "finish", onInterrupt: "pause",
-      onUnmet: stage.gates?.length && !stage.repeat ? "wait" : "none",
+      onUnmet: stage.gates?.length ? "wait" : "none",
       ...next,
     } }];
   }));
@@ -101,23 +101,65 @@ function hostCase(label, exercise) {
   });
 }
 
+hostCase("R: a gated custom round survives another model turn and can change input mode while waiting", async ({ open, host, catalog }) => {
+  const f = await open({ draft: { ...review, next: { onUnmet: "wait" } } }, { artifacts: { scope } });
+  const incomplete = await f.settle({ tokens: 7 });
+  assert.equal(incomplete.run.roundsCompleted, 0);
+  assert.equal(incomplete.run.tokensUsed, 7);
+  await f.claim(incomplete.run, "user");
+  assert.equal((await f.complete({ scope: "# Decision\nSelect one option." })).status, "awaiting_approval");
+  const awaiting = await f.settle({ tokens: 5 });
+  assert.equal(awaiting.run.roundsCompleted, 0);
+  assert.equal(awaiting.run.tokensUsed, 12);
+  const source = stringify({ version, id: "second-mode", ui: { icon: "search", overlays: [] }, entry: "inspect", stages: explicitBranches({
+    inspect: { ...inspect, next: { onPass: { stage: "record", approval: "none" } } }, record: work,
+  }) });
+  await catalog.writeBundle("second-mode", { source, prompt: "", agents: {} });
+  const modeSnapshot = await catalog.snapshotFor("second-mode");
+  await host.call("session.configure", { id: f.key.sessionId, mode: "second-mode", modeSnapshot });
+  const openRun = (await host.call("modes.get", { sessionId: f.key.sessionId })).run;
+  assert.deepEqual(openRun.workflowDecision, awaiting.run.workflowDecision);
+  assert.equal(openRun.revision, awaiting.run.revision);
+  const approved = await f.resolve(openRun, "approve", 1);
+  assert.deepEqual([approved.run.state, approved.run.roundsCompleted], ["finished", 1]);
+});
+
+hostCase("R: history publishes one handoff only at the workflow boundary", async ({ open }) => {
+  const f = await open({
+    draft: { ...review, inputs: ["history"], output: ["artifact:scope", "history"], next: { onPass: "record", onUnmet: "wait" } },
+    record: { ...work, inputs: ["history"] },
+  }, { artifacts: { scope } });
+  const collecting = (await f.settle({ handoff: "Incomplete draft" })).run;
+  assert.equal(collecting.roundsCompleted, 0);
+  assert.deepEqual((await f.claim(collecting, "user")).workflowInputs, {});
+  await f.complete({ scope: ["# Decision", "Final draft."].join(String.fromCharCode(10)) });
+  const pending = (await f.settle()).run;
+  assert.equal(pending.roundsCompleted, 0);
+  const accepted = await f.resolve(pending, "approve", 1);
+  assert.equal(accepted.run.roundsCompleted, 1);
+  const entered = await f.claim(accepted.run, "approval");
+  assert.deepEqual(entered.workflowInputs, { history: ["Review result"] });
+  assert.equal((await f.settle()).run.roundsCompleted, 2);
+});
+
 // U: same gated inspect stage, two causes. A normal reply is *not* a submission.
 for (const submitted of [false, true]) {
-  for (const policy of ["wait", "repeat", "retry", "finish", "manual-triage"]) {
+  for (const policy of ["wait", "retry", "finish", "manual-triage"]) {
     hostCase(`U: ${submitted ? "failed require" : "no CompleteStage"} / ${policy}`, async ({ open, host }) => {
-      const onUnmet = { retry: "draft", finish: "finish", "manual-triage": { stage: "triage", approval: "manual" } }[policy];
-      const draft = { ...review, ...(policy === "repeat" && { repeat: "whileIncomplete" }), ...(onUnmet && { next: { onUnmet } }) };
+      const onUnmet = { wait: "wait", retry: "draft", finish: "finish", "manual-triage": { stage: "triage", approval: "manual" } }[policy];
+      const draft = { ...review, gates: [{ id: "headings", require: "scope" }, check("scope"), { approve: "scope" }],
+        next: { onUnmet: { headings: onUnmet, all: structuredClone(onUnmet) } } };
       const f = await open({ draft, ...(policy === "manual-triage" && { triage: { ...inspect, inputs: [] } }) }, { artifacts: { scope } });
       if (submitted) {
         const outcome = await f.complete({ scope: "No decision heading" });
-        assert.equal(outcome.status, { wait: "blocked", repeat: "blocked", retry: "goto", finish: "finished", "manual-triage": "awaiting_approval" }[policy]);
+        assert.equal(outcome.status, { wait: "blocked", retry: "goto", finish: "finished", "manual-triage": "awaiting_approval" }[policy]);
         assert.match(outcome.unmetReason ?? outcome.message, /missing headings: Decision/);
       }
       const settled = await f.settle();
-      const again = policy === "retry" || (policy === "repeat" && !submitted);
+      const again = policy === "retry";
       const run = settled.run;
       assert.equal(settled.continue, again);
-      assert.equal(run.roundsCompleted, 1);
+      assert.equal(run.roundsCompleted, Number(again || policy === "finish" || policy === "manual-triage"));
       assert.equal(run.state, again ? "running" : policy === "finish" ? "finished" : "waiting");
       assert.equal(run.stageId, policy === "manual-triage" ? "triage" : "draft");
       assert.equal(run.waitReason, run.state !== "waiting" ? undefined : policy === "manual-triage" ? "approval" : "turn_end");
@@ -150,19 +192,25 @@ for (const approval of ["none", "manual"]) {
     await assert.rejects(f.write("during-inspect"), { errorCode: "MODE_INSPECT_READ_ONLY" });
     const content = "# Decision\nRecord exactly this.\n";
     assert.equal((await f.complete({ scope: content })).status, "awaiting_approval");
-    const waiting = await f.settle({ handoff: "Not a declared history output" });
+    const waiting = await f.settle({ handoff: "Not a declared history output", tokens: 11 });
     assert.equal(waiting.continue, false);
+    assert.equal(waiting.run.roundsCompleted, 0, "An ended reply cannot settle a pending gate");
+    assert.equal(waiting.run.currentRound, 1);
+    assert.equal(waiting.run.tokensUsed, 11, "Model usage is settled independently");
     await f.claim(waiting.run, "host", false);
     let decision = await f.resolve(waiting.run, "approve", 1);
     assert.equal(decision.continue, approval === "none");
+    assert.equal(decision.run.roundsCompleted, 1, "Approval settles exactly one round before next");
     if (approval === "manual") {
       assert.deepEqual(decision.run.workflowDecision, { kind: "start", artifactId: "scope", artifactRevision: 1 });
       await f.claim(decision.run, "host", false);
       await assert.rejects(f.resolve(decision.run, "start"), { errorCode: "MODE_ARTIFACT_REVISION_CONFLICT" });
       decision = await f.resolve(decision.run, "start", 1);
       assert.equal(decision.continue, true);
+      assert.equal(decision.run.roundsCompleted, 1, "Manual Start does not count the preceding round twice");
     }
     const claim = await f.claim(decision.run, "approval");
+    assert.equal(claim.run.currentRound, 2);
     assert.deepEqual(claim.workflowInputs, { approved: { scope: { artifactId: "scope", revision: 1, content } } });
     // User approval of the *artifact* must not grant a tool or change the session to Auto.
     const toolCallId = "after-approval";
@@ -244,9 +292,9 @@ for (const output of ["reply", "artifact:notes"]) {
       { artifacts: { notes: { path: "notes/{runId}/working.md" } } });
     const settled = await f.settle();
     assert.equal(settled.continue, false);
-    assert.equal(settled.run.state, "waiting");
+    assert.equal(settled.run.state, output === "reply" ? "waiting" : "finished");
     assert.equal(settled.run.stageId, output === "reply" ? "record" : "draft");
-    assert.equal(settled.run.waitReason, output === "reply" ? "approval" : "turn_end");
+    assert.equal(settled.run.waitReason, output === "reply" ? "approval" : undefined);
     assert.deepEqual(settled.run.workflowDecision, output === "reply" ? { kind: "start" } : undefined);
   });
 }
@@ -254,8 +302,9 @@ for (const output of ["reply", "artifact:notes"]) {
 for (const [label, maxTurns, maxTokens] of [["turn cap", 2, null], ["token cap", null, 5], ["neither cap", null, null]]) {
   hostCase(`B: ${label} across stages`, async ({ open }) => {
     const f = await open({ draft: { ...inspect, output: ["reply", "history"], next: "record" },
-      record: { ...work, repeat: "whileIncomplete", inputs: ["objective", "history"] } },
-    { budget: { maxTurns, maxTokens }, objective: "fromRequest" });
+      record: { ...work, output: "artifact:result", gates: [check("result")],
+        next: {onUnmet: "record"}, inputs: ["objective", "history"] } },
+    { budget: { maxTurns, maxTokens }, objective: "fromRequest", artifacts: { result: {storage: "working"} } });
     assert.deepEqual([f.first.run.maxTurns, f.first.run.maxTokens], [maxTurns, maxTokens]);
     const moved = await f.settle({ tokens: 2, handoff: "Draft finding" });
     assert.equal(moved.continue, true);
@@ -270,7 +319,7 @@ for (const [label, maxTurns, maxTokens] of [["turn cap", 2, null], ["token cap",
     const next = await f.claim(repeated.run, "host", unlimited);
     if (unlimited) {
       assert.deepEqual(next.workflowInputs, claim.workflowInputs);
-      assert.equal((await f.complete()).status, "finished");
+      assert.equal((await f.complete({ result: "Verified" })).status, "finished");
       assert.equal((await f.settle()).run.roundsCompleted, 3);
     }
   });
@@ -318,7 +367,8 @@ hostCase("R: private resources in an inspect stage checking a seeded working fil
 for (const storage of ["working", "snapshot"]) for (const gate of ["require", "check"]) {
   hostCase(`V: ${gate} whitespace-only ${storage} output without headings`, async ({ open }) => {
     const item = storage === "working" ? { path: "notes/{runId}/draft.md" } : { storage, path: scope.path };
-    const f = await open({ draft: { ...inspect, output: "artifact:item", gates: [gate === "require" ? { require: "item" } : check("item")] } },
+    const f = await open({ draft: { ...inspect, output: "artifact:item", next: { onUnmet: "wait" },
+      gates: [gate === "require" ? { require: "item" } : check("item")] } },
       { artifacts: { item } });
     const evaluated = await f.complete({ item: " \n" });
     assert.equal(evaluated.status, gate === "require" ? "finished" : "blocked");
@@ -359,8 +409,109 @@ for (const reason of ["blocked", "error"]) {
     }
     const settled = await f.settle(reason === "blocked" ? {} : { outcome: "error", error: "Read interrupted" });
     assert.deepEqual([settled.continue, settled.run.state, settled.run.waitReason], [false, "waiting", reason]);
-    assert.equal(settled.run.roundsCompleted, reason === "blocked" ? 1 : 0);
+    assert.equal(settled.run.roundsCompleted, 0);
     assert.equal(settled.run.workflowDecision, undefined);
     await f.claim(settled.run, "host", false);
   });
 }
+
+hostCase("Ordered gates: approved snapshot and working output flow into a separately budgeted stage", async ({ open }) => {
+  const f = await open({
+    draft: { ...inspect, output: ["artifact:plan", "artifact:notes", "reply"], gates: [
+      { id: "format", check: { name: "check:nonempty", artifact: "notes" } },
+      { id: "review", approve: "plan" },
+    ], next: { onPass: { all: "work" }, onUnmet: { format: "draft", review: "draft" } } },
+    work: { ...work, inputs: ["request", "objective", { approved: "plan" }, { artifact: "notes" }],
+      objective: "approved:plan", budget: { maxTurns: 2 }, output: "artifact:proof",
+      gates: [{ id: "verified", check: { name: "check:nonempty", artifact: "proof" } }],
+      next: { onPass: "finish", onUnmet: "work" } },
+  }, { objective: "fromRequest", artifacts: { plan: { storage: "snapshot" }, notes: { storage: "working" }, proof: { storage: "working" } } });
+  for (const revision of [1, 2]) {
+    const plan = "# Approved scope " + revision;
+    assert.equal((await f.complete({ plan, notes: "Supporting text" })).status, "awaiting_approval");
+    const pending = await f.settle({ tokens: 3 });
+    assert.equal(pending.continue, false);
+    const decision = await f.resolve(pending.run, revision === 1 ? "reject" : "approve", revision);
+    const claim = await f.claim(decision.run, "approval");
+    if (revision === 1) {
+      assert.equal(claim.run.stageId, "draft");
+      assert.equal(claim.workflowInputs.approved, undefined);
+      continue;
+    }
+    assert.equal(claim.run.input, plan);
+    assert.equal(claim.workflowInputs.request, input);
+    assert.equal(claim.workflowInputs.objective, plan);
+    assert.equal(claim.workflowInputs.approved.plan.revision, 2);
+    assert.equal(claim.workflowInputs.artifacts.notes, "Supporting text");
+    assert.equal(claim.run.stageUsage.roundsCompleted, 0);
+    const retry = await f.settle({ tokens: 7 });
+    assert.equal(retry.continue, true);
+    const next = await f.claim(retry.run);
+    assert.equal(next.run.stageUsage.roundsCompleted, 1);
+    assert.equal(next.run.stageUsage.tokensUsed, 7);
+    assert.equal(next.run.stageUsage.arrival, "onUnmet");
+    assert.deepEqual(next.workflowInputs.approved, claim.workflowInputs.approved);
+    const last = await f.settle({ tokens: 5 });
+    assert.equal(last.continue, false);
+    assert.equal(last.run.state, "budget_exhausted");
+  }
+});
+
+hostCase("ID routes: a passing gate short-circuits; a mixed aggregate never follows all-failed", async ({ open }) => {
+  const f = await open({
+    draft: { ...inspect, output: "artifact:plan", gates: [
+      { id: "format", check: { name: "check:nonempty", artifact: "plan" } },
+      { id: "review", approve: "plan" },
+    ], next: { onPass: { all: "work" }, onUnmet: { all: "draft" } } },
+    work,
+  }, { artifacts: { plan: {storage: "snapshot"} } });
+  await f.complete({ plan: "Review this revision" });
+  const pending = await f.settle();
+  assert.equal(pending.run.workflowDecision.kind, "approval");
+  const mixed = await f.resolve(pending.run, "reject", 1);
+  assert.equal(mixed.continue, false);
+  assert.ok(["finished", "stopped"].includes(mixed.run.state));
+});
+
+hostCase("An individual pass routes before later approval without granting the snapshot", async ({ open }) => {
+  const f = await open({
+    draft: { ...inspect, output: "artifact:plan", gates: [
+      { id: "format", check: { name: "check:nonempty", artifact: "plan" } },
+      { id: "review", approve: "plan" },
+    ], next: { onPass: { format: "work" }, onUnmet: { all: "draft" } } },
+    work,
+  }, { artifacts: { plan: {storage: "snapshot"} } });
+  await f.complete({ plan: "Candidate" });
+  const settled = await f.settle();
+  assert.equal(settled.run.stageId, "work");
+  assert.equal(settled.run.workflowDecision, undefined);
+  assert.equal((await f.claim(settled.run)).workflowInputs.approved, undefined);
+});
+
+for (const decision of ["approve", "reject"]) {
+  hostCase("A failed check without an ID route still reaches approval: " + decision, async ({ open }) => {
+    const f = await open({ draft: { ...inspect, output: "artifact:scope",
+      gates: [{ id: "headings", require: "scope" }, { id: "review", approve: "scope" }],
+      next: { onPass: "work", onUnmet: { all: "draft" } } }, work }, { artifacts: { scope } });
+    assert.equal((await f.complete({ scope: "No required heading" })).status, "awaiting_approval");
+    const waiting = await f.settle();
+    assert.equal(waiting.continue, false);
+    const outcome = await f.resolve(waiting.run, decision, 1);
+    assert.equal(outcome.continue, decision === "reject");
+    assert.equal(outcome.run.state, decision === "reject" ? "running" : "finished");
+    assert.equal(outcome.run.stageId, "draft");
+  });
+}
+
+hostCase("Entry objective and inputs see the same seeded working file", async ({ open, modes, workspace }) => {
+  const template = "templates/scope.md";
+  const text = "# Delivery scope";
+  const dir = join(modes, "matrix-case");
+  await mkdir(join(dir, "templates"), { recursive: true });
+  await writeFile(join(dir, template), text);
+  const f = await open({ draft: { ...inspect, objective: "artifact:notes",
+    inputs: ["objective", "request", "artifact:notes"], output: "reply" } },
+  { artifacts: { notes: { storage: "working", template } } });
+  assert.deepEqual(f.first.workflowInputs, { objective: text, request: input, artifacts: { notes: text } });
+  assert.equal(await readFile(join(workspace, f.first.run.artifactPaths.notes), "utf8"), text);
+});

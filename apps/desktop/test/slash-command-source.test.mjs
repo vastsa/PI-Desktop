@@ -27,6 +27,7 @@ const { parseSlashSubmission, resolveSlashDispatch } = await load(
 const { api } = await load("../src/lib/api.ts");
 const { useAppStore } = await load("../src/stores/app-store.ts");
 const { useComposerSubmit } = await load("../src/features/chat/composer/hooks/useComposerSubmit.ts");
+const { useModesStore } = await load("../src/features/modes/modes-store.ts");
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -284,3 +285,94 @@ test("a remote session's menu leaves out the local-only visualize skill", async 
     ["compact", "skill:mine"],
   );
 });
+
+for (const text of ["/goal-mode", "/goal-mode Check A"]) {
+  test(`${text} does not configure or dispatch after a session switch during command lookup`, async t => {
+    const initial = useAppStore.getState();
+    t.after(() => useAppStore.setState(initial));
+    const initialModes = useModesStore.getState();
+    useModesStore.setState({ catalog: { modes: [{ id: "goal", available: true, enabled: true }], diagnostics: [] } });
+    t.after(() => useModesStore.setState(initialModes));
+    const entered = Promise.withResolvers();
+    const source = Promise.withResolvers();
+    const a = { id: "mode-a", title: "A", mode: "agent", thinkingLevel: "high" };
+    const b = { ...a, id: "mode-b", title: "B" };
+    useWorkspace(`/mode-scope-${text.length}`);
+    useAppStore.setState({ activeSessionId: a.id, sessions: [a, b] });
+    const writes = t.mock.method(api, "configureSession", async (id, config) => ({ session: { id, ...config } }));
+    const sends = t.mock.fn(async () => true);
+    const clears = t.mock.fn();
+    const { submit } = useComposerSubmit({
+      value: text, draftKey: a.id, activeSessionId: a.id, modelReady: true,
+      sendBlocked: false, invalidateComposerTransforms() {}, pasting: false,
+      activeFileReferences: [], showToast: assert.fail, sendPrompt: sends,
+      draft: { ref: { current: null }, draftRevision: () => 1,
+        draftSnapshot: value => ({ text: value, fileReferences: [] }), clearDraftForKey: clears },
+    });
+    await withCommandSource(() => { entered.resolve(); return source.promise; }, async () => {
+      const pending = submit();
+      await entered.promise;
+      useAppStore.setState({ activeSessionId: b.id });
+      // Returning to the same chat before the read finishes does not re-arm it.
+      if (text.includes("Check A")) useAppStore.setState({ activeSessionId: a.id });
+      source.resolve({ commands: [{ name: "goal-mode", kind: "builtin", title: "Goal", id: "builtin.mode.goal" }] });
+      await pending;
+    });
+    assert.equal(writes.mock.callCount(), 0);
+    assert.equal(sends.mock.callCount(), 0);
+    assert.equal(clears.mock.callCount(), 0);
+  });
+}
+
+for (const result of ["accepted", "switched during write", "rejected"]) {
+  test(`/goal-mode with input binds its write and send to one session: ${result}`, async t => {
+    const initial = useAppStore.getState();
+    const initialModes = useModesStore.getState();
+    t.after(() => { useAppStore.setState(initial); useModesStore.setState(initialModes); });
+    useModesStore.setState({ catalog: { modes: [{ id: "goal", available: true, enabled: true }], diagnostics: [] } });
+    const a = { id: "write-a", title: "A", mode: "agent", thinkingLevel: "high" };
+    const b = { ...a, id: "write-b", title: "B" };
+    const entered = Promise.withResolvers();
+    const confirmed = Promise.withResolvers();
+    const writes = t.mock.method(api, "configureSession", (id, fields) => {
+      if (fields.mode === "agent") return Promise.resolve({ session: { ...a, ...fields } });
+      entered.resolve([id, fields.mode]);
+      return confirmed.promise;
+    });
+    const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+    const clears = t.mock.fn();
+    const toasts = t.mock.fn();
+    useWorkspace(`/mode-ack-${result}`);
+    useAppStore.setState({ activeSessionId: a.id, sessions: [a, b], runningSessions: {}, isRunning: false, rememberModel() {} });
+    const { submit } = useComposerSubmit({
+      value: "/goal-mode Check A", draftKey: a.id, activeSessionId: a.id, modelReady: true,
+      sendBlocked: false, invalidateComposerTransforms() {}, pasting: false,
+      activeFileReferences: [], showToast: toasts, sendPrompt: useAppStore.getState().sendPrompt,
+      draft: { ref: { current: null }, draftRevision: () => 1,
+        draftSnapshot: value => ({ text: value, fileReferences: [] }), clearDraftForKey: clears },
+    });
+    await withCommandSource(async () => ({ commands: [
+      { name: "goal-mode", kind: "builtin", title: "Goal", id: "builtin.mode.goal" },
+    ] }), async () => {
+      const starting = submit();
+      assert.deepEqual(await Promise.race([entered.promise, starting.then(() => null)]), [a.id, "goal"]);
+      assert.equal(prompts.mock.callCount(), 0);
+      if (result === "switched during write") useAppStore.setState({ activeSessionId: b.id });
+      if (result === "rejected") confirmed.reject(new Error("Goal refused"));
+      else confirmed.resolve({ session: { ...a, mode: "goal" } });
+      await starting;
+    });
+    assert.equal(writes.mock.callCount(), 1);
+    if (result === "accepted") {
+      assert.equal(prompts.mock.callCount(), 1);
+      const { sessionId, content, startGoal } = prompts.mock.calls[0].arguments[0];
+      assert.deepEqual({ sessionId, content, startGoal }, { sessionId: a.id, content: "Check A", startGoal: true });
+      assert.equal(clears.mock.callCount(), 1);
+    } else {
+      assert.equal(prompts.mock.callCount(), 0);
+      assert.equal(clears.mock.callCount(), 0);
+      assert.equal(toasts.mock.callCount(), result === "rejected" ? 1 : 0);
+    }
+    assert.equal(useAppStore.getState().sessions.find(row => row.id === b.id).mode, "agent");
+  });
+}

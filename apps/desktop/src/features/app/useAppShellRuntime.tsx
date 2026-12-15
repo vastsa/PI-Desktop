@@ -711,7 +711,10 @@ export function useAppShellRuntime() {
       useAppStore.getState().applyTodosChanged(snapshot),
     );
     // Host-pushed toasts (plugin runtime etc.) are informational.
-    const offToast = api.onToast((message) => showToast(message));
+    const offToast = api.onToast((message) => {
+      if (typeof message === "string") showToast(message);
+      else showToast(t("modes.run.queueModeUnavailable", message), { variant: "warning" });
+    });
     const offNotificationSound = api.onNotificationSound(playNotificationChime);
     // The first plaintext hop to an endpoint the user typed. The shell owns the
     // wording, and recording `insecureNoticeAcknowledged` keeps it to once; a

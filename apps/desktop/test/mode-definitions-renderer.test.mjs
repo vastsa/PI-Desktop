@@ -178,7 +178,7 @@ test("a model-reported blocker uses the existing blocked label and requires expl
 test("a run edit sends only what changed and rejects an empty objective or an out-of-range budget", () => {
   const run = { ...RUN, input: "ship it", maxTurns: 20, maxTokens: null };
   const draft = runModel.modeRunDraft(run);
-  assert.deepEqual(draft, { input: "ship it", maxTurns: "20", maxTokens: "" });
+  assert.deepEqual(draft, { input: "ship it", acceptance: undefined, maxTurns: "20", maxTokens: "" });
   assert.equal(runModel.modeUpdateRequest(run, draft), null, "nothing changed");
   assert.deepEqual(runModel.modeUpdateRequest(run, { ...draft, input: "  ship it with docs " }), {
     sessionId: "session-1",

@@ -11,7 +11,10 @@ import { trustedExtensionCommandName, type Mode } from "@pi-desktop/shared";
  * composer "/" dispatch (D123). Builtin ids run app actions locally; other
  * ids round-trip to the plugin runtime via commandPalette/execute.
  */
-export async function runPaletteCommand(commandId: string): Promise<void> {
+export async function runPaletteCommand(commandId: string, composer?: {
+  sessionId: string | null;
+  withPrompt: boolean;
+}): Promise<void> {
   const store = useAppStore.getState();
   switch (commandId) {
     case "builtin.session.new":
@@ -31,17 +34,23 @@ export async function runPaletteCommand(commandId: string): Promise<void> {
         : commandId.endsWith("goal")
           ? "goal"
           : "agent";
+      if (composer && (store.activeSessionId ?? null) !== composer.sessionId) return;
       if (!canInvokeMode(useModesStore.getState().catalog, mode)) throw new Error(i18n.t("modes.picker.unavailable"));
       const activeSession = store.activeSessionId
         ? store.sessions.find((session) => session.id === store.activeSessionId)
         : undefined;
-      if (activeSession) {
+      if (store.activeSessionId) {
+        if (!activeSession) throw new Error(i18n.t("errors.noActiveSession"));
         await store.configureActiveSession({
           mode,
           providerId: activeSession.providerId,
           modelId: activeSession.modelId,
           thinkingLevel: activeSession.thinkingLevel,
-        });
+        }, { confirmMode: Boolean(composer) });
+      } else if (composer?.withPrompt) {
+        // The mode prefix belongs to this draft, including when it is the
+        // first prompt; it must not override another session or global defaults.
+        useAppStore.setState({ draftConfiguration: { ...store.draftConfiguration, mode } });
       } else if (store.settings) {
         // Keep the command useful from the empty home, where no session has
         // been created yet. The next session will inherit this default.

@@ -59,7 +59,6 @@ import { useComposerTransforms } from "../features/chat/composer/hooks/useCompos
 import { ComposerInput } from "../features/chat/composer/ComposerInput";
 import { useComposerModelMenu } from "../features/chat/composer/hooks/useComposerModelMenu";
 import { useModesStore } from "../features/modes/modes-store";
-import { usePlanHandoffs } from "../features/modes/plan-handoff";
 import { canInvokeMode } from "../features/modes/mode-picker-model";
 import { useVoiceInput } from "../features/voice/useVoiceInput";
 import { ComposerToolbar } from "../features/chat/composer/ComposerToolbar";
@@ -380,15 +379,15 @@ export function Composer({
 
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const draftConfiguration = useAppStore((s) => s.draftConfiguration);
-  const mode: Mode = activeSession
+  const pendingMode = useAppStore((s) => activeSessionId ? s.pendingSessionModes[activeSessionId] : undefined);
+  const mode: Mode = pendingMode ?? (activeSession
     ? activeSession.mode
-    : (draftConfiguration?.mode ?? settings?.defaultMode ?? "agent");
+    : (draftConfiguration?.mode ?? settings?.defaultMode ?? "agent"));
   const modeAllowed = useModesStore((s) => canInvokeMode(s.catalog, mode));
-  const planHandoff = usePlanHandoffs((pending) => Boolean(activeSessionId && pending[activeSessionId]));
-  const sendBlocked = planHandoff || inputBlocked || !modeAllowed || (Boolean(revisionPlan) && isRunning);
+  const sendBlocked = inputBlocked || !modeAllowed || (Boolean(revisionPlan) && isRunning);
   // Only the builtin Plan negotiates a proposal; Goal runs as a staged mode.
   const planningLive =
-    isRunning && planningState === "planning" && mode === "plan";
+    !pendingMode && isRunning && planningState === "planning" && mode === "plan";
   // Permission mode (D115/D132): inherited sessions still resolve through the
   // global setting, but the composer presents only the effective mode.
   const globalPermissionMode: PermissionMode =
@@ -658,6 +657,7 @@ export function Composer({
             t={t}
             mode={mode}
             planningLive={planningLive}
+            modePending={pendingMode !== undefined}
             providerId={provider?.id}
             modelId={modelId}
             thinkingLevel={thinkingLevel}

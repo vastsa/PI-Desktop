@@ -5,7 +5,7 @@ use super::{
     Origin, ResolveAction, RunState, TurnOutcome,
 };
 use crate::mode_runs::{
-    deferred, interrupt_stage,
+    deferred, goal_acceptance, interrupt_stage,
     model::{ContinueResult, WaitReason},
     snapshot, start_goal,
     tests::{definition, mode_row},
@@ -196,8 +196,18 @@ fn goal(fx: &Fixture, on_interrupt: &str) -> ModeRun {
 fn goal_interrupt_pauses_in_place_and_cancels_any_scheduled_resume() {
     for scheduled in [false, true] {
         let fx = fixture();
-        let mut run = goal(&fx, "pause");
-        let sid = run.session_id.clone();
+        let run = goal(&fx, "pause");
+        let sid = &run.session_id;
+        let mut run = goal_acceptance::initialize(
+            &fx.db,
+            goal_acceptance::InitializeParams {
+                session_id: sid.clone(),
+                run_id: run.id,
+                turn_id: "goal-turn".into(),
+                acceptance: "- Keep my acceptance".into(),
+            },
+        )
+        .unwrap();
         if scheduled {
             run = deferred::checkpoint(
                 &fx.db,
@@ -222,6 +232,10 @@ fn goal_interrupt_pauses_in_place_and_cancels_any_scheduled_resume() {
         assert_eq!(paused.run.rounds_completed, run.rounds_completed);
         assert_eq!(paused.run.tokens_used, run.tokens_used);
         assert_eq!(paused.run.active_turn_id, run.active_turn_id);
+        assert_eq!(
+            paused.run.wire()["details"]["acceptance"],
+            "- Keep my acceptance"
+        );
         assert!(deferred::due_at(fx.db.conn(), &run.id).unwrap().is_none());
         let settled = settle(&fx, &paused.run, "goal-turn", TurnOutcome::Aborted);
         assert_eq!(settled.run.state, RunState::Paused);

@@ -95,6 +95,7 @@ export type StartupDependencies = {
    */
   isSessionBusy: (sessionId: string) => boolean;
   queuedTurnDisposition: NonNullable<Parameters<typeof createAgentHostBridge>[0]["queuedTurnDisposition"]>;
+  assertQueuedModeAvailable: NonNullable<Parameters<typeof createAgentHostBridge>[0]["assertQueuedModeAvailable"]>;
   getHost: () => HostProcess | null;
   getMainWindow: () => BrowserWindow | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -294,6 +295,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       getHost,
       isSessionBusy,
       queuedTurnDisposition: deps.queuedTurnDisposition,
+      assertQueuedModeAvailable: deps.assertQueuedModeAvailable,
+      onQueuedTurnSkipped: ({ sessionId, sessionTitle, modeId }) => {
+        sendToRenderer(IPC.event.toast, { kind: "queueModeUnavailable", session: sessionTitle?.trim() || sessionId, mode: modeId });
+      },
       onQueueChange: (event) => {
         sendToRenderer(IPC.event.agentQueueChanged, event);
         deps.onSessionQueueChange?.();

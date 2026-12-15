@@ -2291,6 +2291,20 @@ the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
 
+### Stage budgets and ordered gate verdicts (schema 42)
+
+The Host backs up v41 before adding nullable stage accounting to `mode_runs`
+and pending gate results to `mode_workflows`. Only new ordered compositions
+populate these fields. An upgrade never reconstructs old stage usage or
+changes an existing decision. Restore the pre-upgrade backup before downgrading.
+
+### Composed workflow round accounting (schema 41)
+
+The backed-up upgrade adds an accounting-policy marker to the workflow table.
+An existing row retains its historical counters and decisions. New composed
+runs count the workflow boundary separately from settling model turns and
+recording their usage. Staged decisions and the counters remain Host-owned.
+
 ### Composed mode snapshots, decisions and Goal checkpoints (schema 39)
 
 The transactional schema 39 upgrade backs up the starting database before
@@ -2306,7 +2320,9 @@ The migration widens `mode_gate_results.action` to include `approve` and
 `check`, preserving existing rows, IDs and evidence. It does not rewrite
 legacy runs, snapshots, sessions or Plan approvals. Fresh databases use the
 same schema; startup retains pending decisions but does not replay claims.
-Older Host binaries reject schema 39. Use the compatible backup to roll back;
+Schema 40 adds `acceptance` (bounded to 8,000 UTF-8 bytes) and `acceptance_init_turn_id` to `mode_workflows`. A newly created objective can use its initial claim to set acceptance once. Upgrade leaves both fields null for existing runs; user edits can set acceptance without reopening model initialization.
+
+Older Host binaries reject newer schema versions. Use the compatible backup to roll back;
 do not manually lower the version marker. See [composed modes](mode-composition.md).
 
 ### Single executing run with a parked Goal

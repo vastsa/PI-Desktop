@@ -68,9 +68,12 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [confirmControl, setConfirmControl] = useState<"stop" | "remove" | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [panel, setPanel] = useState<"edit" | "details" | null>(null);
+  const editing = panel === "edit";
+  const detailsOpen = panel === "details";
+  const hasAcceptance = run.composition?.objective === true;
   const detailsLabel = t(run.composition?.objective === false ? "modes.run.request" : "modes.run.objective");
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsToggle = hasAcceptance ? t(detailsOpen ? "goalBar.collapse" : "goalBar.expand") : detailsLabel;
   const detailsId = useId();
   const stateKey = modeRunStateKey(run);
   const controls = modeRunControls(run);
@@ -117,7 +120,7 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
   const resolve = (action: ModeResolveAction, feedback?: string) => act(() => modesApi.resolveRun({
     ...modeResolveRequest(run, action), ...(feedback === undefined ? {} : { feedback }),
   }));
-  const update = (request: ModeUpdateRequest) => act(() => modesApi.updateRun(request), () => setEditing(false));
+  const update = (request: ModeUpdateRequest) => act(() => modesApi.updateRun(request), () => setPanel(null));
 
   return <>
     {showStatus ? <section
@@ -187,9 +190,9 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
                 <Play size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
-            {controls.edit && (multiRound || objectiveEditable) && !editing && !needsBudget ? (
+            {controls.edit && (multiRound || objectiveEditable || hasAcceptance) && !editing && !needsBudget ? (
               <TooltipButton className="icon-btn icon-btn-square" tooltip={t("modes.run.edit")} disabled={busy}
-                onClick={() => { setDetailsOpen(true); setEditing(true); }}>
+                onClick={() => setPanel("edit")}>
                 <Pencil size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
@@ -203,8 +206,9 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
                 <Trash2 size={14} aria-hidden="true" />
               </TooltipButton>
             ) : null}
-            <TooltipButton className="icon-btn icon-btn-square mode-details-toggle" tooltip={detailsLabel}
-              aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>
+            <TooltipButton className="icon-btn icon-btn-square mode-details-toggle" tooltip={detailsToggle}
+              aria-expanded={detailsOpen} aria-controls={detailsOpen ? detailsId : undefined}
+              onClick={() => setPanel(detailsOpen ? null : "details")}>
               <Ellipsis size={16} aria-hidden="true" />
             </TooltipButton>
           </>
@@ -214,27 +218,32 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
         <div className="mode-run-details" id={detailsId} role="region" aria-label={detailsLabel} tabIndex={0}>
           <strong>{detailsLabel}</strong>
           <p>{run.input}</p>
-          {run.details?.gates.length ? <>
+          {hasAcceptance ? <div className="mode-run-acceptance">
             <strong>{t("goalBar.acceptance")}</strong>
-            <ul>
-              {run.details.gates.map((gate, index) => (
-                <li key={`${index}:${gate.artifactId}`}>
-                  <code>{gate.check ?? gate.kind}</code> · {gate.artifactId}
-                  {gate.headings.length ? ` · ${gate.headings.join(" · ")}` : null}
-                </li>
-              ))}
-            </ul>
-          </> : null}
-          {run.details?.multiRound ? <dl className="goal-bar-facts">
+            <p className={run.details?.acceptance ? undefined : "mode-run-details-empty"}>
+              {run.details?.acceptance || t("goalBar.noAcceptance")}
+            </p>
+          </div> : null}
+          {run.details?.multiRound ? <dl className="goal-bar-facts mode-run-budget-details">
             <div className="goal-bar-fact"><dt>{t("goalBar.maxTurns")}</dt><dd>{run.maxTurns ?? t("goalBar.unlimited")}</dd></div>
             <div className="goal-bar-fact"><dt>{t("goalBar.maxTokens")}</dt><dd>{run.maxTokens ?? t("goalBar.unlimited")}</dd></div>
-            <div className="goal-bar-fact"><dt>{t("goalBar.usage")}</dt><dd>{t("modes.run.rounds", rounds)} · {t("goalBar.tokensUsed", { used: run.tokensUsed })}</dd></div>
+            <div className="goal-bar-fact mode-run-usage"><dt>{t("goalBar.usage")}</dt><dd>{t("modes.run.rounds", rounds)} · {t("goalBar.tokensUsed", { used: run.tokensUsed })}</dd></div>
           </dl> : null}
+          {run.stageUsage && (run.stageUsage.maxTurns !== null || run.stageUsage.maxTokens !== null) ? (
+            <dl className="goal-bar-facts mode-run-budget-details">
+              <div className="goal-bar-fact"><dt>{t("modes.run.stage")}</dt><dd>{run.stageId}</dd></div>
+              <div className="goal-bar-fact"><dt>{t("goalBar.maxTurns")}</dt><dd>{run.stageUsage.maxTurns ?? t("goalBar.unlimited")}</dd></div>
+              <div className="goal-bar-fact"><dt>{t("goalBar.maxTokens")}</dt><dd>{run.stageUsage.maxTokens ?? t("goalBar.unlimited")}</dd></div>
+              <div className="goal-bar-fact mode-run-usage"><dt>{t("goalBar.usage")}</dt>
+                <dd>{t("modes.run.rounds", modeRunRounds(run.stageUsage))} · {t("goalBar.tokensUsed", { used: run.stageUsage.tokensUsed })}</dd>
+              </div>
+            </dl>
+          ) : null}
         </div>
       ) : null}
-      {editing && !needsBudget && (multiRound || objectiveEditable) ? (
+      {editing && !needsBudget && (multiRound || objectiveEditable || hasAcceptance) ? (
         <ModeRunEditForm run={run} busy={busy} budgetOnly={!objectiveEditable} showBudget={multiRound}
-          onSave={(request) => void update(request)} onCancel={() => setEditing(false)} />
+          showAcceptance={hasAcceptance} onSave={(request) => void update(request)} onCancel={() => setPanel(null)} />
       ) : null}
     </section> : null}
     {decision ? <section data-testid="mode-decision-card" data-kind={decision.kind} aria-labelledby={headingId} aria-busy={busy}>
@@ -244,16 +253,22 @@ export function ModeRunStatusPanel({ run }: { run: ModeRun }) {
             ? t("modes.run.reviewArtifact", { revision: decision.artifactRevision })
             : t("modes.run.waitingStart")}</h3>
           <span className="mode-run-stage">{t("modes.run.stage")}: {run.stageId}</span>
+          {run.currentRound != null && (
+            <span className="mode-run-stage">{t("modes.run.roundCurrent", { current: run.currentRound })}</span>
+          )}
         </header>
+        {decision.kind === "start" && run.lastError === "MODE_INTERLUDE_INTERRUPTED" ? (
+          <p role="status">{t("modes.run.queueReplyInterrupted")}</p>
+        ) : null}
         {decision.kind === "approval" ? (
           <ModeArtifactReview key={JSON.stringify([run.sessionId, run.id, decision.artifactId, decision.artifactRevision])}
             run={run} approval={decision} busy={busy} onApprove={() => void resolve("approve")}
             onReject={(feedback) => void resolve("reject", feedback)} />
         ) : needsBudget ? <>
           <p role="status">{t("modes.run.startBudgetExhausted")}</p>
-          <Button size="sm" disabled={busy || editing} onClick={() => setEditing(true)}>{t("modes.run.adjustBudget")}</Button>
+          <Button size="sm" disabled={busy || editing} onClick={() => setPanel("edit")}>{t("modes.run.adjustBudget")}</Button>
           <Button size="sm" disabled={busy} onClick={() => void control("stop")}>{t("modes.run.abandon")}</Button>
-          {editing && <ModeRunEditForm budgetOnly run={run} busy={busy} onSave={(request) => void update(request)} onCancel={() => setEditing(false)} />}
+          {editing && <ModeRunEditForm budgetOnly run={run} busy={busy} onSave={(request) => void update(request)} onCancel={() => setPanel(null)} />}
         </> : (
           <Button size="sm" variant="primary" disabled={busy || Boolean(run.activeTurnId)} onClick={() => void resolve("start")}>
             {decision.artifactRevision === undefined ? t("modes.run.startWork")

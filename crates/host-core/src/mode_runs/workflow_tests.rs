@@ -439,7 +439,7 @@ fn composed_plan_entry_transfers_only_the_live_claim_and_preserves_the_request()
     // Main may still hold the retired run ID if the notification was delayed.
     let settled = settle(&fx, &agent, &turn, TurnOutcome::Completed);
     assert_eq!(settled.run.id, draft.run.id);
-    assert_eq!(settled.run.rounds_completed, 1);
+    assert_eq!(settled.run.rounds_completed, 0);
     assert!(!settled.continue_run);
     assert!(!settle(&fx, &draft.run, &turn, TurnOutcome::Completed).changed);
     assert!(!settle(&fx, &agent, &turn, TurnOutcome::Completed).changed);
@@ -458,78 +458,8 @@ fn append_draft_thread(fx: &Fixture, sid: &str, turn: &str) {
     }
 }
 
-#[test]
-fn truncate_from_preserves_the_thread_and_run_at_approval_and_manual_start() {
-    let fx = fixture();
-    let sid = configure_recipe(&fx, &plan());
-    let turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
-    let draft = start_run(&fx, &sid, &turn).run;
-    append_draft_thread(&fx, &sid, &turn);
-    let proposed = submit(&fx, &draft, &turn, &[("plan", "Reviewed scope.")]).run;
-    let messages = || {
-        let session = sessions::get_session(&fx.db, &sid).unwrap().unwrap();
-        json!(session.messages)
-    };
-    let original = messages();
-    assert_eq!(original.as_array().unwrap().len(), 2);
-    let assert_refused = |run: &ModeRun, kind: &str| {
-        assert_eq!(run.wire()["workflowDecision"]["kind"], kind);
-        for (id, count) in [(Some("u1"), None), (None, Some(0))] {
-            let error = sessions::truncate_from(&fx.db, &sid, id, count).unwrap_err();
-            assert!(error.to_string().starts_with("MODE_CLAIM_REJECTED:"));
-            assert_eq!(messages(), original);
-            assert!(sessions::list_message_revisions(&fx.db, &sid, "u1")
-                .unwrap()
-                .is_empty());
-            assert_eq!(open_run(&fx.db, &sid).unwrap().unwrap().wire(), run.wire());
-        }
-    };
-    assert_refused(&proposed, "approval");
-    assert!(
-        sessions::running_turn(&fx.db, &sid).unwrap(),
-        "must not abort the submitting turn"
-    );
-    sessions::end_turn(&fx.db, &turn, "completed", None, None, false).unwrap();
-    let waiting = settle(&fx, &proposed, &turn, TurnOutcome::Completed).run;
-    assert_refused(&waiting, "approval");
-    let approved = decide(&fx, &waiting, Some(1), ResolveAction::Approve)
-        .unwrap()
-        .run;
-    assert_refused(&approved, "start");
-
-    // Same composed run, no outstanding decision: a rewrite is legitimate.
-    let started = decide(&fx, &approved, Some(1), ResolveAction::Start).unwrap();
-    assert!(started.run.workflow_decision.is_none());
-    let cut = sessions::truncate_from(&fx.db, &sid, Some("u1"), None).unwrap();
-    assert_eq!((cut.kept_count, cut.discarded_count), (0, 2));
-    assert_eq!(cut.revision.unwrap().revision_count, 2);
-    assert!(claim(&fx, &started.run, "replacement", Origin::User).claimed);
-}
-
-#[test]
-fn truncate_from_still_archives_a_legacy_ask_gate_thread() {
-    let fx = fixture();
-    let recipe = super::tests::definition(
-        "review",
-        "contract",
-        json!([{ "id": "draft", "permission": "contract", "exit": [{ "kind": "ask" }] }]),
-    );
-    let sid = configure_recipe(&fx, &recipe);
-    let turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
-    let draft = start_run(&fx, &sid, &turn).run;
-    append_draft_thread(&fx, &sid, &turn);
-    let asked = super::tests::complete(&fx, &draft, &turn, None).unwrap();
-    sessions::end_turn(&fx.db, &turn, "completed", None, None, false).unwrap();
-    let waiting = settle(&fx, &asked.run, &turn, TurnOutcome::Completed).run;
-    assert_eq!(waiting.wire()["waitReason"], "approval");
-    assert!(waiting.workflow_decision.is_none());
-    let cut = sessions::truncate_from(&fx.db, &sid, Some("u1"), None).unwrap();
-    assert_eq!((cut.kept_count, cut.discarded_count), (0, 2));
-    assert_eq!(cut.revision.unwrap().active_revision, 2);
-    let revisions = sessions::list_message_revisions(&fx.db, &sid, "u1").unwrap();
-    assert_eq!(revisions.len(), 1);
-    assert!(claim(&fx, &waiting, "replacement", Origin::User).claimed);
-}
+#[path = "workflow_history_tests.rs"]
+mod history;
 
 #[test]
 fn restart_retains_an_unsettled_review_but_stale_tools_and_expired_approval_fail_closed() {
@@ -589,6 +519,7 @@ fn host_gates_retry_in_the_same_run_with_frozen_request_and_handoff() {
     let edited = update(
         &fx.db,
         UpdateParams {
+            acceptance: None,
             session_id: sid.clone(),
             run_id: next.run.id.clone(),
             expected_revision: next.run.revision,

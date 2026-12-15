@@ -24,7 +24,8 @@ export function modeOverlayVisibility(run: Pick<ModeRun, "state" | "composition"
   };
 }
 
-export function modeMeterRound(run: Pick<ModeRun, "state" | "activeTurnId" | "roundsCompleted">): number {
+export function modeMeterRound(run: Pick<ModeRun, "state" | "activeTurnId" | "roundsCompleted" | "currentRound">): number {
+  if (run.currentRound !== undefined) return run.currentRound ?? run.roundsCompleted;
   return run.roundsCompleted + (run.state === "running" && run.activeTurnId ? 1 : 0);
 }
 
@@ -127,10 +128,10 @@ export function modeBudgetFieldText(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
-export type ModeRunDraft = { input: string; maxTurns: string; maxTokens: string };
+export type ModeRunDraft = { input: string; acceptance?: string; maxTurns: string; maxTokens: string };
 
-export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxTokens">): ModeRunDraft {
-  return { input: run.input, maxTurns: modeBudgetFieldText(run.maxTurns), maxTokens: modeBudgetFieldText(run.maxTokens) };
+export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxTokens" | "details">): ModeRunDraft {
+  return { input: run.input, acceptance: run.details?.acceptance, maxTurns: modeBudgetFieldText(run.maxTurns), maxTokens: modeBudgetFieldText(run.maxTokens) };
 }
 
 /**
@@ -139,7 +140,7 @@ export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxToken
  * and `null` when nothing changed.
  */
 export function modeUpdateRequest(run: ModeRun, draft: ModeRunDraft,
-  { editObjective = true, editBudget = true }: { editObjective?: boolean; editBudget?: boolean } = {}
+  { editObjective = true, editBudget = true, editAcceptance = false }: { editObjective?: boolean; editBudget?: boolean; editAcceptance?: boolean } = {}
 ): ModeUpdateRequest | "invalid" | null {
   const input = draft.input.trim();
   const maxTurns = editBudget ? parseModeBudgetField(draft.maxTurns, "maxTurns") : run.maxTurns;
@@ -147,8 +148,13 @@ export function modeUpdateRequest(run: ModeRun, draft: ModeRunDraft,
   if ((editObjective && !input) || maxTurns === undefined || maxTokens === undefined) return "invalid";
   const request: ModeUpdateRequest = { sessionId: run.sessionId, runId: run.id, expectedRevision: run.revision };
   if (editObjective && input !== run.input) request.input = input;
+  if (editAcceptance && draft.acceptance !== undefined) {
+    const acceptance = draft.acceptance.trim();
+    if (acceptance.includes("\0") || new TextEncoder().encode(acceptance).length > 8_000) return "invalid";
+    if (acceptance !== run.details?.acceptance) request.acceptance = acceptance;
+  }
   if (maxTurns !== run.maxTurns || maxTokens !== run.maxTokens) request.budget = { maxTurns, maxTokens };
-  return request.input === undefined && request.budget === undefined ? null : request;
+  return request.input === undefined && request.acceptance === undefined && request.budget === undefined ? null : request;
 }
 
 /** `roundsCompleted / maxTurns`, with ∞ for an unlimited budget. */

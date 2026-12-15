@@ -105,6 +105,11 @@ app.whenReady().then(async () => {
         await click(key);
         if (key === "edit") fs.writeFileSync(path.join(__dirname, language + "-" + width + "-objective.png"), (await window.webContents.capturePage()).toPNG());
       }
+      await click("edit");
+      await call("enterAcceptance");
+      await click("save");
+      await click("objective");
+      await click("objective");
       await call("clockStart");
       await click("pause");
       await call("frozen");

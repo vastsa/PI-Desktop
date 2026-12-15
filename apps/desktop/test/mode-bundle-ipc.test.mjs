@@ -97,6 +97,108 @@ test("the bundle read channel returns the map and every document it names", asyn
   }
 });
 
+test("unreadable or oversized managed documents block every save without changing the bundle", async (t) => {
+  for (const [reference, breakFile, repair] of [
+    ["prompts/orchestrator.md", (path) => writeFile(path, "x".repeat(32_769)), PROMPT],
+    ["agents/oracle.agent.md", async (path) => { await rm(path); await mkdir(path); }, ROLE],
+  ]) await t.test(reference, async () => {
+    let invalidations = 0;
+    const { dir, modeDir, reg } = await fixture(async () => { invalidations++; });
+    try {
+      const file = join(modeDir, reference);
+      const bundle = await reg.call(IPC.invoke.modesBundleRead, "sisyphus");
+      const draft = { ...bundle, id: "sisyphus", source: BUNDLE.replace("label: Sisyphus", "label: Revised") };
+      await breakFile(file);
+      const unreadable = { errorCode: "MODE_BUNDLE_UNREADABLE", data: { errorCode: "MODE_BUNDLE_UNREADABLE", reference } };
+      await assert.rejects(reg.call(IPC.invoke.modesBundleWrite, draft), unreadable);
+      await assert.rejects(reg.call(IPC.invoke.modesBundleRead, draft.id), unreadable);
+      await assert.rejects(reg.call(IPC.invoke.modesWrite, { id: draft.id, source: draft.source }), unreadable);
+      await assert.rejects(reg.call(IPC.invoke.modesBundleSettings, { id: draft.id, includeGlobalSubagents: true }), unreadable);
+      assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), BUNDLE);
+      if (reference.startsWith("prompts/")) {
+        assert.equal((await readFile(file)).length, 32_769);
+        assert.equal(await readFile(join(modeDir, "agents/oracle.agent.md"), "utf8"), ROLE);
+      } else {
+        assert.equal(await readFile(join(modeDir, "prompts/orchestrator.md"), "utf8"), PROMPT);
+      }
+      assert.equal(invalidations, 0);
+
+      await rm(file, { recursive: true });
+      await writeFile(file, repair);
+      await reg.call(IPC.invoke.modesBundleWrite, draft);
+      assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), draft.source);
+      assert.equal(await readFile(file, "utf8"), repair);
+      assert.equal(invalidations, 1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("a missing saved template blocks a draft that removes its declaration", async () => {
+  const { dir, modeDir, reg } = await fixture();
+  try {
+    const reference = "templates/report.md";
+    const source = BUNDLE + "artifacts:\n  report:\n    path: report.md\n    template: templates/report.md\nstages:\n  work: {}\n";
+    await writeFile(join(modeDir, "mode.yaml"), source);
+    const draft = { id: "sisyphus", source: BUNDLE, prompt: "Revised prompt.", agents: { "agents/oracle.agent.md": ROLE } };
+    await assert.rejects(reg.call(IPC.invoke.modesBundleWrite, draft), {
+      errorCode: "MODE_BUNDLE_UNREADABLE", data: { errorCode: "MODE_BUNDLE_UNREADABLE", reference },
+    });
+    assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), source);
+    assert.equal(await readFile(join(modeDir, "prompts/orchestrator.md"), "utf8"), PROMPT);
+
+    await mkdir(join(modeDir, "templates"));
+    await writeFile(join(modeDir, reference), "# Report\n");
+    await reg.call(IPC.invoke.modesBundleWrite, draft);
+    assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), BUNDLE);
+    assert.equal(await readFile(join(modeDir, reference), "utf8"), "# Report\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("first saves reject a mode created by another catalog after drafting, but edits still save", async () => {
+  const { dir, reg } = await fixture();
+  try {
+    const other = createModeCatalogService({ dir });
+    const id = "late-mode";
+    const source = `name: ${id}\nlabel: First writer\npermission: agent\npromptFile: prompt.md\n`;
+    const draft = { id, source: source.replace("First writer", "Draft"), prompt: PROMPT, agents: {}, createOnly: true };
+    await reg.call(IPC.invoke.modesCatalog);
+    assert.equal((await reg.call(IPC.invoke.modesValidate, draft)).ok, true);
+    await other.writeBundle(id, { source, prompt: PROMPT, agents: {} });
+    const yaml = join(dir, id, "mode.yaml");
+    const exists = { errorCode: "MODE_ALREADY_EXISTS", data: { errorCode: "MODE_ALREADY_EXISTS", id } };
+    await assert.rejects(reg.call(IPC.invoke.modesBundleWrite, draft), exists);
+    await assert.rejects(reg.call(IPC.invoke.modesWrite, { id, source: "Replacement", format: "legacy", createOnly: true }), exists);
+    assert.equal(await readFile(yaml, "utf8"), source);
+    await assert.rejects(reg.call(IPC.invoke.modesBundleWrite, { ...draft, createOnly: "true" }), { errorCode: "INVALID_ARGUMENT" });
+    await reg.call(IPC.invoke.modesBundleWrite, { ...draft, createOnly: false });
+    assert.equal(await readFile(yaml, "utf8"), draft.source);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("simultaneous first saves publish only one bundle and leave no losing companion", async () => {
+  const { dir, reg } = await fixture();
+  try {
+    const id = "simultaneous";
+    const draft = (file) => ({ id, source: `name: ${id}\npermission: agent\npromptFile: ${file}\n`, prompt: file, agents: {}, createOnly: true });
+    const drafts = [draft("a.md"), draft("b.md")];
+    const outcomes = await Promise.allSettled(drafts.map((contents) => reg.call(IPC.invoke.modesBundleWrite, contents)));
+    const winner = outcomes.findIndex((outcome) => outcome.status === "fulfilled");
+    assert.notEqual(winner, -1);
+    assert.equal(outcomes[1 - winner].reason?.errorCode, "MODE_ALREADY_EXISTS");
+    assert.equal(await readFile(join(dir, id, "mode.yaml"), "utf8"), drafts[winner].source);
+    assert.equal(await readFile(join(dir, id, drafts[winner].prompt), "utf8"), drafts[winner].prompt);
+    await assert.rejects(readFile(join(dir, id, drafts[1 - winner].prompt)), { code: "ENOENT" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("bundle validation explicitly accepts leading comments and a document marker, using draft companions", async () => {
   const { dir, catalog, reg } = await fixture();
   try {

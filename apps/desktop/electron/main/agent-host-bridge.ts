@@ -4,6 +4,8 @@ import {
   TRUSTED_MODE_ORIGIN,
   TRUSTED_MODE_RESUME,
   QUEUED_MODE_INTERLUDE,
+  DESKTOP_PRINCIPAL_SUBJECT,
+  isOrdinaryDesktopQueuedTurn,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
   type TrustedModeOrigin,
@@ -13,6 +15,7 @@ import {
   type QueueEntryView,
   type QueuePromotion,
   type QueuedTurnRecord,
+  type QueuedTurnSkipped,
   type RuntimePort,
   type SubscriptionSink,
   type TurnStartRequest,
@@ -38,7 +41,8 @@ import type {
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
-import { modeContinuationRequest, queuedPlanInterludeRequest, type ModeRunCoordinator } from "./runtime/mode-runs";
+import { admitModePromptRequest, modeContinuationRequest, queuedPlanInterludeRequest, type ModeRunCoordinator } from "./runtime/mode-runs";
+import { goalPromptMode } from "./runtime/goal-start";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -65,6 +69,12 @@ type HostLike = {
 /** Interactive cards one read may restore; a session never has many open. */
 const MAX_PENDING_INTERACTIVE = 8;
 
+type QueuedModeKind = "ordinary" | "goal" | "interlude";
+const MODE_UNAVAILABLE_CODES = new Set([
+  "MODE_DISABLED", "MODE_NOT_FOUND", "MODE_DEFINITION_INVALID", "MODE_BUNDLE_UNREADABLE",
+  "MODE_PREFERENCE_INVALID", "MODE_ID_INVALID",
+]);
+
 export type AgentHostBridgeOptions = {
   invoke: IpcInvoke;
   channels: typeof IPC.invoke;
@@ -73,6 +83,10 @@ export type AgentHostBridgeOptions = {
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
   queuedTurnDisposition?: ModeRunCoordinator["queuedTurnDisposition"];
+  /** Verify the effective prompt mode, not the session's renderer selection. */
+  assertQueuedModeAvailable?: (modeId: string, kind: QueuedModeKind) => Promise<unknown>;
+  /** Localized presentation belongs to the renderer. No prompt text is sent here. */
+  onQueuedTurnSkipped?: (event: QueuedTurnSkipped) => void;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
   log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
@@ -80,7 +94,7 @@ export type AgentHostBridgeOptions = {
 
 /** The local desktop: the SSH-paired owner device of its own Host. */
 export const DESKTOP_PRINCIPAL: Principal = {
-  subject: "desktop",
+  subject: DESKTOP_PRINCIPAL_SUBJECT,
   roles: ["owner"],
   pairedDevice: true,
 };
@@ -116,18 +130,40 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
   };
 
   const runtime: RuntimePort = {
-    ...(options.queuedTurnDisposition ? {
-      async queuedTurnDisposition(record) {
+    async queuedTurnDisposition(record) {
+      const { sessionId } = record;
+      const ordinaryDesktopInput = isOrdinaryDesktopQueuedTurn(record);
+      const readBoundary = async () => await options.queuedTurnDisposition?.(sessionId, ordinaryDesktopInput) ?? "dispatch";
+      try {
+        const boundary = await readBoundary();
+        // Collaboration receipts have their own transactional claim/failure path.
+        if (boundary === "hold" || !options.assertQueuedModeAvailable || record.sessionMessageId) return boundary;
+        // The public session summary collapses custom modes to Agent. Read the
+        // same raw Host selection as agentPrompt, using the queued Goal marker.
+        const { session } = await requireHost().call<{ session?: { mode?: string; title?: string } }>(
+          "session.get", { id: sessionId, messageLimit: 1, contentLimit: 1 },
+        );
+        if (!session) return "hold";
+        const modeId = goalPromptMode(session.mode ?? "agent", record.startGoal === true);
+        const kind = boundary === "interlude" ? "interlude" : record.startGoal ? "goal" : "ordinary";
+        let failure: string | undefined;
         try {
-          return await options.queuedTurnDisposition?.(record.sessionId,
-            record.principalSubject === DESKTOP_PRINCIPAL.subject && !record.startGoal &&
-            !record.sessionMessageId && !record.voiceOrigin) ?? "dispatch";
+          await options.assertQueuedModeAvailable(modeId, kind);
         } catch (error) {
-          options.log("warn", "could not check the queued turn boundary", { sessionId: record.sessionId, error: String(error) });
-          return "hold";
+          const problem = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+          const code = problem?.data?.errorCode ?? problem?.errorCode;
+          if (typeof code !== "string" || !MODE_UNAVAILABLE_CODES.has(code)) throw error;
+          failure = code;
         }
-      },
-    } : {}),
+        // Availability I/O can overlap a workflow transition. Its admission
+        // boundary still owns the decision to take the entry out of the queue.
+        if (await readBoundary() !== boundary) return "hold";
+        return failure ? { skip: { modeId, sessionTitle: session.title, errorCode: failure } } : boundary;
+      } catch (error) {
+        options.log("warn", "could not check queued turn admission", { sessionId, error: String(error) });
+        return "hold";
+      }
+    },
     async prompt(request: TurnStartRequest) {
       const dispatchId = sessionMessageIdForPrompt(request);
       try {
@@ -168,6 +204,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
         if (request[QUEUED_MODE_INTERLUDE]) queuedPlanInterludeRequest(promptRequest);
+        admitModePromptRequest(promptRequest);
         const result = (await options.invoke(options.channels.agentPrompt, [
           modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin, request[TRUSTED_MODE_RESUME]) : promptRequest,
         ])) as { accepted?: boolean; turnId: string };
@@ -293,6 +330,13 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     queueStore,
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
+    },
+    onQueuedTurnSkipped: (event) => {
+      try {
+        options.onQueuedTurnSkipped?.(event);
+      } catch (error) {
+        options.log("warn", "could not notify about a skipped queued turn", { sessionId: event.sessionId, error: String(error) });
+      }
     },
   });
 
@@ -617,6 +661,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     id: entry.turn.id,
     sessionId: entry.turn.sessionId,
     content: entry.content,
+    ...(entry.startGoal ? { startGoal: true } : {}),
     ...(entry.sessionMessageId ? { sessionMessageId: entry.sessionMessageId } : {}),
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),

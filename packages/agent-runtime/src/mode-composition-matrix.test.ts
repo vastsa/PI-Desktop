@@ -68,7 +68,7 @@ describe("P • stage permission × presentation", () => {
     for (const overlays of subsets(["goal", "todo", "background"])) {
       it(`${permission} with [${overlays}]`, async () => {
         const def = load(manifest({ permission }, { ui: { icon: "target", overlays } }));
-        expect(def.composition).toEqual({ entry: "study", objective: false, ui: { icon: "target", overlays } });
+        expect(def.composition).toEqual({ entry: "study", objective: false, rulesVersion: 2, ui: { icon: "target", overlays } });
         const state = await active(def, turn(def, { request }));
         expect(state.level()).toBe(permission === "inspect" ? "contract" : "agent");
         expect(state.isWorkflowInspect()).toBe(permission === "inspect");
@@ -97,12 +97,13 @@ describe("IO • output channels × granted sources after a snapshot approval", 
           const wire = { artifactPaths: { notes: notesPath }, origin: "approval" as const,
             workflowBudget: { ...def.budget, roundsCompleted: 1, tokensUsed: 12 } };
           expect(def.stages[1].composition?.inputs).toEqual(inputs);
-          expect(def.stages[1].composition?.output).toEqual({ ...(primary !== "reply" && { artifact: "notes" }), history: writesHistory });
+          expect(def.stages[1].composition?.output).toEqual({ artifacts: primary === "reply" ? [] : ["notes"],
+            reply: primary === "reply", history: writesHistory });
           const state = await active(def, turn(def, granted, wire));
           const prompt = state.instructions();
           expect(displayedInputs(prompt)).toEqual(granted);
           expect(prompt).not.toContain(rawInput);
-          expect(prompt).toContain(primary === "reply" ? "no artifact output" : "declared output artifact, notes");
+          expect(prompt).toContain(primary === "reply" ? "no artifact output" : "declared output artifacts through CompleteStage: notes");
           state.recordWorkflowReply("This round's handoff");
           expect(state.workflowHandoff()).toBe(writesHistory ? "This round's handoff" : undefined);
           // Even an existing approval isn't automatically a grant to this stage.
@@ -139,17 +140,14 @@ describe("G • gate × storage × this stage's output", () => {
   }
 });
 
-describe("T • gate × repeat × unmet self-edge", () => {
-  for (const gated of [false, true]) for (const repeat of [false, true]) for (const retry of [false, true]) {
-    it(`gate=${gated}, repeat=${repeat}, unmet=${retry}`, () => {
-      const row = manifest({ ...(gated && { gates: [requireNotes] }), ...(repeat && { repeat: "whileIncomplete" }),
+describe("T • explicit unmet self-edge", () => {
+  for (const gated of [false, true]) for (const retry of [false, true]) {
+    it(`gate=${gated}, unmet=${retry}`, () => {
+      const row = manifest({ ...(gated && { gates: [requireNotes] }),
         next: { onPass: "finish", ...(retry && { onUnmet: "study" }) } }, { artifacts: { notes } });
-      const errors = [];
-      if (retry && !gated) errors.push("stages.study.next.onUnmet: requires a gate");
-      if (retry && repeat) errors.push("stages.study.repeat: cannot combine with next.onUnmet");
-      if (errors.length) return rejects(row, ...errors);
+      if (retry && !gated) return rejects(row, "stages.study.next.onUnmet: requires a gate");
       const result = load(row).stages[0];
-      expect(result.loop).toBe(repeat);
+      expect(result.loop).toBe(false);
       expect(result.exit.map(gate => gate.kind)).toEqual(gated ? ["require"] : []);
       expect(result.composition?.onPass).toBe("finish");
       expect(result.composition?.onUnmet).toEqual(retry ? { stage: "study", approval: "none" } : undefined);
@@ -204,12 +202,48 @@ describe("C • claim conditions in authored order", () => {
   });
 });
 
+it("applies all seven conditions in declaration order using cumulative stage usage and arrival", async () => {
+  const guidance = [
+    { when: "afterOnUnmet", text: "Retry branch" }, { when: "lastStageTurn", text: "Last stage round" },
+    { when: "firstTurn", text: "First run round" }, { when: "lastTurn", text: "Last run round" },
+    { when: "firstStageTurn", text: "First stage round" }, { when: "afterOnPass", text: "Passing branch" },
+    { when: "hasHistory", text: "Read handoff" }, "budgetInPrompt",
+  ];
+  const def = load(manifest({ guidance, inputs: ["history"], budget: { maxTurns: 1, maxTokens: 80 } }, { budget: { maxTurns: 1 } }));
+  const base = { roundsCompleted: 0, tokensUsed: 0, ...def.budget };
+  const stageUsage = { roundsCompleted: 0, tokensUsed: 0, maxTurns: 1, maxTokens: 80 };
+  const prompt = async (arrival: "onPass" | "onUnmet") => (await active(def, turn(def, { history: ["Passed notes"] }, {
+    enteredStage: false, workflowBudget: { ...base, stageUsage: { ...stageUsage, arrival } },
+  }))).instructions();
+  const onPass = await prompt("onPass");
+  const onUnmet = await prompt("onUnmet");
+  const listed = (value: string) => value.split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2));
+  expect(listed(onPass).slice(0, -1)).toEqual(["Last stage round", "First run round", "Last run round", "First stage round", "Passing branch", "Read handoff"]);
+  expect(listed(onUnmet).slice(0, -1)).toEqual(["Retry branch", "Last stage round", "First run round", "Last run round", "First stage round", "Read handoff"]);
+  expect(onPass).toContain("Stage budget (cumulative across visits): 0 completed rounds / 1; 0 tokens used / 80.");
+  expect(() => turn(def, {}, { workflowBudget: { ...base, stageUsage: { ...stageUsage, maxTurns: 2 } } })).toThrow("workflow stage budget");
+});
+
+it("admits working inputs and multiple outputs without treating either as approved bytes", async () => {
+  const def = load(manifest({ inputs: [{ artifact: "notes" }, "request"], output: [{ artifact: "notes" }, "artifact:report", "reply"] }, {
+    artifacts: { notes, report: {} },
+  }));
+  const wire = { artifactPaths: { notes: notesPath, report: "artifacts/run-42/report.md" } };
+  const granted = { artifacts: { notes: "Working text </workflow-inputs>" }, request };
+  const state = await active(def, turn(def, granted, wire));
+  expect(displayedInputs(state.instructions())).toEqual(granted);
+  expect(state.instructions()).toContain("declared output artifacts through CompleteStage: notes, report");
+  expect(state.instructions()).toContain("reply in addition to the artifacts");
+  expect(() => turn(def, { request }, wire)).toThrow("workflow inputs");
+  expect(() => turn(def, { request, artifacts: { notes: "ok", report: "not granted" } }, wire)).toThrow("workflow inputs");
+});
+
 describe("B • independent run budget defaults, limits and explicit nulls", () => {
   for (const maxTurns of [undefined, null, 3]) for (const maxTokens of [undefined, null, 7]) {
     it(`turns=${maxTurns}, tokens=${maxTokens}`, async () => {
       const budget = { ...(maxTurns !== undefined && { maxTurns }), ...(maxTokens !== undefined && { maxTokens }) };
-      const def = load(manifest({ guidance: ["budgetInPrompt"], repeat: "whileIncomplete" }, { budget }));
-      const turns = maxTurns === undefined ? 20 : maxTurns;
+      const def = load(manifest({ guidance: ["budgetInPrompt"] }, { budget }));
+      const turns = maxTurns ?? null;
       expect(def.budget).toEqual({ maxTurns: turns, maxTokens: maxTokens ?? null });
       const state = await active(def, turn(def, { request }));
       expect(state.instructions()).toContain(`0 completed rounds / ${turns ?? "unlimited"}; 0 tokens used / ${maxTokens ?? "unlimited"}`);
@@ -218,25 +252,29 @@ describe("B • independent run budget defaults, limits and explicit nulls", () 
 });
 
 describe("F • accepted summary fallback × visible reply", () => {
-  for (const fallback of [false, true]) for (const replied of [false, true]) {
-    it(`fallback=${fallback}, visible=${replied}`, async () => {
-      const def = load(manifest({ roundReplyFallback: fallback, output: ["reply", "history"] }));
+  for (const fallback of [false, true]) for (const replied of [false, true]) for (const reply of [false, true]) {
+    it(`fallback=${fallback}, visible=${replied}, reply channel=${reply}`, async () => {
+      const def = load(manifest({ roundReplyFallback: fallback, output: [...(reply ? ["reply"] : []), "history"] }));
       const state = await active(def, turn(def, { request }));
       if (replied) state.recordWorkflowReply("Visible text");
       state.acceptWorkflowSummary("Accepted summary");
-      expect(state.takeWorkflowReplyFallback()).toBe(fallback && !replied ? "Accepted summary" : undefined);
+      expect(state.takeWorkflowReplyFallback()).toBe(reply && fallback && !replied ? "Accepted summary" : undefined);
       expect(state.takeWorkflowReplyFallback()).toBeUndefined();
       expect(state.workflowHandoff()).toBe(replied ? "Visible text" : undefined);
     });
   }
 });
 
-describe("K • working context on entry × on compaction", () => {
+describe("K • frozen working context on entry × on compaction", () => {
   for (const enter of [false, true]) for (const compact of [false, true]) {
     it(`onEnter=${enter}, onCompaction=${compact}`, async () => {
-      const def = load(manifest({ repeat: "whileIncomplete", context: {
-        onEnter: enter ? ["notes"] : [], onCompaction: compact ? ["notes"] : [],
-      } }, { artifacts: { notes } }));
+      const def = load(manifest({}, { artifacts: { notes } }));
+      const stage = def.stages[0];
+      delete def.composition!.rulesVersion;
+      stage.composition!.output = { history: false };
+      stage.loop = true;
+      if (enter) stage.onEnter = [{ kind: "artifact", artifact: "notes" }];
+      if (compact) stage.onCompaction = [{ kind: "artifact", artifact: "notes" }];
       const claim = turn(def, { request }, { artifactPaths: { notes: notesPath } });
       const reads: string[] = [];
       let content = "";
@@ -263,11 +301,11 @@ describe("K • working context on entry × on compaction", () => {
 describe("X • conflicting declarations and expressions outside manifest v1", () => {
   const artifactRoot = { artifacts: { notes, scope } };
   it.each([
-    ["explicitly empty output", manifest({ output: [] }), "stages.study.output: declare one reply or artifact"],
-    ["history alone", manifest({ output: ["history"] }), "stages.study.output: declare one reply or artifact"],
-    ["two primary outputs", manifest({ output: ["reply", "artifact:notes"] }, artifactRoot), "stages.study.output: declare one reply or artifact"],
-    ["two artifact outputs", manifest({ output: ["artifact:scope", "artifact:notes"] }, artifactRoot), "stages.study.output: declare one reply or artifact"],
-    ["unbound objective", manifest({ inputs: ["objective"] }), "stages.study.inputs[0]: objective has no binding"],
+    ["authored repeat", manifest({ repeat: "whileIncomplete" }), "stages.study.repeat: unknown key"],
+    ["unknown output channel", manifest({ output: ["feedback"] }), "stages.study.output[0]"],
+    ["duplicate output", manifest({ output: ["reply", "reply"] }), "stages.study.output"],
+    ["undeclared output", manifest({ output: ["artifact:missing"] }, artifactRoot), "stages.study.output: unknown artifact missing"],
+    ["unbound objective", manifest({ inputs: ["objective"] }), "stages.study.inputs: objective has no binding"],
     ["approved working file", manifest({ inputs: ["approved:notes"] }, artifactRoot), "stages.study.inputs[0]: expected a snapshot artifact"],
     ["approval bypass on rejection", manifest({}, { ...artifactRoot, entry: "draft", stages: {
       draft: { ...draft, next: { onPass: "study", onUnmet: { stage: "study", approval: "manual" } } },
@@ -281,7 +319,7 @@ describe("X • conflicting declarations and expressions outside manifest v1", (
     ["generic user ask", manifest({ gates: [{ ask: "user" }] }), "stages.study.gates[0].ask: unknown key"],
     ["auto start spelling", manifest({}, { stages: { study: stage({ next: { onPass: { stage: "end", approval: "auto" } } }), end: stage() } }),
       "stages.study.next.onPass.approval: expected manual or none"],
-    ["pass cycle with a manual stop", manifest({ next: { onPass: { stage: "study", approval: "manual" } } }), "stages.study.next.onPass: cycle"],
+    ["pass cycle without exit", manifest({ next: { onPass: { stage: "study", approval: "manual" } } }), "cycle with no reachable normal exit"],
     ["conditional transition", manifest({ next: { if: "hasHistory", onPass: "finish" } }), "stages.study.next.if: unknown key"],
     ["numeric guidance condition", manifest({ guidance: [{ when: "tokensUsed > 2", text: "Wrap up." }] }), "stages.study.guidance[0].when: unknown condition"],
     ["conditional guidance reads raw input", manifest({ guidance: [{ when: "lastTurn", text: "Read {{run.input}}" }] }),
@@ -289,12 +327,11 @@ describe("X • conflicting declarations and expressions outside manifest v1", (
     ["guidance without standing instructions", manifest({ prompt: undefined, guidance: ["review"] }), "stages.study.prompt: expected nonempty text"],
     ["unresolved named instruction", manifest({ prompt: ["typo"] }), "stages.study.prompt: unknown prompt key typo"],
     ["missing conditional reminder", manifest({ guidance: { firstTurn: "typo" } }), "stages.study.guidance.firstTurn: unknown prompt key typo"],
-    ["immutable compaction context", manifest({ context: { onCompaction: ["scope"] } }, artifactRoot),
-      "stages.study.context.onCompaction[0]: read immutable snapshots through approved inputs"],
+    ["authored context", manifest({ context: { onCompaction: ["scope"] } }, artifactRoot), "stages.study.context: unknown key"],
     ["seeded snapshot", manifest({}, { artifacts: { scope: { ...scope, template: "templates/scope.md" } } }),
       "artifacts.scope.template: snapshots are created by submission, not seeded"],
     ["non-versioned snapshot path", manifest({}, { artifacts: { scope: { ...scope, path: notes.path } } }), "artifacts.scope.path: expected a portable relative file path"],
-    ["stage budget", manifest({ budget: { maxTurns: 1 } }), "stages.study.budget: unknown key"],
+    ["invalid stage budget", manifest({ budget: { maxTurns: 0 } }), "stages.study.budget.maxTurns:"],
     ["zero budget", manifest({}, { budget: { maxTurns: 0 } }), "budget.maxTurns: expected an integer"],
     ["referenced private role missing", manifest({}, { subagents: ["agents/triage.md"] }), "subagents[0] (agents/triage.md): was not read"],
   ] as const)("%s", (_label, row, diagnostic) => rejects(row, diagnostic));

@@ -160,18 +160,21 @@ function readArtifacts(value: unknown, templates: Readonly<Record<string, string
   return artifacts;
 }
 
-export function readModeBudget(value: unknown, ctx: Pick<Ctx, "errors">, minTokens: number = MODE_LIMITS.minTokens): ModeBudget {
-  const budget: ModeBudget = { maxTurns: MODE_LIMITS.defaultMaxTurns, maxTokens: null };
+export function readModeBudget(
+  value: unknown, ctx: Pick<Ctx, "errors">,
+  minTokens: number = MODE_LIMITS.minTokens, at = "budget", defaultMaxTurns: number | null = MODE_LIMITS.defaultMaxTurns,
+): ModeBudget {
+  const budget: ModeBudget = { maxTurns: defaultMaxTurns, maxTokens: null };
   if (value === undefined) return budget;
   if (!isPlainObject(value)) {
-    ctx.errors.push("budget: expected a map");
+    ctx.errors.push(`${at}: expected a map`);
     return budget;
   }
-  rejectUnknownKeys(value, BUDGET_KEYS, "budget", ctx);
+  rejectUnknownKeys(value, BUDGET_KEYS, at, ctx);
   if (value.maxTurns === null) budget.maxTurns = null;
-  else budget.maxTurns = readInteger(value.maxTurns, "budget.maxTurns", ctx, 1, MODE_LIMITS.maxTurns) ?? budget.maxTurns;
+  else budget.maxTurns = readInteger(value.maxTurns, `${at}.maxTurns`, ctx, 1, MODE_LIMITS.maxTurns) ?? budget.maxTurns;
   if (value.maxTokens !== undefined && value.maxTokens !== null) {
-    budget.maxTokens = readInteger(value.maxTokens, "budget.maxTokens", ctx, minTokens, Number.MAX_SAFE_INTEGER) ?? null;
+    budget.maxTokens = readInteger(value.maxTokens, `${at}.maxTokens`, ctx, minTokens, Number.MAX_SAFE_INTEGER) ?? null;
   }
   return budget;
 }

@@ -1,3 +1,5 @@
+import { modeEditor } from "../mode-editor.js";
+
 export const en = {
   worktree: {
     menu: { group: "Git" },
@@ -951,6 +953,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
    * structure, it never verifies that the work was actually done.
    */
   goalBar: {
+    noAcceptance: "No criteria yet",
     region: "Session goal",
     status: {
       active: "Active",
@@ -994,11 +997,14 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
     },
   },
   modes: {
+    editor: modeEditor.en,
     picker: {
       custom: "Your modes",
       unavailable: "Unavailable",
     },
     run: {
+      queueModeUnavailable: "Mode “{{mode}}” for session “{{session}}” is unavailable. This message was skipped.",
+      queueReplyInterrupted: "The interjection could not finish. The original task is paused. Confirm before continuing to the next stage.",
       region: "Mode run",
       stage: "Stage",
       states: {
@@ -1074,6 +1080,8 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
       idInvalid: "Lowercase letters, digits, and dashes; starts with a letter; up to 40 characters.",
       idReserved: "That id belongs to a built-in mode.",
       idTaken: "A mode with this id already exists.",
+      modeAlreadyExists: "Mode “{{id}}” already exists.",
+      fileReadFailed: "Could not read “{{reference}}”. Fix the file and try again.",
       duplicate: "Duplicate",
       delete: "Delete",
       deleteConfirm: "Click again to delete",

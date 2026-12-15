@@ -170,6 +170,27 @@ pub(super) async fn handle(
             let result = mode_runs::settle_turn(&st.db, parse(params)?).map_err(error)?;
             (result.wire(), result.changed.then_some(result.run))
         }
+        "modes.deferInterlude" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct InterludeBoundary {
+                session_id: String,
+                run_id: String,
+                stage_id: String,
+                expected_revision: i64,
+            }
+            let p: InterludeBoundary = parse(params)?;
+            require_local(st, &p.session_id)?;
+            let run = mode_runs::defer_interlude(
+                &st.db,
+                &p.session_id,
+                &p.run_id,
+                &p.stage_id,
+                p.expected_revision,
+            )
+            .map_err(error)?;
+            (json!({"run": run.wire(), "continue": false}), Some(run))
+        }
         "modes.interruptStage" => {
             let p: mode_runs::InterruptStageParams = parse(params)?;
             require_local(st, &p.session_id)?;
@@ -181,6 +202,11 @@ pub(super) async fn handle(
         "modes.control" => {
             let result = mode_runs::control(&st.db, parse(params)?).map_err(error)?;
             (result.wire(), result.changed.then_some(result.run))
+        }
+        "modes.initializeGoalAcceptance" => {
+            let run =
+                mode_runs::goal_acceptance::initialize(&st.db, parse(params)?).map_err(error)?;
+            (json!({"run": run.wire()}), Some(run))
         }
         "modes.update" => {
             let result = mode_runs::update(&st.db, parse(params)?).map_err(error)?;

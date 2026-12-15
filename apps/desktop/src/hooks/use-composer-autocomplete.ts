@@ -190,6 +190,8 @@ function activeSessionHasRemoteWorkspace(state: ReturnType<typeof useAppStore.ge
  * mode the menu showed; reading it here keeps both paths on one identity.
  */
 function activeSessionMode(state: ReturnType<typeof useAppStore.getState>): string {
+  const pendingMode = state.activeSessionId && state.pendingSessionModes[state.activeSessionId];
+  if (pendingMode) return pendingMode;
   const sessionMode = state.sessions.find((session) => session.id === state.activeSessionId)?.mode;
   if (typeof sessionMode === "string" && sessionMode) return sessionMode;
   const draftMode = (state.draftConfiguration as { mode?: unknown } | null)?.mode;
@@ -218,7 +220,7 @@ export async function resolveComposerCommand(
     }
   }
   const command = commandsForSession(commands, {
-    remote: activeSessionHasRemoteWorkspace(useAppStore.getState()),
+    remote: activeSessionHasRemoteWorkspace(state),
   }).find((c) => c.name === name);
   return command ? { status: "resolved", command } : { status: "unknown" };
 }

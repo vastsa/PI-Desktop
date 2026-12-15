@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ko = {
@@ -942,6 +943,7 @@ export const ko = {
     openArtifactLabel: "목표 아티팩트 {{path}} 열기",
   },
   goalBar: {
+    noAcceptance: "아직 기준 없음",
     region: "세션 목표",
     status: {
       active: "진행 중",
@@ -985,11 +987,14 @@ export const ko = {
     },
   },
   modes: {
+    editor: modeEditor.ko,
     picker: {
       custom: "내 모드",
       unavailable: "사용 불가",
     },
     run: {
+      queueModeUnavailable: "‘{{session}}’ 세션에서 ‘{{mode}}’ 모드를 사용할 수 없어 이 메시지를 건너뛰었습니다.",
+      queueReplyInterrupted: "끼어들기 요청을 완료하지 못해 원래 작업을 일시 정지했습니다. 확인 후 다음 단계로 진행하세요.",
       region: "모드 실행",
       stage: "단계",
       states: {
@@ -1065,6 +1070,8 @@ export const ko = {
       idInvalid: "소문자, 숫자, 하이픈 사용, 문자로 시작, 최대 40자.",
       idReserved: "이 ID는 기본 제공 모드의 ID입니다.",
       idTaken: "이 ID를 사용하는 모드가 이미 있습니다.",
+      modeAlreadyExists: "‘{{id}}’ 모드가 이미 있습니다.",
+      fileReadFailed: "‘{{reference}}’ 파일을 읽을 수 없습니다. 파일을 수정한 후 다시 시도하세요.",
       duplicate: "복제",
       delete: "삭제",
       deleteConfirm: "삭제하려면 다시 클릭하세요",

@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const es = {
@@ -935,6 +936,7 @@ export const es = {
     "openArtifactLabel": "Artefacto de objetivo abierto {{path}}",
   },
   "goalBar": {
+    "noAcceptance": "Aún no hay criterios",
     "region": "Meta de la sesión",
     "status": {
       "active": "Activa",
@@ -978,11 +980,14 @@ export const es = {
     },
   },
   "modes": {
+    editor: modeEditor.es,
     "picker": {
       "custom": "Tus modos",
       "unavailable": "No disponible",
     },
     "run": {
+      "queueModeUnavailable": "El modo «{{mode}}» de la sesión «{{session}}» no está disponible. Se ha omitido este mensaje.",
+      "queueReplyInterrupted": "No se pudo completar la intervención. La tarea original está en pausa. Confirma antes de continuar a la siguiente etapa.",
       "region": "Ejecución del modo",
       "stage": "Etapa",
       "states": {
@@ -1058,6 +1063,8 @@ export const es = {
       "idInvalid": "Minúsculas, dígitos y guiones; empieza por una letra; hasta 40 caracteres.",
       "idReserved": "Ese id pertenece a un modo integrado.",
       "idTaken": "Ya existe un modo con este id.",
+      "modeAlreadyExists": "El modo «{{id}}» ya existe.",
+      "fileReadFailed": "No se pudo leer «{{reference}}». Corrige el archivo e inténtalo de nuevo.",
       "duplicate": "Duplicar",
       "delete": "Eliminar",
       "deleteConfirm": "Haz clic de nuevo para eliminar",

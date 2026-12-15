@@ -27,7 +27,10 @@ test("shipped Plan approval starts work directly and Goal uses English evidence 
   const goal = parse((await catalog.readBundle("goal")).source);
   assert.match(goal.description, /evidence/i);
   assert.deepEqual(goal.artifacts.evidence, { path: "reports/{runId}/evidence.md", headings: ["Objective", "Acceptance criteria", "Evidence"] });
-  assert.deepEqual(goal.stages.work.gates, [{ check: { name: "artifact:evidence", artifact: "evidence" } }]);
+  assert.deepEqual(goal.stages.work.gates, [{ check: { name: "check:evidence", artifact: "evidence" } }]);
+  assert.ok(goal.stages.work.output.includes("reply"));
+  assert.ok(plan.stages.draft.output.includes("reply"));
+  assert.equal(plan.stages.implement.output, "reply");
   assert.match(goal.prompts["goal-1"], /Acceptance criteria/);
   for (const id of Object.keys(expectedStages)) {
     const { source } = await catalog.readBundle(id);

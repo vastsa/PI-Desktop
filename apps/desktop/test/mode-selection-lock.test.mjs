@@ -24,9 +24,9 @@ test('a newer selection supersedes the old one without admitting a waiting send'
   first.finish(true);
   assert.equal(lock.mode('chat'), 'goal');
   latest.defer();
-  lock.confirmDeferred('chat', 'plan', 'plan');
+  assert.equal(lock.deferred('chat', 'plan'), undefined);
   assert.equal(lock.mode('chat'), 'goal');
-  lock.confirmDeferred('chat', 'goal', 'goal');
+  lock.deferred('chat', 'goal')('goal');
   assert.equal(await send, true);
   assert.equal(lock.pending('chat'), undefined);
 });
@@ -36,10 +36,23 @@ test('failed or cancelled mode changes release the lock without sending', async 
   const selection = lock.begin('chat', 'plan');
   selection.defer();
   const failed = lock.pending('chat');
-  lock.confirmDeferred('chat', 'plan');
+  lock.deferred('chat', 'plan')();
   assert.equal(await failed, false);
   lock.begin('chat', 'goal');
   const cancelled = lock.pending('chat');
   lock.cancel('chat');
   assert.equal(await cancelled, false);
+});
+
+test('a late confirmation cannot release a different selection of the same mode', async () => {
+  const lock = createModeSelectionLock();
+  lock.begin('chat', 'goal').defer();
+  const confirmFirst = lock.deferred('chat', 'goal');
+  const send = lock.pending('chat');
+  lock.begin('chat', 'agent').defer();
+  lock.begin('chat', 'goal').defer();
+  confirmFirst('goal');
+  assert.equal(lock.mode('chat'), 'goal');
+  lock.deferred('chat', 'goal')();
+  assert.equal(await send, false);
 });

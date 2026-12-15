@@ -1,15 +1,20 @@
 //! Versioned workflow snapshot contracts. The parser is not an authorization source.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::is_mode_id;
 use super::snapshot::{invalid, ModeArtifact, ModeDefinition, ModeGate, ModePermission, ModeStage};
 
+#[path = "composition_graph.rs"]
+mod composition_graph;
+#[path = "composition_rules.rs"]
+mod composition_rules;
+
 pub(super) const VERSION: i64 = 2;
+pub(super) const ORDERED_RULES_VERSION: i64 = 2;
 const RUN: &str = "{{run.id}}";
 const REVISION: &str = "{{artifact.revision}}";
 const PROMPT_BYTES: usize = 16 * 1024;
@@ -19,6 +24,8 @@ const LIST_LIMIT: usize = 32;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Composition {
     pub entry: String,
+    #[serde(default, deserialize_with = "present")]
+    pub rules_version: Option<i64>,
     pub objective: bool,
     pub ui: CompositionUi,
 }
@@ -60,8 +67,8 @@ pub enum Guidance {
 #[serde(deny_unknown_fields)]
 pub struct GuidanceText {
     text: String,
-    #[serde(default, rename = "when")]
-    _when: GuidanceCondition,
+    #[serde(default)]
+    when: GuidanceCondition,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -71,8 +78,12 @@ enum GuidanceCondition {
     #[serde(skip)]
     Unconditional,
     FirstTurn,
+    FirstStageTurn,
     HasHistory,
     LastTurn,
+    LastStageTurn,
+    AfterOnPass,
+    AfterOnUnmet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -109,7 +120,19 @@ pub struct StageComposition {
     pub _round_reply_fallback: bool,
     pub on_pass: Destination,
     pub on_unmet: Option<Destination>,
-    #[serde(default, deserialize_with = "present_interrupt_action")]
+    #[serde(default, deserialize_with = "present")]
+    pub gate_ids: Option<Vec<Option<String>>>,
+    #[serde(default, deserialize_with = "present")]
+    pub pass_by_id: Option<BTreeMap<String, Destination>>,
+    #[serde(default, deserialize_with = "present")]
+    pub unmet_by_id: Option<BTreeMap<String, Destination>>,
+    #[serde(default)]
+    pub unmet_wait: bool,
+    #[serde(default, deserialize_with = "present")]
+    pub objective: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    pub budget: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     pub on_interrupt: Option<StageInterruptAction>,
 }
 
@@ -120,20 +143,45 @@ pub enum StageInterruptAction {
     Stop,
 }
 
-fn present_interrupt_action<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<StageInterruptAction>, D::Error>
+fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
 {
-    StageInterruptAction::deserialize(deserializer).map(Some)
+    T::deserialize(deserializer).map(Some)
+}
+
+impl StageComposition {
+    pub(crate) fn gate_destination(&self, index: usize, passed: bool) -> Option<&Destination> {
+        let id = self.gate_ids.as_ref()?.get(index)?.as_ref()?;
+        if passed {
+            self.pass_by_id.as_ref()
+        } else {
+            self.unmet_by_id.as_ref()
+        }?
+        .get(id)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Output {
     pub artifact: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub artifacts: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub reply: Option<bool>,
     pub history: bool,
+}
+
+impl Output {
+    fn produces(&self, id: &str) -> bool {
+        self.artifact.as_deref() == Some(id)
+            || self
+                .artifacts
+                .as_ref()
+                .is_some_and(|ids| ids.iter().any(|output| output == id))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -143,10 +191,11 @@ pub enum Destination {
     Stage(StageDestination),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Terminal {
     Finish,
+    Wait,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -167,7 +216,7 @@ impl Destination {
     fn target(&self) -> Option<&StageDestination> {
         match self {
             Self::Stage(target) => Some(target),
-            Self::Terminal(Terminal::Finish) => None,
+            Self::Terminal(_) => None,
         }
     }
 }
@@ -175,6 +224,14 @@ impl Destination {
 /// A composed workflow is multi-stage when a branch targets a declared stage,
 /// even when that target is the current stage.
 pub(super) fn has_stage_transition(definition: &ModeDefinition) -> bool {
+    if definition
+        .composition
+        .as_ref()
+        .and_then(|root| root.rules_version)
+        == Some(ORDERED_RULES_VERSION)
+    {
+        return composition_graph::has_stage_transition(definition);
+    }
     definition.stages.iter().any(|stage| {
         stage.composition.as_ref().is_some_and(|composition| {
             std::iter::once(&composition.on_pass)
@@ -187,6 +244,13 @@ pub(super) fn has_stage_transition(definition: &ModeDefinition) -> bool {
 
 fn unique<T: Eq + std::hash::Hash>(items: &[T]) -> bool {
     items.iter().collect::<HashSet<_>>().len() == items.len()
+}
+
+pub(super) fn ordered_stage_id(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    value.len() <= 40
+        && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 fn portable_segment(segment: &str) -> bool {
@@ -323,7 +387,10 @@ fn check_stage(
         .composition
         .as_ref()
         .ok_or_else(|| fail("composition: required"))?;
-    if raw.get("next").is_some() || composition.on_unmet.is_some() && stage.exit.is_empty() {
+    let ordered = root.rules_version == Some(ORDERED_RULES_VERSION);
+    if raw.get("next").is_some()
+        || stage.exit.is_empty() && (composition.on_unmet.is_some() || composition.unmet_wait)
+    {
         return Err(fail("next: conflicting transition"));
     }
     if !raw
@@ -344,7 +411,16 @@ fn check_stage(
             Guidance::Builtin(id) => !builtins.insert(id),
             Guidance::Custom(fragment) => {
                 bytes += fragment.text.len();
-                fragment.text.trim().is_empty() || bytes > PROMPT_BYTES
+                fragment.text.trim().is_empty()
+                    || bytes > PROMPT_BYTES
+                    || !ordered
+                        && matches!(
+                            fragment.when,
+                            GuidanceCondition::FirstStageTurn
+                                | GuidanceCondition::LastStageTurn
+                                | GuidanceCondition::AfterOnPass
+                                | GuidanceCondition::AfterOnUnmet
+                        )
             }
         })
     {
@@ -353,24 +429,25 @@ fn check_stage(
     if !composition.inputs.iter().all(|input| match input.as_str() {
         "request" | "history" => true,
         "objective" => root.objective,
-        input => input
-            .strip_prefix("approved:")
-            .and_then(|artifact| definition.artifact(artifact))
-            .is_some_and(|artifact| artifact.storage == Some(Storage::Snapshot)),
+        input => composition_rules::artifact_source(definition, input, ordered),
     }) {
         return Err(fail("inputs: invalid source or missing binding"));
     }
-    let output = composition.output.artifact.as_deref();
-    if output.is_some_and(|artifact| definition.artifact(artifact).is_none()) {
-        return Err(fail("output.artifact: unknown artifact"));
+    if ordered {
+        composition_rules::check_stage(definition, root, stage, composition, raw, &fail)?;
+    } else {
+        composition_rules::check_legacy_fields(&raw["composition"], &fail)?;
+        if composition
+            .output
+            .artifact
+            .as_ref()
+            .is_some_and(|id| definition.artifact(id).is_none())
+        {
+            return Err(fail("output.artifact: unknown artifact"));
+        }
     }
     for destination in std::iter::once(&composition.on_pass).chain(composition.on_unmet.as_ref()) {
-        if destination
-            .target()
-            .is_some_and(|target| definition.stage(&target.stage).is_none())
-        {
-            return Err(fail("next: unknown stage"));
-        }
+        composition_rules::check_destination(definition, destination, false, &fail)?;
     }
     for (index, gate) in stage.exit.iter().enumerate() {
         let artifact = match gate {
@@ -387,7 +464,7 @@ fn check_stage(
             .artifact(artifact)
             .ok_or_else(|| fail("exit: unknown artifact"))?;
         let snapshot = declared.storage == Some(Storage::Snapshot);
-        if (snapshot && output != Some(artifact))
+        if (snapshot && !composition.output.produces(artifact))
             || (matches!(gate, ModeGate::Approve { .. }) && !snapshot)
         {
             return Err(fail("exit: approval requires this stage's snapshot output"));
@@ -397,6 +474,9 @@ fn check_stage(
         let Some(injects) = raw.get(event).and_then(Value::as_array) else {
             return Err(fail("injection: expected an array"));
         };
+        if ordered && !injects.is_empty() {
+            return Err(fail("injection: context is not supported by ordered rules"));
+        }
         if injects.len() > 8
             || injects
                 .iter()
@@ -421,7 +501,13 @@ pub(super) fn check(definition: &ModeDefinition, value: &Value) -> Result<()> {
         .composition
         .as_ref()
         .ok_or_else(|| invalid("composition: required"))?;
-    if !is_mode_id(&root.entry) || definition.stage(&root.entry).is_none() {
+    if root
+        .rules_version
+        .is_some_and(|version| version != ORDERED_RULES_VERSION)
+    {
+        return Err(invalid("composition.rulesVersion: unsupported version"));
+    }
+    if definition.stage(&root.entry).is_none() {
         return Err(invalid("composition.entry: unknown stage"));
     }
     if !unique(&root.ui.overlays) {
@@ -472,6 +558,9 @@ pub(super) fn check(definition: &ModeDefinition, value: &Value) -> Result<()> {
     }
     for (index, stage) in definition.stages.iter().enumerate() {
         check_stage(definition, root, stage, &value["stages"][index])?;
+    }
+    if root.rules_version == Some(ORDERED_RULES_VERSION) {
+        return composition_graph::check(definition, &root.entry);
     }
     if stages_from(definition, &root.entry, None).len() != definition.stages.len() {
         return Err(invalid("stages: unreachable from entry"));
@@ -575,8 +664,8 @@ fn check_transition_cycles<'a>(
     Ok(())
 }
 
-/// Incoming snapshots must satisfy the v7 authoring contract. Do not apply
-/// these additional checks to hashes already persisted by earlier builds.
+/// Check canonical fields on incoming snapshots. Frozen legacy snapshots
+/// predate these additional checks.
 pub(super) fn check_incoming(definition: &ModeDefinition, value: &Value) -> Result<()> {
     check_keys(
         value,
@@ -661,6 +750,14 @@ pub(super) fn check_incoming(definition: &ModeDefinition, value: &Value) -> Resu
                 _ => return Err(invalid(format!("{field}kind: unsupported gate"))),
             }
         }
+    }
+    if definition
+        .composition
+        .as_ref()
+        .and_then(|root| root.rules_version)
+        == Some(ORDERED_RULES_VERSION)
+    {
+        return Ok(());
     }
     let mut complete = HashSet::new();
     for stage in &definition.stages {

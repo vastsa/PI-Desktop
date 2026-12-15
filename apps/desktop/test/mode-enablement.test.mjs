@@ -86,7 +86,7 @@ test("stale send, regenerate, queue, and explicit Goal reject before beginning a
   activeTurns.set("s", "existing");
   await assert.rejects(handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content: "new objective", startGoal: true }), { errorCode: "MODE_DISABLED" });
   assert.deepEqual([...activeTurns], [["s", "existing"]]);
-  assert.deepEqual([...new Set(calls)], ["settings.get", "session.get", "modes.get", "session.getMetadata"]);
+  assert.deepEqual(new Set(calls), new Set(["settings.get", "session.get", "modes.get", "session.getMetadata"]));
 });
 
 test("disable blocks a fresh user claim but leaves an existing Host run and its snapshot usable", async (t) => {

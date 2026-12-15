@@ -559,12 +559,13 @@ test("composed refused claims do not fall back and successful claims forward fro
   const denied = fixture({ open: blocked, claim: { claimed: false, run: blocked } });
   await assert.rejects(denied.coordinator.prepareTurn(input), { errorCode: "MODE_CLAIM_REJECTED" });
   assert.equal(denied.coordinator.claimedTurns().size, 0);
-  const ready = run({ composition, roundsCompleted: 2, tokensUsed: 100 });
+  const stageUsage = { roundsCompleted: 1, tokensUsed: 50, maxTurns: 4, maxTokens: null, arrival: "onPass" };
+  const ready = run({ composition, roundsCompleted: 2, tokensUsed: 100, stageUsage });
   const workflowInputs = { objective: "frozen", approved: { plan: { artifactId: "plan", revision: 2, content: "immutable" } } };
   const issued = fixture({ open: ready, claim: { claimed: true, definition: { ...staged, version: 2, composition }, run: ready, enteredStage: true, workflowInputs } });
   const value = await issued.coordinator.prepareTurn({ ...input, origin: "approval" });
   assert.deepEqual(value.modeTurn.workflowInputs, workflowInputs);
-  assert.deepEqual(value.modeTurn.workflowBudget, { roundsCompleted: 2, tokensUsed: 100, maxTurns: 20, maxTokens: null });
+  assert.deepEqual(value.modeTurn.workflowBudget, { roundsCompleted: 2, tokensUsed: 100, maxTurns: 20, maxTokens: null, stageUsage });
 });
 
 test("workflow IPC preserves approval revision, validates review identity and separates start", async () => {
@@ -771,12 +772,12 @@ for (const modeId of ["plan", "aaa"]) test(`a decided ${modeId} offers queued di
   }
 });
 
-test("an approval without a stage destination does not acquire a queue interlude", async () => {
+test("a terminal approval holds the queue without a stage destination", async () => {
   const current = run({ modeId: "single", composition: {}, state: "waiting", workflowDecision: { kind: "approval" } });
   const coordinator = createModeRunCoordinator({
     getHost: () => ({ call: async () => ({ run: current }) }),
   });
-  assert.equal(await coordinator.queuedTurnDisposition("s1", true), "dispatch");
+  assert.equal(await coordinator.queuedTurnDisposition("s1", true), "hold");
 });
 
 test("an authorized stage holds the queue before Main receives the decision result", async () => {
@@ -805,4 +806,56 @@ test("a terminal decision releases the held queue without starting a stage", asy
   });
   await coordinator.resolve({ sessionId: "s1", runId: finished.id, expectedRevision: 3, action: "approve", artifactRevision: 1 });
   assert.deepEqual(woke, ["s1"]);
+});
+
+test("background completion cannot claim a paused or unrelated workflow", async () => {
+  for (const state of ["paused", "running", "waiting"]) {
+    const current = run({ modeId: "agent", state, composition: {}, input: "Task B" });
+    const calls = [];
+    const coordinator = createModeRunCoordinator({
+      catalog: { assertEnabled: async () => {}, definition: async () => ({ ...staged, id: "agent", source: "builtin", composition: {} }) },
+      getHost: () => ({ call: async method => {
+        calls.push(method);
+        return method === "modes.get" ? { run: current } : { claimed: false };
+      } }),
+    });
+    await assert.rejects(coordinator.prepareTurn({ sessionId: "s1", turnId: "result-A", sessionMode: "agent",
+      origin: "user", content: "Background result", background: true }), { errorCode: "AGENT_BUSY" });
+    assert.deepEqual(calls, ["modes.get"]);
+  }
+});
+
+for (const reason of ["aborted", "error"]) test(`a queued reply ending in ${reason} requires explicit Start, not automatic implementation`, async () => {
+  let current = run({ modeId: "plan", stageId: "implement", composition: {} });
+  const scheduled = Promise.withResolvers();
+  const deferred = [];
+  const coordinator = createModeRunCoordinator({
+    getHost: () => ({ async call(method, params) {
+      if (method === "modes.get") return { run: current };
+      if (method === "modes.resolve") return { run: current, continue: true, stageTransition: true };
+      if (method === "modes.deferInterlude") {
+        deferred.push(params);
+        current = { ...current, state: "waiting", workflowDecision: { kind: "start" } };
+        return { run: current, continue: false };
+      }
+      assert.fail(method);
+    } }),
+    startContinuation: async () => scheduled.resolve(), isQuitting: () => false,
+  });
+  await coordinator.resolve({ sessionId: "s1", runId: current.id, action: "approve", expectedRevision: 2, artifactRevision: 1 });
+  await scheduled.promise;
+  await coordinator.registerPlanInterlude("s1", "reply");
+  await coordinator.settleTurn("s1", "reply", { reason });
+  assert.deepEqual(deferred, [{ sessionId: "s1", runId: current.id, expectedRevision: 3, stageId: "implement" }]);
+  assert.equal(await coordinator.queuedTurnDisposition("s1", true), "hold");
+});
+
+for (const action of ["stop", "remove"]) test(`${action} releases a queue held by a now-closed approval`, async () => {
+  const wakes = [];
+  const coordinator = createModeRunCoordinator({
+    getHost: () => ({ call: async () => ({ run: run({ state: "stopped", composition: {} }), continue: false }) }),
+    isQuitting: () => false, wakeQueue: sessionId => wakes.push(sessionId),
+  });
+  await coordinator.control({ sessionId: "s1", runId: "run1", expectedRevision: 2, action });
+  assert.deepEqual(wakes, ["s1"]);
 });

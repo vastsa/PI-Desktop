@@ -18,12 +18,14 @@ mod composition_snapshot;
 pub(crate) mod deferred;
 mod engine;
 mod gates;
+pub(crate) mod goal_acceptance;
 mod handoff;
 mod model;
 mod policy;
 mod repository;
 mod return_mode;
 mod snapshot;
+mod stage_usage;
 mod workflow;
 mod workflow_store;
 
@@ -48,6 +50,7 @@ pub use policy::{
     ToolPolicy,
 };
 pub use return_mode::settle_return;
+pub(crate) use workflow::defer_interlude;
 pub use workflow::review_artifact;
 
 /// Mode ids are `^[a-z][a-z0-9-]{0,39}$`, shared with `MODE_ID_RE` in
@@ -94,3 +97,6 @@ mod deferred_tests;
 mod goal_tests;
 #[cfg(test)]
 mod workflow_tests;
+
+#[cfg(test)]
+mod stage_usage_tests;

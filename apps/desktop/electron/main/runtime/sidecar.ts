@@ -116,9 +116,16 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
-    runtimeState.agentHostBridge?.ingest(envelope);
-    sendToRenderer(IPC.event.agentMessage, envelope);
-    publishLanAgentEvent(envelope);
+    // Persistence receives the original envelope separately. The private handoff
+    // is for Host settlement only, including when the stage has no reply output.
+    let visible = envelope;
+    if (envelope.event.type === "agent_end" && envelope.event.workflowHandoff !== undefined) {
+      const { workflowHandoff: _handoff, ...event } = envelope.event;
+      visible = { ...envelope, event };
+    }
+    runtimeState.agentHostBridge?.ingest(visible);
+    sendToRenderer(IPC.event.agentMessage, visible);
+    publishLanAgentEvent(visible);
   };
   const activeToolCalls = new Map<
     string,

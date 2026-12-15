@@ -3054,6 +3054,7 @@ fn dropped_revision_roots(
 /// Rewrite a session's whole transcript from `messages`, leaving every
 /// regenerate family the rewrite would drop stored in full.
 pub fn replace_messages(db: &Database, session_id: &str, messages: &[UiMessage]) -> Result<()> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     rewrite_transcript(db, session_id, messages, &[])
 }
 
@@ -3170,15 +3171,7 @@ pub fn truncate_from(
     from_message_id: Option<&str>,
     truncate_before: Option<i64>,
 ) -> Result<TruncateFromResult> {
-    // Mode transitions and this cut take the same Host RPC lock. Recheck the
-    // persisted decision here, before aborting the turn or archiving a branch.
-    if crate::mode_runs::open_run(db, session_id)?
-        .is_some_and(|run| run.workflow_decision.is_some())
-    {
-        return Err(anyhow!(
-            "MODE_CLAIM_REJECTED: resolve the pending workflow decision before editing or regenerating a message"
-        ));
-    }
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     let Some(detail) = get_session(db, session_id)? else {
         return Err(anyhow!("NOT_FOUND: session not found"));
     };
@@ -3399,6 +3392,7 @@ pub fn save_message_revision(
     messages: &[UiMessage],
     make_active: bool,
 ) -> Result<MessageRevisionSummary> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     if root_user_id.trim().is_empty() {
         return Err(anyhow!("rootUserId required"));
     }
@@ -3504,6 +3498,7 @@ pub fn refresh_message_revision(
     revision_index: i64,
     messages: &[UiMessage],
 ) -> Result<MessageRevisionSummary> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     if messages.is_empty() {
         return Err(anyhow!("messages required"));
     }
@@ -3898,6 +3893,7 @@ fn activate_message_revision_with_prefix(
     revision_index: i64,
     prefix: Option<&[UiMessage]>,
 ) -> Result<Vec<UiMessage>> {
+    history_mutations::gate_workflow_history_mutation(db, session_id)?;
     let session_created = session_created_at(db, session_id)?;
     {
         let conn = db.conn();

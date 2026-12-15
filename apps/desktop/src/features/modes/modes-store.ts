@@ -83,3 +83,17 @@ export function openModeRun(sessionId: string | null | undefined): ModeRun | nul
   const run = sessionModeRun(sessionId);
   return run && isModeRunOpen(run.state) ? run : null;
 }
+
+/** A pending decision locks only the source session's history mutations. */
+export function historyMutationDecision(
+  sessionId: string | null | undefined,
+  state = useModesStore.getState(),
+): NonNullable<ModeRun["workflowDecision"]>["kind"] | undefined {
+  return sessionId
+    ? state.runs[sessionId]?.find((run) => run.workflowDecision)?.workflowDecision?.kind
+    : undefined;
+}
+
+export function useHistoryMutationDecision(sessionId: string | null | undefined) {
+  return useModesStore((state) => historyMutationDecision(sessionId, state));
+}

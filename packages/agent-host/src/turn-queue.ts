@@ -1,5 +1,5 @@
 import { racpError } from "./errors.js";
-import type { QueueReorderDirection, QueueStore, QueuedTurnRecord } from "./ports.js";
+import { isOrdinaryDesktopQueuedTurn, type QueueReorderDirection, type QueueStore, type QueuedTurnRecord } from "./ports.js";
 
 /** A retry compares the original admission input, not a mutable Host preview. */
 export function hashInput(input: { text: string } & Pick<QueuedTurnRecord, "attachments" | "startGoal" | "sessionMessageId">): string {
@@ -57,12 +57,12 @@ function adjacentIndex(
  * The Host-owned per-session turn queue (spec §7.3, D375). Records are kept
  * in the injected store and mirrored in memory in delivery order: promoted
  * entries first in click order, then the rest in arrival order. A queue that
- * was restored from the store starts held: release resumes only after a
- * controller attaches, so a reboot never starts work unattended.
+ * was restored from the store starts held, so a reboot never starts work
+ * unattended. An explicit local workflow decision may release ordinary input.
  */
 export class TurnQueue {
   private readonly bySession = new Map<string, QueuedTurnRecord[]>();
-  private readonly held = new Set<string>();
+  private readonly held = new Map<string, "all" | "except-ordinary-desktop">();
 
   constructor(
     private readonly store: QueueStore,
@@ -78,7 +78,7 @@ export class TurnQueue {
       const queue = this.bySession.get(record.sessionId) ?? [];
       queue.push(record);
       this.bySession.set(record.sessionId, queue);
-      this.held.add(record.sessionId);
+      this.held.set(record.sessionId, "all");
     }
     // A store that only preserves arrival order still restores the priority
     // block first.
@@ -90,11 +90,23 @@ export class TurnQueue {
   }
 
   isHeld(sessionId: string): boolean {
-    return this.held.has(sessionId);
+    const hold = this.held.get(sessionId);
+    const head = this.peek(sessionId);
+    return hold === "all" || (hold === "except-ordinary-desktop" && !!head && !isOrdinaryDesktopQueuedTurn(head));
   }
 
   /** A controller attached: the restored queue may drain again. */
   resume(sessionId: string): void {
+    this.held.delete(sessionId);
+  }
+
+  /** An explicit local workflow decision may release ordinary input only. */
+  resumeOrdinaryDesktop(sessionId: string): void {
+    if (this.held.has(sessionId)) this.held.set(sessionId, "except-ordinary-desktop");
+  }
+
+  private dropEmptySession(sessionId: string): void {
+    this.bySession.delete(sessionId);
     this.held.delete(sessionId);
   }
 
@@ -157,7 +169,7 @@ export class TurnQueue {
           changed = true;
         }
       }
-      if (!queue.length) this.bySession.delete(sessionId);
+      if (!queue.length) this.dropEmptySession(sessionId);
     }
     return { changed: changed || !!removed.length, removed };
   }
@@ -169,7 +181,7 @@ export class TurnQueue {
     if (index === -1) return undefined;
     await this.store.remove(id);
     const [record] = queue.splice(index, 1);
-    if (queue.length === 0) this.bySession.delete(sessionId);
+    if (queue.length === 0) this.dropEmptySession(sessionId);
     return record;
   }
 
@@ -181,7 +193,7 @@ export class TurnQueue {
     if (head.sessionMessageId && this.store.claimRemovesDelivery) {
       const queue = this.bySession.get(sessionId)!;
       queue.shift();
-      if (!queue.length) this.bySession.delete(sessionId);
+      if (!queue.length) this.dropEmptySession(sessionId);
       return head;
     }
     return this.remove(sessionId, head.id);

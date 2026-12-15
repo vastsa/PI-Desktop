@@ -17,7 +17,7 @@ import {
   type ModeDefinition,
   type ModeTurnContext,
 } from "@pi-desktop/shared";
-import { readWorkflowBudget, readWorkflowInputs, workflowRecord, workflowRootIsValid, workflowStageProblem } from "./workflow-context.js";
+import { isWorkflowStageId, readWorkflowBudget, readWorkflowInputs, workflowRecord, workflowRootIsValid, workflowStageProblem } from "./workflow-context.js";
 
 /** Serialized snapshot ceiling, the same bound host-core enforces. */
 export const MODE_DEFINITION_MAX_BYTES = MODE_LIMITS.snapshotBytes;
@@ -32,7 +32,7 @@ const STAGE_KEYS = new Set(["id", "prompt", "permission", "loop", "onEnter", "on
 const WORKFLOW_DEFINITION_KEYS = new Set([...DEFINITION_KEYS, "composition"]);
 const WORKFLOW_ARTIFACT_KEYS = new Set([...ARTIFACT_KEYS, "storage"]);
 const WORKFLOW_STAGE_KEYS = new Set([...STAGE_KEYS, "composition"]);
-const WORKFLOW_TURN_KEYS = new Set([...TURN_KEYS, "workflowInputs", "workflowBudget"]);
+const WORKFLOW_TURN_KEYS = new Set([...TURN_KEYS, "workflowInputs", "workflowBudget", "goalAcceptance", "mayInitializeGoalAcceptance"]);
 
 type Rejection = { message: string; errorCode: string };
 
@@ -109,12 +109,13 @@ export function modeDefinitionProblem(value: unknown): string | undefined {
     artifactIds.add(artifact.id);
   }
   if (!Array.isArray(value.stages) || value.stages.length > MODE_LIMITS.stages) return "stages are invalid";
+  const root = value.composition;
+  const stageIdValid = composed && workflowRecord(root) && root.rulesVersion === 2 ? isWorkflowStageId : isModeIdString;
   const stageIds = new Set<string>();
   for (const stage of value.stages) {
-    if (!isRecord(stage) || !isModeIdString(stage.id) || stageIds.has(stage.id)) return "stages are invalid";
+    if (!isRecord(stage) || !stageIdValid(stage.id) || stageIds.has(stage.id)) return "stages are invalid";
     stageIds.add(stage.id);
   }
-  const root = value.composition;
   if (composed && (!workflowRootIsValid(root, value.id, value.source, stageIds) || !workflowRecord(root))) return "composition is invalid";
   for (const stage of value.stages as Record<string, unknown>[]) {
     const problem = stageProblem(stage, stageIds, artifactIds, composed)
@@ -223,11 +224,15 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
     return invalid(`expected exactly ${[...(composed ? WORKFLOW_TURN_KEYS : TURN_KEYS)].join(", ")}`);
   }
   if (typeof value.runId !== "string" || !value.runId.trim() || value.runId.length > 200) return invalid("runId");
-  if (!isModeIdString(value.stageId)) return invalid("stageId");
+  const stageIdValid = definition?.composition?.rulesVersion === 2 ? isWorkflowStageId : isModeIdString;
+  if (!stageIdValid(value.stageId)) return invalid("stageId");
   if (value.origin !== "user" && value.origin !== "approval" && value.origin !== "host") return invalid("origin");
   if (typeof value.enteredStage !== "boolean") return invalid("enteredStage");
   if (typeof value.input !== "string") return invalid("input");
-  if (value.goalAcceptance !== undefined && (definition?.id !== "goal" || typeof value.goalAcceptance !== "string" || value.goalAcceptance.length > 8_000)) return invalid("goalAcceptance");
+  const goalObjective = composed ? definition?.composition?.objective === true : definition?.id === "goal";
+  if (value.goalAcceptance !== undefined && (!goalObjective || typeof value.goalAcceptance !== "string" || value.goalAcceptance.length > 8_000)) return invalid("goalAcceptance");
+  if (value.mayInitializeGoalAcceptance !== undefined && (!composed || !goalObjective
+    || value.mayInitializeGoalAcceptance !== true || value.goalAcceptance !== undefined)) return invalid("mayInitializeGoalAcceptance");
   if (value.goalAcceptanceRevision !== undefined && (definition?.id !== "goal" || !Number.isSafeInteger(value.goalAcceptanceRevision) || (value.goalAcceptanceRevision as number) < 1)) return invalid("goalAcceptanceRevision");
   const paths = value.artifactPaths;
   if (!isRecord(paths) || Object.keys(paths).length > MODE_LIMITS.artifacts
@@ -242,6 +247,8 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
   const workflowInputs = stage && definition ? readWorkflowInputs(value.workflowInputs, stage, definition, value.stageId) : undefined;
   const workflowBudget = stage ? readWorkflowBudget(value.workflowBudget) : undefined;
   if (composed && (!workflowInputs || !workflowBudget)) return invalid("workflow inputs or budget do not match the stage");
+  if (stage?.budget && (!workflowBudget?.stageUsage || workflowBudget.stageUsage.maxTurns !== stage.budget.maxTurns
+    || workflowBudget.stageUsage.maxTokens !== stage.budget.maxTokens)) return invalid("workflow stage budget does not match the stage");
   if (composed && definition) {
     const runId = value.runId;
     const expected = definition.artifacts.filter((artifact) => artifact.storage !== "snapshot");
@@ -257,6 +264,7 @@ export function parseModeTurn(value: unknown, definition?: ModeDefinition): Mode
     input: value.input,
     artifactPaths: Object.fromEntries(Object.entries(paths).map(([id, path]) => [id, String(path)])),
     ...(typeof value.goalAcceptance === "string" ? { goalAcceptance: value.goalAcceptance } : {}),
+    ...(value.mayInitializeGoalAcceptance === true ? { mayInitializeGoalAcceptance: true } : {}),
     ...(typeof value.goalAcceptanceRevision === "number" ? { goalAcceptanceRevision: value.goalAcceptanceRevision } : {}),
     ...(workflowInputs && workflowBudget ? { workflowInputs, workflowBudget } : {}),
   };

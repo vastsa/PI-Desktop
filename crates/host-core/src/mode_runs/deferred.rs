@@ -18,6 +18,13 @@ pub(super) fn multi_round(definition: &ModeDefinition) -> bool {
     else {
         return false;
     };
+    if stage
+        .composition
+        .as_ref()
+        .is_some_and(|composition| composition.output.reply.is_some())
+    {
+        return super::composition_snapshot::has_stage_transition(definition);
+    }
     stage.looping || stage.composition.as_ref().is_some_and(|composition| {
         std::iter::once(&composition.on_pass)
             .chain(composition.on_unmet.iter())
@@ -56,9 +63,13 @@ pub(super) fn details(
             Some(item)
         })
         .collect();
-    Ok(Some(json!({"multiRound": multi_round(definition),
+    let mut details = json!({"multiRound": multi_round(definition),
         "objectiveEditable": composition.objective && run.state.is_open() && run.workflow_decision.is_none() && !super::workflow_store::has_submissions(conn, &run.id)?,
-        "gates": gates})))
+        "gates": gates});
+    if super::goal_acceptance::supports(definition) {
+        super::goal_acceptance::add_details(conn, run, &mut details)?;
+    }
+    Ok(Some(details))
 }
 
 /// None selects the unchanged legacy checkpoint contract. A composed run may
@@ -87,11 +98,13 @@ pub(crate) fn checkpoint(
     {
         return Err(mode_error("MODE_CLAIM_MISMATCH"));
     }
-    // This successful checkpoint itself will settle the current round.
+    // Legacy checkpoints used the ending model turn as a round. A logical
+    // round paused here can resume on its last round without counting twice.
     if run.budget_exhausted()
-        || run
-            .max_turns
-            .is_some_and(|limit| run.rounds_completed.saturating_add(1) >= limit)
+        || (!run.logical_rounds
+            && run
+                .max_turns
+                .is_some_and(|limit| run.rounds_completed.saturating_add(1) >= limit))
     {
         return Err(mode_error("MODE_BUDGET_EXHAUSTED"));
     }

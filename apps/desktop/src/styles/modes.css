@@ -105,10 +105,11 @@
   overflow: auto;
   overscroll-behavior: contain;
   border-top: 1px solid var(--ds-border-subtle);
-  padding: 8px 4px 4px;
+  padding: 10px 12px;
 }
 
 .mode-run-details strong {
+  display: block;
   font-size: var(--text-xs-plus);
   color: var(--ds-text-secondary);
 }
@@ -121,6 +122,27 @@
   line-height: var(--leading-relaxed);
   color: var(--ds-text-primary);
   user-select: text;
+}
+
+.mode-run-acceptance {
+  margin-block-start: 12px;
+}
+
+.mode-run-details .mode-run-details-empty {
+  color: var(--ds-text-muted);
+}
+
+.mode-run-details .mode-run-budget-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin-block-start: 12px;
+  border-top: 1px solid var(--ds-border-subtle);
+  padding-block-start: 8px;
+}
+
+.mode-run-budget-details .mode-run-usage {
+  grid-column: 1 / -1;
 }
 
 .mode-run-confirm {

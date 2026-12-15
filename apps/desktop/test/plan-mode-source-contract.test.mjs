@@ -249,7 +249,7 @@ test("pending approval retains the draft and gates configuration controls", () =
     /const controlsBlocked = approvalPending \|\| nativeSession \|\| !sessionAllows\(capabilitySession, "canConfigureModel"\);/,
   );
   assert.match(composerSource, /const inputBlocked = approvalBlocksInput \|\| pasting \|\| nativeInputBlocked;/);
-  assert.match(composerSource, /const sendBlocked = planHandoff \|\| inputBlocked \|\| !modeAllowed \|\| \(Boolean\(revisionPlan\) && isRunning\);/);
+  assert.match(composerSource, /const sendBlocked = inputBlocked \|\| !modeAllowed \|\| \(Boolean\(revisionPlan\) && isRunning\);/);
   assert.match(storeSource, /if \(get\(\)\.pendingPlans\[sessionId\]\?\.status === "pending"\) return/);
 });
 

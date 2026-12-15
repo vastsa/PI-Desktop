@@ -1,4 +1,4 @@
-//! Schema 39 reconciles the two incompatible v37/v38 version histories.
+//! Reconcile the mode and Goal schema forks and preserve per-run accounting semantics.
 //!
 //! Handle each feature's actual schema, not the ambiguous version stamp. The
 //! pre-fork v36 schema uses the same path without stamping either fork's version.
@@ -15,6 +15,20 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     mode_handoff_migration::initialize(tx)?;
 
     for (name, ddl) in [
+        (
+            "logical_rounds",
+            "ALTER TABLE mode_workflows ADD COLUMN logical_rounds INTEGER NOT NULL DEFAULT 0
+             CHECK (logical_rounds IN (0, 1));",
+        ),
+        (
+            "acceptance",
+            "ALTER TABLE mode_workflows ADD COLUMN acceptance TEXT
+             CHECK (acceptance IS NULL OR length(CAST(acceptance AS BLOB)) <= 8000);",
+        ),
+        (
+            "acceptance_init_turn_id",
+            "ALTER TABLE mode_workflows ADD COLUMN acceptance_init_turn_id TEXT;",
+        ),
         (
             "resume_at_ms",
             "ALTER TABLE mode_workflows ADD COLUMN resume_at_ms INTEGER
@@ -47,6 +61,7 @@ pub(super) fn migrate(conn: &Connection, path: &Path, version: i64) -> Result<()
     (|| -> Result<()> {
         let tx = conn.unchecked_transaction()?;
         initialize(&tx)?;
+        super::mode_stage_usage_migration::initialize(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
@@ -241,6 +256,29 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
     }
 
     #[test]
+    fn upgrades_v40_without_reinterpreting_existing_workflow_rounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        let db = Database::open(&path).unwrap();
+        db.conn().execute_batch(COMMON_DATA).unwrap();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO mode_workflows(run_id,request) VALUES('g','goal');
+             UPDATE mode_runs SET rounds_completed=3 WHERE id='g';
+             ALTER TABLE mode_workflows DROP COLUMN logical_rounds;
+             PRAGMA user_version=40;",
+            )
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
+        assert!(migration_backup_path(&path, 40).is_file());
+        assert_eq!(rows(db.conn(),
+            "SELECT r.rounds_completed,w.logical_rounds FROM mode_runs r JOIN mode_workflows w ON r.id=w.run_id WHERE r.id='g'"),
+            vec![vec![Value::Integer(3), Value::Integer(0)]]);
+    }
+
+    #[test]
     fn upgrades_official_v38_preserving_goal_state_legacy_history_and_approvals() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pi.sqlite");
@@ -307,7 +345,12 @@ INSERT INTO plan_approvals(request_id,session_id,turn_id,tool_call_id,kind,plan_
             &backup,
             conn,
             &[
-                "SELECT * FROM mode_runs ORDER BY id",
+                "SELECT id,session_id,mode_id,snapshot_hash,input,stage_id,state,wait_reason,
+                        last_error,revision,active_turn_id,active_origin,stage_entered,
+                        advanced_in_turn,pending_gate,retry_counts,rounds_completed,tokens_used,
+                        max_turns,max_tokens,artifact_paths,settled_turns,created_at,updated_at,
+                        finished_at,elapsed_ms,active_since_ms,completion_report_json,parked_goal,
+                        pause_after_turn FROM mode_runs ORDER BY id",
                 "SELECT * FROM mode_gate_results ORDER BY id",
                 "SELECT * FROM mode_workflow_artifacts ORDER BY revision",
                 "SELECT * FROM mode_workflow_turns",

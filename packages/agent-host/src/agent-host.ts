@@ -44,6 +44,7 @@ import {
   TRUSTED_MODE_RESUME,
   TRUSTED_BACKGROUND_CONTINUATION,
   QUEUED_MODE_INTERLUDE,
+  DESKTOP_PRINCIPAL_SUBJECT,
   type TrustedBackgroundContinuation,
   type TrustedModeOrigin,
   type TrustedModeResume,
@@ -57,6 +58,7 @@ import {
   type QueueReorderDirection,
   type QueueStore,
   type QueuedTurnRecord,
+  type QueuedTurnSkipped,
   type RuntimePort,
   type SessionPort,
   type SessionSummary,
@@ -84,12 +86,15 @@ export type AgentHostOptions = {
   snapshotItems?: number;
   /** Called after any change to a session's queue, with the new entries. */
   onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
+  /** Called once after an unavailable-mode entry has left the durable queue. */
+  onQueuedTurnSkipped?: (event: QueuedTurnSkipped) => void;
 };
 
 /** A queued turn together with the prompt it will send. */
 export type QueueEntryView = {
   turn: RacpTurn;
   content: string;
+  startGoal?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
@@ -183,6 +188,7 @@ export class AgentHost {
   private readonly allowRemoteSessionGrants: boolean;
   private readonly snapshotItems: number;
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
+  private readonly onQueuedTurnSkipped?: AgentHostOptions["onQueuedTurnSkipped"];
   private readonly states = new Map<string, SessionState>();
   private readonly turnIndex = new Map<string, string>();
   private readonly runtimeAliases = new Map<string, string>();
@@ -205,6 +211,7 @@ export class AgentHost {
     this.allowRemoteSessionGrants = options.allowRemoteSessionGrants ?? false;
     this.snapshotItems = options.snapshotItems ?? 50;
     this.onQueueChange = options.onQueueChange;
+    this.onQueuedTurnSkipped = options.onQueuedTurnSkipped;
     this.hub = new EventHub({ clock: this.clock, ids: this.ids, limits: this.limits });
     this.queue = new TurnQueue(options.queueStore ?? new MemoryQueueStore(), this.limits.maxQueuedTurnsPerSession);
     this.approvals = new ApprovalBroker(options.approvals, this.clock);
@@ -475,6 +482,9 @@ export class AgentHost {
     this.requireRole(principal, "turn/start");
     return this.withAdmission(params.sessionId, async () => {
       if (params[TRUSTED_MODE_ORIGIN] && params.afterQueuedInterlude) {
+        if (params[TRUSTED_MODE_ORIGIN] === "approval" && principal.pairedDevice && principal.subject === DESKTOP_PRINCIPAL_SUBJECT) {
+          this.queue.resumeOrdinaryDesktop(params.sessionId);
+        }
         await this.drainAdmitted(params.sessionId);
       }
       return this.startTurnAdmitted(principal, params);
@@ -971,6 +981,7 @@ export class AgentHost {
     return this.queue.list(sessionId).map((record) => ({
       turn: this.toRacpTurn(state, this.ensureTurn(state, record.id)),
       content: record.content,
+      ...(record.startGoal ? { startGoal: true } : {}),
       ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
       ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
@@ -1011,8 +1022,9 @@ export class AgentHost {
     void this.drain(state.id);
   }
 
-  /** Let the queue of an idle session run, e.g. after the runtime became free. */
-  kick(sessionId: string): void {
+  /** An explicit local workflow decision can also release recovered ordinary input. */
+  kick(sessionId: string, releaseRecoveredOrdinary = false): void {
+    if (releaseRecoveredOrdinary) this.queue.resumeOrdinaryDesktop(sessionId);
     void this.drain(sessionId);
   }
 
@@ -1082,6 +1094,14 @@ export class AgentHost {
         if (!head) return;
         const disposition = await this.runtime.queuedTurnDisposition?.(head);
         if (disposition === "hold" || this.isOccupied(state)) return;
+        if (typeof disposition === "object") {
+          if (!(await this.queue.remove(sessionId, head.id))) return;
+          const { modeId, errorCode } = disposition.skip;
+          this.failQueuedTurn(state, this.ensureTurn(state, head.id), errorCode,
+            `Queued message skipped: mode "${modeId}" is unavailable for this session`);
+          this.onQueuedTurnSkipped?.({ ...disposition.skip, sessionId, queueEntryId: head.id });
+          continue;
+        }
         const record = await this.queue.shift(sessionId);
         if (!record) return;
         const turn = this.ensureTurn(state, record.id);
@@ -1112,27 +1132,28 @@ export class AgentHost {
           state.status = "running";
           this.renumberQueue(state);
           this.notifyQueue(sessionId);
-          // The rest of the promoted block joins this turn as user input, so the
-          // messages stay adjacent instead of waiting for their own turns
-          // (ADR 0265). A runtime without steering keeps the previous behavior.
-          void this.deliverPromotedBlock(state, started.turnId);
+          // Normal promoted input can join the active turn (ADR 0265), but an
+          // authorized interlude delivers only its own input before the stage.
+          if (disposition !== "interlude") void this.deliverPromotedBlock(state, started.turnId);
           return;
         } catch (error) {
-          turn.status = "failed";
-          turn.endedAt = new Date(this.clock.now()).toISOString();
-          turn.error = {
-            code: (error as { code?: string }).code ?? "INTERNAL",
-            message: error instanceof Error ? error.message : String(error),
-            retriable: false,
-            traceId: "",
-          };
-          this.emit(state, "turn.failed", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
-          this.renumberQueue(state);
-          this.notifyQueue(sessionId);
+          const failure = error as { code?: string; errorCode?: string } | null;
+          this.failQueuedTurn(state, turn, failure?.errorCode ?? failure?.code ?? "INTERNAL",
+            error instanceof Error ? error.message : String(error));
         } finally {
           this.startingQueuedTurns.delete(sessionId);
         }
       }
+  }
+
+  private failQueuedTurn(state: SessionState, turn: TurnRecord, code: string, message: string): void {
+    turn.status = "failed";
+    turn.queuePosition = undefined;
+    turn.endedAt = new Date(this.clock.now()).toISOString();
+    turn.error = { code, message, retriable: false, traceId: "" };
+    this.emit(state, "turn.failed", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
+    this.renumberQueue(state);
+    this.notifyQueue(state.id);
   }
 
   private async drain(sessionId: string): Promise<void> {
@@ -1165,6 +1186,7 @@ export class AgentHost {
     if (!steer) return;
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
       const head = await this.withAdmission(state.id, async () => {
+        if (this.queue.isHeld(state.id)) return undefined;
         const record = this.queue.peek(state.id);
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.

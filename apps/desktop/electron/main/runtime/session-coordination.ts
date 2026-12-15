@@ -376,6 +376,12 @@ export function createSessionCoordination({
     activeToolCallKey,
     planSubmissionTurnKey,
     waitForTurnSettlement,
+    async waitForSessionFinalization(sessionId: string): Promise<void> {
+      const prefix = sessionId.trim() + ":";
+      for (const [key, record] of turnFinalizations) {
+        if (key.startsWith(prefix)) await record;
+      }
+    },
     shouldCreateTaskNotification,
     isActiveTurn,
     lockAbortReason,

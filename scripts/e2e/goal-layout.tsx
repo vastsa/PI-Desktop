@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
-import { IPC, type ModeControlRequest, type ModeOverlay, type ModeRun } from "@pi-desktop/shared";
+import { IPC, type ModeControlRequest, type ModeOverlay, type ModeRun, type ModeUpdateRequest } from "@pi-desktop/shared";
 import { ComposerDock } from "../../apps/desktop/src/components/ComposerDock";
 import { ModeRunStatusBar } from "../../apps/desktop/src/features/modes/ModeRunStatusBar";
 import { startModesSync } from "../../apps/desktop/src/features/modes/modes-sync";
@@ -62,6 +62,8 @@ async function advance(ms: number) {
 }
 
 const objective = "Verify a very long Goal objective without hiding controls. ".repeat(70) + "目标验收条件".repeat(80) + "x".repeat(500);
+const acceptance = "- Deliver five chapters.\n- Check each chapter against the outline.";
+const editedAcceptance = "- Deliver five chapters with a review note for each.";
 const longElapsed = (1234 * 86_400 + 5 * 3600 + 6 * 60 + 7) * 1000;
 let run: ModeRun = {
   id: "layout-run", sessionId: "layout-session", modeId: "goal", snapshotHash: "fixture",
@@ -69,7 +71,7 @@ let run: ModeRun = {
   roundsCompleted: 2, tokensUsed: 0, maxTurns: 20, maxTokens: null, artifactPaths: {},
   elapsedMs: longElapsed, createdAt: "2000-01-01T00:00:00Z", updatedAt: "2000-01-01T00:00:00Z",
   composition: { entry: "work", objective: true, ui: { icon: "target", overlays: ["goal", "todo", "background"] } },
-  details: { multiRound: true, objectiveEditable: true, gates: [{ kind: "check", artifactId: "evidence", headings: ["Acceptance criteria", "Evidence"], check: "artifact:evidence" }] },
+  details: { multiRound: true, objectiveEditable: true, acceptance, gates: [{ kind: "check", artifactId: "evidence", headings: ["Acceptance criteria", "Evidence"], check: "artifact:evidence" }] },
 };
 const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
 let siblingRun: ModeRun | undefined;
@@ -115,6 +117,14 @@ window.piDesktop = {
     } else if (channel === IPC.invoke.backgroundTasksOutput) {
       const { id } = args[0] as { id: string };
       data = { id, state: "running", stdout: id + " output", stderr: "", truncated: false };
+    } else if (channel === IPC.invoke.modesRunUpdate) {
+      const request = args[0] as ModeUpdateRequest;
+      if (request.runId !== run.id || request.sessionId !== run.sessionId || request.expectedRevision !== run.revision
+        || request.acceptance !== editedAcceptance || request.input !== undefined || request.budget !== undefined || !run.details) {
+        throw new Error("Saving criteria sent the wrong run or changed unrelated fields");
+      }
+      run = { ...run, details: { ...run.details, acceptance: request.acceptance }, revision: run.revision + 1 };
+      data = { run, continue: false };
     } else if (channel === IPC.invoke.modesRunControl) {
       const request = args[0] as ModeControlRequest;
       if (request.runId !== run.id || request.sessionId !== run.sessionId || request.expectedRevision !== run.revision) {
@@ -245,8 +255,9 @@ async function exerciseDualDock() {
 }
 function label(key: string) { return i18n.t(`modes.run.${key}`); }
 function button(key: string): HTMLButtonElement {
-  const scope = key === "cancelEdit" ? ".mode-run-edit" : ".mode-run-actions";
-  const text = label(key === "cancelEdit" ? "cancel" : key);
+  const scope = key === "cancelEdit" || key === "save" ? ".mode-run-edit" : ".mode-run-actions";
+  const text = key === "objective" ? i18n.t(document.querySelector(".mode-run-details") ? "goalBar.collapse" : "goalBar.expand")
+    : label(key === "cancelEdit" ? "cancel" : key);
   const found = [...document.querySelectorAll<HTMLButtonElement>(`${scope} button`)].find((item) => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === text);
   if (!found) throw new Error(`Missing action ${key}: ${text}`);
   return found;
@@ -320,6 +331,12 @@ const probe = {
     await settle();
     return target(button(key));
   },
+  async enterAcceptance() {
+    const field = element<HTMLTextAreaElement>(".mode-run-edit label:nth-of-type(2) textarea");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, editedAcceptance);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+  },
   async after(key: string) {
     if (key === "resume" || key === "pause") {
       await until(() => element(".mode-run-bar").dataset.state === (key === "resume" ? "running" : "paused") && element(".mode-run-bar").getAttribute("aria-busy") === "false", `${key} did not settle`);
@@ -330,6 +347,8 @@ const probe = {
     if (key === "edit") {
       const input = element<HTMLTextAreaElement>(".mode-run-edit-objective textarea");
       check(input.value === objective, "Long objective changed in the edit form");
+      check(!document.querySelector(".mode-run-details"), "Edit must not open read-only details");
+      check(element<HTMLTextAreaElement>(".mode-run-edit label:nth-of-type(2) textarea").value === run.details?.acceptance, "Edit did not load the saved criteria");
       bounded(input, "Long objective editor"); bounded(element(".mode-run-edit"), "Run edit form");
       geometry("edit");
     } else if (key === "objective") {
@@ -337,8 +356,13 @@ const probe = {
       const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
       check((trigger.getAttribute("aria-expanded") === "true") === Boolean(panel), "Disclosure state mismatch");
       if (panel) {
+        check(!document.querySelector(".mode-run-edit"), "Details must not display the editor");
         check(panel.querySelector("p")?.textContent === objective, "Initial request text changed");
-        check(panel.textContent?.includes("artifact:evidence") === true, "Frozen evidence check is absent from Goal details");
+        check(panel.querySelector(".mode-run-acceptance p")?.textContent === run.details?.acceptance, "Details did not display saved acceptance text verbatim");
+        check(!panel.textContent?.includes("artifact:evidence"), "An internal check is not acceptance text");
+        check(!panel.querySelector("textarea, input, button"), "Details must be read-only");
+        const budget = panel.querySelectorAll(".mode-run-budget-details .goal-bar-fact");
+        check(budget.length === 3 && box(budget[0]!).top === box(budget[1]!).top, "Both limits must share one row");
         check(panel.querySelector("dl")?.textContent?.includes("20") === true, "Run budget is absent from Goal details");
         check(box(panel).top >= box(trigger).bottom && panel.scrollHeight > panel.clientHeight, "Long objective must scroll below the header");
         bounded(panel, "Objective details");
@@ -347,6 +371,10 @@ const probe = {
     } else if (key === "remove") {
       check(Boolean(document.querySelector(".mode-run-confirm[role='alert']")), `${key}: confirmation missing`);
       geometry(`${key}-confirmation`);
+    } else if (key === "save") {
+      await until(() => !document.querySelector(".mode-run-edit"), "Save did not close the editor");
+      check(!document.querySelector(".mode-run-details") && run.details?.acceptance === editedAcceptance,
+        "Save did not persist only the accepted criteria or opened Details");
     } else if (key === "cancelEdit") {
       check(!document.querySelector(".mode-run-edit"), "Edit cancel did not close form");
     } else if (key === "cancel") {

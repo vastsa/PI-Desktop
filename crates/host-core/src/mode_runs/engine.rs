@@ -22,7 +22,7 @@ use super::model::{
 use super::repository::{self, GateRecord};
 use super::snapshot::{self, ModeDefinition, Snapshot};
 use super::{mode_error, mode_error_detail};
-use super::{workflow, workflow_store};
+use super::{stage_usage, workflow, workflow_store};
 use crate::db::{now_ms, Database};
 
 /// The builtin Goal mode id.
@@ -295,8 +295,10 @@ fn start_with_snapshot(
         advanced_in_turn: false,
         pending_gate: None,
         retry_counts: BTreeMap::new(),
+        logical_rounds: definition.composition.is_some(),
         rounds_completed: 0,
         tokens_used: 0,
+        stage_accounting: None,
         elapsed_ms: 0,
         active_since_ms: Some(now),
         max_turns: budget.max_turns,
@@ -320,17 +322,27 @@ fn start_with_snapshot(
         super::handoff::admit_start(&tx, &run, &snapshot)?;
         None
     };
-    repository::insert(&tx, &run)?;
     if definition.composition.is_some() {
-        workflow_store::insert(&tx, &run, original_request.as_deref().unwrap_or(&run.input))?;
+        let request = original_request.unwrap_or_else(|| run.input.clone());
+        stage_usage::initialize(&tx, &mut run, definition, &request)?;
+        if run.stage_accounting.is_some() && run.budget_exhausted() {
+            return Err(mode_error("MODE_BUDGET_EXHAUSTED"));
+        }
+        repository::insert(&tx, &run)?;
+        workflow_store::insert(&tx, &run, &request)?;
         let turn = run
             .active_turn_id
             .as_deref()
             .ok_or_else(|| mode_error("MODE_CLAIM_MISMATCH"))?;
         workflow_store::record_claim(&tx, &run.id, turn)?;
+        if super::goal_acceptance::supports(definition) {
+            super::goal_acceptance::allow_initialization(&tx, &run.id, turn)?;
+        }
+    } else {
+        repository::insert(&tx, &run)?;
     }
     run.details = super::deferred::details(&tx, &run, definition)?;
-    let workflow_inputs = workflow::claim_inputs(&tx, &run, definition)?;
+    let workflow_inputs = workflow::collect_inputs(&tx, &run, definition, true)?;
     if legacy_goal {
         if explicit_goal_start {
             crate::session_goals::replace_goal_for_run(&tx, &run)?;
@@ -392,7 +404,7 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
     }
     let held = run.claimed_by(&params.turn_id);
     let was_open = run.state.is_open();
-    let tx = conn.unchecked_transaction()?;
+    let mut tx = conn.unchecked_transaction()?;
     let composed = snapshot.definition.composition.is_some();
     if composed && !held {
         return Ok(unchanged(run));
@@ -409,13 +421,7 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
             .is_some_and(|composition| composition.output.history)
     {
         if let Some(handoff) = params.handoff.as_deref() {
-            workflow_store::append_handoff(
-                &tx,
-                &run.id,
-                &params.turn_id,
-                run.rounds_completed.saturating_add(1),
-                handoff,
-            )?;
+            workflow_store::append_handoff(&tx, &run, &params.turn_id, handoff)?;
         }
     }
     remember_settled(&mut run, &params.turn_id);
@@ -423,7 +429,10 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
         .tokens_used
         .saturating_add(params.tokens.max(0))
         .min(MAX_SAFE_INTEGER);
-    if params.outcome == TurnOutcome::Completed {
+    if let Some(accounting) = &mut run.stage_accounting {
+        accounting.settle_turn(params.tokens);
+    }
+    if !run.logical_rounds && params.outcome == TurnOutcome::Completed {
         run.rounds_completed = run.rounds_completed.saturating_add(1);
     }
     let definition = &snapshot.definition;
@@ -443,9 +452,13 @@ pub fn settle_turn(db: &Database, params: SettleParams) -> Result<ContinueResult
             TurnOutcome::Completed if run.state == RunState::Running => {
                 let stage = definition.stage(&run.stage_id);
                 if run.advanced_in_turn || stage.is_some_and(|stage| stage.looping) {
+                    if !run.advanced_in_turn {
+                        run.settle_workflow_round();
+                    }
                     continue_run = true;
                 } else if composed {
-                    continue_run = workflow::settle_without_submission(&tx, &mut run, definition)?;
+                    continue_run =
+                        stage_usage::settle_without_submission(&mut tx, &mut run, definition)?;
                 } else if stage.is_some_and(|stage| stage.exit.is_empty()) {
                     continue_run = matches!(
                         pass_transition(&mut run, definition),
@@ -773,10 +786,20 @@ pub fn update(db: &Database, params: UpdateParams) -> Result<ContinueResult> {
             changed = true;
         }
     }
+    let acceptance = params.acceptance.as_deref().map(str::trim);
+    if let Some(text) = acceptance {
+        if !super::goal_acceptance::supports(&snapshot.definition) {
+            return Err(mode_error("MODE_INVALID_ARGUMENT"));
+        }
+        super::goal_acceptance::validate(text)?;
+    }
+    let tx = conn.unchecked_transaction()?;
+    if let Some(text) = acceptance {
+        changed |= super::goal_acceptance::save_user(&tx, &run.id, text)?;
+    }
     if !changed {
         return Ok(unchanged(run));
     }
-    let tx = conn.unchecked_transaction()?;
     if snapshot.definition.composition.is_some()
         && run.budget_exhausted()
         && super::deferred::due_at(&tx, &run.id)?.is_some()
@@ -861,17 +884,20 @@ pub fn resolve(db: &Database, params: ResolveParams) -> Result<ContinueResult> {
     })
 }
 
-/// Startup recovery: claims die with the process that held them. Runs pause
-/// unless already blocked waiting for the user; nothing is replayed.
+/// Startup fence: interrupted and timed mode work needs fresh user intent.
+/// This revokes dispatch authority; it does not replay or settle old turns.
 pub fn recover(db: &Database) -> Result<usize> {
     let tx = db.conn().unchecked_transaction()?;
     let ids = repository::release_stale_claims(&tx)?;
     for id in &ids {
         let run = repository::by_id(&tx, id)?;
-        crate::session_goals::sync_goal_run_settlement(&tx, &run)?;
+        if run.composition.is_none() {
+            crate::session_goals::sync_goal_run_settlement(&tx, &run)?;
+        }
     }
+    let paused_goals = crate::session_goals::pause_at_startup(&tx)?;
     tx.commit()?;
-    Ok(ids.len())
+    Ok(ids.len() + paused_goals)
 }
 
 /// Verify a `tools.execute` Bash call that claims to run a pending `run`
@@ -904,82 +930,9 @@ pub fn verify_gate_command(
     }
 }
 
-/// A validated `session.configure` mode change, before anything is written.
-#[derive(Debug)]
-pub struct PreparedMode {
-    snapshot: Option<Snapshot>,
-    pause: Option<ModeRun>,
-}
-
-impl PreparedMode {
-    pub fn snapshot_hash(&self) -> Option<&str> {
-        self.snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.hash.as_str())
-    }
-}
-
-/// Validate the mode a `session.configure` asks for. Builtin `agent` and
-/// `plan` never take a snapshot (their behavior is fixed); `goal` and custom
-/// ids use the snapshot Main sends, and a custom id without one is refused.
-pub fn prepare_session_mode(
-    db: &Database,
-    session_id: &str,
-    requested: &str,
-    snapshot_value: Option<&Value>,
-) -> Result<PreparedMode> {
-    let mode = crate::sessions::normalize_mode(Some(requested));
-    let snapshot = match snapshot_value.filter(|value| !value.is_null()) {
-        Some(_) if matches!(mode.as_str(), "agent" | "plan") => None,
-        Some(value) => Some(snapshot::validate(value, &mode)?),
-        None if crate::sessions::is_builtin_mode(&mode) => None,
-        None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),
-    };
-    let mut pause = None;
-    if let Some(run) = repository::open_run(db.conn(), session_id)? {
-        if run.mode_id != mode && !(run.mode_id == GOAL_MODE_ID && mode == "agent") {
-            if run.mode_id == GOAL_MODE_ID && run.composition.is_some() && mode == "plan" {
-                if run.workflow_decision.is_some() {
-                    return Err(mode_error("MODE_CLAIM_REJECTED"));
-                }
-                if run.active_turn_id.is_some() {
-                    return Err(mode_error("MODE_TURN_ACTIVE"));
-                }
-            }
-            if snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.definition.is_staged())
-            {
-                return Err(mode_error("MODE_RUN_ACTIVE"));
-            }
-            if run.state != RunState::Paused && run.workflow_decision.is_none() {
-                pause = Some(run);
-            }
-        }
-    }
-    Ok(PreparedMode { snapshot, pause })
-}
-
-/// Persist the snapshot before the session row references it.
-pub fn store_session_snapshot(db: &Database, prepared: &PreparedMode) -> Result<()> {
-    if let Some(snapshot) = &prepared.snapshot {
-        snapshot::store(db.conn(), snapshot)?;
-    }
-    Ok(())
-}
-
-/// After the session switched away from an open run's mode, pause that run.
-/// Returns the run when it changed.
-pub fn configure_session_mode(db: &Database, prepared: PreparedMode) -> Result<Option<ModeRun>> {
-    let Some(mut run) = prepared.pause else {
-        return Ok(None);
-    };
-    run.set_state(RunState::Paused);
-    repository::save(db.conn(), &mut run)?;
-    Ok(Some(run))
-}
-
-/// Compare-and-reset only the builtin Goal input preference, never model or permission.
-pub fn reset_goal_input(db: &Database, session_id: &str) -> Result<()> {
-    repository::return_session_mode(db.conn(), session_id, GOAL_MODE_ID, "agent")
-}
+#[path = "session_mode.rs"]
+mod session_mode;
+pub use session_mode::{
+    configure_session_mode, prepare_session_mode, reset_goal_input, store_session_snapshot,
+    PreparedMode,
+};

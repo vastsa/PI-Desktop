@@ -249,8 +249,11 @@ stage, gate index, action, result, evidence and timestamp, and existing
 Versioned YAML uses the same staged engine, not a second Agent, Plan or Goal
 implementation. An explicit manifest version is independent of the persisted
 snapshot version: authored manifests v1 through v3 compile to snapshot v2.
-Version 3 requires all three next keys; explicit `none` declares that no unmet
-action exists on ungated or repeating stages. Snapshot v2 has an optional
+Only the official unversioned format has separate authoring semantics. A
+rulesVersion marker distinguishes newly compiled compositions from immutable
+pre-upgrade snapshots, not from earlier user-authored version numbers. This
+avoids rewriting user files or changing an in-flight approval. New composition
+sources use ordered gate verdicts and explicit reply output. Snapshot v2 has an optional
 stage `onInterrupt`, checked and interpreted by Host only for Composer Stop;
 its absence preserves prior cancellation. This does not rewrite stored runs or
 change workflow-round/approval semantics. Explicit Stop run and Remove remain
@@ -263,6 +266,19 @@ decision even if a previous submission was approved. The database keeps the
 original request, workflow decisions and per-turn handoffs separate from the
 editable run input. Tool permissions and dispatch still belong to the existing
 Host authorization and claim paths; UI icon and overlays are presentation only.
+
+The first gate with an explicit matching ID selects its branch; without a
+match, only unanimous outcomes select an aggregate destination. This keeps
+an early failed check distinct from rejection of a later approval. A mixed
+result terminates without authorizing the all-pass destination. Sequential
+evaluation and immutable approval binding are Host responsibilities. The
+editor simulates outcomes only and cannot mint claims or approve a revision.
+
+Schema 42 adds nullable stage accounting and pending gate verdicts to the
+existing run and workflow records. Persisting them in the Host transaction
+keeps token attribution, decisions and revisions together across restarts.
+Old runs have neither field populated. Preserve the v41 backup if downgrading;
+the previous Host cannot open a migrated database.
 
 Schema 37 adds workflow rows keyed to the existing run and extends the gate
 audit action vocabulary. Upgrading from schema 36 backs up the database and

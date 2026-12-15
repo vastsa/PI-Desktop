@@ -1,4 +1,5 @@
 import { en, type EnglishCatalog } from "../en/index.js";
+import { modeEditor } from "../mode-editor.js";
 
 export const zhCN = {
   worktree: {
@@ -937,6 +938,7 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
     openArtifactLabel: "打开目标文件 {{path}}",
   },
   goalBar: {
+    noAcceptance: "尚未设置验收标准",
     region: "会话目标",
     status: {
       active: "进行中",
@@ -980,11 +982,14 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
     },
   },
   modes: {
+    editor: modeEditor.zhCN,
     picker: {
       custom: "我的模式",
       unavailable: "不可用",
     },
     run: {
+      queueModeUnavailable: "会话「{{session}}」的模式「{{mode}}」不可用，已跳过此条消息。",
+      queueReplyInterrupted: "插话未能完成，原任务已暂停。确认后继续下一阶段。",
       region: "模式运行",
       stage: "阶段",
       states: {
@@ -1060,6 +1065,8 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
       idInvalid: "小写字母、数字和连字符；以字母开头；最多 40 个字符。",
       idReserved: "该 ID 属于内置模式。",
       idTaken: "已存在使用此 ID 的模式。",
+      modeAlreadyExists: "已有「{{id}}」模式。",
+      fileReadFailed: "读取「{{reference}}」文件失败，请修复文件后重试。",
       duplicate: "复制",
       delete: "删除",
       deleteConfirm: "再次点击以删除",

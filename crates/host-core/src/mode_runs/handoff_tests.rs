@@ -63,7 +63,12 @@ fn pair(fx: &Fixture, action: ControlAction) -> (ModeRun, ModeRun) {
     assert_eq!(runs.len(), 2);
     assert_eq!(runs[0].id, plan.id);
     assert_eq!(runs[1].id, goal.id);
-    assert_eq!(runs[1].rounds_completed, 1);
+    // The graceful yield has time to settle its configured unmet branch;
+    // closure for an immediate interruption does not take that branch.
+    assert_eq!(
+        runs[1].rounds_completed,
+        i64::from(action == ControlAction::PauseAfterTurn)
+    );
     assert!(runs[1].revision > settled.run.revision);
     assert_eq!(runs[0].rounds_completed, 0);
     assert_ne!(goal.max_turns, plan.max_turns);
@@ -107,25 +112,33 @@ fn normal_handoff_keeps_the_round_then_resume_displaces_only_the_plan_claim() {
     }
     let late = settle(&fx, &plan, "plan-turn", TurnOutcome::Completed);
     assert_eq!(late.run.state, RunState::Stopped);
-    assert_eq!((late.run.rounds_completed, late.run.tokens_used), (1, 100));
+    assert_eq!((late.run.rounds_completed, late.run.tokens_used), (0, 100));
     assert!(!late.continue_run);
     assert!(!settle(&fx, &plan, "plan-turn", TurnOutcome::Completed).changed);
     assert!(!claim(&fx, &resumed.run, "plan-turn", Origin::Host).claimed);
     let next = claim(&fx, &resumed.run, "goal-next", Origin::Host);
     assert!(next.claimed);
-    assert_eq!((next.run.rounds_completed, next.run.tokens_used), (1, 100));
+    assert_eq!(
+        (next.run.rounds_completed, next.run.tokens_used),
+        (goal.rounds_completed, 100)
+    );
 }
 
 #[test]
 fn immediate_handoff_and_reopen_preserve_both_runs_and_pending_versioned_start() {
-    let mut fx = fixture();
+    let fx = fixture();
     let (goal, plan) = pair(&fx, ControlAction::Interrupt);
     let proposed = submit(&fx, &plan, "plan-turn", &[("plan", "exact bytes")]).run;
-    let path = fx.workspace.parent().unwrap().join("pi.sqlite");
-    fx.db = crate::db::Database::open(&path).unwrap();
-    recover(&fx.db).unwrap();
+    let fx = fx.restart();
     let runs = mode_runs::list_open(&fx.db, &goal.session_id).unwrap();
     assert_eq!(runs[0].id, proposed.id);
+    assert_eq!(runs[0].workflow_decision, proposed.workflow_decision);
+    assert_eq!(
+        review_artifact(&fx.db, &goal.session_id, &proposed.id, 1)
+            .unwrap()
+            .content,
+        "exact bytes"
+    );
     assert_eq!(runs[1], goal);
     assert!(!settle(&fx, &plan, "plan-turn", TurnOutcome::Completed).changed);
     let resume = || {
@@ -150,6 +163,52 @@ fn immediate_handoff_and_reopen_preserve_both_runs_and_pending_versioned_start()
 }
 
 #[test]
+fn restart_revokes_a_parked_goal_appointment_without_switching_slots() {
+    let fx = fixture();
+    let sid = session(&fx, "agent");
+    let goal = start_goal(&fx, &sid, true);
+    let paused = mode_runs::deferred::checkpoint(
+        &fx.db,
+        &crate::session_goals::CheckpointParams {
+            session_id: sid.clone(),
+            run_id: goal.id.clone(),
+            turn_id: "goal-turn".into(),
+            note: Some("Parked checkpoint".into()),
+            resume_in_minutes: Some(1),
+        },
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!settle(&fx, &paused, "goal-turn", TurnOutcome::Completed).continue_run);
+    configure(&fx.db, &sid, "plan", None).unwrap();
+    let plan = start_plan(&fx, &sid, "plan-turn").unwrap();
+    let before = mode_runs::list_open(&fx.db, &sid).unwrap();
+    assert_eq!(before[1].id, goal.id);
+    assert!(mode_runs::deferred::due_at(fx.db.conn(), &goal.id)
+        .unwrap()
+        .is_some());
+
+    let fx = fx.restart();
+    let runs = mode_runs::list_open(&fx.db, &sid).unwrap();
+    assert_eq!((&runs[0].id, runs[0].state), (&plan.id, RunState::Paused));
+    assert_eq!((&runs[1].id, runs[1].state), (&goal.id, RunState::Paused));
+    assert!(mode_runs::deferred::due_at(fx.db.conn(), &goal.id)
+        .unwrap()
+        .is_none());
+    assert!(mode_runs::deferred::due_runs(&fx.db).unwrap().is_empty());
+    assert!(!claim(&fx, &runs[0], "auto-plan", Origin::Host).claimed);
+    assert!(!claim(&fx, &runs[1], "auto-goal", Origin::Host).claimed);
+
+    let resumed = command(&fx, &runs[1], ControlAction::Resume);
+    assert_eq!(resumed.run.id, goal.id);
+    assert!(resumed.continue_run);
+    assert!(resumed.interrupt_turn_id.is_none());
+    assert!(claim(&fx, &resumed.run, "goal-next", Origin::Host).claimed);
+    assert_eq!(open_run(&fx.db, &sid).unwrap().unwrap().id, goal.id);
+}
+
+#[test]
 fn exhausted_manual_start_preserves_binding_until_budget_edit_or_explicit_abandon() {
     for abandon in [false, true] {
         let fx = fixture();
@@ -162,6 +221,9 @@ fn exhausted_manual_start_preserves_binding_until_budget_edit_or_explicit_abando
         let approved = decide(&fx, &waiting, Some(1), ResolveAction::Approve)
             .unwrap()
             .run;
+        let fx = fx.restart();
+        assert_eq!(open_run(&fx.db, &sid).unwrap().unwrap(), approved);
+        assert!(!claim(&fx, &approved, "automatic", Origin::Host).claimed);
         assert_eq!(
             decide(&fx, &approved, Some(1), ResolveAction::Start)
                 .unwrap_err()
@@ -176,6 +238,7 @@ fn exhausted_manual_start_preserves_binding_until_budget_edit_or_explicit_abando
             let adjusted = update(
                 &fx.db,
                 UpdateParams {
+                    acceptance: None,
                     session_id: sid,
                     run_id: approved.id.clone(),
                     expected_revision: approved.revision,

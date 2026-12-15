@@ -1,17 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { LegacyModeCompatibility, ModeDocumentValidation, ModeSkillsResult } from "@pi-desktop/shared";
+import type { ModeDefinition, ModeSkillsResult } from "@pi-desktop/shared";
 import { Badge, Button, Field, Input, SegmentedControl, Textarea } from "../../components/ui";
 import { useArmedDelete } from "../../hooks/use-armed-delete";
 import { useAppStore } from "../../stores/app-store";
 import { SettingsCard } from "../settings/primitives";
 import { DiscardModeDraftDialog } from "./DiscardModeDraftDialog";
+import { ModeDiagnostics, modeAdviceText, modeDiagnosticText } from "./ModeDiagnostics";
+import { ModeSimulationDialog } from "./ModeSimulationDialog";
 import { modesApi } from "./modes-api";
 import { ModeEnabledToggle } from "./ModeEnabledToggle";
 import { setModeCatalog, useModesStore } from "./modes-store";
 import { refreshModeCatalog } from "./modes-sync";
-import { modeErrorMessage } from "./mode-run-model";
 import {
   bundleDraftDirty,
   bundleDraftFrom,
@@ -30,6 +31,7 @@ import {
   labelFromModeId,
   modeEntryDiagnostic,
   modeEntryKey,
+  modeSettingsErrorMessage,
   newModeIdProblem,
   rejectedValidation,
   settingsModeEntries,
@@ -41,6 +43,7 @@ import { MODE_STARTERS, workflowStarterDraft, type ModeStarter } from "./mode-cr
 import { MODE_LABEL_KEYS } from "../chat/composer/model";
 import { ModeIcon } from "../chat/composer/ComposerModeIcon";
 import "../../styles/modes.css";
+import "../../styles/mode-editor.css";
 
 /** Settings → Modes owns the catalog, detail navigation, and shared draft. */
 
@@ -70,30 +73,14 @@ const TAB_LABEL_KEYS: Record<ModeSettingsTab, string> = {
 
 export function ModesSettingsPage() {
   const { t } = useTranslation();
-  function legacyIssueText(issue: LegacyModeCompatibility["issue"]) {
-    switch (issue) {
-      case "ask": return t("modes.settings.legacyCompatibility.ask");
-      case "loop": return t("modes.settings.legacyCompatibility.loop");
-      case "permission": return t("modes.settings.legacyCompatibility.permission");
-      case "retry": return t("modes.settings.legacyCompatibility.retry");
-      case "run": return t("modes.settings.legacyCompatibility.run");
-    }
-  }
-  function warningMessages(result: ModeDocumentValidation) {
-    return [...result.warnings, ...(result.advice ?? []).map(({ path, kind }) => {
-      switch (kind) {
-        case "historyInputMissing": return `${path}: ${t("modes.settings.historyInputMissing")}`;
-        case "historyOutputMissing": return `${path}: ${t("modes.settings.historyOutputMissing")}`;
-        case "unlimitedLastTurn": return `${path}: ${t("modes.settings.unlimitedLastTurn")}`;
-      }
-    })];
-  }
   const catalog = useModesStore((state) => state.catalog);
   const showToast = useAppStore((state) => state.showToast);
   const [open, setOpen] = useState<OpenDocument | null>(null);
   const [tab, setTab] = useState<ModeSettingsTab>("mode");
   const [idForm, setIdForm] = useState<IdForm | null>(null);
   const [discardRequest, setDiscardRequest] = useState<{ ticket: number; proceed: () => void } | null>(null);
+  const [simulation, setSimulation] = useState<ModeDefinition | null>(null);
+  const [simulationBusy, setSimulationBusy] = useState(false);
   const [busyModeId, setBusyModeId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [roleSelection, setRoleSelection] = useState<string | null>(null);
@@ -111,6 +98,7 @@ export function ModesSettingsPage() {
   const saveInFlight = useRef(false);
   const skillsTicket = useRef(0);
   const tabsId = useId();
+  const legacyDiagnosticsId = useId();
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const { armed, setArmed } = useArmedDelete();
   const removable = !!open && open.saved && (!open.builtin || !!open.filePath);
@@ -143,10 +131,13 @@ export function ModesSettingsPage() {
     try {
       const result = await check(true);
       if (!result || ticket !== readTicket.current || saveInFlight.current) return;
-      const detail = result.errors[0] ?? warningMessages(result)[0];
-      showToast(detail ?? t("modes.settings.valid"), { variant: !result.ok ? "error" : detail ? "warning" : "success" });
+      const error = result.errors[0];
+      const warning = result.warnings[0] ?? (result.advice?.[0] && modeAdviceText(t, result.advice[0]));
+      const detail = error ?? warning;
+      showToast(detail ? modeDiagnosticText(t, detail) : t(result.ok ? "modes.settings.valid" : "modes.errors.definitionInvalid"),
+        { variant: !result.ok ? "error" : detail ? "warning" : "success" });
     } catch (error) {
-      if (ticket === readTicket.current && !saveInFlight.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current && !saveInFlight.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     }
   };
 
@@ -199,7 +190,7 @@ export function ModesSettingsPage() {
       if (draft) void loadSkills(id, ticket);
       return true;
     } catch (error) {
-      if (ticket === readTicket.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
       return false;
     } finally {
       if (ticket === readTicket.current) setLoading(false);
@@ -278,7 +269,7 @@ export function ModesSettingsPage() {
         showToast(t("modes.settings.duplicated", { id }), { variant: "success" });
       }
     } catch (error) {
-      if (ticket === readTicket.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
       setBusyModeId(null);
     }
@@ -296,6 +287,28 @@ export function ModesSettingsPage() {
     setTab("mode");
   };
 
+  const simulate = async () => {
+    if (!open || !bundleDraft || controlsDisabled || simulationBusy || saveInFlight.current) return;
+    const ticket = readTicket.current;
+    setSimulationBusy(true);
+    try {
+      const checked = await check();
+      if (!checked || ticket !== readTicket.current || saveInFlight.current) return;
+      if (!checked.ok || checked.errors.length) {
+        const detail = checked.errors[0];
+        showToast(detail ? modeDiagnosticText(t, detail) : t("modes.errors.definitionInvalid"), { variant: "error" });
+        setTab("mode");
+        return;
+      }
+      if (checked.simulation) setSimulation(checked.simulation);
+      else showToast(t("modes.editor.simulationUnavailable"), { variant: "warning" });
+    } catch (error) {
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
+    } finally {
+      setSimulationBusy(false);
+    }
+  };
+
   const save = async () => {
     if (!open || draft === null || controlsDisabled || saveInFlight.current || !dirty || saveBlocked) return;
     const ticket = readTicket.current;
@@ -305,7 +318,8 @@ export function ModesSettingsPage() {
       const checked = await check();
       if (!checked || ticket !== readTicket.current) return;
       if (!checked.ok || checked.errors.length) {
-        showToast(checked.errors[0] ?? t("modes.errors.definitionInvalid"), { variant: "error" });
+        const detail = checked.errors[0];
+        showToast(detail ? modeDiagnosticText(t, detail) : t("modes.errors.definitionInvalid"), { variant: "error" });
         setTab("mode");
         return;
       }
@@ -313,6 +327,7 @@ export function ModesSettingsPage() {
         if (!bundleDraft) return;
         const next = await modesApi.writeBundle({
           id: open.id,
+          ...(!open.saved ? { createOnly: true } : {}),
           source: bundleDraft.source,
           prompt: bundleDraft.prompt,
           agents: bundleDraft.agents,
@@ -327,7 +342,7 @@ export function ModesSettingsPage() {
         void loadSkills(open.id, ticket);
       } else {
         const source = legacyDraft;
-        const next = await modesApi.write({ id: open.id, source, format: "legacy" });
+        const next = await modesApi.write({ id: open.id, source, format: "legacy", ...(!open.saved ? { createOnly: true } : {}) });
         if (ticket !== readTicket.current) return;
         if (next) setModeCatalog(next);
         const filePath = next?.modes.find((entry) => entry.id === open.id && !entry.reserved)?.filePath;
@@ -344,7 +359,7 @@ export function ModesSettingsPage() {
         record(rejected);
         setTab("mode");
       }
-      showToast(modeErrorMessage(t, error), { variant: "error" });
+      showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
       saveInFlight.current = false;
       setBusyModeId(null);
@@ -374,7 +389,7 @@ export function ModesSettingsPage() {
       await loadSkills(open.id, ticket);
       if (ticket === readTicket.current) showToast(t("modes.settings.saved"), { variant: "success" });
     } catch (error) {
-      if (ticket === readTicket.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
       setBusyModeId(null);
     }
@@ -388,7 +403,7 @@ export function ModesSettingsPage() {
       await modesApi.openSkillsDirectory(open.id);
       if (ticket === readTicket.current) await loadSkills(open.id, ticket);
     } catch (error) {
-      if (ticket === readTicket.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
       setBusyModeId(null);
     }
@@ -421,7 +436,7 @@ export function ModesSettingsPage() {
         showToast(t("modes.settings.deleted"), { variant: "success" });
       }
     } catch (error) {
-      if (ticket === readTicket.current) showToast(modeErrorMessage(t, error), { variant: "error" });
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
       setBusyModeId(null);
     }
@@ -440,7 +455,7 @@ export function ModesSettingsPage() {
   }));
 
   return (
-    <div className="settings-stack modes-settings-page" data-testid="modes-settings" inert={discardRequest !== null}>
+    <div className="settings-stack modes-settings-page" data-testid="modes-settings" inert={discardRequest !== null || simulation !== null}>
       {idForm ? (
         <>
           <div className="modes-settings-breadcrumb">
@@ -538,23 +553,17 @@ export function ModesSettingsPage() {
                     : t(armed === open.id ? "modes.settings.deleteConfirm" : "modes.settings.delete")}
                 </Button>
               )}
+              {isBundle && !shippedBundle && (draftVersioned ?? savedVersioned ?? !open.saved) && (
+                <Button type="button" size="sm" variant="secondary" disabled={controlsDisabled}
+                  aria-disabled={simulationBusy || undefined} onClick={() => void simulate()}>
+                  {t("modes.editor.simulate")}
+                </Button>
+              )}
               <Button size="sm" variant="primary" disabled={controlsDisabled || !dirty || saveBlocked} onClick={() => void save()}>
                 {busy ? t("modes.settings.saving") : t("modes.settings.save")}
               </Button>
             </div>
           </div>
-          {open.saved && (!isBundle || legacyBundle || formatChanged) ? (
-            <div className="modes-settings-validation-warnings" aria-live="polite" data-testid="modes-legacy-compatibility">
-              <p>{t("modes.settings.legacyDefinitionNote")}</p>
-              {validation?.legacyCompatibility?.length ? (
-                <ul>
-                  {validation.legacyCompatibility.map(({ path, issue }) => (
-                    <li key={path}><code>{path}</code>: {legacyIssueText(issue)}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
           <div className="modes-settings-tabs" data-testid="modes-tabs" data-mode-id={open.id}>
             <SegmentedControl
               value={activeTab}
@@ -580,8 +589,9 @@ export function ModesSettingsPage() {
               draft={bundleDraft}
               setDraft={setBundleDraft}
               section={value}
-              sourceErrors={validation?.errors}
-              sourceWarnings={validation ? warningMessages(validation) : undefined}
+              validation={validation}
+              pending={pending || simulationBusy}
+              legacy={open.saved && (legacyBundle || formatChanged)}
               onEditorBlur={onEditorBlur}
               versioned={draftVersioned ?? savedVersioned ?? !open.saved}
               workflowLocked={shippedBundle}
@@ -594,12 +604,14 @@ export function ModesSettingsPage() {
                   className="modes-settings-source"
                   value={legacyDraft}
                   aria-label={t("modes.settings.source")}
+                  aria-invalid={!!validation?.errors.length || undefined}
+                  aria-describedby={legacyDiagnosticsId}
                   disabled={controlsDisabled}
                   onChange={(event) => setLegacyDraft(event.target.value)}
                   onBlur={onEditorBlur}
                 />
+                <ModeDiagnostics id={legacyDiagnosticsId} validation={validation} legacy pending={pending} />
               </div>
-              <ModeValidationPanel t={t} validation={validation} pending={pending} />
             </SettingsCard>
           ))}
           {value === activeTab && value === "subagents" && bundleDraft && (
@@ -623,6 +635,7 @@ export function ModesSettingsPage() {
           ))}
         </>
       )}
+      {simulation && <ModeSimulationDialog definition={simulation} onClose={() => setSimulation(null)} />}
       {discardRequest && <DiscardModeDraftDialog
         onCancel={() => setDiscardRequest(null)}
         onDiscard={() => {
@@ -689,44 +702,5 @@ function ModeIdForm({
         </span>
       ) : null}
     </form>
-  );
-}
-
-function ModeValidationPanel({
-  t,
-  validation,
-  pending,
-}: {
-  t: (key: string) => string;
-  validation: ModeDocumentValidation | null;
-  pending: boolean;
-}) {
-  return (
-    <div className="modes-settings-validation" role="status" aria-live="polite" data-testid="modes-validation">
-      {pending ? <span className="modes-settings-validation-ok">{t("modes.settings.validating")}</span> : null}
-      {validation && validation.errors.length > 0 ? (
-        <div className="modes-settings-validation-errors">
-          <span>{t("modes.settings.errors")}</span>
-          <ul>
-            {validation.errors.map((error, index) => (
-              <li key={`${index}:${error}`}>{error}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {validation && validation.warnings.length > 0 ? (
-        <div className="modes-settings-validation-warnings">
-          <span>{t("modes.settings.warnings")}</span>
-          <ul>
-            {validation.warnings.map((warning, index) => (
-              <li key={`${index}:${warning}`}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {validation && validation.errors.length === 0 && validation.warnings.length === 0 ? (
-        <span className="modes-settings-validation-ok">{t("modes.settings.valid")}</span>
-      ) : null}
-    </div>
   );
 }

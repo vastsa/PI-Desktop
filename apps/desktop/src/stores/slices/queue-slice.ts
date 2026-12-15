@@ -89,6 +89,7 @@ export function createQueueSlice({
     if (!current || current.mode !== "goal") return;
     const pending = runtime.pendingSessionConfigurations.get(sessionId);
     runtime.pendingSessionConfigurations.set(sessionId, runtime.mergeSessionConfiguration(pending, { ...current, mode: "agent" }));
+    runtime.modeSelectionLock.acknowledge(sessionId);
     set((state) => ({ sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, mode: "agent" } : session) }));
     void flushPendingSessionConfiguration(sessionId).catch((error: unknown) => {
       get().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
@@ -530,15 +531,23 @@ export function createQueueSlice({
               });
           }
         }
+        const releaseUnstarted = () => {
+          if (runtime.submittedComposerDrafts.get(startedIn) === submission) {
+            runtime.submittedComposerDrafts.delete(startedIn);
+            set((state) => {
+              const running = state.agentStatuses[startedIn]?.isRunning ?? false;
+              return {
+                isRunning: state.activeSessionId === startedIn ? running : state.isRunning,
+                runningSessions: { ...state.runningSessions, [startedIn]: running },
+              };
+            });
+          }
+          runtime.retractOptimisticUserMessage(startedIn, optimisticMessage);
+          void flushPendingSessionConfiguration(startedIn);
+        };
         try {
           if (get().pendingPlans[sessionId]?.status === "pending") {
-            runtime.submittedComposerDrafts.delete(startedIn);
-            runtime.retractOptimisticUserMessage(startedIn, optimisticMessage);
-            set((state) => ({
-              isRunning:
-                state.activeSessionId === startedIn ? false : state.isRunning,
-              runningSessions: { ...state.runningSessions, [startedIn]: false },
-            }));
+            releaseUnstarted();
             return false;
           }
           const submissionRecord = runtime.submittedComposerDrafts.get(startedIn);
@@ -546,7 +555,7 @@ export function createQueueSlice({
             runtime.submittedComposerDrafts.delete(startedIn);
             return false;
           }
-          await api.prompt({
+          const response = await api.prompt({
             sessionId,
             content,
             startGoal,
@@ -556,6 +565,19 @@ export function createQueueSlice({
           });
           const submitted = runtime.submittedComposerDrafts.get(startedIn);
           if (submitted?.abortResolution && (await submitted.abortResolution)) {
+            return false;
+          }
+          if (response?.queued) {
+            releaseUnstarted();
+            queuedDrafts.set(response.turnId, submission.draft);
+            void get().refreshQueuedPrompts(startedIn);
+            if (startGoal) resetAcceptedGoalInput(startedIn, selection);
+            onAccepted?.(startedIn);
+            return true;
+          }
+          // The Host can refuse admission without opening a turn or emitting an end event.
+          if (response?.accepted === false) {
+            releaseUnstarted();
             return false;
           }
           if (current?.source !== "pi-native" && current?.source !== "remote") {
@@ -589,6 +611,7 @@ export function createQueueSlice({
                 : {}),
             };
           });
+          void flushPendingSessionConfiguration(startedIn);
           return false;
         }
       } catch (error) {

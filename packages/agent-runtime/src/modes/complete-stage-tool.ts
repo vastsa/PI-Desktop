@@ -68,7 +68,7 @@ export type CompleteStageToolDeps = {
   host: RuntimeHost;
   sessionId: string;
   /** The claimed run turn, or undefined when this turn holds no claim. */
-  context: () => { turnId: string; modeTurn: ModeTurnContext } | undefined;
+  context: () => { turnId: string; modeTurn: ModeTurnContext; outputArtifacts?: readonly string[] } | undefined;
   /** Run a gate command through the Host `tools.execute` Bash path. */
   runGateCommand: (
     request: ModeGateCommand,
@@ -181,7 +181,7 @@ function abortedError(): Error {
 }
 
 /** Model-facing text for a settled outcome. */
-export function describeStageOutcome(outcome: Exclude<ModeStageOutcome, { status: "run" }>): string {
+export function describeStageOutcome(outcome: Exclude<ModeStageOutcome, { status: "run" }>, pendingIssue?: string): string {
   switch (outcome.status) {
     case "failed": {
       const retries = outcome.retriesLeft === 1 ? "1 retry" : `${outcome.retriesLeft} retries`;
@@ -194,11 +194,16 @@ export function describeStageOutcome(outcome: Exclude<ModeStageOutcome, { status
     case "blocked":
       return `The stage is blocked: ${outcome.message}\nThe run waits for the user; this turn ends now.`;
     case "awaiting_approval":
+      if (outcome.run.workflowDecision?.kind === "approval") {
+        const issue = outcome.unmetReason ?? pendingIssue;
+        return (issue ? `${issue}\n` : "") + "The submitted revision awaits the user's artifact approval; this turn ends now.";
+      }
+      if (outcome.run.workflowDecision?.kind === "start" && !outcome.unmetReason) return "The next stage awaits the user's confirmation to start; this turn ends now.";
       if (outcome.unmetReason) return `${outcome.unmetReason}\nThe next stage waits for the user to confirm start; this turn ends now.`;
-      return "The stage's checks passed and it now awaits the user's approval; this turn ends now.";
+      return "The stage awaits the user's approval; this turn ends now.";
     case "finished":
-      if (outcome.unmetReason) return `${outcome.unmetReason}\nThe run ended on its unmet branch; this turn ends now.`;
-      return "All exit checks passed and the run is finished; this turn ends now.";
+      if (outcome.unmetReason) return `${outcome.unmetReason}\nThe run ended without successful completion; this turn ends now.`;
+      return "The Host completed the stage and the run is finished; this turn ends now.";
   }
 }
 
@@ -226,6 +231,11 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
       const params = parseCompleteStageParams(rawParams);
       if (typeof params === "string") {
         return textResult(`${COMPLETE_STAGE_TOOL_NAME}: ${params}.`, { errorCode: "INVALID_ARGUMENT" }, { isError: true });
+      }
+      const unexpected = context.outputArtifacts && Object.keys(params.artifacts ?? {}).find((id) => !context.outputArtifacts?.includes(id));
+      if (unexpected) {
+        return textResult(`Artifact "${unexpected}" is not a declared output of this stage. Submit only the declared outputs.`,
+          { errorCode: "MODE_ARTIFACT_UNKNOWN" }, { isError: true });
       }
       const { turnId, modeTurn } = context;
       const identity = { sessionId: deps.sessionId, runId: modeTurn.runId, turnId };
@@ -284,6 +294,9 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
       while (outcome.status === "run") {
         if (signal?.aborted) throw abortedError();
         if (!ownsContext()) return staleResult();
+        if (context.outputArtifacts !== undefined) {
+          return hostFailure(Object.assign(new Error("A composed stage cannot run a shell gate"), { errorCode: "MODE_OUTCOME_INVALID" }));
+        }
         const { gateIndex, command, timeoutMinutes } = outcome;
         // The Host evaluates gates in order; a repeated or backwards index
         // would loop forever.
@@ -322,14 +335,18 @@ export function createCompleteStageTool(deps: CompleteStageToolDeps): AgentTool 
       if (!ownsContext()) return staleResult();
       if (signal?.aborted) throw abortedError();
 
-      const text = describeStageOutcome(outcome);
+      // The decision is genuine even when earlier gates failed. The Host keeps
+      // their verdicts and exposes their first failure as run.lastError until review.
+      const pendingIssue = context.outputArtifacts !== undefined && outcome.status === "awaiting_approval"
+        && typeof outcome.run.lastError === "string" ? outcome.run.lastError : undefined;
+      const text = describeStageOutcome(outcome, pendingIssue);
       // A failed check is a failed completion attempt; the turn goes on so
       // the model can fix the cause and call again.
       if (outcome.status === "failed") {
         return textResult(text, { outcome, gates }, { isError: true });
       }
       if (outcome.status === "advanced"
-        || ((outcome.status === "finished" || outcome.status === "awaiting_approval") && !outcome.unmetReason)) {
+        || ((outcome.status === "finished" || outcome.status === "awaiting_approval") && !outcome.unmetReason && !pendingIssue)) {
         deps.acceptSummary?.(params.summary);
       }
       deps.endTurn();

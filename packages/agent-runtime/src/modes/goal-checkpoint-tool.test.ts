@@ -154,19 +154,23 @@ describe("composed GoalCheckpoint in the Runtime", () => {
   const custom = { ...goal, id: "delivery", source: "user" as const };
   const work = goal.stages[0]!;
   const finish = { ...work.composition!, onUnmet: undefined };
-  const repeat = { ...custom, stages: [{ ...work, composition: finish, loop: true }] };
+  const repeat = { ...custom, composition: { ...custom.composition!, rulesVersion: undefined },
+    stages: [{ ...work, composition: { ...finish, output: { artifact: "evidence", history: true } }, loop: true }] };
+  const keyed = { ...custom, stages: [{ ...work, composition: { ...finish, gateIds: ["evidence"],
+    unmetById: { evidence: { stage: "work", approval: "none" as const } } } }] };
   const unbound = {
     ...repeat,
-    composition: { ...custom.composition!, objective: false },
-    stages: [{ ...work, loop: true, composition: { ...finish, inputs: ["request" as const] } }],
+    composition: { ...repeat.composition, objective: false },
+    stages: repeat.stages.map((stage) => ({ ...stage, composition: { ...stage.composition, inputs: ["request" as const] } })),
   };
   const inspect = { ...custom, stages: [{ ...work, permission: "contract" as const }] };
   const single = { ...custom, stages: [{ ...work, composition: finish, loop: false }] };
 
   it.each([
     ["declared stage transition", goal, true, false],
-    ["custom repeat without a transition", repeat, true, false],
-    ["paused claim", repeat, true, true],
+    ["legacy repeat without a transition", repeat, true, false],
+    ["gate-specific retry", keyed, true, false],
+    ["paused claim", keyed, true, true],
     ["readonly stage", inspect, false, false],
     ["single round", single, false, false],
     ["repeat without an objective", unbound, false, false],

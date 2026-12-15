@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const zhTW = {
@@ -937,6 +938,7 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
     openArtifactLabel: "開啟目標檔案 {{path}}",
   },
   goalBar: {
+    noAcceptance: "尚未設定驗收標準",
     region: "工作階段目標",
     status: {
       active: "進行中",
@@ -980,11 +982,14 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
     },
   },
   modes: {
+    editor: modeEditor.zhTW,
     picker: {
       custom: "我的模式",
       unavailable: "無法使用",
     },
     run: {
+      queueModeUnavailable: "工作階段「{{session}}」的模式「{{mode}}」無法使用，已略過這則訊息。",
+      queueReplyInterrupted: "插話未能完成，原任務已暫停。確認後繼續下一階段。",
       region: "模式執行",
       stage: "階段",
       states: {
@@ -1060,6 +1065,8 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
       idInvalid: "小寫字母、數字和連字號；以字母開頭；最多 40 個字元。",
       idReserved: "此 ID 屬於內建模式。",
       idTaken: "已有使用此 ID 的模式。",
+      modeAlreadyExists: "已有「{{id}}」模式。",
+      fileReadFailed: "無法讀取「{{reference}}」檔案，請修復檔案後再試。",
       duplicate: "複製",
       delete: "刪除",
       deleteConfirm: "再按一次以刪除",

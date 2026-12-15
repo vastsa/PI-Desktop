@@ -157,6 +157,9 @@ fn claim(db: &Database, params: ClaimParams, deferred: bool) -> Result<ClaimResu
         )?;
     }
     if composed {
+        if let Some(accounting) = &mut run.stage_accounting {
+            accounting.claim(&run.stage_id);
+        }
         let turn = run
             .active_turn_id
             .as_deref()

@@ -282,6 +282,7 @@ import {
   type ModeGateCommand,
   type ModeGateRunResult,
 } from "./modes/complete-stage-tool.js";
+import { withoutWorkflowReply, workflowExtensionEvent, workflowTranscriptEvent } from "./modes/workflow-reply.js";
 import { createHostModeArtifactReader } from "./modes/mode-artifact-reader.js";
 import {
   GOAL_CHECKPOINT_TOOL_NAME,
@@ -1904,6 +1905,7 @@ export class DesktopAgentRuntime {
   private planningState: PlanningState;
   private pendingPlanId?: string;
   private currentAssistant?: UiMessage;
+  private readonly hiddenWorkflowReplies = new WeakSet<AgentMessage>();
   private liveCommentary?: CommentaryTranscript;
   private pluginTools: PluginToolDef[];
   private pluginSkills: PluginSkillDef[];
@@ -4454,6 +4456,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.mode === "plan" && !this.modeState.definition?.composition ? [this.buildSubmitTool("plan")] : []),
       ...(this.modeState.modeTurn ? [this.buildCompleteStageTool()] : []),
       ...(this.offersGoalCheckpoint() ? [this.buildGoalCheckpointTool()] : []),
+      ...(this.goalAcceptanceTurn() ? [this.buildGoalAcceptanceTool()] : []),
     ];
     // Job controls are available without subagents. Contract modes retain
     // declarations for history but reject execution before these handlers.
@@ -4645,6 +4648,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private isToolAllowedInMode(name: string): boolean {
     if (this.modeState.isQueueInterlude) return false;
     if (name === GOAL_CHECKPOINT_TOOL_NAME && !this.offersGoalCheckpoint()) return false;
+    if (name === "InitializeGoalAcceptance") return this.goalAcceptanceTurn() !== undefined;
     if (this.modeState.isWorkflowInspect()) {
       return name === "Read" || name === "Glob" || name === "Grep"
         || (name === COMPLETE_STAGE_TOOL_NAME && this.modeState.activeTurn !== undefined);
@@ -4676,7 +4680,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // A stage's completion must never hide behind ToolSearch.
       name === COMPLETE_STAGE_TOOL_NAME ||
       // Parking a goal must not hide behind ToolSearch either.
-      name === GOAL_CHECKPOINT_TOOL_NAME ||
+      name === GOAL_CHECKPOINT_TOOL_NAME || name === "InitializeGoalAcceptance" ||
       // Codemode is opt-in; once enabled it is declared up front.
       name === CODEMODE_TOOL_NAME ||
       (this.modeState.isAgentLevel()
@@ -4873,7 +4877,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       sessionId: this.sessionId,
       context: () => {
         const modeTurn = this.modeState.activeTurn;
-        return modeTurn && this.turnId ? { turnId: this.turnId, modeTurn } : undefined;
+        if (!modeTurn || !this.turnId) return undefined;
+        const definition = this.modeState.definition;
+        const outputArtifacts = definition && modeStage(definition, modeTurn.stageId)?.composition?.output.artifacts;
+        return { turnId: this.turnId, modeTurn, outputArtifacts };
       },
       runGateCommand: (request, signal, onUpdate) => this.runModeGateCommand(request, signal, onUpdate),
       acceptSummary: (summary) => this.modeState.acceptWorkflowSummary(summary),
@@ -4892,6 +4899,43 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     });
   }
 
+  private goalAcceptanceTurn() {
+    const turn = this.modeState.activeTurn;
+    return turn?.mayInitializeGoalAcceptance && this.turnId && !this.modeState.closingOut
+      && !this.runCancelled && !this.disposed && !this.gracefulStopRequested && !this.delegateExecution.getStore()
+      ? { turn, turnId: this.turnId } : undefined;
+  }
+
+  private buildGoalAcceptanceTool(): AgentTool {
+    const claim = this.goalAcceptanceTurn();
+    return {
+      name: "InitializeGoalAcceptance",
+      label: "Initialize Goal acceptance criteria",
+      description: "Before doing the work on this new goal, record its concrete, checkable acceptance criteria once. Preserve any explicit user criteria. Only the user can change them after this call.",
+      parameters: Type.Object({ acceptance: Type.String({ description: "A concise Markdown list of checkable outcomes." }) }),
+      executionMode: "sequential",
+      execute: async (_id, params, signal) => {
+        signal?.throwIfAborted();
+        const current = this.goalAcceptanceTurn();
+        if (!claim || current?.turn !== claim.turn || current.turnId !== claim.turnId) {
+          throw Object.assign(new Error("Goal acceptance initialization is no longer available."), { errorCode: "MODE_CLAIM_MISMATCH" });
+        }
+        if (!isRecord(params) || typeof params.acceptance !== "string") {
+          throw Object.assign(new Error("Expected acceptance criteria text."), { errorCode: "INVALID_ARGUMENT" });
+        }
+        const acceptance = params.acceptance.trim();
+        await this.host.call("modes.initializeGoalAcceptance", { sessionId: this.sessionId,
+          runId: claim.turn.runId, turnId: claim.turnId, acceptance });
+        delete claim.turn.mayInitializeGoalAcceptance;
+        if (this.modeState.activeTurn === claim.turn && this.turnId === claim.turnId && !this.disposed) {
+          this.rebuildToolCatalog();
+          this.setAgentTools(this.activeTools());
+        }
+        return { content: [{ type: "text", text: "Acceptance criteria saved. Only the user can edit them.\n\n" + acceptance }], details: {} };
+      },
+    };
+  }
+
   private offersGoalCheckpoint(): boolean {
     const { definition, activeTurn } = this.modeState;
     if (definition?.version !== COMPOSED_MODE_SNAPSHOT_VERSION) {
@@ -4903,8 +4947,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const stage = modeStage(definition, activeTurn.stageId);
     const entry = modeStage(definition, definition.composition.entry);
     const entryWorkflow = entry?.composition;
-    const multiRound = Boolean(entry?.loop) || [entryWorkflow?.onPass, entryWorkflow?.onUnmet].some((destination) =>
-      typeof destination === "object" && modeStage(definition, destination.stage) !== undefined);
+    const multiRound = Boolean(entry?.loop) || [entryWorkflow?.onPass, entryWorkflow?.onUnmet,
+      ...Object.values(entryWorkflow?.passById ?? {}), ...Object.values(entryWorkflow?.unmetById ?? {}),
+    ].some((destination) => typeof destination === "object" && modeStage(definition, destination.stage) !== undefined);
     return stage?.permission === "agent" && multiRound;
   }
 
@@ -7215,6 +7260,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private emit(event: AgentEventEnvelope["event"], turnId?: string, ts = Date.now()) {
+    if (this.modeState.suppressesWorkflowReply) {
+      const projected = workflowTranscriptEvent({ sessionId: this.sessionId, turnId: turnId ?? this.turnId, ts, event });
+      if (!projected) return;
+      this.onEvent({ sessionId: this.sessionId, turnId: turnId ?? this.turnId, ts, event: projected });
+      return;
+    }
     // Business state is answer-only. Only the transcript transports the original
     // signed text, so an old or restarted host can replay the same provider input.
     if (this.liveCommentary &&
@@ -9047,7 +9098,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private async handleAgentEvent(event: AgentEvent) {
-    this.forwardAgentEventToExtensions(event);
+    const suppressReply = this.modeState.suppressesWorkflowReply;
+    if (suppressReply && event.type === "message_end" && event.message.role === "assistant") this.hiddenWorkflowReplies.add(event.message);
+    this.forwardAgentEventToExtensions(suppressReply ? workflowExtensionEvent(event) : event);
     switch (event.type) {
       case "agent_start":
         if (this.steeringContinuation) break;
@@ -9341,7 +9394,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // tool batch, so later replies in the same run answer tool results
           // or user input under the ordinary contract. A provider failure
           // keeps it for the retried attempt.
-          const exemptSilence = silence && this.allowSilentCompletion;
+          const exemptSilence = silence && (this.allowSilentCompletion || suppressReply);
           if (!failed && !aborted) this.allowSilentCompletion = false;
           const silentTurn = silence && !exemptSilence;
           if (silentTurn && !this.silentTurnRerunAttempted) {
@@ -9558,7 +9611,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentMessages(messages.slice(0, -1));
             }
           } else if (!failed && !aborted && !emptyResponse) {
-            this.appendLiveEntry(assistantId, event.message);
+            const entry = suppressReply ? withoutWorkflowReply(event.message) : event.message;
+            if (!suppressReply || entry.content.length) this.appendLiveEntry(assistantId, entry);
           } else {
             this.turnHadError = true;
           }
@@ -9987,6 +10041,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const result = await this.trackTurnOperation(turnId, async () => {
         try { return await this.promptTurn(input, userMessageId, turnId); }
         finally {
+          if (this.modeState.suppressesWorkflowReply) {
+            // Keep signed blocks for provider requests within this turn, but not in the
+            // next turn's context. The durable tool chain already uses the projection.
+            this.setAgentMessages(this.agent.state.messages.flatMap((message) => {
+              if (message.role !== "assistant" || !this.hiddenWorkflowReplies.has(message)) return [message];
+              const projected = withoutWorkflowReply(message);
+              return projected.content.length ? [projected] : [];
+            }));
+          }
           // The run claim belongs to this turn only.
           this.modeState.endTurn();
           this.refreshComposedCheckpointTools();

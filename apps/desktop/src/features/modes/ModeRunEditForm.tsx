@@ -13,6 +13,7 @@ export function ModeRunEditForm({
   busy,
   budgetOnly = false,
   showBudget = true,
+  showAcceptance = false,
   onSave,
   onCancel,
 }: {
@@ -20,13 +21,15 @@ export function ModeRunEditForm({
   busy: boolean;
   budgetOnly?: boolean;
   showBudget?: boolean;
+  showAcceptance?: boolean;
   onSave: (request: ModeUpdateRequest) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const [draft, setDraft] = useState<ModeRunDraft>(() => modeRunDraft(run));
-  const request = modeUpdateRequest(run, draft, { editObjective: !budgetOnly, editBudget: showBudget });
+  const [initial] = useState(run);
+  const [draft, setDraft] = useState<ModeRunDraft>(() => modeRunDraft(initial));
+  const request = modeUpdateRequest(initial, draft, { editObjective: !budgetOnly, editBudget: showBudget, editAcceptance: showAcceptance });
   const invalid = request === "invalid";
   const set = (field: keyof ModeRunDraft) => (value: string) => setDraft((current) => ({ ...current, [field]: value }));
 
@@ -37,7 +40,12 @@ export function ModeRunEditForm({
       onCancel();
       return;
     }
-    onSave(request);
+    // Settlement may advance the revision while the user types. Rebase only
+    // if the edited fields still match the original draft.
+    const unchanged = (request.input === undefined || run.input === initial.input)
+      && (request.acceptance === undefined || run.details?.acceptance === initial.details?.acceptance)
+      && (request.budget === undefined || (run.maxTurns === initial.maxTurns && run.maxTokens === initial.maxTokens));
+    onSave(unchanged ? { ...request, expectedRevision: run.revision } : request);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -65,6 +73,12 @@ export function ModeRunEditForm({
           onChange={(event) => set("input")(event.target.value)}
         />
       </label>}
+      {showAcceptance ? <label className="mode-run-edit-field mode-run-edit-objective" htmlFor={`${id}-acceptance`}>
+        <span>{t("goalBar.acceptance")}</span>
+        <Textarea id={`${id}-acceptance`} value={draft.acceptance ?? ""} rows={4} autoFocus={budgetOnly}
+          placeholder={t("goalBar.noAcceptance")}
+          onChange={(event) => set("acceptance")(event.target.value)} />
+      </label> : null}
       {showBudget ? <div className="mode-run-edit-budget">
         {(["maxTurns", "maxTokens"] as const).map((field) => (
           <label key={field} className="mode-run-edit-field" htmlFor={`${id}-${field}`}>

@@ -30,6 +30,23 @@ pub(super) fn fixture() -> Fixture {
     }
 }
 
+impl Fixture {
+    pub(super) fn restart(self) -> Self {
+        let Self {
+            _dir,
+            db,
+            workspace,
+        } = self;
+        drop(db);
+        let db = crate::state::AppState::open(_dir.path()).unwrap().db;
+        Self {
+            _dir,
+            db,
+            workspace,
+        }
+    }
+}
+
 pub(super) fn session(fx: &Fixture, mode: &str) -> String {
     sessions::create_session(
         &fx.db,
@@ -391,16 +408,23 @@ fn ask_gate_waits_for_approve_or_reject() {
     );
     assert_eq!(again.unwrap_err().to_string(), "MODE_NOT_AWAITING_APPROVAL");
 
-    let revised = claim(&fx, &rejected.run, "t2", Origin::User);
+    let turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
+    let revised = claim(&fx, &rejected.run, &turn, Origin::User);
     assert!(revised.claimed);
-    let asked = complete(&fx, &revised.run, "t2", None).unwrap();
-    let settled = settle(&fx, &asked.run, "t2", TurnOutcome::Completed);
+    let asked = complete(&fx, &revised.run, &turn, None).unwrap();
+    sessions::end_turn(&fx.db, &turn, "completed", None, None, false).unwrap();
+    let fx = fx.restart();
+    let waiting = open_run(&fx.db, &sid).unwrap().unwrap();
+    assert_eq!(waiting.wait_reason, Some(WaitReason::Approval));
+    assert!(waiting.active_turn_id.is_none());
+    assert!(waiting.revision > asked.run.revision);
+    assert!(!claim(&fx, &waiting, "automatic", Origin::Host).claimed);
     let approved = resolve(
         &fx.db,
         ResolveParams {
             session_id: sid.clone(),
             run_id: run.id.clone(),
-            expected_revision: settled.run.revision,
+            expected_revision: waiting.revision,
             action: ResolveAction::Approve,
             artifact_revision: None,
             feedback: None,
@@ -414,6 +438,11 @@ fn ask_gate_waits_for_approve_or_reject() {
     let done = settle(&fx, &next.run, "t3", TurnOutcome::Completed);
     assert_eq!(done.run.state, RunState::Finished);
     assert_eq!(mode_row(&fx.db, &sid).0, "agent");
+    let fx = fx.restart();
+    assert_eq!(
+        repository::by_id(fx.db.conn(), &done.run.id).unwrap(),
+        done.run
+    );
 }
 
 #[test]

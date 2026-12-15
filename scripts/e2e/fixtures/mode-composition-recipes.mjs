@@ -5,9 +5,10 @@ export function modeCompositionRecipe(recipe, id = `offline-${recipe}`) {
   if (recipe === "review") {
     return { source: [
       "version: 3", `id: ${id}`, "ui: {icon: search, overlays: []}", "entry: inspect",
-      "objective: fromRequest", "budget: {maxTurns: 2}", "stages:", "  inspect:", "    permission: inspect",
-      "    prompt: Review the evidence.", "    inputs: [objective, history]", "    output: [reply, history]",
-      "    repeat: whileIncomplete", "    next: {onPass: finish, onUnmet: none, onInterrupt: pause}", "",
+      "objective: fromRequest", "budget: {maxTurns: 2}", "artifacts: {proof: {storage: working}}",
+      "stages:", "  inspect:", "    permission: inspect", "    prompt: Review the evidence.",
+      "    inputs: [objective, history]", "    output: [reply, history, 'artifact:proof']",
+      "    gates: [{require: proof}]", "    next: {onPass: finish, onUnmet: inspect, onInterrupt: pause}", "",
     ].join("\n"), prompt: "", agents: {} };
   }
 
@@ -21,7 +22,7 @@ export function modeCompositionRecipe(recipe, id = `offline-${recipe}`) {
     definition.stages.draft.next.onPass.approval = "manual";
     definition.artifacts.proof = { path: "reports/{runId}/proof.md", headings: ["Proof"] };
     Object.assign(definition.stages.implement, {
-      inputs: ["objective", "approved:plan", "history"], output: ["artifact:proof", "history"],
+      inputs: ["objective", "approved:plan", "history"], output: ["reply", "artifact:proof", "history"],
       gates: [{ require: "proof" }],
       next: { ...definition.stages.implement.next, onUnmet: { stage: "implement", approval: "none" } },
     });

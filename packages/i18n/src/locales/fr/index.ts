@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const fr = {
@@ -936,6 +937,7 @@ export const fr = {
     "openArtifactLabel": "Artefact d'objectif ouvert {{path}}",
   },
   "goalBar": {
+    "noAcceptance": "Aucun critère pour le moment",
     "region": "Objectif de la session",
     "status": {
       "active": "Actif",
@@ -979,11 +981,14 @@ export const fr = {
     },
   },
   "modes": {
+    editor: modeEditor.fr,
     "picker": {
       "custom": "Vos modes",
       "unavailable": "Indisponible",
     },
     "run": {
+      "queueModeUnavailable": "Le mode « {{mode}} » de la session « {{session}} » est indisponible. Ce message a été ignoré.",
+      "queueReplyInterrupted": "L'intervention n'a pas pu aboutir. La tâche initiale est en pause. Confirmez pour passer à l'étape suivante.",
       "region": "Exécution du mode",
       "stage": "Étape",
       "states": {
@@ -1059,6 +1064,8 @@ export const fr = {
       "idInvalid": "Minuscules, chiffres et tirets ; commence par une lettre ; 40 caractères maximum.",
       "idReserved": "Cet identifiant appartient à un mode intégré.",
       "idTaken": "Un mode avec cet identifiant existe déjà.",
+      "modeAlreadyExists": "Le mode « {{id}} » existe déjà.",
+      "fileReadFailed": "Impossible de lire « {{reference}} ». Corrigez le fichier, puis réessayez.",
       "duplicate": "Dupliquer",
       "delete": "Supprimer",
       "deleteConfirm": "Cliquez à nouveau pour supprimer",

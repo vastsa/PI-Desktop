@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::stage_usage::{StageAccounting, StageUsage};
 use crate::db::ms_to_ts;
 
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -137,10 +138,13 @@ pub struct ModeRun {
     pub advanced_in_turn: bool,
     pub pending_gate: Option<i64>,
     pub retry_counts: BTreeMap<String, i64>,
+    /// Existing workflows keep the accounting policy they started with.
+    pub logical_rounds: bool,
     pub rounds_completed: i64,
     pub tokens_used: i64,
     pub max_turns: Option<i64>,
     pub max_tokens: Option<i64>,
+    pub(super) stage_accounting: Option<StageAccounting>,
     pub artifact_paths: BTreeMap<String, String>,
     pub settled_turns: Vec<String>,
     /// Model evidence only; never an independent Host gate verdict.
@@ -188,7 +192,24 @@ impl ModeRun {
             out.insert("activeOrigin".into(), json!(origin.as_str()));
         }
         out.insert("roundsCompleted".into(), json!(self.rounds_completed));
+        if self.logical_rounds {
+            let working = self.state == RunState::Running
+                && self.active_turn_id.is_some()
+                && !self.advanced_in_turn;
+            let waiting = self.state == RunState::Waiting
+                && !matches!(
+                    self.workflow_decision,
+                    Some(super::workflow_store::Decision::Start { .. })
+                );
+            out.insert(
+                "currentRound".into(),
+                json!((working || waiting).then(|| self.rounds_completed.saturating_add(1))),
+            );
+        }
         out.insert("tokensUsed".into(), json!(self.tokens_used));
+        if let Some(usage) = self.stage_usage() {
+            out.insert("stageUsage".into(), json!(usage));
+        }
         out.insert("elapsedMs".into(), json!(self.elapsed_ms));
         if let Some(since) = self.active_since_ms {
             out.insert("activeSinceMs".into(), json!(since));
@@ -207,12 +228,29 @@ impl ModeRun {
         Value::Object(out)
     }
 
+    pub(super) fn settle_workflow_round(&mut self) {
+        if self.logical_rounds {
+            self.rounds_completed = self
+                .rounds_completed
+                .saturating_add(1)
+                .min(MAX_SAFE_INTEGER);
+            if let Some(accounting) = &mut self.stage_accounting {
+                accounting.settle_round(&self.stage_id);
+            }
+        }
+    }
+
+    pub(super) fn stage_usage(&self) -> Option<StageUsage> {
+        self.stage_accounting.as_ref()?.usage(&self.stage_id)
+    }
+
     pub fn budget_exhausted(&self) -> bool {
         self.max_turns
             .is_some_and(|limit| self.rounds_completed >= limit)
             || self
                 .max_tokens
                 .is_some_and(|limit| self.tokens_used >= limit)
+            || self.stage_usage().is_some_and(StageUsage::budget_exhausted)
     }
 
     pub fn claimed_by(&self, turn_id: &str) -> bool {
@@ -403,6 +441,8 @@ pub struct UpdateParams {
     pub input: Option<String>,
     #[serde(default)]
     pub budget: Option<super::budget::RunBudget>,
+    #[serde(default)]
+    pub acceptance: Option<String>,
 }
 
 /// `ModeClaimResult`. `changed` is Host-internal: a committed state change

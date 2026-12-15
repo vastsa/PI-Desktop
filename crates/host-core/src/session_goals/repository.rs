@@ -262,6 +262,17 @@ pub(super) fn set_next_due(
     Ok(changed > 0)
 }
 
+/// Invalidate persisted dispatch for legacy Goals, including those with no
+/// matching mode claim. An unfinished Goal is opt-in again after startup.
+pub(super) fn pause_at_startup(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE session_goal_state SET status='paused', next_due_at=NULL,
+             revision=revision+1, updated_at=?1
+         WHERE status='active' OR (status='paused' AND next_due_at IS NOT NULL)",
+        [now_ms()],
+    )?)
+}
+
 /// Active goals whose resumption is due at `now`, soonest first.
 pub(super) fn list_due(conn: &Connection, now: i64, limit: usize) -> Result<Vec<SessionGoal>> {
     let rows = conn

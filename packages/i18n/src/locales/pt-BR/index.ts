@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ptBR = {
@@ -934,6 +935,7 @@ export const ptBR = {
     openArtifactLabel: "Abrir artefato do objetivo {{path}}"
   },
   goalBar: {
+    noAcceptance: "Ainda sem critérios",
     region: "Meta da sessão",
     status: {
       active: "Ativa",
@@ -977,11 +979,14 @@ export const ptBR = {
     },
   },
   modes: {
+    editor: modeEditor.ptBR,
     picker: {
       custom: "Seus modos",
       unavailable: "Indisponível",
     },
     run: {
+      queueModeUnavailable: "O modo “{{mode}}” da sessão “{{session}}” está indisponível. Esta mensagem foi ignorada.",
+      queueReplyInterrupted: "Não foi possível concluir a intervenção. A tarefa original está pausada. Confirme antes de avançar para a próxima etapa.",
       region: "Execução do modo",
       stage: "Etapa",
       states: {
@@ -1057,6 +1062,8 @@ export const ptBR = {
       idInvalid: "Letras minúsculas, dígitos e hífens; começa com uma letra; até 40 caracteres.",
       idReserved: "Esse id pertence a um modo integrado.",
       idTaken: "Já existe um modo com este id.",
+      modeAlreadyExists: "O modo “{{id}}” já existe.",
+      fileReadFailed: "Não foi possível ler “{{reference}}”. Corrija o arquivo e tente novamente.",
       duplicate: "Duplicar",
       delete: "Excluir",
       deleteConfirm: "Clique de novo para excluir",

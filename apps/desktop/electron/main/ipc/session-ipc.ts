@@ -115,6 +115,7 @@ export type SessionIpcDependencies = {
   stripWinLongPrefix: (path: string) => string;
   /** Resolves the definition snapshot attached to a mode selection. */
   modeCatalog: Pick<ModeCatalogService, "snapshotFor">;
+  waitForSessionFinalization: (sessionId: string) => Promise<void>;
   /** Release what other surfaces keep for a deleted session (plugin view pages). */
   onSessionDeleted?: (sessionId: string) => void;
 };
@@ -136,6 +137,7 @@ export function registerSessionIpc({
   forgetTranscriptRewriteHistory,
   stripWinLongPrefix,
   modeCatalog,
+  waitForSessionFinalization,
   onSessionDeleted,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
@@ -158,9 +160,8 @@ export function registerSessionIpc({
    * transcript rather than replaying into the new one. The persistence fence
    * also holds callbacks delivered after that drain: successful rewrites
    * invalidate pre-rewrite turns, while failed rewrites replay their events.
-   * The sidecar runtime is dropped after the drain so the next prompt reseeds
-   * from the rewritten transcript instead of replaying the discarded branch
-   * in memory.
+   * Drop the sidecar after the Host confirms the rewrite so the next prompt
+   * reseeds from the new transcript. A refusal must leave the runtime intact.
    */
   const runTranscriptRewrite = async <T>(
     sessionId: string,
@@ -170,6 +171,7 @@ export function registerSessionIpc({
     options: { strictDrain?: boolean; didRewrite?: (result: T) => boolean } = {},
   ): Promise<T> => {
     rejectNativeMutation(sessionId, purpose);
+    const currentSidecar = sidecar;
     const releaseSessionOperation = await acquireSessionOperation(sessionId);
     let rewriteFence: ReturnType<typeof beginTranscriptRewrite> | undefined;
     try {
@@ -185,16 +187,20 @@ export function registerSessionIpc({
       } else {
         await persistenceOutbox.prepareSessionReplacement(sessionId, () => currentHost);
       }
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(sessionId);
-        sidecar.clearVendorAuthBindings(sessionId);
-        await sidecar
+      const result = await run();
+      if (options.didRewrite?.(result) === false) {
+        rewriteFence.rollback();
+        return result;
+      }
+      rewriteFence.commit();
+      rewriteFence = undefined;
+      if (currentSidecar) {
+        currentSidecar.clearProjectInstructionRoot(sessionId);
+        currentSidecar.clearVendorAuthBindings(sessionId);
+        await currentSidecar
           .call("agent.disposeSession", { sessionId })
           .catch(() => undefined);
       }
-      const result = await run();
-      if (options.didRewrite?.(result) === false) rewriteFence.rollback();
-      else rewriteFence.commit();
       return result;
     } catch (error) {
       rewriteFence?.rollback();
@@ -724,8 +730,13 @@ export function registerSessionIpc({
       if (!host) throw new Error("host unavailable");
       // Every mode other than the builtin Agent and Plan carries the parsed
       // definition; the Host persists it as the session's policy snapshot.
+      // agent_end reaches the renderer before Main has durably settled the
+      // workflow. A mode change in that gap would pause the old Agent claim.
+      const currentHost = host;
+      await waitForSessionFinalization(id);
       const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
-      const result = await host.call<{ session?: RuntimeSession | null }>(
+      if (getHost() !== currentHost) throw new Error("Host changed during session configuration");
+      const result = await currentHost.call<{ session?: RuntimeSession | null }>(
         "session.configure",
         { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) },
       );

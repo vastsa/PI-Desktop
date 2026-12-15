@@ -46,7 +46,7 @@ export function createComposedPlanEntryTool(deps: {
         runId: run.id, stageId: run.stageId, origin: "user", enteredStage,
         input: run.input, artifactPaths: run.artifactPaths, workflowInputs,
         workflowBudget: { maxTurns: run.maxTurns, maxTokens: run.maxTokens,
-          roundsCompleted: run.roundsCompleted, tokensUsed: run.tokensUsed },
+          roundsCompleted: run.roundsCompleted, tokensUsed: run.tokensUsed, ...(run.stageUsage ? { stageUsage: run.stageUsage } : {}) },
       });
       return {
         content: [{ type: "text", text: "The same turn is now in the read-only Plan draft. Investigate the objective and submit the plan with CompleteStage." }],

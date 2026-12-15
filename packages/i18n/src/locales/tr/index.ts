@@ -1,3 +1,4 @@
+import { modeEditor } from "../mode-editor.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const tr = {
@@ -943,6 +944,7 @@ export const tr = {
     openArtifactLabel: "Hedef dosyasını aç {{path}}",
   },
   goalBar: {
+    noAcceptance: "Henüz ölçüt yok",
     region: "Oturum hedefi",
     status: {
       active: "Etkin",
@@ -986,11 +988,14 @@ export const tr = {
     },
   },
   modes: {
+    editor: modeEditor.tr,
     picker: {
       custom: "Modlarınız",
       unavailable: "Kullanılamıyor",
     },
     run: {
+      queueModeUnavailable: "“{{session}}” oturumunun “{{mode}}” modu kullanılamıyor. Bu ileti atlandı.",
+      queueReplyInterrupted: "Araya giren istek tamamlanamadı. Asıl görev duraklatıldı. Sonraki aşamaya geçmek için onaylayın.",
       region: "Mod çalışması",
       stage: "Aşama",
       states: {
@@ -1066,6 +1071,8 @@ export const tr = {
       idInvalid: "Küçük harf, rakam ve kısa çizgi; harfle başlar; en fazla 40 karakter.",
       idReserved: "Bu kimlik yerleşik bir moda ait.",
       idTaken: "Bu kimliğe sahip bir mod zaten var.",
+      modeAlreadyExists: "“{{id}}” modu zaten var.",
+      fileReadFailed: "“{{reference}}” dosyası okunamadı. Dosyayı düzeltip tekrar deneyin.",
       duplicate: "Çoğalt",
       delete: "Sil",
       deleteConfirm: "Silmek için tekrar tıklayın",

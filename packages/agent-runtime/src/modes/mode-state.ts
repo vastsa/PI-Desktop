@@ -47,6 +47,8 @@ export class RuntimeModeState {
   }
   /** Whether the claimed turn is still running (CompleteStage, injects). */
   private turnActive = false;
+  // Release may clear the claimed stage while its provider response is still streaming.
+  private suppressReply = false;
   private workflowReply?: string;
   private acceptedWorkflowSummary?: string;
   private enterInjects: string[] = [];
@@ -131,6 +133,7 @@ export class RuntimeModeState {
     const epoch = this.epoch;
     this.turn = turn && this.currentDefinition ? turn : undefined;
     this.turnActive = Boolean(this.turn);
+    this.suppressReply = this.activeComposition()?.output.reply === false;
     this.closeoutRequests = undefined;
     this.inputEdited = Boolean(
       this.turn && this.lastRunInput?.runId === this.turn.runId && this.lastRunInput.input !== this.turn.input,
@@ -153,6 +156,7 @@ export class RuntimeModeState {
   /** The prompt's turn settled; CompleteStage and injects no longer apply. */
   endTurn(): void {
     this.turnActive = false;
+    this.suppressReply = false;
     this.closeoutRequests = undefined;
     this.workflowReply = undefined;
     this.acceptedWorkflowSummary = undefined;
@@ -166,14 +170,18 @@ export class RuntimeModeState {
     return this.activeComposition()?.output.history ? this.workflowReply : undefined;
   }
 
+  get suppressesWorkflowReply(): boolean {
+    return this.suppressReply;
+  }
+
   acceptWorkflowSummary(summary: string): void {
-    if (this.activeComposition()?.roundReplyFallback && !this.closingOut) this.acceptedWorkflowSummary = summary;
+    if (!this.suppressesWorkflowReply && this.activeComposition()?.roundReplyFallback && !this.closingOut) this.acceptedWorkflowSummary = summary;
   }
 
   takeWorkflowReplyFallback(): string | undefined {
     const summary = this.acceptedWorkflowSummary;
     this.acceptedWorkflowSummary = undefined;
-    return this.activeTurn && !this.closingOut && !this.workflowReply ? summary : undefined;
+    return this.activeTurn && !this.suppressesWorkflowReply && !this.closingOut && !this.workflowReply ? summary : undefined;
   }
 
   private activeComposition() {
@@ -246,7 +254,9 @@ export class RuntimeModeState {
     return [
       instructions,
       ...(this.inputEdited && this.turn ? [MODE_INPUT_EDITED_PROMPT] : []),
-      ...(this.closingOut ? [MODE_CLOSEOUT_PROMPT] : []),
+      ...(this.closingOut ? [this.suppressesWorkflowReply
+        ? "# Run paused\nThe user paused the run. Do not start new work or call CompleteStage. Finish the tool call in progress only if required for a consistent state, then stop without a chat reply."
+        : MODE_CLOSEOUT_PROMPT] : []),
     ].join("\n\n");
   }
 

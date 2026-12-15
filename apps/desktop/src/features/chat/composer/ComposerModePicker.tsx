@@ -18,31 +18,29 @@ import "../../../styles/modes.css";
 /**
  * Operating mode as a compact chip that opens one menu.
  *
- * The chip only ever names the committed mode, so the toolbar keeps the width
- * of a single label; the other modes are one menu away instead of one
- * cycle-click away. Builtins come first with their localized labels, then the
- * user's modes from the catalog (ADR mode-definitions).
+ * The chip shows one mode, marking it as pending until the Host confirms it.
+ * Builtins come first with their localized labels, then the user's catalog modes.
  */
 export function ComposerModePicker({
   t,
   mode,
+  modePending = false,
   planningLive,
   open,
   setOpen,
   controlsBlocked,
   onCloseOtherMenus,
-  canInterruptGoal = false,
   onSelect,
 }: {
   t: TFunction;
   mode: Mode;
+  modePending?: boolean;
   planningLive: boolean;
   open: boolean;
   setOpen: Dispatch<SetStateAction<boolean>>;
   controlsBlocked: boolean;
   onCloseOtherMenus: () => void;
-  canInterruptGoal?: boolean;
-  onSelect: (mode: Mode, timing?: "pauseAfterTurn" | "interrupt") => void | Promise<void>;
+  onSelect: (mode: Mode) => void | Promise<void>;
 }) {
   const catalog = useModesStore((state) => state.catalog);
   const userEntries = userModePickerEntries(catalog);
@@ -51,6 +49,7 @@ export function ComposerModePicker({
   };
   const name = modeDisplayLabel(t, mode, catalog);
   const label = canInvokeMode(catalog, mode) ? name : `${name} · ${t("modes.picker.unavailable")}`;
+  const displayedLabel = modePending ? `${label} · ${t("common.saving")}` : label;
   const entry = catalog?.modes.find((candidate) => candidate.id === mode && !candidate.reserved);
   // Only the builtin Plan negotiates a proposal, so only Plan has planning copy.
   const planningCopy = t("plan.planning");
@@ -71,11 +70,12 @@ export function ComposerModePicker({
           className={`icon-btn mode-chip composer-mode-chip ${open ? "active" : ""}`}
           data-mode={mode}
           data-planning={planningLive ? "true" : undefined}
+          aria-busy={modePending || undefined}
           tooltip={planningLive ? planningCopy : t("settings.mode")}
           ariaLabel={
             planningLive
-              ? `${t("settings.mode")}: ${label}. ${planningCopy}`
-              : `${t("settings.mode")}: ${label}`
+              ? `${t("settings.mode")}: ${displayedLabel}. ${planningCopy}`
+              : `${t("settings.mode")}: ${displayedLabel}`
           }
           aria-haspopup="menu"
           aria-expanded={open}
@@ -87,7 +87,7 @@ export function ComposerModePicker({
         >
           <span className="composer-mode-chip-face" key={mode}>
             <ModeIcon mode={mode} staged={entry?.staged} icon={entry?.icon} />
-            <span className="composer-mode-chip-label text-sm">{label}</span>
+            <span className="composer-mode-chip-label text-sm">{displayedLabel}</span>
           </span>
           <IconChevronDown
             size={12}
@@ -110,15 +110,10 @@ export function ComposerModePicker({
             await pick(candidate);
           }}
         >
-          <span className="flex-1 text-left">{candidate === "plan" && canInterruptGoal ? t("modes.run.planAfterTurn") : modeDisplayLabel(t, candidate, catalog)}</span>
+          <span className="flex-1 text-left">{modeDisplayLabel(t, candidate, catalog)}</span>
           {mode === candidate ? <IconCheck size={13} /> : null}
         </button>
       ))}
-      {canInterruptGoal && canInvokeMode(catalog, "plan") && <TooltipButton type="button" role="menuitem"
-        className="composer-plus-item" disabled={controlsBlocked} tooltip={t("modes.run.insertPlanNow")}
-        onClick={async () => { setOpen(false); await onSelect("plan", "interrupt"); }}>
-        {t("modes.run.insertPlanNow")}
-      </TooltipButton>}
       <ComposerUserModeItems
         t={t}
         mode={mode}

@@ -1,4 +1,5 @@
 import { en, type EnglishCatalog } from "../en/index.js";
+import { modeEditor } from "../mode-editor.js";
 
 export const de = {
   "worktree": {
@@ -936,6 +937,7 @@ export const de = {
     "openArtifactLabel": "Zielartefakt öffnen {{path}}",
   },
   "goalBar": {
+    "noAcceptance": "Noch keine Kriterien",
     "region": "Sitzungsziel",
     "status": {
       "active": "Aktiv",
@@ -979,11 +981,14 @@ export const de = {
     },
   },
   "modes": {
+    editor: modeEditor.de,
     "picker": {
       "custom": "Eigene Modi",
       "unavailable": "Nicht verfügbar",
     },
     "run": {
+      "queueModeUnavailable": "Der Modus „{{mode}}“ der Sitzung „{{session}}“ ist nicht verfügbar. Diese Nachricht wurde übersprungen.",
+      "queueReplyInterrupted": "Der Einwurf konnte nicht abgeschlossen werden. Die ursprüngliche Aufgabe wurde pausiert. Bestätige, um mit der nächsten Phase fortzufahren.",
       "region": "Modus-Lauf",
       "stage": "Phase",
       "states": {
@@ -1059,6 +1064,8 @@ export const de = {
       "idInvalid": "Kleinbuchstaben, Ziffern und Bindestriche; beginnt mit einem Buchstaben; höchstens 40 Zeichen.",
       "idReserved": "Diese ID gehört zu einem integrierten Modus.",
       "idTaken": "Ein Modus mit dieser ID existiert bereits.",
+      "modeAlreadyExists": "Der Modus „{{id}}“ existiert bereits.",
+      "fileReadFailed": "„{{reference}}“ konnte nicht gelesen werden. Korrigiere die Datei und versuche es erneut.",
       "duplicate": "Duplizieren",
       "delete": "Löschen",
       "deleteConfirm": "Zum Löschen erneut klicken",

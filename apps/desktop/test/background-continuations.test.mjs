@@ -58,6 +58,7 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
   const host = { async call(method, params) {
     if (method === "settings.get") return { backgroundJobContinuationEnabled: enabled };
     if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
+    if (method === "modes.get") return { run: null };
     if (method === "session.beginTurn") return { turnId: "next" };
     if (method === "backgroundContinuations.claim") { if (failClaim) throw new Error("revoked before dispatch"); return { job: { kind: "bash", id: "j" }, state: "exited", exitCode: 1, stderr: "assertion failed" }; }
     if (method === "backgroundContinuations.fail") return {};

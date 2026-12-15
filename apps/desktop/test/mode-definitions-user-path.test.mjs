@@ -126,6 +126,7 @@ const button = (label, scope) => all("button", scope).find((node) =>
   (node.getAttribute("aria-label") ?? node.textContent.trim()) === label);
 const field = (label) => query('textarea[aria-label="' + label + '"]');
 const modeSource = () => field(t("modes.settings.modeMap"));
+const diagnostics = () => query('[data-testid="modes-validation"]');
 const legacySource = () => field(t("modes.settings.source"));
 const prompt = () => field(t("modes.settings.promptTitle"));
 const currentId = () => query('[data-testid="modes-tabs"]')?.dataset.modeId;
@@ -187,6 +188,90 @@ async function releaseReply() {
   await tick();
 }
 const sent = async (channel) => (await fixture("calls")).filter((call) => call.channel === channel).map((call) => call.input);
+
+window.modeEditorProbe = async () => {
+  show("settings");
+  await waitFor(() => button(t("modes.settings.newMode")), "Settings unavailable");
+  click(await enterId(t("modes.settings.newMode"), "probe-editor"));
+  const source = await waitFor(modeSource, "YAML editor unavailable");
+  const original = source.value;
+  const simulate = () => button(t("modes.editor.simulate"));
+  const dialog = () => query('[data-testid="mode-simulation-dialog"]');
+  const key = (element, value) => flushSync(() => element.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true })));
+  const token = () => query('.mode-yaml-mirror span[style*="color"]');
+  const firstToken = await waitFor(token, "Shiki did not highlight the YAML");
+  const firstColor = firstToken.style.color;
+  const firstTheme = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = firstTheme === "light" ? "dark" : "light";
+  await waitFor(() => token()?.style.color && token().style.color !== firstColor, "Theme switch did not update YAML tokens");
+  if (source.value !== original) throw new Error("Theme change edited the draft");
+
+  source.focus();
+  typeInto(source, "version: 3\nstages:\n  inspect:\n    next:\n      on");
+  const suggestions = () => query('[role="listbox"][aria-label="' + t("modes.editor.completions") + '"]');
+  await waitFor(suggestions, "No suggestions for next keys");
+  key(source, "ArrowDown");
+  if (query('[aria-selected="true"]', suggestions())?.textContent !== "onUnmet") throw new Error("Completion highlight did not move");
+  key(source, "Enter");
+  if (!source.value.endsWith("onUnmet: ") || suggestions() || source.selectionStart !== source.value.length || document.activeElement !== source) {
+    throw new Error("Completion did not replace the prefix and retain the caret");
+  }
+  flushSync(() => document.execCommand("undo"));
+  if (!source.value.endsWith("      on") || suggestions()) throw new Error("Completion is not a single native undo step");
+  typeInto(source, "version: 3\nstages:\n  inspect:\n    per");
+  await waitFor(suggestions, "No stage permission suggestion");
+  key(source, "Escape");
+  if (suggestions() || !source.value.endsWith("per")) throw new Error("Escape modified the draft or left suggestions open");
+  typeInto(source, "version: 3\nstages:\n  inspect:\n    gates: [{require: draft, id: verify}]\n    next:\n      onPass:\n        ver");
+  await waitFor(() => suggestions()?.textContent === "verify", "No completion for the current stage's scoped gate");
+  flushSync(() => source.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  if (suggestions()) throw new Error("Starting IME composition left the completion active");
+  flushSync(() => source.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+
+  const broken = parseDocument(original);
+  for (const name of ["repeat", "context", "bad1", "bad2", "bad3", "bad4", "bad5"]) broken.setIn(["stages", "inspect", name], true);
+  broken.setIn(["stages", "inspect", "gates"], [{ require: "draft", id: "verify" }, { require: "draft", id: "verify" }, { approved: "draft" }]);
+  broken.setIn(["stages", "inspect", "next", "onPass"], { missing: "finish" });
+  const toolbar = save().parentElement;
+  if (save().previousElementSibling !== simulate() || all("button", toolbar).filter((node) => node.textContent.trim() === t("modes.editor.simulate")).length !== 1) {
+    throw new Error("Simulate is not the single toolbar button next to Save");
+  }
+  await i18n.addResourceBundle("zh-CN", "translation", flattenCatalog(catalogs["zh-CN"])).changeLanguage("zh-CN");
+  typeInto(source, broken.toString());
+  click(simulate());
+  await waitFor(() => diagnostics()?.querySelector('[role="alert"]')?.textContent.includes("工作流不再支持 repeat"), "Localized error missing");
+  const errors = diagnostics().textContent;
+  if (!errors.includes("批准门使用 approve") || !errors.includes("此阶段已使用门 ID verify") || !errors.includes("此阶段未声明门 ID missing")
+    || !save().disabled || dialog() || getComputedStyle(diagnostics()).resize !== "vertical" || diagnostics().scrollHeight <= diagnostics().clientHeight) {
+    throw new Error("Invalid draft did not show compact localized diagnostics and block simulation");
+  }
+  await i18n.changeLanguage("en");
+
+  const edit = parseDocument(original);
+  edit.setIn(["stages", "preview"], edit.getIn(["stages", "inspect"]));
+  edit.deleteIn(["stages", "inspect"]);
+  edit.set("entry", "preview");
+  const currentDraft = edit.toString();
+  typeInto(source, currentDraft);
+  await fixture("hold", IPC.invoke.modesValidate, "probe-editor");
+  click(simulate());
+  await waitFor(() => fixture("held"), "Simulation validation did not start");
+  typeInto(source, currentDraft + "\n# Updated draft\n");
+  await releaseReply();
+  if (dialog()) throw new Error("Stale simulation opened after a draft edit");
+  simulate().focus();
+  click(simulate());
+  const preview = await waitFor(dialog, "Simulation dialog did not open");
+  if (!preview.querySelector("code")?.textContent.includes("preview")) throw new Error("Simulation did not use the unsaved stage");
+  click(button(t("modes.editor.action.submit"), preview));
+  if (!preview.textContent.includes(t("modes.editor.phase.finished"))) throw new Error("Simulation did not finish after Submit");
+  click(button(t("modes.editor.restart"), preview));
+  if (!button(t("modes.editor.action.submit"), preview)) throw new Error("Restart did not reset the simulation");
+  key(document.activeElement, "Escape");
+  await waitFor(() => !dialog() && document.activeElement === simulate(), "Escape did not restore toolbar focus");
+  if (source.value !== currentDraft + "\n# Updated draft\n" || (await sent(IPC.invoke.modesBundleWrite)).length) throw new Error("Simulation saved or changed the draft");
+  return { checked: true };
+};
 
 window.modeSwitchProbe = async () => {
   await waitFor(() => modeRow("sisyphus"), "Initial picker missing");
@@ -256,7 +341,7 @@ window.modesProbe = async () => {
     await waitFor(() => document.body.innerText.includes("changed in the meantime") && !button("Remove").disabled, "Revision conflict not shown");
     const details = button("Objective");
     if (!details || button("Stop")) throw new Error("Legacy run did not receive the shared controls");
-    if (details.getAttribute("aria-expanded") !== "true") click(details);
+    click(details);
     await waitFor(() => query(".mode-run-details p")?.textContent === "Review the docs too", "Edited objective missing");
     click(details);
     await waitFor(() => !query(".mode-run-details"), "Objective did not collapse");
@@ -395,12 +480,12 @@ window.modesProbe = async () => {
     const original = modeSource().value;
     result.afterPromptDeclaration = original;
     const missingBranch = parseDocument(original);
-    missingBranch.deleteIn(["stages", "implement", "next", "onUnmet"]);
-    const branchError = "stages.implement.next.onUnmet: required; expected none";
+    missingBranch.setIn(["stages", "implement", "next", "onUnmet"], "wait");
+    const branchError = "stages.implement.next.onUnmet: requires a gate";
     const branchWritesBefore = (await sent(IPC.invoke.modesBundleWrite)).length;
     typeInto(modeSource(), missingBranch.toString());
     flushSync(() => { modeSource().focus(); modeSource().blur(); });
-    const branchAlert = () => modeSource().nextElementSibling?.querySelector('[role="alert"]');
+    const branchAlert = () => diagnostics()?.querySelector('[role="alert"]');
     await waitFor(() => branchAlert()?.textContent.includes(branchError) && save().disabled, "Blur did not block saving an incomplete v3 transition");
     typeInto(modeSource(), missingBranch.toString() + "\n# Check Save without blur\n");
     click(save());
@@ -414,13 +499,13 @@ window.modesProbe = async () => {
     selectTab("Mode");
     const writesBefore = (await sent(IPC.invoke.modesBundleWrite)).length;
     flushSync(() => { modeSource().focus(); modeSource().blur(); });
-    const error = await waitFor(() => modeSource().nextElementSibling?.querySelector('[role="alert"]'), "YAML validation error not shown under the source");
+    const error = await waitFor(branchAlert, "YAML validation error not shown under the source");
     await waitFor(() => all('.toast.error').some(node => node.textContent.includes('extraCheck')), "Blur did not show a field-specific popup");
     if (!save().disabled) throw new Error("Known invalid draft remains writable");
     result.invalidYaml = {
       message: error.textContent,
       linked: modeSource().getAttribute("aria-invalid") === "true"
-        && modeSource().getAttribute("aria-describedby") === modeSource().nextElementSibling.id,
+        && modeSource().getAttribute("aria-describedby") === diagnostics().id,
       writes: (await sent(IPC.invoke.modesBundleWrite)).length - writesBefore,
     };
     await fixture("hold", IPC.invoke.modesValidate, "my-mode");
@@ -430,7 +515,7 @@ window.modesProbe = async () => {
     const staleToasts = all('.toast.error').length;
     await selectMode("sisyphus");
     await releaseReply();
-    result.staleInvalidYamlHidden = !modeSource().nextElementSibling?.querySelector('[role="alert"]');
+    result.staleInvalidYamlHidden = !branchAlert();
     if (all('.toast.error').length > staleToasts) throw new Error("Discarded draft produced a late toast");
     result.staleSaveDidNotWrite = (await sent(IPC.invoke.modesBundleWrite)).length === writesBefore;
 
@@ -519,7 +604,7 @@ window.modesProbe = async () => {
     typeInto(modeSource(), modeSource().value.replace("prompts/orchestrator.md", "notes.md"));
     const writes = (await sent(IPC.invoke.modesBundleWrite)).length;
     click(save());
-    await waitFor(() => modeSource().nextElementSibling?.querySelector('[role="alert"]')?.textContent.includes("promptFile: " + t("modes.settings.referencesFixed")), "Reference error not below YAML");
+    await waitFor(() => branchAlert()?.textContent.includes("promptFile: " + t("modes.settings.referencesFixed")), "Reference error not below YAML");
     result.noUnmanagedWrite = (await sent(IPC.invoke.modesBundleWrite)).length === writes;
     await selectMode("legacy-review");
     await selectMode("sisyphus");
@@ -635,7 +720,7 @@ window.modesProbe = async () => {
     flushSync(() => { modeSource().focus(); modeSource().blur(); });
     const adviceText = t("modes.settings.historyInputMissing");
     await waitFor(() => all('.toast.warning').some(node => node.textContent.includes(adviceText)), "Missing localized advisory popup");
-    if (save().disabled || !modeSource().nextElementSibling?.textContent.includes(adviceText)) throw new Error("Advisory blocked Save or was not visible inline");
+    if (save().disabled || !diagnostics()?.textContent.includes(adviceText)) throw new Error("Advisory blocked Save or was not visible inline");
     if ((await sent(IPC.invoke.modesBundleWrite)).length !== savesBefore) throw new Error("Advisory wrote to disk");
     click(save());
     await waitFor(async () => (await sent(IPC.invoke.modesBundleWrite)).length === savesBefore + 1 && save()?.disabled === true, "Advisory prevented saving");
@@ -684,6 +769,41 @@ window.modesProbe = async () => {
     if (modeSource().value.includes("Unsaved confirmation probe") || (await sent(IPC.invoke.modesCopy)).length !== copyCount + 1) {
       throw new Error("Confirmed copy did not use only the saved bundle");
     }
+    await createFromStarter("late-created", t("modes.settings.starterBlank"));
+    const lateDraft = modeSource().value;
+    const otherSource = lateDraft + "\n# Saved by another editor\n";
+    await fixture("external-mode-create", otherSource);
+    click(save());
+    const exists = t("modes.settings.modeAlreadyExists", { id: "late-created" });
+    await waitFor(() => all(".toast.error").some((node) => node.textContent.includes(exists)) && save()?.disabled === false,
+      "First save did not report the late mode conflict");
+    if (modeSource().value !== lateDraft) throw new Error("A conflict discarded the new draft");
+    result.lateMode = otherSource;
+
+    const reference = "prompts/orchestrator.md";
+    const readError = t("modes.settings.fileReadFailed", { reference });
+    showCatalog();
+    await fixture("external-prompt", "x".repeat(32_769));
+    click(modeRow("sisyphus"));
+    await waitFor(() => all(".toast.error").some((node) => node.textContent.includes(readError)), "Oversized prompt opened as an empty draft");
+    if (currentId()) throw new Error("Editor opened before the managed prompt was readable");
+    await fixture("external-prompt", "Coordinate the review.\n");
+    await selectMode("sisyphus");
+    const revisedLabel = modeSource().value.replace("label: Sisyphus", "label: Safe revision");
+    typeInto(modeSource(), revisedLabel);
+    await fixture("external-prompt", "x".repeat(32_769));
+    const writesBeforeReadFailure = (await sent(IPC.invoke.modesBundleWrite)).length;
+    click(save());
+    await waitFor(async () => (await sent(IPC.invoke.modesBundleWrite)).length === writesBeforeReadFailure + 1
+      && save()?.disabled === false && all(".toast.error").some((node) => node.textContent.includes(readError)),
+      "Save did not report the externally broken prompt");
+    if (modeSource().value !== revisedLabel || (await fixture("external-prompt-size")) !== 32_769) {
+      throw new Error("A failed read changed the draft or its external prompt");
+    }
+    await fixture("external-prompt", "Coordinate the review.\n");
+    click(save());
+    await waitFor(() => save()?.disabled && !button(t("modes.settings.saving")), "The repaired file could not be saved");
+    result.modeWithRepairedFile = revisedLabel;
     return result;
   } finally {
     stopSync();
@@ -696,7 +816,7 @@ window.modesProbe = async () => {
 // file manager are the only simulated service edges; bundle operations hit disk.
 const mainSource = `
 import { app, BrowserWindow, ipcMain } from "electron";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -724,6 +844,18 @@ async function main() {
   ipcMain.handle("modes-ui:fixture", async (_event, command, ...args) => {
     if (command === "calls") return calls;
     if (command === "opened") return opened;
+    if (command === "external-mode-create") {
+      const modeDir = join(dir, "modes", "late-created");
+      mkdirSync(modeDir);
+      writeFileSync(join(modeDir, "mode.yaml"), args[0], { flag: "wx" });
+      return;
+    }
+    if (command === "external-prompt" || command === "external-prompt-size") {
+      const promptPath = join(dir, "modes/sisyphus/prompts/orchestrator.md");
+      if (command === "external-prompt-size") return readFileSync(promptPath).length;
+      writeFileSync(promptPath, args[0]);
+      return;
+    }
     if (command === "paired-runs") {
       const composition = { entry: "work", ui: { icon: "target", overlays: ["goal"] } };
       const goal = { ...run, modeId: "goal", id: "parked-goal", state: "paused", revision: 2, roundsCompleted: 7, maxTurns: 12, composition };
@@ -827,7 +959,8 @@ async function main() {
     // genuine focus transitions without activating a window on the user's desktop.
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    return await win.webContents.executeJavaScript(process.argv.includes("--switch-probe") ? "window.modeSwitchProbe()" : "window.modesProbe()");
+    return await win.webContents.executeJavaScript(process.argv.includes("--editor-probe") ? "window.modeEditorProbe()"
+      : process.argv.includes("--switch-probe") ? "window.modeSwitchProbe()" : "window.modesProbe()");
   } catch (err) {
     throw new Error(err.stack + "\\n" + consoleMessages.join("\\n"));
   } finally {
@@ -852,10 +985,10 @@ async function writeFixture(files, directory) {
   }
 }
 
-async function runElectron(temp, switchProbe) {
+async function runElectron(temp, probe) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(process.env.PI_DESKTOP_ELECTRON_BIN ?? resolveElectronBinary(root).electronBinary, [join(temp, "main.mjs"), ...(switchProbe ? ["--switch-probe"] : [])], {
+  const child = spawn(process.env.PI_DESKTOP_ELECTRON_BIN ?? resolveElectronBinary(root).electronBinary, [join(temp, "main.mjs"), "--" + probe + "-probe"], {
     env, cwd: root, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -885,7 +1018,11 @@ async function runElectron(temp, switchProbe) {
   }
 }
 
-for (const switchProbe of [true, false]) test(switchProbe ? "modes: independent builtin and custom chat switches" : "modes: grouped Electron settings create, copy and edit private mode documents", {
+for (const [probe, title] of [
+  ["switch", "modes: independent builtin and custom chat switches"],
+  ["editor", "modes: YAML editor completion, diagnostics and unsaved simulation"],
+  ["settings", "modes: grouped Electron settings create, copy and edit private mode documents"],
+]) test(title, {
   timeout: 120_000,
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Requires an Electron display" : false,
 }, async (t) => {
@@ -940,13 +1077,19 @@ for (const switchProbe of [true, false]) test(switchProbe ? "modes: independent 
         alias: { "@pi-desktop/shared": join(root, "packages/shared/src") },
       }),
       writeFixture({
-        "index.html": `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'"><body><div id="root"></div><script type="module" src="renderer.js"></script>`,
+        "index.html": `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="modes.css"><link rel="stylesheet" href="mode-editor.css"><body><div id="root"></div><script type="module" src="renderer.js"></script>`,
+        "modes.css": await readFile(join(root, "apps/desktop/src/styles/modes.css")),
+        "mode-editor.css": await readFile(join(root, "apps/desktop/src/styles/mode-editor.css")),
         "main.mjs": mainSource,
       }, temp),
     ]);
 
-    const result = await runElectron(temp, switchProbe);
-    if (switchProbe) {
+    const result = await runElectron(temp, probe);
+    if (probe === "editor") {
+      assert.equal(result.checked, true);
+      return;
+    }
+    if (probe === "switch") {
       assert.ok(result.afterDisable.includes("Agent") && result.afterDisable.includes("Goal"));
       assert.ok(!result.afterDisable.includes("Plan") && !result.afterDisable.includes("Sisyphus"));
       assert.equal(result.independent, "false");
@@ -1125,6 +1268,12 @@ for (const switchProbe of [true, false]) test(switchProbe ? "modes: independent 
       assert.equal(await readFile(join(copy, SKILL_DIR, "SKILL.md"), "utf8"), SKILL_DOC);
       assert.equal(await readFile(join(copy, SKILL_DIR, "guides/checklist.md"), "utf8"), SKILL_RESOURCE);
       assert.deepEqual(await readFile(join(copy, SKILL_DIR, "assets/raw.bin")), SKILL_BYTES);
+    });
+    await t.test("first Save rejects a late duplicate and an unreadable prompt can be repaired and retried", async () => {
+      assert.equal(await readFile(join(modes, "late-created/mode.yaml"), "utf8"), result.lateMode);
+      assert.equal(await readFile(join(original, "mode.yaml"), "utf8"), result.modeWithRepairedFile);
+      assert.match(result.modeWithRepairedFile, /label: Safe revision/);
+      assert.equal(await readFile(join(original, "prompts/orchestrator.md"), "utf8"), PROMPT);
     });
   } finally {
     await rm(temp, { recursive: true, force: true });

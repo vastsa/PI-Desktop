@@ -136,8 +136,9 @@ test("Goal and legacy runs offer named icon controls and details, not a separate
           assert.equal(button[2].replace(/<[^>]*>/g, "").trim(), "", `${action} must not show text`);
           assert.doesNotMatch(button[1], /\bdisabled/);
         }
-        assert.ok(buttons.some(([, attrs]) => attrs.includes(`aria-label="${catalog.modes.run.objective}"`)
-          && attrs.includes('aria-expanded="false"')), "objective disclosure is available");
+        const detailsLabel = run.composition?.objective ? catalog.goalBar.expand : catalog.modes.run.objective;
+        assert.ok(buttons.some(([, attrs]) => attrs.includes(`aria-label="${detailsLabel}"`)
+          && attrs.includes('aria-expanded="false"')), "read-only details disclosure is available");
         assert.ok(!buttons.some(([, attrs, body]) => body.replace(/<[^>]*>/g, "").trim() === catalog.modes.run.stop
           || attrs.includes(`aria-label="${catalog.modes.run.stop}"`)), "no separate Stop action");
       }

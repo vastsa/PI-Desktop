@@ -74,7 +74,6 @@ stages:
     prompt: Review existing evidence without changing the workspace.
     guidance: [review, completionAudit]
     output: [reply, history]
-    repeat: whileIncomplete
     roundReplyFallback: false
 `;
 
@@ -102,7 +101,7 @@ stages:
     guidance: [plan, review, completionAudit, blockerAudit]
     output: ['artifact:proof', history]
     gates: [{require: proof}]
-    repeat: whileIncomplete
+    next: {onUnmet: deliver}
 `;
 
 function parse(source: string) {
@@ -133,28 +132,26 @@ describe("composable mode manifests", () => {
     expect(load(renameModeBundle(source, "copied-recipe")).stages).toEqual(definition.stages);
   });
 
-  it("matches the normalized plan snapshot consumed by Host tests", () => {
-    const fixture = JSON.parse(readFileSync(new URL("../test/fixtures/composed-plan-snapshot.json", import.meta.url), "utf8"));
-    expect(load(plan)).toEqual(fixture);
+  it("still accepts the exact .31 normalized plan snapshot consumed by Host tests", () => {
+    const snapshot = JSON.parse(readFileSync(new URL("../test/fixtures/composed-plan-snapshot.json", import.meta.url), "utf8"));
+    const { bundle: _bundle, ...wire } = snapshot;
+    expect(parseModeLaunchParams({ mode: wire.id, modeDefinition: wire }).modeDefinition).toEqual(wire);
+    expect(load(plan).composition?.rulesVersion).toBe(2);
   });
 
   it("keeps presentation, continuation, and input binding independent", () => {
     const changed = load(goal.replace("evidence-task", "renamed").replace("icon: target, overlays: [goal, todo, background]", "icon: search, overlays: []"));
     expect(changed.stages).toEqual(load(goal).stages);
     expect(changed.composition?.ui).toEqual({ icon: "search", overlays: [] });
-    expect(load(review).stages[0]).toMatchObject({ loop: true, exit: [], composition: { roundReplyFallback: false } });
+    expect(load(review).stages[0]).toMatchObject({ loop: false, exit: [], composition: { roundReplyFallback: false } });
     expect(load(agent).stages[0]).toMatchObject({ loop: false, exit: [], composition: { inputs: ["request"], output: { history: false }, onPass: "finish" } });
     expect(load(plan).stages[1]?.composition?.onPass).toEqual({ stage: "implement", approval: "manual" });
     expect(load(goal).stages[0]?.composition?.onUnmet).toEqual({ stage: "work", approval: "none" });
   });
 
-  it("rejects repeat with an unmet branch in authored YAML, without changing a frozen snapshot", () => {
+  it("rejects authored repeat in a gated recipe with an explicit unmet branch", () => {
     expect(() => load(goal.replace("    next:\n", "    repeat: whileIncomplete\n    next:\n")))
-      .toThrow("stages.work.repeat: cannot combine with next.onUnmet");
-    const { bundle: _bundle, ...definition } = load(goal);
-    definition.stages[0].loop = true;
-    const launch = parseModeLaunchParams({ mode: definition.id, modeDefinition: definition });
-    expect(launch.modeDefinition).toEqual(definition);
+      .toThrow("stages.work.repeat: unknown key");
   });
 
   it.each([
@@ -165,10 +162,7 @@ describe("composable mode manifests", () => {
     [plan.replace("plans/{runId}", "plans/../{runId}"), "artifacts.plan.path"],
     [goal.replace("objective: fromRequest\n", ""), "objective has no binding"],
     [goal.replace("artifact:nonempty", "shell:arbitrary"), "unknown registered check"],
-    [goal.replace("onPass: finish", "onPass: work"), "next.onPass: cycle"],
-    [plan.replace("Implement only the approved snapshot.", "Implement only the approved snapshot.\n    next: draft"), "cycle"],
-    [goal.replace("onUnmet: {stage: work, approval: none}", "onUnmet: verify") +
-      "  verify:\n    permission: inspect\n    prompt: Verify.\n    next:\n      onPass: {stage: work, approval: manual}\n", "cycle"],
+    [agent + "    next: work\n", "cycle with no reachable normal exit"],
     [goal.replace("icon: target", "icon: arbitrary"), "ui.icon"],
     [goal.replace("approval: none", "approval: auto"), "next.onUnmet.approval"],
     [agent.replace("version: 1", "version: 4"), "version: expected 1, 2 or 3"],
@@ -178,36 +172,27 @@ describe("composable mode manifests", () => {
     if (!result.ok) expect(result.errors.join("\n")).toContain(diagnostic);
   });
 
-  it("loads the five actual v7 YAML examples, including the scalar success transition", () => {
+  it("distinguishes compatible v7 recipes from historical examples using removed repeat syntax", () => {
     const source = readFileSync(new URL("../test/fixtures/v7-annotated-samples.yaml", import.meta.url), "utf8");
-    const recipes = source.trim().split(/^---\s*$/m).map(load);
-    expect(recipes.map((recipe) => recipe.id)).toEqual([
-      "direct-agent", "reviewed-change", "evidence-task", "evidence-review", "approved-delivery",
-    ]);
-    expect(recipes[4].stages[0].composition?.onPass).toEqual({ stage: "deliver", approval: "none" });
+    const recipes = source.trim().split(/^---\s*$/m);
+    expect(recipes.slice(0, 3).map((recipe) => load(recipe).id)).toEqual(["direct-agent", "reviewed-change", "evidence-task"]);
+    for (const recipe of recipes.slice(3)) expect(() => load(recipe)).toThrow("repeat: unknown key");
   });
 
   it("distinguishes finite, default, and explicitly unlimited v7 budgets", () => {
     const withBudget = (budget: string) => goal.replace("{maxTurns: 20, maxTokens: null}", budget);
     expect(load(agent).budget).toEqual({ maxTurns: null, maxTokens: null });
     expect(load(withBudget("{maxTurns: null, maxTokens: 1}")).budget).toEqual({ maxTurns: null, maxTokens: 1 });
-    expect(load(withBudget("{}")).budget).toEqual({ maxTurns: 20, maxTokens: null });
+    expect(load(withBudget("{}")).budget).toEqual({ maxTurns: null, maxTokens: null });
     expect(() => load(withBudget("{maxTokens: 0}"))).toThrow("budget.maxTokens:");
     expect(() => load(withBudget("{maxTurn: null}"))).toThrow("budget.maxTurn: unknown key");
   });
 
-  it("normalizes v7 context ID lists only for working artifacts", () => {
-    const authored = goal.replace("    guidance:", "    context: {onEnter: [evidence], onCompaction: [evidence]}\n    guidance:");
-    const evidence = { kind: "artifact", artifact: "evidence" };
-    expect(load(authored).stages[0]).toMatchObject({ onEnter: [evidence], onCompaction: [evidence] });
-    expect(() => load(authored.replace("onEnter: [evidence]", "onEnter: [missing]")))
-      .toThrow("stages.work.context.onEnter[0]: unknown artifact missing");
-    expect(() => load(authored.replace("onEnter: [evidence]", "onEnter: [{inject: 'artifact:evidence'}]")))
-      .toThrow("stages.work.context.onEnter[0]");
-    expect(() => load(plan.replace("    output: artifact:plan", "    context: {onCompaction: [plan]}\n    output: artifact:plan")))
-      .toThrow("stages.draft.context.onCompaction[0]: read immutable snapshots through approved inputs");
-    expect(() => load(authored.replace("context: {onEnter: [evidence], onCompaction: [evidence]}", "onEnter: [evidence]")))
-      .toThrow("stages.work.onEnter: unknown key");
+  it("rejects removed context and admits declared working artifact inputs", () => {
+    expect(() => load(goal.replace("    guidance:", "    context: {onEnter: [evidence]}\n    guidance:")))
+      .toThrow("stages.work.context: unknown key");
+    const source = goal.replace("inputs: [objective, history]", "inputs: [objective, {artifact: evidence}]");
+    expect(load(source).stages[0]?.composition?.inputs).toEqual(["objective", "artifact:evidence"]);
   });
 
   it("rejects falling back to an earlier approval after a new submission", () => {
@@ -228,130 +213,30 @@ describe("composable mode manifests", () => {
   });
 });
 
-describe("explicit next in manifest version 2", () => {
-  const work = agent.replace("version: 1", "version: 2");
-  const gated = goal.replace("version: 1", "version: 2")
-    .replace("      onUnmet: {stage: work, approval: none}\n", "      onInterrupt: pause\n");
-  const repeating = gated.replace("    next:\n", "    repeat: whileIncomplete\n    next:\n");
-
-  it.each([
-    ["missing next", work, "stages.work.next: required"],
-    ["scalar next", work + "    next: finish\n", "stages.work.next: expected a map"],
-    ["null next", work + "    next: null\n", "stages.work.next: expected a map"],
-    ["missing onPass", work + "    next: {onInterrupt: pause}\n", "stages.work.next.onPass: required"],
-    ["missing onInterrupt", work + "    next: {onPass: finish}\n", "stages.work.next.onInterrupt: required"],
-    ["invalid onInterrupt", work + "    next: {onPass: finish, onInterrupt: finish}\n", "stages.work.next.onInterrupt: expected pause or stop"],
-    ["missing gated onUnmet", gated, "stages.work.next.onUnmet: required"],
-    ["null gated onUnmet", gated + "      onUnmet: null\n", "stages.work.next.onUnmet: expected a map"],
-    ["wait without a gate", work + "    next: {onPass: finish, onInterrupt: pause, onUnmet: wait}\n", "stages.work.next.onUnmet: requires a gate"],
-    ["target without a gate", work + "    next: {onPass: finish, onInterrupt: pause, onUnmet: work}\n", "stages.work.next.onUnmet: requires a gate"],
-    ["wait with repeat", repeating + "      onUnmet: wait\n", "stages.work.repeat: cannot combine with next.onUnmet"],
-    ["target with repeat", repeating + "      onUnmet: work\n", "stages.work.repeat: cannot combine with next.onUnmet"],
-  ])("rejects %s", (_case, source, diagnostic) => {
-    expect(() => load(source)).toThrow(diagnostic);
-  });
-
-  it("freezes wait as an absent unmet destination and accepts gated repeat without onUnmet", () => {
-    const legacyStage = load(goal.replace("      onUnmet: {stage: work, approval: none}\n", "")).stages[0];
-    const { bundle: _bundle, ...snapshot } = load(gated + "      onUnmet: wait\n");
-    expect(snapshot.version).toBe(2);
-    expect(snapshot.stages[0]).toEqual({ ...legacyStage, composition: { ...legacyStage.composition, onInterrupt: "pause" } });
-    expect(snapshot.stages[0]?.composition).not.toHaveProperty("onUnmet");
+describe("same transition syntax in all explicit authored versions", () => {
+  it.each([1, 2, 3])("normalizes defaults, gate routes and wait in version %s", (version) => {
+    const work = agent.replace("version: 1", `version: ${version}`);
+    const source = goal.replace("version: 1", `version: ${version}`)
+      .replace("{require: evidence}", "{id: content, require: evidence}")
+      .replace("{stage: work, approval: none}", "{content: {stage: fixFormat, start: manual}, all: wait}")
+      + "  fixFormat:\n    permission: inspect\n    prompt: Fix formatting.\n";
+    expect(load(work).stages[0]?.composition).toMatchObject({ onPass: "finish", output: { reply: false, artifacts: [] } });
+    const { bundle: _bundle, ...snapshot } = load(source);
+    const target = snapshot.stages[1].id;
+    expect(snapshot.stages[0].composition).toMatchObject({ gateIds: ["content", null], unmetWait: true,
+      unmetById: { content: { stage: target, approval: "manual" } } });
     expect(parseModeLaunchParams({ mode: snapshot.id, modeDefinition: snapshot }).modeDefinition).toEqual(snapshot);
-    const stage = load(repeating).stages[0];
-    expect(stage).toMatchObject({ loop: true, composition: { onPass: "finish", onInterrupt: "pause" } });
-    expect(stage?.composition).not.toHaveProperty("onUnmet");
-  });
-
-  it("accepts existing pass targets and explicit stage destinations named wait", () => {
-    const source = gated.replace("onPass: finish", "onPass: wait")
-      + "      onUnmet: {stage: wait, approval: manual}\n"
-      + "  wait:\n    permission: inspect\n    prompt: Report the evidence.\n"
-      + "    next: {onPass: finish, onInterrupt: pause}\n";
-    expect(load(source).stages[0]?.composition).toMatchObject({
-      onPass: { stage: "wait", approval: "none" },
-      onUnmet: { stage: "wait", approval: "manual" },
-    });
-  });
-
-  it("keeps v1 shorthand and the existing meaning of a stage named wait", () => {
-    const toWait = goal.replace("onUnmet: {stage: work, approval: none}", "onUnmet: wait")
-      + "  wait:\n    permission: inspect\n    prompt: Report the missing evidence.\n";
-    expect(load(toWait).stages[0]?.composition?.onUnmet).toEqual({ stage: "wait", approval: "none" });
-    expect(load(delivery).stages[0]?.composition?.onPass).toEqual({ stage: "deliver", approval: "none" });
-    expect(load(agent).stages[0]?.composition).not.toHaveProperty("onInterrupt");
-    expect(() => load(agent + "    next: {onPass: finish, onInterrupt: pause}\n"))
-      .toThrow("stages.work.next.onInterrupt: unknown key");
+    expect(() => load(work + "    repeat: whileIncomplete\n")).toThrow("repeat: unknown key");
+    expect(() => load(work + "    context: {onEnter: []}\n")).toThrow("context: unknown key");
+    expect(() => load(work + "    next: {onUnmet: wait}\n")).toThrow("onUnmet: requires a gate");
   });
 
   it("rejects an unknown interruption policy in an otherwise valid frozen snapshot", () => {
-    const { bundle: _bundle, ...snapshot } = load(work + "    next: {onPass: finish, onInterrupt: stop}\n");
-    expect(parseModeLaunchParams({ mode: snapshot.id, modeDefinition: snapshot }).modeDefinition).toEqual(snapshot);
+    const { bundle: _bundle, ...snapshot } = load(agent + "    next: {onInterrupt: stop}\n");
     const stages = snapshot.stages.map((stage) => ({ ...stage, composition: { ...stage.composition, onInterrupt: "retry" } }));
     expect(() => parseModeLaunchParams({ mode: snapshot.id, modeDefinition: { ...snapshot, stages } }))
       .toThrow("stage work: composition.onInterrupt is invalid");
   });
-});
-
-describe("fully explicit next in manifest version 3", () => {
-  const work = agent.replace("version: 1", "version: 3");
-  const gated = goal.replace("version: 1", "version: 3")
-    .replace("      onUnmet: {stage: work, approval: none}\n", "      onInterrupt: pause\n");
-  const repeating = gated.replace("    next:\n", "    repeat: whileIncomplete\n    next:\n");
-  const next = (onUnmet: string) => `    next: {onPass: finish, onUnmet: ${onUnmet}, onInterrupt: pause}\n`;
-
-  it("reports every required field when next is missing", () => {
-    expect(parse(work)).toMatchObject({ ok: false, errors: [
-      "stages.work.next.onPass: required; expected finish or a stage destination",
-      "stages.work.next.onUnmet: required; expected none on an ungated stage",
-      "stages.work.next.onInterrupt: required; expected pause or stop",
-    ] });
-  });
-
-  it.each([
-    ["scalar next", work + "    next: finish\n", "next: expected a map"],
-    ["missing onPass", work + "    next: {onUnmet: none, onInterrupt: pause}\n", "next.onPass: required; expected finish or a stage destination"],
-    ["missing onInterrupt", work + "    next: {onPass: finish, onUnmet: none}\n", "next.onInterrupt: required; expected pause or stop"],
-    ["missing ungated onUnmet", work + "    next: {onPass: finish, onInterrupt: pause}\n", "next.onUnmet: required; expected none on an ungated stage"],
-    ["missing gated onUnmet", gated, "next.onUnmet: required; expected wait, finish or a stage destination"],
-    ["missing repeating onUnmet", repeating, "next.onUnmet: required; expected none when repeat is used"],
-    ["wait without gates", work + next("wait"), "next.onUnmet: expected none on an ungated stage"],
-    ["finish without gates", work + next("finish"), "next.onUnmet: expected none on an ungated stage"],
-    ["null without gates", work + next("null"), "next.onUnmet: expected none on an ungated stage"],
-    ["wait with repeat", repeating + "      onUnmet: wait\n", "next.onUnmet: expected none when repeat is used"],
-    ["target with repeat", repeating + "      onUnmet: work\n", "next.onUnmet: expected none when repeat is used"],
-    ["none with gates and no repeat", gated + "      onUnmet: none\n", "next.onUnmet: expected wait, finish or a stage destination"],
-  ])("rejects %s", (_case, source, diagnostic) => {
-    expect(() => load(source)).toThrow(`stages.work.${diagnostic}`);
-  });
-
-  it.each([
-    [work + next("none"), false],
-    [work + "    repeat: whileIncomplete\n" + next("none"), true],
-    [repeating + "      onUnmet: none\n", true],
-    [gated + "      onUnmet: wait\n", false],
-  ] as const)("keeps non-destinations out of v2 execution snapshots (%#)", (source, loop) => {
-    const { bundle: _bundle, ...snapshot } = load(source);
-    expect(snapshot.version).toBe(2);
-    expect(snapshot.stages[0]).toMatchObject({ loop, composition: { onPass: "finish", onInterrupt: "pause" } });
-    expect(snapshot.stages[0]?.composition).not.toHaveProperty("onUnmet");
-    expect(parseModeLaunchParams({ mode: snapshot.id, modeDefinition: snapshot }).modeDefinition).toEqual(snapshot);
-  });
-
-  it("keeps gated destinations and reserves scalar none only in v3 onUnmet", () => {
-    expect(load(gated + "      onUnmet: finish\n").stages[0]?.composition?.onUnmet).toBe("finish");
-    const destination = { stage: "none", approval: "none" };
-    const stage = "  none:\n    permission: inspect\n    prompt: Record missing evidence.\n";
-    const strictStage = stage + "    next: {onPass: finish, onInterrupt: pause}\n";
-    expect(load(goal.replace("onUnmet: {stage: work, approval: none}", "onUnmet: none") + stage)
-      .stages[0]?.composition?.onUnmet).toEqual(destination);
-    expect(load(gated.replace("version: 3", "version: 2") + "      onUnmet: none\n" + strictStage)
-      .stages[0]?.composition?.onUnmet).toEqual(destination);
-    expect(load(gated + "      onUnmet: {stage: none, approval: none}\n"
-      + strictStage.replace("onPass: finish", "onPass: finish, onUnmet: none"))
-      .stages[0]?.composition?.onUnmet).toEqual(destination);
-  });
-
   it.each([
     ["agent", { work: { onPass: "finish", onInterrupt: "pause" } }],
     ["blank", { inspect: { onPass: "finish", onInterrupt: "pause" } }],
@@ -365,13 +250,9 @@ describe("fully explicit next in manifest version 3", () => {
     const source = modeRecipeSource(recipe, { id, label: id });
     const doc = parseDocument(source);
     expect(doc.get("version")).toBe(3);
-    const stages = doc.toJS().stages;
-    for (const [stage, transition] of Object.entries(transitions)) {
-      expect(stages[stage].next).toEqual({ onUnmet: "none", ...transition });
-    }
     const definition = load(source);
-    const v2 = source.replace("version: 3", "version: 2").replaceAll("      onUnmet: none\n", "");
-    expect(definition).toEqual(load(v2));
+    expect(definition).toEqual(load(source.replace("version: 3", "version: 2")));
+    expect(definition.composition?.rulesVersion).toBe(2);
     expect(definition.version).toBe(2);
     expect(Object.fromEntries(definition.stages.map(({ id, composition }) => [id, {
       onPass: composition?.onPass, onInterrupt: composition?.onInterrupt,

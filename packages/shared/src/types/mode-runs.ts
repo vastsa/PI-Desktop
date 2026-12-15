@@ -48,9 +48,16 @@ export type ModeWorkflowInputs = {
   request?: string;
   objective?: string;
   history?: string[];
+  artifacts?: Record<string, string>;
   approved?: Record<string, ModeArtifactVersion>;
   /** Rejected output sent only to the stage selected by the rejection edge. */
   revisionContext?: ModeRevisionContext;
+};
+
+export type ModeStageUsage = ModeRunBudget & {
+  roundsCompleted: number;
+  tokensUsed: number;
+  arrival?: "onPass" | "onUnmet";
 };
 
 export type ModeRun = {
@@ -58,9 +65,10 @@ export type ModeRun = {
   sessionId: string;
   modeId: string;
   snapshotHash: string;
-  /** The user message that started the run (`{{run.input}}`). */
+  /** Current objective. Composition retains the original request separately. */
   input: string;
   stageId: string;
+  stageUsage?: ModeStageUsage;
   state: ModeRunState;
   waitReason?: ModeRunWaitReason;
   workflowDecision?: ModeWorkflowDecision;
@@ -70,6 +78,8 @@ export type ModeRun = {
   details?: {
     multiRound: boolean;
     objectiveEditable: boolean;
+    acceptance?: string;
+    mayInitializeAcceptance?: true;
     gates: { kind: "require" | "check" | "approve"; artifactId: string; headings: string[]; check?: string }[];
   };
   /** Last gate or turn failure shown to the user. */
@@ -80,6 +90,8 @@ export type ModeRun = {
   activeTurnId?: string;
   activeOrigin?: ModeTurnOrigin;
   roundsCompleted: number;
+  /** Current logical workflow round; null between rounds, omitted for legacy accounting. */
+  currentRound?: number | null;
   tokensUsed: number;
   /** Accumulated active time; legacy hosts may omit it. */
   elapsedMs?: number;
@@ -145,6 +157,7 @@ export type ModeUpdateRequest = {
   runId: string;
   expectedRevision: number;
   input?: string;
+  acceptance?: string;
   budget?: ModeRunBudget;
 };
 export type ModeResolveAction = "approve" | "reject" | "start";
@@ -178,11 +191,12 @@ export type ModeTurnContext = {
   enteredStage: boolean;
   input: string;
   artifactPaths: Record<string, string>;
-  /** Durable legacy Goal acceptance criteria frozen for this turn. */
+  /** Durable acceptance criteria frozen for this turn. */
   goalAcceptance?: string;
+  mayInitializeGoalAcceptance?: true;
   goalAcceptanceRevision?: number;
   workflowInputs?: ModeWorkflowInputs;
-  workflowBudget?: { roundsCompleted: number; tokensUsed: number; maxTurns: number | null; maxTokens: number | null };
+  workflowBudget?: ModeRunBudget & { roundsCompleted: number; tokensUsed: number; stageUsage?: ModeStageUsage };
 };
 
 /** Renderer-facing catalog entry. Unavailable entries carry diagnostics. */
@@ -226,19 +240,29 @@ export type ModeCatalog = {
 export type ModeDocumentReadResult = { id: string; source: string; filePath?: string; builtin: boolean };
 
 export type LegacyModeCompatibility = { path: string; issue: "run" | "ask" | "loop" | "retry" | "permission" };
-export type ModeAuthoringAdvice = { path: string; kind: "historyInputMissing" | "historyOutputMissing" | "unlimitedLastTurn" };
+export type ModeAuthoringAdvice = {
+  path: string;
+  kind: "historyInputMissing" | "historyOutputMissing" | "unlimitedLastTurn" | "selfLoopObjective" | "unlimitedLastStageTurn";
+};
 
 export type ModeDocumentValidation = {
   ok: boolean;
   errors: string[];
   warnings: string[];
+  /** Read-only, normalized draft for local simulation. No runtime claim or private resources. */
+  simulation?: ModeDefinition;
   /** Read-only migration diagnostics; they do not change validity or execution. */
   legacyCompatibility?: LegacyModeCompatibility[];
   /** Informational only. These combinations may be intentional. */
   advice?: ModeAuthoringAdvice[];
 };
 
-export type ModeDocumentWriteRequest = { id: string; source: string };
+export type ModeWriteOptions = {
+  /** Reject an existing mode instead of updating it on a draft's first save. */
+  createOnly?: boolean;
+};
+
+export type ModeDocumentWriteRequest = ModeWriteOptions & { id: string; source: string };
 
 /**
  * `mode.yaml` bundle surface (issue #2544).
@@ -259,7 +283,7 @@ export type ModeBundleContents = {
 };
 
 /** A whole bundle write: nothing is written unless every reference resolves. */
-export type ModeBundleWriteRequest = ModeBundleContents & { id: string };
+export type ModeBundleWriteRequest = ModeBundleContents & ModeWriteOptions & { id: string };
 
 /** Copy a mode directory; a bundle copy keeps valid relative references. */
 export type ModeCopyRequest = { fromId: string; toId: string };

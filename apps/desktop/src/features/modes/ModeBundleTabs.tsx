@@ -30,6 +30,9 @@ import {
 } from "../../components/settings/subagent-models";
 import { useAppStore } from "../../stores/app-store";
 import { ModePromptFields } from "./ModePromptFields";
+import { ModeYamlEditor } from "./ModeYamlEditor";
+import { ModeDiagnostics } from "./ModeDiagnostics";
+import type { ModeDocumentValidation } from "@pi-desktop/shared";
 import {
   addRoleReference,
   bundleList,
@@ -81,8 +84,9 @@ export function ModeTab({
   draft,
   setDraft,
   section,
-  sourceErrors,
-  sourceWarnings,
+  validation,
+  pending,
+  legacy,
   onEditorBlur,
   versioned,
   workflowLocked,
@@ -91,8 +95,9 @@ export function ModeTab({
   draft: ModeBundleDraft;
   setDraft: (next: ModeBundleDraft) => void;
   section: "mode" | "prompt";
-  sourceErrors?: readonly string[] | undefined;
-  sourceWarnings?: readonly string[] | undefined;
+  validation: ModeDocumentValidation | null;
+  pending: boolean;
+  legacy: boolean;
   onEditorBlur: () => void;
   versioned: boolean;
   workflowLocked: boolean;
@@ -100,7 +105,8 @@ export function ModeTab({
 }) {
   const { t } = useTranslation();
   const diagnosticsId = useId();
-  const invalid = !!sourceErrors?.length;
+  const invalid = !!validation?.errors.length;
+  const hasDiagnostics = legacy || pending || !!validation;
   const includeGlobals = includeGlobalSubagents(draft.source);
   if (section === "prompt" && versioned) {
     return <ModePromptFields draft={draft} disabled={disabled} setDraft={setDraft} onEditorBlur={onEditorBlur} />;
@@ -123,28 +129,17 @@ export function ModeTab({
           />
         </SettingsRow>
         <div className="modes-settings-tab-field">
-          <Textarea
-            className="modes-settings-source"
+          <ModeYamlEditor
             value={draft.source}
-            aria-label={t("modes.settings.modeMap")}
-            aria-invalid={invalid || undefined}
-            aria-describedby={invalid || sourceWarnings?.length ? diagnosticsId : undefined}
-            disabled={disabled}
-            onChange={(event) => setDraft({ ...draft, source: event.target.value })}
+            label={t("modes.settings.modeMap")}
+            describedBy={hasDiagnostics ? diagnosticsId : undefined}
+            invalid={invalid}
+            complete={versioned}
+            disabled={disabled || workflowLocked}
+            onChange={(source) => setDraft({ ...draft, source })}
             onBlur={onEditorBlur}
           />
-          {(invalid || !!sourceWarnings?.length) && (
-            <div id={diagnosticsId} className="modes-settings-validation" data-testid="modes-validation">
-              {invalid && <div className="modes-settings-validation-errors" role="alert">
-                <span>{t("modes.settings.errors")}</span>
-                <ul>{sourceErrors.map((error, index) => <li key={`${index}:${error}`}>{error}</li>)}</ul>
-              </div>}
-              {!!sourceWarnings?.length && <div className="modes-settings-validation-warnings" role="status">
-                <span>{t("modes.settings.warnings")}</span>
-                <ul>{sourceWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
-              </div>}
-            </div>
-          )}
+          <ModeDiagnostics id={diagnosticsId} validation={validation} legacy={legacy} pending={pending} />
         </div>
       </SettingsCard>
   ) : (

@@ -539,6 +539,11 @@ pub fn set_goal_last_run(db: &Database, session_id: &str, run_id: Option<&str>) 
     repository::set_last_run(conn, session_id, run_id)
 }
 
+/// Revoke startup dispatch in the same transaction as mode-run recovery.
+pub(crate) fn pause_at_startup(conn: &Connection) -> Result<usize> {
+    repository::pause_at_startup(conn)
+}
+
 /// Schedule (or cancel, with `None`) the Host's next resumption. Like usage,
 /// this is not part of the goal's own contract and leaves the revision alone.
 pub fn set_goal_next_due(

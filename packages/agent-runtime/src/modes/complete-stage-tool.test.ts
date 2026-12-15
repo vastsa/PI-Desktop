@@ -30,7 +30,7 @@ type Harness = {
 /** Host mock at the RPC boundary: scripted answers per `modes.*` method. */
 function harness(
   answers: Record<string, unknown[]>,
-  options: { claimed?: boolean; gate?: (request: ModeGateCommand) => Promise<ModeGateRunResult> } = {},
+  options: { claimed?: boolean; gate?: (request: ModeGateCommand) => Promise<ModeGateRunResult>; outputArtifacts?: string[] } = {},
 ): Harness {
   const queues = Object.fromEntries(Object.entries(answers).map(([method, list]) => [method, [...list]]));
   const host = {
@@ -48,7 +48,7 @@ function harness(
   const tool = createCompleteStageTool({
     host: host as never,
     sessionId: "session-1",
-    context: () => (options.claimed === false ? undefined : { turnId: "turn-1", modeTurn: TURN }),
+    context: () => (options.claimed === false ? undefined : { turnId: "turn-1", modeTurn: TURN, outputArtifacts: options.outputArtifacts }),
     runGateCommand: async (request) => {
       gates.push(request);
       return options.gate ? options.gate(request) : { isError: false, text: "ok" };
@@ -78,6 +78,29 @@ describe("CompleteStage", () => {
       input: TURN.input,
     });
     expect(endTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits multiple declared artifacts in one call and rejects any undeclared entry first", async () => {
+    const { host, tool, endTurn } = harness({ "modes.completeStage": [{ status: "finished", run: RUN }] },
+      { outputArtifacts: ["report", "evidence"] });
+    const artifacts = { report: "Complete report\n", evidence: "Evidence\r\n" };
+    const rejected = await tool.execute("call-1", { summary: "Done", artifacts: { ...artifacts, other: "ungranted" } });
+    expect(text(rejected)).toContain('Artifact "other" is not a declared output');
+    expect(host.call).not.toHaveBeenCalled();
+    expect(endTurn).not.toHaveBeenCalled();
+    await tool.execute("call-2", { summary: "Done", artifacts });
+    expect(host.call).toHaveBeenCalledExactlyOnceWith("modes.completeStage", {
+      sessionId: "session-1", runId: "run-1", turnId: "turn-1", input: TURN.input, summary: "Done", artifacts,
+    });
+  });
+
+  it("does not run a shell gate returned for a new composition", async () => {
+    const { tool, gates, failTurn } = harness({ "modes.completeStage": [{ status: "run", gateIndex: 0,
+      command: "npm test", timeoutMinutes: 1, run: RUN }] }, { outputArtifacts: [] });
+    const denied = await tool.execute("call-1", { summary: "Done" });
+    expect(text(denied)).toContain("A composed stage cannot run a shell gate");
+    expect(gates).toEqual([]);
+    expect(failTurn).toHaveBeenCalledOnce();
   });
 
   it("ends the turn when the user edited the objective after the turn started", async () => {

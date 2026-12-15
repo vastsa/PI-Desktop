@@ -232,24 +232,12 @@ fn check(definition: &ModeDefinition, value: &Value, mode: &str) -> Result<()> {
     {
         return Err(invalid("returnTo must name another mode"));
     }
-    let budget = &definition.budget;
-    if budget
-        .max_turns
-        .is_some_and(|turns| !(1..=MAX_TURNS).contains(&turns))
-    {
-        return Err(invalid("budget.maxTurns is out of range"));
-    }
     let min_tokens = if version == composition_snapshot::VERSION {
         1
     } else {
         MIN_TOKENS
     };
-    if budget
-        .max_tokens
-        .is_some_and(|tokens| !(min_tokens..=MAX_SAFE_INTEGER).contains(&tokens))
-    {
-        return Err(invalid("budget.maxTokens is out of range"));
-    }
+    check_budget(&definition.budget, "budget", min_tokens)?;
     if definition.artifacts.len() > MAX_ARTIFACTS {
         return Err(invalid("at most 16 artifacts"));
     }
@@ -280,7 +268,18 @@ fn check(definition: &ModeDefinition, value: &Value, mode: &str) -> Result<()> {
     }
     let mut stage_ids = HashSet::new();
     for stage in &definition.stages {
-        if !is_mode_id(&stage.id) || !stage_ids.insert(stage.id.as_str()) {
+        let ordered = version == composition_snapshot::VERSION
+            && definition
+                .composition
+                .as_ref()
+                .and_then(|root| root.rules_version)
+                == Some(composition_snapshot::ORDERED_RULES_VERSION);
+        let valid_id = if ordered {
+            composition_snapshot::ordered_stage_id(&stage.id)
+        } else {
+            is_mode_id(&stage.id)
+        };
+        if !valid_id || !stage_ids.insert(stage.id.as_str()) {
             return Err(invalid(format!("stage id `{}` is invalid", stage.id)));
         }
     }
@@ -297,6 +296,21 @@ fn check(definition: &ModeDefinition, value: &Value, mode: &str) -> Result<()> {
         for stage in &definition.stages {
             check_stage(stage, &stage_ids, &artifact_ids)?;
         }
+    }
+    Ok(())
+}
+pub(super) fn check_budget(budget: &ModeBudget, path: &str, min_tokens: i64) -> Result<()> {
+    if budget
+        .max_turns
+        .is_some_and(|turns| !(1..=MAX_TURNS).contains(&turns))
+    {
+        return Err(invalid(format!("{path}.maxTurns is out of range")));
+    }
+    if budget
+        .max_tokens
+        .is_some_and(|tokens| !(min_tokens..=MAX_SAFE_INTEGER).contains(&tokens))
+    {
+        return Err(invalid(format!("{path}.maxTokens is out of range")));
     }
     Ok(())
 }
@@ -459,6 +473,14 @@ pub fn load(conn: &Connection, hash: &str) -> Result<Option<Snapshot>> {
             return Err(invalid("stored snapshot hash does not match"));
         }
         check(&definition, &value, &definition.id)?;
+        if definition
+            .composition
+            .as_ref()
+            .and_then(|root| root.rules_version)
+            == Some(composition_snapshot::ORDERED_RULES_VERSION)
+        {
+            composition_snapshot::check_incoming(&definition, &value)?;
+        }
     }
     Ok(Some(Snapshot {
         hash: hash.to_string(),
