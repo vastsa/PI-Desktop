@@ -135,6 +135,15 @@ test("static help follows the original post, not a different-language comment or
   assert.doesNotMatch(titleOnly.comments[0].body, /Pi commands/);
 });
 
+test("unfinished comments and code fences cannot change the language of the visible post", async () => {
+  for (const suffix of ["<!-- 未填写的模板", "```log\n中文日志", "~~~log\n日本語のログ"]) {
+    const state = helpFixture("issue_comment", "@pi help");
+    state.context.payload.issue.body = `The save button is missing.\n${suffix}`;
+    await state.prepare();
+    assert.match(state.comments[0].body, /Pi 命令速查[\s\S]+Pi commands/);
+  }
+});
+
 test("help does not post or fall back to a model for non-writers, bots or an actor mismatch", async () => {
   for (const setup of [
     (state) => { state.context.payload.sender.type = "Bot"; },

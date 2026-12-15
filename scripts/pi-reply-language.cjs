@@ -2,8 +2,24 @@ const authorLanguage = `For the public reply only, determine the language of the
 
 const replyLanguage = `For a Chinese post, reply in Chinese only. Otherwise write two concise, equally informative sections: Chinese first, then the original language (not always English). Label them 中文 and the native language name, for example Français for a French post. If the language is genuinely unknown, use Chinese and English. Keep the same conclusions, examples, evidence, uncertainty and next steps in both. Preserve literal paths, commands, links and identifiers. Do not repeat raw logs or code blocks.`;
 
+function visibleProse(body) {
+  const parts = [];
+  const blocks = /<!--|```|~~~/g;
+  let start = 0;
+  for (let match = blocks.exec(body); match; match = blocks.exec(body)) {
+    parts.push(body.slice(start, match.index));
+    const delimiter = match[0] === "<!--" ? "-->" : match[0];
+    const end = body.indexOf(delimiter, blocks.lastIndex);
+    if (end === -1) return parts.join("\n");
+    start = end + delimiter.length;
+    blocks.lastIndex = start;
+  }
+  parts.push(body.slice(start));
+  return parts.join("\n");
+}
+
 function staticLocale({ title, body }) {
-  const prose = (body ?? "").replace(/<!--[\s\S]*?-->|```[\s\S]*?```|`[^`\n]+`/g, "")
+  const prose = visibleProse(body ?? "").replace(/`[^`\n]+`/g, "")
     .replace(/^[ \t]*(?:#{1,6} |>|[-*] \[[ xX]\]|@pi +help\b).*$/gim, "")
     .replace(/^(?:(?:closes|fixes|refs|resolves) +#\d+|_No response_|https?:\/\/\S+)[ \t]*$/gim, "");
   const text = /\p{L}/u.test(prose) ? prose : title ?? "";
