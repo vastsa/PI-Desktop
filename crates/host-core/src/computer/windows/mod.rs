@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::backend::{
-    Desktop, DesktopError, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
+    Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
 use super::uid::{identity_digest, make_uid, parse_uid};
 use super::{Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect, MAX_NODES};
@@ -140,12 +140,17 @@ impl WindowsDesktop {
         let label = element_label(root);
         // A password field is described by its presence, never by its value:
         // the value is the thing the refusal exists to protect.
-        let password = is_password(root);
+        let password = is_password(root).ok();
         let enabled = element_bool(root, |element| unsafe { element.CurrentIsEnabled() });
         let focused = element_bool(root, |element| unsafe { element.CurrentHasKeyboardFocus() });
         let bounds = element_bounds(root);
-        let has_value = !password && has_settable_value(root);
-        let actions = available_actions(root, has_value, bounds.is_some());
+        let has_value = password != Some(true) && has_settable_value(root);
+        let actions = available_actions(
+            root,
+            has_value,
+            bounds.is_some(),
+            enabled && password == Some(false),
+        );
         let index = nodes.len();
         nodes.push(Node {
             uid: make_uid(path, &role, label.as_deref()),
@@ -372,7 +377,7 @@ impl Desktop for WindowsDesktop {
         target: &TargetRef,
         uid: Option<&str>,
         action: &Action,
-    ) -> Result<Dispatched, DesktopError> {
+    ) -> Result<Dispatch, DesktopError> {
         let kind = action.kind.ok_or(DesktopError::NotActionable)?;
         // An action into a higher-integrity window is refused before anything
         // else is attempted — including opening the element — because UIPI would
@@ -421,7 +426,7 @@ impl Desktop for WindowsDesktop {
                 }
             }
             input::press_chords(keys).map_err(DesktopError::Failed)?;
-            return Ok(Dispatched::PhysicalInput);
+            return Ok(Dispatch::Complete(Dispatched::PhysicalInput));
         }
         let uid = uid.ok_or(DesktopError::ElementNotFound)?;
         let automation = self.automation()?;
@@ -441,6 +446,19 @@ impl Desktop for WindowsDesktop {
             // No pattern expresses "secondary click" or "two clicks": both are
             // pointer concepts, so they go straight to real input.
             ActionKind::DoubleClick => click_for_real(&element, &window, 2),
+            ActionKind::LongPress => {
+                let enabled = element_bool(&element, |node| unsafe { node.CurrentIsEnabled() });
+                if !enabled || is_password(&element)? {
+                    return Err(DesktopError::NotActionable);
+                }
+                let (left, top) = focus_and_locate(&element, &window)?;
+                let bounds = element_bounds(&element).ok_or(DesktopError::NotActionable)?;
+                if !bounds.contains(left - bounds.x, top - bounds.y) {
+                    return Err(DesktopError::NotActionable);
+                }
+                ensure_point_is_granted(&window, left, top)?;
+                return input::long_press(hwnd_for(target)?, left, top).map(Dispatch::Holding);
+            }
             ActionKind::RightClick => {
                 let (x, y) = focus_and_locate(&element, &window)?;
                 ensure_point_is_granted(&window, x, y)?;
@@ -473,6 +491,7 @@ impl Desktop for WindowsDesktop {
             }
             ActionKind::PressKeys => unreachable!("handled above"),
         }
+        .map(Dispatch::Complete)
     }
 }
 
@@ -789,8 +808,10 @@ fn element_label(element: &IUIAutomationElement) -> Option<String> {
     Some(trimmed.chars().take(MAX_NAME_CHARS).collect())
 }
 
-fn is_password(element: &IUIAutomationElement) -> bool {
-    element_bool(element, |element| unsafe { element.CurrentIsPassword() })
+fn is_password(element: &IUIAutomationElement) -> Result<bool, DesktopError> {
+    unsafe { element.CurrentIsPassword() }
+        .map(|value| value.as_bool())
+        .map_err(map_error)
 }
 
 fn element_bool(
@@ -834,15 +855,12 @@ fn has_settable_value(element: &IUIAutomationElement) -> bool {
 /// The actions this element can actually perform.
 ///
 /// Only patterns that are really present are advertised: a model that is told a
-/// pane is clickable, and then refused, spends a step learning nothing. The two
-/// pointer actions are the exception the platform forces: no UI Automation
-/// pattern expresses a secondary or a double click, and a provider without an
-/// invoke pattern has no click either, so an element with a rectangle to point
-/// at advertises the physical fallbacks `perform` implements.
+/// pane is clickable, and then refused, spends a step learning nothing.
 fn available_actions(
     element: &IUIAutomationElement,
     has_value: bool,
     has_bounds: bool,
+    allow_hold: bool,
 ) -> Vec<ActionKind> {
     // SAFETY: the element is live for the duration of the call.
     let can_invoke = unsafe {
@@ -872,7 +890,7 @@ fn available_actions(
                 .is_ok()
     };
     action_set(
-        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds,
+        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds, allow_hold,
     )
 }
 
@@ -884,17 +902,18 @@ fn action_set(
     can_select: bool,
     can_scroll: bool,
     has_bounds: bool,
+    allow_hold: bool,
 ) -> Vec<ActionKind> {
     let mut actions = Vec::new();
     if can_invoke || can_legacy || has_bounds {
         actions.push(ActionKind::Click);
     }
     if has_bounds {
-        // No pattern exists for either action, so the physical fallback is the
-        // only implementation; withholding them would make the capability
-        // unreachable through the answer gate rather than safer.
         actions.push(ActionKind::RightClick);
         actions.push(ActionKind::DoubleClick);
+        if allow_hold {
+            actions.push(ActionKind::LongPress);
+        }
     }
     if has_value {
         actions.push(ActionKind::SetValue);

@@ -32,22 +32,25 @@ export function ComputerUseIndicator({
   const [grant, setGrant] = useState<ComputerGrantView | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => computerUseApi.onGrantChanged(setGrant), []);
-
   useEffect(() => {
     if (!enabled) {
       setGrant(null);
       return;
     }
-    let cancelled = false;
+    let initialReadPending = true;
+    const unsubscribe = computerUseApi.onGrantChanged((next) => {
+      initialReadPending = false;
+      setGrant(next);
+    });
     void computerUseApi
       .grant()
       .then((result) => {
-        if (!cancelled) setGrant(result.grant);
+        if (initialReadPending) setGrant(result.grant);
       })
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      initialReadPending = false;
+      unsubscribe();
     };
   }, [enabled]);
 

@@ -3336,7 +3336,7 @@ sklm: {
     captureDesc: "被操作窗口的截图可能会保存在会话记录中。",
     captureA11yOnly: "仅无障碍信息",
     captureWithPixels: "无障碍信息与截图",
-    stepsLeft: "还剩 {{count}} 步",
+    stepsLeft: "剩余 {{count}} 次操作",
     stop: "停止",
   },
   liveVoice: {

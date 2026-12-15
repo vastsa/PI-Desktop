@@ -3334,7 +3334,7 @@ sklm: {
     captureDesc: "被操作視窗的螢幕擷圖可能會保存在工作階段記錄中。",
     captureA11yOnly: "僅無障礙資訊",
     captureWithPixels: "無障礙資訊與螢幕擷圖",
-    stepsLeft: "還剩 {{count}} 步",
+    stepsLeft: "剩餘 {{count}} 次操作",
     stop: "停止",
   },
   liveVoice: {
