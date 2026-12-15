@@ -10,6 +10,7 @@ import {
   type ReactNode,
   createContext,
   createElement,
+  useCallback,
   useContext,
   useMemo,
   useSyncExternalStore,
@@ -25,20 +26,25 @@ export function slotElement<Props extends object>(entry: SlotEntry, props: Props
   return createElement(entry.component as FunctionComponent<Props>, props);
 }
 
+function useSlotVersion(slot: PluginComponentSlot): number {
+  const subscribe = useCallback(
+    (listener: () => void) => slotRegistry.subscribe(listener, slot),
+    [slot],
+  );
+  const getVersion = () => slotRegistry.getSlotVersion(slot);
+  return useSyncExternalStore(subscribe, getVersion, getVersion);
+}
+
 export function useSlotEntries(
   slot: PluginComponentSlot,
   side?: PluginSlotPosition,
 ): SlotEntry[] {
   const sessionId = useSlotSessionId();
-  const snapshot = useSyncExternalStore(
-    slotRegistry.subscribe,
-    slotRegistry.getSnapshot,
-    slotRegistry.getSnapshot,
-  );
+  const version = useSlotVersion(slot);
   return useMemo(
     () => sessionId.startsWith("remote:") ? [] : (side ? slotRegistry.entriesForSide(slot, side) : slotRegistry.entriesFor(slot)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot.version is the change signal
-    [snapshot.version, slot, side, sessionId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the slot's change signal
+    [version, slot, side, sessionId],
   );
 }
 
@@ -47,15 +53,11 @@ export function useSlotEntryForKey(
   key: string | undefined,
 ): SlotEntry | undefined {
   const sessionId = useSlotSessionId();
-  const snapshot = useSyncExternalStore(
-    slotRegistry.subscribe,
-    slotRegistry.getSnapshot,
-    slotRegistry.getSnapshot,
-  );
+  const version = useSlotVersion(slot);
   return useMemo(
     () => (!sessionId.startsWith("remote:") && key ? slotRegistry.entryForKey(slot, key) : undefined),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot.version is the change signal
-    [snapshot.version, slot, key, sessionId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the slot's change signal
+    [version, slot, key, sessionId],
   );
 }
 

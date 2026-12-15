@@ -24,6 +24,7 @@ import {
   type PluginComposerTrigger,
   type PluginComposerTriggerRegistration,
   type PluginDisposer,
+  type PluginRendererSlot,
   type PluginSlotPosition,
   type PluginSlotRegistration,
 } from "@pi-desktop/plugin-sdk";
@@ -101,21 +102,35 @@ function keyOf(
 
 export class SlotRegistry {
   private state: SlotRegistrySnapshot = { version: 0, entries: [], triggers: [] };
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Map<PluginRendererSlot | undefined, Set<() => void>>();
+  private readonly slotVersions = new Map<PluginRendererSlot, number>();
   private lastId = 0;
 
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
+  /** Omit the slot to observe the entire catalog. */
+  subscribe = (listener: () => void, slot?: PluginRendererSlot): (() => void) => {
+    const group = this.listeners.get(slot) ?? new Set<() => void>();
+    this.listeners.set(slot, group);
+    group.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      group.delete(listener);
     };
   };
 
   getSnapshot = (): SlotRegistrySnapshot => this.state;
 
-  private commit(next: Partial<Omit<SlotRegistrySnapshot, "version">>): void {
+  /** The last catalog revision that changed this slot, even without listeners. */
+  getSlotVersion(slot: PluginRendererSlot): number {
+    return this.slotVersions.get(slot) ?? 0;
+  }
+
+  private commit(
+    slot: PluginRendererSlot,
+    next: Partial<Omit<SlotRegistrySnapshot, "version">>,
+  ): void {
     this.state = { ...this.state, ...next, version: this.state.version + 1 };
-    for (const listener of this.listeners) listener();
+    this.slotVersions.set(slot, this.state.version);
+    for (const listener of this.listeners.get(slot) ?? []) listener();
+    for (const listener of this.listeners.get(undefined) ?? []) listener();
   }
 
   private duplicate(slot: string, key: string, holder: { pluginId: string }): PluginRendererError {
@@ -161,9 +176,11 @@ export class SlotRegistry {
       sides: sidesOf(accepted),
       ...keyed,
     };
-    this.commit({ entries: [...this.state.entries, entry] });
+    this.commit(entry.slot, { entries: [...this.state.entries, entry] });
     return this.disposer(() =>
-      this.commit({ entries: this.state.entries.filter((candidate) => candidate !== entry) }),
+      this.commit(entry.slot, {
+        entries: this.state.entries.filter((candidate) => candidate !== entry),
+      }),
     );
   }
 
@@ -181,9 +198,11 @@ export class SlotRegistry {
       trigger,
       items: registration.items,
     };
-    this.commit({ triggers: [...this.state.triggers, entry] });
+    this.commit("composerTrigger", { triggers: [...this.state.triggers, entry] });
     return this.disposer(() =>
-      this.commit({ triggers: this.state.triggers.filter((candidate) => candidate !== entry) }),
+      this.commit("composerTrigger", {
+        triggers: this.state.triggers.filter((candidate) => candidate !== entry),
+      }),
     );
   }
 

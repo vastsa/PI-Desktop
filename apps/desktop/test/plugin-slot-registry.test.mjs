@@ -109,6 +109,30 @@ test("every accepted registration and disposal publishes a new snapshot; a refus
   assert.equal(notified, 2, "an unsubscribed listener hears nothing");
 });
 
+test("slot subscribers only hear changes to their own registrations", () => {
+  const registry = new SlotRegistry();
+  const notices = [];
+  const unsubscribe = registry.subscribe(() => notices.push("extra"), "entryExtra");
+  registry.subscribe(() => notices.push("trigger"), "composerTrigger");
+  registry.subscribe(() => notices.push("card"), "toolCard");
+
+  const removeExtra = registry.register(PLUGIN, { slot: "entryExtra", component }, []);
+  assert.deepEqual(notices, ["extra"]);
+  const version = registry.getSlotVersion("entryExtra");
+  const trigger = { slot: "composerTrigger", trigger: "#", items: () => [] };
+  const removeTrigger = registry.register(OTHER, trigger, []);
+  assert.throws(() => registry.register(PLUGIN, trigger, []), refusedWith("PLUGIN_SLOT_DUPLICATE"));
+  removeTrigger();
+  assert.equal(registry.getSlotVersion("entryExtra"), version);
+  removeExtra();
+  removeExtra();
+  assert.notEqual(registry.getSlotVersion("entryExtra"), version);
+  unsubscribe();
+  registry.register(OTHER, { slot: "entryExtra", component }, []);
+  assert.deepEqual(notices, ["extra", "trigger", "trigger", "extra"]);
+  assert.equal(registry.getSnapshot().version, 5);
+});
+
 test("positioned slots take both sides by default and the listed sides in canonical order", () => {
   const registry = new SlotRegistry();
   const both = named("both");

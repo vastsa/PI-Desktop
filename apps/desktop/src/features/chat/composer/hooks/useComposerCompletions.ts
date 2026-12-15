@@ -62,6 +62,10 @@ type PluginAnswer = { key: string; rows: PluginTriggerRow[] | null };
 
 const NO_ITEMS: AutocompleteItem[] = [];
 
+const subscribeToTriggers = (listener: () => void) =>
+  slotRegistry.subscribe(listener, "composerTrigger");
+const getTriggers = () => slotRegistry.getSnapshot().triggers;
+
 export function useComposerCompletions({
   value,
   cursor,
@@ -89,11 +93,7 @@ export function useComposerCompletions({
   invalidateComposerTransforms: () => void;
 }) {
   const host = useComposerAutocomplete({ value, cursor, composing, enabled, agentsEnabled, agentMode });
-  const { triggers } = useSyncExternalStore(
-    slotRegistry.subscribe,
-    slotRegistry.getSnapshot,
-    slotRegistry.getSnapshot,
-  );
+  const triggers = useSyncExternalStore(subscribeToTriggers, getTriggers, getTriggers);
   const plugins = useAppStore((state) => state.plugins);
   const [typedValue, setTypedValue] = useState<string | null>(null);
   const [answer, setAnswer] = useState<PluginAnswer | null>(null);
