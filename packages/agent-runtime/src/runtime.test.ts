@@ -5226,28 +5226,59 @@ describe("DesktopAgentRuntime plan transitions", () => {
     const runtime = createRuntime({ host });
     runtime.setMode("agent", composedBuiltin("agent").definition);
     const { agent } = runtime as unknown as { agent: Agent };
-    const tools = () => agent.state.tools.map(({ name }) => name);
+    let offered = false;
+    let draftTools: string[] = [];
     const prompt = vi.spyOn(agent, "prompt").mockImplementationOnce(async () => {
       const enter = agent.state.tools.find(({ name }) => name === "EnterPlanMode");
-      expect(Boolean(enter)).toBe(enabled);
-      if (!enabled || !enter) return;
+      offered = Boolean(enter);
+      if (!enter) return;
       await enter.execute("enter", { objective: "Draft the migration" });
-      expect(runtime.getMode()).toBe("plan");
-      expect(tools()).toContain("CompleteStage");
-      expect(tools()).toContain("Read");
-      expect(tools()).toContain("asktool");
-      expect(tools()).not.toContain("Bash");
-      expect(tools()).not.toContain("Write");
-      expect(tools()).not.toContain("SubmitPlan");
+      draftTools = agent.state.tools.map(({ name }) => name);
     });
     try {
       await runtime.prompt({ text: "Original request", modeTurn: { runId: "agent-run", stageId: "work",
         origin: "user", enteredStage: true, input: "Original request", artifactPaths: {} } }, "user", "chat-turn");
       expect(prompt).toHaveBeenCalledOnce();
-      if (enabled) expect(host.call).toHaveBeenCalledWith("modes.enterPlan", expect.objectContaining({
-        sessionId: "session-1", turnId: "chat-turn", runId: "agent-run", objective: "Draft the migration",
-      }));
-      else expect(host.call.mock.calls.some(([method]) => method === "modes.enterPlan" || method === "plans.enter")).toBe(false);
+      expect(offered).toBe(enabled);
+      expect(runtime.getMode()).toBe(enabled ? "plan" : "agent");
+      if (enabled) {
+        expect(draftTools).toEqual(expect.arrayContaining(["CompleteStage", "Read", "asktool"]));
+        expect(draftTools.filter(name => ["Bash", "Write", "SubmitPlan"].includes(name))).toEqual([]);
+        expect(host.call).toHaveBeenCalledWith("modes.enterPlan", {
+          sessionId: "session-1", turnId: "chat-turn", runId: "agent-run", objective: "Draft the migration",
+        });
+      } else expect(host.call.mock.calls.some(([method]) => method === "modes.enterPlan" || method === "plans.enter")).toBe(false);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("installs the official legacy Plan override returned by the transition", async () => {
+    const agentDefinition = builtinModeDefinition("agent");
+    const planDefinition = builtinModeDefinition("plan");
+    if (!agentDefinition || !planDefinition) throw new Error("Missing legacy builtins");
+    const plan = { ...planDefinition, source: "user", prompt: "Use the effective Plan override." };
+    const host = { call: vi.fn(async (method: string, _params: unknown) => {
+      if (method === "plans.entryAvailable") return { enabled: true };
+      if (method === "plans.enter") return { ok: true, definition: plan };
+      return {};
+    }) };
+    const runtime = createRuntime({ host });
+    runtime.setMode("agent", { ...agentDefinition, source: "user" });
+    const { agent } = runtime as unknown as { agent: Agent };
+    const prompt = vi.spyOn(agent, "prompt").mockImplementationOnce(async () => {
+      const enter = agent.state.tools.find(({ name }) => name === "EnterPlanMode");
+      if (!enter) throw new Error("Missing legacy Plan entry");
+      await enter.execute("enter", {});
+    });
+    try {
+      await runtime.prompt("Draft the migration", "user", "chat-turn");
+      expect(prompt).toHaveBeenCalledOnce();
+      expect(runtime.getMode()).toBe("plan");
+      expect(agent.state.systemPrompt).toContain(plan.prompt);
+      expect(agent.state.tools.map(({ name }) => name)).toContain("SubmitPlan");
+      expect(host.call).toHaveBeenCalledWith("plans.entryAvailable", { sessionId: "session-1", engine: "legacy" });
+      expect(host.call).toHaveBeenCalledWith("plans.enter", { sessionId: "session-1", turnId: "chat-turn", toolCallId: "enter", kind: "plan" });
     } finally {
       await runtime.dispose();
     }

@@ -1,4 +1,5 @@
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ptBR = {
@@ -980,6 +981,7 @@ export const ptBR = {
   },
   modes: {
     editor: modeEditor.ptBR,
+    override: modeOverrides.ptBR,
     picker: {
       custom: "Seus modos",
       unavailable: "Indisponível",

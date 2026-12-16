@@ -262,9 +262,10 @@ export function createModeRunCoordinator(deps: {
       if (input.origin === "user") await deps.catalog.assertEnabled(sessionMode);
       const newGoal = input.origin === "user" && (input.startGoal === true || (input.startGoal === undefined && sessionMode === "goal"));
       const plain = isPlainMode(sessionMode);
-      const shipped = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
-      const composedBuiltin = shipped?.source === "builtin" && shipped.composition !== undefined;
-      if (plain && input.origin === "user" && !newGoal && !composedBuiltin) return undefined;
+      const local = plain && !input.remoteWorkspace ? await deps.catalog.definition(sessionMode) : undefined;
+      const composedBuiltin = local?.source === "builtin" && local.composition !== undefined;
+      const simpleInput = plain && input.origin === "user" && !newGoal && !composedBuiltin;
+      if (simpleInput && !local) return undefined;
       const hostCaller = host();
       const { run } = await hostCaller.call<ModeRunResult>("modes.get", { sessionId: input.sessionId });
       // A job receipt may start a fresh Agent reply, never a user claim on a
@@ -278,6 +279,10 @@ export function createModeRunCoordinator(deps: {
       }
       if (run?.workflowDecision) {
         throw Object.assign(new Error("The workflow is waiting for a decision"), { errorCode: "MODE_CLAIM_REJECTED" });
+      }
+      // An existing composed draft owns the next input even after a source change.
+      if (simpleInput && local && !(run?.composition && run.modeId === sessionMode)) {
+        return local.source === "user" ? { definition: local } : undefined;
       }
       const continuesFrozenRun = input.origin !== "user"
         && Boolean(run?.composition || (run?.modeId === "goal" && sessionMode === "agent"));
@@ -297,7 +302,7 @@ export function createModeRunCoordinator(deps: {
         });
       } else if (!run || (composedBuiltin && sessionMode === "plan" && input.origin === "user" &&
         run.modeId === "goal" && run.state === "paused" && !run.activeTurnId)) {
-        selected = composedBuiltin ? shipped : await this.definitionForPrompt(sessionMode);
+        selected = composedBuiltin ? local : await this.definitionForPrompt(sessionMode);
         if (plain && !composedBuiltin) throw Object.assign(new Error("no open mode run"), { errorCode: "MODE_RUN_NOT_FOUND" });
         if (!selected || selected.stages.length === 0) {
           if (input.origin !== "user") throw Object.assign(new Error("mode run is not staged"), { errorCode: "MODE_NOT_STAGED" });

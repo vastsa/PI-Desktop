@@ -308,7 +308,7 @@ test("Settings → Modes starts documents with valid ids and an exact name", () 
 
   assert.deepEqual(
     settingsModel.settingsModeEntries(CATALOG).map((item) => `${item.source}:${item.id}`),
-    ["builtin:agent", "builtin:plan", "builtin:goal", "user:broken", "user:drafting", "user:plan", "user:review"],
+    ["builtin:agent", "builtin:plan", "builtin:goal", "user:broken", "user:drafting", "user:review"],
   );
   assert.deepEqual(settingsModel.modeEntryDiagnostic(CATALOG, { id: "plan", source: "builtin" }).errors, []);
   assert.deepEqual(

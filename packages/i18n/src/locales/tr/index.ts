@@ -1,4 +1,5 @@
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const tr = {
@@ -989,6 +990,7 @@ export const tr = {
   },
   modes: {
     editor: modeEditor.tr,
+    override: modeOverrides.tr,
     picker: {
       custom: "Modlarınız",
       unavailable: "Kullanılamıyor",

@@ -1,14 +1,16 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ErrorCodes } from "@pi-desktop/shared";
+import { builtinModeDefinition } from "@pi-desktop/agent-runtime";
+import { ErrorCodes, type SessionSummary } from "@pi-desktop/shared";
 import {
   AgentSidecar as RuntimeAgentSidecar,
   type StderrHandler,
 } from "@pi-desktop/host-runtime";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
-import { modeDefinitionsDir } from "./runtime/mode-catalog";
+import { createModeCatalogService, modeDefinitionsDir } from "./runtime/mode-catalog";
 import { modeEnablement } from "./runtime/mode-enablement";
+import { toSidecarModeDefinition } from "./runtime/mode-sidecar-definition";
 
 export type {
   LocalToolHandler,
@@ -64,6 +66,7 @@ export class AgentSidecar extends RuntimeAgentSidecar {
   readonly #invalidSessionRuntimes = new Map<string, "disposing" | "retry">();
 
   constructor(onStderr?: StderrHandler) {
+    const dir = modeDefinitionsDir();
     super({
       launch: {
         command: process.execPath,
@@ -86,7 +89,19 @@ export class AgentSidecar extends RuntimeAgentSidecar {
         },
       },
       onStderr: onStderr ?? fallbackStderrLogger,
-      assertModeEnabled: modeEnablement(modeDefinitionsDir()).assertEnabled,
+      assertModeEnabled: modeEnablement(dir).assertEnabled,
+      resolvePlanEntryDefinition: async (sessionId, host) => {
+        // Resolve the official Plan directly; unrelated catalog entries and
+        // settings caches cannot affect this invocation.
+        const catalog = createModeCatalogService({ dir, composedBuiltins: true });
+        const definition = await catalog.definition("plan");
+        if (!definition?.composition) return definition && toSidecarModeDefinition(definition);
+        // This desktop's paired workspaces use the legacy protocol; consult
+        // the owning Host rather than accepting a workspace hint from a tool.
+        const { session } = await host.call<{ session: Pick<SessionSummary, "remoteWorkspace"> | null }>("session.getMetadata", { id: sessionId });
+        if (!session) return undefined;
+        return session.remoteWorkspace ? builtinModeDefinition("plan") : definition;
+      },
     });
   }
 

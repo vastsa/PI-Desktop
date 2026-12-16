@@ -57,6 +57,10 @@ const BUNDLE = [
   "",
 ].join("\n");
 
+const OVERRIDE_GOAL = "---\nname: goal\nlabel: Goal\npermission: agent\nbudget: {maxTurns: 13, maxTokens: 9001}\nstages:\n  work:\n    loop: true\n---\nMy goal instructions.\n";
+const INVALID_PLAN = "---\nname: plan\npermission: nope\n---\nUnusable override.\n";
+const VERSIONED_AGENT = "version: 3\nid: agent\nlabel: Local Agent\nentry: work\nstages:\n  work:\n    permission: work\n    prompt: Not the shipped recipe.\n    output: reply\n    next: {onPass: finish, onUnmet: none, onInterrupt: pause}\n";
+
 const rendererSource = String.raw`
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -276,7 +280,7 @@ window.modeEditorProbe = async () => {
 window.modeSwitchProbe = async () => {
   await waitFor(() => modeRow("sisyphus"), "Initial picker missing");
   show("settings");
-  const modeSwitch = (id) => modeRow(id)?.closest('[role="listitem"]')?.querySelector('[role="switch"]');
+  const modeSwitch = (id) => query('[data-mode-id="' + id + '"]')?.closest('[role="listitem"]')?.querySelector('[role="switch"]');
   const toggle = async (id, value) => {
     click(await waitFor(() => modeSwitch(id), "Switch missing: " + id));
     await waitFor(() => checked(modeSwitch(id)) === String(value), "Switch did not persist: " + id);
@@ -292,17 +296,91 @@ window.modeSwitchProbe = async () => {
   await toggle("plan", true);
   const independent = checked(modeSwitch("sisyphus"));
 
-  // The non-composed catalog still supports the original Markdown builtin override.
-  await selectMode("goal");
-  const shipped = legacySource().value;
-  typeInto(legacySource(), shipped + "\nCheck the completed work.\n");
-  click(save());
-  click(await waitFor(() => button("Restore default"), "Builtin override was not saved"));
-  click(await waitFor(() => button("Click again to restore"), "Restore did not arm"));
-  await waitFor(() => legacySource()?.value === shipped && !button("Restore default"), "Builtin was not restored");
-  return { afterDisable, blockedCommand, independent, restore: await sent(IPC.invoke.modesDelete) };
+  const shipped = query('[data-mode-id="goal"]');
+  if (query('[data-testid="mode-override-reminder"]') || query('[data-testid="mode-override-dialog"]')) throw new Error("No-override users received migration UI");
+  if (shipped.closest("button")) throw new Error("Shipped Goal unexpectedly opens an editor");
+  click(shipped);
+  if (currentId() || (await sent(IPC.invoke.modesRead)).length) throw new Error("Shipped definition was editable");
+  return { afterDisable, blockedCommand, independent };
 };
 
+window.modeOverrideProbe = async () => {
+  const reminder = () => query('[data-testid="mode-override-reminder"]');
+  const dialog = () => query('[data-testid="mode-override-dialog"]');
+  const migration = (key, options) => t("modes.override." + key, options);
+  const row = (id) => query('[data-mode-id="' + id + '"]');
+  const compare = (label) => button(migration("compareMode", { name: label }));
+  const act = (key, scope = dialog()) => {
+    const action = scope && button(migration(key), scope);
+    if (!action) throw new Error("Missing override action " + key + ": " + document.body.innerText.slice(-1500));
+    click(action);
+  };
+  const selections = async () => (await fixture("calls")).filter(({ channel }) => channel === IPC.invoke.modesSelectBuiltin);
+  show("settings");
+  await waitFor(reminder, "Official legacy override did not prompt for a decision");
+  if (dialog() || row("agent").closest("button") || all('[data-mode-id="agent"]').length !== 1) {
+    throw new Error("The reminder must be nonblocking and the versioned Agent must not open or duplicate a row");
+  }
+  for (const id of ["plan", "goal"]) if (all('[data-mode-id="' + id + '"]').length !== 1) throw new Error("Duplicate builtin: " + id);
+  await selectMode("goal");
+  if (!legacySource()?.value.includes("My goal instructions.") || legacySource().disabled || (await selections()).length) {
+    throw new Error("Valid legacy Goal was not editable by default");
+  }
+  showCatalog();
+  click(button(migration("compareMode", { name: "Goal" }), reminder()));
+  click(button(t("common.close"), await waitFor(dialog, "Reminder Compare did not open")));
+  if (dialog() || !reminder() || (await selections()).length) throw new Error("Comparison changed the selected definition");
+  act("later", reminder());
+  if (reminder() || (await selections()).length) throw new Error("Later persisted a decision");
+  show("picker"); show("settings");
+  await waitFor(reminder, "The undecided reminder did not return on a new visit");
+  act("keepLegacy", reminder());
+  await waitFor(async () => (await selections()).length === 1 && !button(migration("keepLegacy"), reminder() ?? document), "Keep legacy did not acknowledge Goal");
+  await selectMode("goal");
+  const original = legacySource().value;
+  if (!original.includes("My goal instructions.") || legacySource().disabled) throw new Error("Valid legacy Goal was not editable");
+  const saved = original + "\nKeep this saved edit.\n";
+  typeInto(legacySource(), saved);
+  click(save());
+  await waitFor(async () => (await sent(IPC.invoke.modesWrite)).length === 1 && save()?.disabled, "Legacy Goal was not saved");
+  const unsaved = saved + "Never persist this draft.\n";
+  typeInto(legacySource(), unsaved);
+  const trigger = compare("Goal");
+  trigger.focus();
+  click(trigger);
+  const details = await waitFor(dialog, "Comparison unavailable in the editor");
+  for (const copy of ["13", "9,001", "20", "Unlimited", "evidence check", "Permissions", "Prompt source", "Legacy override", "Shipped builtin", "not copied or converted"]) {
+    if (!details.textContent.includes(copy)) throw new Error("Missing comparison detail: " + copy);
+  }
+  act("useBuiltin");
+  if (!details.textContent.includes(migration("discardDraft")) || (await selections()).length !== 1) {
+    throw new Error("Switch skipped explicit confirmation or did not warn about the draft");
+  }
+  click(button(t("common.cancel"), dialog()));
+  await waitFor(() => !dialog() && document.activeElement === trigger, "Cancel did not restore focus");
+  if (legacySource().value !== unsaved) throw new Error("Cancel lost the draft");
+  click(trigger);
+  act("useBuiltin");
+  act("confirmAction");
+  await waitFor(() => !dialog() && row("goal") && !row("goal").closest("button"), "Shipped Goal was not selected read-only");
+  click(await waitFor(() => compare("Goal"), "Permanent Goal comparison unavailable"));
+  act("useLegacy");
+  act("confirmAction");
+  await waitFor(() => !dialog() && modeRow("goal"), "Switching back did not re-enable the legacy editor");
+  await selectMode("goal");
+  if (legacySource().value !== saved) throw new Error("Switching changed the legacy source");
+  showCatalog();
+  if (row("plan").closest("button")) throw new Error("Invalid Plan opened as editable");
+  click(await waitFor(() => compare("Plan"), "Invalid Plan comparison unavailable"));
+  if (!dialog().textContent.includes("permission") || !dialog().textContent.includes("Draft round limit: 5") || button(migration("useLegacy"), dialog())) {
+    throw new Error("Invalid Plan did not show its diagnostic, omitted the shipped stage budget, or allowed activation");
+  }
+  act("useBuiltin");
+  act("confirmAction");
+  await waitFor(() => !dialog() && !reminder(), "Explicit selection of shipped Plan did not clear the reminder");
+  if ((await sent(IPC.invoke.modesDelete)).length || (await sent(IPC.invoke.modesWrite)).length !== 1) throw new Error("Switch wrote or deleted a definition");
+  return (await selections()).map(({ input: id, rest: [selection, fingerprint] }) => [id, selection, typeof fingerprint === "string" && Boolean(fingerprint)]);
+};
 window.modesProbe = async () => {
   try {
     const result = {};
@@ -836,7 +914,7 @@ async function main() {
   win.webContents.session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (_details, reply) => reply({ cancel: true }));
   const calls = [];
   const opened = [];
-  const catalog = createModeCatalogService({ dir: join(dir, "modes"), composedBuiltins: !process.argv.includes("--switch-probe") });
+  const catalog = createModeCatalogService({ dir: join(dir, "modes"), composedBuiltins: true });
   let hold;
   let rejectNextControl = false;
   let parkedGoal;
@@ -911,7 +989,7 @@ async function main() {
     catalog,
     registrar: { handle(channel, handler) {
       ipcMain.handle(channel, async (_event, input, ...rest) => {
-        calls.push({ channel, input });
+        calls.push({ channel, input, rest });
         try {
           const data = await handler(input, ...rest);
           const id = typeof input === "string" ? input : input?.id ?? input?.toId;
@@ -960,7 +1038,8 @@ async function main() {
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
     return await win.webContents.executeJavaScript(process.argv.includes("--editor-probe") ? "window.modeEditorProbe()"
-      : process.argv.includes("--switch-probe") ? "window.modeSwitchProbe()" : "window.modesProbe()");
+      : process.argv.includes("--switch-probe") ? "window.modeSwitchProbe()"
+      : process.argv.includes("--override-probe") ? "window.modeOverrideProbe()" : "window.modesProbe()");
   } catch (err) {
     throw new Error(err.stack + "\\n" + consoleMessages.join("\\n"));
   } finally {
@@ -1020,6 +1099,7 @@ async function runElectron(temp, probe) {
 
 for (const [probe, title] of [
   ["switch", "modes: independent builtin and custom chat switches"],
+  ["override", "modes: legacy builtin reminder, comparison and reversible selection"],
   ["editor", "modes: YAML editor completion, diagnostics and unsaved simulation"],
   ["settings", "modes: grouped Electron settings create, copy and edit private mode documents"],
 ]) test(title, {
@@ -1047,6 +1127,9 @@ for (const [probe, title] of [
       "catalog-simple/mode.yaml": "name: catalog-simple\npermission: agent\n",
       "catalog-empty/mode.yaml": "name: catalog-empty\npermission: agent\nstages: {}\n",
       "catalog-two/mode.yaml": "version: 1\nid: catalog-two\nui: {icon: clipboard, overlays: []}\nentry: draft\nstages:\n  draft:\n    permission: inspect\n    prompt: Review the request.\n    next: {onPass: {stage: work, approval: none}}\n  work:\n    permission: work\n    prompt: Finish the request.\n",
+    }, modes);
+    if (probe === "override") await writeFixture({
+      "goal/mode.md": OVERRIDE_GOAL, "plan/mode.md": INVALID_PLAN, "agent/mode.yaml": VERSIONED_AGENT,
     }, modes);
     await Promise.all([
       build({
@@ -1089,12 +1172,18 @@ for (const [probe, title] of [
       assert.equal(result.checked, true);
       return;
     }
+    if (probe === "override") {
+      assert.deepEqual(result, [["goal", "legacy", true], ["goal", "builtin", true], ["goal", "legacy", true], ["plan", "builtin", true]]);
+      assert.equal(await readFile(join(modes, "goal/mode.md"), "utf8"), OVERRIDE_GOAL + "\nKeep this saved edit.\n");
+      assert.equal(await readFile(join(modes, "plan/mode.md"), "utf8"), INVALID_PLAN);
+      assert.equal(await readFile(join(modes, "agent/mode.yaml"), "utf8"), VERSIONED_AGENT);
+      return;
+    }
     if (probe === "switch") {
       assert.ok(result.afterDisable.includes("Agent") && result.afterDisable.includes("Goal"));
       assert.ok(!result.afterDisable.includes("Plan") && !result.afterDisable.includes("Sisyphus"));
       assert.equal(result.independent, "false");
       assert.equal(result.blockedCommand, true);
-      assert.deepEqual(result.restore, ["goal"]);
       return;
     }
     await t.test("catalog badges reflect stage transitions and switches follow their rows", () => {

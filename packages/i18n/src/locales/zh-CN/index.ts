@@ -1,5 +1,6 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 
 export const zhCN = {
   worktree: {
@@ -983,6 +984,7 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
   },
   modes: {
     editor: modeEditor.zhCN,
+    override: modeOverrides.zhCN,
     picker: {
       custom: "我的模式",
       unavailable: "不可用",

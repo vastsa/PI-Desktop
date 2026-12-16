@@ -11,6 +11,10 @@ import { ModeDiagnostics, modeAdviceText, modeDiagnosticText } from "./ModeDiagn
 import { ModeSimulationDialog } from "./ModeSimulationDialog";
 import { modesApi } from "./modes-api";
 import { ModeEnabledToggle } from "./ModeEnabledToggle";
+import {
+  hasBuiltinOverride, ModeOverrideBadge, ModeOverrideCompareButton, ModeOverrideDialog, ModeOverrideReminder,
+  type OverrideEntry, type OverrideSelection,
+} from "./ModeOverrideSettings";
 import { setModeCatalog, useModesStore } from "./modes-store";
 import { refreshModeCatalog } from "./modes-sync";
 import {
@@ -85,6 +89,8 @@ export function ModesSettingsPage() {
   const [loading, setLoading] = useState(false);
   const [roleSelection, setRoleSelection] = useState<string | null>(null);
   const [skills, setSkills] = useState<ModeSkillsResult | null>(null);
+  const [compareId, setCompareId] = useState<string | null>(null);
+  const [reminderDeferred, setReminderDeferred] = useState(false);
 
   // A legacy document is one Markdown source; a bundle is a map plus the
   // documents it names. They are separate drafts so neither tab shows the
@@ -96,17 +102,24 @@ export function ModesSettingsPage() {
 
   const readTicket = useRef(0);
   const saveInFlight = useRef(false);
+  const selectionInFlight = useRef(false);
   const skillsTicket = useRef(0);
   const tabsId = useId();
   const legacyDiagnosticsId = useId();
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const { armed, setArmed } = useArmedDelete();
-  const removable = !!open && open.saved && (!open.builtin || !!open.filePath);
+  const entries = settingsModeEntries(catalog);
+  const openEntryInfo = entries.find((entry) => entry.id === open?.id);
+  const readOnly = !!open?.builtin && (!open.filePath || openEntryInfo?.override?.selection !== "legacy"
+    || openEntryInfo.override.status !== "valid");
+  const removable = !!open?.saved && !open.builtin;
+  const overrideEntries = entries.filter(hasBuiltinOverride);
+  const compareEntry = overrideEntries.find((entry) => entry.id === compareId);
+  const openOverride = overrideEntries.find((entry) => entry.id === open?.id);
 
   const tabs = modeSettingsTabs(open?.format ?? "bundle");
   const activeTab: ModeSettingsTab = tabs.includes(tab) ? tab : "mode";
   const isBundle = open?.format === "bundle";
-  const shippedBundle = isBundle && open.builtin && !open.filePath;
   const savedVersioned = bundleSaved ? bundleIsVersioned(bundleSaved.source) : undefined;
   const draftVersioned = bundleDraft ? bundleIsVersioned(bundleDraft.source) : undefined;
   const legacyBundle = isBundle && savedVersioned === false;
@@ -123,7 +136,7 @@ export function ModesSettingsPage() {
   const fixed = [changed?.promptFile && "promptFile", changed?.subagents && "subagents"].filter(Boolean);
   const localProblem = formatChanged ? t("modes.settings.legacyDefinitionNote")
     : fixed.length ? `${fixed.join(" / ")}: ${t("modes.settings.referencesFixed")}` : undefined;
-  const { check, validation, pending, record } = useModeSourceValidation(open, draft, !dirty && (!isBundle || legacyBundle), localProblem);
+  const { check, validation, pending, record } = useModeSourceValidation(readOnly ? null : open, draft, !dirty && (!isBundle || legacyBundle), localProblem);
 
   const onEditorBlur = async () => {
     if (!dirty || controlsDisabled || saveInFlight.current) return;
@@ -153,7 +166,6 @@ export function ModesSettingsPage() {
   useEffect(() => {
     if (!formOpen) pageHeading.current?.focus();
   }, [openId, formOpen]);
-  const entries = settingsModeEntries(catalog);
   const afterDiscard = (proceed: () => void) => {
     if (discardRequest) return;
     if (dirty) setDiscardRequest({ ticket: readTicket.current, proceed });
@@ -169,6 +181,7 @@ export function ModesSettingsPage() {
     try {
       const document = await modesApi.read(id);
       if (ticket !== readTicket.current) return false;
+      if (document.builtin && !document.filePath) return false;
       const format = modeDocumentFormat(document);
       const draft = format === "bundle" ? bundleDraftFrom(await modesApi.readBundle(id)) : null;
       if (ticket !== readTicket.current) return false;
@@ -216,15 +229,40 @@ export function ModesSettingsPage() {
     if (modeId !== busyModeId) afterDiscard(() => void loadMode(modeId));
   };
 
-  const backToCatalog = () => afterDiscard(() => {
+  const closeEditor = () => {
     readTicket.current += 1;
     setLoading(false);
     setIdForm(null);
     setOpen(null);
+    setLegacyDraft("");
+    setLegacySaved("");
+    setBundleDraft(null);
+    setBundleSaved(null);
     setRoleSelection(null);
     setSkills(null);
     setArmed(null);
-  });
+  };
+  const backToCatalog = () => afterDiscard(closeEditor);
+
+  const selectOverride = async (entry: OverrideEntry, selection: OverrideSelection) => {
+    if (controlsDisabled || selectionInFlight.current || (selection === "legacy" && entry.override.status !== "valid")) return;
+    selectionInFlight.current = true;
+    const ticket = readTicket.current;
+    setBusyModeId(entry.id);
+    try {
+      const next = await modesApi.selectBuiltin(entry.id, selection, entry.override.fingerprint);
+      setModeCatalog(next);
+      if (ticket !== readTicket.current) return;
+      setCompareId(null);
+      if (open?.id === entry.id && selection !== entry.override.selection) closeEditor();
+    } catch (error) {
+      if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
+      void refreshModeCatalog().catch((loadError: unknown) => console.warn("[modes] catalog reload failed", loadError));
+    } finally {
+      selectionInFlight.current = false;
+      setBusyModeId(null);
+    }
+  };
 
   const idProblem = idForm ? newModeIdProblem(idForm.value.trim(), catalog) : null;
 
@@ -253,7 +291,7 @@ export function ModesSettingsPage() {
   };
 
   const duplicateMode = (id: string) => {
-    if (!open) return;
+    if (!open || readOnly) return;
     if (!isBundle) duplicateLegacy(id);
     else if (open.saved) afterDiscard(() => void copySavedMode(open.id, id));
   };
@@ -288,7 +326,7 @@ export function ModesSettingsPage() {
   };
 
   const simulate = async () => {
-    if (!open || !bundleDraft || controlsDisabled || simulationBusy || saveInFlight.current) return;
+    if (!open || readOnly || !bundleDraft || controlsDisabled || simulationBusy || saveInFlight.current) return;
     const ticket = readTicket.current;
     setSimulationBusy(true);
     try {
@@ -310,7 +348,7 @@ export function ModesSettingsPage() {
   };
 
   const save = async () => {
-    if (!open || draft === null || controlsDisabled || saveInFlight.current || !dirty || saveBlocked) return;
+    if (!open || readOnly || draft === null || controlsDisabled || saveInFlight.current || !dirty || saveBlocked) return;
     const ticket = readTicket.current;
     saveInFlight.current = true;
     setBusyModeId(open.id);
@@ -367,7 +405,7 @@ export function ModesSettingsPage() {
   };
 
   const saveSkill = async (id: string, enabled: boolean) => {
-    if (!open?.saved || controlsDisabled || !bundleSaved || !bundleDraft || skills?.modeId !== open.id) return;
+    if (!open?.saved || readOnly || controlsDisabled || !bundleSaved || !bundleDraft || skills?.modeId !== open.id) return;
     const ticket = readTicket.current;
     const disabledSkills = disabledSkillsAfterToggle(bundleSaved.source, id, enabled);
     setBusyModeId(open.id);
@@ -396,7 +434,7 @@ export function ModesSettingsPage() {
   };
 
   const openSkills = async () => {
-    if (!open?.saved || controlsDisabled) return;
+    if (!open?.saved || readOnly || controlsDisabled) return;
     const ticket = readTicket.current;
     setBusyModeId(open.id);
     try {
@@ -422,19 +460,8 @@ export function ModesSettingsPage() {
       const next = await modesApi.remove(open.id);
       if (next) setModeCatalog(next);
       if (ticket !== readTicket.current) return;
-      if (open.builtin) {
-        if (await loadMode(open.id)) showToast(t("modes.settings.restored"), { variant: "success" });
-      } else {
-        readTicket.current += 1;
-        setOpen(null);
-        setLegacyDraft("");
-        setLegacySaved("");
-        setBundleDraft(null);
-        setBundleSaved(null);
-        setRoleSelection(null);
-        setSkills(null);
-        showToast(t("modes.settings.deleted"), { variant: "success" });
-      }
+      closeEditor();
+      showToast(t("modes.settings.deleted"), { variant: "success" });
     } catch (error) {
       if (ticket === readTicket.current) showToast(modeSettingsErrorMessage(t, error), { variant: "error" });
     } finally {
@@ -442,11 +469,8 @@ export function ModesSettingsPage() {
     }
   };
 
-  const openLabel = open
-    ? catalog?.modes.find((entry) => entry.id === open.id && !entry.reserved)?.label ||
-      labelFromModeId(open.id)
-    : "";
-  const saveBlocked = validation?.ok === false || formatChanged;
+  const openLabel = open ? openEntryInfo?.label || labelFromModeId(open.id) : "";
+  const saveBlocked = readOnly || validation?.ok === false || formatChanged;
   const tabOptions = tabs.map((value) => ({
     value,
     label: t(TAB_LABEL_KEYS[value]),
@@ -455,7 +479,8 @@ export function ModesSettingsPage() {
   }));
 
   return (
-    <div className="settings-stack modes-settings-page" data-testid="modes-settings" inert={discardRequest !== null || simulation !== null}>
+    <div className="settings-stack modes-settings-page" data-testid="modes-settings"
+      inert={discardRequest !== null || simulation !== null || !!compareEntry}>
       {idForm ? (
         <>
           <div className="modes-settings-breadcrumb">
@@ -485,6 +510,9 @@ export function ModesSettingsPage() {
               {t("modes.settings.newMode")}
             </Button>
           </div>
+          {!reminderDeferred && <ModeOverrideReminder entries={overrideEntries.filter((entry) => entry.override.notice)}
+            disabled={controlsDisabled} onKeep={(entry) => void selectOverride(entry, "legacy")}
+            onCompare={(entry) => setCompareId(entry.id)} onLater={() => setReminderDeferred(true)} />}
           {(["builtin", "user"] as const).map((source) => {
             const group = entries.filter((entry) => entry.source === source);
             if (!group.length) return null;
@@ -495,12 +523,16 @@ export function ModesSettingsPage() {
                   {group.map((entry) => {
                     const diagnostic = modeEntryDiagnostic(catalog, entry);
                     const stageBadge = entry.hasStageTransition ? <Badge>{t("modes.settings.staged")}</Badge> : null;
+                    const override = hasBuiltinOverride(entry) ? entry : null;
+                    const legacyActive = override?.override.selection === "legacy" && override.override.status === "valid";
+                    const overrideBadge = override ? <ModeOverrideBadge entry={override} /> : null;
                     return (
                       <div role="listitem" className="flex items-center gap-2" key={modeEntryKey(entry)}>
-                        {entry.readOnly ? (
-                          <div className="modes-settings-row" data-mode-id={entry.id}>
+                        {(entry.source === "builtin" ? !legacyActive : entry.readOnly) ? (
+                          <div className="modes-settings-row" data-mode-id={entry.id} title={diagnostic.errors[0]}>
                             <span aria-hidden="true" className="shrink-0"><ModeIcon mode={entry.id} staged={entry.staged} icon={entry.icon} /></span>
                             <span className="modes-settings-row-copy">{entry.label || entry.id}</span>
+                            {overrideBadge}
                             {stageBadge}
                           </div>
                         ) : (
@@ -515,13 +547,15 @@ export function ModesSettingsPage() {
                         >
                           <span aria-hidden="true" className="shrink-0"><ModeIcon mode={entry.id} staged={entry.staged} icon={entry.icon} /></span>
                           <span className="modes-settings-row-copy">{entry.label || entry.id}</span>
-                          {entry.customized && <Badge>{t("modes.settings.customized")}</Badge>}
+                          {overrideBadge ?? (entry.customized && <Badge>{t("modes.settings.customized")}</Badge>)}
                           {stageBadge}
                           {entry.reserved ? <Badge tone="warning">{t("modes.settings.reserved")}</Badge>
                             : !entry.available ? <Badge tone="error">{t("modes.settings.unavailable")}</Badge> : null}
                           <ChevronRight size={14} aria-hidden="true" />
                         </Button>
                         )}
+                        {override && <ModeOverrideCompareButton entry={override} disabled={controlsDisabled}
+                          onClick={() => setCompareId(entry.id)} />}
                         {!entry.reserved && <ModeEnabledToggle entry={entry} disabled={controlsDisabled} />}
                       </div>
                     );
@@ -541,19 +575,19 @@ export function ModesSettingsPage() {
             </Button>
           </div>
           <div className="modes-settings-page-head">
-            <h2 ref={pageHeading} tabIndex={-1}>{openLabel}</h2>
+            <h2 ref={pageHeading} tabIndex={-1}>{openLabel}{openOverride && <> <ModeOverrideBadge entry={openOverride} /></>}</h2>
             <div className="modes-settings-editor-actions">
-              <Button size="sm" variant="ghost" disabled={controlsDisabled || (isBundle && !open.saved)} onClick={() => setIdForm({ purpose: "duplicate", value: "" })}>
+              {openOverride && <ModeOverrideCompareButton entry={openOverride} disabled={controlsDisabled}
+                onClick={() => setCompareId(openOverride.id)} />}
+              <Button size="sm" variant="ghost" disabled={controlsDisabled || readOnly || (isBundle && !open.saved)} onClick={() => setIdForm({ purpose: "duplicate", value: "" })}>
                 {t("modes.settings.duplicate")}
               </Button>
               {removable && (
                 <Button size="sm" variant="ghost" disabled={controlsDisabled} onClick={() => void remove()}>
-                  {open.builtin
-                    ? t(armed === open.id ? "modes.settings.restoreConfirm" : "modes.settings.restore")
-                    : t(armed === open.id ? "modes.settings.deleteConfirm" : "modes.settings.delete")}
+                  {t(armed === open.id ? "modes.settings.deleteConfirm" : "modes.settings.delete")}
                 </Button>
               )}
-              {isBundle && !shippedBundle && (draftVersioned ?? savedVersioned ?? !open.saved) && (
+              {isBundle && !readOnly && (draftVersioned ?? savedVersioned ?? !open.saved) && (
                 <Button type="button" size="sm" variant="secondary" disabled={controlsDisabled}
                   aria-disabled={simulationBusy || undefined} onClick={() => void simulate()}>
                   {t("modes.editor.simulate")}
@@ -594,8 +628,8 @@ export function ModesSettingsPage() {
               legacy={open.saved && (legacyBundle || formatChanged)}
               onEditorBlur={onEditorBlur}
               versioned={draftVersioned ?? savedVersioned ?? !open.saved}
-              workflowLocked={shippedBundle}
-              disabled={controlsDisabled}
+              workflowLocked={readOnly}
+              disabled={controlsDisabled || readOnly}
             />
           ) : (
             <SettingsCard title={t("modes.settings.tabMode")}>
@@ -606,7 +640,7 @@ export function ModesSettingsPage() {
                   aria-label={t("modes.settings.source")}
                   aria-invalid={!!validation?.errors.length || undefined}
                   aria-describedby={legacyDiagnosticsId}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || readOnly}
                   onChange={(event) => setLegacyDraft(event.target.value)}
                   onBlur={onEditorBlur}
                 />
@@ -620,13 +654,13 @@ export function ModesSettingsPage() {
               setDraft={setBundleDraft}
               selected={roleSelection}
               onSelect={setRoleSelection}
-              disabled={controlsDisabled || shippedBundle}
+              disabled={controlsDisabled || readOnly}
             />
           )}
           {value === activeTab && value === "skills" && (
             <SkillsTab
               state={skills}
-              busy={controlsDisabled || !open.saved || shippedBundle}
+              busy={controlsDisabled || !open.saved || readOnly}
               onOpen={() => void openSkills()}
               onToggle={(id, enabled) => void saveSkill(id, enabled)}
             />
@@ -636,6 +670,11 @@ export function ModesSettingsPage() {
         </>
       )}
       {simulation && <ModeSimulationDialog definition={simulation} onClose={() => setSimulation(null)} />}
+      {compareEntry && <ModeOverrideDialog
+        key={JSON.stringify([compareEntry.id, compareEntry.override.fingerprint, compareEntry.override.selection, compareEntry.override.status])}
+        entry={compareEntry} errors={modeEntryDiagnostic(catalog, compareEntry).errors}
+        dirty={open?.id === compareEntry.id && dirty} busy={busy}
+        onClose={() => setCompareId(null)} onSelect={(entry, selection) => void selectOverride(entry, selection)} />}
       {discardRequest && <DiscardModeDraftDialog
         onCancel={() => setDiscardRequest(null)}
         onDiscard={() => {

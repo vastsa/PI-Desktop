@@ -1888,7 +1888,7 @@ export class DesktopAgentRuntime {
   readonly sessionId: string;
   /** Session mode, its definition and the claimed run turn (ADR mode-definitions). */
   private readonly modeState: RuntimeModeState;
-  private composedPlanEntryEnabled = false;
+  private planEntryEnabled?: boolean;
   /** Gate commands CompleteStage runs through the Host Bash path, by tool-call id. */
   private readonly modeGateCalls = new Map<string, ModeGateCommand["modeGate"]>();
   private get mode(): Mode {
@@ -2618,6 +2618,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.setPlanningState(planningState, details);
       return;
     }
+    this.planEntryEnabled = undefined;
     if (this.mode !== previousMode || !this.modeState.isAgentLevel()) this.abortRunningDelegations();
     this.activeDeferredToolNames.clear();
     this.rebuildToolCatalog();
@@ -2900,7 +2901,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const transitionInBatch = toolCalls.some((block) =>
       MODE_TRANSITION_TOOL_NAMES.has(block.name),
     );
-    const composedPlanEntry = this.mode === "agent" && this.composedPlanEntryEnabled
+    const composedPlanEntry = this.planEntryEnabled === true && this.planEntrySource()?.engine === "composed"
       && context.toolCall.name === ENTER_TOOL_NAMES.plan
       && toolCalls.filter((block) => MODE_TRANSITION_TOOL_NAMES.has(block.name)).length === 1;
     if (transitionInBatch && toolCalls.length !== 1 && !composedPlanEntry) {
@@ -4788,38 +4789,63 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  private async refreshComposedPlanEntry(): Promise<boolean> {
-    let enabled = false;
-    if (this.mode === "agent" && this.modeState.definition?.composition && this.modeState.activeTurn) {
-      try {
-        enabled = (await this.host.call<{ enabled: boolean }>("plans.entryAvailable", {}))?.enabled === true;
-      } catch (error: unknown) {
-        const { code } = classifyAgentError(error);
-        process.stderr.write("[agent-runtime] Plan entry is unavailable: " + code + "\n");
-      }
+  private planEntrySource() {
+    const { definition, activeTurn } = this.modeState;
+    if (this.mode !== "agent" || !this.turnId || !this.modeState.isAgentLevel()
+      || this.modeState.isQueueInterlude || this.modeState.closingOut || this.runCancelled
+      || this.disposed || this.gracefulStopRequested || this.delegateExecution.getStore()) return undefined;
+    if (definition?.composition) {
+      return definition.source === "builtin" && activeTurn
+        ? { engine: "composed" as const, turnId: this.turnId, runId: activeTurn.runId } : undefined;
     }
-    const changed = this.composedPlanEntryEnabled !== enabled;
-    this.composedPlanEntryEnabled = enabled;
+    return activeTurn ? undefined : { engine: "legacy" as const, turnId: this.turnId };
+  }
+
+  private async refreshPlanEntry(): Promise<boolean> {
+    const source = this.planEntrySource();
+    if (!source) return false;
+    const legacy = source.engine === "legacy";
+    let enabled = false;
+    try {
+      const availability = await this.host.call<{ enabled: boolean }>("plans.entryAvailable", {
+        sessionId: this.sessionId, engine: source.engine,
+      });
+      // Older embeddings may not advertise this capability. Legacy entry
+      // still needs the live Host acknowledgement at invocation.
+      enabled = availability?.enabled ?? legacy;
+    } catch (error: unknown) {
+      const { code } = classifyAgentError(error);
+      process.stderr.write("[agent-runtime] Plan entry is unavailable: " + code + "\n");
+    }
+    const current = this.planEntrySource();
+    if (current?.turnId !== source.turnId || current.engine !== source.engine) return false;
+    const changed = (this.planEntryEnabled ?? legacy) !== enabled;
+    this.planEntryEnabled = enabled;
     return changed;
   }
 
   private planEntryTools(): AgentTool[] {
-    if (!this.modeState.definition?.composition) return [this.buildEnterModeTool("plan")];
-    if (!this.composedPlanEntryEnabled || !this.modeState.activeTurn) return [];
+    if (!this.modeState.definition?.composition) {
+      return this.planEntryEnabled !== false ? [this.buildLegacyPlanEntryTool()] : [];
+    }
+    const claim = this.planEntrySource();
+    if (!this.planEntryEnabled || claim?.engine !== "composed") return [];
     return [createComposedPlanEntryTool({
       host: this.host,
       sessionId: this.sessionId,
       currentClaim: () => {
-        const run = this.modeState.activeTurn;
-        return this.mode === "agent" && this.composedPlanEntryEnabled && run && !this.runCancelled
-          && !this.disposed && !this.modeState.closingOut && this.turnId
-          ? { runId: run.runId, turnId: this.turnId } : undefined;
+        const current = this.planEntrySource();
+        return current?.engine === "composed" && current.turnId === claim.turnId && current.runId === claim.runId
+          ? { runId: claim.runId, turnId: claim.turnId } : undefined;
       },
       activate: async (turnId, definition, turn) => {
         const assertLive = () => {
           if (this.runCancelled || this.disposed || this.turnId !== turnId) throw turnAbortedError("Turn ended during Plan entry");
         };
         assertLive();
+        if (this.modeState.activeTurn?.runId !== claim.runId || this.mode !== "agent") {
+          throw turnAbortedError("Agent claim changed during Plan entry");
+        }
         this.abortRunningDelegations();
         this.modeState.setMode("plan", definition);
         await this.modeState.beginTurn(turn, this.modeArtifactReader());
@@ -4833,39 +4859,27 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     })];
   }
 
-  private buildEnterModeTool(kind: ProposalKind): AgentTool {
-    const name = ENTER_TOOL_NAMES[kind];
-    const label = modeLabel(kind);
+  private buildLegacyPlanEntryTool(): AgentTool {
     return {
-      name,
-      label: `Enter ${label} Mode`,
-      description:
-        kind === "plan"
-          ? "Switch this same agent into Plan mode after the host confirms the durable session transition. Use when the user wants to agree on the implementation steps before any change is made."
-          : "Switch this same agent into Goal mode after the host confirms the durable session transition. Use when the user states an outcome and wants you to agree on the goal and its acceptance criteria, then reach it autonomously.",
+      name: ENTER_TOOL_NAMES.plan,
+      label: "Enter Plan Mode",
+      description: "Switch this same agent into Plan mode after the host confirms the durable session transition. Use when the user wants to agree on the implementation steps before any change is made.",
       parameters: Type.Object({}),
       executionMode: "sequential",
-      execute: async (toolCallId) => {
-        await this.host.call("plans.enter", {
-          sessionId: this.sessionId,
-          turnId: this.turnId,
-          toolCallId,
-          kind,
+      execute: async (toolCallId, _params, signal) => {
+        signal?.throwIfAborted();
+        const source = this.planEntrySource();
+        if (source?.engine !== "legacy") throw new Error("Only the live legacy Agent turn can enter legacy Plan mode.");
+        const { ok, definition } = await this.host.call<{ ok: boolean; definition?: ModeDefinition }>("plans.enter", {
+          sessionId: this.sessionId, turnId: source.turnId, toolCallId, kind: "plan",
         });
-        // The host is authoritative. Rebuild the live prompt and tool set only
-        // after plans.enter has committed the new mode.
-        this.setMode(kind);
+        if (ok !== true) throw new Error("The host did not confirm legacy Plan entry.");
+        const current = this.planEntrySource();
+        if (current?.engine !== "legacy" || current.turnId !== source.turnId) throw turnAbortedError("Turn ended during Plan entry");
+        this.setMode("plan", definition);
         return {
-          content: [
-            {
-              type: "text",
-              text:
-                kind === "plan"
-                  ? "Plan mode is active. Inspect the workspace, formulate the plan, then call SubmitPlan for approval."
-                  : "Goal mode is active. Clarify the outcome and how it will be verified, then call SubmitGoal for approval.",
-            },
-          ],
-          details: { mode: kind, kind, planningState: "planning" },
+          content: [{ type: "text", text: "Plan mode is active. Inspect the workspace, formulate the plan, then call SubmitPlan for approval." }],
+          details: { mode: "plan", kind: "plan", planningState: "planning" },
         };
       },
     };
@@ -7963,7 +7977,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     turn: PrepareNextTurnContext,
     _signal?: AbortSignal,
   ): Promise<AgentLoopTurnUpdate> {
-    if (await this.refreshComposedPlanEntry()) {
+    if (await this.refreshPlanEntry()) {
       this.rebuildToolCatalog();
       this.setAgentSystemPrompt(this.composeSystemPrompt());
       this.setAgentTools(this.activeTools());
@@ -10177,7 +10191,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const modeTurn = typeof input === "string" ? undefined : input.modeTurn;
       const planInterlude = typeof input !== "string" && input.planInterlude === true;
       const modePromptChanged = await this.modeState.beginTurn(modeTurn, this.modeArtifactReader(), planInterlude);
-      await this.refreshComposedPlanEntry();
+      await this.refreshPlanEntry();
       if (this.runCancelled || this.disposed) throw turnAbortedError("Turn aborted while reading the mode run context");
       this.rebuildToolCatalog();
       this.resetDeferredToolsForPrompt();

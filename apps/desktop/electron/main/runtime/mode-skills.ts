@@ -26,7 +26,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseSkillFrontmatter } from "@pi-desktop/plugin-sdk";
-import { MODE_SKILL_ID_RE, MODE_SKILLS_DIR } from "@pi-desktop/shared";
+import { BUILTIN_MODE_IDS, MODE_SKILL_ID_RE, MODE_SKILLS_DIR, type ModeRun } from "@pi-desktop/shared";
 import type { LoadedSkillDocument } from "../skill-document";
 
 /** Claude-style skill document name: `<skills>/<name>/SKILL.md`. */
@@ -49,13 +49,16 @@ const SCOPED_SKILL_ID_RE = /^mode:([a-z][a-z0-9-]{0,39})\/([a-z0-9][a-z0-9-]{0,6
  * skill switched off a moment ago would still be advertised.
  */
 export type ModeSkillCatalog = {
-  isShippedBuiltin?: (mode: string) => boolean;
+  isShippedBuiltin?: (mode: string) => boolean | Promise<boolean>;
+  withBuiltinSkillPolicy?: <T>(mode: string, use: (policy: ModeSkillPolicy | undefined) => Promise<T>) => Promise<T> | undefined;
   skillsDirectory: (mode: string, create?: boolean) => Promise<string>;
   definition: (mode: string) => Promise<{
     bundle?: { disabledSkills?: readonly string[] };
   } | undefined>;
   assertEnabled?: (mode: string) => Promise<void>;
 };
+
+export type ModeSkillPolicy = { modeDir: string; disabled: ReadonlySet<string> };
 
 /** A skill document found in one mode's `skills/` folder. */
 export type DiscoveredModeSkill = {
@@ -284,8 +287,8 @@ export async function discoverModeSkills(skillsDir: string): Promise<DiscoveredM
 async function modeSkillPolicy(
   catalog: ModeSkillCatalog,
   mode: string,
-): Promise<{ modeDir: string; disabled: ReadonlySet<string> } | undefined> {
-  if (catalog.isShippedBuiltin?.(mode)) return undefined;
+): Promise<ModeSkillPolicy | undefined> {
+  if (await catalog.isShippedBuiltin?.(mode)) return undefined;
   if (typeof catalog.skillsDirectory !== "function") {
     throw modeSkillError(
       "MODE_SKILLS_UNAVAILABLE",
@@ -302,6 +305,13 @@ async function modeSkillPolicy(
     modeDir: modeDirFor(skillsDir),
     disabled: new Set(definition.bundle.disabledSkills ?? []),
   };
+}
+
+/** Resolve and consume a builtin policy without interleaving with a recipe switch. */
+function withModeSkillPolicy<T>(
+  catalog: ModeSkillCatalog, mode: string, use: (policy: ModeSkillPolicy | undefined) => Promise<T>,
+): Promise<T> {
+  return catalog.withBuiltinSkillPolicy?.(mode, use) ?? modeSkillPolicy(catalog, mode).then(use);
 }
 
 /**
@@ -327,16 +337,15 @@ export async function listModeSkills(
   catalog: ModeSkillCatalog,
   mode: string,
 ): Promise<ModeSkillListing[]> {
-  const policy = await modeSkillPolicy(catalog, mode);
-  // A legacy `mode.md` mode owns no private skills: the read-only list is empty
-  // rather than the directory's contents, which the mode does not manage.
-  if (!policy) return [];
-  const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
-  return discovered.map((skill) => ({
-    id: skill.id,
-    name: skill.name,
-    enabled: !policy.disabled.has(skill.id),
-  }));
+  return withModeSkillPolicy(catalog, mode, async (policy) => {
+    if (!policy) return [];
+    const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
+    return discovered.map((skill) => ({
+      id: skill.id,
+      name: skill.name,
+      enabled: !policy.disabled.has(skill.id),
+    }));
+  });
 }
 
 /**
@@ -351,16 +360,17 @@ export async function enabledModeSkills(
   mode: string,
 ): Promise<Array<{ id: string; name: string; description?: string }>> {
   await catalog.assertEnabled?.(mode);
-  const policy = await modeSkillPolicy(catalog, mode);
-  if (!policy) return [];
-  const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
-  return discovered
-    .filter((skill) => !policy.disabled.has(skill.id))
-    .map((skill) => ({
-      id: modeSkillId(mode, skill.id),
-      name: skill.name,
-      ...(skill.description ? { description: skill.description } : {}),
-    }));
+  return withModeSkillPolicy(catalog, mode, async (policy) => {
+    if (!policy) return [];
+    const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
+    return discovered
+      .filter((skill) => !policy.disabled.has(skill.id))
+      .map((skill) => ({
+        id: modeSkillId(mode, skill.id),
+        name: skill.name,
+        ...(skill.description ? { description: skill.description } : {}),
+      }));
+  });
 }
 
 /**
@@ -390,49 +400,29 @@ export async function loadModeSkillDocument(
   // document is touched, so a skill turned off a moment ago cannot be loaded
   // through a stale catalog read.
   await catalog.assertEnabled?.(scoped.mode);
-  const policy = await modeSkillPolicy(catalog, scoped.mode);
-  if (!policy) {
-    throw modeSkillError(
-      "MODE_SKILL_NOT_FOUND",
-      `Mode "${scoped.mode}" has no private skills`,
-    );
-  }
-  if (policy.disabled.has(scoped.localId)) {
-    throw modeSkillError(
-      "MODE_SKILL_DISABLED",
-      `Skill "${scoped.localId}" is turned off in mode "${scoped.mode}"`,
-    );
-  }
-  const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
-  const skill = discovered.find((candidate) => candidate.id === scoped.localId);
-  if (!skill) {
-    throw modeSkillError(
-      "MODE_SKILL_NOT_FOUND",
-      `Skill "${scoped.localId}" is no longer available in mode "${scoped.mode}"`,
-    );
-  }
-  // Re-read through the safe reader: discovery proved the folder is a real one
-  // a moment ago, and the body still has to come from a document the mode owns.
-  const { text, problem } = await readSkillDocument(policy.modeDir, skill.reference);
-  if (text === null) {
-    throw modeSkillError(
-      "MODE_SKILL_NOT_FOUND",
-      `Skill "${scoped.localId}" could not be read in mode "${scoped.mode}"${problem ? `: it ${problem}` : ""}`,
-    );
-  }
-  const parsed = parseSkillFrontmatter(text);
-  if (!parsed.body.trim()) {
-    throw modeSkillError(
-      "MODE_SKILL_NOT_FOUND",
-      `Skill "${scoped.localId}" has no instructions in mode "${scoped.mode}"`,
-    );
-  }
-  return {
-    id: modeSkillId(scoped.mode, skill.id),
-    name: parsed.name?.trim() || skill.name,
-    body: parsed.body,
-    location: skill.path,
-  };
+  return withModeSkillPolicy(catalog, scoped.mode, async (policy) => {
+    if (!policy) {
+      throw modeSkillError("MODE_SKILL_NOT_FOUND", `Mode "${scoped.mode}" has no private skills`);
+    }
+    if (policy.disabled.has(scoped.localId)) {
+      throw modeSkillError("MODE_SKILL_DISABLED", `Skill "${scoped.localId}" is turned off in mode "${scoped.mode}"`);
+    }
+    const discovered = await discoverModeSkills(join(policy.modeDir, MODE_SKILLS_DIR));
+    const skill = discovered.find((candidate) => candidate.id === scoped.localId);
+    if (!skill) {
+      throw modeSkillError("MODE_SKILL_NOT_FOUND", `Skill "${scoped.localId}" is no longer available in mode "${scoped.mode}"`);
+    }
+    // Re-read through the safe reader: the body must still come from a document the mode owns.
+    const { text, problem } = await readSkillDocument(policy.modeDir, skill.reference);
+    if (text === null) {
+      throw modeSkillError("MODE_SKILL_NOT_FOUND", `Skill "${scoped.localId}" could not be read in mode "${scoped.mode}"${problem ? `: it ${problem}` : ""}`);
+    }
+    const parsed = parseSkillFrontmatter(text);
+    if (!parsed.body.trim()) {
+      throw modeSkillError("MODE_SKILL_NOT_FOUND", `Skill "${scoped.localId}" has no instructions in mode "${scoped.mode}"`);
+    }
+    return { id: modeSkillId(scoped.mode, skill.id), name: parsed.name?.trim() || skill.name, body: parsed.body, location: skill.path };
+  });
 }
 
 type SessionModeReader = {
@@ -462,6 +452,14 @@ export function createModeSkillRuntime(deps: {
     const mode = detail?.session?.mode;
     if (typeof mode !== "string" || !mode) {
       throw modeSkillError("MODE_NOT_FOUND", `Session "${sessionId}" has no mode`);
+    }
+    // A source switch must not grant a frozen composed turn access to the
+    // private files of a legacy override with the same ID.
+    if (BUILTIN_MODE_IDS.some(id => id === mode)) {
+      const { run } = await host.call<{ run?: ModeRun | null }>("modes.get", { sessionId });
+      if (run?.activeTurnId && run.composition) {
+        throw modeSkillError("MODE_SKILL_NOT_FOUND", "A shipped mode has no private skills");
+      }
     }
     return mode;
   }

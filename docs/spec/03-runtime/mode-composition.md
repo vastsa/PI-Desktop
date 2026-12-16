@@ -2,7 +2,7 @@
 
 ## Built-in modes in local Desktop sessions
 
-New local turns use the shipped Agent, Plan, and Goal recipes with English
+By default, new local turns use shipped Agent, Plan, and Goal recipes with English
 prompts and descriptions. Agent finishes after a normal reply. Plan drafts
 read-only, then approval of the exact proposal revision starts implementation
 without a separate Start decision. Only the shipped Plan draft has a five-round
@@ -45,10 +45,27 @@ The picker selects the mode for subsequent input only. An active Goal does not r
 
 Composer sending, normal queue submission and immediate delivery wait for an in-progress mode selection in the same session. A failed mode selection retains the draft or queue entry and does not send using the previous mode. If the active reply must settle before the selection is saved, waiting input does not change that reply. Once the Host acknowledges the selected mode, the send again follows ordinary queue and approval rules.
 
-In **Settings → Modes**, Agent, Plan, and Goal have only an enable switch. The
-application rejects edits to their definitions, prompts, subagents, and private
-skills. Old builtin override files remain on disk but are not loaded. Choose
-**New mode** and a starter to create an editable workflow under a different ID.
+### Existing built-in overrides
+
+Each built-in ID has **one** entry and one effective definition. With no prior
+override, the shipped recipe is read-only. Create an editable composition under
+a different ID via **New mode**. A versioned user file cannot redefine a built-in,
+even in its own directory. A present YAML manifest takes precedence over Markdown;
+an invalid manifest never activates a neighboring Markdown file.
+
+Valid official overrides in `~/.pi/modes/<id>/mode.yaml` without a top-level
+`version`, or `mode.md` when YAML is absent, default to the original execution
+path. The original ID, permission constraints and Goal budget apply. The legacy
+editor may update the active override in its own format, never the shipped recipe.
+An unreadable or invalid selected override is reported, not silently replaced.
+
+Review the reminder in **Settings → Modes**. Keep the existing settings, defer
+the decision, or compare and explicitly switch one ID to its shipped defaults.
+Switching is **not** a conversion: customized prompts and budgets are not copied
+into the shipped recipe. The original files remain available for switching back.
+The choice survives restart, is independent of enablement, and applies to new
+work. Existing claimed workflows retain their snapshots and pending approvals.
+Changing reviewed files requires a fresh confirmation.
 
 For a custom mode, **Mode prompts** edits the current YAML draft. **Add prompt
 field** declares one name in the mode's top-level `prompts` map. Fill its text
@@ -78,7 +95,14 @@ In Settings → Modes, choose **New mode**, enter an unused ID, and choose **Bla
 - **Plan** starts with read-only drafting. The approved revision moves directly to implementation (`approval: none` on the passing transition). A custom recipe can opt into a separate Start decision with `approval: manual`.
 - **Goal** binds the request as an objective, verifies evidence, and can continue under a shared budget.
 
-In a local composed Agent turn, `EnterPlanMode` takes a planning `objective` derived from the user's request. The Host transfers the same live turn to the built-in Plan draft; the original request remains available to approved implementation. Other tool calls in the entry response do not execute. The draft exposes only its read-only tools and `CompleteStage`; implementation still requires approval. This does not change manual mode selection or the legacy Plan protocol.
+`EnterPlanMode` resolves the enabled Plan definition at invocation. When both
+definitions are composed, the Host transfers the same live Agent turn to the
+Plan draft with a planning `objective` derived from the request. The original
+request remains available for approved implementation. Other calls in the
+entry response do not execute. Drafting allows read-only inspection, `asktool`
+for same-turn clarification, and `CompleteStage`; answers never grant approval.
+Two legacy definitions use the legacy protocol. A mixed pair cannot transfer
+the live turn: select Plan for the next turn instead. No fallback recipe runs.
 
 Authored manifest versions 1, 2 and 3 compile to v2 execution snapshots. Newly compiled compositions carry a rules marker; only previously frozen runs use the earlier interpretation.
 

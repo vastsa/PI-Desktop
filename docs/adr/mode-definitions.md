@@ -9,7 +9,7 @@
 - Date: 2026-11-07
 - Related: D198, D202, ADR 0053, ADR 0211
 
-Local Desktop turns use shipped composed recipes for the same three builtin
+Local Desktop turns default to shipped composed recipes for the three builtin
 IDs. The existing settings and picker IDs
 are not aliases. Main passes the shipped Agent or Plan snapshot into the
 existing claim path; Host verifies the selected ID and enforces that Plan work
@@ -19,14 +19,20 @@ and previously frozen snapshots keep their authored behavior. A decision for
 the foreground composed run and the Host continuation it authorizes are
 independent of the Composer's input preference. Ordinary user claims still
 require the selected mode, and the exact active claim determines tool policy.
-User bundles cannot declare a builtin ID. The three shipped definitions are
-read-only: Settings may toggle availability, not workflow fields, prompts,
-subagents, or private skills. Main rejects edits and ignores prior builtin
-overrides without rewriting or deleting them. Users can start a separate
-workflow from one of the English-language recipes. Existing runs retain their
-frozen snapshots and their authority.
-Keeping the legacy path available covers remote sessions and existing runs
-without making either a second execution path for the same claimed turn.
+Versioned user bundles cannot claim builtin IDs. Each builtin has one effective
+definition: its read-only shipped composition or a pre-existing, shape-checked
+unversioned override in the official folder. A valid override wins by default so
+an upgrade cannot silently turn a two-round Goal into a twenty-round Goal.
+The original execution engine remains available without inventing a second ID.
+
+Main stores a per-ID source preference separately from enablement. The renderer
+submits only the ID, selection and reviewed fingerprint through `modesSelectBuiltin`.
+Main checks the active file set before switching; changing sources never deletes
+or translates documents, activates disabled modes or rewrites a pending run.
+Using a single catalog slot preserves session references. The manifest version
+dispatches source parsing; frozen execution snapshots govern existing runs.
+Keeping the legacy path available also covers remote sessions and existing runs
+without creating a second execution path for the same claimed turn.
 
 The composed Goal integration keeps one execution authority. An objective
 binding uses the run input, retaining the immutable original request separately;
@@ -65,12 +71,12 @@ is still supported when there is no YAML manifest.
 `~/.pi/modes/<name>/mode.md` holds YAML frontmatter and a Markdown body that is the
 shared system prompt, with optional artifact templates in `templates/`; builtins
 `agent`, `plan` and `goal` use the same format. A document in a builtin's own folder
-(`~/.pi/modes/goal/mode.md`) overrides that builtin: Settings → Modes edits it in
-place and Restore default deletes the file. An override must keep the shape the
-builtin's id-keyed behavior relies on (Agent and Plan stay simple at `agent` and
-`contract`; Goal stays staged and returns to `agent`); an invalid one is reported and
-the shipped definition stays in effect. Any other document that claims a builtin id
-is reported and not loaded. Discovery is global only, and settings re-read the
+(`~/.pi/modes/goal/mode.md`) can override that builtin. Settings edits an active
+legacy override in place. In composed Desktop, selecting shipped defaults preserves
+the file. A legacy override must keep the shape its ID requires: Agent and Plan
+stay simple at `agent` and `contract`; Goal stays staged and returns to `agent`.
+Invalid active overrides block new work until corrected or explicitly deselected.
+Other documents claiming a builtin ID cannot replace it. Settings re-read the
 directory on each catalog load. A simple mode is a prompt and a
 permission level, without stages or a run:
 
@@ -222,6 +228,9 @@ stage, gate index, action, result, evidence and timestamp, and existing
 `plan_approvals` rows stay valid.
 
 ### 9. Builtins and compatibility
+
+The following describes the unversioned official execution path, not the shipped
+compositions selected by default for new installations.
 
 - `agent`: a simple mode. Agent and Plan prompts come from the runtime builtins unless
   an override is in effect, in which case its definition is sent with the turn; the

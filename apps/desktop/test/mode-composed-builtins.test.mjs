@@ -76,6 +76,9 @@ for (const [id, stages] of Object.entries(expectedStages)) {
     assert.deepEqual(await reopened.definition(id), builtin);
     assert.equal((await reopened.read(id)).source, bundle.source);
     assert.deepEqual(await reopened.readBundle(id), bundle);
+    const { modes, diagnostics } = await reopened.catalog();
+    assert.equal(modes.find((entry) => entry.id === id).override, undefined);
+    assert.ok(diagnostics.some((diagnostic) => diagnostic.modeId === id && diagnostic.warnings.some((warning) => /versioned.*ignored/.test(warning))));
     assert.ok(Object.values(recipe.prompts).every(text => /^[\x20-\x7e]+$/.test(text)));
     assert.equal((await reopened.validate(id, override)).ok, false);
     await assert.rejects(reopened.write(id, override), locked);

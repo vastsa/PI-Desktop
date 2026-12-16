@@ -3,7 +3,7 @@
  * run state machine; every other layer only reads these shapes or calls the
  * `modes.*` Host RPCs with them.
  */
-import type { ModeComposition, ModeDefinition, ModeDiagnostic, ModeIcon } from "../mode-definition.js";
+import type { ModeBudget, ModeComposition, ModeDefinition, ModeDiagnostic, ModeIcon } from "../mode-definition.js";
 
 export type ModeRunState =
   | "running"
@@ -199,8 +199,20 @@ export type ModeTurnContext = {
   workflowBudget?: ModeRunBudget & { roundsCompleted: number; tokensUsed: number; stageUsage?: ModeStageUsage };
 };
 
+/** A builtin has one catalog slot. The selection never changes its enabled flag. */
+export type BuiltinOverrideInfo = {
+  selection: "legacy" | "builtin";
+  status: "valid" | "invalid";
+  /** Opaque identity of the configuration the user reviewed. */
+  fingerprint: string;
+  notice: boolean;
+  legacy?: ModeBudget;
+  builtin: ModeBudget;
+};
+
 /** Renderer-facing catalog entry. Unavailable entries carry diagnostics. */
 export type ModeCatalogEntry = {
+  override?: BuiltinOverrideInfo;
   icon?: ModeIcon,
   id: string;
   label: string;

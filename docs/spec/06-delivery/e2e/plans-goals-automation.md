@@ -909,6 +909,17 @@ plan-history fixture proves renderer routing and fallback only. Request/store
 and IPC contract tests additionally cover proposal restoration, late receipts,
 invalid identity metadata and absent-plugin fallback.
 
+## E2E-MODE-builtin-source-selection
+
+Run `node scripts/e2e-builtin-overrides.mjs` with an isolated scratch root and
+candidate Host. Start with an official two-turn Goal override and confirm that
+the picker shows only one Goal. Select the shipped definition while the old
+run is active. The old claim still stops after two rounds; a fresh run gets
+twenty. Restoring legacy must not change this newer run or the source file.
+Repeat for a composed Plan waiting for clarification. Verify a versioned Agent
+override cannot replace the shipped definition. Confirm the renderer rejects
+stale confirmations, shows only relevant reminders and preserves enablement.
+
 ## E2E-MODE-agent-prompt-override
 
 - **Preconditions**: An isolated Host session in Agent mode, a temporary mode
@@ -967,8 +978,8 @@ invalid identity metadata and absent-plugin fallback.
   event persistence, and settlement. The loopback model receives only the
   declared workflow data and sees exactly one request per turn. With the
   --builtin flag, verify the English Agent prompt, only the active Plan phase,
-  and only eligible Goal reminders. Seed old overrides and confirm the model
-  does not receive them. A rejected revision must not be described as approved. Inspect
+  and only eligible Goal reminders. Seed obsolete preview-only prompt overlays
+  and confirm the model does not receive them. A rejected revision must not be described as approved. Inspect
   cannot use `Write`. The Plan and delivery flows review r1, return feedback,
   approve r2, and authorize r2 to start separately. Evidence retries keep the
   run and approved version while claiming a fresh turn. Review stops at its

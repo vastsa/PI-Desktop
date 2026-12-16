@@ -1,4 +1,5 @@
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ko = {
@@ -988,6 +989,7 @@ export const ko = {
   },
   modes: {
     editor: modeEditor.ko,
+    override: modeOverrides.ko,
     picker: {
       custom: "내 모드",
       unavailable: "사용 불가",

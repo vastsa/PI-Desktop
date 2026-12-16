@@ -472,12 +472,16 @@ export async function writeModeBundle(
   modeDir: string,
   contents: { source: string; prompt: string; agents: Record<string, string> },
   allowExisting = true,
+  expectedLegacySource?: string,
 ): Promise<void> {
   if (Buffer.byteLength(contents.source) > MODE_LIMITS.fileBytes) {
     throw invalid(`mode.yaml is larger than ${MODE_LIMITS.fileBytes} bytes`);
   }
   const incoming = readModeBundleReferences(contents.source);
   const { documents, templates } = documentPaths(incoming);
+  if (expectedLegacySource !== undefined && (!allowExisting || !incoming.ok || Object.hasOwn(incoming.frontmatter, "version"))) {
+    throw invalid("version: a built-in override must remain an existing unversioned bundle");
+  }
   const composed = incoming.ok && isComposedModeManifestVersion(incoming.frontmatter.version);
   const incomingFiles = draftDocuments(contents, documents);
 
@@ -491,10 +495,14 @@ export async function writeModeBundle(
   }
 
   const { target: manifest, bytes: previous } = await readWriteTarget(modeDir, MODE_BUNDLE_FILE);
-  const legacy = await inspectTarget(modeDir, MODE_DOCUMENT_FILE);
+  if (expectedLegacySource !== undefined && previous?.toString("utf8") !== expectedLegacySource) {
+    throw invalid("mode.yaml: the legacy override changed since it was checked");
+  }
+  // A builtin's dormant Markdown document is not owned by its YAML override.
+  const legacy = expectedLegacySource === undefined ? await inspectTarget(modeDir, MODE_DOCUMENT_FILE) : undefined;
   const previousPaths = previous === undefined ? undefined : readModeBundleReferences(previous.toString("utf8"));
   if ((previousPaths?.ok && composed !== isComposedModeManifestVersion(previousPaths.frontmatter.version))
-    || (composed && legacy.before && !manifest.before)) {
+    || (composed && legacy?.before && !manifest.before)) {
     throw invalid("version: create a separate mode to change the definition format");
   }
 
@@ -517,7 +525,7 @@ export async function writeModeBundle(
   } else {
     await readTemplates(modeDir, templates, true);
   }
-  if (!composed && !manifest.before && legacy.before) {
+  if (!composed && !manifest.before && legacy?.before) {
     const { bytes } = await readWriteTarget(modeDir, MODE_DOCUMENT_FILE);
     if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
   }
@@ -530,23 +538,27 @@ export async function writeModeBundle(
     targets.push({ target, text });
   }
   await assertUnchanged(manifest);
-  await assertUnchanged(legacy);
+  if (legacy) await assertUnchanged(legacy);
   for (const owned of ownedFiles.values()) await assertUnchanged(owned);
   for (const { target, text } of targets) await writeModeFile(target, text);
   await writeModeFile(manifest, contents.source);
   // Preserve a legacy document beside a versioned manifest. Only the original
   // unversioned bundle-write path retires a Markdown source.
-  if (!composed) await unlinkChecked(legacy);
+  if (!composed && legacy) await unlinkChecked(legacy);
 }
 
-export async function writeLegacyMode(modeDir: string, source: string, allowExisting: boolean): Promise<void> {
+export async function writeLegacyMode(modeDir: string, source: string, allowExisting: boolean, expectedSource?: string): Promise<void> {
   if (!allowExisting) {
+    if (expectedSource !== undefined) throw invalid("mode.md: the legacy override must already exist");
     await readLegacyModeTemplates(modeDir, source, true);
     return writeNewMode(modeDir, MODE_DOCUMENT_FILE, source, []);
   }
   const manifest = await inspectTarget(modeDir, MODE_BUNDLE_FILE);
   if (manifest.before) throw invalid("mode.yaml already defines this mode; edit the bundle instead");
   const { target, bytes } = await readWriteTarget(modeDir, MODE_DOCUMENT_FILE);
+  if (expectedSource !== undefined && bytes?.toString("utf8") !== expectedSource) {
+    throw invalid("mode.md: the legacy override changed since it was checked");
+  }
   if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
   await readLegacyModeTemplates(modeDir, source, true);
   await assertUnchanged(manifest);
@@ -589,18 +601,21 @@ async function addSkillFiles(modeDir: string, add: (reference: string) => Promis
 }
 
 /** Copy references, declared templates and discovered skills, never merging with another directory. */
-export async function copyModeBundle(fromDir: string, toDir: string): Promise<void> {
+export async function copyModeBundle(fromDir: string, toDir: string, expectedLegacySource?: string): Promise<void> {
   fromDir = resolve(fromDir);
   toDir = resolve(toDir);
   const copyId = basename(toDir);
   if (!isModeId(copyId) || isInsideDirectory(fromDir, toDir)) throw invalid("the copy needs a different mode directory");
   // Check the dormant entry too, but never read or copy its contents.
-  const legacy = await inspectTarget(fromDir, MODE_DOCUMENT_FILE);
+  const legacy = expectedLegacySource === undefined ? await inspectTarget(fromDir, MODE_DOCUMENT_FILE) : undefined;
   const manifest = await inspectTarget(fromDir, MODE_BUNDLE_FILE);
   if (!manifest.before) throw bundleError("MODE_NOT_FOUND", "the source mode has no mode.yaml bundle");
   const file = await requiredFile(fromDir, MODE_BUNDLE_FILE, MODE_LIMITS.fileBytes);
   if (!sameVersion(manifest.before, file.info)) throw invalid("mode.yaml changed while being checked");
   const source = file.bytes.toString("utf8");
+  if (expectedLegacySource !== undefined && source !== expectedLegacySource) {
+    throw invalid("mode.yaml: the legacy override changed since it was checked");
+  }
   const { documents, templates } = documentPaths(readModeBundleReferences(source));
   const parent = dirname(toDir);
   if (!(await inspectModeDirectory(parent))) throw invalid("the destination parent directory does not exist");
@@ -654,7 +669,7 @@ export async function copyModeBundle(fromDir: string, toDir: string): Promise<vo
   // Reserve the destination with an exclusive mkdir. Publish the manifest last;
   // on failure roll back only files that this copy created, not concurrent additions.
   await assertUnchanged(manifest);
-  await assertUnchanged(legacy);
+  if (legacy) await assertUnchanged(legacy);
   if (!(await inspectModeDirectory(parent))) throw invalid("the destination parent directory disappeared");
   try {
     await mkdir(toDir);

@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { builtinModeSource } from "@pi-desktop/agent-runtime";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,10 @@ const work = join(testRoot, "workspace");
 for (const dir of [...Object.values(paths), work, dataDir]) mkdirSync(dir, { recursive: true });
 const env = { ...osEnv, ...paths, TMP: paths.TEMP, TMPDIR: paths.TEMP,
   PI_DESKTOP_DATA_DIR: dataDir, PI_DESKTOP_HOST_BIN: hostBinary };
+const legacyFolder = join(testRoot, ".pi", "modes", "goal");
+mkdirSync(legacyFolder, { recursive: true });
+const legacyGoal = builtinModeSource("goal").replace("maxTurns: 20", "maxTurns: 2");
+writeFileSync(join(legacyFolder, "mode.md"), legacyGoal);
 const customSource = modeRecipeSource("plan", { id: "aaa", label: "Aaa" });
 const manualSource = modeRecipeSource("plan", { id: "aaa-manual", label: "Aaa manual" })
   .replace("onPass: {stage: implement, approval: none}", "onPass: {stage: implement, approval: manual}");
@@ -293,6 +298,32 @@ try {
   }, 60_000);
   assert.equal((await ipc("updatesGetState")).mode, "disabled");
   await evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  const { catalogs } = await import("../packages/i18n/dist/index.js");
+  const notices = Object.values(catalogs).map(locale => locale.modes.override.startup);
+  await until("localized legacy migration toast", () => evaluate(
+    `Array.from(document.querySelectorAll('.toast-message')).some(node => ${JSON.stringify(notices)}.includes(node.textContent.trim()))`,
+  ));
+  console.log("PASS localized migration notice on startup");
+  const getGoal = catalog => {
+    const rows = catalog.modes.filter(mode => mode.id === "goal");
+    assert.equal(rows.length, 1);
+    return rows[0];
+  };
+  const beforeSwitch = getGoal(await ipc("modesCatalog"));
+  assert.equal(beforeSwitch.override?.legacy?.maxTurns, 2);
+  assert.equal(beforeSwitch.override?.notice, true);
+  assert.equal((await ipc("modesRead", "goal")).source, legacyGoal);
+  const choose = async (row, selection) => getGoal(await ipc("modesSelectBuiltin", "goal", selection, row.override.fingerprint));
+  const shippedGoal = await choose(beforeSwitch, "builtin");
+  assert.equal(shippedGoal.readOnly, true);
+  assert.equal(shippedGoal.override.builtin.maxTurns, 20);
+  assert.equal((await raw("modesWrite", { id: "goal", source: legacyGoal })).ok, false);
+  const restored = await choose(shippedGoal, "legacy");
+  assert.equal(restored.override.notice, false);
+  assert.equal((await ipc("modesRead", "goal")).source, legacyGoal);
+  assert.equal(readFileSync(join(legacyFolder, "mode.md"), "utf8"), legacyGoal);
+  await choose(restored, "builtin");
+  console.log("PASS one Goal entry and reversible legacy selection over real Desktop IPC");
   await ipc("settingsSet", { ...(await ipc("settingsGet")), language: "en", autoGenerateTitle: false });
 
   for (const [id, label] of Object.entries({ agent: "Agent", plan: "Plan", goal: "Goal" })) {

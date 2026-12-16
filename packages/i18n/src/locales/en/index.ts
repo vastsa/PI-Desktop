@@ -1,4 +1,5 @@
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 
 export const en = {
   worktree: {
@@ -998,6 +999,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
   },
   modes: {
     editor: modeEditor.en,
+    override: modeOverrides.en,
     picker: {
       custom: "Your modes",
       unavailable: "Unavailable",

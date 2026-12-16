@@ -1,4 +1,5 @@
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const zhTW = {
@@ -983,6 +984,7 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
   },
   modes: {
     editor: modeEditor.zhTW,
+    override: modeOverrides.zhTW,
     picker: {
       custom: "我的模式",
       unavailable: "無法使用",

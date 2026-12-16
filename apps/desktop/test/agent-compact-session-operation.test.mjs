@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { register } from "node:module";
 import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -7,6 +8,9 @@ import * as hostRuntime from "@pi-desktop/host-runtime";
 import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 import { builtinModeRuns } from "./helpers/builtin-mode-runs.mjs";
+
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const modeSidecarDefinition = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
 function load(relative, imports) {
   const file = new URL(relative, import.meta.url);
@@ -57,7 +61,6 @@ function buildHarness({ hostCall, sidecarCall }) {
     setProjectInstructionRoot() {},
   };
   const goalStart = load("../electron/main/runtime/goal-start.ts", {});
-  const modeSidecarDefinition = load("../electron/main/runtime/mode-sidecar-definition.ts", {});
   const modeRuns = load("../electron/main/runtime/mode-runs.ts", {
     "./goal-start": goalStart,
     "./mode-sidecar-definition": modeSidecarDefinition,

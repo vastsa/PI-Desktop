@@ -515,3 +515,74 @@ button.modes-settings-row:focus-visible {
   gap: 2px;
   padding: 8px 12px;
 }
+
+.mode-override-reminder {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+}
+
+.mode-override-action-row,
+.mode-override-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.mode-override-action-row {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.mode-override-dialog {
+  width: min(40rem, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  display: grid;
+  color: var(--ds-text-primary);
+  gap: 12px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.mode-override-reminder h3,
+.mode-override-dialog h2,
+.mode-override-dialog p {
+  margin: 0;
+}
+
+.mode-override-dialog table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.mode-override-dialog :is(td, th) {
+  padding: 6px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.mode-override-actions {
+  justify-content: flex-end;
+}
+
+.mode-override-badge.badge-warning {
+  color: var(--ds-text-primary);
+}
+
+.mode-override-warning {
+  border-inline-start: 2px solid var(--ds-warning);
+  padding-inline-start: 8px;
+}
+
+.mode-override-warning ul {
+  margin-block-end: 0;
+  padding-inline-start: 18px;
+  list-style: disc;
+}

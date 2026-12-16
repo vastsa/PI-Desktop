@@ -23,6 +23,7 @@ import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
+import { useModesStore } from "../modes/modes-store";
 import { startGoalsSync } from "../goals/goals-sync";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
@@ -689,6 +690,13 @@ export function useAppShellRuntime() {
   // Mode catalog (Electron main) and run pushes (host-core) for the picker,
   // the run status bar and Settings → Modes (ADR mode-definitions).
   useEffect(() => startModesSync(), []);
+  const pendingOverride = useModesStore(state => state.catalog?.modes.some(entry => entry.override?.notice));
+  const overrideNotified = useRef(false);
+  useEffect(() => {
+    if (!ready || !pendingOverride || overrideNotified.current) return;
+    overrideNotified.current = true;
+    showToast(t("modes.override.startup"));
+  }, [pendingOverride, ready, showToast, t]);
 
   // The session's durable goal (issue #1995) is pushed by host-core; the
   // composer's goal bar follows it for whichever session is on screen.

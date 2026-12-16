@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { COMPUTER_CALL_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS, IMAGE_BATCH_TIMEOUT_MS, imageGenerationPrompts, readNdjsonLines, rpcTimeoutMs, rpcErrorFromWire, rpcErrorToWire } from "@pi-desktop/shared";
+import { COMPOSED_MODE_SNAPSHOT_VERSION, COMPUTER_CALL_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS, IMAGE_BATCH_TIMEOUT_MS, MODE_DEFINITION_VERSION, imageGenerationPrompts, readNdjsonLines, rpcTimeoutMs, rpcErrorFromWire, rpcErrorToWire, type ModeDefinition } from "@pi-desktop/shared";
 import type { ProcessExitHandler, StderrHandler } from "./host-process.js";
 
 // stderr lines kept per sidecar so an unexpected exit can be reported with the
@@ -129,12 +129,41 @@ export type SidecarLaunch = {
   cwd?: string;
 };
 
+type PlanEntryEngine = "legacy" | "composed";
+
+function planEntryEngine(definition: ModeDefinition): PlanEntryEngine | undefined {
+  if (definition.id !== "plan") return undefined;
+  if (definition.version === MODE_DEFINITION_VERSION && definition.permission === "contract"
+      && !definition.composition && !definition.bundle && !definition.stages.length) return "legacy";
+  if (definition.version === COMPOSED_MODE_SNAPSHOT_VERSION && definition.source === "builtin" && definition.composition) return "composed";
+  return undefined;
+}
+
+/** In-turn entry binds its own objective without changing the selected recipe. */
+function planEntrySnapshot(definition: ModeDefinition): ModeDefinition {
+  const workflow = definition.composition;
+  const draft = definition.stages.find(({ id }) => id === workflow?.entry);
+  const draftWorkflow = draft?.composition;
+  if (!workflow || draft?.permission !== "contract" || !draftWorkflow) {
+    throw Object.assign(new Error("The Plan draft is not available for entry."), { errorCode: "MODE_SNAPSHOT_INVALID" });
+  }
+  return {
+    ...definition,
+    composition: { ...workflow, objective: true },
+    stages: definition.stages.map(stage => stage === draft
+      ? { ...draft, composition: { ...draftWorkflow, inputs: ["objective"] } }
+      : stage),
+  };
+}
+
 export type AgentSidecarOptions = {
   launch: SidecarLaunch;
   /** Receives raw stderr text as it arrives; the embedding host owns redaction and logging. */
   onStderr: StderrHandler;
   /** Optional embedding-host policy for in-turn EnterPlanMode transitions. */
   assertModeEnabled?: (id: string) => Promise<void>;
+  /** Resolve the effective Plan for this session on each probe and invocation. */
+  resolvePlanEntryDefinition?: (sessionId: string, host: SidecarHostLink) => Promise<ModeDefinition | undefined>;
 };
 
 /**
@@ -162,6 +191,7 @@ export class AgentSidecar {
   private stderrTail: string[] = [];
   private host: SidecarHostLink | null = null;
   private readonly assertModeEnabled?: AgentSidecarOptions["assertModeEnabled"];
+  private readonly resolvePlanEntryDefinition?: AgentSidecarOptions["resolvePlanEntryDefinition"];
   private unsubscribeHost: (() => void) | null = null;
   private unsubscribeHostExit: (() => void) | null = null;
   private stdoutReader?: ReturnType<typeof readNdjsonLines>;
@@ -189,6 +219,7 @@ export class AgentSidecar {
 
   constructor(options: AgentSidecarOptions) {
     this.assertModeEnabled = options.assertModeEnabled;
+    this.resolvePlanEntryDefinition = options.resolvePlanEntryDefinition;
     const { launch, onStderr } = options;
     this.child = spawn(launch.command, launch.args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -490,6 +521,28 @@ export class AgentSidecar {
     return this.subagentModelResolver(key);
   }
 
+  private async resolvePlanEntry(engine: PlanEntryEngine, params: Record<string, unknown>, host = this.host): Promise<ModeDefinition | undefined> {
+    if (!this.resolvePlanEntryDefinition) {
+      await this.assertModeEnabled?.("plan");
+      return undefined;
+    }
+    if (!host || typeof params.sessionId !== "string" || !params.sessionId.trim()) {
+      throw Object.assign(new Error("Plan entry requires a session."), { errorCode: "INVALID_PARAMS" });
+    }
+    const definition = await this.resolvePlanEntryDefinition(params.sessionId, host);
+    await this.assertModeEnabled?.("plan");
+    const selectedEngine = definition && planEntryEngine(definition);
+    if (!selectedEngine) {
+      throw Object.assign(new Error("Plan mode is unavailable."), { errorCode: "MODE_NOT_FOUND" });
+    }
+    if (selectedEngine !== engine) {
+      throw Object.assign(new Error("The current Agent and Plan use different workflows. Select Plan for the next turn instead."), {
+        errorCode: "MODE_ENTRY_ENGINE_MISMATCH",
+      });
+    }
+    return definition;
+  }
+
   private async onLine(line: string) {
     if (!line.trim()) return;
     let msg: any;
@@ -619,20 +672,44 @@ export class AgentSidecar {
           return;
         }
         if (method === "plans.entryAvailable") {
+          const engine = params.engine ?? "legacy";
+          if (engine !== "legacy" && engine !== "composed") throw new Error("Invalid Plan entry engine.");
           let enabled = true;
           try {
-            await this.assertModeEnabled?.("plan");
+            await this.resolvePlanEntry(engine, params);
           } catch (error: unknown) {
-            if ((error as { errorCode?: string })?.errorCode !== "MODE_DISABLED") throw error;
+            if (!(error instanceof Error) || !("errorCode" in error)
+              || !["MODE_DISABLED", "MODE_NOT_FOUND", "MODE_ENTRY_ENGINE_MISMATCH"].includes(String(error.errorCode))) throw error;
             enabled = false;
           }
           this.writeToChild(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { enabled } }) + "\n");
           return;
         }
-        if (!this.host) throw new Error("host unavailable");
-        if (method === "plans.enter") await this.assertModeEnabled?.(String(params.kind ?? "plan"));
-        if (method === "modes.enterPlan") await this.assertModeEnabled?.("plan");
-        const result = await this.host.call(method, params);
+        const host = this.host;
+        if (!host) throw new Error("host unavailable");
+        let result: unknown;
+        const legacyPlanEntry = method === "plans.enter" && (typeof params.kind !== "string" || params.kind === "plan");
+        if (method === "modes.enterPlan" || legacyPlanEntry) {
+          // Recheck before mutating. A stale declaration cannot cross engines.
+          const engine = method === "modes.enterPlan" ? "composed" : "legacy";
+          let definition = await this.resolvePlanEntry(engine, params, host);
+          if (engine === "composed" && !this.resolvePlanEntryDefinition) {
+            // Embedders without a catalog still use the shipped recipe.
+            const { loadModeDefinitions } = await import("@pi-desktop/agent-runtime");
+            definition = loadModeDefinitions({ userDocuments: [], composedBuiltins: true }).definitions.find(({ id }) => id === "plan");
+          }
+          if (this.host !== host || this.disposed) throw new Error("host unavailable");
+          if (engine === "composed") {
+            if (!definition) throw new Error("The composed Plan is unavailable.");
+            result = await host.call(method, { ...params, modeSnapshot: planEntrySnapshot(definition) });
+          } else {
+            const response = await host.call<{ ok?: boolean }>(method, params);
+            result = response?.ok === true && definition ? { ...response, definition } : response;
+          }
+        } else {
+          if (method === "plans.enter") await this.assertModeEnabled?.(String(params.kind));
+          result = await host.call(method, params);
+        }
         this.writeToChild(
           JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",
         );

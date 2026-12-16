@@ -20,7 +20,7 @@ function yamlMode(staged = false) {
   return parsed.definition;
 }
 
-async function promptFixture({ unavailable = false, prepared, yamlDefinition } = {}) {
+async function promptFixture({ unavailable = false, prepared, yamlDefinition, mode = "review", resources = {} } = {}) {
   const handlers = new Map();
   const prompts = [];
   const finished = [];
@@ -34,7 +34,7 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition } =
   const host = { async call(method) {
     hostCalls.push(method);
     if (method === "settings.get") return {};
-    if (method === "session.get") return { session: { id: "s", mode: "review", messages: [] } };
+    if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
     if (method === "session.beginTurn") return { turnId: "turn" };
     if (method === "session.appendMessage") return {};
     assert.fail(`unexpected Host method ${method}`);
@@ -60,6 +60,7 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition } =
       },
       prepareTurn: async () => prepared,
       abandonTurn: async () => {},
+      resetGoalInput: async () => {},
     },
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => null,
     logger: { app() {} }, persistenceOutbox: {}, dataDir: "/unused-no-attachments",
@@ -68,7 +69,7 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition } =
     recordTurnStart() {}, acquireSessionOperation: async () => () => {},
     resolveAgentRuntimeLaunch: async () => ({
       providerId: "fixture", modelId: "fixture",
-      sidecarParams: { sessionId: "s", mode: "review", provider: { modelConfig: { input: ["text"] } } },
+      sidecarParams: { sessionId: "s", mode, ...resources, provider: { modelConfig: { input: ["text"] } } },
     }),
     finishTurn: async (...args) => finished.push(args),
     emitAgentEvent() {}, setNotificationViewingSessionId() {},
@@ -78,6 +79,19 @@ async function promptFixture({ unavailable = false, prepared, yamlDefinition } =
     prompt: () => handlers.get(IPC.invoke.agentPrompt)({ sessionId: "s", content: "Inspect the changes." }),
   };
 }
+
+test("a frozen shipped Goal cannot inherit a later legacy override's private resources", async () => {
+  const definition = { id: "goal", source: "builtin", composition: {} };
+  const resources = {
+    pluginSkills: [{ id: "mode:goal/private" }, { id: "global" }],
+    subagents: [{ name: "private", modeOwner: "goal", catalogMode: "goal" }, { name: "global" }],
+  };
+  const { prompt, prompts } = await promptFixture({ mode: "goal", resources,
+    prepared: { definition, modeTurn: { runId: "run", stageId: "work" } } });
+  await prompt();
+  assert.deepEqual(prompts[0].pluginSkills, [{ id: "global" }]);
+  assert.deepEqual(prompts[0].subagents, [{ name: "global" }]);
+});
 
 test("a simple custom mode reaches the sidecar with its instructions and policy", async () => {
   const { prompt, prompts, definition } = await promptFixture();

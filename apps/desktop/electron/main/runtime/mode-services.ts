@@ -5,6 +5,7 @@
 import { IPC, type ModeCatalog } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../agent-host-bridge";
 import type { HostProcess } from "../host-process";
+import { isBuiltinId } from "./mode-builtin-overrides";
 import { createModeCatalogService, type ModeCatalogService } from "./mode-catalog";
 import { createModeRunCoordinator, type ModeRunCoordinator } from "./mode-runs";
 
@@ -57,8 +58,9 @@ export function createModeServices(deps: {
     async assertQueuedModeAvailable(id, kind) {
       // An interlude uses no editable recipe or tools. The frozen workflow
       // remains independent of the current Composer selection.
-      if (kind === "interlude") return catalog.assertEnabled(id);
-      if (!catalog.isShippedBuiltin(id)) await catalog.refresh();
+      if (kind === "interlude") return catalog.assertAvailability(id);
+      // snapshotFor resolves a built-in directly from disk; custom IDs need discovery.
+      if (!isBuiltinId(id)) await catalog.refresh();
       await catalog.snapshotFor(id);
     },
   };

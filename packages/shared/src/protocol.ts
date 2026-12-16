@@ -287,6 +287,7 @@ export const IPC = {
     modesBundleWrite: "pi-desktop/modes/bundle/write",
     modesCopy: "pi-desktop/modes/copy",
     modesSetEnabled: "pi-desktop/modes/setEnabled",
+    modesSelectBuiltin: "pi-desktop/modes/selectBuiltin",
     modesBundleSettings: "pi-desktop/modes/bundle/settings",
     modesSkills: "pi-desktop/modes/skills",
     modesSkillsOpen: "pi-desktop/modes/skills/open",

@@ -1,5 +1,6 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 import { modeEditor } from "../mode-editor.js";
+import { modeOverrides } from "../mode-overrides.js";
 
 export const de = {
   "worktree": {
@@ -982,6 +983,7 @@ export const de = {
   },
   "modes": {
     editor: modeEditor.de,
+    override: modeOverrides.de,
     "picker": {
       "custom": "Eigene Modi",
       "unavailable": "Nicht verfügbar",

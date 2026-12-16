@@ -352,7 +352,7 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
     const parsed = parseUserModeDocument(document, { source: "user", fallbackName: dirName });
     const id = parsed.ok ? parsed.definition.id : parsed.declaredName ?? dirName;
     if (isBuiltinModeId(id)) {
-      userCatalog.push(unavailableEntry(id, filePath, {
+      if (!options.composedBuiltins) userCatalog.push(unavailableEntry(id, filePath, {
         reserved: true,
         ...(parsed.ok ? {
           label: parsed.definition.label,
@@ -364,7 +364,9 @@ export function loadModeDefinitions(options: { userDocuments: readonly UserModeD
       diagnostics.push({
         modeId: id,
         filePath,
-        errors: [`name: "${id}" is a builtin mode; edit it in ~/.pi/modes/${id}/mode.md or copy it under another name`],
+        errors: [options.composedBuiltins
+          ? `name: "${id}" is a built-in mode; choose another id`
+          : `name: "${id}" is a builtin mode; edit it in ~/.pi/modes/${id}/mode.md or copy it under another name`],
         warnings: [],
       });
       continue;

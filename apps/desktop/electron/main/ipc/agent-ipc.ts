@@ -5,7 +5,7 @@ import type { AgentPromptResponse, ModeInterruptTarget } from "@pi-desktop/share
 import { modePermissionFor, type ModeRunResult } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { isAdmittedModePrompt, isQueuedPlanInterlude, modeContinuationOrigin, modeDeferredResume, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
-import { toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
+import { isolateShippedResources, toSidecarModeDefinition } from "../runtime/mode-sidecar-definition";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
 import { appendPromptFallbackPaths, durableUserMessageId, preparePromptAttachments, type PreparedPromptAttachment } from "../prompt-attachments";
@@ -553,6 +553,9 @@ export function registerAgentIpc({
           remoteWorkspace: Boolean(session.remoteWorkspace),
         });
         modeDefinition = preparedMode?.definition ?? await modeRuns.definitionForPrompt(promptMode);
+        if (modeDefinition?.source === "builtin" && modeDefinition.composition) {
+          isolateShippedResources(launch.sidecarParams);
+        }
       }
     } catch (error) {
       await finishTurn(req.sessionId, modeOrigin ? "aborted" : "error", (error as any)?.errorCode, {

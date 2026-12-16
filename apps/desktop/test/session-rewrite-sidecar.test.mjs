@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { register } from "node:module";
 import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -24,6 +25,7 @@ function load(relative, imports) {
 
 // Fake the Host and the child-process transport, not Main's IPC or RPC dispatch.
 class SidecarTransport {
+  constructor(options) { this.sidecarOptions = options; }
   calls = [];
   reply = async (method) => method === "agent.disposeSession" ? { ok: true } : { accepted: true };
   call(method, input) {
@@ -34,15 +36,52 @@ class SidecarTransport {
   setProjectInstructionRoot() {}
   clearVendorAuthBindings(sessionId) { this.calls.push(["clearVendorAuthBindings", sessionId]); }
 }
+register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
+const sidecarDefinition = await import("../electron/main/runtime/mode-sidecar-definition.ts");
+const builtinLegacyPlan = { id: "plan", source: "builtin", version: 1, permission: "contract", stages: [] };
+let effectivePlan;
 const { AgentSidecar } = load("../electron/main/agent-sidecar.ts", {
   "node:fs": fs,
   "node:path": path,
+  "@pi-desktop/agent-runtime": { builtinModeDefinition: () => builtinLegacyPlan },
   "@pi-desktop/shared": shared,
   "@pi-desktop/host-runtime": { AgentSidecar: SidecarTransport },
   "./logger": {},
   "./module-path": { getModuleDirectory: () => "." },
-  "./runtime/mode-catalog": { modeDefinitionsDir: () => "." },
+  "./runtime/mode-catalog": {
+    modeDefinitionsDir: () => ".",
+    createModeCatalogService: ({ composedBuiltins }) => ({ definition: async (id) => {
+      assert.equal(composedBuiltins, true);
+      assert.equal(id, "plan");
+      return effectivePlan;
+    } }),
+  },
+  "./runtime/mode-sidecar-definition": sidecarDefinition,
   "./runtime/mode-enablement": { modeEnablement: () => ({ assertEnabled() {} }) },
+});
+
+test("Plan entry keeps the legacy override prompt, strips private bundle metadata and never substitutes an invalid override", async () => {
+  const override = { ...builtinLegacyPlan, source: "user", prompt: "Use the official override" };
+  const composed = { ...builtinLegacyPlan, version: 2, composition: { entry: "draft" } };
+  effectivePlan = { ...override, bundle: { subagents: [{ id: "private-agent" }] } };
+  const { resolvePlanEntryDefinition } = new AgentSidecar().sidecarOptions;
+  const host = { call: async () => assert.fail("legacy definitions do not need workspace negotiation") };
+  try {
+    assert.deepEqual(await resolvePlanEntryDefinition("s", host), override);
+    effectivePlan = undefined;
+    assert.equal(await resolvePlanEntryDefinition("s", host), undefined);
+    effectivePlan = composed;
+    const local = { call: async (method, params) => {
+      assert.equal(method, "session.getMetadata");
+      assert.deepEqual(params, { id: "s" });
+      return { session: {} };
+    } };
+    const remote = { call: async () => ({ session: { remoteWorkspace: { hostKey: "fixture", path: "/fixture" } } }) };
+    assert.deepEqual(await resolvePlanEntryDefinition("s", local), composed);
+    assert.deepEqual(await resolvePlanEntryDefinition("s", remote), builtinLegacyPlan);
+  } finally {
+    effectivePlan = undefined;
+  }
 });
 const { createSessionCoordination } = load("../electron/main/runtime/session-coordination.ts", {
   "@pi-desktop/shared": shared,
@@ -207,7 +246,6 @@ for (const refusal of ["no-op", "Host error"]) {
 
 test("Desktop prompt and compact handlers refuse the stale runtime after a successful delete", async () => {
   const goalStart = load("../electron/main/runtime/goal-start.ts", {});
-  const modeSidecarDefinition = load("../electron/main/runtime/mode-sidecar-definition.ts", {});
   const { registerAgentIpc } = load("../electron/main/ipc/agent-ipc.ts", {
     "@pi-desktop/shared": { ...shared, compactionRecordId: () => null, isRpcTimeoutError: () => false },
     "@pi-desktop/host-runtime": {
@@ -219,9 +257,9 @@ test("Desktop prompt and compact handlers refuse the stale runtime after a succe
     "../runtime/goal-start": goalStart,
     "../runtime/mode-runs": load("../electron/main/runtime/mode-runs.ts", {
       "./goal-start": goalStart,
-      "./mode-sidecar-definition": modeSidecarDefinition,
+      "./mode-sidecar-definition": sidecarDefinition,
     }),
-    "../runtime/mode-sidecar-definition": modeSidecarDefinition,
+    "../runtime/mode-sidecar-definition": sidecarDefinition,
     "../runtime/background-continuations": { backgroundContinuationOrigin() {} },
     "../prompt-attachments": {
       preparePromptAttachments: async () => [], appendPromptFallbackPaths: (text) => text,

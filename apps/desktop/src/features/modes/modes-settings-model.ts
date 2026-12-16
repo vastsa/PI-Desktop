@@ -20,24 +20,22 @@ export function settingsModeEntries(catalog: ModeCatalog | null | undefined): Mo
     catalog.modes.find((entry) => entry.id === id && entry.source === "builtin"),
   ).filter((entry): entry is ModeCatalogEntry => !!entry);
   const user = catalog.modes
-    .filter((entry) => entry.source === "user")
+    .filter((entry) => entry.source === "user" && !(BUILTIN_MODE_IDS as readonly string[]).includes(entry.id))
     .sort((left, right) => left.id.localeCompare(right.id));
   return [...builtins, ...user];
 }
 
-/** Stable list key: a reserved user document shares its id with a builtin. */
+/** Stable key for the catalog row. */
 export function modeEntryKey(entry: Pick<ModeCatalogEntry, "id" | "source">): string {
   return `${entry.source}:${entry.id}`;
 }
 
 export function modeEntryDiagnostic(
   catalog: ModeCatalog | null | undefined,
-  entry: Pick<ModeCatalogEntry, "id" | "source" | "customized" | "filePath">,
+  entry: Pick<ModeCatalogEntry, "id" | "source" | "customized" | "filePath" | "override">,
 ): { errors: string[]; warnings: string[] } {
   if (!catalog) return { errors: [], warnings: [] };
-  // A builtin reports only problems of its override file; a reserved
-  // document shares the builtin's id, so the file path tells them apart.
-  if (entry.source !== "user" && !entry.customized) return { errors: [], warnings: [] };
+  if (entry.source !== "user" && !entry.customized && !entry.override) return { errors: [], warnings: [] };
   const diagnostic = catalog.diagnostics.find(
     (item) => item.modeId === entry.id && (!entry.filePath || !item.filePath || item.filePath === entry.filePath),
   );

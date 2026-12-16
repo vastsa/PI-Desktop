@@ -5,6 +5,7 @@
  * host-core. Every renderer argument is checked here before it reaches either.
  */
 import {
+  BUILTIN_MODE_IDS,
   IPC,
   MODE_REJECTION_FEEDBACK_MAX_BYTES,
   isModeId,
@@ -194,6 +195,13 @@ export function registerModesIpc({ registrar, catalog, runs, openPath, invalidat
   registrar.handle(IPC.invoke.modesSetEnabled, async (id: unknown, enabled: unknown) => {
     if (typeof enabled !== "boolean") throw invalid("enabled must be a boolean");
     return writeMode(catalog.setEnabled(modeIdArg(id), enabled));
+  });
+  registrar.handle(IPC.invoke.modesSelectBuiltin, async (id: unknown, selection: unknown, fingerprint: unknown) => {
+    const mode = modeIdArg(id);
+    if (!BUILTIN_MODE_IDS.some(builtin => builtin === mode)) throw invalid("Expected a builtin mode");
+    if (selection !== "legacy" && selection !== "builtin") throw invalid("Invalid builtin source");
+    if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint)) throw invalid("Invalid review fingerprint");
+    return writeMode(catalog.selectBuiltin(mode, selection, fingerprint));
   });
   registrar.handle(IPC.invoke.modesRead, async (id: unknown) => catalog.read(modeIdArg(id)));
   registrar.handle(IPC.invoke.modesValidate, async (request: unknown) => {
