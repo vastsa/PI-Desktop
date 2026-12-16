@@ -9,6 +9,10 @@
 2. Verify that the first live claim can initialize criteria once. Edit and save acceptance text, reopen Details, and read back the new text. Verify that a duplicate or later initialization cannot overwrite it.
 3. Upgrade a populated schema-39 database. Existing objectives remain intact and are not granted a new model initialization window.
 
+## E2E-MODE-output-recovery
+
+Run `cargo test -p host-core --locked publication_tests` with an isolated workspace. Exit the child after writing a working file and revision 1 but before committing. Reopen the Host: restore the previous working bytes or absence, remove the uncommitted revision, and resubmit as revision 1. Interrupt after publication commit: retain the new revision and later user edits, and clean only private files. Verify that an offline workspace can retry and that an edited or replaced uncommitted file is not overwritten.
+
 ## E2E-MODE-composed-handoff
 
 1. Open an existing schema-37 database with a paused Goal. Upgrade with a backup and verify that its ID, objective, completed rounds and token count survive reopening.

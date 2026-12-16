@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -74,54 +74,30 @@ pub(super) fn read_working(workspace: &Path, path: &str) -> Result<Option<String
 
 pub(super) struct Submissions {
     snapshots: BTreeMap<String, ArtifactVersion>,
-    files: FileBatch,
 }
 
 impl Submissions {
     pub(super) fn write(
         conn: &Connection,
-        workspace: &Path,
+        batch: &super::publication::Batch<'_>,
         run: &ModeRun,
         definition: &ModeDefinition,
-        composition: &StageComposition,
         turn_id: &str,
         outputs: BTreeMap<String, String>,
     ) -> Result<Self> {
-        let declared = declared(composition);
-        for (id, text) in &outputs {
-            if !declared.contains(id) || definition.artifact(id).is_none() {
-                return Err(mode_error_detail("MODE_ARTIFACT_UNKNOWN", id));
-            }
-            if text.len() > artifacts::MAX_ARTIFACT_BYTES {
-                return Err(mode_error("MODE_ARTIFACT_TOO_LARGE"));
-            }
-        }
-        let modern = composition.output.reply.is_some();
         let mut snapshots = BTreeMap::new();
-        let mut files = FileBatch::default();
-        for (id, text) in outputs {
+        for (id, text) in &outputs {
             let artifact = definition
-                .artifact(&id)
+                .artifact(id)
                 .ok_or_else(|| snapshot::invalid("unknown output"))?;
             if artifact.storage == Some(Storage::Snapshot) {
-                let version = store::submit(conn, run, turn_id, &id, &text)?;
-                if modern {
-                    let path = snapshot::substitute_run_id(&artifact.path, &run.id)
-                        .replace("{{artifact.revision}}", &version.revision.to_string());
-                    files.stage(workspace, &path, &text, true)?;
-                }
-                snapshots.insert(id, version);
-            } else {
-                let path = relative(run, &id)?;
-                if modern {
-                    files.stage(workspace, path, &text, false)?;
-                } else {
-                    artifacts::write(workspace, path, &text)?;
-                }
+                let version = store::submit(conn, run, turn_id, id, text)?;
+                batch.check_revision(id, version.revision)?;
+                snapshots.insert(id.clone(), version);
             }
         }
-        files.publish()?;
-        Ok(Self { snapshots, files })
+        batch.publish(conn, &outputs)?;
+        Ok(Self { snapshots })
     }
 
     pub(super) fn version(&self, id: &str) -> Option<&ArtifactVersion> {
@@ -147,136 +123,8 @@ impl Submissions {
             artifacts::read(workspace, path)
         }
     }
-
-    /// Keep the published files only after the caller's SQL commit succeeds.
-    pub(super) fn commit(mut self) {
-        self.files.committed = true;
-    }
-}
-
-#[derive(Default)]
-struct FileBatch {
-    files: Vec<PreparedFile>,
-    committed: bool,
-}
-
-struct PreparedFile {
-    staged: PathBuf,
-    target: PathBuf,
-    immutable: bool,
-    backup: Option<PathBuf>,
-    published: bool,
 }
 
 fn path_error(error: impl std::fmt::Display) -> anyhow::Error {
     mode_error_detail("MODE_ARTIFACT_PATH", error)
-}
-
-fn write_error(error: std::io::Error) -> anyhow::Error {
-    mode_error_detail("MODE_ARTIFACT_WRITE", error)
-}
-
-impl FileBatch {
-    fn stage(
-        &mut self,
-        workspace: &Path,
-        relative: &str,
-        text: &str,
-        immutable: bool,
-    ) -> Result<()> {
-        if !snapshot::valid_artifact_path(relative) {
-            return Err(mode_error("MODE_ARTIFACT_PATH"));
-        }
-        let (parent, name) = relative.rsplit_once('/').unwrap_or(("", relative));
-        let random = format!(".workflow-{}.tmp", uuid::Uuid::new_v4());
-        let temp = if parent.is_empty() {
-            random
-        } else {
-            format!("{parent}/{random}")
-        };
-        // Reuse the artifact writer's workspace and symlink containment checks.
-        let root = fs::canonicalize(workspace).map_err(path_error)?;
-        artifacts::write(workspace, &temp, text)?;
-        let directory = fs::canonicalize(root.join(parent)).map_err(path_error)?;
-        if !directory.starts_with(&root) {
-            return Err(path_error("output parent leaves workspace"));
-        }
-        let temp_name = Path::new(&temp)
-            .file_name()
-            .ok_or_else(|| path_error("missing staging filename"))?;
-        let staged = directory.join(temp_name);
-        let target = directory.join(name);
-        if self.files.iter().any(|file| {
-            file.target
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&target.to_string_lossy())
-        }) {
-            remove_temp(&staged);
-            return Err(path_error("workflow output paths resolve to the same file"));
-        }
-        self.files.push(PreparedFile {
-            staged,
-            target,
-            immutable,
-            backup: None,
-            published: false,
-        });
-        Ok(())
-    }
-
-    fn publish(&mut self) -> Result<()> {
-        for file in &mut self.files {
-            if file.immutable {
-                // Reserve a new name without replacing any disk entry. SQLite
-                // remains the authority for reviewed bytes, never this copy.
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&file.target)
-                    .map_err(write_error)?;
-                file.published = true;
-            } else {
-                match fs::symlink_metadata(&file.target) {
-                    Ok(meta) if meta.is_file() || meta.is_symlink() => {
-                        let backup = file.staged.with_extension("bak");
-                        fs::rename(&file.target, &backup).map_err(write_error)?;
-                        file.backup = Some(backup);
-                    }
-                    Ok(_) => return Err(path_error("output target is not a file")),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(error) => return Err(write_error(error)),
-                }
-            }
-            fs::rename(&file.staged, &file.target).map_err(write_error)?;
-            file.published = true;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for FileBatch {
-    fn drop(&mut self) {
-        for file in self.files.iter().rev() {
-            if self.committed {
-                if let Some(backup) = &file.backup {
-                    remove_temp(backup);
-                }
-            } else if let Some(backup) = &file.backup {
-                if let Err(error) = fs::rename(backup, &file.target) {
-                    tracing::warn!(%error, "Could not restore workflow output backup");
-                }
-            } else if file.published {
-                remove_temp(&file.target);
-            }
-            remove_temp(&file.staged);
-        }
-    }
-}
-
-fn remove_temp(path: &Path) {
-    if let Err(error) = fs::remove_file(path) {
-        if error.kind() != ErrorKind::NotFound {
-            tracing::warn!(%error, "Could not remove temporary workflow output");
-        }
-    }
 }

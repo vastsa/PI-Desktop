@@ -73,6 +73,28 @@ pub fn write(workspace: &Path, relative: &str, content: &str) -> Result<()> {
             format!("`{relative}` is larger than 256 KiB"),
         ));
     }
+    let final_path = prepare_target(workspace, relative)?;
+    let parent = final_path
+        .parent()
+        .ok_or_else(|| path_error("missing parent"))?;
+    let name = final_path
+        .file_name()
+        .ok_or_else(|| path_error("missing name"))?;
+    let temp = parent.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    fs::write(&temp, content).map_err(|error| mode_error_detail("MODE_ARTIFACT_WRITE", error))?;
+    if let Err(error) = fs::rename(&temp, &final_path) {
+        let _ = fs::remove_file(&temp);
+        return Err(mode_error_detail("MODE_ARTIFACT_WRITE", error));
+    }
+    Ok(())
+}
+
+/// Resolve a contained destination without opening or replacing the target.
+pub(super) fn prepare_target(workspace: &Path, relative: &str) -> Result<PathBuf> {
     let root = canonical_root(workspace)?;
     let target = lexical_target(&root, relative)?;
     let parent = target
@@ -85,18 +107,7 @@ pub fn write(workspace: &Path, relative: &str, content: &str) -> Result<()> {
     let name = target
         .file_name()
         .ok_or_else(|| path_error("artifact has no file name"))?;
-    let final_path = parent.join(name);
-    let temp = parent.join(format!(
-        ".{}.{}.tmp",
-        name.to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    fs::write(&temp, content).map_err(|error| mode_error_detail("MODE_ARTIFACT_WRITE", error))?;
-    if let Err(error) = fs::rename(&temp, &final_path) {
-        let _ = fs::remove_file(&temp);
-        return Err(mode_error_detail("MODE_ARTIFACT_WRITE", error));
-    }
-    Ok(())
+    Ok(parent.join(name))
 }
 
 /// Read `relative` under `workspace`; `None` when it does not exist.

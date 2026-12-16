@@ -209,6 +209,8 @@ Use `inputs: [request, objective, history, 'approved:plan', 'artifact:notes']` o
 
 Stage `objective` can bind the original request, a working artifact, an approved snapshot, or `{text: ...}`. Bind at initial entry or on a change of stage, not on a self-transition or resume. No declaration inherits the current objective. The original request stays immutable.
 
+For composed file outputs the Host records a private publication intent before changing files. The commit marker shares the stage transaction. At startup and before reuse, undo uncommitted outputs and retain committed outputs. Only recover recorded destinations in the original workspace, checked against the frozen definition. Do not scan for orphan backups. If ownership is uncertain or the workspace is unavailable, keep the intent for retry and block the affected run rather than overwrite edits or fail startup. Publication requires same-directory hard links; unsupported volumes fail the submission. This is process-crash recovery, not isolation from concurrent readers or a guarantee against storage failure.
+
 Global and stage budgets apply together. Omitted composition limits are unlimited. Revisiting a stage retains its cumulative usage. Tokens belong to the stage that executed the turn, even when a later stage is already selected. A technical failure or blocked report is not an automatic retry.
 Run controls edit the global budget. A submitted immutable artifact still restricts user changes to scope; a declared stage transition can bind the approved objective.
 

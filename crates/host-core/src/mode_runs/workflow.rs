@@ -26,6 +26,8 @@ use crate::db::{now_ms, Database};
 mod gates;
 #[path = "workflow_outputs.rs"]
 mod outputs;
+#[path = "workflow_publication.rs"]
+pub(super) mod publication;
 #[cfg(test)]
 #[path = "workflow_rules_tests.rs"]
 mod rules_tests;
@@ -316,16 +318,14 @@ pub(super) fn complete(
     report: Option<CompletionReport>,
 ) -> Result<StageOutcome> {
     let (_, composition) = stage(&run, definition)?;
+    let outputs = params.artifacts.unwrap_or_default();
+    // The intent has its own durable commit. Drop the stage transaction before
+    // the batch so recovery always observes SQLite's actual commit outcome.
+    let batch =
+        publication::Batch::prepare(db, workspace, &run, definition, composition, &outputs)?;
     let tx = db.conn().unchecked_transaction()?;
-    let submission = outputs::Submissions::write(
-        &tx,
-        workspace,
-        &run,
-        definition,
-        composition,
-        &params.turn_id,
-        params.artifacts.unwrap_or_default(),
-    )?;
+    let submission =
+        outputs::Submissions::write(&tx, &batch, &run, definition, &params.turn_id, outputs)?;
     let blocked_reason = report
         .as_ref()
         .filter(|report| report.status == CompletionStatus::Blocked)
@@ -346,7 +346,6 @@ pub(super) fn complete(
     repository::save(&tx, &mut run)?;
     apply_finish(&tx, &run, definition)?;
     tx.commit()?;
-    submission.commit();
     Ok(StageOutcome { status, run })
 }
 
@@ -356,6 +355,7 @@ pub(super) fn resolve(
     definition: &ModeDefinition,
     params: ResolveParams,
 ) -> Result<ContinueResult> {
+    publication::recover_run(db, &run.id)?;
     if run.active_turn_id.is_some() {
         return Err(mode_error("MODE_TURN_ACTIVE"));
     }

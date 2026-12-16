@@ -45,6 +45,9 @@ fn claim(db: &Database, params: ClaimParams, deferred: bool) -> Result<ClaimResu
             }
         }
     }
+    if composed {
+        workflow::publication::recover_run(db, &run.id)?;
+    }
     if composed && super::handoff::other_owner(conn, &run, Some(&params.turn_id))? {
         return Ok(not_claimed(run));
     }

@@ -401,3 +401,6 @@ fn a_working_artifact_read_error_is_not_an_unmet_gate() {
         run
     );
 }
+
+#[path = "workflow_publication_tests.rs"]
+mod publication_tests;

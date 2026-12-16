@@ -887,6 +887,7 @@ pub fn resolve(db: &Database, params: ResolveParams) -> Result<ContinueResult> {
 /// Startup fence: interrupted and timed mode work needs fresh user intent.
 /// This revokes dispatch authority; it does not replay or settle old turns.
 pub fn recover(db: &Database) -> Result<usize> {
+    workflow::publication::recover_all(db)?;
     let tx = db.conn().unchecked_transaction()?;
     let ids = repository::release_stale_claims(&tx)?;
     for id in &ids {
