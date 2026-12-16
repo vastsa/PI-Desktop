@@ -1739,8 +1739,19 @@ by an inner box with `min-height: 0`, never faded — opacity stays 1 for the wh
 fold — and the 2px / 7px inset lives on the list inside that clip, so it travels
 with the rows instead of holding the closed row open. Under
 `prefers-reduced-motion: reduce` the fold keeps both endpoints and runs in a
-near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
-`inert`, so they leave the tab order as well as the accessibility tree.
+near-zero duration. Local and remote project bodies become `aria-hidden` and
+`inert` at the start of a fold. Keep children only for the running transition,
+then unmount them. Initially folded groups and folds without motion have no
+rows. Expanding or reversing restores the rows before the first open frame;
+an obsolete transition must not unmount them.
+
+Memoized session rows receive scalar display state and use current action
+handlers. A catalog refresh reuses unchanged summaries by ID, including nested
+fields and sidebar flags, and keeps the array when order and contents match.
+Recent and project occurrences remain independent. While eligible rows are
+visible, read collaboration data on activation, plugin changes, collaboration
+events and worker settlement, not every session refresh. Filter the snapshot
+by current eligibility.
 
 ### 6.3 States
 

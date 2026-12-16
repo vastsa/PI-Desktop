@@ -130,7 +130,6 @@ const notifyInteractivePrompt = createInteractivePromptNotifier(
 const sessionCoordination: SessionCoordination = createSessionCoordination({
   ...runtimeStoreAccess,
   runtime: sessionRuntime,
-  decorateSessions,
   withoutRecordKey,
   untitledTaskTitle,
 });
@@ -164,7 +163,6 @@ export const useAppStore = create<AppState>((set, get) => {
     get,
     set,
     runtime: sessionRuntime,
-    decorateSessions,
     withoutRecordKey,
     sessionModeForPlanningState,
     openPlanArtifact,
@@ -213,7 +211,6 @@ export const useAppStore = create<AppState>((set, get) => {
     set,
     catalogRuntime,
     sessionRuntime,
-    decorateSessions,
     withoutRecordKey,
   }),
 
@@ -396,6 +393,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadNotificationCount: notifications.unreadCount,
         sessionOutcomes: latestSessionOutcomes(notifications.notifications),
       }));
+      if (settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ force: true });
 
       // The artifact's surface depends on which plugin views are launchable, and
       // the launcher list is only read after `ready`. Resolve it before the
@@ -463,8 +461,6 @@ export const useAppStore = create<AppState>((set, get) => {
     isSessionSelectionPending: (sessionId) =>
       sessionRuntime.isSessionSelectionPending(sessionId),
   }),
-
-
   clearComposerPrefill: () => set({ composerPrefill: null }),
   };
 });

@@ -19,6 +19,7 @@ import {
 } from "../ProjectRunIndicator";
 import { IconChevronDown, IconFolder, IconNewProject } from "../icons";
 import { TooltipButton } from "../ui";
+import { SidebarProjectBody } from "../SidebarProjectBody";
 
 /** The same project/chat hierarchy, keyed by Host identity rather than local paths. */
 export function RemoteProjectGroups({
@@ -126,19 +127,9 @@ export function RemoteProjectGroups({
                 <IconNewProject size={14} />
               </TooltipButton>
             </div>
-            <div
-              id={`${project.key}-sessions`}
-              className={`sidebar-session-group-body project ${collapsed ? "collapsed" : ""}`}
-              role="region"
-              aria-hidden={collapsed}
-              inert={collapsed ? true : undefined}
-            >
-              <div className="sidebar-session-group-clip">
-                <div className="sidebar-session-group-list">
-                  {renderSessions(sessions)}
-                </div>
-              </div>
-            </div>
+            <SidebarProjectBody id={`${project.key}-sessions`} collapsed={collapsed}>
+              {() => renderSessions(sessions)}
+            </SidebarProjectBody>
           </section>
         );
       })}

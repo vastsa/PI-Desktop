@@ -21,6 +21,7 @@ const settingsModel = await import("../src/features/modes/modes-settings-model.t
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
 const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
+const archiveSettings = await import("../src/lib/session-auto-archive.ts");
 const pluginViewApi = await import("../src/lib/plugin-view-api.ts");
 
 const t = (key) => `t:${key}`;
@@ -315,6 +316,7 @@ function loadApi(bridge) {
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
     "./sidebar-recent-sessions-settings.ts": recentSettings,
+    "./session-auto-archive.ts": archiveSettings,
   };
   const module = { exports: {} };
   new Function("require", "exports", "module", "window", outputText)(
