@@ -2,7 +2,7 @@
 // as code, configuration, tools or paths on the runner.
 const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
-const { isDesktopUI } = require("./pi-ui-paths.cjs");
+const { planUI, surfaces } = require("./pi-ui-paths.cjs");
 const { formatReview } = require("./pi-review-report.cjs");
 const { staticLocale } = require("./pi-reply-language.cjs");
 
@@ -170,10 +170,8 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
   const body = (pr.body ?? "").replace(/<!--[\s\S]*?-->/g, "");
   const issues = await requirements(api, body);
   const description = { title: pr.title, body: body.slice(0, 6000), bodyTruncated: body.length > 6000, issues, changedFiles: pr.changed_files };
-  const ui = files.some(({ filename, previous_filename }) => isDesktopUI(filename) || isDesktopUI(previous_filename));
-  core.setOutput("ui", String(ui));
   core.setOutput("ci", String(latest.get(".github/workflows/ci.yml")?.id ?? ""));
-  core.setOutput("stages", JSON.stringify(ui ? ["security", "data", "docs", "demo"] : ["security", "data", "docs"]));
+  core.setOutput("stages", JSON.stringify(["security", "data", "docs"]));
   const contextText = JSON.stringify(description);
   let prompt = instructions + "\n\nTrusted AGENTS.md and spec excerpts\n" + rules +
     "\nUntrusted PR data (JSON lines)\n" + (Buffer.byteLength(contextText) <= 48000 ? contextText :
@@ -209,21 +207,22 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
   }
 }
 
-async function captureLinks(api, ci, sha, chinese) {
-  if (!ci) return [];
+async function captureLinks(api, ci, pr, targets, chinese) {
+  if (!ci || !Object.keys(targets).length) return [];
   const { github, context, core } = api;
   const { owner, repo } = context.repo;
   try {
     const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
       owner, repo, run_id: Number(ci), per_page: 100,
     });
-    return ["before", "after"].map((side) => {
-      const artifact = artifacts.find((item) => !item.expired && item.name === `pi-desktop-${side}-${sha}`);
-      const label = chinese ? (side === "before" ? "修改前" : "修改后") : side;
+    return Object.keys(targets).map((surface) => {
+      const name = `pi-ui-demo-${pr.base.sha}-${pr.head.sha}-${surface}`;
+      const artifact = artifacts.find(item => !item.expired && item.name === name);
+      const label = surfaces[surface][chinese ? 1 : 0];
       return artifact && Number.isSafeInteger(artifact.id)
-        ? `[Electron ${label}](${context.serverUrl}/${owner}/${repo}/actions/runs/${ci}/artifacts/${artifact.id})`
-        : `Electron ${label} ${chinese ? "截图不可用" : "unavailable"}`;
-    });
+        ? `[${label}](${context.serverUrl}/${owner}/${repo}/actions/runs/${ci}/artifacts/${artifact.id})`
+        : null;
+    }).filter(Boolean);
   } catch {
     core.warning("Could not list Electron evidence for the CI run.");
     return [];
@@ -237,7 +236,8 @@ async function publish(api, env) {
   const ci = latest.get(".github/workflows/ci.yml");
   if (String(ci?.id ?? "") !== env.CI_RUN) return;
   const chinese = staticLocale(pr) === "zh";
-  const captures = env.UI === "true" ? await captureLinks(api, env.CI_RUN, pr.head.sha, chinese) : [];
+  const { visual, targets } = planUI(ready.files);
+  const captures = visual ? await captureLinks(api, env.CI_RUN, pr, targets, chinese) : null;
   const { owner, repo } = api.context.repo;
   const url = `${api.context.serverUrl}/${owner}/${repo}/actions/runs/${api.context.runId}`;
   const { body, failed } = formatReview(env, { marker, sha: pr.head.sha, captures, url, chinese });

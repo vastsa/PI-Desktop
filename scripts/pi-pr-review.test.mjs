@@ -18,6 +18,10 @@ const run = (name, id) => ({
   head_sha: sha, head_branch: branch, head_repository: fork, pull_requests: [],
 });
 const report = { security: "No finding", data: "Save may lose edits", docs: "Update the spec" };
+const appearance = {
+  filename: "apps/desktop/src/features/settings/pages/AppearanceSettings.tsx",
+  changes: 1, patch: '@@ -34,0 +35,1 @@\n+<FontFamilyRow labelKey="settings.codeFont" />',
+};
 const usage = JSON.stringify({ input: 100, cacheRead: 10, cacheWrite: 5, output: 30, totalTokens: 145, missing: 0 });
 
 async function fixture(t) {
@@ -50,7 +54,7 @@ async function fixture(t) {
         actions: {
           listWorkflowRunArtifacts: ({run_id}) => {
             assert.equal(run_id, 2);
-            return ["before", "after"].map((side, i) => ({name: `pi-desktop-${side}-${sha}`, id: 10 + i}));
+            return s.artifacts ?? [{ name: `pi-ui-demo-${pr.base.sha}-${sha}-appearance`, id: 10 }];
           },
           listWorkflowRunsForRepo: ({ event, head_sha }) => {
           assert.equal(event, "pull_request");
@@ -81,14 +85,14 @@ async function fixture(t) {
       assert.ok(task.startsWith(reports.promptFor(stage)));
       assert.ok(task.includes("untrusted data"));
       await reports.saveStage({RUNNER_TEMP: temp, STAGE: stage, CONCLUSION: "success", USAGE: usage,
-        REVIEW: JSON.stringify({text:report[stage]}), ARTIFACT_ID: stage === "demo" ? "12345" : "", ...override[stage]});
+        REVIEW: JSON.stringify({text:report[stage]}), ...override[stage]});
     }
-    await reports.prepareSummary(api.core, temp, s.outputs.ui === "true");
+    await reports.prepareSummary(api.core, temp);
     return readFile(join(temp, "summary.txt"), "utf8");
   };
   s.publish = (changes) => review.publish(api, {
     CONCLUSION: "success", REVIEW: JSON.stringify({text: Object.values(report).join("\n")}), PR_NUMBER: s.outputs.number,
-    REPORTS:s.outputs.reports, UI:s.outputs.ui, CI_RUN:s.outputs.ci, USAGE:usage,
+    REPORTS:s.outputs.reports, CI_RUN:s.outputs.ci, USAGE:usage,
     BASE_SHA: s.outputs.base, COVERAGE: s.outputs.coverage, INCOMPLETE: s.outputs.incomplete, ...changes,
   });
   s.prompt = () => readFile(join(temp, "pi-review.txt"), "utf8");
@@ -167,17 +171,17 @@ test("a Chinese PR with an English commit title gets Chinese review notices and 
 
 test("Chinese partial UI reviews preserve failure notices, safe file names, usage gaps and artifact links", async (context) => {
   const state = await fixture(context);
-  state.pr.title = "修复工作区导出按钮";
-  state.files[0].filename = "apps/desktop/src/components/Export.tsx";
+  state.pr.title = "新增代码字体设置";
+  state.files[0] = appearance;
   state.files.push({ filename: "@sample.png" });
   state.pr.changed_files = 2;
   await state.prepare();
   await state.execute({ docs: { CONCLUSION: "failure", USAGE: "" } });
-  assert.doesNotMatch(state.tasks.demo.split("\n\n")[0], /Chinese first/);
+  assert.equal(state.tasks.demo, undefined);
   await state.publish({ REVIEW: JSON.stringify({ text: "文档检查未完成。" }) });
   const body = state.comments[0].body;
   assert.ok(state.failure);
-  for (const text of ["仅 1/2", "未完成的阶段** — 文档", "修改前", "修改后", "已知小计", "不完整的补丁", "/artifacts/12345"]) {
+  for (const text of ["仅 1/2", "未完成的阶段** — 文档", "设置 → 外观", "已知小计", "不完整的补丁", "/artifacts/10"]) {
     assert.ok(body.includes(text), text);
   }
   assert.doesNotMatch(body, /@sample|Incomplete stages|Partial coverage|Cache read|Generated HTML/);
@@ -351,24 +355,57 @@ test("unrelated files next to Windows snap paths do not require that workflow", 
   }
 });
 
+test("#2953 renderer subscriptions do not create a visible change or a demo stage", async (context) => {
+  const state = await fixture(context);
+  state.pr.body = "UI slots: add a dashboard demo";
+  state.files = [
+    ["features/chat/composer/hooks/useComposerCompletions.ts", "+const triggers = useSyncExternalStore(subscribeToTriggers, getTriggers, getTriggers);"],
+    ["plugins/renderer-slots/registry.ts", "+private readonly listeners = new Map<PluginRendererSlot | undefined, Set<() => void>>();"],
+    ["plugins/renderer-slots/use-slots.tsx", " <Unchanged />\n+const version = useSlotVersion(slot);"],
+  ].map(([path, patch]) => ({ filename: `apps/desktop/src/${path}`, changes: 1, patch }));
+  state.pr.changed_files = state.files.length;
+  await state.prepare();
+  assert.deepEqual(JSON.parse(state.outputs.stages), ["security", "data", "docs"]);
+  await state.execute();
+  await state.publish();
+  assert.doesNotMatch(state.comments[0].body, /UI evidence|Electron|artifacts\/|demo/);
+});
+
+test("unmatched, stale and expired captures never substitute for a changed setting", async (context) => {
+  const state = await fixture(context);
+  state.files = [appearance];
+  state.artifacts = [
+    { name: `pi-ui-demo-${state.pr.base.sha}-${sha}-sidebar`, id: 11 },
+    { name: `pi-ui-demo-${sha}-${sha}-appearance`, id: 12 },
+    { name: `pi-ui-demo-${state.pr.base.sha}-${sha}-appearance`, id: 13, expired: true },
+    { name: `pi-desktop-before-${sha}`, id: 14 },
+  ];
+  await state.prepare();
+  await state.execute();
+  await state.publish();
+  assert.match(state.comments[0].body, /No matching.*#2137/s);
+  assert.doesNotMatch(state.comments[0].body, /artifacts\/|Incomplete stages/);
+  assert.ok(!state.failure);
+});
+
 test("#2137 review includes linked requirements and PR text, treating screenshot links as unverified", async (t) => {
   const s = await fixture(t);
   s.pr.body = "<!-- Refs #2137 --> Closes #567\n![Before](https://invalid.example/before.png)";
-  s.files[0].filename = "apps/desktop/src/components/Export.tsx";
+  s.files[0] = appearance;
   await s.prepare();
   const prompt = await s.prompt();
   assert.ok(prompt.includes("Save the current session as Markdown."));
   assert.ok(prompt.includes("before.png"));
   assert.ok(reports.promptFor("docs").includes("before/after screenshots"));
   assert.ok(reports.promptFor("docs").includes("No image pixels"));
-  assert.deepEqual(JSON.parse(s.outputs.stages), ["security", "data", "docs", "demo"]);
+  assert.deepEqual(JSON.parse(s.outputs.stages), ["security", "data", "docs"]);
   await s.execute();
   await s.publish();
   const body = s.comments[0].body;
-  assert.match(body, /runs\/88\/artifacts\/12345/);
+  assert.match(body, /Settings → Appearance/);
   assert.match(body, /runs\/2\/artifacts\/10/);
-  assert.match(body, /runs\/2\/artifacts\/11/);
-  assert.match(body, /500 \| 50 \| 25 \| 150 \| 725/);
+  assert.doesNotMatch(body, /Generated HTML|workspace and settings overview|\| demo \|/);
+  assert.match(body, /400 \| 40 \| 20 \| 120 \| 580/);
   assert.match(body, /human reviewer/);
   assert.ok(!prompt.includes("<!-- Refs #2137 -->"));
 });
@@ -391,6 +428,8 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
   assert.equal(automatic.match(/pull-requests: write/g).length, 1);
   const capture = (await load("ci")).split("  ui-evidence:")[1];
   assert.match(capture, /side: \[before, after\]/);
+  assert.match(capture, /node scripts\/pi-ui-demo.mjs/);
+  assert.doesNotMatch(automatic, /SCENE|pi-ui-demo|pi-desktop-|ARTIFACT_ID/);
   assert.doesNotMatch(capture, /secrets\.|: write/);
   for (const name of ["ci", "pr-base", "docs-check", "windows-native-snap"]) {
     const workflow = (await load(name)).match(/^name: (.+)$/m)[1];
@@ -453,10 +492,10 @@ test("mention commands, review models and effort are independent", () => {
     assert.equal(models.mentionStage({payload:{review:{body}}}), stage);
   }
   for (const key of ["triage", "refine", "docs"]) assert.equal(models.profile(key).model, "hy4-flash");
-  for (const key of ["implementation", "analysis", "security", "data", "docs", "demo", "summary"]) assert.equal(models.profile(key).thinking, "max");
+  for (const key of ["implementation", "analysis", "security", "data", "docs", "summary"]) assert.equal(models.profile(key).thinking, "max");
   assert.throws(() => models.profile("constructor"));
   assert.throws(() => models.profile("docs", {stages:{docs:{provider:"a", model:"b", thinking:"invalid"}}}));
-  for (const stage of ["security", "data", "docs", "demo"]) assert.ok(reports.promptFor(stage).length < 500);
+  for (const stage of ["security", "data", "docs"]) assert.ok(reports.promptFor(stage).length < 500);
   assert.ok(!reports.promptFor("data").includes("#2137"));
 });
 

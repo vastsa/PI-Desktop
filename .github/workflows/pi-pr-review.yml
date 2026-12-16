@@ -29,7 +29,6 @@ jobs:
       coverage: ${{ steps.gate.outputs.coverage }}
       incomplete: ${{ steps.gate.outputs.incomplete }}
       ci: ${{ steps.gate.outputs.ci }}
-      ui: ${{ steps.gate.outputs.ui }}
       stages: ${{ steps.gate.outputs.stages }}
     steps:
       - uses: actions/checkout@v7
@@ -87,23 +86,6 @@ jobs:
           trust_project_files: "false"
           prompt_file: ${{ runner.temp }}/task.txt
           json_schema: ${{ steps.model.outputs.schema }}
-      - name: Render offline demo with sandboxed Chrome
-        if: matrix.stage == 'demo' && steps.pi.outputs.conclusion == 'success'
-        env:
-          SCENE: ${{ steps.pi.outputs.structured_output }}
-        run: |
-          printf '%s' "$SCENE" > "$RUNNER_TEMP/scene.json"
-          unset SCENE
-          node scripts/pi-ui-demo.mjs "$RUNNER_TEMP/scene.json" "$RUNNER_TEMP/preview"
-      - uses: actions/upload-artifact@v7
-        if: matrix.stage == 'demo' && steps.pi.outputs.conclusion == 'success'
-        id: demo
-        with:
-          name: pi-ui-demo-${{ github.event.workflow_run.head_sha }}
-          path: ${{ runner.temp }}/preview/
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
       - name: Record findings and measured usage even on failure
         if: ${{ !cancelled() }}
         uses: actions/github-script@v8
@@ -111,7 +93,6 @@ jobs:
           CONCLUSION: ${{ steps.pi.outputs.conclusion }}
           REVIEW: ${{ steps.pi.outputs.structured_output }}
           USAGE: ${{ steps.pi.outputs.usage }}
-          ARTIFACT_ID: ${{ steps.demo.outputs.artifact-id }}
         with:
           script: await require('./scripts/pi-review-report.cjs').saveStage(process.env)
       - uses: actions/upload-artifact@v7
@@ -145,13 +126,11 @@ jobs:
           path: ${{ runner.temp }}/reports
       - id: model
         uses: actions/github-script@v8
-        env:
-          UI: ${{ needs.gate.outputs.ui }}
         with:
           script: |
             const path = require('node:path').join(process.env.RUNNER_TEMP, 'reports')
             await require('node:fs/promises').mkdir(path, { recursive: true })
-            await require('./scripts/pi-review-report.cjs').prepareSummary(core, path, process.env.UI === 'true')
+            await require('./scripts/pi-review-report.cjs').prepareSummary(core, path)
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
         id: pi
         with:
@@ -174,7 +153,6 @@ jobs:
           COVERAGE: ${{ needs.gate.outputs.coverage }}
           INCOMPLETE: ${{ needs.gate.outputs.incomplete }}
           CI_RUN: ${{ needs.gate.outputs.ci }}
-          UI: ${{ needs.gate.outputs.ui }}
           REPORTS: ${{ steps.model.outputs.reports }}
           CONCLUSION: ${{ steps.pi.outputs.conclusion }}
           REVIEW: ${{ steps.pi.outputs.structured_output }}
