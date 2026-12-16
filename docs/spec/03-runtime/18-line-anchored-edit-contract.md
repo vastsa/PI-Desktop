@@ -292,8 +292,10 @@ an alias rejected by those checks keeps their error (for example,
 
 ### 7.4 Body rows
 
-A body row is `+` followed by the row's final text, with leading whitespace
-preserved. A bare `+` is an empty line.
+A body row is `+TEXT` with **no separator**. Only the first `+` is removed.
+For YAML frontmatter, `+---` writes `---` at column one; `+ ---` writes a
+leading space before `---`. `+  key: value` keeps both spaces. A bare `+` is
+an empty line.
 
 There is no `-old` row and no context row. The range already expresses the
 deletion; the body is only what the file will contain. A literal leading `-` or
