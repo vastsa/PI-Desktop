@@ -105,7 +105,7 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs two jobs on pushes to `main`, on pull requests,
+`.github/workflows/ci.yml` includes these jobs on pushes to `main`, on pull requests,
 and on manual dispatch, skipping both when a change touches only `docs/**` or
 `**/*.md`:
 
@@ -113,6 +113,22 @@ and on manual dispatch, skipping both when a change touches only `docs/**` or
   `pnpm build:js`, `pnpm --filter @pi-desktop/desktop typecheck`, `pnpm lint`,
   `pnpm -r --if-present test`
 - **Rust host-core test** — `cargo test -p host-core --locked`
+
+After applicable checks succeed, `pi-pr-review.cjs` prepares a change inventory
+and patch excerpts. Each inspection uses `pi-review-repository.mjs` from the
+trusted checkout to read Git objects at `REVIEW_BASE` and `REVIEW_HEAD`, not
+the runner filesystem. `pi-review-report.cjs` extracts final Markdown from
+the Pi execution file; only the stage report is uploaded, not the event log.
+Run `node --test scripts/pi-pr-review.test.mjs` to test the gate, repository
+queries and publication with local fixtures and no provider credentials.
+
+For a PR with a supported visible control, `pi-ui-paths.cjs` supplies the same
+`PI_UI_TARGETS` JSON to both isolated `pi-ui-capture.mjs` runs and the offline
+comparison job. `node scripts/pi-ui-demo.mjs <root> <surface> <base-sha> <head-sha>`
+reads `<root>/before` and `<root>/after` and writes `<root>/preview` only if
+the captured controls match the change. Use a fresh output root per surface.
+See [the PR evidence rules](../docs/spec/06-delivery/03-ai-development-workflow.md)
+for supported destinations and when screenshots must be supplied manually.
 
 `.github/workflows/docs-check.yml` covers the paths `ci.yml` ignores: it runs
 `pnpm docs:check` (the docs locale pair check) when `docs/**`, the READMEs, the
