@@ -185,6 +185,7 @@ pub(super) fn add_usage(
 }
 
 /// Point the goal at the run that last carried it; `None` clears it.
+#[cfg(test)]
 pub(super) fn set_last_run(
     conn: &Connection,
     session_id: &str,
@@ -296,6 +297,7 @@ pub(super) fn session_exists(conn: &Connection, session_id: &str) -> Result<bool
 }
 
 /// A staged-mode run that belongs to `session_id`.
+#[cfg(test)]
 pub(super) fn run_owned(conn: &Connection, session_id: &str, run_id: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM mode_runs WHERE id = ?1 AND session_id = ?2)",
