@@ -67,13 +67,7 @@ export function parseMarkdownBlocks(source: string): MarkdownBlockSplit {
     if (nodeStart === undefined) {
       // `remark-parse` positions everything it produces, and only a plugin
       // that synthesizes a node can leave the offset out — which is why mdast
-      // keeps `position` optional at all. Unreachable for the parser-level
-      // plugins above, and handled anyway for what it would cost: this runs
-      // in `Markdown`'s render memo, under the app's single root
-      // `ErrorBoundary`, so a throw here replaces the whole window. An
-      // undivided source renders identically and only gives up per-block
-      // memoization — the same cost `advanceMarkdownBlocks` already accepts
-      // for a definition — so degrading is strictly better than failing.
+      // keeps `position` optional at all.
       console.warn("Markdown block has no source offset; rendering undivided");
       return {
         blocks: [source],
