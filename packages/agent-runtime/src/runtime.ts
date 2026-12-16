@@ -10118,10 +10118,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
     if (!runner.hasHandlers("before_agent_start")) return;
     const base = this.composeSystemPrompt();
-    const prompt = await runner.emitBeforeAgentStart(
-      typeof input === "string" ? input : input.text,
-      base,
-    );
+    const prompt = await runner.emitBeforeAgentStart(typeof input === "string" ? input : input.text, base, this.mode);
     this.setAgentSystemPrompt(prompt ?? base);
   }
   /**

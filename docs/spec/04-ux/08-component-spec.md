@@ -3360,6 +3360,15 @@ reasoning-level control.
 
 ### 11.3 Layout
 
+- Session-retained suggestions show the selected candidate in the empty
+  placeholder. Optional previous / accept / next and independent regenerate
+  actions use the existing left `composerControl` slot, never a second inline
+  button row. The navigation buttons use labeled up/down chevron icons.
+  A single candidate hides the arrows. Accept fills the draft
+  without sending. Switching away and back restores an unhandled selection.
+- When a `composerControl` slot is mounted and the two toolbar groups cannot
+  fit side by side, move the right group to a trailing-aligned second line
+  rather than clipping individual controls. Without slots the layout is unchanged.
 - Height: compact one-line shell by default; textarea auto-grows through seven
   visible lines, then the textarea scrolls internally
 - Workspace context: no project, Local, or branch rail is rendered or

@@ -241,7 +241,9 @@ export function ComposerInput({
             <span className="composer-placeholder composer-placeholder-suggestion">
               <span className="composer-suggestion-text" aria-hidden="true">{suggestion.text}</span>
               <span className="composer-suggestion-hint" aria-hidden="true">{suggestion.hint}</span>
-              {navigation ? (
+              {navigation?.inlineButtons === false ? (
+                <span className="composer-suggestion-position" aria-hidden="true">{navigation.position}</span>
+              ) : navigation ? (
                 <span
                   className="composer-suggestion-navigation"
                   onKeyDown={(event) => {

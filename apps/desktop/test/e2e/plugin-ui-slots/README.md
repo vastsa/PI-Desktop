@@ -9,7 +9,16 @@ Chat Completions stub; no real provider or network access is used.
 pnpm build:js
 cargo build -p host-core            # or set PI_DESKTOP_HOST_BIN
 pnpm test:e2e:plugin-ui-slots
+node scripts/e2e-plugin-ui-slots.mjs --enhancements
+node scripts/e2e-plugin-ui-slots.mjs --enhancements --memory-off
 ```
+
+The `--enhancements` variant loads bundled Official Enhancements instead of
+the lab. It checks policy and scoped recall through the real agent and plugin
+processes, then exercises three suggestions, session restoration, regeneration
+and draft-only acceptance using trusted clicks in the left Composer slot.
+Add `--memory-off` to keep the same stored fact but verify that neither the
+policy nor the tool is available to the model, even after tool discovery.
 
 | File | Role |
 | --- | --- |
@@ -18,6 +27,7 @@ pnpm test:e2e:plugin-ui-slots
 | `seed.mjs` | Provider row for the stub and `plugins.loadDev` of a copy of the lab, through host-core JSON-RPC |
 | `clients.mjs` | MCP control client (sessions, prompts, turn status) and a CDP renderer client, with trusted mouse and text input |
 | `drive.mjs` | The scenarios and their checks |
+| `enhancements.mjs` | Isolated memory and suggestion fixture, model responses and slot journey |
 | `composer-draft.mjs` | The composer draft, `#` trigger and attachment scenarios |
 | `drive-demand.mjs` | Enables a copy of `examples/plugins/code-review` and exercises its host command, first query, draft insertion, pane switching and disposal |
 
