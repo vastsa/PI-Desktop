@@ -913,7 +913,7 @@ invalid identity metadata and absent-plugin fallback.
 
 - **Host and coordinator**: run `node scripts/e2e-builtin-overrides.mjs` with an
   isolated scratch root and candidate Host. Check one catalog entry, a two-round
-  legacy Goal, a fresh 20-round shipped Goal, then a new two-round legacy Goal.
+  legacy Goal, a fresh 20-round shipped Goal, then the restored two-round limit.
   Neither switch rewrites a live snapshot or the file. A waiting composed Plan
   keeps its claim path. A versioned Agent cannot replace the shipped definition.
 - **Desktop**: run `node scripts/e2e-composed-plan-queue.mjs` with the binaries
@@ -922,6 +922,13 @@ invalid identity metadata and absent-plugin fallback.
   Run `mode-definitions-user-path.test.mjs` for Settings, including Compare,
   confirmation, restoration, invalid legacy files and no reminder on clean profiles.
   `builtin-source-selection.test.mjs` covers stale fingerprints and disabled IDs.
+- **Cold-start tool restoration**: in the fixed-declaration runtime fixture,
+  activate one deferred tool and leave a second inactive. Restart with the same
+  Plan availability, using both full history and a checkpoint. Only the first
+  tool may execute. Repeat with Plan unavailable throughout, then change its
+  availability across restart and verify that the old activation no longer
+  admits a call. See `fixed-tool-runtime.test.ts` and
+  `system-transcript-runtime.test.ts` in `packages/agent-runtime/src`.
 - **Visual comparison**: in isolated profiles with the same legacy Goal and
   checklist, submit a Plan for review. At 1280 × 840 compare Settings → Modes,
   pending approval and the expanded TaskDock. At 780 × 820 check that approval,

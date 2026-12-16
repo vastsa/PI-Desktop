@@ -1835,6 +1835,14 @@ unknown-version and mismatched activation state fail closed. A catalog/schema,
 mode, account, model or route change creates a new epoch and requires new
 activation. Removal immediately removes the tool from executable registration.
 
+On a cold start the initial Agent catalog is provisional until the Host reports
+whether this turn can enter Plan. If the first negotiation changes that catalog,
+check the saved activation against the resulting fingerprint before the first
+model request. For example, when Plan was unavailable both before and after a
+restart, the provisional entry must not erase an otherwise matching activation.
+If the negotiated catalog differs from the saved one, the mismatch rule above
+still applies. Later revocation is not a cold start.
+
 If the full catalog exceeds 128 functions or its prompt/schema estimate cannot
 leave the normal retained-tail budget below the compaction threshold, retain
 on-demand declarations and emit a diagnostic explaining that ToolSearch cache
