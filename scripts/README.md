@@ -122,6 +122,29 @@ the Pi execution file; only the stage report is uploaded, not the event log.
 Run `node --test scripts/pi-pr-review.test.mjs` to test the gate, repository
 queries and publication with local fixtures and no provider credentials.
 
+`pi-review-budget.mjs` uses Pi's `turn_end` hook to retire `review_repo`
+before the final answer. Generic filesystem tools cannot provide the same
+pinned Git views. Use `start` and `limit` for precise windows; the default
+pages are 160 source lines, 20 search hits or 80 diff lines. Inspect the
+folded usage section for actual turns, tool calls and partial counts. If
+an inspection fails, use **Re-run failed jobs** on the original run while
+its one-day artifacts are available, rather than rerunning all inspections.
+
+For budget comparisons, replay the same ordered `tool_execution_start`
+arguments against the same two Git objects. Compare tool output bytes,
+distinct files read and whether the originally cited head lines were in the
+returned read windows. Keep parallel calls in their original turn. These
+measure retrieval, not model quality, billed tokens or provider latency.
+
+For example, the #2732 replay used the 898 recoverable queries from run
+`49804368043` at base `a3490a444025` and head `5104d867c982`. The original
+windows returned 5,294,487 bytes across 118 distinct files read. The large
+budget returned 2,365,039 bytes in 523 queries across 98 files. Across the
+four inspections it still reached all 13 cited source locations in comment
+`7772420801`; applying the shorter 32-turn budget to every inspector with
+the same new windows reached only 10. This is a replay of fixed queries,
+not a live comparison of the resulting findings.
+
 For a PR with a supported visible control, `pi-ui-paths.cjs` supplies the same
 `PI_UI_TARGETS` JSON to both isolated `pi-ui-capture.mjs` runs and the offline
 comparison job. `node scripts/pi-ui-demo.mjs <root> <surface> <base-sha> <head-sha>`

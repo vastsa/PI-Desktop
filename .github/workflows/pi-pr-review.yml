@@ -30,6 +30,7 @@ jobs:
       incomplete: ${{ steps.gate.outputs.incomplete }}
       ci: ${{ steps.gate.outputs.ci }}
       stages: ${{ steps.gate.outputs.stages }}
+      size: ${{ steps.gate.outputs.size }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,9 +58,10 @@ jobs:
         stage: ${{ fromJSON(needs.gate.outputs.stages || '[]') }}
     name: Pi · ${{ matrix.stage }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
       STAGE: ${{ matrix.stage }}
+      REVIEW_SIZE: ${{ needs.gate.outputs.size }}
       REVIEW_BASE: ${{ needs.gate.outputs.base }}
       REVIEW_HEAD: ${{ github.event.workflow_run.head_sha }}
     steps:
@@ -85,7 +87,9 @@ jobs:
           script: await require('./scripts/pi-review-report.cjs').prepareStage(core, process.env.STAGE, process.env.RUNNER_TEMP)
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
         id: pi
+        timeout-minutes: 50
         with:
+          max_turns: ${{ steps.model.outputs.max_turns }}
           provider: ${{ steps.model.outputs.provider }}
           model: ${{ steps.model.outputs.model }}
           thinking: ${{ steps.model.outputs.thinking }}
@@ -100,11 +104,14 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/github-script@v8
         env:
+          STARTED_AT: ${{ steps.model.outputs.started_at }}
           CONCLUSION: ${{ steps.pi.outputs.conclusion }}
           EXECUTION_FILE: ${{ steps.pi.outputs.execution_file }}
           USAGE: ${{ steps.pi.outputs.usage }}
         with:
-          script: await require('./scripts/pi-review-report.cjs').saveStage(process.env)
+          script: |
+            const completed = await require('./scripts/pi-review-report.cjs').saveStage(process.env)
+            if (!completed) core.setFailed('Incomplete inspection. Re-run failed jobs to retry this stage.')
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -143,6 +150,8 @@ jobs:
             await require('./scripts/pi-review-report.cjs').prepareSummary(core, path)
       - uses: Tioit-Wang/pi-agent-action/base-action@v1
         id: pi
+        if: steps.model.outputs.has_reports == 'true'
+        timeout-minutes: 12
         with:
           provider: ${{ steps.model.outputs.provider }}
           model: ${{ steps.model.outputs.model }}
