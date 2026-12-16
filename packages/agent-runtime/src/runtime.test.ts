@@ -208,7 +208,7 @@ function createRuntime(
     codemodeEnabled: boolean;
     turnId: string;
     host: { call: ReturnType<typeof vi.fn>; onNotification?: ReturnType<typeof vi.fn> };
-    onEvent: (envelope: unknown) => void;
+    onEvent: (envelope: AgentEventEnvelope) => void;
   }> = {},
 ) {
   return new DesktopAgentRuntime({
@@ -306,6 +306,121 @@ it("refreshes the staged objective before reading file references for the same p
   } finally {
     await runtime.dispose();
   }
+});
+
+describe("composed stage reply fallback", () => {
+  it.each([
+    { label: "accepted", outcomes: [{ status: "finished" }], expected: ["Accepted stage result"] },
+    { label: "already visible", outcomes: [{ status: "finished" }], visible: "Existing reply", expected: ["Existing reply"] },
+    { label: "no reply, with hidden handoff", outcomes: [{ status: "finished" }], disabled: true, visible: "Private handoff text", expected: [] },
+    { label: "no reply, no fallback", outcomes: [{ status: "finished" }], disabled: true, expected: [] },
+    { label: "no reply, pending artifact approval", outcomes: [{ status: "awaiting_approval",
+      run: { id: "run-1", workflowDecision: { kind: "approval", artifactId: "proposal", artifactRevision: 1 } } }],
+      disabled: true, visible: "Private draft text", expected: [] },
+    { label: "unmet check before genuine approval", outcomes: [{ status: "awaiting_approval", run: { id: "run-1",
+      lastError: "Earlier check unmet", workflowDecision: { kind: "approval", artifactId: "proposal", artifactRevision: 1 } } }],
+      expected: [] },
+    { label: "no reply, user question remains visible", outcomes: [{ status: "finished" }], disabled: true, ask: true,
+      visible: "Private text before question", expected: [] },
+    { label: "no reply, transport error remains visible", outcomes: [new Error("Completion transport failed")], disabled: true,
+      visible: "Private failed text", expected: [], error: true },
+    { label: "awaiting approval", outcomes: [{ status: "awaiting_approval" }], expected: ["Accepted stage result"] },
+    { label: "blocked", outcomes: [{ status: "blocked", message: "Blocked" }], expected: [] },
+    { label: "unmet branch", outcomes: [{ status: "goto", nextStageId: "work", message: "Evidence missing" }], expected: [] },
+    { label: "unmet branch finishes", outcomes: [{ status: "finished", unmetReason: "Evidence missing" }], expected: [] },
+    { label: "unmet branch waits for start", outcomes: [{ status: "awaiting_approval", unmetReason: "Evidence missing" }], expected: [] },
+    { label: "RPC error", outcomes: [new Error("Completion transport failed")], expected: [], error: true },
+    {
+      label: "correctable failure",
+      outcomes: [{ status: "failed", gateIndex: 0, message: "Evidence missing", retriesLeft: 1 }, { status: "finished" }],
+      expected: ["Accepted stage result"],
+    },
+  ])("uses only the accepted summary when $label", async ({ outcomes, visible, disabled, expected, error, ask }) => {
+    const approval = outcomes.some((outcome) => "run" in outcome && outcome.run?.workflowDecision?.kind === "approval");
+    const { parseModeBundle, readModeBundleReferences } = await import("./mode-definitions-bundle.js");
+    const bundle = readModeBundleReferences([
+      "version: 1", "id: custom-workflow", "ui: {icon: terminal}", "entry: work",
+      ...(approval ? ["artifacts: {proposal: {storage: snapshot}}"] : []), "stages:", "  work:",
+      "    permission: work", "    prompt: Do the work.",
+      `    output: [history${disabled ? "" : ", reply"}${approval ? ", 'artifact:proposal'" : ""}]`,
+      ...(approval ? ["    gates: [{approve: proposal}]"] : []),
+    ].join("\n"));
+    if (!bundle.ok) throw new Error(bundle.errors.join("\n"));
+    const parsed = parseModeBundle({ ...bundle, source: "user", prompt: undefined, subagents: [] });
+    if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+    const pendingOutcomes = [...outcomes];
+    const call = vi.fn(async (method: string) => {
+      if (method !== "modes.completeStage") return undefined;
+      const next = pendingOutcomes.shift();
+      if (!next) throw new Error("Unexpected completion call");
+      if (next instanceof Error) throw next;
+      return { run: { id: "run-1" }, ...next };
+    });
+    const onEvent = vi.fn<(envelope: AgentEventEnvelope) => void>(({ event }) => {
+      if (event.type === "asktool_request") runtime.resolveAskTool({ requestId: event.request.requestId,
+        sessionId: event.request.sessionId, answers: [["Continue"]] });
+    });
+    const runtime = createRuntime({ host: { call }, onEvent });
+    runtime.setMode(parsed.definition.id, parsed.definition);
+    const internal = runtime as unknown as { models: Pick<Models, "streamSimple">; agent: Agent; fullEntries: unknown[] };
+    const streamSimple = vi.fn(() => {
+      const request = streamSimple.mock.calls.length;
+      const content: AssistantMessage["content"] = [
+        ...(visible ? [{ type: "text" as const, text: visible }] : []),
+        ...(ask && request === 1 ? [ { type: "toolCall" as const, id: "ask-question", name: "asktool", arguments: {
+          questions: [{ question: "May this procedure continue?", options: ["Continue"] }],
+        } }] : [{ type: "toolCall" as const, id: `complete-${request}`, name: "CompleteStage", arguments: {
+          summary: request < outcomes.length ? "Unaccepted stage result" : "Accepted stage result",
+          ...(approval ? { artifacts: { proposal: "# Plan\n" } } : {}),
+        } }]),
+      ];
+      const message = assistantMessage({ content, stopReason: "toolUse" }) as AssistantMessage;
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: { ...message, content: [] } });
+      if (visible) stream.push({ type: "text_delta", contentIndex: 0, delta: visible, partial: message });
+      stream.push({ type: "done", reason: "toolUse", message });
+      stream.end(message);
+      return stream;
+    });
+    internal.models = { streamSimple };
+    try {
+      await runtime.prompt({ text: "Do the work", modeTurn: {
+        runId: "run-1", stageId: "work", origin: "user", enteredStage: true,
+        input: "Do the work", artifactPaths: {}, workflowInputs: { request: "Do the work" },
+      } }, "prompt-1", "turn-1");
+      const events = onEvent.mock.calls.map(([envelope]) => envelope.event);
+      const replies = events.flatMap((event) => event.type === "message_end" && event.message.role === "assistant" && event.message.content
+        ? [event.message.content] : []);
+      expect(replies).toEqual(expected);
+      expect(streamSimple).toHaveBeenCalledTimes(outcomes.length + Number(Boolean(ask)));
+      expect(pendingOutcomes).toEqual([]);
+      expect(events.some((event) => event.type === "error")).toBe(Boolean(error));
+      const finished = events.find((event) => event.type === "agent_end");
+      expect(finished?.workflowHandoff).toBe(error ? undefined : visible);
+      if (disabled) {
+        const messages = events.filter((event) => event.type === "message_start" || event.type === "message_update" || event.type === "message_end");
+        expect(JSON.stringify(messages)).not.toContain("Accepted stage result");
+        if (visible) {
+          expect(JSON.stringify(messages)).not.toContain(visible);
+          expect(JSON.stringify(internal.agent.state.messages)).not.toContain(visible);
+          expect(JSON.stringify(internal.fullEntries)).not.toContain(visible);
+        }
+        if (!error) expect(events.some((event) => event.type === "usage")).toBe(true);
+      }
+      if (ask) expect(events.find((event) => event.type === "asktool_request")?.request.questions[0].question).toBe("May this procedure continue?");
+      if (approval) {
+        expect(events.find((event) => event.type === "tool_end")).toMatchObject({ result: { content: [{
+          type: "text", text: expect.stringContaining("awaits the user's artifact approval"),
+        }] } });
+      }
+      if (expected.length) {
+        expect(events.findIndex((event) => event.type === "message_end" && event.message.content === expected[0]))
+          .toBeLessThan(events.findIndex((event) => event.type === "agent_end"));
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });
 
 it.each([
@@ -5093,6 +5208,50 @@ describe("DesktopAgentRuntime plan transitions", () => {
       }
     },
   );
+
+  it.each([true, false])("enters a composed Plan within the same turn when available: %s", async (enabled) => {
+    const { composedBuiltin } = await import("./builtin-composed-modes.js");
+    const plan = composedBuiltin("plan").definition;
+    const host = { call: vi.fn(async (method: string, _params: unknown) => {
+      if (method === "plans.entryAvailable") return { enabled };
+      if (method === "modes.enterPlan") return {
+        claimed: true, enteredStage: true, definition: plan,
+        run: { id: "plan-run", modeId: "plan", stageId: "draft", activeTurnId: "chat-turn",
+          input: "Draft the migration", artifactPaths: {}, roundsCompleted: 0, tokensUsed: 0,
+          maxTurns: null, maxTokens: null },
+        workflowInputs: { objective: "Draft the migration" },
+      };
+      return {};
+    }) };
+    const runtime = createRuntime({ host });
+    runtime.setMode("agent", composedBuiltin("agent").definition);
+    const { agent } = runtime as unknown as { agent: Agent };
+    const tools = () => agent.state.tools.map(({ name }) => name);
+    const prompt = vi.spyOn(agent, "prompt").mockImplementationOnce(async () => {
+      const enter = agent.state.tools.find(({ name }) => name === "EnterPlanMode");
+      expect(Boolean(enter)).toBe(enabled);
+      if (!enabled || !enter) return;
+      await enter.execute("enter", { objective: "Draft the migration" });
+      expect(runtime.getMode()).toBe("plan");
+      expect(tools()).toContain("CompleteStage");
+      expect(tools()).toContain("Read");
+      expect(tools()).toContain("asktool");
+      expect(tools()).not.toContain("Bash");
+      expect(tools()).not.toContain("Write");
+      expect(tools()).not.toContain("SubmitPlan");
+    });
+    try {
+      await runtime.prompt({ text: "Original request", modeTurn: { runId: "agent-run", stageId: "work",
+        origin: "user", enteredStage: true, input: "Original request", artifactPaths: {} } }, "user", "chat-turn");
+      expect(prompt).toHaveBeenCalledOnce();
+      if (enabled) expect(host.call).toHaveBeenCalledWith("modes.enterPlan", expect.objectContaining({
+        sessionId: "session-1", turnId: "chat-turn", runId: "agent-run", objective: "Draft the migration",
+      }));
+      else expect(host.call.mock.calls.some(([method]) => method === "modes.enterPlan" || method === "plans.enter")).toBe(false);
+    } finally {
+      await runtime.dispose();
+    }
+  });
 
   it("guards transition batches and terminates after durable plan submission", async () => {
     const host = { call: vi.fn() };

@@ -12,6 +12,7 @@ import { AgentHost } from "./agent-host.js";
 import type { ApprovalPort, PendingToolRequest } from "./approvals.js";
 import {
   MemoryQueueStore,
+  QUEUED_MODE_INTERLUDE,
   TRUSTED_MODE_ORIGIN,
   TRUSTED_BACKGROUND_CONTINUATION,
   type Clock,
@@ -47,6 +48,7 @@ class FakeRuntime implements RuntimePort {
   inputs: AskToolResolution[] = [];
   private counter = 0;
   promptOverride?: (request: TurnStartRequest) => Promise<{ turnId: string }>;
+  queuedTurnDisposition?: RuntimePort["queuedTurnDisposition"];
   failNext = false;
   /** When true, `steer` refuses so the promoted block must fall back. */
   refuseSteers = false;
@@ -866,6 +868,62 @@ describe("AgentHost turns", () => {
     expect(host.activeRuntimeTurnId("s1", controller.subject)).toBeDefined();
     expect(host.activeRuntimeTurnId("s1", controller.subject)).not.toBe("turn_restored");
     expect(host.activeRuntimeTurnId("s1", owner.subject)).toBeUndefined();
+  });
+
+  it("only releases recovered Desktop prompts ahead of a trusted approval continuation", async () => {
+    const store = new MemoryQueueStore();
+    const recovered = { id: "recovered", sessionId: "s1", principalSubject: owner.subject, content: "recovered question",
+      inputHash: "hash", effectivePermissionMode: "ask" as const, createdAt: 1 };
+    await store.push(recovered);
+    await store.push({ ...recovered, id: "goal", startGoal: true, createdAt: 2 });
+    await store.push({ ...recovered, id: "other", sessionId: "s2" });
+    const { host, runtime } = build({ queueStore: store });
+    await host.start();
+    runtime.queuedTurnDisposition = async (record) => record.startGoal ? "hold" : "interlude";
+    const stage = { sessionId: "s1", afterQueuedInterlude: true, input: { text: "stage" }, context: { requestId: "stage" } };
+
+    host.kick("s1");
+    await host.startTurn(owner, { ...stage, [TRUSTED_MODE_ORIGIN]: "host" });
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["stage"]);
+    expect((await store.listAll("s1")).map((row) => row.id)).toEqual(["recovered", "goal"]);
+    host.endTurn("s1", "rt_1", "completed");
+
+    await expect(host.startTurn(owner, { ...stage, [TRUSTED_MODE_ORIGIN]: "approval" })).rejects.toMatchObject({ code: "AGENT_BUSY" });
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["stage", "recovered question"]);
+    expect(runtime.prompts[1]?.[QUEUED_MODE_INTERLUDE]).toBe(true);
+    host.endTurn("s1", "rt_2", "completed");
+    const continuation = await host.startTurn(owner, { ...stage, [TRUSTED_MODE_ORIGIN]: "approval" });
+    expect(continuation.turn.status).toBe("running");
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["stage", "recovered question", "stage"]);
+    expect((await store.listAll()).map((row) => row.id).sort()).toEqual(["goal", "other"]);
+
+    runtime.queuedTurnDisposition = async () => "dispatch";
+    host.endTurn("s1", "rt_3", "completed");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(runtime.prompts).toHaveLength(3);
+    expect(host.queueEntries("s1").map(({ turn }) => turn.id)).toEqual(["goal"]);
+  });
+
+  it("an explicit terminal decision wakes recovered ordinary input only in its session and respects hold", async () => {
+    const store = new MemoryQueueStore();
+    const recovered = { id: "recovered", sessionId: "s1", principalSubject: owner.subject, content: "recovered question",
+      inputHash: "hash", effectivePermissionMode: "ask" as const, createdAt: 1 };
+    await store.push(recovered);
+    await store.push({ ...recovered, id: "other", sessionId: "s2" });
+    const { host, runtime } = build({ queueStore: store });
+    await host.start();
+    let waiting = true;
+    runtime.queuedTurnDisposition = async () => waiting ? "hold" : "dispatch";
+    host.kick("s1", true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(runtime.prompts).toEqual([]);
+    expect((await store.listAll()).map((row) => row.id).sort()).toEqual(["other", "recovered"]);
+
+    waiting = false;
+    host.kick("s1");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["recovered question"]);
+    expect((await store.listAll()).map((row) => row.id)).toEqual(["other"]);
   });
 
   it("reconciles a restored Live queue entry without releasing its held state", async () => {

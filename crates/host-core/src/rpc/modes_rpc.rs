@@ -53,9 +53,7 @@ pub(super) async fn notify(tx: &mpsc::UnboundedSender<String>, run: &ModeRun) {
     .await;
 }
 
-/// Local workspace root the run's artifacts live under. Staged runs are not
-/// supported on remote workspaces in v1.
-fn local_workspace(st: &AppState, session_id: &str) -> Result<PathBuf, JsonRpcError> {
+fn require_local(st: &AppState, session_id: &str) -> Result<(), JsonRpcError> {
     if remote_tools::session_remote_workspace_optional(st, session_id)?.is_some() {
         return Err(rpc_err(
             1002,
@@ -63,6 +61,12 @@ fn local_workspace(st: &AppState, session_id: &str) -> Result<PathBuf, JsonRpcEr
             "MODE_REMOTE_UNSUPPORTED",
         ));
     }
+    Ok(())
+}
+
+/// Local workspace root for methods that access run artifacts.
+fn local_workspace(st: &AppState, session_id: &str) -> Result<PathBuf, JsonRpcError> {
+    require_local(st, session_id)?;
     resolve_tool_workspace(st, session_id)?
         .map(PathBuf::from)
         .ok_or_else(|| rpc_err(1002, "session has no workspace", "MODE_REMOTE_UNSUPPORTED"))
@@ -80,7 +84,40 @@ pub(super) async fn handle(
         "modes.get" => {
             let p: SessionParams = parse(params)?;
             let run = mode_runs::open_run(&st.db, &p.session_id).map_err(error)?;
-            return Ok(json!({ "run": run_value(run.as_ref()) }));
+            let mut response = json!({ "run": run_value(run.as_ref()) });
+            if let Some(run) = &run {
+                if mode_runs::run_has_stage_transition(&st.db, run).map_err(error)? {
+                    response["hasStageTransition"] = json!(true);
+                }
+            }
+            return Ok(response);
+        }
+        "modes.listOpen" => {
+            let p: SessionParams = parse(params)?;
+            let runs = mode_runs::list_open(&st.db, &p.session_id).map_err(error)?;
+            return Ok(json!({"runs": runs.iter().map(ModeRun::wire).collect::<Vec<_>>() }));
+        }
+        "modes.enterPlan" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct EnterPlanParams {
+                session_id: String,
+                turn_id: String,
+                run_id: String,
+                objective: String,
+                mode_snapshot: Value,
+            }
+            let p: EnterPlanParams = parse(params)?;
+            let workspace = local_workspace(st, &p.session_id)?;
+            let start = mode_runs::StartParams {
+                session_id: p.session_id,
+                turn_id: p.turn_id,
+                input: p.objective.trim().into(),
+            };
+            let result =
+                mode_runs::enter_plan(&st.db, &workspace, start, &p.run_id, &p.mode_snapshot)
+                    .map_err(error)?;
+            (result.wire(), Some(result.run))
         }
         "modes.start" | "modes.startGoal" => {
             let p: mode_runs::StartParams = parse(params.clone())?;
@@ -90,6 +127,8 @@ pub(super) async fn handle(
                     .get("modeSnapshot")
                     .ok_or_else(|| error(crate::mode_runs::mode_error("MODE_SNAPSHOT_REQUIRED")))?;
                 mode_runs::start_goal(&st.db, &workspace, p, value)
+            } else if let Some(value) = params.get("modeSnapshot") {
+                mode_runs::start_builtin(&st.db, &workspace, p, value)
             } else {
                 mode_runs::start(&st.db, &workspace, p)
             }
@@ -100,6 +139,14 @@ pub(super) async fn handle(
             let p: SessionParams = parse(params)?;
             mode_runs::reset_goal_input(&st.db, &p.session_id).map_err(error)?;
             return Ok(json!({ "ok": true }));
+        }
+        "modes.due" => {
+            let runs = mode_runs::deferred::due_runs(&st.db).map_err(error)?;
+            return Ok(json!({"runs": runs}));
+        }
+        "modes.claimDue" => {
+            let result = mode_runs::claim_deferred_turn(&st.db, parse(params)?).map_err(error)?;
+            (result.wire(), result.changed.then_some(result.run))
         }
         "modes.claimTurn" => {
             let result = mode_runs::claim_turn(&st.db, parse(params)?).map_err(error)?;
@@ -123,9 +170,43 @@ pub(super) async fn handle(
             let result = mode_runs::settle_turn(&st.db, parse(params)?).map_err(error)?;
             (result.wire(), result.changed.then_some(result.run))
         }
+        "modes.deferInterlude" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct InterludeBoundary {
+                session_id: String,
+                run_id: String,
+                stage_id: String,
+                expected_revision: i64,
+            }
+            let p: InterludeBoundary = parse(params)?;
+            require_local(st, &p.session_id)?;
+            let run = mode_runs::defer_interlude(
+                &st.db,
+                &p.session_id,
+                &p.run_id,
+                &p.stage_id,
+                p.expected_revision,
+            )
+            .map_err(error)?;
+            (json!({"run": run.wire(), "continue": false}), Some(run))
+        }
+        "modes.interruptStage" => {
+            let p: mode_runs::InterruptStageParams = parse(params)?;
+            require_local(st, &p.session_id)?;
+            let result = mode_runs::interrupt_stage(&st.db, p).map_err(error)?;
+            let mut response = result.wire();
+            response["changed"] = json!(result.changed);
+            (response, result.changed.then_some(result.run))
+        }
         "modes.control" => {
             let result = mode_runs::control(&st.db, parse(params)?).map_err(error)?;
             (result.wire(), result.changed.then_some(result.run))
+        }
+        "modes.initializeGoalAcceptance" => {
+            let run =
+                mode_runs::goal_acceptance::initialize(&st.db, parse(params)?).map_err(error)?;
+            (json!({"run": run.wire()}), Some(run))
         }
         "modes.update" => {
             let result = mode_runs::update(&st.db, parse(params)?).map_err(error)?;
@@ -134,6 +215,21 @@ pub(super) async fn handle(
         "modes.settleReturn" => {
             let result = mode_runs::settle_return(&st.db, parse(params)?).map_err(error)?;
             return Ok(result.wire());
+        }
+        "modes.reviewArtifact" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ReviewParams {
+                session_id: String,
+                run_id: String,
+                artifact_revision: i64,
+            }
+            let p: ReviewParams = parse(params)?;
+            local_workspace(st, &p.session_id)?;
+            let artifact =
+                mode_runs::review_artifact(&st.db, &p.session_id, &p.run_id, p.artifact_revision)
+                    .map_err(error)?;
+            return Ok(json!({ "artifact": artifact }));
         }
         "modes.resolve" => {
             let result = mode_runs::resolve(&st.db, parse(params)?).map_err(error)?;
@@ -274,3 +370,68 @@ pub(super) async fn record_gate_call(
 #[cfg(test)]
 #[path = "modes_rpc_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stage_interrupt_rpc_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stage_interrupt_wires_the_exact_claim_and_only_notifies_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::open(dir.path()).unwrap();
+        app.handshook = true;
+        let session = crate::sessions::create_session(
+            &app.db,
+            None,
+            Some("agent".into()),
+            None,
+            None,
+            Some(dir.path().to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(app));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let call = |method: &'static str, params| {
+            super::super::handle_request(state.clone(), method, params, tx.clone())
+        };
+        let mut recipe: Value = serde_json::from_str(include_str!(
+            "../../../../packages/agent-runtime/test/fixtures/composed-plan-snapshot.json"
+        ))
+        .unwrap();
+        for stage in recipe["stages"].as_array_mut().unwrap() {
+            stage["composition"]["onInterrupt"] = json!("pause");
+        }
+        call(
+            "session.configure",
+            json!({"id": session.id, "mode": recipe["id"], "modeSnapshot": recipe}),
+        )
+        .await
+        .unwrap();
+        let started = call(
+            "modes.start",
+            json!({"sessionId": session.id, "turnId": "draft", "input": "Write a proposal"}),
+        )
+        .await
+        .unwrap();
+        while rx.try_recv().is_ok() {}
+
+        let mut request = json!({
+            "sessionId": session.id, "runId": started["run"]["id"], "stageId": "draft",
+            "expectedRevision": started["run"]["revision"], "turnId": "draft"
+        });
+        let result = call("modes.interruptStage", request.clone()).await.unwrap();
+        assert_eq!(result["continue"], false);
+        assert_eq!(result["changed"], true);
+        assert_eq!(result["interruptTurnId"], "draft");
+        assert_eq!(result["run"]["state"], "paused");
+        let event: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(event["method"], "modes.changed");
+        assert_eq!(event["params"]["run"], result["run"]);
+
+        request["expectedRevision"] = result["run"]["revision"].clone();
+        let no_change = call("modes.interruptStage", request).await.unwrap();
+        assert_eq!(no_change["changed"], false);
+        assert_eq!(no_change["run"], result["run"]);
+        assert!(rx.try_recv().is_err());
+    }
+}

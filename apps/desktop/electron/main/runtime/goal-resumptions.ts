@@ -49,13 +49,16 @@ export function createGoalResumptions(options: {
   getHost: () => Host | null;
   /** Starts a Host-origin turn through the Agent Host admission. */
   startContinuation: (sessionId: string) => Promise<unknown>;
+  startDeferredContinuation?: (sessionId: string, resume: { runId: string; expectedRevision: number }) => Promise<unknown>;
   report: (error: unknown) => void;
   isQuitting: () => boolean;
 }): GoalResumptions {
   const inFlight = new Set<string>();
 
-  async function resume(host: Host, sessionId: string): Promise<void> {
+  async function resume(host: Host, sessionId: string, lastRunId?: string | null): Promise<void> {
     const { run } = await host.call<ModeRunResult>("modes.get", { sessionId });
+    // A v2 run has no session Goal. Never apply a legacy appointment to it.
+    if (run?.composition || (lastRunId && run && run.id !== lastRunId)) return;
     if (!run || run.modeId !== GOAL_MODE_ID) {
       throw failure("MODE_RUN_NOT_FOUND", "the session has no open goal run");
     }
@@ -87,13 +90,25 @@ export function createGoalResumptions(options: {
       if (options.isQuitting()) return;
       const host = options.getHost();
       if (!host) return;
+      if (options.startDeferredContinuation) {
+        const { runs } = await host.call<{ runs: Array<{ sessionId: string; runId: string; expectedRevision: number }> }>("modes.due");
+        for (const { sessionId, runId, expectedRevision } of runs) {
+          if (options.isQuitting() || options.getHost() !== host) return;
+          try {
+            await options.startDeferredContinuation(sessionId, { runId, expectedRevision });
+          } catch (error) {
+            const code = errorCode(error);
+            if (!RETRIABLE_ERRORS.has(code ?? "") && code !== "AGENT_BUSY" && code !== "MODE_CONTINUATION_SKIPPED") options.report(error);
+          }
+        }
+      }
       const { goals } = await host.call<GoalDueResult>("goals.due");
       for (const goal of goals ?? []) {
         if (options.isQuitting() || options.getHost() !== host) return;
         if (inFlight.has(goal.sessionId)) continue;
         inFlight.add(goal.sessionId);
         try {
-          await resume(host, goal.sessionId);
+          await resume(host, goal.sessionId, goal.lastRunId);
         } catch (error) {
           options.report(error);
           if (RETRIABLE_ERRORS.has(errorCode(error) ?? "")) {

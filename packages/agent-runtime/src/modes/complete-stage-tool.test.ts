@@ -23,13 +23,14 @@ type Harness = {
   gates: ModeGateCommand[];
   endTurn: ReturnType<typeof vi.fn>;
   failTurn: ReturnType<typeof vi.fn>;
+  acceptSummary: ReturnType<typeof vi.fn>;
   tool: ReturnType<typeof createCompleteStageTool>;
 };
 
 /** Host mock at the RPC boundary: scripted answers per `modes.*` method. */
 function harness(
   answers: Record<string, unknown[]>,
-  options: { claimed?: boolean; gate?: (request: ModeGateCommand) => Promise<ModeGateRunResult> } = {},
+  options: { claimed?: boolean; gate?: (request: ModeGateCommand) => Promise<ModeGateRunResult>; outputArtifacts?: string[] } = {},
 ): Harness {
   const queues = Object.fromEntries(Object.entries(answers).map(([method, list]) => [method, [...list]]));
   const host = {
@@ -43,18 +44,20 @@ function harness(
   const gates: ModeGateCommand[] = [];
   const endTurn = vi.fn();
   const failTurn = vi.fn();
+  const acceptSummary = vi.fn();
   const tool = createCompleteStageTool({
     host: host as never,
     sessionId: "session-1",
-    context: () => (options.claimed === false ? undefined : { turnId: "turn-1", modeTurn: TURN }),
+    context: () => (options.claimed === false ? undefined : { turnId: "turn-1", modeTurn: TURN, outputArtifacts: options.outputArtifacts }),
     runGateCommand: async (request) => {
       gates.push(request);
       return options.gate ? options.gate(request) : { isError: false, text: "ok" };
     },
+    acceptSummary,
     endTurn,
     failTurn,
   });
-  return { host, gates, endTurn, failTurn, tool };
+  return { host, gates, acceptSummary, endTurn, failTurn, tool };
 }
 
 function text(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -75,6 +78,29 @@ describe("CompleteStage", () => {
       input: TURN.input,
     });
     expect(endTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits multiple declared artifacts in one call and rejects any undeclared entry first", async () => {
+    const { host, tool, endTurn } = harness({ "modes.completeStage": [{ status: "finished", run: RUN }] },
+      { outputArtifacts: ["report", "evidence"] });
+    const artifacts = { report: "Complete report\n", evidence: "Evidence\r\n" };
+    const rejected = await tool.execute("call-1", { summary: "Done", artifacts: { ...artifacts, other: "ungranted" } });
+    expect(text(rejected)).toContain('Artifact "other" is not a declared output');
+    expect(host.call).not.toHaveBeenCalled();
+    expect(endTurn).not.toHaveBeenCalled();
+    await tool.execute("call-2", { summary: "Done", artifacts });
+    expect(host.call).toHaveBeenCalledExactlyOnceWith("modes.completeStage", {
+      sessionId: "session-1", runId: "run-1", turnId: "turn-1", input: TURN.input, summary: "Done", artifacts,
+    });
+  });
+
+  it("does not run a shell gate returned for a new composition", async () => {
+    const { tool, gates, failTurn } = harness({ "modes.completeStage": [{ status: "run", gateIndex: 0,
+      command: "npm test", timeoutMinutes: 1, run: RUN }] }, { outputArtifacts: [] });
+    const denied = await tool.execute("call-1", { summary: "Done" });
+    expect(text(denied)).toContain("A composed stage cannot run a shell gate");
+    expect(gates).toEqual([]);
+    expect(failTurn).toHaveBeenCalledOnce();
   });
 
   it("ends the turn when the user edited the objective after the turn started", async () => {
@@ -231,7 +257,7 @@ describe("CompleteStage", () => {
     { status: "failed", gateIndex: 0, message: "Not ready", retriesLeft: 1, run: RUN },
   ])("ignores a stale %s outcome without running gates or ending a newer turn", async (outcome) => {
     const options = { claimed: true };
-    const { host, tool, gates, failTurn, endTurn } = harness({}, options);
+    const { host, tool, gates, acceptSummary, failTurn, endTurn } = harness({}, options);
     host.call.mockImplementation(async () => {
       options.claimed = false;
       return outcome;
@@ -239,7 +265,20 @@ describe("CompleteStage", () => {
     const result = await tool.execute("call-1", { summary: "Done" }) as { isError?: boolean };
     expect(result.isError).toBe(true);
     expect(gates).toEqual([]);
+    expect(acceptSummary).not.toHaveBeenCalled();
     expect(failTurn).not.toHaveBeenCalled();
+    expect(endTurn).not.toHaveBeenCalled();
+  });
+
+  it("does not publish a successful summary received after cancellation", async () => {
+    const controller = new AbortController();
+    const { host, tool, acceptSummary, endTurn } = harness({});
+    host.call.mockImplementation(async () => {
+      controller.abort();
+      return { status: "finished", run: RUN };
+    });
+    await expect(tool.execute("call-1", { summary: "Done" }, controller.signal)).rejects.toMatchObject({ errorCode: "TOOL_ABORTED" });
+    expect(acceptSummary).not.toHaveBeenCalled();
     expect(endTurn).not.toHaveBeenCalled();
   });
 

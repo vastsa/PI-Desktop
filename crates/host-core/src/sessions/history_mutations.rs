@@ -39,6 +39,19 @@ pub fn running_turn(db: &Database, session_id: &str) -> Result<bool> {
     )?)
 }
 
+// Called under the same Host RPC lock as workflow transitions. Reject before
+// any history write without changing or consuming the pending decision.
+pub(super) fn gate_workflow_history_mutation(db: &Database, session_id: &str) -> Result<()> {
+    if crate::mode_runs::open_run(db, session_id)?
+        .is_some_and(|run| run.workflow_decision.is_some())
+    {
+        return Err(anyhow!(
+            "MODE_CLAIM_REJECTED: resolve the pending workflow decision before changing message history"
+        ));
+    }
+    Ok(())
+}
+
 fn message_turn(db: &Database, session_id: &str, message_id: &str) -> Result<Option<String>> {
     Ok(db
         .conn()
@@ -77,6 +90,7 @@ pub fn delete_message(
             "TURN_RUNNING: cannot delete messages during a running turn"
         ));
     }
+    gate_workflow_history_mutation(db, session_id)?;
     let end = if messages[start].role == "user" {
         messages[start + 1..]
             .iter()
@@ -212,6 +226,7 @@ pub fn retract_pending_prompt(
             return Ok(not_retracted("reply_started"));
         }
     }
+    gate_workflow_history_mutation(db, session_id)?;
     rewrite_transcript(db, session_id, &messages[..start], &[])?;
     if inflight.is_some() {
         transcripts::remove_inflight(db.data_dir(), session_id)?;

@@ -20,6 +20,7 @@ const { createSessionCoordination } = await import(
 const { createAgentHostBridge } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
+const { isQueuedPlanInterlude } = await import("../electron/main/runtime/mode-runs.ts");
 const { IPC } = await import("@pi-desktop/shared");
 
 function deferred() {
@@ -35,7 +36,7 @@ function deferred() {
 const SESSION = "s1";
 const FIRST_TURN = "initial";
 
-function fixture({ onTurnEnded } = {}) {
+function fixture({ onTurnEnded, readSession = () => ({}), ...bridgeOptions } = {}) {
   const activeTurns = new Map([[SESSION, FIRST_TURN]]);
   const persistedQueue = new Map();
   const prompts = [];
@@ -56,7 +57,7 @@ function fixture({ onTurnEnded } = {}) {
     isAvailable: () => true,
     async call(method, params) {
       if (method === "session.get") {
-        return { session: { id: params.id, permissionMode: "ask" } };
+        return { session: { id: params.id, permissionMode: "ask", ...readSession(params.id) } };
       }
       if (method === "session.queuePush") {
         const entry = { ...params, position: persistedQueue.size + 1, createdAt: new Date().toISOString() };
@@ -93,6 +94,7 @@ function fixture({ onTurnEnded } = {}) {
     // announcement has not run yet must still hold the queue.
     isSessionBusy: coordination.isSessionBusy,
     log() {},
+    ...bridgeOptions,
     async invoke(channel, [request]) {
       assert.equal(channel, IPC.invoke.agentPrompt);
       assert.equal(
@@ -132,6 +134,7 @@ function fixture({ onTurnEnded } = {}) {
     },
   });
   const planRuntime = createPlanRuntime({
+    assertModeEnabled: async () => {},
     runtimeState,
     planState: { approvedExecutionDrain: null },
     logger: { app() {} },
@@ -577,10 +580,119 @@ test("queued Goal waits for mode settlement and retains its explicit startup ide
   await setImmediate();
   assert.equal(settling, true);
   assert.equal(f.prompts.length, 0, "mode accounting still holds the queue");
+  let released = false;
+  const waiter = f.coordination.waitForTurnSettlement(SESSION, FIRST_TURN).then(() => { released = true; });
+  await setImmediate();
+  assert.equal(released, false, "a late handoff waiter must join in-flight mode accounting");
   settled.resolve();
   await pending;
+  await waiter;
   await setImmediate();
   assert.equal(f.prompts[0].startGoal, true);
+});
+
+for (const [errorCode, mode] of [
+  ["MODE_DISABLED", "disabled-recipe"],
+  ["MODE_NOT_FOUND", "removed-recipe"],
+  ["MODE_PREFERENCE_INVALID", "unreadable-recipe"],
+]) {
+  test(`a queued ordinary prompt skips ${errorCode} without losing the following explicit Goal`, async () => {
+    const checks = [];
+    const skipped = [];
+    let selectedMode = "plan";
+    const f = fixture({
+      readSession: () => ({ mode: selectedMode, title: "Owning session" }),
+      async assertQueuedModeAvailable(modeId, kind) {
+        checks.push([modeId, kind, [...f.persistedQueue.keys()]]);
+        if (modeId === mode) throw Object.assign(new Error("Unavailable"), { errorCode });
+      },
+      onQueuedTurnSkipped: (event) => skipped.push(event),
+    });
+    const first = await f.bridge.queue.push({ sessionId: SESSION, content: "ordinary prompt" });
+    const goal = await f.bridge.queue.push({ sessionId: SESSION, content: "explicit Goal", startGoal: true });
+    assert.deepEqual(checks, []);
+    selectedMode = mode;
+    const pending = f.finish();
+    await setImmediate();
+    f.writes[0].resolve({ ok: true });
+    await pending;
+    await setImmediate();
+
+    assert.deepEqual(checks, [[mode, "ordinary", [first.id, goal.id]], ["goal", "goal", [goal.id]]]);
+    assert.deepEqual(skipped, [{ sessionId: SESSION, sessionTitle: "Owning session", queueEntryId: first.id, modeId: mode, errorCode }]);
+    assert.match(f.bridge.agentHost.getTurn(first.id).error.message, new RegExp(mode));
+    assert.equal(f.bridge.agentHost.getTurn(first.id).error.code, errorCode);
+    assert.deepEqual(f.prompts.map(({ content, startGoal }) => [content, startGoal]), [["explicit Goal", true]]);
+    assert.equal(selectedMode, mode);
+    assert.equal(f.persistedQueue.size, 0);
+  });
+}
+
+test("approval hold preserves both rows; only the authorized interlude is offered before the stage", async () => {
+  let boundary = "hold";
+  const checks = [];
+  const f = fixture({
+    readSession: () => ({ mode: "goal", title: "Owning session" }),
+    queuedTurnDisposition: async (_id, ordinary) => boundary === "interlude" && !ordinary ? "hold" : boundary,
+    async assertQueuedModeAvailable(modeId, kind) { checks.push([modeId, kind]); },
+  });
+  const ordinary = await f.bridge.queue.push({ sessionId: SESSION, content: "approved interlude" });
+  const goal = await f.bridge.queue.push({ sessionId: SESSION, content: "next goal", startGoal: true });
+  const pending = f.finish();
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await pending;
+  await setImmediate();
+  assert.deepEqual([...f.persistedQueue.keys()], [ordinary.id, goal.id]);
+  assert.deepEqual(checks, []);
+  assert.deepEqual(f.prompts, []);
+
+  boundary = "interlude";
+  f.bridge.agentHost.kick(SESSION);
+  await setImmediate();
+  assert.deepEqual(checks, [["agent", "interlude"]]);
+  assert.deepEqual([...f.persistedQueue.keys()], [goal.id]);
+  assert.equal(f.prompts.length, 1);
+  assert.equal(f.prompts[0].startGoal, false);
+  assert.equal(isQueuedPlanInterlude(f.prompts[0]), true);
+});
+
+test("a hold beginning during the mode check preserves the head and the next row", async () => {
+  let waiting = false;
+  const checked = deferred();
+  const releaseCheck = deferred();
+  const skipped = [];
+  const f = fixture({
+    readSession: () => ({ mode: "goal", title: "Owning session" }),
+    queuedTurnDisposition: async () => waiting ? "hold" : "dispatch",
+    async assertQueuedModeAvailable(modeId) {
+      if (modeId !== "goal") return;
+      checked.resolve();
+      await releaseCheck.promise;
+      throw Object.assign(new Error("Goal was disabled"), { errorCode: "MODE_DISABLED" });
+    },
+    onQueuedTurnSkipped: (event) => skipped.push(event),
+  });
+  const goal = await f.bridge.queue.push({ sessionId: SESSION, content: "explicit Goal", startGoal: true });
+  const next = await f.bridge.queue.push({ sessionId: SESSION, content: "ordinary" });
+  const pending = f.finish();
+  await setImmediate();
+  f.writes[0].resolve({ ok: true });
+  await pending;
+  await checked.promise;
+  waiting = true;
+  releaseCheck.resolve();
+  await setImmediate();
+  assert.deepEqual([...f.persistedQueue.keys()], [goal.id, next.id]);
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(f.prompts, []);
+
+  waiting = false;
+  f.bridge.agentHost.kick(SESSION);
+  await setImmediate();
+  assert.deepEqual(skipped, [{ sessionId: SESSION, sessionTitle: "Owning session", queueEntryId: goal.id, modeId: "goal", errorCode: "MODE_DISABLED" }]);
+  assert.deepEqual(f.prompts.map(({ content, startGoal }) => [content, startGoal]), [["ordinary", false]]);
+  assert.equal(f.persistedQueue.size, 0);
 });
 
 test("an idempotent Goal retry never repeats the accepted replacement callback", async () => {

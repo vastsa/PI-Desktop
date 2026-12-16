@@ -89,6 +89,7 @@ export function createQueueSlice({
     if (!current || current.mode !== "goal") return;
     const pending = runtime.pendingSessionConfigurations.get(sessionId);
     runtime.pendingSessionConfigurations.set(sessionId, runtime.mergeSessionConfiguration(pending, { ...current, mode: "agent" }));
+    runtime.modeSelectionLock.acknowledge(sessionId);
     set((state) => ({ sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, mode: "agent" } : session) }));
     void flushPendingSessionConfiguration(sessionId).catch((error: unknown) => {
       get().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
@@ -163,6 +164,8 @@ export function createQueueSlice({
     enqueuePrompt: async (content, draft, requestedSessionId) => {
       const sessionId = requestedSessionId ?? get().activeSessionId;
       if (!sessionId) return false;
+      const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+      if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
       if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return false;
       const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -304,6 +307,11 @@ export function createQueueSlice({
     sendQueuedNow: async (promptId) => {
       const sessionId = get().activeSessionId;
       if (!sessionId) return;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return;
+      const state = get();
+      const expectedTurnId = state.agentStatuses[sessionId]?.currentTurnId;
+      const composerMode = state.sessions.find((session) => session.id === sessionId)?.mode;
       const item = queuedPromptForSession(
         get().queuedPrompts,
         sessionId,
@@ -312,17 +320,17 @@ export function createQueueSlice({
       if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
         return;
       }
-      set((state) => ({
-        queuedPrompts: promoteQueuedPrompt(
-          state.queuedPrompts,
-          sessionId,
-          promptId,
-        ),
-      }));
+      if (!composerMode) {
+        set((state) => ({ queuedPrompts: promoteQueuedPrompt(state.queuedPrompts, sessionId, promptId) }));
+      }
       try {
-        // The Host delivers promoted input into the active turn, or keeps it
-        // queued when that turn can no longer accept steering.
-        await api.prioritizeQueuedPrompt(promptId);
+        const result = await api.prioritizeQueuedPrompt(promptId, composerMode
+          ? { sessionId, expectedTurnId, composerMode } : undefined);
+        if (result?.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result?.immediate === "started") {
+          void get().refreshSessions();
+        }
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
         const detail = error instanceof Error ? error.message : String(error);
@@ -350,9 +358,14 @@ export function createQueueSlice({
     },
 
     steerPrompt: async (content, draft) => {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return false;
+      const selected = runtime.modeSelectionLock.pending(sessionId);
+      if (selected && (!await selected || get().activeSessionId !== sessionId)) return false;
       const state = get();
-      const sessionId = state.activeSessionId;
-      if (!sessionAllows(state.sessions.find((session) => session.id === sessionId), "canSteer")) return false;
+      const session = state.sessions.find((row) => row.id === sessionId);
+      if (!sessionAllows(session, "canSteer")) return false;
+      const selection = sessionId ? runtime.sessionModeSelections.get(sessionId) ?? 0 : 0;
       const expectedTurnId = sessionId ? state.agentStatuses[sessionId]?.currentTurnId : undefined;
       if (
         !sessionId || !expectedTurnId || !state.runningSessions[sessionId] ||
@@ -367,11 +380,19 @@ export function createQueueSlice({
       message.steering = true;
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
-        await api.steer({
+        const result = await api.steer({
           sessionId, expectedTurnId, content, messageId: message.id,
+          ...(session?.mode ? { composerMode: session.mode } : {}),
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
-        return true;
+        if (result.queued) runtime.retractOptimisticUserMessage(sessionId, message);
+        if (result.immediate === "waiting") {
+          get().showToast(i18n.t("chat.sendNowWorkflowWaiting"), { variant: "warning" });
+        } else if (result.immediate === "started") {
+          if (session?.mode === "goal") resetAcceptedGoalInput(sessionId, selection);
+          void get().refreshSessions();
+        }
+        return result.accepted;
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);
@@ -420,6 +441,10 @@ export function createQueueSlice({
       pendingSubmissions.add(submissionKey);
       let materializedKey: string | undefined;
       try {
+        if (sessionId) {
+          const modeSelection = runtime.modeSelectionLock.pending(sessionId);
+          if (modeSelection && (!await modeSelection || (!requestedSessionId && get().activeSessionId !== sessionId))) return false;
+        }
         if (sessionId && get().pendingPlans[sessionId]?.status === "pending") {
           return false;
         }
@@ -506,15 +531,23 @@ export function createQueueSlice({
               });
           }
         }
+        const releaseUnstarted = () => {
+          if (runtime.submittedComposerDrafts.get(startedIn) === submission) {
+            runtime.submittedComposerDrafts.delete(startedIn);
+            set((state) => {
+              const running = state.agentStatuses[startedIn]?.isRunning ?? false;
+              return {
+                isRunning: state.activeSessionId === startedIn ? running : state.isRunning,
+                runningSessions: { ...state.runningSessions, [startedIn]: running },
+              };
+            });
+          }
+          runtime.retractOptimisticUserMessage(startedIn, optimisticMessage);
+          void flushPendingSessionConfiguration(startedIn);
+        };
         try {
           if (get().pendingPlans[sessionId]?.status === "pending") {
-            runtime.submittedComposerDrafts.delete(startedIn);
-            runtime.retractOptimisticUserMessage(startedIn, optimisticMessage);
-            set((state) => ({
-              isRunning:
-                state.activeSessionId === startedIn ? false : state.isRunning,
-              runningSessions: { ...state.runningSessions, [startedIn]: false },
-            }));
+            releaseUnstarted();
             return false;
           }
           const submissionRecord = runtime.submittedComposerDrafts.get(startedIn);
@@ -522,7 +555,7 @@ export function createQueueSlice({
             runtime.submittedComposerDrafts.delete(startedIn);
             return false;
           }
-          await api.prompt({
+          const response = await api.prompt({
             sessionId,
             content,
             startGoal,
@@ -532,6 +565,19 @@ export function createQueueSlice({
           });
           const submitted = runtime.submittedComposerDrafts.get(startedIn);
           if (submitted?.abortResolution && (await submitted.abortResolution)) {
+            return false;
+          }
+          if (response?.queued) {
+            releaseUnstarted();
+            queuedDrafts.set(response.turnId, submission.draft);
+            void get().refreshQueuedPrompts(startedIn);
+            if (startGoal) resetAcceptedGoalInput(startedIn, selection);
+            onAccepted?.(startedIn);
+            return true;
+          }
+          // The Host can refuse admission without opening a turn or emitting an end event.
+          if (response?.accepted === false) {
+            releaseUnstarted();
             return false;
           }
           if (current?.source !== "pi-native" && current?.source !== "remote") {
@@ -565,6 +611,7 @@ export function createQueueSlice({
                 : {}),
             };
           });
+          void flushPendingSessionConfiguration(startedIn);
           return false;
         }
       } catch (error) {

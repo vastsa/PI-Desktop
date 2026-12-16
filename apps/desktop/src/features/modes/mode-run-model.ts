@@ -7,12 +7,27 @@ import type {
   ModeRunBudget,
   ModeUpdateRequest,
 } from "@pi-desktop/shared";
+import { isModeRunOpen } from "@pi-desktop/shared";
 
 /**
  * Presentation rules for an open mode run (ADR mode-definitions). host-core
  * owns the state machine; these helpers only decide what the status bar says
  * and which controls it offers for a given run snapshot.
  */
+
+export function modeOverlayVisibility(run: Pick<ModeRun, "state" | "composition"> | null | undefined) {
+  const overlays = run && isModeRunOpen(run.state) ? run.composition?.ui.overlays : undefined;
+  return {
+    goal: overlays?.includes("goal") ?? true,
+    todo: overlays?.includes("todo") ?? true,
+    background: overlays?.includes("background") ?? true,
+  };
+}
+
+export function modeMeterRound(run: Pick<ModeRun, "state" | "activeTurnId" | "roundsCompleted" | "currentRound">): number {
+  if (run.currentRound !== undefined) return run.currentRound ?? run.roundsCompleted;
+  return run.roundsCompleted + (run.state === "running" && run.activeTurnId ? 1 : 0);
+}
 
 export type ModeRunStateKey =
   | "running"
@@ -64,13 +79,13 @@ export type ModeRunControls = {
   reject: boolean;
 };
 
-export function modeRunControls(run: Pick<ModeRun, "state" | "waitReason">): ModeRunControls {
+export function modeRunControls(run: Pick<ModeRun, "state" | "waitReason" | "workflowDecision">): ModeRunControls {
   const open = run.state === "running" || run.state === "waiting" || run.state === "paused" || run.state === "budget_exhausted";
   const awaitingApproval = run.state === "waiting" && run.waitReason === "approval";
   const reportedBlocker = run.state === "waiting" && run.waitReason === "blocked";
   return {
-    pause: run.state === "running" || (run.state === "waiting" && !reportedBlocker),
-    resume: run.state === "paused" || run.state === "budget_exhausted" || reportedBlocker,
+    pause: !run.workflowDecision && (run.state === "running" || (run.state === "waiting" && !reportedBlocker)),
+    resume: !run.workflowDecision && (run.state === "paused" || run.state === "budget_exhausted" || reportedBlocker),
     stop: open,
     remove: open,
     edit: open,
@@ -85,7 +100,11 @@ export function modeControlRequest(run: ModeRun, action: ModeControlAction): Mod
 }
 
 export function modeResolveRequest(run: ModeRun, action: ModeResolveAction): ModeResolveRequest {
-  return { sessionId: run.sessionId, runId: run.id, expectedRevision: run.revision, action };
+  const decision = run.workflowDecision;
+  const artifactRevision = decision?.kind === (action === "start" ? "start" : "approval") ? decision.artifactRevision : undefined;
+  return { sessionId: run.sessionId, runId: run.id, expectedRevision: run.revision, action,
+    ...(artifactRevision === undefined ? {} : { artifactRevision }),
+  };
 }
 
 /** Run budget ranges, the same as a definition budget (host-core checks them again). */
@@ -95,24 +114,24 @@ export const MODE_BUDGET_LIMITS = { maxTurns: 10_000, minTokens: 1_000 } as cons
  * One budget field as typed: empty is unlimited (`null`), a whole number in
  * range is the limit, anything else is `undefined` (invalid).
  */
-export function parseModeBudgetField(text: string, field: keyof ModeRunBudget): number | null | undefined {
+export function parseModeBudgetField(text: string, field: keyof ModeRunBudget, minTokens: number = MODE_BUDGET_LIMITS.minTokens): number | null | undefined {
   const value = text.trim();
   if (!value) return null;
   if (!/^\d+$/.test(value)) return undefined;
   const number = Number(value);
   if (!Number.isSafeInteger(number)) return undefined;
   if (field === "maxTurns") return number >= 1 && number <= MODE_BUDGET_LIMITS.maxTurns ? number : undefined;
-  return number >= MODE_BUDGET_LIMITS.minTokens ? number : undefined;
+  return number >= minTokens ? number : undefined;
 }
 
 export function modeBudgetFieldText(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
-export type ModeRunDraft = { input: string; maxTurns: string; maxTokens: string };
+export type ModeRunDraft = { input: string; acceptance?: string; maxTurns: string; maxTokens: string };
 
-export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxTokens">): ModeRunDraft {
-  return { input: run.input, maxTurns: modeBudgetFieldText(run.maxTurns), maxTokens: modeBudgetFieldText(run.maxTokens) };
+export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxTokens" | "details">): ModeRunDraft {
+  return { input: run.input, acceptance: run.details?.acceptance, maxTurns: modeBudgetFieldText(run.maxTurns), maxTokens: modeBudgetFieldText(run.maxTokens) };
 }
 
 /**
@@ -120,15 +139,22 @@ export function modeRunDraft(run: Pick<ModeRun, "input" | "maxTurns" | "maxToken
  * sent. Returns `"invalid"` for an empty objective or an out-of-range budget,
  * and `null` when nothing changed.
  */
-export function modeUpdateRequest(run: ModeRun, draft: ModeRunDraft): ModeUpdateRequest | "invalid" | null {
+export function modeUpdateRequest(run: ModeRun, draft: ModeRunDraft,
+  { editObjective = true, editBudget = true, editAcceptance = false }: { editObjective?: boolean; editBudget?: boolean; editAcceptance?: boolean } = {}
+): ModeUpdateRequest | "invalid" | null {
   const input = draft.input.trim();
-  const maxTurns = parseModeBudgetField(draft.maxTurns, "maxTurns");
-  const maxTokens = parseModeBudgetField(draft.maxTokens, "maxTokens");
-  if (!input || maxTurns === undefined || maxTokens === undefined) return "invalid";
+  const maxTurns = editBudget ? parseModeBudgetField(draft.maxTurns, "maxTurns") : run.maxTurns;
+  const maxTokens = editBudget ? parseModeBudgetField(draft.maxTokens, "maxTokens", run.composition ? 1 : undefined) : run.maxTokens;
+  if ((editObjective && !input) || maxTurns === undefined || maxTokens === undefined) return "invalid";
   const request: ModeUpdateRequest = { sessionId: run.sessionId, runId: run.id, expectedRevision: run.revision };
-  if (input !== run.input) request.input = input;
+  if (editObjective && input !== run.input) request.input = input;
+  if (editAcceptance && draft.acceptance !== undefined) {
+    const acceptance = draft.acceptance.trim();
+    if (acceptance.includes("\0") || new TextEncoder().encode(acceptance).length > 8_000) return "invalid";
+    if (acceptance !== run.details?.acceptance) request.acceptance = acceptance;
+  }
   if (maxTurns !== run.maxTurns || maxTokens !== run.maxTokens) request.budget = { maxTurns, maxTokens };
-  return request.input === undefined && request.budget === undefined ? null : request;
+  return request.input === undefined && request.acceptance === undefined && request.budget === undefined ? null : request;
 }
 
 /** `roundsCompleted / maxTurns`, with ∞ for an unlimited budget. */

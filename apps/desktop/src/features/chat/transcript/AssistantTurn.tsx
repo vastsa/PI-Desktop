@@ -15,6 +15,7 @@ import {
 import { sessionAllows } from "../../../lib/remote-session-safety";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
+import { useHistoryMutationDecision } from "../../modes/modes-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import {
@@ -226,6 +227,9 @@ export const AssistantTurn = memo(function AssistantTurn({
   const retryAssistantMessage = useAppStore((s) => s.retryAssistantMessage);
   const forkAssistantMessage = useAppStore((s) => s.forkAssistantMessage);
   const paneSessionId = useSlotSessionId();
+  const historyDecision = useHistoryMutationDecision(paneSessionId);
+  const historyTooltip = historyDecision === "start" ? t("modes.run.waitingStart")
+    : historyDecision === "approval" ? t("modes.run.states.waitingApproval") : undefined;
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const summary = getAssistantTurnSummary(entry);
@@ -262,6 +266,7 @@ export const AssistantTurn = memo(function AssistantTurn({
             ),
           ].at(-1) ?? null,
         complete: complete && Boolean(actionMessage) && canEditMessages,
+        regenerateDisabled: Boolean(historyDecision),
         actions: { copyText, selectText },
         onRegenerate: () => {
           if (actionMessage) void retryAssistantMessage(actionMessage.id);
@@ -320,8 +325,9 @@ export const AssistantTurn = memo(function AssistantTurn({
             </TooltipButton> : null}
             {canEditMessages ? <TooltipButton
               className="copy-btn icon"
-              tooltip={t("chat.retry")}
+              tooltip={historyTooltip ?? t("chat.retry")}
               ariaLabel={t("chat.retry")}
+              disabled={Boolean(historyDecision)}
               onClick={() => void retryAssistantMessage(actionMessage.id)}
             >
               <IconReview size={13} />

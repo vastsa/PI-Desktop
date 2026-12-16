@@ -58,6 +58,17 @@ test("an empty pending Plan keeps Stop available while the original turn finishe
   assert.doesNotMatch(html, /<button[^>]*class="stop-btn"[^>]*disabled|data-testid="send-plan-revision"/);
 });
 
+test("the mode chip reports an unconfirmed selection visually and to assistive technology", async t => {
+  const ssr = await slotSsr(t);
+  const pending = await composerToolbar(t, ssr, { mode: "goal", modePending: true });
+  const confirmed = await composerToolbar(t, ssr, { mode: "goal" });
+  const chip = html => html.match(/<button[^>]*composer-mode-chip[^>]*>.*?<\/button>/s)?.[0] ?? "";
+  assert.match(chip(pending()), /<button[^>]*data-mode="goal"[^>]*aria-busy="true"/);
+  assert.match(chip(pending()), />[^<]*common\.saving<\/span>/);
+  assert.match(chip(confirmed()), /data-mode="goal"/);
+  assert.doesNotMatch(chip(confirmed()), /aria-busy|common\.saving/);
+});
+
 test("composer send/stop button follows draft content and the visible session's run state", () => {
   const composerRight = toolbar.match(/<div className="composer-right">[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? "";
   // Plan mode widens the running condition: `runActive` folds an in-flight
@@ -78,7 +89,7 @@ test("composer send/stop button follows draft content and the visible session's 
   assert.match(composer, /const runActive = isRunning \|\| executionActive;/);
   assert.match(composer, /const isRunning = useAppStore\(\(s\) => s\.isRunning\);/);
   assert.match(submitSlot, /stopGenerating/);
-  assert.match(submitSlot, /onClick=\{\(\) => void abort\(\)\.catch/);
+  assert.match(submitSlot, /onClick=\{\(\) => void abort\(interruptStageTarget\(workSessionId\)\)\.catch/);
   assert.doesNotMatch(composerRight, /\{runActive \? \(/);
   const modelIndex = composerRight.indexOf("<ComposerModelPicker");
   const transformIndex = composerRight.indexOf("composerTransforms.map");
@@ -114,9 +125,9 @@ test("running session configuration is queued for the next turn", () => {
   assert.match(store, /pendingSessionConfigurations = new Map/);
   assert.match(
     sessionSlice,
-    /get\(\)\.runningSessions\[sessionId\][\s\S]*runtime\.pendingSessionConfigurations\.set\(\n\s*sessionId,\n\s*runtime\.mergeSessionConfiguration\(\n\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,\n\s*\),\n\s*\)/,
+    /if \(get\(\)\.runningSessions\[sessionId\] \|\| runtime\.sessionConfigurationFlushes\.has\(sessionId\)\) \{\s*runtime\.pendingSessionConfigurations\.set\(\s*sessionId,\s*runtime\.mergeSessionConfiguration\(\s*runtime\.pendingSessionConfigurations\.get\(sessionId\),\s*config,?\s*\),?\s*\)/,
   );
-  assert.match(sessionSlice, /applyOptimisticSessionConfiguration\(session, config\)/);
+  assert.match(sessionSlice, /applyOptimisticSessionConfiguration\(session, \{ \.\.\.config, mode: session\.mode \}\)/);
   assert.match(eventsSlice, /event\.type === "agent_end"[\s\S]*flushPendingSessionConfiguration\(envelope\.sessionId\)/);
 });
 
@@ -127,7 +138,7 @@ test("running prompts use a removable per-session queue with priority actions", 
   // The Host owns the queue (D375 / D386): the renderer pushes through the
   // agent/queue channels and mirrors the durable entries after agent_end.
   assert.match(store, /api\s*\.queuePrompt\(/);
-  assert.match(store, /api\.prioritizeQueuedPrompt\(promptId\)/);
+  assert.match(store, /api\.prioritizeQueuedPrompt\(\s*promptId,\s*composerMode\s*\?\s*\{ sessionId, expectedTurnId, composerMode \}\s*:\s*undefined,?\s*\)/);
   assert.match(store, /api\.reorderQueuedPrompt\(promptId, direction\)/);
   assert.match(store, /event\.type === "agent_end"[\s\S]*refreshQueuedPrompts\(envelope\.sessionId\)/);
   assert.doesNotMatch(store, /drainQueuedPrompts/);
@@ -290,7 +301,7 @@ test("mode slash prefixes send the trailing prompt and retain failed drafts", ()
   assert.match(submit, /const isModeCommand =/);
   assert.match(
     submit,
-    /if \(isModeCommand && commandBody\)[\s\S]*?await runPaletteCommand\(command\.id\);[\s\S]*?const accepted = await sendPrompt\([\s\S]*?draft\.draftSnapshot\(visibleCommandBody\)[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
+    /if \(isModeCommand\)[\s\S]*?trackOrigin\(\(\) => runPaletteCommand\(command\.id,[\s\S]*?sessionId: activeSessionId \?\? null, withPrompt: Boolean\(commandBody\)[\s\S]*?const accepted = await sendPrompt\([\s\S]*?draft\.draftSnapshot\(visibleCommandBody\)[\s\S]*?if \(accepted\) draft\.clearDraftForKey\(submittedDraftKey, submittedDraftRevision, submittedDraft\);/,
   );
   assert.match(
     submit,

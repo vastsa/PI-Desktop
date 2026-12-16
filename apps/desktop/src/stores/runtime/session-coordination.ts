@@ -73,6 +73,20 @@ export type SessionCoordinationDependencies = StoreAccess & {
   untitledTaskTitle: () => string;
 };
 
+export function commitSessionConfiguration(
+  set: StoreAccess["set"], runtime: SessionRuntime, sessionId: string, summary: SessionSummary,
+): void {
+  runtime.modeSelectionLock.acknowledge(sessionId);
+  set((state) => ({
+    sessions: state.sessions.map((session) => session.id === sessionId ? {
+      ...summary,
+      pinned: sessionIsPinned(sessionId, state.sessionMeta),
+      archived: sessionIsArchived(sessionId, state.sessionMeta),
+    } : session),
+    planningStates: { ...state.planningStates, [sessionId]: summary.mode === "plan" ? "planning" : "inactive" },
+  }));
+}
+
 export function createSessionCoordination({
   get,
   set,
@@ -91,37 +105,30 @@ export function createSessionCoordination({
       while (!get().runningSessions[sessionId]) {
         const config = runtime.pendingSessionConfigurations.get(sessionId);
         if (!config) break;
+        const confirmMode = runtime.modeSelectionLock.deferred(sessionId, config.mode);
         try {
           const result = await api.configureSession(sessionId, config);
+          commitSessionConfiguration(set, runtime, sessionId, result.session);
           if (runtime.pendingSessionConfigurations.get(sessionId) === config) {
             runtime.pendingSessionConfigurations.delete(sessionId);
+            confirmMode?.(result.session.mode);
           }
-          set((state) => ({
-            sessions: state.sessions.map((session) =>
-              session.id === sessionId
-                ? {
-                    ...result.session,
-                    pinned: sessionIsPinned(sessionId, state.sessionMeta),
-                    archived: sessionIsArchived(sessionId, state.sessionMeta),
-                  }
-                : session,
-            ),
-            planningStates: {
-              ...state.planningStates,
-              [sessionId]:
-                result.session.mode === "plan" ? "planning" : "inactive",
-            },
-          }));
         } catch (error) {
           get().showToast(
             error instanceof Error ? error.message : String(error),
             { variant: "error" },
           );
-          void get().refreshSessions();
+          void get().refreshSessions().catch(() => { /* The write failure is already reported. */ });
           if (runtime.pendingSessionConfigurations.get(sessionId) !== config) {
             continue;
           }
           failed = true;
+          // A refused choice must not spring back on the next turn's flush.
+          // Keep retry semantics for staged non-mode settings.
+          if (confirmMode) {
+            runtime.pendingSessionConfigurations.delete(sessionId);
+            confirmMode();
+          }
           break;
         }
       }

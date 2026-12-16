@@ -769,3 +769,77 @@ fn pausing_and_resuming_the_goal_pauses_and_resumes_its_open_run() {
     );
     drop(run);
 }
+
+#[test]
+fn restart_pauses_legacy_goal_appointments_without_losing_the_checkpoint() {
+    let fx = fixture();
+    let sid = new_session(&fx);
+    let snapshot = json!({
+        "version": 1, "id": "goal", "label": "Goal", "description": "",
+        "permission": "agent", "prompt": "", "source": "builtin",
+        "artifacts": [{ "id": "goal", "path": ".pi/goals/{{run.id}}.md", "requiredHeadings": ["Objective"] }],
+        "budget": { "maxTurns": 10, "maxTokens": null }, "returnTo": "agent",
+        "stages": [{ "id": "work", "permission": "agent", "loop": true }],
+    });
+    let workspace = fx._dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source_turn = sessions::begin_turn(&fx.db, &sid, None, None).unwrap();
+    let run = mode_runs::start_goal(
+        &fx.db,
+        &workspace,
+        mode_runs::StartParams {
+            session_id: sid.clone(),
+            turn_id: source_turn.clone(),
+            input: "Persistent goal".into(),
+        },
+        &snapshot,
+    )
+    .unwrap()
+    .run;
+    let checkpoint = checkpoint_goal(
+        &fx.db,
+        CheckpointParams {
+            session_id: sid.clone(),
+            run_id: run.id.clone(),
+            turn_id: source_turn.clone(),
+            note: Some("Preserve this note".into()),
+            resume_in_minutes: Some(1),
+        },
+    )
+    .unwrap();
+    sessions::end_turn(&fx.db, &source_turn, "error", None, None, false).unwrap();
+    assert!(checkpoint.goal.next_due_at.unwrap() > now_ms());
+    let detached = new_session(&fx);
+    start(&fx, &detached, "No current execution");
+    set_goal_next_due(&fx.db, &detached, Some(1)).unwrap();
+    let terminal = new_session(&fx);
+    let goal = start(&fx, &terminal, "Already done");
+    let terminal = set_goal_status(&fx.db, &terminal, GoalStatus::Achieved, goal.revision).unwrap();
+
+    let Fixture { _dir, db } = fx;
+    drop(db);
+    let host = crate::state::AppState::open(_dir.path()).unwrap();
+    let db = &host.db;
+    let recovered = read_goal(db, &sid).unwrap().unwrap();
+    assert_eq!(recovered.status, GoalStatus::Paused);
+    assert_eq!(recovered.next_due_at, None);
+    assert_eq!(recovered.last_note, checkpoint.goal.last_note);
+    assert_eq!(
+        recovered.acceptance_revision,
+        checkpoint.goal.acceptance_revision
+    );
+    assert_eq!(recovered.last_run_id.as_deref(), Some(run.id.as_str()));
+    let detached = read_goal(db, &detached).unwrap().unwrap();
+    assert_eq!(
+        (detached.status, detached.next_due_at),
+        (GoalStatus::Paused, None)
+    );
+    assert!(list_due_goals(db, i64::MAX, 10).unwrap().is_empty());
+    assert_eq!(read_goal(db, &terminal.session_id).unwrap(), Some(terminal));
+
+    let resumed = change_goal_status(db, &sid, GoalStatus::Active, recovered.revision).unwrap();
+    assert!(resumed.continue_run);
+    assert_eq!(resumed.goal.next_due_at, None);
+    let resumed = resumed.changed_run.unwrap();
+    assert_eq!((resumed.id, resumed.state), (run.id, RunState::Running));
+}

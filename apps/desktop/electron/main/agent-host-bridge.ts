@@ -2,12 +2,20 @@ import {
   AgentHost,
   RacpError,
   TRUSTED_MODE_ORIGIN,
+  TRUSTED_MODE_RESUME,
+  QUEUED_MODE_INTERLUDE,
+  DESKTOP_PRINCIPAL_SUBJECT,
+  isOrdinaryDesktopQueuedTurn,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
   type TrustedModeOrigin,
+  type TrustedModeResume,
   type ApprovalPort,
   type Principal,
   type QueueEntryView,
+  type QueuePromotion,
+  type QueuedTurnRecord,
+  type QueuedTurnSkipped,
   type RuntimePort,
   type SubscriptionSink,
   type TurnStartRequest,
@@ -33,7 +41,8 @@ import type {
 import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
-import { modeContinuationRequest } from "./runtime/mode-runs";
+import { admitModePromptRequest, modeContinuationRequest, queuedPlanInterludeRequest, type ModeRunCoordinator } from "./runtime/mode-runs";
+import { goalPromptMode } from "./runtime/goal-start";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -60,6 +69,12 @@ type HostLike = {
 /** Interactive cards one read may restore; a session never has many open. */
 const MAX_PENDING_INTERACTIVE = 8;
 
+type QueuedModeKind = "ordinary" | "goal" | "interlude";
+const MODE_UNAVAILABLE_CODES = new Set([
+  "MODE_DISABLED", "MODE_NOT_FOUND", "MODE_DEFINITION_INVALID", "MODE_BUNDLE_UNREADABLE",
+  "MODE_PREFERENCE_INVALID", "MODE_ID_INVALID",
+]);
+
 export type AgentHostBridgeOptions = {
   invoke: IpcInvoke;
   channels: typeof IPC.invoke;
@@ -67,6 +82,11 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
+  queuedTurnDisposition?: ModeRunCoordinator["queuedTurnDisposition"];
+  /** Verify the effective prompt mode, not the session's renderer selection. */
+  assertQueuedModeAvailable?: (modeId: string, kind: QueuedModeKind) => Promise<unknown>;
+  /** Localized presentation belongs to the renderer. No prompt text is sent here. */
+  onQueuedTurnSkipped?: (event: QueuedTurnSkipped) => void;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
   log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
@@ -74,7 +94,7 @@ export type AgentHostBridgeOptions = {
 
 /** The local desktop: the SSH-paired owner device of its own Host. */
 export const DESKTOP_PRINCIPAL: Principal = {
-  subject: "desktop",
+  subject: DESKTOP_PRINCIPAL_SUBJECT,
   roles: ["owner"],
   pairedDevice: true,
 };
@@ -110,6 +130,40 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
   };
 
   const runtime: RuntimePort = {
+    async queuedTurnDisposition(record) {
+      const { sessionId } = record;
+      const ordinaryDesktopInput = isOrdinaryDesktopQueuedTurn(record);
+      const readBoundary = async () => await options.queuedTurnDisposition?.(sessionId, ordinaryDesktopInput) ?? "dispatch";
+      try {
+        const boundary = await readBoundary();
+        // Collaboration receipts have their own transactional claim/failure path.
+        if (boundary === "hold" || !options.assertQueuedModeAvailable || record.sessionMessageId) return boundary;
+        // The public session summary collapses custom modes to Agent. Read the
+        // same raw Host selection as agentPrompt, using the queued Goal marker.
+        const { session } = await requireHost().call<{ session?: { mode?: string; title?: string } }>(
+          "session.get", { id: sessionId, messageLimit: 1, contentLimit: 1 },
+        );
+        if (!session) return "hold";
+        const modeId = goalPromptMode(session.mode ?? "agent", record.startGoal === true);
+        const kind = boundary === "interlude" ? "interlude" : record.startGoal ? "goal" : "ordinary";
+        let failure: string | undefined;
+        try {
+          await options.assertQueuedModeAvailable(modeId, kind);
+        } catch (error) {
+          const problem = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+          const code = problem?.data?.errorCode ?? problem?.errorCode;
+          if (typeof code !== "string" || !MODE_UNAVAILABLE_CODES.has(code)) throw error;
+          failure = code;
+        }
+        // Availability I/O can overlap a workflow transition. Its admission
+        // boundary still owns the decision to take the entry out of the queue.
+        if (await readBoundary() !== boundary) return "hold";
+        return failure ? { skip: { modeId, sessionTitle: session.title, errorCode: failure } } : boundary;
+      } catch (error) {
+        options.log("warn", "could not check queued turn admission", { sessionId, error: String(error) });
+        return "hold";
+      }
+    },
     async prompt(request: TurnStartRequest) {
       const dispatchId = sessionMessageIdForPrompt(request);
       try {
@@ -149,8 +203,10 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const modeOrigin = request[TRUSTED_MODE_ORIGIN];
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
+        if (request[QUEUED_MODE_INTERLUDE]) queuedPlanInterludeRequest(promptRequest);
+        admitModePromptRequest(promptRequest);
         const result = (await options.invoke(options.channels.agentPrompt, [
-          modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin) : promptRequest,
+          modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin, request[TRUSTED_MODE_RESUME]) : promptRequest,
         ])) as { accepted?: boolean; turnId: string };
         return { turnId: result.turnId };
       } catch (error) {
@@ -275,11 +331,18 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
     },
+    onQueuedTurnSkipped: (event) => {
+      try {
+        options.onQueuedTurnSkipped?.(event);
+      } catch (error) {
+        options.log("warn", "could not notify about a skipped queued turn", { sessionId: event.sessionId, error: String(error) });
+      }
+    },
   });
 
   /** The desktop's queue operations, all under the owner principal. */
   const queue = {
-    async push(request: AgentQueuePushRequest, onGoalAccepted?: () => Promise<void>): Promise<QueuedTurnSummary> {
+    async push(request: AgentQueuePushRequest, onAccepted?: () => Promise<void>, prioritize = false): Promise<QueuedTurnSummary> {
       const params = {
         sessionId: request.sessionId,
         admission: "queue" as const,
@@ -294,17 +357,15 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         },
         context: { requestId: `desktop-queue-${Date.now().toString(36)}` },
       };
-      const result = await forIpc(() => request.startGoal
-        ? agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, async () => {
-          try {
-            await onGoalAccepted?.();
-          } catch (error) {
-            // Acceptance is already durable. Keep the queued Goal available;
-            // dispatch rechecks replacement before starting its new run.
-            options.log("warn", "accepted Goal replacement could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
-          }
-        })
-        : agentHost.startTurn(DESKTOP_PRINCIPAL, params));
+      const result = await forIpc(() => agentHost.enqueueTurn(DESKTOP_PRINCIPAL, params, onAccepted && (async (promote) => {
+        try {
+          if (prioritize) await promote();
+          await onAccepted();
+        } catch (error) {
+          // Acceptance is already durable. Keep the input queued on interruption failure.
+          options.log("warn", "accepted input could not interrupt its predecessor", { sessionId: request.sessionId, error: String(error) });
+        }
+      })));
       const entry = agentHost.queueEntries(request.sessionId).find((candidate) => candidate.turn.id === result.turn.id);
       return entry ? toQueueSummary(entry) : {
         id: result.turn.id,
@@ -329,8 +390,11 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async cancelSessionMessage(sessionId: string, messageId: string): Promise<boolean> {
       return forIpc(() => agentHost.cancelSessionMessage(DESKTOP_PRINCIPAL, sessionId, messageId));
     },
-    async prioritize(turnId: string): Promise<void> {
-      await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId));
+    deliverNow<T extends { accepted: boolean; turnId: string }>(sessionId: string, turnId: string, deliver: (entry: QueuedTurnRecord) => Promise<T>): Promise<T> {
+      return forIpc(() => agentHost.deliverQueuedTurn(DESKTOP_PRINCIPAL, sessionId, turnId, deliver));
+    },
+    async prioritize(turnId: string, prepare?: (entry: { sessionId: string; startGoal?: boolean }) => Promise<QueuePromotion | undefined>): Promise<void> {
+      await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId, prepare));
     },
     async reorder(
       turnId: string,
@@ -355,9 +419,11 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         context: { requestId: `background-continuation-${continuation.id}` },
       });
     },
-    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string) {
+    startModeContinuation(sessionId: string, origin: TrustedModeOrigin, content: string, afterQueuedInterlude = false, resume?: TrustedModeResume) {
       return forIpc(() => agentHost.startTurn(DESKTOP_PRINCIPAL, {
         [TRUSTED_MODE_ORIGIN]: origin,
+        ...(resume ? { [TRUSTED_MODE_RESUME]: resume } : {}),
+        afterQueuedInterlude,
         sessionId,
         admission: "reject_if_busy",
         input: { text: content },
@@ -595,6 +661,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     id: entry.turn.id,
     sessionId: entry.turn.sessionId,
     content: entry.content,
+    ...(entry.startGoal ? { startGoal: true } : {}),
     ...(entry.sessionMessageId ? { sessionMessageId: entry.sessionMessageId } : {}),
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),

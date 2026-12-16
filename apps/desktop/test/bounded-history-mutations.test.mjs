@@ -12,6 +12,7 @@ const safety = await import("../src/lib/remote-session-safety.ts");
 const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
 const permissions = await import("../src/lib/pending-permissions.ts");
 const smartStop = await import("../src/lib/composer-smart-stop.ts");
+const modes = await import("../src/features/modes/modes-store.ts");
 function load(relative, imports, globals = {}) {
   const source = fs.readFileSync(new URL(relative, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
@@ -25,7 +26,7 @@ function load(relative, imports, globals = {}) {
 const row = (id, role) => ({ id, role, content: id, status: "complete" });
 const previous = [row("u1", "user"), row("t1", "tool"), row("a1", "assistant"), row("u2", "user"), row("a2", "assistant")];
 function harness(overrides = {}) {
-  let state = { activeSessionId: "s", isRunning: false, messages: [...previous], sessions: [{ id: "s", source: "desktop" }], sessionHistory: {}, retainedTranscripts: {}, pendingPermissions: {}, runningSessions: {}, ...overrides.state };
+  let state = { activeSessionId: "s", isRunning: false, messages: [...previous], sessions: [{ id: "s", source: "desktop" }], sessionHistory: {}, retainedTranscripts: {}, pendingPermissions: {}, pendingPlans: {}, runningSessions: {}, ...overrides.state };
   const calls = [];
   const api = {
     deleteSessionMessage: async (input) => { calls.push(["delete", input]); return { ok: true, deleted: true, deletedCount: 3 }; },
@@ -39,6 +40,7 @@ function harness(overrides = {}) {
     "../../lib/remote-session-safety": safety, "@pi-desktop/shared": {},
     "../../lib/composer-smart-stop": smartStop, "../../lib/pending-permissions": permissions,
     "../../lib/session-transcript": transcript, "../../lib/workspace-review": {},
+    "../../features/modes/modes-store": modes,
     "../../lib/context-usage": { settleStoppedAssistantMetrics: (message) => message }, "../runtime/transcript-action": {},
   });
   const actions = createTranscriptSlice({ get: () => state, set: (update) => { state = { ...state, ...(typeof update === "function" ? update(state) : update) }; }, runtime, flushPendingSessionConfiguration: async () => {} });
@@ -56,6 +58,45 @@ test("failed delete rolls back and exposes the durable error", async () => {
 test("activation requests canonical prefix with no historical messages", async () => {
   const h = harness(); await h.actions.activateMessageRevision("u2", 1);
   assert.deepEqual(h.calls, [["activate", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, requireCanonicalPrefix: true }]]);
+});
+test("approval and manual Start lock the source session, not another session's history", async (t) => {
+  t.after(() => modes.useModesStore.setState({ runs: {} }));
+  for (const kind of ["approval", "start"]) {
+    modes.useModesStore.setState({ runs: { s: [{ workflowDecision: { kind } }] } });
+    const h = harness();
+    assert.equal(await h.actions.prepareUserMessageEdit("u1"), null);
+    assert.equal(await h.actions.editUserMessage("u1", "changed"), false);
+    await h.actions.retryLastPrompt();
+    await h.actions.retryAssistantMessage("a1");
+    await h.actions.activateMessageRevision("u1", 2);
+    await h.actions.deleteMessage("u1");
+    assert.deepEqual(h.state().messages, previous);
+    assert.deepEqual(h.calls, []);
+
+    h.update({ activeSessionId: "other" });
+    await h.actions.deleteMessage("u1");
+    assert.deepEqual(h.calls, [["delete", { sessionId: "other", messageId: "u1" }]]);
+  }
+  modes.useModesStore.setState({ runs: {} });
+  const h = harness();
+  await h.actions.activateMessageRevision("u1", 2);
+  assert.equal(h.calls[0][0], "activate");
+});
+test("history actions recheck decisions that arrived while loading older messages", async (t) => {
+  t.after(() => modes.useModesStore.setState({ runs: {} }));
+  for (const action of ["deleteMessage", "activateMessageRevision"]) {
+    modes.useModesStore.setState({ runs: {} });
+    const h = harness({
+      state: { sessionHistory: { s: { hasMoreBefore: true } } },
+      runtime: { loadFullSessionMessages: async () => {
+        modes.useModesStore.setState({ runs: { s: [{ workflowDecision: { kind: "approval" } }] } });
+        return previous;
+      } },
+    });
+    await h.actions[action]("u1", 2);
+    assert.deepEqual(h.calls, []);
+    assert.deepEqual(h.state().messages, previous);
+  }
 });
 for (const outcome of ["success", "exception", "reply_started"]) {
   test(`smart stop preserves durable state and drafts on ${outcome}`, async () => {
@@ -79,8 +120,9 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
 function ipcHarness(pending = false, result = { ok: true }) {
   const handlers = new Map(); const events = [];
   const host = { call: async (method, input) => { events.push([method, input]); return typeof result === "function" ? result(method) : result; } };
+  const sidecar = { invalidateSessionRuntime: async () => { events.push(["dispose"]); } };
   registerSessionIpc({ registrar: { handle: (channel, handler) => handlers.set(channel, handler) }, getHost: () => host,
-    getSidecar: () => ({ clearProjectInstructionRoot() {}, clearVendorAuthBindings() {}, call: async () => { events.push(["dispose"]); } }), activeTurns: new Map(),
+    getSidecar: () => sidecar, activeTurns: new Map(),
     persistenceOutbox: { prepareSessionMutation: async (id) => { events.push(["strict-drain", id]); if (pending) throw new Error("pending write"); }, prepareSessionReplacement: async () => { events.push(["replacement-drain"]); } },
     acquireSessionOperation: async () => { events.push(["lock"]); return () => events.push(["release"]); },
     beginTranscriptRewrite: () => { events.push(["fence"]); return { commit: () => events.push(["commit"]), rollback: () => events.push(["rollback"]) }; }, sessionProjects: new Map(), logger: {}, plugins: {},
@@ -93,14 +135,25 @@ for (const [channel, method, input] of [
   ["sessionActivateRevision", "session.activateRevision", { sessionId: "s", rootUserId: "u1", revisionIndex: 2, requireCanonicalPrefix: true }],
 ]) {
   test(`${channel} strictly drains before host mutation under rewrite fence`, async () => {
-    const h = ipcHarness(); assert.ok(IPC_WHITELIST.has(IPC.invoke[channel])); await h.invoke(channel, input);
-    assert.deepEqual(h.events, [["lock"], ["fence"], ["strict-drain", "s"], ["dispose"], [method, input], ["commit"], ["release"]]);
+    const h = ipcHarness(false, { ok: true, deleted: true, retracted: true });
+    assert.ok(IPC_WHITELIST.has(IPC.invoke[channel])); await h.invoke(channel, input);
+    assert.deepEqual(h.events, [["lock"], ["fence"], ["strict-drain", "s"], [method, input], ["commit"], ["dispose"], ["release"]]);
   });
   test(`${channel} refuses mutation on strict drain failure`, async () => {
     const h = ipcHarness(true); await assert.rejects(h.invoke(channel, input), /pending write/);
     assert.deepEqual(h.events, [["lock"], ["fence"], ["strict-drain", "s"], ["rollback"], ["release"]]);
   });
 }
+test("Host refusal during workflow review does not dispose the session runtime", async () => {
+  for (const [channel, method, input] of [
+    ["sessionDeleteMessage", "session.deleteMessage", { sessionId: "s", messageId: "u1" }],
+    ["sessionActivateRevision", "session.activateRevision", { sessionId: "s", rootUserId: "u1", revisionIndex: 2, requireCanonicalPrefix: true }],
+  ]) {
+    const h = ipcHarness(false, () => { throw new Error("MODE_CLAIM_REJECTED: pending workflow decision"); });
+    await assert.rejects(h.invoke(channel, input), /MODE_CLAIM_REJECTED/);
+    assert.deepEqual(h.events, [["lock"], ["fence"], ["strict-drain", "s"], [method, input], ["rollback"], ["release"]]);
+  }
+});
 test("legacy replace and explicit prefix activation retain old wire shapes", async () => {
   const h = ipcHarness(); await h.invoke("sessionReplaceMessages", { sessionId: "s", messages: previous });
   await h.invoke("sessionActivateRevision", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, prefix: previous });

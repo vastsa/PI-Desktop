@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { ErrorCodes } from "@pi-desktop/shared";
 import {
   AgentSidecar as RuntimeAgentSidecar,
   type StderrHandler,
 } from "@pi-desktop/host-runtime";
 import { redactValue } from "./logger";
 import { getModuleDirectory } from "./module-path";
+import { modeDefinitionsDir } from "./runtime/mode-catalog";
+import { modeEnablement } from "./runtime/mode-enablement";
 
 export type {
   LocalToolHandler,
@@ -58,6 +61,8 @@ function fallbackStderrLogger(text: string): void {
  * the sidecar bundle this build ships.
  */
 export class AgentSidecar extends RuntimeAgentSidecar {
+  readonly #invalidSessionRuntimes = new Map<string, "disposing" | "retry">();
+
   constructor(onStderr?: StderrHandler) {
     super({
       launch: {
@@ -81,6 +86,48 @@ export class AgentSidecar extends RuntimeAgentSidecar {
         },
       },
       onStderr: onStderr ?? fallbackStderrLogger,
+      assertModeEnabled: modeEnablement(modeDefinitionsDir()).assertEnabled,
     });
+  }
+
+  async invalidateSessionRuntime(sessionId: string): Promise<void> {
+    this.#invalidSessionRuntimes.set(sessionId, "retry");
+    this.clearProjectInstructionRoot(sessionId);
+    this.clearVendorAuthBindings(sessionId);
+    await this.#resetSession(sessionId);
+  }
+
+  async #resetSession(sessionId: string): Promise<void> {
+    if (this.#invalidSessionRuntimes.get(sessionId) !== "disposing") {
+      this.#invalidSessionRuntimes.set(sessionId, "disposing");
+      try {
+        const result = await super.call<{ ok: boolean }>("agent.disposeSession", { sessionId });
+        if (result?.ok === true) {
+          this.#invalidSessionRuntimes.delete(sessionId);
+          return;
+        }
+      } finally {
+        if (this.#invalidSessionRuntimes.has(sessionId)) this.#invalidSessionRuntimes.set(sessionId, "retry");
+      }
+    }
+    throw new Error("Session runtime disposal was not acknowledged");
+  }
+
+  override async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+    // Gate every RPC that can reuse an idle runtime, including non-IPC callers.
+    if (
+      (method === "agent.prompt" || method === "agent.compact" || method === "agent.executeApprovedPlan") &&
+      params !== null && typeof params === "object" && "sessionId" in params &&
+      typeof params.sessionId === "string" && this.#invalidSessionRuntimes.has(params.sessionId)
+    ) {
+      try {
+        await this.#resetSession(params.sessionId);
+      } catch {
+        throw Object.assign(new Error("Session runtime could not be reset."), {
+          errorCode: ErrorCodes.AGENT_UNAVAILABLE,
+        });
+      }
+    }
+    return super.call<T>(method, params);
   }
 }

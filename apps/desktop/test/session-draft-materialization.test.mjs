@@ -132,23 +132,176 @@ test("sending a Goal returns only its input mode to Agent and keeps newer model 
 
 test("a queued second Goal is explicit and resets the input, while rejected and newer selections remain", async t => {
   const f = fixture(t);
+  const { modesApi } = await import("../src/features/modes/modes-api.ts");
+  t.mock.method(modesApi, "getRun", async () => null);
   f.set({ activeSessionId: "goal", sessions: [{ id: "goal", title: "Task", mode: "goal", thinkingLevel: "high" }], runningSessions: { goal: true } });
   const requests = [];
+  t.mock.method(api, "configureSession", async (id, fields) => ({ session: { id, title: "Task", ...fields } }));
   t.mock.method(api, "queuePrompt", async request => { requests.push(request); return { id: "queued", ...request }; });
   t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
   assert.equal(await f.get().sendPrompt("replacement"), true);
   assert.equal(requests[0].startGoal, true);
   assert.equal(f.get().sessions[0].mode, "agent");
+  f.set({ runningSessions: {} });
+  await f.coordination.flushPendingSessionConfiguration("goal");
   await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  f.set({ runningSessions: { goal: true } });
   const gate = Promise.withResolvers();
   t.mock.method(api, "queuePrompt", async () => gate.promise);
   const sending = f.get().sendPrompt("later goal");
   await f.get().configureActiveSession({ mode: "plan", thinkingLevel: "high" });
   gate.resolve({ id: "later", content: "later goal", sessionId: "goal" });
   assert.equal(await sending, true);
+  assert.equal(f.get().sessions[0].mode, "goal");
+  assert.equal(f.get().pendingSessionModes.goal, "plan");
+  f.set({ runningSessions: {} });
+  await f.coordination.flushPendingSessionConfiguration("goal");
   assert.equal(f.get().sessions[0].mode, "plan");
   await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  f.set({ runningSessions: { goal: true } });
   t.mock.method(api, "queuePrompt", async () => { throw new Error("queue full"); });
   assert.equal(await f.get().sendPrompt("rejected"), false);
   assert.equal(f.get().sessions[0].mode, "goal");
+});
+
+for (const active of [true, false]) test(`selecting Plan never controls a Goal (active: ${active})`, async t => {
+  const f = fixture(t);
+  const { modesApi } = await import("../src/features/modes/modes-api.ts");
+  const run = { sessionId: "same", modeId: "goal", id: "original", revision: 9, composition: {}, state: active ? "running" : "paused", activeTurnId: active ? "old" : undefined };
+  f.set({ activeSessionId: "same", sessions: [{ id: "same", mode: "agent" }], runningSessions: { same: active } });
+  const actions = [];
+  t.mock.method(modesApi, "getRun", async () => run);
+  t.mock.method(modesApi, "controlRun", async request => { actions.push(request); });
+  const config = t.mock.method(api, "configureSession", async (id, fields) => ({ session: { id, ...fields } }));
+  await f.get().configureActiveSession({ mode: "plan", thinkingLevel: "high" });
+  assert.deepEqual(actions, []);
+  if (active) {
+    assert.equal(config.mock.callCount(), 0);
+    assert.equal(f.get().sessions[0].mode, "agent");
+    assert.equal(f.get().pendingSessionModes.same, "plan");
+    f.set({ runningSessions: {} });
+    await f.coordination.flushPendingSessionConfiguration("same");
+  }
+  assert.equal(config.mock.callCount(), 1);
+  assert.equal(f.get().sessions[0].mode, "plan");
+  const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+  assert.equal(await f.get().sendPrompt("draft the plan"), true);
+  const [request] = prompts.mock.calls[0].arguments;
+  assert.equal(request.sessionId, "same");
+  assert.equal(request.startGoal, false);
+});
+
+test("a background refresh preserves A's pending mode while B can send independently", async t => {
+  const f = fixture(t);
+  const a = { id: "a", title: "Task A", mode: "agent", thinkingLevel: "high" };
+  const b = { ...a, id: "b", title: "Task B" };
+  f.set({ activeSessionId: a.id, sessions: [a, b], runningSessions: { a: true } });
+  t.mock.method(api, "listSessions", async () => ({ sessions: [a, b] }));
+  const writes = t.mock.method(api, "configureSession", async (id, config) => ({ session: { ...a, id, ...config } }));
+  const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  const sendingA = f.get().sendPrompt("A's objective", undefined, a.id);
+  await f.get().refreshSessions();
+  assert.equal(f.get().pendingSessionModes?.a, "goal");
+  assert.equal(f.get().sessions.find(row => row.id === a.id).mode, "agent");
+  f.set({ activeSessionId: b.id });
+  assert.equal(await f.get().sendPrompt("B's question"), true);
+  assert.equal(prompts.mock.callCount(), 1);
+  assert.equal(writes.mock.callCount(), 0);
+  f.set({ runningSessions: { a: false, b: true } });
+  await f.coordination.flushPendingSessionConfiguration(a.id);
+  assert.equal(await sendingA, true);
+  assert.deepEqual(prompts.mock.calls.map(({ arguments: [request] }) => [request.sessionId, request.startGoal]), [["b", false], ["a", true]]);
+  assert.equal(f.get().activeSessionId, b.id);
+  assert.equal(f.get().pendingSessionModes.a, undefined);
+});
+
+test("a rejected start with no turn event drains the pending configuration and releases its waiter", async t => {
+  const f = fixture(t);
+  f.set({ activeSessionId: "a", sessions: [{ id: "a", title: "Task", mode: "agent" }] });
+  const first = Promise.withResolvers();
+  const prompts = t.mock.method(api, "prompt", () => first.promise);
+  const writes = t.mock.method(api, "configureSession", async (id, config) => ({ session: { id, ...config } }));
+  const sending = f.get().sendPrompt("start that fails");
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  const followup = f.get().enqueuePrompt("waits for Goal");
+  const queues = t.mock.method(api, "queuePrompt", async request => ({ id: "queued", ...request }));
+  t.mock.method(api, "listQueuedPrompts", async () => ({ entries: [] }));
+  first.reject(new Error("start rejected"));
+  assert.equal(await sending, false);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.equal(await followup, true);
+  assert.equal(queues.mock.calls[0].arguments[0].startGoal, true);
+  assert.equal(prompts.mock.callCount(), 1);
+});
+
+test("a failed deferred mode cannot dispatch with the old mode or be flushed later", async t => {
+  const f = fixture(t);
+  const a = { id: "a", title: "Task", mode: "agent" };
+  f.set({ activeSessionId: a.id, sessions: [a], runningSessions: { a: true } });
+  const writes = t.mock.method(api, "configureSession", async () => { throw new Error("mode refused"); });
+  t.mock.method(api, "listSessions", async () => ({ sessions: [a] }));
+  const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  const waiting = f.get().sendPrompt("keep this draft");
+  f.set({ runningSessions: {} });
+  await f.coordination.flushPendingSessionConfiguration(a.id);
+  assert.equal(await waiting, false);
+  assert.equal(prompts.mock.callCount(), 0);
+  await f.coordination.flushPendingSessionConfiguration(a.id);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.equal(f.get().sessions[0].mode, "agent");
+});
+
+test("an older list response cannot replace a confirmed mode before its waiter sends", async t => {
+  const f = fixture(t);
+  const a = { id: "a", title: "Task", mode: "agent" };
+  f.set({ activeSessionId: a.id, sessions: [a] });
+  const listed = Promise.withResolvers();
+  t.mock.method(api, "listSessions", () => listed.promise);
+  t.mock.method(api, "configureSession", async (id, config) => ({ session: { ...a, id, ...config } }));
+  const refreshing = f.get().refreshSessions();
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  listed.resolve({ sessions: [a] });
+  await refreshing;
+  assert.equal(f.get().sessions[0].mode, "goal");
+});
+
+for (const accepted of [true, false]) test(`a later Plan selection supersedes the pending mode (accepted: ${accepted})`, async t => {
+  const f = fixture(t);
+  const a = { id: "a", title: "Task", mode: "agent", thinkingLevel: "high" };
+  f.set({ activeSessionId: a.id, sessions: [a], runningSessions: { a: true } });
+  const prompts = t.mock.method(api, "prompt", async () => ({ accepted: true }));
+  const writes = t.mock.method(api, "configureSession", async (id, config) => {
+    if (!accepted) throw new Error("mode refused");
+    return { session: { ...a, id, ...config } };
+  });
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  const waiting = f.get().sendPrompt("keep me");
+  await f.get().configureActiveSession({ mode: "plan", thinkingLevel: "high" });
+  assert.equal(prompts.mock.callCount(), 0);
+  f.set({ runningSessions: {} });
+  await f.coordination.flushPendingSessionConfiguration(a.id);
+  assert.equal(await waiting, accepted);
+  assert.deepEqual(prompts.mock.calls.map(call => call.arguments[0].startGoal), accepted ? [false] : []);
+  assert.deepEqual(writes.mock.calls.map(call => call.arguments[1].mode), ["plan"]);
+  assert.equal(f.get().sessions[0].mode, accepted ? "plan" : "agent");
+});
+
+test("a prompt refused without starting a turn still settles a staged mode selection", async t => {
+  const f = fixture(t);
+  const a = { id: "a", title: "Task", mode: "agent" };
+  f.set({ activeSessionId: a.id, sessions: [a] });
+  const first = Promise.withResolvers();
+  t.mock.method(api, "prompt", () => first.promise);
+  const writes = t.mock.method(api, "configureSession", async (id, config) => ({ session: { ...a, id, ...config } }));
+  const sending = f.get().sendPrompt("keep this draft");
+  await f.get().configureActiveSession({ mode: "goal", thinkingLevel: "high" });
+  first.resolve({ accepted: false, immediate: "waiting", turnId: a.id });
+  assert.equal(await sending, false);
+  assert.equal(f.get().runningSessions.a, false);
+  assert.equal(writes.mock.callCount(), 1);
+  await f.coordination.flushPendingSessionConfiguration(a.id);
+  assert.equal(f.get().pendingSessionModes.a, undefined);
 });

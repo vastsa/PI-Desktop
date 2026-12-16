@@ -39,12 +39,23 @@ export interface HostRpcPort {
  */
 export const TRUSTED_MODE_ORIGIN: unique symbol = Symbol("pi-desktop.modeOrigin");
 export type TrustedModeOrigin = "host" | "approval";
+export const TRUSTED_MODE_RESUME: unique symbol = Symbol("pi-desktop.modeResume");
+export type TrustedModeResume = { runId: string; expectedRevision: number };
+/** In-process marker for a separate queued reply, not a workflow stage claim. */
+export const QUEUED_MODE_INTERLUDE: unique symbol = Symbol("pi-desktop.queuedModeInterlude");
+export type QueuedTurnDisposition = "dispatch" | "hold" | "interlude";
+export type QueuedTurnModeUnavailable = { modeId: string; sessionTitle?: string; errorCode: string };
+export type QueuedTurnAdmission = QueuedTurnDisposition | { skip: QueuedTurnModeUnavailable };
+export type QueuedTurnSkipped = QueuedTurnModeUnavailable & { sessionId: string; queueEntryId: string };
+export const DESKTOP_PRINCIPAL_SUBJECT = "desktop";
 /** Main-only identity: serialized input cannot request an automatic turn. */
 export const TRUSTED_BACKGROUND_CONTINUATION: unique symbol = Symbol("pi-desktop.backgroundContinuation");
 export type TrustedBackgroundContinuation = { id: string; host: object };
 
 export type TurnStartRequest = {
+  [QUEUED_MODE_INTERLUDE]?: true;
   [TRUSTED_MODE_ORIGIN]?: TrustedModeOrigin;
+  [TRUSTED_MODE_RESUME]?: TrustedModeResume;
   [TRUSTED_BACKGROUND_CONTINUATION]?: TrustedBackgroundContinuation;
   sessionId: string;
   content: string;
@@ -88,6 +99,8 @@ export interface RuntimePort {
    * cannot steer delivers a promoted block as consecutive turns instead. */
   steer?(request: TurnSteerRequest): Promise<{ accepted: boolean }>;
   prompt(request: TurnStartRequest): Promise<{ turnId: string }>;
+  /** Consult the owning runtime before removing a durable queue entry. */
+  queuedTurnDisposition?(record: QueuedTurnRecord): Promise<QueuedTurnAdmission>;
   stop(sessionId: string): Promise<{ requested: boolean }>;
   abort(sessionId: string, turnId?: string): Promise<void>;
   respondInput(resolution: AskToolResolution): Promise<void>;
@@ -119,6 +132,11 @@ export type QueuedTurnRecord = {
   createdAt: number;
 };
 
+export function isOrdinaryDesktopQueuedTurn(record: QueuedTurnRecord): boolean {
+  return record.principalSubject === DESKTOP_PRINCIPAL_SUBJECT && !record.startGoal &&
+    !record.sessionMessageId && !record.voiceOrigin;
+}
+
 /** Direction of one queue reorder step. */
 export type QueueReorderDirection = "up" | "down";
 
@@ -131,11 +149,14 @@ export interface QueueStore {
   push(record: QueuedTurnRecord): Promise<QueuedTurnRecord | void>;
   remove(id: string): Promise<boolean>;
   /** Promote one entry to the end of its session's priority block ("send now"). */
-  prioritize?(id: string): Promise<void>;
+  prioritize?(id: string, plainInput?: true): Promise<void>;
   /** Swap one entry with its adjacent non-prioritized neighbour; `false` when
    * nothing moved. */
   reorder?(id: string, direction: QueueReorderDirection): Promise<boolean>;
 }
+
+/** Prepared by the local desktop while holding the session's queue admission. */
+export type QueuePromotion = { plainInput?: true; replace?: () => Promise<boolean> };
 
 export type SessionSummary = {
   id: string;

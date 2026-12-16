@@ -1,7 +1,7 @@
 //! Main-only control plane. Never add these methods to the model proxy allowlist.
 use super::*;
 use crate::background_tasks::{
-    continuations::{self, ContinuationState},
+    continuations::{self, ContinuationState, Readiness},
     jobs,
 };
 
@@ -41,37 +41,42 @@ pub(super) async fn handle(
         .continuations
         .iter()
         .filter(|(_, entry)| entry.state == ContinuationState::Pending)
-        .map(|(id, entry)| (id.clone(), entry.source_turn_id.clone()))
+        .map(|(id, _)| id.clone())
         .collect();
-    pending.sort_by_key(|(id, _)| {
+    pending.sort_by_key(|id| {
         st.background_tasks
             .tasks
             .get(id)
             .map(|task| task.started_at)
     });
     let mut ready = Vec::new();
-    for (id, source_turn) in pending {
-        let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
+    let mut claim_readiness = None;
+    for id in pending {
+        let Some(task) = st.background_tasks.tasks.get(&id) else {
             continue;
         };
-        let source_status = continuations::turn_status(&st, &task.session_id, &source_turn)
+        let is_claim = method == "backgroundContinuations.claim"
+            && request.id.as_deref() == Some(id.as_str())
+            && request.session_id.as_deref() == Some(task.session_id.as_str());
+        let destination_turn = if is_claim {
+            request.turn_id.as_deref()
+        } else {
+            None
+        };
+        let readiness = st.background_tasks.continuations[&id]
+            .readiness(&st, task, destination_turn)
             .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
-        let policy = sessions::tool_policy(&st.db, &task.session_id)
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-        if policy != Some(sessions::ToolPolicy::Agent)
-            || !continuations::agent_session(&st, &task.session_id)
-                .map_err(|e| rpc_err(1000, e, "INTERNAL"))?
-            || source_status
-                .as_deref()
-                .is_none_or(|status| status == "aborted" || status == "error")
-            || *task.stop.borrow()
-        {
-            st.background_tasks
-                .cancel_continuations(None, None, Some(&id));
-            continue;
+        if is_claim {
+            claim_readiness = Some(readiness);
         }
-        if source_status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
-            ready.push(json!({"id": id, "sessionId": task.session_id}));
+        match readiness {
+            Readiness::Revoked => st
+                .background_tasks
+                .cancel_continuations(None, None, Some(&id)),
+            Readiness::Ready if method == "backgroundContinuations.list" => {
+                ready.push(json!({"id": id, "sessionId": task.session_id}));
+            }
+            _ => {}
         }
     }
     if method == "backgroundContinuations.list" {
@@ -106,13 +111,26 @@ pub(super) async fn handle(
                 .turn_id
                 .as_deref()
                 .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
-            if !ready.iter().any(|entry| entry["id"] == id)
-                || current != Some(ContinuationState::Pending)
+            if current != Some(ContinuationState::Pending)
                 || continuations::turn_status(&st, session_id, turn_id)
                     .map_err(|e| rpc_err(1000, e, "INTERNAL"))?
                     .as_deref()
                     != Some("running")
             {
+                return Err(rpc_err(
+                    1001,
+                    "continuation no longer available",
+                    "PERMISSION_DENIED",
+                ));
+            }
+            if claim_readiness == Some(Readiness::Busy) {
+                return Err(rpc_err(
+                    1008,
+                    "another turn or workflow is still active",
+                    "AGENT_BUSY",
+                ));
+            }
+            if claim_readiness != Some(Readiness::Ready) {
                 return Err(rpc_err(
                     1001,
                     "continuation no longer available",
@@ -195,6 +213,212 @@ mod tests {
     async fn end(state: &Mutex<AppState>, turn: &str, reason: &str) {
         sessions::end_turn(&state.lock().await.db, turn, reason, None, None, false).unwrap();
     }
+    fn start_agent(st: &AppState, workspace: &Path, session: &str, turn: &str) -> String {
+        let snapshot = json!({
+            "version": 2, "id": "agent", "label": "Agent", "source": "builtin",
+            "permission": "agent", "prompt": "", "returnTo": "agent", "artifacts": [],
+            "budget": { "maxTurns": null, "maxTokens": null },
+            "composition": { "entry": "work", "objective": false, "ui": { "icon": "target", "overlays": [] } },
+            "stages": [{ "id": "work", "permission": "agent", "prompt": "Work on the request.",
+                "loop": false, "onEnter": [], "onCompaction": [], "exit": [],
+                "composition": { "inputs": ["request"], "output": { "history": false },
+                    "guidance": [], "roundReplyFallback": false, "onPass": "finish" } }],
+        });
+        crate::mode_runs::start_builtin(
+            &st.db,
+            workspace,
+            crate::mode_runs::StartParams {
+                session_id: session.into(),
+                turn_id: turn.into(),
+                input: "Run the job".into(),
+            },
+            &snapshot,
+        )
+        .unwrap()
+        .run
+        .id
+    }
+
+    async fn finish_agent(state: &Arc<Mutex<AppState>>, session: &str, run: &str, turn: &str) {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let result = super::super::modes_rpc::handle(
+            state.clone(),
+            &tx,
+            "modes.settleTurn",
+            json!({"sessionId":session,"runId":run,"turnId":turn,"outcome":"completed"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["run"]["state"], "finished");
+    }
+
+    async fn ready(state: &Arc<Mutex<AppState>>) -> Value {
+        handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap()["tasks"]
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn workflow_completion_waits_for_run_settlement_and_accepts_fresh_agent_claim() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let run = start_agent(&*state.lock().await, dir.path(), &session, &turn);
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        assert_eq!(ready(&state).await, json!([]));
+        assert_eq!(
+            state.lock().await.background_tasks.continuations[&id].state,
+            ContinuationState::Pending
+        );
+        finish_agent(&state, &session, &run, &turn).await;
+        assert_eq!(ready(&state).await, json!([{"id":id,"sessionId":session}]));
+
+        // Desktop has already started the independent Agent before claiming the result.
+        let next = {
+            let st = state.lock().await;
+            let next = sessions::begin_turn(&st.db, &session, None, None).unwrap();
+            assert_ne!(start_agent(&st, dir.path(), &session, &next), run);
+            next
+        };
+        let result = handle(
+            state,
+            "backgroundContinuations.claim",
+            json!({"sessionId":session,"id":id,"turnId":next}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["stdout"], "final-output");
+    }
+
+    #[tokio::test]
+    async fn workflow_non_success_withdraws_delivery_without_losing_output() {
+        for (status, wait_reason, last_error) in [
+            ("stopped", None, None),
+            ("paused", None, None),
+            ("waiting", Some("blocked"), None),
+            ("budget_exhausted", None, None),
+            (
+                "finished",
+                None,
+                Some("Workflow finished on its unmet branch"),
+            ),
+        ] {
+            let (dir, state, session, turn) = fixture(true).await;
+            let run = start_agent(&*state.lock().await, dir.path(), &session, &turn);
+            let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+            settle(&state, &session, &id).await;
+            end(&state, &turn, "completed").await;
+            let next = {
+                let st = state.lock().await;
+                st.db.conn().execute(
+                    "UPDATE mode_runs SET state=?1, wait_reason=?2, last_error=?3, active_turn_id=NULL, active_origin=NULL WHERE id=?4",
+                    rusqlite::params![status, wait_reason, last_error, run],
+                ).unwrap();
+                sessions::begin_turn(&st.db, &session, None, None).unwrap()
+            };
+            assert_eq!(ready(&state).await, json!([]), "{status} {wait_reason:?}");
+            assert!(handle(
+                state.clone(),
+                "backgroundContinuations.claim",
+                json!({"sessionId":session,"id":id,"turnId":next})
+            )
+            .await
+            .is_err());
+            let task = {
+                let st = state.lock().await;
+                assert_eq!(
+                    st.background_tasks.continuations[&id].state,
+                    ContinuationState::Cancelled
+                );
+                jobs::find(&st.background_tasks, &session, &id).unwrap()
+            };
+            assert_eq!(jobs::snapshot(&task, true).await["exitCode"], 7);
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_unrelated_running_run_delays_without_withdrawing_delivery() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let run = start_agent(&*state.lock().await, dir.path(), &session, &turn);
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        finish_agent(&state, &session, &run, &turn).await;
+        assert_eq!(ready(&state).await.as_array().unwrap().len(), 1);
+
+        let (other, other_turn) = {
+            let st = state.lock().await;
+            let other_turn = sessions::begin_turn(&st.db, &session, None, None).unwrap();
+            (
+                start_agent(&st, dir.path(), &session, &other_turn),
+                other_turn,
+            )
+        };
+        assert_eq!(ready(&state).await, json!([]));
+        end(&state, &other_turn, "completed").await;
+        let next = sessions::begin_turn(&state.lock().await.db, &session, None, None).unwrap();
+        let error = handle(
+            state.clone(),
+            "backgroundContinuations.claim",
+            json!({"sessionId":session,"id":id,"turnId":next}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "AGENT_BUSY");
+        end(&state, &next, "aborted").await;
+        assert_eq!(
+            state.lock().await.background_tasks.continuations[&id].state,
+            ContinuationState::Pending
+        );
+        finish_agent(&state, &session, &other, &other_turn).await;
+        assert_eq!(ready(&state).await, json!([{"id":id,"sessionId":session}]));
+    }
+
+    #[tokio::test]
+    async fn workflow_later_handoff_on_same_turn_does_not_rebind_the_intent() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let run = start_agent(&*state.lock().await, dir.path(), &session, &turn);
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        let mut plan: Value = serde_json::from_str(include_str!(
+            "../../../../packages/agent-runtime/test/fixtures/composed-plan-snapshot.json"
+        ))
+        .unwrap();
+        plan["id"] = json!("plan");
+        plan["source"] = json!("builtin");
+        plan["composition"]["objective"] = json!(true);
+        plan["stages"][1]["composition"]["inputs"] = json!(["objective"]);
+        {
+            let st = state.lock().await;
+            let replacement = crate::mode_runs::enter_plan(
+                &st.db,
+                dir.path(),
+                crate::mode_runs::StartParams {
+                    session_id: session.clone(),
+                    turn_id: turn.clone(),
+                    input: "Plan instead".into(),
+                },
+                &run,
+                &plan,
+            )
+            .unwrap()
+            .run;
+            // The transferred run can eventually finish with the same historical turn link.
+            st.db.conn().execute("UPDATE mode_runs SET state='finished', active_turn_id=NULL, active_origin=NULL WHERE id=?1", [&replacement.id]).unwrap();
+            st.db
+                .conn()
+                .execute("UPDATE sessions SET mode='agent' WHERE id=?1", [&session])
+                .unwrap();
+        }
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        assert_eq!(ready(&state).await, json!([]));
+        assert_eq!(
+            state.lock().await.background_tasks.continuations[&id].state,
+            ContinuationState::Cancelled
+        );
+    }
+
     #[tokio::test]
     async fn disabled_registration_is_rejected() {
         let (dir, state, session, turn) = fixture(false).await;

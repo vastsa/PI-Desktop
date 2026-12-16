@@ -42,10 +42,31 @@ export class IdleRuntimes<R extends ReleasableRuntime> {
   private readonly options: IdleRuntimeOptions<R>;
   private readonly lastUsed = new Map<string, number>();
   private readonly holds = new Map<string, number>();
+  private readonly disposals = new Map<string, Promise<void>>();
 
   constructor(runtimes: Map<string, R>, options: IdleRuntimeOptions<R>) {
     this.runtimes = runtimes;
     this.options = options;
+  }
+
+  isDisposing(sessionId: string): boolean {
+    return this.disposals.has(sessionId);
+  }
+
+  /** A retry after an RPC timeout must join, not race, the outstanding cleanup. */
+  disposeSession(sessionId: string, dispose: (runtime: R | undefined) => Promise<void>): Promise<void> {
+    const pending = this.disposals.get(sessionId);
+    if (pending) return pending;
+    const runtime = this.runtimes.get(sessionId);
+    const cleanup = this.during(sessionId, async () => {
+      try {
+        await dispose(runtime);
+      } finally {
+        if (runtime && this.runtimes.get(sessionId) === runtime) this.runtimes.delete(sessionId);
+      }
+    }).finally(() => this.disposals.delete(sessionId));
+    this.disposals.set(sessionId, cleanup);
+    return cleanup;
   }
 
   /** Keeps the session's runtime from being released until `operation` settles. */

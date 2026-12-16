@@ -43,6 +43,32 @@ test("creating a Goal or custom session persists its selected snapshot before re
   }
 });
 
+test("mode selection waits for its own finalization before writing to the Host", async () => {
+  const handlers = new Map();
+  const settled = Promise.withResolvers();
+  const writes = [];
+  const host = { async call(method, { id, mode }) {
+    assert.equal(method, "session.configure");
+    writes.push([id, mode]);
+    return { session: { id, mode } };
+  } };
+  module.exports.registerSessionIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    getHost: () => host, getSidecar: () => null,
+    modeCatalog: { snapshotFor: async () => undefined },
+    waitForSessionFinalization: id => id === "A" ? settled.promise : Promise.resolve(),
+    sessionCapabilityContext: async () => ({ providers: [], defaults: {} }),
+    enrichSession: session => session,
+  });
+  const configure = handlers.get(IPC.invoke.sessionConfigure);
+  const pending = configure("A", { mode: "plan" });
+  await configure("B", { mode: "agent" });
+  assert.deepEqual(writes, [["B", "agent"]]);
+  settled.resolve();
+  await pending;
+  assert.deepEqual(writes, [["B", "agent"], ["A", "plan"]]);
+});
+
 test("failed capability reads prevent creation and cannot leave an undisclosed session", async () => {
   const handlers = new Map();
   module.exports.registerSessionIpc({

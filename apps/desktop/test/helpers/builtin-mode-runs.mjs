@@ -2,6 +2,8 @@
  * Staged-mode dispatch is covered by mode-runs-main.test.mjs.
  */
 export const builtinModeRuns = {
+  async assertEnabled() {},
+  async hasPendingDecision() { return false; },
   async definitionForPrompt(id) {
     if (id !== "agent" && id !== "plan") throw new Error(`Unsupported fixture mode: ${id}`);
     return undefined;

@@ -8,9 +8,11 @@ import {
   MODE_DOCUMENT_FILE,
   MODE_LIMITS,
   MODE_SKILLS_DIR,
+  isComposedModeManifestVersion,
   isModeId,
   normalizeModeBundlePath,
   type ModeDefinition,
+  type ModeBundleContents as ModeBundleDraft,
 } from "@pi-desktop/shared";
 import {
   parseModeBundle,
@@ -37,7 +39,15 @@ function bundleError(errorCode: string, message: string, data?: Record<string, u
 }
 
 function invalid(message: string): ModeBundleError {
-  return bundleError("MODE_DEFINITION_INVALID", message);
+  return bundleError("MODE_DEFINITION_INVALID", message, { errors: [message] });
+}
+
+export function unreadableModeFile(reference: string, reason: string): ModeBundleError {
+  return bundleError("MODE_BUNDLE_UNREADABLE", `${reference}: ${reason}`, { reference });
+}
+
+export function modeAlreadyExists(id: string): ModeBundleError {
+  return bundleError("MODE_ALREADY_EXISTS", `Mode "${id}" already exists`, { id });
 }
 
 function code(error: unknown): string | undefined {
@@ -217,7 +227,7 @@ function legacyFrontmatter(source: string): unknown {
   return yaml.value;
 }
 
-export async function readLegacyModeTemplates(modeDir: string, source: string): Promise<Record<string, string>> {
+export async function readLegacyModeTemplates(modeDir: string, source: string, strict = false): Promise<Record<string, string>> {
   let references: string[];
   try {
     references = templateReferences(legacyFrontmatter(source));
@@ -226,15 +236,16 @@ export async function readLegacyModeTemplates(modeDir: string, source: string): 
     // The definition parser diagnoses invalid frontmatter/template fields.
     return {};
   }
-  return readTemplates(modeDir, references);
+  return readTemplates(modeDir, references, strict);
 }
 
 /** Read only the templates the entry point names. */
-async function readTemplates(modeDir: string, references: string[]): Promise<Record<string, string>> {
+async function readTemplates(modeDir: string, references: string[], strict = false): Promise<Record<string, string>> {
   const templates: Record<string, string> = {};
   for (const reference of references) {
     const file = await readModeBundleFile(modeDir, reference, MODE_LIMITS.fileBytes);
     if (file.text !== null) templates[reference] = file.text;
+    else if (strict) throw unreadableModeFile(reference, file.problem ?? "not found in the mode directory");
   }
   return templates;
 }
@@ -243,14 +254,18 @@ type BundleDocument = { reference: string; label: "promptFile" | "subagents"; ma
 
 type BundlePaths = { documents: BundleDocument[]; templates: string[] };
 
+function bundleDocuments({ promptFile, subagents }: Extract<ModeBundleReferencesResult, { ok: true }>["references"]): BundleDocument[] {
+  return [
+    ...(promptFile ? [{ reference: promptFile, label: "promptFile" as const, maxBytes: MAX_PROMPT_FILE_BYTES }] : []),
+    ...subagents.map((reference): BundleDocument => ({ reference, label: "subagents", maxBytes: MODE_LIMITS.fileBytes })),
+  ];
+}
+
 function documentPaths(parsed: ModeBundleReferencesResult): BundlePaths {
   if (!parsed.ok) {
     throw bundleError("MODE_DEFINITION_INVALID", parsed.errors[0] ?? "invalid mode.yaml", { errors: parsed.errors });
   }
-  const documents: BundleDocument[] = [
-    { reference: parsed.references.promptFile, label: "promptFile", maxBytes: MAX_PROMPT_FILE_BYTES },
-    ...parsed.references.subagents.map((reference): BundleDocument => ({ reference, label: "subagents", maxBytes: MODE_LIMITS.fileBytes })),
-  ];
+  const documents = bundleDocuments(parsed.references);
   const templates = templateReferences(parsed.frontmatter);
   const claimed = [MODE_BUNDLE_FILE, MODE_DOCUMENT_FILE, MODE_SKILLS_DIR];
   for (const { reference, label } of [...documents, ...templates.map((reference) => ({ reference, label: "template" }))]) {
@@ -263,16 +278,31 @@ function documentPaths(parsed: ModeBundleReferencesResult): BundlePaths {
   return { documents, templates };
 }
 
+function draftDocuments(contents: ModeBundleDraft, documents: BundleDocument[]) {
+  const subagents = new Set(documents.filter(({ label }) => label === "subagents").map(({ reference }) => reference));
+  for (const reference of Object.keys(contents.agents)) {
+    if (!subagents.has(reference)) throw invalid(`subagents: "${reference}" is not declared in mode.yaml`);
+  }
+  return documents.map(({ reference, label, maxBytes }) => {
+    const text = label === "promptFile" ? contents.prompt : Object.hasOwn(contents.agents, reference) ? contents.agents[reference] : undefined;
+    if (text === undefined) throw invalid(`${label}: no content for "${reference}"`);
+    if (Buffer.byteLength(text) > maxBytes) throw invalid(`${label}: "${reference}" is larger than ${maxBytes} bytes`);
+    return { reference, label, text };
+  });
+}
+
 /** Read the manifest and referenced texts for the catalog or editor. */
 export async function readUserModeBundle(
   modeDir: string,
-  options: { source?: string; maxPromptBytes?: number; maxAgentBytes?: number } = {},
+  options: { source?: string; draft?: ModeBundleDraft; maxPromptBytes?: number; maxAgentBytes?: number; strict?: boolean } = {},
 ): Promise<UserModeBundle & { templates: Record<string, string> }> {
-  const manifest = options.source === undefined
+  const incoming = options.draft?.source ?? options.source;
+  const manifest = incoming === undefined
     ? await readModeBundleFile(modeDir, MODE_BUNDLE_FILE, MODE_LIMITS.fileBytes)
-    : { text: options.source, filePath: join(modeDir, MODE_BUNDLE_FILE), problem: undefined };
+    : { text: incoming, filePath: join(modeDir, MODE_BUNDLE_FILE), problem: undefined };
   const filePath = manifest.filePath ?? join(modeDir, MODE_BUNDLE_FILE);
   const { text: source, problem } = manifest;
+  if (problem && options.strict) throw unreadableModeFile(MODE_BUNDLE_FILE, problem);
   const bundle: UserModeBundle & { templates: Record<string, string> } = {
     filePath, source, ...(problem ? { problem } : {}), subagents: [], templates: {},
   };
@@ -283,7 +313,17 @@ export async function readUserModeBundle(
   try {
     paths = documentPaths(parsed);
   } catch (error) {
-    bundle.prompt = { path: parsed.references.promptFile, text: null, problem: errorMessage(error) };
+    if (options.draft || options.strict) throw error;
+    bundle.prompt = { path: parsed.references.promptFile ?? MODE_BUNDLE_FILE, text: null, problem: errorMessage(error) };
+    return bundle;
+  }
+  if (options.draft) {
+    for (const { reference, label, text } of draftDocuments(options.draft, paths.documents)) {
+      const file = { path: reference, text };
+      if (label === "promptFile") bundle.prompt = file;
+      else bundle.subagents.push(file);
+    }
+    bundle.templates = await readTemplates(modeDir, paths.templates, options.strict);
     return bundle;
   }
   for (const { reference, label, maxBytes } of paths.documents) {
@@ -291,10 +331,11 @@ export async function readUserModeBundle(
       modeDir, reference, (label === "promptFile" ? options.maxPromptBytes : options.maxAgentBytes) ?? maxBytes,
     );
     if (file.text === null && !file.problem) file.problem = "not found in the mode directory";
+    if (file.text === null && options.strict) throw unreadableModeFile(reference, file.problem ?? "not found in the mode directory");
     if (label === "promptFile") bundle.prompt = file;
     else bundle.subagents.push(file);
   }
-  bundle.templates = await readTemplates(modeDir, paths.templates);
+  bundle.templates = await readTemplates(modeDir, paths.templates, options.strict);
   return bundle;
 }
 
@@ -307,7 +348,7 @@ export type ModeBundleContents = {
 
 export async function readModeBundle(
   modeDir: string,
-  options: { maxPromptBytes?: number; maxAgentBytes?: number } = {},
+  options: { maxPromptBytes?: number; maxAgentBytes?: number; strict?: boolean } = {},
 ): Promise<ModeBundleContents> {
   const bundle = await readUserModeBundle(modeDir, options);
   const agents = Object.fromEntries(bundle.subagents.flatMap((file) => file.text === null ? [] : [[file.path, file.text]]));
@@ -365,9 +406,65 @@ async function writeModeFile(target: FileTarget, content: string | Buffer, mode 
   }
 }
 
+/** Catalog-owned metadata, subject to the same path/link checks as documents. */
+export async function writeModePreference(dir: string, filename: string, content: string): Promise<void> {
+  await writeModeFile(await inspectTarget(dir, filename), content, 0o600);
+}
+
 async function unlinkChecked(target: FileTarget): Promise<void> {
   await assertUnchanged(target);
   if (target.before) await unlink(target.path);
+}
+
+async function readWriteTarget(modeDir: string, reference: string, maxBytes: number = MODE_LIMITS.fileBytes) {
+  try {
+    const path = referencePath(modeDir, reference);
+    const file = await readModeBytes(path, maxBytes);
+    return { target: { reference, path, before: file?.info }, bytes: file?.bytes };
+  } catch (error) {
+    throw unreadableModeFile(reference, errorMessage(error));
+  }
+}
+
+const creatingModes = new Map<string, Promise<void>>();
+
+/** No replacement on first save, including when a mode directory already holds user files. */
+async function writeNewMode(modeDir: string, reference: string, source: string, files: { target: FileTarget; text: string }[]) {
+  const path = resolve(modeDir);
+  const key = process.platform === "win32" ? path.toLowerCase() : path;
+  const id = basename(path);
+  async function occupied(): Promise<boolean> {
+    return !!(await inspectModeDirectory(path)) && (!!(await statIfPresent(join(path, MODE_BUNDLE_FILE)))
+      || !!(await statIfPresent(join(path, MODE_DOCUMENT_FILE))));
+  }
+  async function publish() {
+    if (await occupied()) throw modeAlreadyExists(id);
+    const written: FileTarget[] = [];
+    try {
+      for (const { target } of files) await assertUnchanged(target);
+      for (const { target, text } of files) written.push(await writeModeFile(target, text));
+      if (await occupied()) throw modeAlreadyExists(id);
+      await writeModeFile({ reference, path: join(path, reference), before: undefined }, source);
+    } catch (error) {
+      try {
+        for (const target of written.reverse()) await unlinkChecked(target);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], `mode creation failed: ${errorMessage(error)}; cleanup failed: ${errorMessage(cleanupError)}`);
+      }
+      if (await occupied()) throw modeAlreadyExists(id);
+      throw error;
+    }
+  }
+
+  // In-process writers share the full creation boundary, not just the manifest.
+  // An external same-path arrival is still refused by the exclusive file open.
+  const pending = (creatingModes.get(key) ?? Promise.resolve()).then(publish, publish);
+  creatingModes.set(key, pending);
+  try {
+    await pending;
+  } finally {
+    if (creatingModes.get(key) === pending) creatingModes.delete(key);
+  }
 }
 
 /** Write referenced documents first, and replace only files the previous manifest owned. */
@@ -379,53 +476,81 @@ export async function writeModeBundle(
   if (Buffer.byteLength(contents.source) > MODE_LIMITS.fileBytes) {
     throw invalid(`mode.yaml is larger than ${MODE_LIMITS.fileBytes} bytes`);
   }
-  const { documents, templates } = documentPaths(readModeBundleReferences(contents.source));
-  const subagents = new Set(documents.slice(1).map(({ reference }) => reference));
-  for (const reference of Object.keys(contents.agents)) {
-    if (!subagents.has(reference)) throw invalid(`subagents: "${reference}" is not declared in mode.yaml`);
+  const incoming = readModeBundleReferences(contents.source);
+  const { documents, templates } = documentPaths(incoming);
+  const composed = incoming.ok && isComposedModeManifestVersion(incoming.frontmatter.version);
+  const incomingFiles = draftDocuments(contents, documents);
+
+  if (!allowExisting) {
+    await readTemplates(modeDir, templates, true);
+    const files = incomingFiles.map(({ reference, text }) => ({
+      // Never replace an unmanaged file even if the directory is otherwise vacant.
+      target: { reference, path: referencePath(modeDir, reference), before: undefined }, text,
+    }));
+    return writeNewMode(modeDir, MODE_BUNDLE_FILE, contents.source, files);
   }
 
-  const manifest = await inspectTarget(modeDir, MODE_BUNDLE_FILE);
+  const { target: manifest, bytes: previous } = await readWriteTarget(modeDir, MODE_BUNDLE_FILE);
   const legacy = await inspectTarget(modeDir, MODE_DOCUMENT_FILE);
-  if (!allowExisting && (manifest.before || legacy.before)) throw invalid("the directory already has a mode document");
-  const previous = manifest.before ? await readModeBytes(manifest.path, MODE_LIMITS.fileBytes) : undefined;
-  if (manifest.before && (!previous || !sameVersion(manifest.before, previous.info))) {
-    throw invalid("mode.yaml changed while being checked");
+  const previousPaths = previous === undefined ? undefined : readModeBundleReferences(previous.toString("utf8"));
+  if ((previousPaths?.ok && composed !== isComposedModeManifestVersion(previousPaths.frontmatter.version))
+    || (composed && legacy.before && !manifest.before)) {
+    throw invalid("version: create a separate mode to change the definition format");
   }
-  const previousPaths = previous ? readModeBundleReferences(previous.bytes.toString("utf8")) : undefined;
-  // An invalid manifest cannot establish ownership, but replacing it can repair
-  // the mode as long as the write does not replace any of its existing files.
-  const ownedPaths = new Set(previousPaths?.ok ? [previousPaths.references.promptFile, ...previousPaths.references.subagents] : []);
-  const targets: { target: FileTarget; text: string }[] = [];
-  for (const { reference, label, maxBytes } of documents) {
-    const text = label === "promptFile" ? contents.prompt : Object.hasOwn(contents.agents, reference) ? contents.agents[reference] : undefined;
-    if (text === undefined) throw invalid(`${label}: no content for "${reference}"`);
-    if (Buffer.byteLength(text) > maxBytes) {
-      throw invalid(`${label}: "${reference}" is larger than ${maxBytes} bytes`);
+
+  // Draft texts cannot stand in for a failed read of a file the saved mode owns.
+  const ownedFiles = new Map<string, FileTarget>();
+  if (previousPaths?.ok) {
+    for (const { reference, maxBytes } of bundleDocuments(previousPaths.references)) {
+      const { target } = await readWriteTarget(modeDir, reference, maxBytes);
+      if (!target.before) throw unreadableModeFile(reference, "not found in the mode directory");
+      ownedFiles.set(reference, target);
     }
-    const target = await inspectTarget(modeDir, reference);
-    if (target.before && !ownedPaths.has(reference)) throw invalid(`${reference}: would overwrite an unmanaged file`);
-    targets.push({ target, text });
+    let previousTemplates: string[] = [];
+    try {
+      previousTemplates = templateReferences(previousPaths.frontmatter);
+    } catch (error) {
+      if (!(error instanceof Error && "errorCode" in error)) throw error;
+      // Malformed template declarations cannot establish ownership.
+    }
+    await readTemplates(modeDir, [...new Set([...previousTemplates, ...templates])], true);
+  } else {
+    await readTemplates(modeDir, templates, true);
   }
-  for (const reference of templates) {
-    const template = await inspectTarget(modeDir, reference);
-    if (!template.before) throw invalid(`${reference}: not found in the mode directory`);
-    if (template.before.size > MODE_LIMITS.fileBytes) throw invalid(`${reference}: larger than ${MODE_LIMITS.fileBytes} bytes`);
+  if (!composed && !manifest.before && legacy.before) {
+    const { bytes } = await readWriteTarget(modeDir, MODE_DOCUMENT_FILE);
+    if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
+  }
+
+  const targets: { target: FileTarget; text: string }[] = [];
+  for (const { reference, text } of incomingFiles) {
+    const owned = ownedFiles.get(reference);
+    const target = owned ?? await inspectTarget(modeDir, reference);
+    if (target.before && !owned) throw invalid(`${reference}: would overwrite an unmanaged file`);
+    targets.push({ target, text });
   }
   await assertUnchanged(manifest);
   await assertUnchanged(legacy);
+  for (const owned of ownedFiles.values()) await assertUnchanged(owned);
   for (const { target, text } of targets) await writeModeFile(target, text);
   await writeModeFile(manifest, contents.source);
-  // While the old document is removed, the new one already shadows it.
-  await unlinkChecked(legacy);
+  // Preserve a legacy document beside a versioned manifest. Only the original
+  // unversioned bundle-write path retires a Markdown source.
+  if (!composed) await unlinkChecked(legacy);
 }
 
 export async function writeLegacyMode(modeDir: string, source: string, allowExisting: boolean): Promise<void> {
+  if (!allowExisting) {
+    await readLegacyModeTemplates(modeDir, source, true);
+    return writeNewMode(modeDir, MODE_DOCUMENT_FILE, source, []);
+  }
   const manifest = await inspectTarget(modeDir, MODE_BUNDLE_FILE);
   if (manifest.before) throw invalid("mode.yaml already defines this mode; edit the bundle instead");
-  const legacy = await inspectTarget(modeDir, MODE_DOCUMENT_FILE);
-  if (legacy.before && !allowExisting) throw invalid("the directory already has a mode document");
-  await writeModeFile(legacy, source);
+  const { target, bytes } = await readWriteTarget(modeDir, MODE_DOCUMENT_FILE);
+  if (bytes !== undefined) await readLegacyModeTemplates(modeDir, bytes.toString("utf8"), true);
+  await readLegacyModeTemplates(modeDir, source, true);
+  await assertUnchanged(manifest);
+  await writeModeFile(target, source);
 }
 
 async function requiredFile(modeDir: string, reference: string, maxBytes: number): Promise<{ bytes: Buffer; info: Stats }> {
@@ -483,7 +608,9 @@ export async function copyModeBundle(fromDir: string, toDir: string): Promise<vo
 
   const renamed = renameModeBundle(source, copyId);
   const parsed = readModeBundleReferences(renamed);
-  if (!parsed.ok || (parsed.frontmatter.name !== undefined && parsed.frontmatter.name !== copyId)) {
+  if (!parsed.ok || (isComposedModeManifestVersion(parsed.frontmatter.version)
+    ? parsed.frontmatter.id !== copyId
+    : parsed.frontmatter.name !== undefined && parsed.frontmatter.name !== copyId)) {
     throw invalid("mode.yaml: could not rename the copy");
   }
   const renamedBytes = Buffer.from(renamed);
@@ -507,12 +634,12 @@ export async function copyModeBundle(fromDir: string, toDir: string): Promise<vo
     if (!planned) throw invalid(`${reference}: not found in the copy plan`);
     return planned.bytes.toString("utf8");
   }
-  const [prompt, ...subagents] = documents;
+  const { promptFile, subagents } = parsed.references;
   const copied = parseModeBundle({
     references: parsed.references,
     frontmatter: parsed.frontmatter,
-    prompt: { path: prompt.reference, text: textOf(prompt.reference) },
-    subagents: subagents.map(({ reference }) => ({ path: reference, text: textOf(reference) })),
+    prompt: promptFile ? { path: promptFile, text: textOf(promptFile) } : undefined,
+    subagents: subagents.map((reference) => ({ path: reference, text: textOf(reference) })),
     templates: Object.fromEntries(templates.map((reference) => [reference, textOf(reference)])),
     source: "user",
     fallbackName: copyId,

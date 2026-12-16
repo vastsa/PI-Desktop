@@ -533,13 +533,13 @@ test("message toolbars are icon-only with hover tooltips", () => {
       `${label} needs an aria-label`,
     );
     assert.ok(
-      transcriptSource.includes(`tooltip={${label}}`),
+      transcriptSource.includes(`tooltip={historyTooltip ?? ${label}}`),
       `${label} needs a hover tooltip`,
     );
   }
   for (const key of ["chat.forkResponse", "chat.retry"]) {
     assert.match(transcriptSource, new RegExp(`ariaLabel=\\{t\\("${key}"\\)\\}`));
-    assert.match(transcriptSource, new RegExp(`tooltip=\\{t\\("${key}"\\)\\}`));
+    assert.match(transcriptSource, new RegExp(`tooltip=\\{(?:historyTooltip \\?\\? )?t\\("${key}"\\)\\}`));
   }
   assert.ok(transcriptSource.includes("label={copyLabel}"));
   assert.match(transcriptSource, /className="copy-btn icon"/);

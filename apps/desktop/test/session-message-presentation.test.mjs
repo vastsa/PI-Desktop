@@ -31,6 +31,8 @@ const shared = {
   MessageTimestamp: () => null,
 };
 
+const decisions = { useHistoryMutationDecision: () => undefined };
+
 function loadComponent(name, extras = {}) {
   const file = new URL(`../src/features/chat/transcript/${name}.tsx`, import.meta.url);
   const source = readFileSync(file, "utf8");
@@ -43,6 +45,7 @@ function loadComponent(name, extras = {}) {
     "react/jsx-runtime": jsxRuntime,
     "react-i18next": { useTranslation: () => ({ t }) },
     "../../../stores/app-store": { useAppStore },
+    "../../modes/modes-store": decisions,
     "../../../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
     "../../../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "local-session" },
     "../../../hooks/use-preview-target": { useOpenChatFileRef: () => () => {} },
@@ -106,6 +109,16 @@ test("a human message keeps editing, deletion and regenerate navigation", () => 
   assert.match(html, /aria-label="chat.editMessage"/);
   assert.match(html, /aria-label="chat.deleteMessage"/);
   assert.match(html, /aria-label="chat.revisions"/);
+});
+
+for (const pending of ["approval", "start"]) test(`history controls stay disabled during ${pending}`, t => {
+  t.mock.method(decisions, "useHistoryMutationDecision", () => pending);
+  const buttons = render(userMessage).match(/<button\b[^>]*>/g) ?? [];
+  for (const action of ["editMessage", "deleteMessage", "revisionPrev", "revisionNext"]) {
+    const button = buttons.find(item => item.includes(`aria-label="chat.${action}"`));
+    assert.ok(button, action);
+    assert.match(button, /\bdisabled=""/);
+  }
 });
 
 test("an attributed session message names its source and cannot be edited as human input", () => {

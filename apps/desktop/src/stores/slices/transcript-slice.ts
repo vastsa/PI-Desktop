@@ -5,6 +5,7 @@ import type {
 } from "@pi-desktop/shared";
 import { isRenderableAttachment } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { historyMutationDecision } from "../../features/modes/modes-store";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
   clearSessionPermissions,
@@ -97,6 +98,7 @@ export function createTranscriptSlice({
     },
 
     retryAssistantMessage: async (messageId) => {
+      if (historyMutationDecision(get().activeSessionId)) return;
       if (!canEdit()) return;
       const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId);
       const state = get();
@@ -122,15 +124,18 @@ export function createTranscriptSlice({
     },
 
     prepareUserMessageEdit: async (messageId, signal) => {
+      if (historyMutationDecision(get().activeSessionId)) return null;
       if (!canEdit()) return null;
       const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId, signal);
       const state = get();
       if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return null;
+      if (historyMutationDecision(state.activeSessionId)) return null;
       const message = state.messages.find((candidate) => candidate.id === messageId);
       return message?.role === "user" && !message.sessionMessage ? message : null;
     },
 
     editUserMessage: async (messageId, content, attachments) => {
+      if (historyMutationDecision(get().activeSessionId)) return false;
       if (!canEdit()) return false;
       const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId);
       const state = get();
@@ -138,6 +143,7 @@ export function createTranscriptSlice({
       const sessionId = state.activeSessionId;
       if (!sessionId) return false;
       if (state.pendingPlans[sessionId]?.status === "pending") return false;
+      if (historyMutationDecision(sessionId)) return false;
       const prompt = content.trim();
       const userIndex = state.messages.findIndex(
         (message) => message.id === messageId,
@@ -244,6 +250,7 @@ export function createTranscriptSlice({
       const sessionId = state.activeSessionId;
       if (!sessionId) return;
       if (state.pendingPlans[sessionId]?.status === "pending") return;
+      if (historyMutationDecision(sessionId)) return;
       let userIndex = -1;
       for (let i = state.messages.length - 1; i >= 0; i -= 1) {
         const candidate = state.messages[i];
@@ -309,7 +316,7 @@ export function createTranscriptSlice({
       let state = get();
       if (state.isRunning) return;
       const sessionId = state.activeSessionId;
-      if (!sessionId) return;
+      if (!sessionId || historyMutationDecision(sessionId)) return;
       if (state.sessionHistory[sessionId]?.hasMoreBefore) {
         const fullMessages = await runtime.loadFullSessionMessages(sessionId);
         if (!fullMessages || get().activeSessionId !== sessionId) return;
@@ -326,6 +333,7 @@ export function createTranscriptSlice({
         );
         state = get();
       }
+      if (state.activeSessionId !== sessionId || state.isRunning || historyMutationDecision(sessionId)) return;
       const rootIndex = state.messages.findIndex((message) => message.id === rootUserId);
       if (rootIndex < 0) return;
       const root = state.messages[rootIndex];
@@ -363,14 +371,14 @@ export function createTranscriptSlice({
     deleteMessage: async (messageId) => {
       if (!canEdit()) return;
       const sessionId = get().activeSessionId;
-      if (!sessionId || get().isRunning) return;
+      if (!sessionId || get().isRunning || historyMutationDecision(sessionId)) return;
       const previousDelete = pendingMessageDeletes.get(sessionId);
       let releaseDelete!: () => void;
       const completion = new Promise<void>((resolve) => { releaseDelete = resolve; });
       pendingMessageDeletes.set(sessionId, completion);
       try {
         await previousDelete;
-        if (get().activeSessionId !== sessionId || get().isRunning || !canEdit()) return;
+        if (get().activeSessionId !== sessionId || get().isRunning || !canEdit() || historyMutationDecision(sessionId)) return;
         const fullMessages = await runtime.loadFullSessionMessages(sessionId);
         // Re-read the store after the reload: writes that landed during the
         // await (an aborted turn's final message_end, a late tool_end) exist
@@ -381,7 +389,8 @@ export function createTranscriptSlice({
         if (
           !fullMessages ||
           get().activeSessionId !== sessionId ||
-          get().isRunning
+          get().isRunning ||
+          historyMutationDecision(sessionId)
         ) {
           return;
         }
@@ -480,7 +489,7 @@ export function createTranscriptSlice({
       }
     },
 
-    abort: async () => {
+    abort: async (modeInterrupt) => {
       const stateBeforeAbort = get();
       const sessionId = stateBeforeAbort.activeSessionId;
       if (!sessionId) return;
@@ -537,7 +546,7 @@ export function createTranscriptSlice({
         sessionId,
       );
       const [abortResult, ...denials] = await Promise.allSettled([
-        api.abort(sessionId),
+        modeInterrupt ? api.abort(sessionId, modeInterrupt) : api.abort(sessionId),
         ...pendingForSession.map((permission) =>
           api.resolvePermission({
             requestId: permission.requestId,

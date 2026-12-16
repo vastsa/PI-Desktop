@@ -1,11 +1,10 @@
 import { readComposerSource } from "./helpers/source-contracts.mjs";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const composerSource = await readComposerSource();
 
-test("Agent and Plan permission menus present only effective selectable modes", () => {
+test("Composer permission menus present only effective selectable modes", () => {
   const permissionControlSource = composerSource.slice(
     composerSource.indexOf('className="composer-permission"'),
     composerSource.indexOf('<div className="composer-right">'),
@@ -27,17 +26,11 @@ test("Agent and Plan permission menus present only effective selectable modes", 
   assert.doesNotMatch(permissionControlSource, /\["inherit",/);
 });
 
-test("Goal keeps the permission chip visible but fixes it to Full auto", () => {
-  const permissionControlSource = composerSource.slice(
-    composerSource.indexOf('className="composer-permission"'),
-    composerSource.indexOf('<div className="composer-right">'),
-  );
-
-  assert.match(
-    composerSource,
-    /const composerPermissionMode: Exclude<PermissionMode, "inherit"> =\s*\n\s*mode === "goal" \? "auto" : effectivePermissionMode;/,
-  );
-  assert.match(permissionControlSource, /mode === "goal" \? undefined : "menu"/);
-  assert.match(permissionControlSource, /disabled=\{controlsBlocked \|\| mode === "goal"\}/);
-  assert.match(permissionControlSource, /permissionOpen && mode !== "goal"/);
+test("Goal uses the resolved session permission and the ordinary guarded menu", () => {
+  assert.match(composerSource, /composerPermissionMode=\{effectivePermissionMode\}/);
+  const picker = composerSource.slice(composerSource.indexOf('className="composer-permission"'),
+    composerSource.indexOf('<div className="composer-right">'));
+  assert.match(picker, /open=\{permissionOpen\}/);
+  assert.match(picker, /disabled=\{controlsBlocked\}/);
+  assert.match(picker, /aria-haspopup="menu"/);
 });

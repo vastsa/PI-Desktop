@@ -6,7 +6,7 @@
  * else the builtin mapping. Any id without a definition other than `agent`
  * fails closed to `contract`, the Plan hard deny.
  */
-import { modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeTurnContext } from "@pi-desktop/shared";
+import { modeStage, type Mode, type ModeDefinition, type ModePermission, type ModeStage, type ModeTurnContext } from "@pi-desktop/shared";
 
 export type ModePolicyInput = {
   modeId: Mode;
@@ -35,4 +35,10 @@ export function modePolicyLevel({ modeId, definition, modeTurn }: ModePolicyInpu
  */
 export function offersAgentModeOnlyTools(modeId: Mode): boolean {
   return modeId === "agent";
+}
+
+/** Clarification is an in-turn interaction, not a workspace operation or an approval. */
+export function canClarifyDraft(stage: ModeStage | undefined): boolean {
+  return stage?.permission === "contract" && stage.composition?.output.reply !== undefined
+    && stage.exit.some(gate => gate.kind === "approve");
 }

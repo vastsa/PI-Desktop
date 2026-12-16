@@ -115,6 +115,7 @@ export type SessionIpcDependencies = {
   stripWinLongPrefix: (path: string) => string;
   /** Resolves the definition snapshot attached to a mode selection. */
   modeCatalog: Pick<ModeCatalogService, "snapshotFor">;
+  waitForSessionFinalization: (sessionId: string) => Promise<void>;
   /** Release what other surfaces keep for a deleted session (plugin view pages). */
   onSessionDeleted?: (sessionId: string) => void;
 };
@@ -136,6 +137,7 @@ export function registerSessionIpc({
   forgetTranscriptRewriteHistory,
   stripWinLongPrefix,
   modeCatalog,
+  waitForSessionFinalization,
   onSessionDeleted,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
@@ -158,9 +160,8 @@ export function registerSessionIpc({
    * transcript rather than replaying into the new one. The persistence fence
    * also holds callbacks delivered after that drain: successful rewrites
    * invalidate pre-rewrite turns, while failed rewrites replay their events.
-   * The sidecar runtime is dropped after the drain so the next prompt reseeds
-   * from the rewritten transcript instead of replaying the discarded branch
-   * in memory.
+   * Invalidate the runtime only after the Host confirms the rewrite so the
+   * next prompt reseeds from the new transcript. Refusals leave it intact.
    */
   const runTranscriptRewrite = async <T>(
     sessionId: string,
@@ -173,6 +174,7 @@ export function registerSessionIpc({
     const releaseSessionOperation = await acquireSessionOperation(sessionId);
     let rewriteFence: ReturnType<typeof beginTranscriptRewrite> | undefined;
     try {
+      const currentSidecar = getSidecar();
       if (activeTurns.has(sessionId)) {
         throw Object.assign(
           new Error("Cannot rewrite the transcript of a running session"),
@@ -185,16 +187,25 @@ export function registerSessionIpc({
       } else {
         await persistenceOutbox.prepareSessionReplacement(sessionId, () => currentHost);
       }
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(sessionId);
-        sidecar.clearVendorAuthBindings(sessionId);
-        await sidecar
-          .call("agent.disposeSession", { sessionId })
-          .catch(() => undefined);
-      }
       const result = await run();
-      if (options.didRewrite?.(result) === false) rewriteFence.rollback();
-      else rewriteFence.commit();
+      if (options.didRewrite?.(result) === false) {
+        rewriteFence.rollback();
+        return result;
+      }
+      rewriteFence.commit();
+      rewriteFence = undefined;
+      // A Sidecar replaced during the drain or rewrite no longer owns this
+      // cleanup. Its replacement starts without the pre-rewrite runtime.
+      if (currentSidecar && getSidecar() === currentSidecar) {
+        try {
+          await currentSidecar.invalidateSessionRuntime(sessionId);
+        } catch {
+          logger.app("session", "warn", "Session runtime cleanup failed after transcript rewrite", {
+            event: "session.rewrite.runtime_cleanup_failed",
+            data: { purpose },
+          });
+        }
+      }
       return result;
     } catch (error) {
       rewriteFence?.rollback();
@@ -724,8 +735,13 @@ export function registerSessionIpc({
       if (!host) throw new Error("host unavailable");
       // Every mode other than the builtin Agent and Plan carries the parsed
       // definition; the Host persists it as the session's policy snapshot.
+      // agent_end reaches the renderer before Main has durably settled the
+      // workflow. A mode change in that gap would pause the old Agent claim.
+      const currentHost = host;
+      await waitForSessionFinalization(id);
       const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
-      const result = await host.call<{ session?: RuntimeSession | null }>(
+      if (getHost() !== currentHost) throw new Error("Host changed during session configuration");
+      const result = await currentHost.call<{ session?: RuntimeSession | null }>(
         "session.configure",
         { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) },
       );
