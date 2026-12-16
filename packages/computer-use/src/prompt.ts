@@ -54,7 +54,7 @@ export const COMPUTER_LOOP_SYSTEM_PROMPT = [
   "You work in one window at a time: the one named as current. Switching to another window in the list is allowed.",
   "",
   "Answer with exactly one JSON object and nothing else. The schemas are:",
-  '{"kind":"action","action":{"kind":"click|double_click|right_click|set_value|press_keys|scroll|select","uid":"<id from the element list>","text":"...","keys":["cmd+a"],"scroll":{"dx":0,"dy":120},"option":"..."},"note":"short reason"}',
+  '{"kind":"action","action":{"kind":"click|double_click|right_click|long_press|set_value|press_keys|scroll|select","uid":"<id from the element list>","text":"...","keys":["cmd+a"],"scroll":{"dx":0,"dy":120},"option":"..."},"note":"short reason"}',
   '{"kind":"switch","window":"<window id from the window list>","note":"short reason"}',
   '{"kind":"done","summary":"what is now true"}',
   '{"kind":"ask","question":"what you need from the user"}',
@@ -62,6 +62,7 @@ export const COMPUTER_LOOP_SYSTEM_PROMPT = [
   "Rules:",
   "- Address elements by `uid` from the element list. Use a point only when no element fits.",
   "- One action per answer. Do not batch, and do not invent a uid.",
+  "- Use `long_press` only for a requested left-button hold on an element offering it. Supply only `kind` and `uid`; the host releases after 650 ms. Use `right_click` for a context menu.",
   "- `set_value` needs `text`; `press_keys` needs `keys`; `select` needs `option`; `scroll` needs `scroll`.",
   "- `switch` reads another window and costs a step but no budget. Every uid from the previous window stops working, so inspect what you switched to before acting on it.",
   "- A window marked refused can never be operated, and PI-Desktop's own windows are never a target. Do not retry one; it will not start working.",
@@ -100,7 +101,7 @@ export function renderObservation(observation: Observation): string {
   const header = [
     `Current window: ${grant.targetLabel}`,
     `Size: ${Math.round(grant.bounds.width)}x${Math.round(grant.bounds.height)}`,
-    `Steps left in this grant: ${grant.remainingBudget}`,
+    `Input actions left in this grant: ${grant.remainingBudget}`,
     inspection.fidelity === "partial"
       ? "Accessibility fidelity: partial — this platform exposes only part of the real UI."
       : undefined,

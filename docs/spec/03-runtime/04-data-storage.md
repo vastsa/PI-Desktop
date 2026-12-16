@@ -1761,6 +1761,24 @@ truncating at a guessed position.
 
 ## 6. Performance notes
 
+The renderer targets 20 transcript cache entries and budgets 16 MiB across
+idle snapshots. The estimate counts UTF-16 text and nested tool data. The
+renderer evicts the oldest reloadable pages with their paging metadata and
+skips caching idle pages larger than the budget. Active, retained, running
+and pending sessions keep their snapshots. Pending reads also keep their
+snapshots so that concurrent edits remain detectable.
+
+Idle live snapshots count toward the budget. Under pressure, check one local
+session at a time using a content-limited Host read. Release only an unchanged,
+still idle snapshot whose settled message IDs the same session covers in one
+page. A Task can update its delegation result under the same message ID after
+the tool call has returned. For these rows, reclamation and history hydration
+require the matching, untruncated terminal payload, not just outer tool success.
+Under pressure the proof read remains bounded; ambiguous or clipped results stay
+live. A failed or incomplete check can retry on new pressure after 30 seconds.
+Unconfirmed rows, including live snapshots beyond the Host's 1,000-row page
+limit, may exceed the targets. No cache eviction changes durable history.
+
 - Single writer + WAL: readers never block; no lock contention by design.
 - All timestamps INTEGER Unix ms — smaller rows, integer compares, index-friendly.
 - Hot queries and their indexes:

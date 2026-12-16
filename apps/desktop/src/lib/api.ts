@@ -170,6 +170,9 @@ import type {
   TrustedExtensionUiPromptResponse,
   SessionTodoSnapshot,
   StorageInfo,
+  BrowserCookieImportRequest,
+  BrowserCookieImportResult,
+  BrowserCookieImportStatus,
 } from "@pi-desktop/shared";
 import {
   defaultCommandShellForPlatform,
@@ -595,6 +598,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     sidebarRunningRail?: unknown;
     sidebarSessionTime?: unknown;
     updatePreference?: unknown;
+    updateChannel?: unknown;
     lastNotifiedUpdateVersion?: unknown;
     networkProxy?: unknown;
     networkPolicy?: unknown;
@@ -747,6 +751,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     value.updatePreference !== "manual"
   ) {
     throw Object.assign(new Error("updatePreference is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "updateChannel") &&
+    value.updateChannel !== "stable" &&
+    value.updateChannel !== "beta"
+  ) {
+    throw Object.assign(new Error("updateChannel is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -977,6 +990,11 @@ export const api = {
     invoke<ImportRunResult>(IPC.invoke.modelConfigImportRun, items),
   getSettings: () => invoke<AppSettings>(IPC.invoke.settingsGet).then(normalizeSettings),
   getStorageInfo: () => invoke<StorageInfo>(IPC.invoke.storageGet),
+  getBrowserCookieImportStatus: () =>
+    invoke<BrowserCookieImportStatus>(IPC.invoke.browserCookiesStatus),
+  importBrowserCookies: (input: BrowserCookieImportRequest) =>
+    invoke<BrowserCookieImportResult>(IPC.invoke.browserCookiesImport, input),
+  clearBrowserCookies: () => invoke<void>(IPC.invoke.browserCookiesClear),
   chooseStorageDirectory: () => invoke<string | null>(IPC.invoke.storageChoose),
   migrateStorage: (input: { path: string; language: string }) =>
     invoke<void>(IPC.invoke.storageMigrate, input),

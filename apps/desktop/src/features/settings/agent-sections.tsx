@@ -1,19 +1,29 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentInstructionFile, AppSettings, UpdatePreference } from "@pi-desktop/shared";
+import type {
+  AgentInstructionFile,
+  AppSettings,
+  UpdateChannel,
+  UpdatePreference,
+} from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import { useUpdateState } from "../../hooks/use-update-state";
 import { Button } from "../../components/ui";
 import {
   IconCheck,
+  IconCircleCheck,
   IconDownload,
   IconFileText,
   IconRefresh,
 } from "../../components/icons";
 import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
-import { persistUpdatePreference } from "./update-preference";
+import {
+  persistUpdateChannel,
+  persistUpdatePreference,
+} from "./update-preference";
 import { SettingsCard, SettingsRow } from "./primitives";
+import { PreviewProgramDialog } from "./PreviewProgramDialog";
 
 const ReleaseNotesDialog = lazy(() =>
   import("../../components/ReleaseNotesDialog").then((module) => ({
@@ -118,6 +128,37 @@ export function UpdatesRow({
       setPreferenceSaving(false);
     }
   }, [saveSettings, showToast, t]);
+  // The preview program is the user-facing form of the beta update channel:
+  // joining persists `updateChannel = "beta"`, leaving restores `"stable"`.
+  const [programDialog, setProgramDialog] = useState<"join" | "leave" | null>(
+    null,
+  );
+  const [programBusy, setProgramBusy] = useState(false);
+  const [programError, setProgramError] = useState<string | null>(null);
+  const currentChannel: UpdateChannel =
+    settings?.updateChannel ?? update?.channel ?? "stable";
+  const joinedProgram = currentChannel === "beta";
+  const openProgramDialog = useCallback((mode: "join" | "leave") => {
+    setProgramError(null);
+    setProgramDialog(mode);
+  }, []);
+  const closeProgramDialog = useCallback(() => {
+    setProgramError(null);
+    setProgramDialog(null);
+  }, []);
+  const confirmProgram = useCallback(async () => {
+    const target: UpdateChannel = programDialog === "leave" ? "stable" : "beta";
+    setProgramBusy(true);
+    setProgramError(null);
+    try {
+      await persistUpdateChannel(target, saveSettings);
+      setProgramDialog(null);
+    } catch {
+      setProgramError(t("updates.programSaveFailed"));
+    } finally {
+      setProgramBusy(false);
+    }
+  }, [programDialog, saveSettings, t]);
   const closeReleaseNotes = useCallback(() => setReleaseNotesOpen(false), []);
   const disabled = !update || update.mode === "disabled";
   const busy = update?.status === "checking" || update?.status === "downloading";
@@ -295,6 +336,30 @@ export function UpdatesRow({
       </section>
       <SettingsCard>
         <SettingsRow
+          title={t("updates.programTitle")}
+          description={
+            joinedProgram ? t("updates.programJoined") : t("updates.programDesc")
+          }
+        >
+          <div className="flex flex-col items-end gap-1.5">
+            {joinedProgram ? (
+              <span className="preview-program-status">
+                <IconCircleCheck size={14} aria-hidden />
+                {t("updates.programJoinedBadge")}
+              </span>
+            ) : null}
+            <Button
+              variant={joinedProgram ? "secondary" : "primary"}
+              disabled={preferenceLocked}
+              onClick={() => openProgramDialog(joinedProgram ? "leave" : "join")}
+            >
+              {joinedProgram
+                ? t("updates.programLeave")
+                : t("updates.programJoin")}
+            </Button>
+          </div>
+        </SettingsRow>
+        <SettingsRow
           title={t("updates.preferenceTitle")}
           description={t("updates.preferenceDesc")}
         >
@@ -351,6 +416,15 @@ export function UpdatesRow({
             />
           </Suspense>
         ) : null}
+      {programDialog ? (
+        <PreviewProgramDialog
+          mode={programDialog}
+          busy={programBusy}
+          error={programError}
+          onClose={closeProgramDialog}
+          onConfirm={() => void confirmProgram()}
+        />
+      ) : null}
     </>
   );
 }

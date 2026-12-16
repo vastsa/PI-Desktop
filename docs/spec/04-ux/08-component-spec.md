@@ -304,7 +304,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -806,8 +808,10 @@ visually distinct from list content.
   `document.documentElement[data-theme]` without a reload; anything other than
   `light` uses the dark artwork. The mascot loops a processed wave with a
   short idle hold on the first frame. Playback is native to the GIF and does
-  not change on pointer hover; reduced motion swaps to the matching still
-  first-frame PNG. The expanded/collapsed sidebar remains 20px/18px and the
+  not change on pointer hover. Window blur, a hidden document or reduced
+  motion selects the matching first-frame PNG. Playback resumes when the
+  window is visible and focused with motion enabled.
+  The expanded/collapsed sidebar remains 20px/18px and the
   startup splash 64px.
   Home and thread-docked composer prompt rows do not render a leading brand
   icon.
@@ -1261,20 +1265,25 @@ singleton without duplicating it:
 
 ```text
 +---------------------------------------+
-|                 New                   |  launcher title
-|        ◫ Review   ▤ Files              |
-|        ◉ Browser                       |  tool rows
+|         [ ± Review         › ]        |
+|         [ ◉ Browser        › ]        |  centered card list
+|         [ ▤ File Manager   › ]        |
 +---------------------------------------+
 ```
 
-The launcher fills and is bounded by the panel body: the title does not shrink
-or scroll, while the tool list uses the remaining height. Rows retain their
-40px hit targets and scroll independently when the data-driven set outgrows
-the available height, so every row remains reachable (#2026). The list reserves
-a stable scrollbar gutter and shows a quiet, theme-aware thumb whenever it
-overflows, even before hover; short lists have no scrollbar. Long labels stay
-ellipsized without horizontal scrolling, and wheel input at either end does
-not chain into the surrounding shell.
+The body centers a single vertical stack of monochrome card buttons on both
+axes, without repeating the New tab title. Cards are 46px high, 8px apart,
+and fixed at the regular panel minimum minus two 10px insets (224px). Below
+the regular minimum they shrink to preserve the insets. Each has an 18px
+leading icon (file diff, globe, open folder, or the contributed icon / initial),
+a single-line label and a decorative trailing chevron. Below 210px panel width
+the chevron yields to the label. The group retains its accessible name.
+
+When the stack outgrows the body, the list starts at the first card and scrolls
+independently without shrinking hit targets (#2026). Symmetric stable gutters
+keep the cards centered. A quiet, theme-aware thumb appears only on overflow,
+even before hover. Long labels ellipsize without horizontal scrolling, and
+wheel input at either end does not chain into the surrounding shell.
 
 The Work panel's read-only file viewer wraps source text to the available
 width, including long tokens without spaces. Original line breaks,
@@ -1300,8 +1309,8 @@ indentation, and line-link targets are preserved.
   the solid accent reserved for keyboard focus and an in-progress drag
 - Browser URL and empty-tool chrome share the light inset field treatment used
   by Settings controls (D148)
-- Every empty state in the panel — the no-resource body and each tab's own —
-  uses the proportions the rest of the app already uses (`.ext-empty`,
+- Empty states inside individual tools, unlike the New launcher, use the
+  proportions the rest of the app already uses (`.ext-empty`,
   `.projects-empty`): a 38px round tiled icon, a title at
   `--text-base-plus` / `--font-weight-medium-plus`, and muted `--text-md` copy.
   Copy wraps at 34ch rather than 48ch because the panel can be 244px wide. No
@@ -3808,7 +3817,11 @@ reasoning-level control.
   `largePasteThreshold` keeps the browser's native textarea behavior; a paste
   above it is saved as UTF-8 in the session's scratch `pasted/` directory and
   inserts an inline temporary-file token at the paste position (D197, D209,
-  D262, ADR 0059, ADR 0070, ADR 0131)
+  D262, ADR 0059, ADR 0070, ADR 0131). A session bound to a remote workspace,
+  or a home draft that will materialize into one, keeps oversized text-only
+  pastes as plain editor text instead, because its agent file tools run on the
+  remote host and cannot read local scratch; this matches remote sessions,
+  which never stage attachments
 - The Composer `+` button opens one native file picker with no type-choice menu.
   While that picker or its import is in flight, repeated clicks are ignored so
   only one composer picker can be active at a time.
@@ -4057,8 +4070,9 @@ Anatomy:
   as model images, regardless of vision capability (see
   `03-runtime/svg-attachment-input.md`). Removing
   a chip does not delete
-  scratch bytes. A text-only paste longer than `largePasteThreshold` follows
-  the same bounded session bridge with generated `text/plain` UTF-8 bytes,
+  scratch bytes. A text-only paste longer than `largePasteThreshold` (outside
+  remote-workspace sessions, which keep it as plain text) follows the same
+  bounded session bridge with generated `text/plain` UTF-8 bytes,
   inserts a sentinel-backed `pasted-text-*.txt` chip at the original selection,
   and keeps its canonical path mapping in the renderer draft. Clicking the chip
   or activating it with Enter/Space reads the bounded text file, replaces the
@@ -5107,6 +5121,18 @@ rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
 introducing nested vertical scrolling. Unsupported
 historical context has an explicit explanation and retains recorded evidence.
+Expanded local Review hunks share the normal code block's syntax grammars,
+selecting the language from the recorded file path. Each hunk highlights its old
+and new sides independently using only recorded lines; context uses the new side.
+For solid row backgrounds, only syntax colors below 4.5:1 are adjusted against
+the composited context, added or deleted row. Open hunks remeasure when the
+renderer reapplies its palette, including switches and edits to plugin themes
+that keep the same light or dark mode. Diff backgrounds, line numbers,
+copied patch text and normal code blocks stay intact. Headers, EOF markers and
+unsupported or over-limit source remain plain text.
+Syntax highlighting is on by default. Its checked menu item immediately below
+Word wrap toggles the current expanded diff without closing it. The choice is
+profile-wide and survives closing Review, switching sessions and renderer reload.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 
