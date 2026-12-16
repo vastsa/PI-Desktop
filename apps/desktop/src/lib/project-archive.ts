@@ -127,7 +127,8 @@ export function projectMatchesQuery(project: ProjectIndexItem, query: string) {
   return (
     project.name.toLocaleLowerCase().includes(normalizedQuery) ||
     project.path.toLocaleLowerCase().includes(normalizedQuery) ||
-    (project.branch || "").toLocaleLowerCase().includes(normalizedQuery)
+    (project.branch || "").toLocaleLowerCase().includes(normalizedQuery) ||
+    project.roots.some((root) => root.path.toLocaleLowerCase().includes(normalizedQuery))
   );
 }
 
@@ -248,12 +249,36 @@ export function filterArchiveItems(
   );
 }
 
+/** Paths whose records a group delete removes. Secondary roots used by
+ * another group remain available to that group. */
+export function projectDeletionPaths(
+  project: Pick<ProjectIndexItem, "groupId" | "path" | "roots">,
+  groups: readonly DurableProjectGroup[],
+): Set<string> {
+  const otherRoots = new Set(
+    groups.filter((group) => group.id !== project.groupId && !group.legacy)
+      .flatMap((group) => group.roots.map((root) => normalizeProjectPath(root.path))),
+  );
+  const primary = normalizeProjectPath(project.path);
+  return new Set(
+    [project.path, ...project.roots.map((root) => root.path)].flatMap((path) => {
+      const key = normalizeProjectPath(path);
+      return key && (key === primary || !otherRoots.has(key)) ? [key] : [];
+    }),
+  );
+}
+
 export function relatedProjectSessions(
   sessions: readonly SessionIndexRecord[],
   project: Pick<ProjectIndexItem, "roots" | "path">,
+  ownedPaths?: ReadonlySet<string>,
 ) {
   return sessions
-    .filter((session) => sessionMatchesIndexProject(session, project))
+    .filter((session) =>
+      ownedPaths
+        ? ownedPaths.has(normalizeProjectPath(session.projectPath) ?? "")
+        : sessionMatchesIndexProject(session, project),
+    )
     .sort(
       (a, b) =>
         sessionTimestamp(b.updatedAt) - sessionTimestamp(a.updatedAt) ||
@@ -267,10 +292,14 @@ export function displayedProjectSessions(
   sessions: readonly SessionIndexRecord[],
   project: ProjectIndexItem,
   query: string,
+  ownedPaths?: ReadonlySet<string>,
 ) {
-  const related = relatedProjectSessions(sessions, project);
+  const related = relatedProjectSessions(sessions, project, ownedPaths);
   const matching = related.filter((session) => sessionMatchesQuery(session, query));
-  const sessionSearchMatch = !projectMatchesQuery(project, query) && matching.length > 0;
+  const sessionSearchMatch = !projectMatchesQuery(project, query) && sessions.some(
+    (session) =>
+      sessionMatchesIndexProject(session, project) && sessionMatchesQuery(session, query),
+  );
   return {
     related,
     displayed: sessionSearchMatch ? matching : related,
@@ -322,9 +351,12 @@ export function buildProjectIndex(args: {
   };
   const groupForPath = (path: string) => {
     const key = normalizeProjectPath(path);
-    return durableProjects.find((group) =>
+    const primary = durableProjects.find((group) => normalizeProjectPath(group.primaryPath) === key);
+    if (primary) return primary;
+    const members = durableProjects.filter((group) =>
       group.roots.some((root) => normalizeProjectPath(root.path) === key),
     );
+    return members.length === 1 ? members[0] : undefined;
   };
 
   for (const group of durableProjects) addGroup(group);

@@ -361,7 +361,8 @@ mod tests {
     }
 
     /// A v37 database may be stamped without run-base and acceptance revision
-    /// columns. Reopening adds them in place and preserves its Goal row.
+    /// columns. Reopening adds them in place, preserves its Goal row, and then
+    /// continues into the shared-root schema.
     #[test]
     fn schema_37_without_run_base_or_acceptance_columns_is_repaired_in_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -405,7 +406,7 @@ mod tests {
         drop(conn);
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(version(db.conn()), 38);
+        assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for column in [
             "run_base_turns",
             "run_base_tokens",
@@ -438,6 +439,6 @@ mod tests {
         // A second open with all columns present is a no-op.
         drop(db);
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(version(reopened.conn()), 38);
+        assert_eq!(version(reopened.conn()), SCHEMA_VERSION);
     }
 }

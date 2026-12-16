@@ -13,6 +13,7 @@ const DELETE_KEYS = [
   "deleteSessions_other",
   "deleteFolderKept",
   "deleteRunningBlocked",
+  "deleteSharedRoot",
   "deleteRunning_one",
   "deleteRunning_other",
   "deleteRunningConfirm",
@@ -101,9 +102,9 @@ function requestBlock(source) {
 test("the delete dialog is a real confirmation backed by the store action", () => {
   assert.match(dialogSource, /export function ProjectDeleteDialog/);
   assert.match(dialogSource, /const deleteProject = useAppStore\(\(s\) => s\.deleteProject\)/);
-  assert.match(dialogSource, /await deleteProject\(\s*project\.path/);
+  assert.match(dialogSource, /deleteProject\(\s*project\.path/);
   assert.match(dialogSource, /onDeleted/);
-  assert.match(dialogSource, /onError\(error\)/);
+  assert.match(dialogSource, /onError\(localizeProjectDeleteError\(error, t\)\)/);
 });
 
 test("the delete dialog names the sessions and keeps the folder on disk", () => {
@@ -161,7 +162,7 @@ test("both project menus expose a destructive delete action", () => {
       sidebarSource.indexOf('id: "toggle-project-archive"'),
     "Sidebar orders delete after archive",
   );
-  assert.match(projectsSource, /sessionCount: totalSessions/);
+  assert.match(projectsSource, /sessionCount: deleteSessions\.length/);
   assert.match(projectsSource, /setDeleteFor\(\{/);
   assert.match(
     projectsSource,
@@ -197,7 +198,6 @@ test("both project delete menus require an explicit confirmation dialog", () => 
     assert.match(source, /<ProjectDeleteDialog/, `${surface} renders the dialog`);
   }
 
-  assert.match(requestBlock(projectsSource), /sessionCount: totalSessions/);
   assert.match(requestBlock(projectsSource), /roots: project\.roots/);
   assert.match(requestBlock(sidebarSource), /setDeleteProjectFor\(entry\)/);
 });
@@ -213,8 +213,8 @@ test("the dialog X and cancel action dismiss without deleting", () => {
 
   const confirmBlock =
     dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
-  assert.match(confirmBlock, /await deleteProject\(\s*project\.path/);
-  assert.equal((confirmBlock.match(/await deleteProject\(/g) ?? []).length, 1);
+  assert.match(confirmBlock, /const remove = \(\) =>\s*deleteProject\(\s*project\.path/);
+  assert.equal((confirmBlock.match(/deleteProject\(/g) ?? []).length, 1);
 });
 
 test("the delete dialog names the running sessions and asks for an explicit confirmation", () => {
@@ -232,17 +232,21 @@ test("the delete dialog names the running sessions and asks for an explicit conf
   );
 });
 
-test("the delete dialog stops the running sessions before it deletes the project", () => {
+test("the delete dialog stops running sessions only for a busy refusal, then asks again", () => {
   assert.match(dialogSource, /const abortSession = useAppStore\(\(s\) => s\.abortSession\)/);
   const confirmBlock =
     dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
   assert.ok(confirmBlock, "confirm handler exists");
+  const firstAttempt = confirmBlock.indexOf("await remove();");
+  const busyGuard = confirmBlock.indexOf("if (!isBusyProjectDeleteError(error)) throw error;");
   const loop = confirmBlock.indexOf("for (const sessionId of runningSessionIds)");
   const abortCall = confirmBlock.indexOf("await abortSession(sessionId)");
-  const deleteCall = confirmBlock.indexOf("await deleteProject(");
-  assert.ok(loop >= 0, "the confirm handler stops the running sessions");
+  const retry = confirmBlock.lastIndexOf("await remove();");
+  assert.ok(firstAttempt >= 0, "the host is asked before anything is stopped");
+  assert.ok(busyGuard > firstAttempt, "only a busy refusal is handled here");
+  assert.ok(loop > busyGuard, "the listed sessions are stopped inside that branch");
   assert.ok(abortCall > loop, "each running session is aborted");
-  assert.ok(deleteCall > abortCall, "the delete is awaited only after every stop");
+  assert.ok(retry > abortCall, "the delete is asked again only after every stop");
 });
 
 test("deleting a project still explains a host-side running-task refusal", () => {
@@ -272,10 +276,6 @@ test("deleting a project still explains a host-side running-task refusal", () =>
       );
     }
   }
-
-  // The host still refuses a turn that starts after the dialog opened, so the
-  // localized explanation has to stay reachable from the dialog.
-  assert.match(dialogSource, /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/);
 });
 
 test("the running-session copy is translated in every shipped catalog", () => {
@@ -354,7 +354,7 @@ test("a project the host does not know is still removed from the desktop", async
 
 test("Settings ProjectsPage deletes multi-folder project groups and refreshes durable list", () => {
   assert.match(projectsSource, /deleteGroup:\s*!deleteFor\.legacy && deleteFor\.roots\.length > 1/);
-  assert.match(projectsSource, /paths:\s*deleteFor\.roots\.map\(\(root\) => root\.path\)/);
+  assert.match(projectsSource, /projectDeletionPaths\(deleteFor, durableProjects\)/);
   assert.match(projectsSource, /setDurableProjects\(\(current\) =>/);
   assert.match(projectsSource, /setDurableRefreshNonce\(\(nonce\) => nonce \+ 1\)/);
 });
@@ -369,12 +369,42 @@ test("the delete dialog reports success once and localizes the busy refusal", ()
     1,
     "onDeleted is awaited exactly once",
   );
-  assert.equal((confirmBlock.match(/onError\(/g) ?? []).length, 2);
-  // The host refuses with CONFLICT while a task runs; the dialog must show the
-  // same localized explanation the menu guard uses instead of the raw message.
-  assert.match(confirmBlock, /errorCode === ErrorCodes\.CONFLICT/);
-  assert.match(
-    confirmBlock,
-    /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/,
+  assert.match(confirmBlock, /onError\(localizeProjectDeleteError\(error, t\)\)/);
+});
+
+test("delete conflicts distinguish ownership, shared membership and running work", async () => {
+  const { isBusyProjectDeleteError, localizeProjectDeleteError } = await import(
+    "../src/lib/project-group-errors.ts"
   );
+  const t = (key, values) => values ? key + "/" + values.name : key;
+  const message = (details) => localizeProjectDeleteError({ code: "CONFLICT", details }, t).message;
+  assert.equal(message({ ownerName: "Alpha" }), "project.primaryFolderInUse/Alpha");
+  // Only a conflict with no owner and no shared-folder detail means running
+  // work, which is the one refusal the dialog answers by stopping its sessions.
+  assert.equal(isBusyProjectDeleteError({ code: "CONFLICT", details: {} }), true);
+  assert.equal(isBusyProjectDeleteError({ code: "CONFLICT" }), true);
+  assert.equal(isBusyProjectDeleteError({ code: "CONFLICT", details: { ownerName: "Alpha" } }), false);
+  assert.equal(isBusyProjectDeleteError({ code: "CONFLICT", details: { reason: "SHARED_ROOT" } }), false);
+  assert.equal(isBusyProjectDeleteError(new Error("offline")), false);
+  assert.equal(message({ reason: "SHARED_ROOT" }), "project.deleteSharedRoot");
+  // A folder that is still an independent project keeps its chats, so the
+  // refusal names that project instead of a primary-folder remedy.
+  assert.equal(
+    message({ reason: "INDEPENDENT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderIndependentOwner/Alpha",
+  );
+  // A folder that is only another project's additional folder has no owner of
+  // its own, so the remedy is to promote it there first.
+  assert.equal(
+    message({ reason: "SECONDARY_WITHOUT_OWNER", ownerName: "Alpha" }),
+    "project.secondaryFolderNeedsPrimaryOwner/Alpha",
+  );
+  // A root another project still registers keeps its chats here.
+  assert.equal(
+    message({ reason: "SHARED_ROOT_IN_USE", ownerName: "Alpha" }),
+    "project.sharedRootStillOwnsChats/Alpha",
+  );
+  assert.equal(message({}), "project.deleteRunningBlocked");
+  const failure = new Error("offline");
+  assert.equal(localizeProjectDeleteError(failure, t), failure);
 });

@@ -4,8 +4,8 @@
 //! belongs to a multi-folder project group, only that root is detached and the
 //! next root becomes primary. When the caller explicitly requests
 //! `deleteGroup: true` (as the Settings Projects workbench does for a grouped
-//! project entry), every root of the group is preflighted atomically before any
-//! state is mutated and then removed together with the group record.
+//! project entry), the primary and exclusive secondary roots are removed
+//! together with the group record. Other groups retain their shared roots.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -13,7 +13,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{drop_session_side_data, rpc_err, JsonRpcError};
+use super::{drop_session_side_data, project_group_rpc::group_error, rpc_err, JsonRpcError};
+use crate::db::{canonical_project_path, project_path_key, Database, ProjectPrimaryConflict};
 use crate::sessions;
 use crate::state::AppState;
 
@@ -35,28 +36,74 @@ pub(super) async fn handle(
         .stored_project_path(raw_path)
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
         .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-    let group = st
+    let groups = st
         .db
-        .stored_project_group_for_path(&primary_path)
+        .list_project_groups()
         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+    let canonical = canonical_project_path(&primary_path).unwrap_or_else(|| primary_path.clone());
+    let canonical_key = project_path_key(&canonical);
+    let group = Database::primary_or_unique_member_group(&groups, &canonical)
+        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+    let owned_here =
+        group.is_some_and(|group| project_path_key(&group.primary_path) == canonical_key);
+    // Retrying a delete whose project record is already gone must not detach the
+    // folder from the project that still registers it as an additional root.
+    let project_row_exists = st
+        .db
+        .project_id_at_path(&primary_path)
+        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+        .is_some();
+    if group.is_some() && !owned_here && !project_row_exists {
+        return Ok(json!({ "removed": false, "sessionsRemoved": 0, "removedPaths": [] }));
+    }
+    let could_delete = owned_here || (group.is_some() && !delete_group);
+    if !could_delete
+        && groups.iter().any(|group| {
+            group
+                .roots
+                .iter()
+                .any(|root| project_path_key(&root.path) == canonical_key)
+        })
+    {
+        return Err(JsonRpcError {
+            code: 1008,
+            message: "remove the shared folder from its project groups first".into(),
+            data: Some(json!({ "errorCode": "CONFLICT", "reason": "SHARED_ROOT" })),
+        });
+    }
 
+    let group = group.filter(|group| !group.legacy);
     let mut target_paths = Vec::new();
-    let mut seen_paths = HashSet::new();
-    let mut push_target = |candidate: String| {
-        if seen_paths.insert(candidate.clone()) {
-            target_paths.push(candidate);
+    let mut seen_keys = HashSet::new();
+    let mut push_target = |candidate: String| -> Result<(), JsonRpcError> {
+        // The stored spelling owns the project row: an alias must never queue
+        // first and leave the real project row and its sessions behind.
+        let stored = st
+            .db
+            .stored_project_path(&candidate)
+            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+            .unwrap_or(candidate);
+        if seen_keys.insert(project_path_key(&stored)) {
+            target_paths.push(stored);
         }
+        Ok(())
     };
-    push_target(primary_path.clone());
+    push_target(primary_path.clone())?;
     if delete_group {
-        if let Some(ref stored_group) = group {
+        if let Some(stored_group) = group {
+            let other_roots: HashSet<String> = groups
+                .iter()
+                .filter(|group| !group.legacy && group.id != stored_group.id)
+                .flat_map(|group| group.roots.iter())
+                .map(|root| project_path_key(&root.path))
+                .collect();
+            let stored_primary_key = project_path_key(&stored_group.primary_path);
             for root in &stored_group.roots {
-                let resolved = st
-                    .db
-                    .stored_project_path(&root.path)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .unwrap_or_else(|| root.path.clone());
-                push_target(resolved);
+                let root_key = project_path_key(&root.path);
+                if root_key != stored_primary_key && other_roots.contains(&root_key) {
+                    continue;
+                }
+                push_target(root.path.clone())?;
             }
         }
     }
@@ -124,7 +171,13 @@ pub(super) async fn handle(
             } else {
                 st.db
                     .remove_project_from_group(&stored_group.id, &primary_path)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|error| {
+                        if error.is::<ProjectPrimaryConflict>() {
+                            group_error(error)
+                        } else {
+                            rpc_err(1000, error.to_string(), "INTERNAL")
+                        }
+                    })?;
             }
         }
 
@@ -253,6 +306,228 @@ mod tests {
         .await
         .unwrap();
         assert!(listed["sessions"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shared_secondary_roots_resolve_and_delete_by_primary_owner() {
+        let data = tempfile::tempdir().unwrap();
+        let folders: Vec<_> = [
+            "owner",
+            "borrower",
+            "owner-private",
+            "shared-secondary",
+            "third",
+        ]
+        .into_iter()
+        .map(|name| {
+            let folder = data.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            crate::db::canonical_project_path(folder.to_str().unwrap()).unwrap()
+        })
+        .collect();
+        let [owner, borrower, private, shared, third] = folders.as_slice() else {
+            unreachable!();
+        };
+        let mut app = AppState::open(data.path()).unwrap();
+        app.handshook = true;
+        let state = Arc::new(Mutex::new(app));
+        let call = |method, params| {
+            handle_request(state.clone(), method, params, mpsc::unbounded_channel().0)
+        };
+
+        let owned = call(
+            "project.group.create",
+            json!({
+                "name": "Z owner", "folders": [owner, private]
+            }),
+        )
+        .await
+        .unwrap();
+        let borrowing = call(
+            "project.group.create",
+            json!({
+                "name": "A borrower", "folders": [borrower, shared]
+            }),
+        )
+        .await
+        .unwrap();
+        let borrower_id = &borrowing["group"]["id"];
+        let third_group = call(
+            "project.group.create",
+            json!({
+                "name": "Third", "folders": [third, shared]
+            }),
+        )
+        .await
+        .unwrap();
+        let third_id = third_group["group"]["id"].as_str().unwrap().to_string();
+        call(
+            "project.group.update",
+            json!({
+                "groupId": borrower_id, "name": "A borrower", "folders": [borrower, owner, shared]
+            }),
+        )
+        .await
+        .expect("another project's primary is allowed as a secondary root");
+
+        let conflict = call(
+            "project.group.update",
+            json!({
+                "groupId": borrower_id, "name": "A borrower", "folders": [borrower, owner, shared],
+                "primary": owner,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(conflict.data.unwrap()["ownerName"], "Z owner");
+        let context = call("project.group.context", json!({ "path": owner }))
+            .await
+            .unwrap();
+        assert_eq!(context["context"]["groupId"], owned["group"]["id"]);
+        let context = call("project.group.context", json!({ "path": shared }))
+            .await
+            .unwrap();
+        assert!(context["context"].is_null());
+
+        let (owner_session, borrower_session, shared_session) = {
+            let app = state.lock().await;
+            let create = |path: &String| {
+                sessions::create_session_with_options(
+                    &app.db,
+                    sessions::SessionCreateOptions {
+                        project_path: Some(path.clone()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .id
+            };
+            (create(owner), create(borrower), create(shared))
+        };
+        {
+            let app = state.lock().await;
+            let resolve = |session: &str, folder: &str| {
+                super::super::resolve_tool_workspace_for_call(
+                    &app,
+                    session,
+                    &json!({ "path": std::path::Path::new(folder).join("file.txt") }),
+                )
+                .unwrap()
+                .unwrap()
+            };
+            assert_eq!(resolve(&borrower_session, owner), *owner);
+            assert_eq!(resolve(&borrower_session, private), *borrower);
+            assert_eq!(resolve(&owner_session, borrower), *owner);
+            assert_eq!(resolve(&shared_session, borrower), *shared);
+        }
+        let permission = call(
+            "permissions.evaluate",
+            json!({
+                "sessionId": borrower_session,
+                "toolName": "Write",
+                "args": { "path": std::path::Path::new(private).join("private.txt") },
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(permission["externalPathPermission"], true);
+
+        let file = std::path::Path::new(owner).join("shared-write.txt");
+        let write = call(
+            "tools.execute",
+            json!({
+                "sessionId": borrower_session,
+                "toolCallId": "shared-write",
+                "toolName": "Write",
+                "args": { "path": file, "content": "written from the borrower" },
+                "mode": "agent",
+                "permissionScope": "accept-edits"
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(write["ok"], true, "{write}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "written from the borrower"
+        );
+
+        let ambiguous = call("projects.remove", json!({ "path": shared }))
+            .await
+            .unwrap_err();
+        assert_eq!(ambiguous.data.unwrap()["reason"], "SHARED_ROOT");
+
+        let implicit_promotion = call("projects.remove", json!({ "path": borrower }))
+            .await
+            .unwrap_err();
+        assert_eq!(implicit_promotion.data.unwrap()["ownerName"], "Z owner");
+
+        call("session.beginTurn", json!({ "sessionId": owner_session }))
+            .await
+            .unwrap();
+        let removed = call(
+            "projects.remove",
+            json!({ "path": borrower, "deleteGroup": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(removed["removedPaths"], json!([borrower]));
+        assert_eq!(removed["sessionsRemoved"], 1);
+        let groups = call("project.groups.list", json!({})).await.unwrap();
+        assert_eq!(groups["groups"].as_array().unwrap().len(), 2);
+        let sessions = call("session.list", json!({})).await.unwrap();
+        let remaining: Vec<_> = sessions["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| session["id"].as_str().unwrap())
+            .collect();
+        assert!(remaining.contains(&owner_session.as_str()));
+        assert!(remaining.contains(&shared_session.as_str()));
+        assert!(!remaining.contains(&borrower_session.as_str()));
+
+        let duplicate = call(
+            "project.group.create",
+            json!({
+                "name": "Duplicate", "folders": [owner]
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(duplicate.data.unwrap()["ownerName"], "Z owner");
+
+        // A folder another project still uses as an additional folder keeps its
+        // chats with that project, so it cannot be claimed as a new primary.
+        let claimed = call(
+            "project.group.create",
+            json!({
+                "name": "New owner", "folders": [shared]
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(claimed.data.unwrap()["ownerName"], "Third");
+
+        // Once the third project drops the folder, it is its own project again
+        // and a new group can adopt it.
+        call(
+            "project.group.update",
+            json!({ "groupId": third_id, "name": "Third", "folders": [third] }),
+        )
+        .await
+        .expect("the borrowing project can stop registering the folder");
+        let new_owner = call(
+            "project.group.create",
+            json!({
+                "name": "New owner", "folders": [shared]
+            }),
+        )
+        .await
+        .unwrap();
+        let context = call("project.group.context", json!({ "path": shared }))
+            .await
+            .unwrap();
+        assert_eq!(context["context"]["groupId"], new_owner["group"]["id"]);
     }
 
     #[tokio::test]

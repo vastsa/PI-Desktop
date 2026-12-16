@@ -50,3 +50,57 @@ policy.
   project relationship.
 - Move multi-root execution into the renderer or sidecar: rejected, it bypasses
   the host-owned filesystem boundary.
+
+## Amendment: Share local secondary roots
+
+Project groups can register a folder that another group already uses. Primary
+ownership remains exclusive. Transferring a folder when it is added would
+silently shift sessions and context, while merging groups would require
+reconciling their names, memory, and instructions.
+
+A shared secondary root participates in its registering group's workspace
+containment and Projects search and counts. Shared paths resolve sessions and
+group context through the primary owner. An exclusive secondary keeps its
+existing group context. Group deletion preserves secondary paths another group
+still uses. This reuses the existing per-root containment checks and the stored
+group records; schema v39 records that sharing may exist, so a build that
+predates sharing refuses the database instead of applying its own delete rules
+to an owner's chats.
+
+Ownership can only be shared when a stored group already holds the folder as its
+primary root. A folder that owns chats, memory, or scheduled work but has no
+stored owner is refused in every other entry point:
+
+- registering it as another project's additional root, in an edit
+  (`INDEPENDENT_OWNER` or `SECONDARY_WITHOUT_OWNER`) or a new group
+  (`SECONDARY_WITHOUT_OWNER`), because the folder would move to the borrower or
+  end up with no owner at all;
+- claiming it as a primary root while another project uses it as an additional
+  root, because that project's deletion would then take the chats along;
+- detaching it from the project that owns it, or demoting it from the primary
+  root, while another project still registers it (`SHARED_ROOT_IN_USE`), because
+  the borrower would inherit chats it does not own or the folder would end up
+  with two members and no owner.
+
+An empty folder owns nothing and can still be shared. Creating a group from
+several standalone projects, and upgrading a standalone project into a group,
+remain the explicit merge path and still absorb the selected project's chats.
+
+Deleting the primary owner deletes its own chats, memory, and project record.
+The shared folder stays with every group that registers it and resolves its
+group context to a sole remaining member. A folder registered by several groups
+with no primary owner carries no session context and attributes no chats: no
+borrower lists them, while counts and search still see the folder. The host
+refuses to create that state for a folder that owns data, so it only describes
+records saved before this rule, and the folder has to become a primary folder to
+regain context. A relocated owner folder keeps one identity: every project that
+registered the old path follows it to the new path.
+
+Ownership, membership, and deletion compare the normalized stored spelling:
+separators, trailing slashes, and any Windows extended-length prefix
+(`\\?\C:\`, `\\?\UNC\`) are unified and nothing else changes. Case is decided by
+the filesystem — `canonicalize` returns the on-disk casing of a folder that
+exists, so two spellings of one folder share a key while two case-sensitive
+directories stay two projects. The key performs no filesystem probe, so an
+ownership decision never blocks on an offline drive; a share spelled with a
+different case while it is offline is tracked in #2933.

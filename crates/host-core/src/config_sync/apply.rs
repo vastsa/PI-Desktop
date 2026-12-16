@@ -37,19 +37,62 @@ fn mapped_project_paths(config: &StoredConfig, payload: &Value) -> Result<Option
     Ok(Some(paths))
 }
 
+/// Resolve the single local folder a root-bound entity targets.
+///
+/// An explicit per-root mapping is authoritative. Without one, a
+/// current-format root identity (a hash of the sender's canonical root
+/// path) can only match a mapped folder whose own canonical path hashes
+/// to the same identity; it is never routed by `projectRootPosition`,
+/// which is a display hint that changes whenever the sender promotes or
+/// reorders roots. Position routing remains only for payloads that
+/// carry no root identity, and for legacy bundles whose identity is
+/// provably the old group-plus-position derivation. Anything else is
+/// deferred as mapping-required instead of guessing a folder.
 fn mapped_project_path(config: &StoredConfig, payload: &Value) -> Result<Option<String>> {
-    let Some(paths) = mapped_project_paths(config, payload)? else {
+    let (group_id, root_id, position) = domains::entity_root_identity(payload);
+    if group_id.is_none() && root_id.is_none() {
         return Ok(None);
-    };
-    let position = payload
-        .get("projectRootPosition")
-        .and_then(Value::as_u64)
-        .map(|value| value as usize);
-    if let Some(position) = position {
-        if let Some(path) = paths.get(position) {
+    }
+    if let Some(root_id) = root_id.as_deref() {
+        if let Some(path) = config.project_mappings.get(root_id) {
+            if !Path::new(path).is_dir() {
+                bail!("CONFIG_SYNC_MAPPING_REQUIRED: mapped project folder is unavailable");
+            }
             return Ok(Some(path.clone()));
         }
-        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root mapping is incomplete");
+    }
+    let paths = match group_id
+        .as_ref()
+        .and_then(|group_id| config.project_group_mappings.get(group_id).cloned())
+    {
+        Some(paths) if !paths.is_empty() => paths,
+        _ => bail!("CONFIG_SYNC_MAPPING_REQUIRED: project folder is not mapped"),
+    };
+    for path in &paths {
+        if !Path::new(path).is_dir() {
+            bail!("CONFIG_SYNC_MAPPING_REQUIRED: mapped project folder is unavailable");
+        }
+    }
+    if let Some(root_id) = root_id.as_deref() {
+        for path in &paths {
+            let canonical = crate::db::canonical_project_path(path).unwrap_or_else(|| path.clone());
+            if domains::path_root_id(&canonical) == root_id {
+                return Ok(Some(path.clone()));
+            }
+        }
+        if let (Some(group_id), Some(position)) = (group_id.as_deref(), position) {
+            if root_id == domains::position_root_id(group_id, position) {
+                return Ok(Some(paths.get(position).cloned().ok_or_else(|| {
+                    anyhow!("CONFIG_SYNC_MAPPING_REQUIRED: project root mapping is incomplete")
+                })?));
+            }
+        }
+        bail!("CONFIG_SYNC_MAPPING_REQUIRED: project root is not mapped");
+    }
+    if let Some(position) = position {
+        return Ok(Some(paths.get(position).cloned().ok_or_else(|| {
+            anyhow!("CONFIG_SYNC_MAPPING_REQUIRED: project root mapping is incomplete")
+        })?));
     }
     Ok(paths.into_iter().next())
 }
@@ -331,14 +374,30 @@ fn apply_entity(
             .payload
             .get("projectGroupLogicalId")
             .and_then(Value::as_str);
+        // Group memory carries only the group identity; root memory also
+        // carries its root identity. Position is only a hint and must not
+        // decide which kind of entity this is.
         let is_group_memory =
-            group_logical_id.is_some() && entity.payload.get("projectRootPosition").is_none();
+            group_logical_id.is_some() && entity.payload.get("projectLogicalId").is_none();
         if is_group_memory {
-            let group = st.db.stored_project_group_for_path(&paths[0])?;
+            // Follow the group by its synced identity first: the mapped paths
+            // are ordered by the sender, and a primary-folder change there must
+            // not turn this import into a second project that takes the memory.
+            let group = match group_logical_id {
+                Some(logical_id) => domains::project_group_by_logical_id(st, logical_id)?,
+                None => None,
+            };
+            let group = match group {
+                Some(group) => Some(group),
+                None => st
+                    .db
+                    .primary_group_for_path(&paths[0])?
+                    .filter(|group| !group.legacy),
+            };
             let group_id = if let Some(group) = group {
                 group.id
             } else if entity.deleted {
-                if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+                if let Some(group) = st.db.primary_group_for_path(&paths[0])? {
                     st.db.delete_project_memory(&group.primary_path)?;
                 }
                 return Ok(());
@@ -460,8 +519,14 @@ fn apply_entity(
         }
         let paths = mapped_project_paths(config, &entity.payload)?;
         let group_id = if let Some(paths) = paths {
-            if let Some(group) = st.db.project_group_for_path(&paths[0])? {
+            if let Some(group) = st
+                .db
+                .primary_group_for_path(&paths[0])?
+                .filter(|group| !group.legacy)
+            {
                 group.id
+            } else if entity.deleted {
+                return Ok(());
             } else {
                 let name = entity
                     .payload
