@@ -1292,9 +1292,15 @@ Resume is strictly same-session and never queues: resuming a running
 delegation is a tool error telling the parent to converge with `TaskWait`
 first, and a chain has at most one live record at a time. `model` and `resume`
 together are rejected, and a resumed run keeps the chain's recorded binding:
-the `providerId/modelId` key it resolved is preferred and reauthorized on demand
-when its turn grant has expired. A chain rebuilt from the transcript is matched
-by model id only among the current definition pin/fallbacks, the session binding,
+the recorded key is resolved through the current turn's launch catalog, which
+binds it by exact provider id, so several enabled accounts sharing one vendor
+key cannot make a resume fail the way an alias lookup would (#2926). A key the
+catalog does not offer is authorized on demand through the host, and an opt-in
+revoked after the run is re-checked on the next turn because the catalog is
+rebuilt every turn. The resolved binding must still equal the recorded provider
+id and model id, so a key that now names another account is refused instead of
+continuing on that account. A chain rebuilt from the transcript is matched by
+model id only among the current definition pin/fallbacks, the session binding,
 and currently authorized overrides. Other definitions' private pins are excluded.
 A known key never falls through to another account just because its model id
 matches. When nothing authorized resolves it the run

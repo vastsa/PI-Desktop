@@ -356,7 +356,9 @@ describe("Task delegation on the real child loop", () => {
       expect(result.details).toHaveProperty("error", expect.stringContaining(decision === "declined" ? "did not authorize" : "no longer authorized"));
       expect(f.requests).toHaveLength(0);
     }
-    expect(trace).toEqual(decision === "declined" ? ["model", "ask"] : ["model", "ask", "model", "role"]);
+    // The post-ask revalidation reuses the launch catalog instead of querying
+    // the host alias grant a second time (#2926).
+    expect(trace).toEqual(decision === "declined" ? ["model", "ask"] : ["model", "ask", "role"]);
   });
 
   it("does not launch after cancellation while the final catalog validation is outstanding", async () => {

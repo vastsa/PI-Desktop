@@ -1821,9 +1821,10 @@ window; opening a normal panel afterward must still work.
   complete, fail, stop, and hold a delegate open on request. Two user
   definitions, `~/.agents/subagents/scout.md` (read-only) and
   `~/.agents/subagents/fixer.md`; a workspace file `src/report.ts` whose
-  conclusion is easy to locate by file and line; and a definition model binding
-  that can be removed from the configuration. The parent catalog offers `Task`,
-  `TaskWait`, `TaskList`, and `TaskStop`.
+  conclusion is easy to locate by file and line; a definition model binding
+  that can be removed from the configuration; and two enabled custom provider
+  accounts that share one vendor key and offer the same model id. The parent
+  catalog offers `Task`, `TaskWait`, `TaskList`, and `TaskStop`.
 - **Steps**:
   1. Delegate `scout` a brief that must end by naming one conclusion with its
      file and line number, and let it settle `completed`. Note the
@@ -1857,6 +1858,8 @@ window; opening a normal panel afterward must still work.
       `completed` chain from before the restart.
   14. From a fixture session that resolves a chain but no longer holds any of its
       delegate rows, call `Task.resume` with that id.
+  15. With the two custom accounts sharing one vendor key, start a delegation on
+      that shared model key, let it settle, then `Task.resume` the chain.
 - **Expected**:
   - Step 2 resumes from the chain: the new run answers with the earlier
     conclusion's exact file and line, and its rows contain no fresh full read of
@@ -1904,6 +1907,12 @@ window; opening a normal panel afterward must still work.
   - Step 14 fails as having no recorded history, and that same id is not listed
     among the reusable ids in the error or in any later prompt: the chain leaves
     the reusable list.
+  - Step 15 resumes on the account the chain recorded. The shared vendor key is
+    never resolved by alias: the recorded binding comes from the current turn's
+    launch catalog by provider id, so the resume does not fail and does not move
+    to the other account. The same setup refuses the resume once the recorded
+    account leaves the catalog, with the recorded model reported as no longer
+    authorized or available.
   - Throughout, the transcript shows the chain as one continuous multi-turn
     conversation under its newest Task card, with no "resumed" marker, and the
     resumed run's counters start at 0 so its turn, tool, and usage numbers
@@ -1917,6 +1926,7 @@ window; opening a normal panel afterward must still work.
   transcript chain grouping are unit/regression covered
   (`packages/agent-runtime/src/delegation-chain.test.ts`,
   `delegation-history.test.ts`, `runtime.test.ts`,
+  `apps/desktop/test/task-resume-model-alias.test.mjs`,
   `apps/desktop/test/assistant-turns.test.mjs`); the desktop journey needs a
   capable environment. Required suites: `test:e2e`, `test:e2e:subagents`,
   `test:e2e:transcript`.

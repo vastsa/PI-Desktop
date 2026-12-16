@@ -12853,6 +12853,59 @@ describe("DesktopAgentRuntime subagents", () => {
       await runtime.dispose();
     });
 
+    it("resumes a delegation whose override model resolves through an ambiguous alias (#2926)", async () => {
+      // Two custom accounts share the `custom` vendor key, so the host refuses
+      // to pick one when asked to resolve the key by alias. The resume has to
+      // stay on this turn's launch catalog, which binds the key by provider id.
+      const customA = { ...provider, id: "uuid-a", name: "Custom A", modelId: "m1" };
+      const host = {
+        call: vi.fn((method: string) =>
+          method === "provider.resolveSubagentModel"
+            ? Promise.reject(new Error("vendor key custom matches several providers"))
+            : Promise.resolve(undefined),
+        ),
+        onNotification: vi.fn(() => () => {}),
+      };
+      const runtime = createRuntime({
+        subagents: [explorer],
+        subagentProviders: { "custom/m1": customA },
+        subagentModelKeys: ["custom/m1"],
+        history: [delegateRow("child-1", "task-1")],
+        host,
+      });
+      subagentRuns.calls.length = 0;
+      subagentRuns.deferred = false;
+      subagentRuns.result = undefined;
+      const task = taskTool(runtime);
+
+      const started = await task.execute("task-1", {
+        agent: "explorer",
+        task: "Find the parser.",
+        model: "custom/m1",
+      });
+      const delegationId = (started.details as { delegationId: string }).delegationId;
+      // The resume must revalidate the recorded override selection, not fall
+      // back to the legacy model-id match.
+      expect((runtime as any).delegationChains.lookup(delegationId).latestModel)
+        .toMatchObject({ source: "override", key: "custom/m1", providerId: "uuid-a" });
+      await vi.waitFor(() => {
+        expect((runtime as any).delegations.get(delegationId).status).toBe("completed");
+      });
+
+      const resumed = await task.execute("task-2", {
+        agent: "explorer",
+        task: "Now cover the lexer.",
+        resume: delegationId,
+      });
+
+      expect((resumed.details as any).error).toBeUndefined();
+      expect((resumed.details as any).resumedFrom).toBe(delegationId);
+      expect(host.call).not.toHaveBeenCalledWith("provider.resolveSubagentModel", expect.anything());
+      expect(subagentRuns.calls).toHaveLength(2);
+      expect(subagentRuns.calls[1].provider).toBe(customA);
+      await runtime.dispose();
+    });
+
     it("rejects a model override on resume", async () => {
       const history: UiMessage[] = [delegateRow("child-1", "task-1")];
       const runtime = createRuntime({ subagents: [explorer], history });

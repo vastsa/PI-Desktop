@@ -5138,7 +5138,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     } else if (model.source === "session") {
       provider = this.provider;
     } else {
-      provider = await this.delegationOverrideProvider(model.key, true);
+      // This turn's launch catalog already resolves the key by exact provider
+      // id; forcing a fresh host call would re-derive the provider from the
+      // key's alias, which is ambiguous when several accounts share a vendor
+      // key (#2926). On-demand grants stay per-turn, so revocation still
+      // re-authorizes on the next turn.
+      provider = await this.delegationOverrideProvider(model.key, false);
     }
     return matchesDelegationModel(provider, model) ? provider : undefined;
   }
