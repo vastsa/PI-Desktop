@@ -175,10 +175,14 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     assert(useAppStore.getState().messages.length === item.messages.length,
       `${item.summary.id}: bounded revalidation discarded loaded canonical history`);
   };
+  const waitForTail = (item: FixtureSession, text: string) => until(
+    () => host.querySelector(`[data-message-id="${item.tail}"]`)?.textContent?.includes(text) === true,
+    `${item.summary.id}: reveal ${text}`,
+  );
   const stream = async (item: FixtureSession, text: string) => {
     const start = performance.now();
     delta(item, text);
-    await until(() => host.querySelector(`[data-message-id="${item.tail}"]`)?.textContent?.includes(text) === true, text);
+    await waitForTail(item, text);
     await settled();
     latencies.push(performance.now() - start);
   };
@@ -252,12 +256,15 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     const foreground = useAppStore.getState().messages;
     const background = sessions.slice(0, 2);
     for (const item of background) { item.reads.count = 0; delta(item, " background-fresh"); }
+    await new Promise(requestAnimationFrame);
     await settled();
     assert(useAppStore.getState().messages === foreground, "background deltas replaced foreground messages");
     for (const item of background) {
       assert(item.reads.count === 0, `${item.summary.id}: background delta reread old bodies`);
       await select(item);
-      assert(element(`[data-message-id="${item.tail}"]`).textContent?.includes("background-fresh"), "switch lost cached background delta");
+      const tail = useAppStore.getState().messages.at(-1);
+      assert(tail?.id === item.tail && tail.content.includes("background-fresh"), "switch lost cached background delta");
+      await waitForTail(item, "background-fresh");
     }
     const largest = sessions[2];
     await select(largest);
