@@ -63,7 +63,7 @@ function fallbackStderrLogger(text: string): void {
  * the sidecar bundle this build ships.
  */
 export class AgentSidecar extends RuntimeAgentSidecar {
-  readonly #invalidSessionRuntimes = new Map<string, "disposing" | "retry">();
+  readonly #invalidSessionRuntimes = new Map<string, Promise<void> | "retry">();
 
   constructor(onStderr?: StderrHandler) {
     const dir = modeDefinitionsDir();
@@ -106,37 +106,42 @@ export class AgentSidecar extends RuntimeAgentSidecar {
   }
 
   async invalidateSessionRuntime(sessionId: string): Promise<void> {
-    this.#invalidSessionRuntimes.set(sessionId, "retry");
     this.clearProjectInstructionRoot(sessionId);
     this.clearVendorAuthBindings(sessionId);
     await this.#resetSession(sessionId);
   }
 
-  async #resetSession(sessionId: string): Promise<void> {
-    if (this.#invalidSessionRuntimes.get(sessionId) !== "disposing") {
-      this.#invalidSessionRuntimes.set(sessionId, "disposing");
+  #resetSession(sessionId: string): Promise<void> {
+    const pending = this.#invalidSessionRuntimes.get(sessionId);
+    if (pending && pending !== "retry") return pending;
+    // Publish one in-flight reset before calling the transport. A failed
+    // acknowledgement leaves this session isolated until a later retry.
+    const reset = Promise.resolve().then(async () => {
       try {
         const result = await super.call<{ ok: boolean }>("agent.disposeSession", { sessionId });
-        if (result?.ok === true) {
-          this.#invalidSessionRuntimes.delete(sessionId);
-          return;
-        }
-      } finally {
-        if (this.#invalidSessionRuntimes.has(sessionId)) this.#invalidSessionRuntimes.set(sessionId, "retry");
+        if (result?.ok !== true) throw new Error("Session runtime disposal was not acknowledged");
+        this.#invalidSessionRuntimes.delete(sessionId);
+      } catch (error) {
+        this.#invalidSessionRuntimes.set(sessionId, "retry");
+        throw error;
       }
-    }
-    throw new Error("Session runtime disposal was not acknowledged");
+    });
+    this.#invalidSessionRuntimes.set(sessionId, reset);
+    return reset;
   }
 
   override async call<T = unknown>(method: string, params?: unknown): Promise<T> {
-    // Gate every RPC that can reuse an idle runtime, including non-IPC callers.
-    if (
-      (method === "agent.prompt" || method === "agent.compact" || method === "agent.executeApprovedPlan") &&
-      params !== null && typeof params === "object" && "sessionId" in params &&
-      typeof params.sessionId === "string" && this.#invalidSessionRuntimes.has(params.sessionId)
-    ) {
+    // Keep teardown and cancellation available. All other session calls,
+    // including extension commands, must wait for confirmed invalidation.
+    if (method === "agent.disposeSession" || method === "agent.invalidateCacheWarming" ||
+        method === "agent.abort" || method === "agent.stop" || method === "agent.stopSubagents" ||
+        !params || typeof params !== "object" || !("sessionId" in params) || typeof params.sessionId !== "string") {
+      return super.call<T>(method, params);
+    }
+    const sessionId = params.sessionId;
+    while (this.#invalidSessionRuntimes.has(sessionId)) {
       try {
-        await this.#resetSession(params.sessionId);
+        await this.#resetSession(sessionId);
       } catch {
         throw Object.assign(new Error("Session runtime could not be reset."), {
           errorCode: ErrorCodes.AGENT_UNAVAILABLE,

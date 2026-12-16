@@ -2051,6 +2051,13 @@ is live. Until it rebuilds, a released session reports the idle status, and
 requests that need a live turn (`agent.steer`, `asktool.resolve`,
 `agent.stopSubagents`) behave as for a session that has not run since launch.
 
+Transcript rewrites differ from idle release. After the Host confirms a local
+rewrite, Main commits the old-turn event fence before disposing that session's
+runtime. Concurrent calls, including trusted extension commands, share the
+pending reset. A rejected or missing acknowledgement keeps the session isolated
+until a later retry succeeds; it never undoes the committed rewrite. Teardown
+and cancellation remain available, and other sessions need not wait.
+
 ## 9. Abort semantics
 
 - stop model stream

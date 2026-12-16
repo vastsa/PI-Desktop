@@ -100,7 +100,7 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
 
 const sessionId = "private-session";
 const result = { ok: true, deleted: true, deletedCount: 1 };
-const launches = ["agent.prompt", "agent.compact", "agent.executeApprovedPlan"];
+const launches = ["agent.prompt", "agent.compact", "agent.executeApprovedPlan", "extensions.command.run", "agent.setCacheWarmingSession"];
 const disposed = [
   ["clearProjectInstructionRoot", sessionId],
   ["clearVendorAuthBindings", sessionId],
@@ -190,12 +190,39 @@ test("a committed rewrite waits for confirmed cleanup before admitting runtime R
   const rewrite = h.deleteMessage();
   await started.promise;
   assert.deepEqual(h.fenceEvents, ["commit"]);
-  await assert.rejects(sidecar.call("agent.prompt", { sessionId }), { errorCode: ErrorCodes.AGENT_UNAVAILABLE });
+  const waiting = Promise.all(launches.map(method => sidecar.call(method, { sessionId })));
   assert.deepEqual(sidecar.calls, disposed);
   cleanup.resolve({ ok: true });
   assert.deepEqual(await rewrite, result);
-  assert.deepEqual(await sidecar.call("agent.prompt", { sessionId }), { accepted: true });
+  assert.deepEqual(await waiting, launches.map(() => ({ accepted: true })));
+  assert.deepEqual(sidecar.calls, [...disposed, ...launches.map(method => [method, { sessionId }])]);
   assert.deepEqual(h.logs, []);
+});
+
+test("concurrent callers share reset failure and a later extension command retries cleanup", async () => {
+  const h = harness();
+  const sidecar = h.current();
+  const cleanup = deferred();
+  const started = deferred();
+  let attempts = 0;
+  sidecar.reply = async method => {
+    if (method !== "agent.disposeSession") return { accepted: true };
+    if (++attempts === 1) return { ok: false };
+    started.resolve();
+    return cleanup.promise;
+  };
+  await h.deleteMessage();
+  const blocked = Promise.all(launches.map(method =>
+    assert.rejects(sidecar.call(method, { sessionId }), { errorCode: ErrorCodes.AGENT_UNAVAILABLE })));
+  await started.promise;
+  assert.equal(attempts, 2);
+  cleanup.resolve({ ok: false });
+  await blocked;
+  assert.equal(sidecar.calls.some(([method]) => launches.includes(method)), false);
+  assert.deepEqual(await sidecar.call("agent.getStatus", { sessionId: "other" }), { accepted: true });
+  sidecar.reply = async method => method === "agent.disposeSession" ? { ok: true } : { handled: false };
+  assert.deepEqual(await sidecar.call("extensions.command.run", { sessionId }), { handled: false });
+  assert.equal(sidecar.calls.filter(([method]) => method === "agent.disposeSession").length, 3);
 });
 
 for (const failure of ["transport rejection", "missing cleanup acknowledgement"]) {
