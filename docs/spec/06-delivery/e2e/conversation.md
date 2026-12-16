@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a completed Task and a stored checkpoint.
+- **Steps**: Open the delegate from the session context card. Its reply contains
+  `<summary>` and `<changes>` lines, a backtick-wrapped command with `<input.json>`
+  and `<output-directory>`, then a checked task. Replace the reply with deeply
+  nested raw HTML that exceeds the parser stack, then with valid bold Markdown.
+  Open the checkpoint containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and
+  `<source.wav>` followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a localized
+  notice without losing the task prompt or panel. Rich formatting returns on the
+  next source change. The checkpoint keeps the following text with no active media.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/session-context-user-path.test.mjs`
+  and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
+  `apps/desktop/test/markdown-void-elements.test.mjs`.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.

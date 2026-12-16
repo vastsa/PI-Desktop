@@ -2508,11 +2508,20 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   changing literal code/escaped markers; shared by splitting and rendering),
   `remark-math` + `rehype-katex` (inline `$…$` or `\(…\)`, display `$$…$$`
   or `\[…\]`). Raw HTML is
-  parsed by `rehype-raw` and immediately constrained by the extended
+  parsed by `rehype-raw`, normalized as described below and constrained by the extended
   `rehype-sanitize` default schema; only the renderer-owned audio/video/source
   additions and the `math-inline`/`math-display` classes on `code` (which keep
   TeX `\[…\]` in display layout) are admitted. KaTeX's Vite-inlined WOFF2 fonts
   are allowed by the renderer's `font-src 'self' data:` CSP directive.
+- **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
+  or `<video#file>` is not a native control or media element. Recover the name
+  from its parser offset, preserve bare placeholders as text, and move any
+  children of actual HTML void elements immediately after them, in order.
+  All resulting nodes still pass through the same sanitizer. Real GFM task
+  checkboxes remain disabled and retain their checked state. If parsing or
+  rendering still throws, only that Markdown instance shows a localized notice
+  and the full, inert source with its original offsets. A changed source retries
+  rich rendering without remounting healthy messages on each streaming update.
 - **Copying a formula (D619)**: a selection that covers rendered math reaches
   the clipboard as the TeX it was written in — `$…$` inline, `$$…$$` on its own
   lines, each run widened past any run inside the formula the way a code span's
