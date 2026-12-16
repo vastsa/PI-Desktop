@@ -55,7 +55,8 @@ async function bundle(side, source, styles) {
   await writeFile(join(temp, `${side}.html`), `<!doctype html><html lang="en" data-theme="dark"><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob: 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:">
     ${styles}<style>nav[aria-label="Synthetic session navigation"]{display:flex;justify-content:space-between;padding:14px 28px;border-bottom:1px solid #8884;font-size:14px}
-    nav [data-session]{color:#b4b9c2}nav [aria-current]{color:#81bef9;font-weight:600}</style>
+    nav [data-session]{color:#b4b9c2}nav [aria-current]{color:#81bef9;font-weight:600}
+    .thread-wrap{min-width:0}</style>
     <body><script src="${side}.js"></script></body></html>`);
 }
 

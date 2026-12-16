@@ -101,16 +101,22 @@ export async function exerciseExample({ host, select, stream, delta, settled }, 
       samples.push({ id: item.summary.id, switchMs, mountedRows, scopes: active.size, listeners: counts.live, oldBodyReads: item.reads.count });
       if (samples.length === 1) {
         const scroller = host.querySelector(".thread-scroll");
+        const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+        await until(() => Math.abs(distance()) < 2 && visible(), "review tail pinned before scroll");
         const tailScopes = [...active];
-        scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1000 }));
-        scroller.scrollTop = 0;
-        await until(() => tailScopes.every((scope) => scope.signal.aborted) && !buttons().some((button) =>
-          button.closest(".assistant-turn")?.textContent.includes("Trim each name")),
-          "scrolling away did not release the tail", () => stats);
-        await until(() => Boolean(host.querySelector(".jump-latest-btn")), "jump to latest control");
+        const tailButtons = buttons();
+        const box = scroller.getBoundingClientRect();
+        const point = { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + Math.min(180, box.height / 2)) };
+        const target = document.elementFromPoint(point.x, point.y);
+        assert(scroller.contains(target), `wheel target outside transcript: ${JSON.stringify({ point, box, hit: target?.className })}`);
+        globalThis.requestWheel(point);
+        const diagnostic = () => ({ ...stats, distance: distance(), viewport: scroller.clientHeight, buttons: buttons().length });
+        await until(() => distance() > 0 && Boolean(host.querySelector(".jump-latest-btn")),
+          "native wheel did not leave follow mode", diagnostic);
+        await until(() => tailScopes.every((scope) => scope.signal.aborted) && tailButtons.every((button) => !button.isConnected),
+          "scrolling away did not release the tail", diagnostic);
         host.querySelector(".jump-latest-btn").click();
-        await until(() => Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop) < 2,
-          "tail pinned again");
+        await until(() => Math.abs(distance()) < 2, "tail pinned again", diagnostic);
         await until(visible, "return to the review button");
         await settled();
       }

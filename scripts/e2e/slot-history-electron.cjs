@@ -7,9 +7,9 @@ const info = JSON.parse(readFileSync(join(temp, "info.json"), "utf8"));
 app.setPath("userData", join(temp, "profile"));
 app.on("window-all-closed", () => {});
 
-function createWindow() {
+function createWindow(show = false) {
   const window = new BrowserWindow({
-    width: 1180, height: 800, useContentSize: true, show: false,
+    width: 1180, height: 800, useContentSize: true, autoHideMenuBar: true, show,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   window.webContents.on("console-message", (event) => {
@@ -25,13 +25,19 @@ async function capture(window, name) {
 }
 
 async function measure(side) {
-  const window = createWindow();
+  const window = createWindow(true);
   try {
     await window.loadFile(join(temp, `${side}.html`));
     const run = (expression) => window.webContents.executeJavaScript(expression, true);
-    const ready = await run("globalThis.beginBenchmark()");
-    if (ready !== (side === "candidate")) throw new Error("Unexpected example capture stage");
-    if (ready) await capture(window, "example");
+    const point = await run("globalThis.beginBenchmark()");
+    if (Boolean(point) !== (side === "candidate")) throw new Error("Unexpected example wheel stage");
+    if (point) {
+      window.focus();
+      window.webContents.sendInputEvent({ type: "mouseMove", ...point });
+      window.webContents.sendInputEvent({ type: "mouseWheel", ...point, deltaX: 0, deltaY: 1450, canScroll: true });
+      if (!await run("globalThis.waitForCapture()")) throw new Error("Missing example capture stage");
+      await capture(window, "example");
+    }
     const result = await run("globalThis.finishBenchmark()");
     console.log(side, JSON.stringify(result));
     return result;

@@ -62,7 +62,7 @@ for line in sys.stdin.buffer:
 - **Code Review, candidate only:** load the actual example modules through the
   renderer loader with a local module transport. Check first-query activation,
   no component load for prose, one shared lazy load, background deltas, eight
-  foreground switches, scrolling away and jumping back, draft insertion, and
+  foreground switches, native wheel scrolling away and jumping back, draft insertion, and
   disable/re-enable. Check zero unchanged body reads on warmed deltas, bounded
   mounts and scopes, balanced scope disposal, and zero listeners after unmount.
   Switch timing includes settling and the first lazy load.

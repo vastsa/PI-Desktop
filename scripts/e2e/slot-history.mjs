@@ -94,11 +94,14 @@ async function run() {
   return { empty, example, listenersAfterUnmount: counts.live };
 }
 
+const wheel = Promise.withResolvers();
 const ready = Promise.withResolvers();
 const resume = Promise.withResolvers();
+globalThis.requestWheel = wheel.resolve;
 globalThis.captureExample = () => { ready.resolve(true); return resume.promise; };
 globalThis.beginBenchmark = () => {
   const result = run();
+  globalThis.waitForCapture = () => Promise.race([ready.promise, result.then(() => false)]);
   globalThis.finishBenchmark = () => { resume.resolve(); return result; };
-  return Promise.race([ready.promise, result.then(() => false)]);
+  return Promise.race([wheel.promise, result.then(() => null)]);
 };
