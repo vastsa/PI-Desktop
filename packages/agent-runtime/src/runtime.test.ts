@@ -5683,8 +5683,12 @@ describe("DesktopAgentRuntime plan transitions", () => {
     const internal = runtime as any;
     const agent = internal.agent;
     agent.continue = vi.fn(async () => undefined);
-    vi.spyOn(internal, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(internal, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    // Above hardLimit: the checkpoint is required and cannot be skipped.
+    vi.spyOn(internal, "contextBudget").mockReturnValue({
+      tokens: 230_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
     const runCompaction = vi.spyOn(internal, "runCompaction").mockResolvedValue(false);
     const execution: PlanExecution = {
       id: "oversized-plan",
@@ -7520,7 +7524,6 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
     });
     agent.waitForIdle = vi.fn(async () => undefined);
     agent.continue = vi.fn(async () => undefined);
-    (runtime as any).automaticCompactionNeeded = vi.fn(() => false);
     (runtime as any).runCompaction = vi.fn(async () => {
       expect(agent.state.messages.filter((message: any) => message.role !== "system")).toEqual([user]);
       return true;
@@ -7535,7 +7538,7 @@ describe("DesktopAgentRuntime assistant thinking events", () => {
       "active_turn",
     );
     expect(agent.continue).toHaveBeenCalledOnce();
-    expect((runtime as any).overflowRecoveryAttempted).toBe(true);
+    expect((runtime as any).contextPipeline.overflowRecoveryAttempted).toBe(true);
     await runtime.dispose();
   });
 
@@ -9066,7 +9069,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     expect(Object.keys(tool.parameters.properties ?? {})).toEqual([]);
     const result = await tool.execute("call-1", {});
     expect(result.content[0].text).toContain("A new context window will start");
-    expect((runtime as any).pendingModelCompaction).toBe(true);
+    expect((runtime as any).contextPipeline.pendingModelCompaction).toBe(true);
 
     // Well under the hard limit, so only the model's request drives this.
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
@@ -9085,7 +9088,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
       false,
       "active_turn",
     );
-    expect((runtime as any).pendingModelCompaction).toBe(false);
+    expect((runtime as any).contextPipeline.pendingModelCompaction).toBe(false);
 
     // The request is consumed, so the next boundary compacts nothing.
     await (runtime as any).prepareNextTurn(nextTurn);
@@ -9096,7 +9099,7 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
 
   it("does not fail the turn when a model-requested compaction fails", async () => {
     const runtime = createRuntime();
-    (runtime as any).pendingModelCompaction = true;
+    (runtime as any).contextPipeline.pendingModelCompaction = true;
     vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
       tokens: 10_000,
       hardLimit: 224_000,
@@ -10382,8 +10385,12 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
-    vi.spyOn(runtime as any, "automaticCompactionWouldExceedHardLimit").mockReturnValue(true);
+    // Above hardLimit: the checkpoint is required and cannot be skipped.
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
+      tokens: 230_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
     vi.spyOn(runtime as any, "runCompaction").mockResolvedValue(false);
 
     await runtime.prompt("oversized request", "user-preflight");
@@ -10426,7 +10433,12 @@ describe("DesktopAgentRuntime per-turn context protection", () => {
     const runtime = createRuntime({ onEvent });
     const agent = (runtime as any).agent;
     agent.prompt = vi.fn();
-    vi.spyOn(runtime as any, "automaticCompactionNeeded").mockReturnValue(true);
+    // Past the automatic threshold, below hardLimit.
+    vi.spyOn(runtime as any, "contextBudget").mockReturnValue({
+      tokens: 210_000,
+      hardLimit: 224_000,
+      requestHeadroom: 32_000,
+    });
     let releaseCheckpoint!: () => void;
     let checkpointStarted!: () => void;
     const checkpointGate = new Promise<void>((resolve) => {
@@ -14466,23 +14478,23 @@ describe("context estimate calibration", () => {
     // against pi-ai's 3.5-characters-per-token estimate. Below the sample threshold
     // the gate has to stay exactly where it was.
     for (let i = 0; i < 2; i++) {
-      (runtime as any).inFlightContextEstimate = {
+      (runtime as any).requestBudget.park({
         tokens: raw,
         usageTokens: 0,
         trailingTokens: raw,
         lastUsageIndex: null,
-      };
-      (runtime as any).recordContextCalibration(report(raw * 3), false);
+      });
+      (runtime as any).requestBudget.record(report(raw * 3), false);
     }
     expect((runtime as any).contextBudget(messages).tokens).toBe(initialBudget);
 
-    (runtime as any).inFlightContextEstimate = {
+    (runtime as any).requestBudget.park({
       tokens: raw,
       usageTokens: 0,
       trailingTokens: raw,
       lastUsageIndex: null,
-    };
-    (runtime as any).recordContextCalibration(report(raw * 3), false);
+    });
+    (runtime as any).requestBudget.record(report(raw * 3), false);
     expect((runtime as any).contextBudget(messages).tokens).toBe(
       Math.max(raw * 3, initialBudget),
     );
@@ -14499,31 +14511,31 @@ describe("context estimate calibration", () => {
       trailingTokens: raw,
       lastUsageIndex: null,
     };
-    const overhead = () => (runtime as any).contextCalibration.overheadTokens();
+    const overhead = () => (runtime as any).requestBudget.calibration.overheadTokens();
 
     // Two usable observations, then four that must not count. If any of them
     // did, the series would already be trusted and the overhead non-zero.
     for (let i = 0; i < 2; i++) {
-      (runtime as any).inFlightContextEstimate = { ...parked };
-      (runtime as any).recordContextCalibration(report(raw * 3), false);
+      (runtime as any).requestBudget.park({ ...parked });
+      (runtime as any).requestBudget.record(report(raw * 3), false);
     }
-    (runtime as any).inFlightContextEstimate = { ...parked };
+    (runtime as any).requestBudget.park({ ...parked });
     // A failed stream never carried the request...
-    (runtime as any).recordContextCalibration(report(raw * 3), true);
+    (runtime as any).requestBudget.record(report(raw * 3), true);
     // ...and it still consumed the park, so this report has nothing to pair
     // with rather than reusing the failed attempt's estimate.
-    (runtime as any).recordContextCalibration(report(raw * 3), false);
+    (runtime as any).requestBudget.record(report(raw * 3), false);
     // A settled attempt whose response carried no usage at all.
-    (runtime as any).inFlightContextEstimate = { ...parked };
-    (runtime as any).recordContextCalibration(undefined, false);
+    (runtime as any).requestBudget.park({ ...parked });
+    (runtime as any).requestBudget.record(undefined, false);
     // A report with nothing parked.
-    (runtime as any).recordContextCalibration(report(raw * 10), false);
+    (runtime as any).requestBudget.record(report(raw * 10), false);
     expect(overhead()).toBe(0);
 
     // The third usable observation crosses the threshold: the two above plus
     // this one, each measuring `3 * raw - raw`.
-    (runtime as any).inFlightContextEstimate = { ...parked };
-    (runtime as any).recordContextCalibration(report(raw * 3), false);
+    (runtime as any).requestBudget.park({ ...parked });
+    (runtime as any).requestBudget.record(report(raw * 3), false);
     expect(overhead()).toBe(raw * 2);
 
     await runtime.dispose();

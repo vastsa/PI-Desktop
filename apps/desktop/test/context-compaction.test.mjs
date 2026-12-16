@@ -36,6 +36,7 @@ const [
   delegationHistory,
   compactionTail,
   checkpointRetainedTail,
+  contextPipeline,
 ] = await Promise.all([
   read("../../../packages/shared/src/protocol.ts"),
   readSharedTypesSource(),
@@ -60,6 +61,7 @@ const [
   read("../../../packages/agent-runtime/src/delegation-history.ts"),
   read("../../../packages/agent-runtime/src/compaction-tail.ts"),
   read("../../../packages/agent-runtime/src/checkpoint-retained-tail.ts"),
+  read("../../../packages/agent-runtime/src/context/pipeline.ts"),
 ]);
 
 test("context compaction is wired through protocol v11 and the manual IPC path", () => {
@@ -95,7 +97,7 @@ test("turn_end remains a per-tool-turn boundary rather than a terminal run state
 
 test("the hard boundary is enforced by the host, with a model-side escape hatch", () => {
   assert.match(runtime, /prepareNextTurnWithContext/);
-  assert.match(runtime, /budget\.tokens >= budget\.hardLimit/);
+  assert.match(contextPipeline, /budget\.tokens >= budget\.hardLimit/);
   assert.match(runtime, /CONTEXT_COMPACTION_FAILED: unable to create a checkpoint/);
   assert.match(runtime, /CHECKPOINT_TRUNCATION_MARKER/);
   assert.match(
@@ -112,7 +114,8 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
     runtime,
     /CONTEXT_COMPACTION_FAILED[\s\S]*?finalizeCurrentAssistant\("error", error\)/,
   );
-  assert.match(runtime, /runCompaction\(\s*"overflow",\s*true,\s*"active_turn",?\s*\)/);
+  assert.match(runtime, /this\.contextPipeline\.recoverOverflow\(\)/);
+  assert.match(contextPipeline, /compact\(\s*"overflow",\s*true,\s*"active_turn",?\s*\)/);
   assert.match(runtime, /fallback: "retained_tail"/);
   // Codex's tool, verbatim and parameterless, plus its two-tier reminder.
   assert.match(runtime, /CONTEXT_COMPACTION_TOOL_NAME = "new_context"/);
@@ -120,7 +123,8 @@ test("the hard boundary is enforced by the host, with a model-side escape hatch"
     runtime,
     /"Start a new context window\. Does not clear, reset, or otherwise affect environment state\."/,
   );
-  assert.match(runtime, /pendingModelCompaction = true/);
+  assert.match(runtime, /this\.contextPipeline\.requestModelCompaction\(\)/);
+  assert.match(contextPipeline, /pendingModelCompaction = true/);
   assert.match(runtime, /function contextBudgetReminder\(/);
   assert.match(runtime, /function contextFallbackReminder\(/);
   assert.match(runtime, /contextReminderClaimed/);
@@ -247,8 +251,8 @@ test("compaction runs inline at the hard boundary, never ahead of it", () => {
   assert.doesNotMatch(runtime, /BACKGROUND_COMPACTION_LIMIT_RATIO/);
   assert.doesNotMatch(runtime, /phase: "background"/);
   assert.match(
-    runtime,
-    /const budget = this\.contextBudget\(context\.messages\);\s*const hardLimitReached = budget\.tokens >= budget\.hardLimit;/,
+    contextPipeline,
+    /const budget = this\.host\.budget\(context\.messages\);\s*const hardLimitReached = budget\.tokens >= budget\.hardLimit;/,
   );
   // Generation stays separate from installation so a failed build can still
   // fall through to the retained-tail recovery path.

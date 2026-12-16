@@ -355,7 +355,7 @@ it("correlates provider request and response hooks with a local contextRequestId
     ]);
 
     await runtime.runTrustedExtensionCommand("usage", "");
-    rt.compactionEnabled = false;
+    rt.contextPipeline.setCompactionEnabled(false);
     await runtime.runTrustedExtensionCommand("usage", "");
     expect(observed.usages).toMatchObject([
       { contextWindow: 111_616, autoCompactAt: 100_454 },
