@@ -488,6 +488,12 @@ occurrence, because repeating one of those means the model is guessing.
 Counting a grace is per code, not per call, so a stale tag followed by unseen
 lines is two distinct honest failures while the same code twice is not.
 
+Tool calls one assistant message fired in parallel cannot have seen each
+other's errors, so a blind batch spends at most one attempt — counted or
+forgiven by grace — per failure key. Sibling failures in the same message add
+no strike and take no second grace; the next assistant message is the next
+attempt.
+
 The runtime identifies an existing target by its filesystem canonical path,
 resolved against the session project (or scratch root for a temporary session)
 before the mutation runs. Relative and
@@ -508,8 +514,19 @@ successful-write resets. A new parent prompt resets only the parent's recovery
 state; still-running delegates retain theirs until they settle.
 
 When the count does reach the limit the tool result carries `terminate: true`
-and the agent loop stops after that batch. Stopping there must not leave a turn
-that merely ends: the runtime finalizes the assistant row with
+and the agent loop normally stops after that batch. The decision covers the
+whole blind batch: every call in the same message whose finalization runs after
+the decision receives `terminate: true`, because the loop's batch check stops
+only when every finalized call in the batch carries it. A call whose
+finalization already ran before the decision cannot be retro-marked, a failing
+sibling included; a batch mixed with such a call keeps running, and the pending
+report surfaces at `agent_end` instead of at the batch boundary, so the next
+assistant message is the next attempt. A write that then lands on that recovery
+key clears the pending report as well: a turn that recovered must not end with
+`MUTATION_RETRY_BUDGET_EXHAUSTED` for a stop that never happened.
+
+Stopping there must not leave a turn that
+merely ends: the runtime finalizes the assistant row with
 `MUTATION_RETRY_BUDGET_EXHAUSTED` — retriable, `details.kind` of `edit` or
 `patch-command`, plus the last error code and a class-specific `details.recovery`
 hint — and emits a matching error event, so the user sees that the agent stopped

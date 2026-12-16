@@ -29,6 +29,21 @@ spend one another's attempts. Settlement releases a delegate's counters and
 graces, a terminal tool error is carried into the delegate result, and the
 failed chain stays resumable through the existing Task flow.
 
+### Blind-batch counting correction (2026-12-16)
+
+Tool calls the model fired blind in one assistant message cannot have seen one
+another's errors, so a batch spends at most one counted attempt or grace per
+recovery key; sibling failures in the same message are not retries (#2961).
+The third-attempt termination reaches every call in the same message whose
+finalization runs after the decision, which is what the loop's
+every-finalized-call batch check needs to stop that batch. `pi-agent-core`
+finalization is irreversible, so a call that finished before the decision —
+a failing sibling included — cannot be retro-marked `terminate`; a batch mixed
+with such a call keeps running and the pending report surfaces at `agent_end`
+instead, so the next assistant message is the next attempt. A successful write
+on that recovery key clears the pending `MUTATION_RETRY_BUDGET_EXHAUSTED` report
+instead of ending a recovered turn with a stop that never happened.
+
 ## Consequences
 
 - The model gets one more bounded correction attempt per path.

@@ -4,6 +4,14 @@ import { resolve } from "node:path";
 export const MAX_MUTATION_RECOVERY_FAILURES = 3;
 export const BASH_PATCH_FAILURE_KEY = "__bash_patch_command__";
 /**
+ * The tool calls one assistant message fired blind, kept together so the
+ * recovery guard counts them as a single attempt per failure key (#2961).
+ * The token only needs equality, never meaning: it pairs the runtime's
+ * ordinal with one assistant message. `calls` holds the whole batch so a
+ * budget decision can reach calls whose finalize still lies ahead.
+ */
+export type MutationGuardBatch = { token: string; calls: Set<string> };
+/**
  * Edit failures the line-anchored contract expects and already answers: each
  * one hands back the live tag, or the content of the lines it refused to write
  * blind (spec 18-line-anchored-edit-contract §9.3). One honest retry is the designed response, so each of

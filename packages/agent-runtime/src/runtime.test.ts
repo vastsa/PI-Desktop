@@ -681,7 +681,8 @@ describe("ordered read preparation", () => {
       await runtimeTool(runtime, "Task").execute("task-prepared", { agent: "reader", task: "Read the child file." });
       const child = subagentRuns.calls[0];
       const args = { file_path: "child/file.ts" };
-      await child.beforeToolCall({ toolCall: { name: "Read", id: "child-prepared" }, args });
+      const childMessage = { content: [{ type: "toolCall", id: "child-prepared", name: "Read", arguments: args }] };
+      await child.beforeToolCall({ assistantMessage: childMessage, toolCall: { name: "Read", id: "child-prepared" }, args });
       expect(child.systemPrompt).toContain("rules:child/file.ts");
       expect((runtime as any).agent.state.systemPrompt).not.toContain("rules:child/file.ts");
       await child.tools.find((tool: AgentTool) => tool.name === "Read").execute("child-prepared", args);
@@ -2912,6 +2913,130 @@ describe("DesktopAgentRuntime configuration matching", () => {
     ).toHaveLength(0);
 
     await runtime.dispose();
+  });
+
+  // #2961: tool calls one assistant message fired blind cannot see each
+  // other's feedback, so the recovery guard must not bill them as retries.
+  const blindBatch = (ids: string[], args: Record<string, unknown>) => {
+    const calls = ids.map((id) => ({ type: "toolCall", id, name: "Edit", arguments: { ...args } }));
+    return { content: calls };
+  };
+  const runBlindBatch = async (
+    runtime: DesktopAgentRuntime,
+    batch: { content: Array<{ id: string; arguments: Record<string, unknown> }> },
+    tool: AgentTool,
+  ) => {
+    const agent = (runtime as unknown as { agent: Agent }).agent;
+    for (const call of batch.content) {
+      await (agent.beforeToolCall as Function)({
+        assistantMessage: batch,
+        toolCall: call,
+        args: call.arguments,
+        context: {},
+      });
+    }
+    const settled: Array<{ id: string; result: unknown; after: unknown }> = [];
+    for (const call of batch.content) {
+      const result = await tool.execute(call.id, call.arguments);
+      const after = await (agent.afterToolCall as Function)({
+        toolCall: call,
+        result,
+        isError: (result as { isError?: boolean }).isError === true,
+        context: {},
+      });
+      settled.push({ id: call.id, result, after });
+    }
+    return settled;
+  };
+
+  it("counts one failed Edit attempt per blind batch on the same path (#2961)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-edit-blind-batch-"));
+    await writeFile(join(root, "example.ts"), "original\n");
+    const host = { call: vi.fn(async (method: string) => method === "tools.execute"
+      ? { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} }
+      : undefined) };
+    const runtime = createRuntime({ host, projectPath: root });
+    const edit = runtimeTool(runtime, "Edit");
+    const args = { path: "example.ts", tag: "A1B2", ops: "PUT 1.=1:" };
+    try {
+      // Three failing siblings fired in one message: one attempt, no strike
+      // beyond the first, and no terminate on any of them.
+      const first = await runBlindBatch(runtime, blindBatch(["b1-1", "b1-2", "b1-3"], args), edit);
+      for (const entry of first) {
+        expect((entry.result as { terminate?: boolean }).terminate).toBeUndefined();
+        expect((entry.after as { terminate?: boolean } | undefined)?.terminate).toBeUndefined();
+      }
+      // The next blind batch is the second attempt, not the fourth.
+      const second = await runBlindBatch(runtime, blindBatch(["b2-1"], args), edit);
+      expect((second[0].result as { terminate?: boolean }).terminate).toBeUndefined();
+      // The third batch exhausts the budget; every finalized call in it
+      // carries terminate so pi-agent-core stops the whole batch.
+      const third = await runBlindBatch(runtime, blindBatch(["b3-1", "b3-2", "b3-3"], args), edit);
+      for (const entry of third) {
+        expect((entry.after as { terminate?: boolean } | undefined)?.terminate).toBe(true);
+      }
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("spends one recoverable grace per blind batch on the same path (#2961)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-edit-blind-grace-"));
+    await writeFile(join(root, "example.ts"), "original\n");
+    const host = { call: vi.fn(async (method: string) => method === "tools.execute"
+      ? { ok: false, isError: true, errorCode: "EDIT_TAG_MISMATCH", content: {} }
+      : undefined) };
+    const runtime = createRuntime({ host, projectPath: root });
+    const edit = runtimeTool(runtime, "Edit");
+    const args = { path: "example.ts", tag: "A1B2", ops: "PUT 1.=1:\n+fresh" };
+    try {
+      // The grace is a batch property: sibling failures the model fired blind
+      // cannot each claim a fresh free retry.
+      const first = await runBlindBatch(runtime, blindBatch(["g1-1", "g1-2", "g1-3"], args), edit);
+      for (const entry of first) {
+        expect((entry.result as { terminate?: boolean }).terminate).toBeUndefined();
+      }
+      const second = await runBlindBatch(runtime, blindBatch(["g2-1"], args), edit);
+      expect((second[0].result as { terminate?: boolean }).terminate).toBeUndefined();
+      const third = await runBlindBatch(runtime, blindBatch(["g3-1"], args), edit);
+      expect((third[0].result as { terminate?: boolean }).terminate).toBeUndefined();
+      const fourth = await runBlindBatch(runtime, blindBatch(["g4-1"], args), edit);
+      expect((fourth[0].result as { terminate?: boolean }).terminate).toBe(true);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears the pending mutation termination once a write lands (#2961)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-edit-pending-clear-"));
+    await writeFile(join(root, "example.ts"), "original\n");
+    let landed = false;
+    const host = { call: vi.fn(async (method: string) => {
+      if (method !== "tools.execute") return undefined;
+      return landed
+        ? { ok: true, content: { tag: "CDEF" } }
+        : { ok: false, isError: true, errorCode: "EDIT_PARSE_FAILED", content: {} };
+    }) };
+    const runtime = createRuntime({ host, projectPath: root });
+    const edit = runtimeTool(runtime, "Edit");
+    const args = { path: "example.ts", tag: "A1B2", ops: "PUT 1.=1:" };
+    try {
+      for (const id of ["p1", "p2", "p3"]) await edit.execute(id, args);
+      expect((runtime as unknown as { pendingMutationTermination?: unknown }).pendingMutationTermination)
+        .toBeDefined();
+      // A write that lands is progress: the guard's stop never happened for
+      // the turn, so the pending error row must not survive to agent_end.
+      landed = true;
+      const recovered = await edit.execute("p4", args);
+      expect((recovered as { isError?: boolean }).isError).toBe(false);
+      expect((runtime as unknown as { pendingMutationTermination?: unknown }).pendingMutationTermination)
+        .toBeUndefined();
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("recreates the runtime when project instructions change", async () => {
@@ -15884,7 +16009,8 @@ describe("parallel policy tool provenance", () => {
       expect(tool.executionMode).toBe("sequential");
       internal.extensionRunner = undefined;
       internal.rebuildToolCatalog();
-      await expect(child.beforeToolCall({ toolCall: { name: "Read", id: "dynamic-child" }, args: {} })).resolves.toBeUndefined();
+      const childMessage = { content: [{ type: "toolCall", id: "dynamic-child", name: "Read", arguments: {} }] };
+      await expect(child.beforeToolCall({ assistantMessage: childMessage, toolCall: { name: "Read", id: "dynamic-child" }, args: {} })).resolves.toBeUndefined();
       await tool.execute("dynamic-child", {});
       expect(execute).toHaveBeenCalledOnce();
       expect(host.call.mock.calls.some(([method]) =>
