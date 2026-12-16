@@ -3060,6 +3060,13 @@
   animation: spin 0.8s linear infinite;
 }
 
+/* Transcript rows rely on the auto margin to right-align the spinner; circular
+   composer controls centre their content, so the margin would push it right. */
+.composer-plugin-transform-btn .tool-spinner,
+.stop-btn .tool-spinner {
+  margin-left: 0;
+}
+
 .tool-row-body {
   position: relative;
   margin: 4px 0 6px 24px;
