@@ -325,6 +325,26 @@
   white-space: nowrap;
 }
 
+.composer-suggestion-controls {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ds-text-secondary);
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+}
+
+.composer-suggestion-controls .btn {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+}
+
+.composer-suggestion-controls button + button {
+  border-inline-start: 1px solid var(--ds-border-default);
+  border-radius: 0;
+}
+
 .composer-suggestion-navigation {
   display: inline-flex;
   flex: none;

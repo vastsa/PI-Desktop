@@ -143,7 +143,7 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
 
   it("chains prompt returns in supplied extension order and handler registration order", async () => {
     const first = spec("z-first", `export default function (pi) {
-      pi.on("before_agent_start", (e) => ({ systemPrompt: e.systemPrompt + " A" }));
+      pi.on("before_agent_start", (e) => ({ systemPrompt: e.systemPrompt + (e.mode ?? " A") }));
       pi.on("before_agent_start", (e) => ({ systemPrompt: e.systemPrompt + " B" }));
     }`);
     const second = spec("a-second", `export default function (pi) {
@@ -155,6 +155,7 @@ export default function (pi) { pi.setSessionName(String(newSessionApi)); }
     try {
       expect(await runner.emitBeforeAgentStart("first", "base")).toBe("base A B C");
       expect(await runner.emitBeforeAgentStart("second", "base")).toBe("base A B C");
+      expect(await runner.emitBeforeAgentStart("third", "base", "plan")).toBe("baseplan B C");
     } finally {
       await runner.dispose();
     }

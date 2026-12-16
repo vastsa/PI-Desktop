@@ -3,6 +3,7 @@ type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import { parseSuggestionMessage } from "./composer-suggestion-message";
 import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
@@ -2060,50 +2061,8 @@ export const api = {
   onPluginComposerSuggestion: (listener: (event: ComposerSuggestionMessage) => void) => {
     if (!window.piDesktop?.on) return () => undefined;
     return window.piDesktop.on(IPC.event.pluginComposerSuggestion, (payload) => {
-      const event = payload as {
-        kind?: unknown;
-        requestId?: unknown;
-        pluginId?: unknown;
-        sessionId?: unknown;
-        turnId?: unknown;
-        text?: unknown;
-        candidates?: unknown;
-        revision?: unknown;
-        validUntil?: unknown;
-        expiresAt?: unknown;
-      };
-      if (event?.kind === "clear") {
-        listener({
-          kind: "clear",
-          ...(typeof event.pluginId === "string" && event.pluginId ? { pluginId: event.pluginId } : {}),
-          ...(typeof event.sessionId === "string" && event.sessionId ? { sessionId: event.sessionId } : {}),
-        });
-        return;
-      }
-      if (typeof event?.requestId !== "string" || typeof event.sessionId !== "string") return;
-      if (event.kind === "target") {
-        listener({ kind: "target", requestId: event.requestId, sessionId: event.sessionId });
-        return;
-      }
-      if (event.kind !== "offer" || typeof event.pluginId !== "string" ||
-          typeof event.expiresAt !== "number" || !Number.isFinite(event.expiresAt)) return;
-      const offer = {
-        kind: "offer" as const,
-        requestId: event.requestId,
-        pluginId: event.pluginId,
-        sessionId: event.sessionId,
-        ...(typeof event.turnId === "string" && event.turnId ? { turnId: event.turnId } : {}),
-        expiresAt: event.expiresAt,
-      };
-      if (event.candidates !== undefined) {
-        if (!Array.isArray(event.candidates) || event.candidates.length < 1 ||
-            event.candidates.length > 3 || !event.candidates.every((text) => typeof text === "string" && text) ||
-            typeof event.revision !== "string" || !event.revision ||
-            typeof event.validUntil !== "number" || !Number.isFinite(event.validUntil)) return;
-        listener({ ...offer, candidates: event.candidates, revision: event.revision, validUntil: event.validUntil });
-      } else if (typeof event.text === "string") {
-        listener({ ...offer, text: event.text });
-      }
+      const message = parseSuggestionMessage(payload);
+      if (message) listener(message);
     });
   },
   pluginComposerSuggestionResult: (input: ComposerSuggestionAnswer) =>

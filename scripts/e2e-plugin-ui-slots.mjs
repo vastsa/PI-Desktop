@@ -12,12 +12,13 @@
  * does not build the repository.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin-ui-slots/clients.mjs";
 import { drive } from "../apps/desktop/test/e2e/plugin-ui-slots/drive.mjs";
+import { enhancementsScenario } from "../apps/desktop/test/e2e/plugin-ui-slots/enhancements.mjs";
 import { seed } from "../apps/desktop/test/e2e/plugin-ui-slots/seed.mjs";
 import { startStubModel } from "../apps/desktop/test/e2e/plugin-ui-slots/stub-model.mjs";
 import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
@@ -25,7 +26,7 @@ import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
 const configuredRoot = process.env.E2E_ROOT?.trim();
-const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(tmpdir(), "pi-ui-slots-e2e-"));
+const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(realpathSync(tmpdir()), "pi-ui-slots-e2e-"));
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
 const keepArtifacts = process.env.E2E_KEEP_ARTIFACTS === "1";
@@ -135,7 +136,9 @@ async function main() {
   assertDesktopBuild(root);
   mkdirSync(runRoot, { recursive: true });
 
-  const stub = await startStubModel();
+  const scenario = process.argv.includes("--enhancements")
+    ? enhancementsScenario(dataDir, !process.argv.includes("--memory-off")) : null;
+  const stub = await startStubModel(scenario?.respond);
   let electron;
   let renderer;
   try {
@@ -143,7 +146,7 @@ async function main() {
       hostBin,
       dataDir,
       runRoot,
-      labDir: join(root, "examples", "plugins", "ui-slots-lab"),
+      labDir: scenario ? null : join(root, "examples", "plugins", "ui-slots-lab"),
       stubPort: stub.port,
     });
     const mcpPort = await freePort();
@@ -157,7 +160,8 @@ async function main() {
       timer = setTimeout(() => reject(new Error(`drive exceeded ${timeoutMs}ms`)), timeoutMs);
     });
     try {
-      await Promise.race([drive({ control, renderer, check, project }), budget]);
+      const journey = scenario?.drive ?? drive;
+      await Promise.race([journey({ control, renderer, check, project }), budget]);
     } finally {
       clearTimeout(timer);
       const shot = join(runRoot, "final.png");

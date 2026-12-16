@@ -1,0 +1,96 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export function enhancementsScenario(dataDir, memoryEnabled) {
+  const directory = join(dataDir, "plugins", "data", "pi.official-enhancements");
+  mkdirSync(directory, { recursive: true });
+  const write = (name, data) => writeFileSync(join(directory, name), JSON.stringify(data), { flag: "wx" });
+  write("settings.json", {
+    titlesEnabled: false, predictionsEnabled: true, suggestionCount: 3, suggestionControls: true, suggestionRegenerate: true,
+  });
+  const marker = "fixture-preference-pnpm";
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  write("memory.v1.json", {
+    schemaVersion: 3, settings: { enabled: memoryEnabled },
+    entries: [{ id: "fixture", scope: "user", owner: "local-user", title: "", content: marker,
+      createdAt: timestamp, updatedAt: timestamp, revision: 1, source: "manual", supersededBy: null, validUntil: null }],
+  });
+  const memory = "plugin_pi_official_enhancements_memory";
+  let batches = 0;
+  let policy = false;
+  let leaked = false;
+  let recalled = false;
+  let exposed = false;
+  let inspected = false;
+  function respond({ messages, tools = [] }) {
+    const system = JSON.stringify(messages.filter((message) => message.role === "system"));
+    if (system.includes("distinct single-line strings")) {
+      batches++;
+      return { text: JSON.stringify([`Review ${batches}`, `Test ${batches}`, `Explain ${batches}`]) };
+    }
+    inspected ||= messages.some((message) => message.role === "user");
+    exposed ||= system.includes("# Memory Usage Policy") || system.includes(memory) || tools.some((tool) => tool.function.name === memory);
+    policy ||= system.includes("# Memory Usage Policy") && system.includes("## Recall") && !system.includes("## Save (Agent mode only)");
+    leaked ||= system.includes(marker);
+    const called = messages.flatMap((message) => message.tool_calls ?? []).map((call) => call.function.name);
+    if (called.includes(memory)) {
+      recalled = messages.some((message) => message.role === "tool" && JSON.stringify(message.content).includes(marker));
+    } else if (tools.some((tool) => tool.function.name === memory)) {
+      return { call: memory, args: { action: "recall", query: "pnpm" } };
+    } else if (!called.includes("ToolSearch") && tools.some((tool) => tool.function.name === "ToolSearch")) {
+      return { call: "ToolSearch", args: { query: "memory" } };
+    }
+    return { text: "Ready for a follow-up." };
+  }
+
+  async function drive({ control, renderer, check, project }) {
+    await control.tool("pi_project_open", { path: project });
+    const create = async (title) => {
+      const created = await control.tool("pi_session_create", { title, projectPath: project, mode: "agent" });
+      return created.session?.id ?? created.id;
+    };
+    const first = await create("Enhancements");
+    const other = await create("Other session");
+    const select = (sessionId) => renderer.run((id) => window.__PI_DESKTOP__.selectSession(id), sessionId);
+    const waitForLine = (text) => renderer.until((expected) => document.querySelector(".composer-suggestion-text")?.textContent === expected, text, text);
+    const slot = '[data-pi-slot="composerControl"][data-pi-plugin="pi.official-enhancements"]';
+    await select(first);
+    await control.tool("pi_session_configure", { id: first, mode: "agent", permissionMode: "auto", confirm: true });
+    await control.tool("pi_agent_prompt", { sessionId: first, content: "Recall my package manager preference." });
+    await control.waitForTurn(first);
+    if (memoryEnabled) {
+      check("read-only guidance reaches the model without stored text", policy && !leaked);
+      check("the actual tool returns the scoped fact", recalled);
+    } else {
+      check("disabled memory exposes no policy, memory tool or stored fact", inspected && !exposed && !leaked && !recalled);
+    }
+    await waitForLine("Review 1");
+    check("one completion provides a complete group in a composerControl slot", batches === 1 &&
+      await renderer.run((selector) => {
+        const group = document.querySelector(selector);
+        return group?.querySelectorAll("button").length === 4 && group.scrollWidth <= group.clientWidth + 1 &&
+          ["ArrowUp", "ArrowDown"].every((key) => {
+            const button = group.querySelector(`button[aria-keyshortcuts="${key}"]`);
+            return button?.getAttribute("aria-label") && button.querySelector('svg[aria-hidden="true"]') && !button.textContent.trim();
+          });
+      }, slot));
+    await renderer.click(`${slot} button[aria-keyshortcuts="ArrowUp"]`);
+    await waitForLine("Explain 1");
+    await renderer.click(`${slot} button[aria-keyshortcuts="ArrowDown"]`);
+    await waitForLine("Review 1");
+    await renderer.click(`${slot} button[aria-keyshortcuts="ArrowDown"]`);
+    await waitForLine("Test 1");
+    await select(other);
+    await renderer.until(() => !document.querySelector(".composer-suggestion-text"), null, "no cross-session line");
+    await select(first);
+    await waitForLine("Test 1");
+    check("return restores the selection without spending another completion", batches === 1);
+    await renderer.click(`${slot} button:last-of-type`);
+    await waitForLine("Review 2");
+    await renderer.click(`${slot} .btn`);
+    await renderer.until(() => document.querySelector(".composer-input")?.textContent === "Review 2", null, "accepted draft");
+    check("refresh replaces once; acceptance only fills the draft", batches === 2 &&
+      !(await control.messages(first)).some((message) => message.role === "user" && message.content === "Review 2"));
+  }
+  return { respond, drive };
+}

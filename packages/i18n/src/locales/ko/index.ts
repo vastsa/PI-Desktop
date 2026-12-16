@@ -434,6 +434,8 @@ export const ko = {
     suggestionPosition: "{{total}}개 중 {{current}}번째",
     suggestionPrevious: "이전 제안",
     suggestionNext: "다음 제안",
+    suggestionAccept: "적용",
+    suggestionRegenerate: "제안 다시 생성",
     addFiles: "파일 추가",
     filesAttached: "초안에 항목 {{count}}개 추가됨",
     fileLineReferenceLimit: "메시지 하나에 파일 줄 참조를 최대 {{count}}개 추가할 수 있습니다.",
