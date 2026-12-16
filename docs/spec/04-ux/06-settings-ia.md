@@ -471,8 +471,8 @@ so no row repeats it.
 
 ### Agent behavior (`behavior` tab)
 
-What a new conversation starts with, and what the agent may do while it runs.
-Card order is **Session defaults → Execution → Computer use**.
+Conversation defaults and lifecycle, and what the agent may do while it runs.
+Card order is **Session defaults → Sessions → Execution → Computer use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
   Plan / Goal), the global permission mode (ask / accept-edits / auto) that
@@ -482,6 +482,24 @@ Card order is **Session defaults → Execution → Computer use**.
   anchored-menu surface rather than a platform-drawn `<select>` popup, so every
   Settings picker opens the same way. The closed trigger sizes to the current
   label, capped by the settings control column.
+- **Sessions** card: **Auto-archive after** offers Off (the default), 7, 14,
+  or 30 days. Settings search indexes the card, row and description. Invalid
+  or absent `AppSettings.sessionAutoArchiveDays` reads as Off; selecting Off
+  writes `null` to clear the previous value through the host's merge write.
+  Turning it off or increasing the interval never restores existing archives.
+  The renderer scans on successful startup and on a fresh session list after
+  a deadline change; other list refreshes scan at most once per ten minutes.
+  No background job runs while the app is closed.
+  - Archive only nonempty conversations with valid activity strictly earlier
+    than `now - days × 24 hours`. Use host `updatedAt`, not the title or the
+    time the user opened the session. Skip scheduled runs, archived, pinned,
+    active, opening or running sessions, pending approvals, questions and
+    queued prompts. Protect both live state and the incoming running snapshot.
+  - Persist the usual renderer-local archive flag and internal origin together.
+    **Show archived**, restore and typed search behave as for manual archives;
+    no origin badge is shown. Restoring an automatic archive protects it until
+    its activity advances beyond the restored timestamp or the user archives
+    it manually. This exemption survives reloads and renames.
 - **Execution** card: the background-job continuation switch, the
   **Codemode scripts** switch, the infinite provider retry switch and the
   app-wide **Scheduled tasks** switch. The Codemode switch persists as optional
@@ -1152,7 +1170,7 @@ system while preserving their different data ownership:
    load, enable, disable, and uninstall
 6. Appearance shows the host-backed Interface card; Conversation shows Display
    and Input & links; Behavior shows Session defaults — including the
-   permission mode and the Command shell row — then Execution and Computer use;
+   permission mode and the Command shell row — then Sessions, Execution and Computer use;
    the Shortcuts destination shows the Keyboard shortcuts card; Info shows the
    Developer card. Plugin-contributed destinations, when present, appear after
    every core group under Extensions. Each destination is a renderer-composited

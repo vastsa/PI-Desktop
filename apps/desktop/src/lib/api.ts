@@ -8,6 +8,7 @@ import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
 import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
+import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
   ConfigSyncTestInput,
   ConfigSyncTestResult,
@@ -478,9 +479,8 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
-    // Sidebar Recent-sessions preferences, shared with the main process. An
-    // unusable persisted value reads as the shipped default (#2714, #2811).
     ...normalizeRecentSessionsPreferences(settings),
+    sessionAutoArchiveDays: resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays),
     // The default mode stays a builtin; user modes are chosen per session.
     defaultMode: normalizeBuiltinMode((settings as { defaultMode?: unknown }).defaultMode),
     infiniteProviderRetry:
@@ -561,13 +561,8 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       errorCode: "INVALID_PARAMS",
     });
   }
-  if (
-    Object.prototype.hasOwnProperty.call(settings, "sessionContextDefaultOpen") &&
-    typeof settings.sessionContextDefaultOpen !== "boolean"
-  ) {
-    throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
+  if (settings.sessionAutoArchiveDays != null && !resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays)) {
+    throw Object.assign(new Error("sessionAutoArchiveDays is invalid"), { errorCode: "INVALID_PARAMS" });
   }
   const radialMenuProblem = radialMenuWriteError(settings.radialMenu);
   if (radialMenuProblem) {
@@ -729,6 +724,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
   }
   for (const key of [
+    "sessionContextDefaultOpen",
     "sidebarRunningIndicators",
     "sidebarRunningBadge",
     "sidebarRunningRail",
