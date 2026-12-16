@@ -12,6 +12,7 @@ PI-Desktop 是一个本地优先的 AI 编程代理桌面客户端。它让工�
 | 你想了解… | 从这里开始 |
 |---|---|
 | 应用界面长什么样 | [界面截图](/zh-CN/guide/screenshots) |
+| 如何编写组合模式 | [组合模式 YAML 编写指南](mode-yaml-authoring.md) |
 | 如何运行周期任务 | [定时任务](/zh-CN/guide/automations) |
 | 如何添加 MCP 目录并填写密钥 | [MCP 市场](/zh-CN/guide/mcp-market) |
 | 当前交付了什么 | [产品范围](/spec/01-product/01-product-scope) |

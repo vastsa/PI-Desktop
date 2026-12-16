@@ -1,5 +1,7 @@
 # Compose a mode workflow
 
+For copyable recipes and migration steps, see the [Mode YAML authoring guide](../../guide/mode-yaml-authoring.md).
+
 ## Built-in modes in local Desktop sessions
 
 By default, new local turns use shipped Agent, Plan, and Goal recipes with English

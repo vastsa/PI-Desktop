@@ -1,0 +1,32 @@
+version: 3
+id: double-review
+label: Two separate reviews
+ui: {icon: clipboard, overlays: [goal]}
+entry: scope-review
+budget: {maxTurns: 6, maxTokens: 50000}
+artifacts:
+  scope: {storage: snapshot, path: 'scope/{runId}/{revision}.md'}
+  revision: {storage: snapshot, path: 'review/{runId}/{revision}.md'}
+stages:
+  scope-review:
+    permission: inspect
+    prompt: Inspect the scope without writing. Submit the full artifacts.scope text through CompleteStage.
+    output: [reply, 'artifact:scope']
+    gates: [{id: scope-approval, approve: scope}]
+    next: {onPass: refine, onUnmet: {scope-approval: scope-review, all: wait}, onInterrupt: stop}
+  refine:
+    permission: inspect
+    inputs: [request, 'approved:scope']
+    prompt: Draft from the approved scope, incorporating rejection feedback. Submit artifacts.revision through CompleteStage.
+    output: [reply, 'artifact:revision']
+    gates: [{id: plan-approval, approve: revision}]
+    next:
+      onPass: {stage: compare, start: manual}
+      onUnmet: {plan-approval: refine, all: wait}
+      onInterrupt: stop
+  compare:
+    permission: inspect
+    inputs: ['approved:scope', 'approved:revision']
+    prompt: Compare only the two approved texts, report agreements and differences, and do not modify files.
+    output: reply
+    next: {onPass: finish, onUnmet: none, onInterrupt: stop}

@@ -1,0 +1,29 @@
+version: 3
+id: verify-work
+label: Bounded evidence review
+ui: {icon: target, overlays: [goal, todo, background]}
+entry: verify
+objective: fromRequest
+budget: {maxTurns: 4, maxTokens: 40000}
+artifacts:
+  evidence:
+    path: 'reports/{runId}/evidence.md'
+    headings: [Objective, Acceptance criteria, Evidence]
+stages:
+  verify:
+    permission: work
+    inputs: [objective, history]
+    prompt: [verify]
+    guidance: {firstTurn: first, hasHistory: review, lastTurn: final}
+    output: [reply, 'artifact:evidence', history]
+    gates: [{check: {name: 'check:evidence', artifact: evidence}}]
+    next: {onPass: finish, onUnmet: verify, onInterrupt: pause}
+prompts:
+  verify: >-
+    Work toward the objective. For partial progress, reply with evidence and the next step; another round runs only if the budget permits.
+    When the criteria are met, submit full artifacts.evidence Markdown through CompleteStage.
+    Use separate Objective, Acceptance criteria, and Evidence Markdown headings.
+    List the criteria and give one concrete evidence line per item. If no authorized work can proceed, report blocked and explain why.
+  first: Identify the deliverables and criteria, then check the first item.
+  review: Recheck prior handoff evidence, then fill the remaining gaps.
+  final: Report only verified results. Exhausted budget is not completion.

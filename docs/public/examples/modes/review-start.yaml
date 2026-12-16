@@ -1,0 +1,30 @@
+version: 3
+id: review-start
+label: Review, then start
+ui: {icon: clipboard, overlays: [goal, todo]}
+entry: draft
+budget: {maxTurns: 6, maxTokens: 50000}
+artifacts:
+  proposal: {storage: snapshot, path: 'plans/{runId}/{revision}.md', headings: [Scope, Acceptance criteria]}
+stages:
+  draft:
+    permission: inspect
+    budget: {maxTurns: 4}
+    prompt: >-
+      Inspect and draft without writing. Clarify ambiguities with asktool and wait in the same turn; an answer is not approval.
+      Submit the full artifacts.proposal Markdown through CompleteStage with Scope and Acceptance criteria headings.
+      Revise after rejection. Wait if no proposal was submitted; do not implement early.
+    output: [reply, 'artifact:proposal']
+    gates:
+      - {id: format, require: proposal}
+      - {id: review, approve: proposal}
+    next:
+      onPass: {stage: implement, start: manual}
+      onUnmet: {format: draft, review: draft, all: wait}
+      onInterrupt: stop
+  implement:
+    permission: work
+    inputs: [request, 'approved:proposal']
+    prompt: Implement only the approved scope. Verify each criterion and report the outcome. If the scope must change, stop and explain why.
+    output: reply
+    next: {onPass: finish, onUnmet: none, onInterrupt: stop}

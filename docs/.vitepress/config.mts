@@ -122,7 +122,7 @@ function specSidebar(locale: Locale): DefaultTheme.SidebarItem[] {
 }
 
 const enSidebar: DefaultTheme.Sidebar = {
-  '/guide/': [{ text: 'Guide', items: [{ text: 'Start here', link: '/guide/' }, { text: 'Screens', link: '/guide/screenshots' }, { text: 'MCP market', link: '/guide/mcp-market' }] }],
+  '/guide/': [{ text: 'Guide', items: [{ text: 'Start here', link: '/guide/' }, { text: 'Screens', link: '/guide/screenshots' }, { text: 'MCP market', link: '/guide/mcp-market' }, { text: 'Mode YAML authoring', link: '/guide/mode-yaml-authoring' }] }],
   '/plugin-development': [{ text: 'Plugin authoring', items: [{ text: 'Zero to one', link: '/plugin-development' }, ...specItems('07-plugins')] }],
   '/project/': [{ text: 'Project records', items: projectItems() }],
   '/spec/': specSidebar('en'),
@@ -140,7 +140,7 @@ const enSidebar: DefaultTheme.Sidebar = {
 }
 
 const zhSidebar: DefaultTheme.Sidebar = {
-  '/zh-CN/guide/': [{ text: '指南', items: [{ text: '快速开始', link: '/zh-CN/guide/' }, { text: '界面截图', link: '/zh-CN/guide/screenshots' }, { text: 'MCP 市场', link: '/zh-CN/guide/mcp-market' }] }],
+  '/zh-CN/guide/': [{ text: '指南', items: [{ text: '快速开始', link: '/zh-CN/guide/' }, { text: '界面截图', link: '/zh-CN/guide/screenshots' }, { text: 'MCP 市场', link: '/zh-CN/guide/mcp-market' }, { text: '组合模式 YAML 编写', link: '/zh-CN/guide/mode-yaml-authoring' }] }],
   '/zh-CN/plugin-development': [{ text: '插件开发', items: [{ text: '从零到一', link: '/zh-CN/plugin-development' }, ...specItems('07-plugins')] }],
   '/zh-CN/spec/': specSidebar('zh-CN'),
   '/zh-CN/adr/': [
@@ -212,6 +212,16 @@ export default defineConfig({
     html: false,
     lineNumbers: true,
     theme: { light: 'github-light', dark: 'github-dark' },
+    config(md) {
+      const renderLink = md.renderer.rules.link_open
+      md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+        const token = tokens[index]
+        // Keep source links usable on GitHub; VitePress publishes public/ at the site root.
+        const asset = token.attrGet('href')?.match(/^(?:\.\.\/)+public\/(examples\/modes\/[a-z0-9-]+\.yaml)$/)
+        if (asset) token.attrSet('href', '/' + asset[1])
+        return renderLink?.(tokens, index, options, env, renderer) ?? renderer.renderToken(tokens, index, options)
+      }
+    },
   },
   themeConfig: {
     logo: '/app-icon.png',

@@ -1,0 +1,65 @@
+version: 3
+id: approved-delivery
+label: Approved delivery
+description: Approve a read-only plan, then work in rounds against that exact revision.
+ui: {icon: target, overlays: [goal, todo, background]}
+entry: draft
+objective: fromRequest
+budget: {maxTurns: 20, maxTokens: null}
+artifacts:
+  plan:
+    storage: snapshot
+  evidence:
+    storage: working
+    path: 'reports/{runId}/evidence.md'
+    headings: [Objective, Acceptance criteria, Evidence]
+stages:
+  draft:
+    budget: {maxTurns: 5}
+    permission: inspect
+    inputs: [request, objective]
+    prompt: [draft-plan]
+    output: [reply, 'artifact:plan']
+    gates:
+      - id: review
+        approve: plan
+    next:
+      onPass: {all: work}
+      onUnmet: {review: draft, all: wait}
+      onInterrupt: stop
+  work:
+    permission: work
+    objective: 'approved:plan'
+    budget: {maxTurns: 15}
+    inputs: [request, objective, {approved: plan}, history]
+    prompt: [execute-plan]
+    guidance: {firstStageTurn: first-work, hasHistory: review-progress, lastTurn: final-round}
+    output: [reply, 'artifact:evidence', history]
+    gates:
+      - id: evidence
+        check: {name: 'check:evidence', artifact: evidence}
+    next:
+      onPass: finish
+      onUnmet: work
+      onInterrupt: pause
+prompts:
+  draft-plan: >-
+    Inspect without changing files. Draft scope, steps, risks and verifiable
+    acceptance criteria. Incorporate rejection feedback if supplied. Submit the
+    complete Markdown plan via CompleteStage as artifacts.plan. Do not implement.
+    Use asktool to clarify real ambiguities in the same turn, not to request approval.
+  execute-plan: >-
+    Read the approved plan revision and content every round. Use the original
+    request and objective as context, not permission to expand approved scope.
+    If scope conflicts, stop and request a revised approval. Work on the first
+    unfinished step and verify it. For partial progress give a normal reply
+    with evidence and the next step, without calling CompleteStage. When all
+    criteria are verified submit the completion report and artifacts.evidence
+    through CompleteStage with Markdown headings Objective, Acceptance criteria
+    and Evidence. List each criterion and a concrete observation per criterion.
+    If no authorized step is possible, report blocked and explain the reason.
+  first-work: Start with the first approved deliverable and its acceptance checks.
+  review-progress: >-
+    Check the prior handoff against current evidence before continuing.
+  final-round: >-
+    Report remaining gaps honestly. The budget limit is not proof of completion.
