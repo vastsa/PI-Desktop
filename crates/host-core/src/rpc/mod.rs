@@ -4694,7 +4694,7 @@ async fn handle_request(
                     .map(|scope| {
                         ws_path
                             .as_deref()
-                            .and_then(|root| scope.bind(root))
+                            .and_then(|root| scope.bind(root, &data_dir, &p.session_id))
                             .ok_or_else(|| {
                                 rpc_err(
                                     1003,
@@ -4714,32 +4714,29 @@ async fn handle_request(
                 } else {
                     visualizations::session_dir(&data_dir, &p.session_id)
                 };
-                let review_roots = if write_scope.is_some() {
-                    ContainedRoots::new()
-                } else {
-                    local_contained_roots(&data_dir, &p.session_id, false)
-                };
-                let pending_review = if remote_workspace.is_some()
-                    || write_scope.as_ref().is_some_and(|scope| {
-                        !tools::can_review_scoped_write(
-                            ws_path.as_deref(),
-                            &review_roots,
-                            &p.args,
-                            scope,
-                        )
-                    }) {
+                let pending_review = if remote_workspace.is_some() {
                     None
                 } else {
-                    review::prepare_change(
-                        &data_dir,
-                        &p.session_id,
-                        &p.tool_call_id,
-                        ws_path.as_deref(),
-                        &review_roots,
-                        &p.tool_name,
-                        &p.args,
-                        write_scope.is_none() && external_path_permission,
-                    )
+                    let roots = local_contained_roots(&data_dir, &p.session_id, false);
+                    match &write_scope {
+                        Some(scope) => review::prepare_scoped_change(
+                            &data_dir,
+                            &p,
+                            ws_path.as_deref(),
+                            &roots,
+                            scope,
+                        ),
+                        None => review::prepare_change(
+                            &data_dir,
+                            &p.session_id,
+                            &p.tool_call_id,
+                            ws_path.as_deref(),
+                            &roots,
+                            &p.tool_name,
+                            &p.args,
+                            external_path_permission,
+                        ),
+                    }
                     .unwrap_or_else(|error| {
                         tracing::warn!(
                             session_id = %p.session_id,

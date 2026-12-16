@@ -1803,34 +1803,10 @@ fn resolve_mutation_path(
     scope: Option<&write_scope::BoundWriteScope>,
 ) -> Result<(PathBuf, ToolRoot), hashline::ToolError> {
     if let Some(scope) = scope {
-        scope.validate_target(input)?;
+        return scope.resolve(root, roots, input);
     }
-    let (resolved, kind) =
-        resolve_tool_path_with_external(root, roots, input, allow_external_paths).map_err(
-            |error| match scope {
-                Some(_) => write_scope::denied(input),
-                None => hashline::ToolError::new(error.clone(), error),
-            },
-        )?;
-    if let Some(scope) = scope {
-        scope.check(root, input, &resolved, kind)?;
-    }
-    Ok((resolved, kind))
-}
-
-/// Review capture can initialize managed directories. Skip it for denied
-/// scoped paths; the blocking mutation body still authorizes them again.
-pub(crate) fn can_review_scoped_write(
-    workspace: Option<&Path>,
-    roots: &ContainedRoots,
-    args: &Value,
-    scope: &write_scope::BoundWriteScope,
-) -> bool {
-    workspace
-        .zip(args.get("path").and_then(Value::as_str))
-        .is_some_and(|(root, path)| {
-            resolve_mutation_path(root, roots, path, false, Some(scope)).is_ok()
-        })
+    resolve_tool_path_with_external(root, roots, input, allow_external_paths)
+        .map_err(|error| hashline::ToolError::new(error.clone(), error))
 }
 
 fn tool_write(
@@ -2080,6 +2056,9 @@ fn tool_edit(
     if let Some(dest) = &success.moved_to {
         let (dest_resolved, dest_root) =
             resolve_mutation_path(root, roots, dest, allow_external_paths, scope)?;
+        if scope.is_some() && dest_root != root_kind {
+            return Err(write_scope::denied(dest));
+        }
         if ignore_rules::is_sensitive_path(&dest_resolved) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));
@@ -3697,7 +3676,7 @@ pub fn builtin_tool_defs() -> Value {
             "name": "Edit",
             "description": "Replace, insert, or delete lines in an existing file. Names positions and supplies new content only — never old_string. Required args: path, tag (4 hex from the latest Read/Grep/Write/Edit), ops. \
     Ops: `PUT N.=M:` replace inclusive lines N–M (body rows required); `PUT <N:` insert before N; `PUT >N:` insert after N; `PUT >$:` append; `CUT N.=M` delete; `REM` delete the file; `MV DEST` rename after other ops. \
-    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+` plus the final line text; a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
+    Delete with `CUT`, not an empty `PUT`. Do not paste unified-diff or Markdown wrappers into ops. Body rows are `+TEXT` with no separator: `+---` writes `---` at column one, `+ ---` writes one leading space, and a bare `+` is an empty line. Every PUT with body rows must include the trailing colon, for example `PUT 48.=48:` followed by a `+replacement` row; `PUT 48.=48` followed by `+` rows is invalid. A colonless PUT is only for a register paste such as `PUT <1 @name`. No `-old` or context rows. Ranges name only the lines being changed — a pure insert uses a gap locator, not a widened PUT that restates survivors. \
     All line numbers refer to the tagged snapshot and are 1-indexed. Re-ground on the tag returned by every successful write. After one failed Edit, classify the error: Read the live file for a stale tag or unseen lines (or retry unchanged on a complete EDIT_LINES_UNSEEN reveal), but correct syntax or range errors directly; do not guess.",
             "risk": "high",
             "parameters": {
@@ -5297,6 +5276,9 @@ mod tests {
         let edit = by_name("Edit");
         assert!(edit["parameters"]["properties"]["tag"].is_object());
         assert!(edit["parameters"]["properties"]["ops"].is_object());
+        let description = edit["description"].as_str().unwrap();
+        assert!(description.contains("`+---` writes `---` at column one"));
+        assert!(description.contains("`+ ---` writes one leading space"));
         assert!(edit["description"]
             .as_str()
             .unwrap()
@@ -6044,40 +6026,40 @@ mod tests {
         assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
     }
 
+    async fn assert_edit_bytes(root: &Path, input: &str, ops: &str, expected: &str) {
+        let path = "agent.md";
+        std::fs::write(root.join(path), input).unwrap();
+        let read = execute_tool(Some(root), None, "Read", &json!({ "path": path }), 5_000).await;
+        assert!(read.ok, "Read failed: {:?}", read.content);
+        let args = json!({ "path": path, "tag": read.content["tag"], "ops": ops });
+        let edit = execute_tool(Some(root), None, "Edit", &args, 5_000).await;
+        assert!(edit.ok, "Edit failed for {ops:?}: {:?}", edit.content);
+        assert_eq!(edit.content["tag"].as_str().unwrap().len(), 4);
+        let written = std::fs::read(root.join(path)).unwrap();
+        assert_eq!(written, expected.as_bytes(), "{ops:?}");
+    }
+
     #[tokio::test]
     async fn edit_preserves_crlf_line_endings() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("crlf.txt");
-        std::fs::write(&target, "line one\r\nline two\r\nline three\r\n").unwrap();
+        let input = "line one\r\nline two\r\nline three\r\n";
+        let ops = "PUT 2.=2:\n+line TWO replaced\n";
+        let expected = "line one\r\nline TWO replaced\r\nline three\r\n";
+        assert_edit_bytes(dir.path(), input, ops, expected).await;
+    }
 
-        let read = execute_tool(
-            Some(dir.path()),
-            None,
-            "Read",
-            &serde_json::json!({ "path": "crlf.txt" }),
-            5_000,
-        )
-        .await;
-        assert!(read.ok, "Read failed: {:?}", read.content);
-        let tag = read.content["tag"].as_str().unwrap();
-
-        let result = execute_tool(
-            Some(dir.path()),
-            None,
-            "Edit",
-            &serde_json::json!({
-                "path": "crlf.txt",
-                "tag": tag,
-                "ops": "PUT 2.=2:\n+line TWO replaced\n"
-            }),
-            5_000,
-        )
-        .await;
-        assert!(result.ok, "Edit failed on CRLF file: {:?}", result.content);
-        assert_eq!(result.content["tag"].as_str().unwrap().len(), 4);
-
-        let written = std::fs::read_to_string(&target).unwrap();
-        assert_eq!(written, "line one\r\nline TWO replaced\r\nline three\r\n");
+    #[tokio::test]
+    async fn edit_ops_preserve_leading_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "\u{feff}old\r\n";
+        for (input, ops, expected) in [
+            (before, "PUT 1.=1:\n+---\n", "\u{feff}---\r\n"),
+            (before, "PUT 1.=1:\n+ ---\n", "\u{feff} ---\r\n"),
+            (before, "PUT 1.=1:\n+  indented\n", "\u{feff}  indented\r\n"),
+            ("old\n", "PUT <1:\n+---\n+ ---\n", "---\n ---\nold\n"),
+        ] {
+            assert_edit_bytes(dir.path(), input, ops, expected).await;
+        }
     }
 
     #[tokio::test]

@@ -1150,9 +1150,13 @@ Execution requires an agent-level mode or stage:
   sent.
   When the user names an expert, `userRequest` contains only the original words
   addressed to that expert. `task` supplies the coordinator's separate context.
-  A quote does not grant permission. A new task may set `scope.write` to a list
-  of workspace paths. Omission preserves existing access, an empty list denies
-  all writes, and opaque tools are withheld when their writes cannot be checked.
+  A quote does not grant permission. In a local project session, a new task may
+  set `scope.write` to workspace paths and explicit absolute paths in the
+  current session's scratch directory. To collect a report, pass the absolute
+  report filename in the scope and brief, then `Read` it after `TaskWait`.
+  Relative entries and `.` cover only the delegate's workspace. Omission
+  preserves existing access, an empty list denies all writes, and tools such
+  as Bash are withheld when their writes cannot be checked.
   A resume cannot change the original role, model selection or write boundary.
 - `TaskSend(delegationId, instruction)` queues a correction for the same running
   child in this conversation. `TaskList` and `TaskWait` distinguish queued,
@@ -1227,7 +1231,8 @@ keyboard-focus, and reduced-motion checks require project-provided browser
 tests or other tooling. Its statuses are `completed`, `failed`,
 `aborted`, `timed_out` and the registry-only `stopped`;
 the terminal ones surface through `TaskWait`, whose text is
-the report (bounded to `MAX_SUBAGENT_REPORT_CHARS`, 12k; when exceeded, persisted to session scratch with a pointer notice per ADR 0062) and whose details
+the report (bounded to `MAX_SUBAGENT_REPORT_CHARS`, 12k; only unscoped delegates
+can automatically spill a longer report to scratch per ADR 0062) and whose details
 carry `delegationId`, `agent`, `modelId`, `thinkingLevel`, `status`, `startedAt`,
 `completedAt` when settled, `turns`, `toolCalls`, and `scratchReportPath` when
 the full report was spilled to scratch; on failure or timeout they carry
@@ -1912,7 +1917,8 @@ Guidance blocks are the same text the session prompt uses, included only when
 the resolved tools include the matching name: search/read scoping for
 Read/Grep/Glob, edit discipline for Edit/Write, the command shell contract for
 Bash, the `# Skills` catalog when `Skill` is present, and the scratch-directory
-rule when the session has a scratch directory and the delegate can write. The
+rule when the session has a scratch directory and the delegate can write
+without a scope. A scoped delegate receives its explicit list instead. The
 project instruction chain (§7.3) is appended last, so a delegate follows the
 same project rules as its session.
 

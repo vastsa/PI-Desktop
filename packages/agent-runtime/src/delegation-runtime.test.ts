@@ -172,7 +172,9 @@ describe("Task delegation on the real child loop", () => {
       }
       return undefined;
     });
-    const id = resultId(await tool(runtime, "Task").execute("task", {
+    const task = tool(runtime, "Task");
+    expect(task.description).toContain("absolute paths in this session's scratch directory");
+    const id = resultId(await task.execute("task", {
       agent: "fixer", task: "Attempt the requested write.", scope: { write: ["src/parser/"] },
     }));
     await tool(runtime, "TaskWait").execute("wait", { delegationIds: [id] });
