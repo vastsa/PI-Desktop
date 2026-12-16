@@ -5,6 +5,7 @@ export const deEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Mit /compact und einer anschließenden Eingabe wird die aktuelle Unterhaltung zusammengefasst, bevor die Aufgabe gesendet wird.",
       "Reagiert das Fenster nicht mehr, kannst du im Dialog oder im Infobereich „Oberfläche neu laden“ wählen. Laufende Aufgaben werden nicht unterbrochen.",
       "Die lokale Review-Ansicht hebt die Codesyntax in aufgezeichneten Diffs passend zum hellen oder dunklen Design hervor.",
       "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
