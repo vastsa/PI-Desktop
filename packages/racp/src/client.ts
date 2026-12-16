@@ -112,6 +112,10 @@ export class RacpClient {
     if (this.connecting) return this.connecting;
     const generation = ++this.generation;
     this.closedByUser = false;
+    if (this.reconnecting) {
+      this.reconnecting = null;
+      this.closeTransport("connection attempt replaced", true);
+    }
     this.setState("connecting");
     const operation = this.open(generation).then(result => {
       this.assertCurrent(generation);
@@ -132,10 +136,7 @@ export class RacpClient {
     this.generation++;
     this.connecting = null;
     this.reconnecting = null;
-    const transport = this.transport;
-    this.transport = null;
-    this.rejectPending(new RacpError("HOST_DISCONNECTED", "client closed"));
-    transport?.close(1000, "client closed");
+    this.closeTransport("client closed", false);
     this.setState("disconnected");
   }
 
@@ -195,8 +196,7 @@ export class RacpClient {
       this.initializeResult = result;
       return result;
     } catch (error) {
-      if (this.transport === transport) this.transport = null;
-      transport.close(1000, "initialization failed");
+      if (this.transport === transport) this.closeTransport("initialization failed", true);
       throw error;
     }
   }
@@ -268,9 +268,11 @@ export class RacpClient {
       this.setState("disconnected", new RacpError("HOST_DISCONNECTED", `connection closed (${info.code} ${info.reason})`, { retriable: true }));
       return;
     }
+    const generation = this.generation;
     this.setState("reconnecting");
+    if (generation !== this.generation) return;
     if (!this.reconnecting) {
-      const operation = this.reconnectLoop(this.generation).finally(() => {
+      const operation = this.reconnectLoop(generation).finally(() => {
         if (this.reconnecting === operation) this.reconnecting = null;
       });
       this.reconnecting = operation;
@@ -301,10 +303,7 @@ export class RacpClient {
       } catch (error) {
         if (this.closedByUser || generation !== this.generation) return;
         this.options.log?.("warn", "racp reconnect failed", { attempt: this.reconnectAttempt, error: String(error) });
-        const transport = this.transport;
-        this.transport = null;
-        this.rejectPending(new RacpError("HOST_DISCONNECTED", "reconnect failed", { retriable: true }));
-        transport?.close(1000, "reconnect failed");
+        this.closeTransport("reconnect failed", true);
         const failure = toRacpError(error, "HOST_DISCONNECTED");
         if (!failure.retriable) {
           this.setState("error", failure);
@@ -313,6 +312,13 @@ export class RacpClient {
         this.setState("reconnecting");
       }
     }
+  }
+
+  private closeTransport(reason: string, retriable: boolean): void {
+    const transport = this.transport;
+    this.transport = null;
+    this.rejectPending(new RacpError("HOST_DISCONNECTED", reason, { retriable }));
+    transport?.close(1000, reason);
   }
 
   private rejectPending(error: RacpError): void {

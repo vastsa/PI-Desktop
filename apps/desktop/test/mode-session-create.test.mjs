@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -9,7 +10,7 @@ const source = readFileSync(new URL("../electron/main/ipc/session-ipc.ts", impor
 const module = { exports: {} };
 const imports = {
   electron: { shell: {} }, "node:fs": {}, "node:path": {},
-  "@pi-desktop/shared": { IPC, ErrorCodes, isModeId }, "../importers": {},
+  "@pi-desktop/shared": { IPC, ErrorCodes, isModeId }, ...sessionImportDependencies, "../importers": {},
   "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {},
   "../services/session-search": {},
 };

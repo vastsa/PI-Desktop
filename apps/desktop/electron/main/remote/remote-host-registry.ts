@@ -283,7 +283,11 @@ export function createRemoteHostRegistry(
           try {
             await unlink(filePath);
           } catch (error) {
-            if (!fileNotFound(error)) log("warn", "remote-hosts.json unlink failed", { error: String(error) });
+            if (fileNotFound(error)) return;
+            log("warn", "remote-hosts.json unlink failed", { error: String(error) });
+            throw Object.assign(new Error("Could not remove the last remote host from storage", { cause: error }), {
+              errorCode: "REMOTE_REGISTRY_UNWRITABLE",
+            });
           }
           return;
         }

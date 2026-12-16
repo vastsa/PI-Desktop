@@ -1,4 +1,5 @@
-import { BrowserWindow, Menu } from "electron";
+import { app, BrowserWindow, Menu } from "electron";
+import { getLoginMode, setLoginMode } from "../login-startup";
 import { isWindowBackgroundColor, MAX_WINDOW_CORNER_RADIUS } from "@pi-desktop/plugin-sdk";
 import {
   builtinWindowBackground,
@@ -215,6 +216,18 @@ export function registerWindowIpc({
       // whether the stored preference has taken effect (#1064 / ADR 0332).
       macosWindowTranslucency,
     };
+  });
+
+  handleWithEvent(IPC.invoke.loginStartupGet, async (event) => {
+    registrar.assertMainWindowSender(event);
+    const { supportsLoginStartup } = await import("../installation");
+    return { mode: supportsLoginStartup ? getLoginMode(app) : null };
+  });
+  handleWithEvent(IPC.invoke.loginStartupSet, async (event, mode: unknown) => {
+    registrar.assertMainWindowSender(event);
+    const { supportsLoginStartup } = await import("../installation");
+    if (!supportsLoginStartup) throw new Error("Login startup unavailable");
+    return { mode: setLoginMode(app, mode) };
   });
 
   handle(IPC.invoke.closeBehaviorGet, async () => ({

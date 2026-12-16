@@ -75,7 +75,10 @@ test("saved prompt settings invalidate before resolving without overriding a lat
     .finally(() => proxyStub.deregister());
   const handlers = new Map();
   const effects = [];
-  let settings = {};
+  const initialProxy = { mode: "direct" };
+  let settings = { language: "ru", theme: "dark", networkProxy: initialProxy };
+  const appliedProxySettings = [];
+  const appliedMenuSettings = [];
   let releaseInvalidation;
   const invalidation = new Promise(resolve => { releaseInvalidation = resolve; });
   const host = { call: async (method, patch) => {
@@ -94,9 +97,9 @@ test("saved prompt settings invalidate before resolving without overriding a lat
     } }),
     validateSettingsWrite: value => value,
     applyForegroundCacheWarming: patch => effects.push(patch.foregroundCacheWarmingEnabled),
-    applyNetworkProxyFromAppSettings: async () => {},
+    applyNetworkProxyFromAppSettings: async (current) => { appliedProxySettings.push(current); },
     currentNetworkProxy: () => null,
-    applyApplicationMenuSettings() {},
+    applyApplicationMenuSettings: (current) => { appliedMenuSettings.push(current); },
     applyDeveloperMode() {},
   });
   const set = handlers.get(IPC.invoke.settingsSet);
@@ -104,6 +107,11 @@ test("saved prompt settings invalidate before resolving without overriding a lat
   await set({ foregroundCacheWarmingEnabled: false });
   releaseInvalidation();
   await enable;
+  assert.deepEqual(appliedProxySettings.map((value) => value.networkProxy), [initialProxy, initialProxy]);
+  assert.deepEqual(appliedMenuSettings.map(({ language, theme, foregroundCacheWarmingEnabled }) => ({ language, theme, foregroundCacheWarmingEnabled })), [
+    { language: "ru", theme: "dark", foregroundCacheWarmingEnabled: false },
+    { language: "ru", theme: "dark", foregroundCacheWarmingEnabled: false },
+  ]);
   await set({ computerUse: { enabled: true }, theme: "dark" });
   await set({ defaultCommandShell: "zsh", jevEnabled: true });
   assert.deepEqual(effects, [

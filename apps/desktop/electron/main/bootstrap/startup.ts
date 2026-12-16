@@ -1,4 +1,5 @@
 import { app, BrowserWindow, crashReporter, Menu, safeStorage } from "electron";
+import { startCodexImportCommands } from "./codex-import-launch";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
 import { onConfirmedQuit } from "./confirmed-quit";
 import {
@@ -448,7 +449,15 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     setTimeout(() => {
       sendToRenderer(IPC.event.hostStatus, bootHostStatus(bootError));
       state.applicationBooted = true;
+      if (!bootError && getMainWindow() && process.argv.some((arg) => arg.startsWith("--pi-update-ready="))) {
+        void import("../windows-update").then(({ markWindowsUpdateReady }) =>
+          markWindowsUpdateReady(app.getPath("temp"), app.getVersion())).catch((error: unknown) =>
+          logger.app("updater", "error", "Could not acknowledge updated application startup", { data: String(error) }));
+      }
       flushPendingApplicationMenuCommands();
+      startCodexImportCommands(app.getPath("temp"), invokeIpc, (importedSessionIds) => {
+        sendToRenderer(IPC.event.sessionsChanged, { reason: "session.import", importedSessionIds });
+      });
     }, 300);
 
     // Headless boot probe for automated e2e (scripts/e2e-electron-boot.mjs):

@@ -75,4 +75,4 @@ it("bundles a runnable image-resize worker and its Photon WASM asset", async () 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 30_000);

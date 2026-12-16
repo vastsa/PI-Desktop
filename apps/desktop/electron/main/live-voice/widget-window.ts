@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IPC, type LiveCallView, type LiveVoiceWidgetAction } from "@pi-desktop/shared";
 import { getModuleDirectory } from "../module-path";
+import { lockRendererNavigation, rendererEntryUrl } from "../renderer-access";
 import { suppressLinuxFramelessSystemMenu } from "../frameless-system-menu";
 
 /**
@@ -180,11 +181,8 @@ export function createLiveVoiceWidget(input: {
         void input.safeOpenExternal(url).catch(() => undefined);
         return { action: "deny" };
       });
-      created.webContents.on("will-navigate", (event, url) => {
-        const devOrigin = process.env.ELECTRON_RENDERER_URL;
-        if (devOrigin && url.startsWith(devOrigin)) return;
-        event.preventDefault();
-      });
+      const rendererEntry = rendererEntryUrl("live-voice-widget");
+      lockRendererNavigation(created.webContents, rendererEntry);
       created.webContents.on("did-finish-load", () => {
         loaded = true;
         sendView();
@@ -196,16 +194,7 @@ export function createLiveVoiceWidget(input: {
       });
 
       try {
-        if (process.env.ELECTRON_RENDERER_URL) {
-          const url = new URL(process.env.ELECTRON_RENDERER_URL);
-          url.searchParams.set("surface", "live-voice-widget");
-          await created.loadURL(url.toString());
-        } else {
-          await created.loadFile(
-            join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-            { query: { surface: "live-voice-widget" } },
-          );
-        }
+        await created.loadURL(rendererEntry.href);
         return created;
       } catch (error) {
         if (!created.isDestroyed()) created.destroy();

@@ -45,6 +45,6 @@
     "@types/node": "^24.13.3",
     "esbuild": "^0.25.12",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

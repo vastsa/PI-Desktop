@@ -180,6 +180,8 @@ pairing only binds a desktop device to the Host it started.
   is unchanged: same release, same published SHA-256, same remote verification.
 - Revoking the device token on the Host, or removing the Host from the
   desktop, ends the pairing; a new pairing needs a new SSH bootstrap.
+  Desktop reports removal success only after updating the local registry.
+  A registry write or deletion failure leaves the pairing available for retry.
 - Provider configuration is copied only after explicit selection and consent,
   over SSH stdin as Host-local configuration; it never crosses RACP.
 

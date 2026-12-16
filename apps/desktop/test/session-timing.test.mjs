@@ -3,10 +3,18 @@ import test from "node:test";
 import {
   calculateSessionTimingBreakdown,
   calculateSessionTiming,
+  formatSessionPeriod,
   loadEarlierModelResponseDuration,
   loadEarlierSessionTiming,
   sumModelResponseDuration,
 } from "../src/lib/session-timing.ts";
+
+test("formats the dates of a long session without presenting idle months as work", () => {
+  assert.match(formatSessionPeriod(
+    "2026-08-11T12:00:00Z", "2026-12-09T12:00:00Z", "en-US",
+  ), /Aug 11.*Dec 9.*2026/);
+  assert.equal(formatSessionPeriod("not a date", "2026-12-09T12:00:00Z", "en-US"), undefined);
+});
 
 test("session response duration sums top-level model responses only", () => {
   assert.equal(

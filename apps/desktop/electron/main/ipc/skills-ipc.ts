@@ -1,4 +1,5 @@
 import { app, dialog, shell } from "electron";
+import { catalogs, resolveLocale } from "@pi-desktop/i18n";
 import { importSkillFolders, readLastSkillImportDirectory, writeLastSkillImportDirectory } from "../skill-folder-import";
 import { ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentRecord } from "@pi-desktop/shared";
 import { loadSubagentDefinitions, type UserSubagentDocument } from "@pi-desktop/agent-runtime";
@@ -23,6 +24,7 @@ export type SkillsIpcDependencies = {
   modeCatalog?: ModeCatalogService;
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
+  getLocale: () => string;
   optionalWorkspaceRoot: () => Promise<string | null>;
   activeUserSubagentDocuments: (projectPath: string | undefined) => Promise<UserSubagentDocument[]>;
   /** Handles whose shipped definition the user turned off (builtin activation). */
@@ -40,6 +42,7 @@ export type SkillsIpcDependencies = {
 export function registerSkillsIpc({
   registrar,
   getHost,
+  getLocale,
   optionalWorkspaceRoot,
   modeCatalog,
   activeUserSubagentDocuments,
@@ -214,11 +217,12 @@ export function registerSkillsIpc({
       const currentHost = host;
       if (!currentHost) throw new Error("host unavailable");
       const { sourceKind, mode, ...rest } = query;
+      const labels = catalogs[resolveLocale(getLocale())].settings;
       if (sourceKind === "dir") {
         const dataDir = process.env.PI_DESKTOP_DATA_DIR ?? app.getPath("userData");
         const lastDirectory = readLastSkillImportDirectory(dataDir);
         const picked = await dialog.showOpenDialog({
-          title: "Import skill",
+          title: labels.importSkillDir,
           properties: ["openDirectory", "multiSelections"],
           ...(lastDirectory ? { defaultPath: lastDirectory } : {}),
         });
@@ -242,7 +246,7 @@ export function registerSkillsIpc({
         return result;
       }
       const picked = await dialog.showOpenDialog({
-        title: "Import skill",
+        title: labels.importSkillFile,
         properties: ["openFile"],
         filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
       });

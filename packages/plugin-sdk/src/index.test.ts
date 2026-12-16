@@ -29,14 +29,15 @@ describe("validateManifest", () => {
     }
   });
 
-  it("accepts and resolves English/Chinese panel titles", () => {
+  it("accepts and resolves English, Chinese and Russian panel titles", () => {
     const result = validateManifest({
       ...base,
-      ui: { panel: "renderer/index.html", title: { en: "Hello", "zh-CN": "你好" } },
+      ui: { panel: "renderer/index.html", title: { en: "Hello", "zh-CN": "你好", ru: "Привет" } },
     });
     expect(result.ok).toBe(true);
     expect(resolvePluginLocalizedString(result.manifest?.ui?.title, "en-US")).toBe("Hello");
     expect(resolvePluginLocalizedString(result.manifest?.ui?.title, "zh-CN")).toBe("你好");
+    expect(resolvePluginLocalizedString(result.manifest?.ui?.title, "ru-RU")).toBe("Привет");
   });
 
   it("falls back to English for shell locales without a plugin translation", () => {
@@ -44,6 +45,7 @@ describe("validateManifest", () => {
     expect(resolvePluginLocalizedString(value, "zh-TW")).toBe("History");
     expect(resolvePluginLocalizedString(value, "zh-Hant")).toBe("History");
     expect(resolvePluginLocalizedString(value, "zh-CN")).toBe("历史");
+    expect(resolvePluginLocalizedString(value, "ru")).toBe("History");
   });
 
   it("requires both supported locales for localized panel titles", () => {

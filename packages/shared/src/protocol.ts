@@ -517,6 +517,8 @@ export const IPC = {
     windowSetBackgroundColor: "pi-desktop/window/setBackgroundColor",
     windowControl: "pi-desktop/window/control",
     closeBehaviorGet: "pi-desktop/window/closeBehavior/get",
+    loginStartupGet: "pi-desktop/window/loginStartup/get",
+    loginStartupSet: "pi-desktop/window/loginStartup/set",
     closeBehaviorSet: "pi-desktop/window/closeBehavior/set",
     lifecycleDialogReady: "pi-desktop/window/lifecycleDialog/ready",
     lifecycleDialogRespond: "pi-desktop/window/lifecycleDialog/respond",

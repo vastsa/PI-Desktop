@@ -25,12 +25,12 @@
     "@pi-desktop/agent-host": "workspace:*",
     "@pi-desktop/shared": "workspace:*",
     "typebox": "^1.3.13",
-    "ws": "8.21.1"
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@types/ws": "^8.18.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

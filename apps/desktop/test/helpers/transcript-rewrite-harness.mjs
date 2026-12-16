@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -30,7 +31,7 @@ const { registerSessionIpc } = load("../../electron/main/ipc/session-ipc.ts", {
   "node:fs": fs,
   "node:path": path,
   "@pi-desktop/shared": shared,
-  "../importers": {},
+  ...sessionImportDependencies, "../importers": {},
   "../services/session-collaboration": {},
   "../bootstrap/remote-hosts.js": {},
   "../services/session-search": {},

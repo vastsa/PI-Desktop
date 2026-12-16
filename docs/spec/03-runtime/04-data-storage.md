@@ -210,6 +210,8 @@ Original directories remain explicit backups. Deleting these requires a separate
 settings confirmation after checking new-location functionality, including plugins
 that may own absolute references the host cannot safely rewrite. Backup cleanup
 preflights every root and protects active storage and bootstrap/lock files.
+It refuses a backup root whose recorded path now points through a symlink or
+junction, including an alias in a parent directory.
 The stable anchor retains Chromium's Windows `lockfile` alongside `Singleton*`
 and `storage-location.json`; these installation files are also excluded from
 browser-profile copies. Cleanup never releases the live single-instance lock.
@@ -1609,7 +1611,9 @@ CREATE INDEX idx_notifications_unread
 Persistence points follow [10-session-state-machine](10-session-state-machine.md) §4;
 streaming deltas never touch storage. Message writes are two steps in a fixed
 order — **transcript file first, index transaction second** (§2.1): the file
-is the source of truth, the index is derived and self-healing.
+is the source of truth, the index is derived and self-healing. A transcript
+rewrite stages its index updates in a SQLite transaction before replacing
+the JSONL file, and commits those updates after the atomic file replacement.
 
 | event | file step | index/DB transaction |
 |---|---|---|
@@ -2300,3 +2304,7 @@ upgrade chain first. Reopening schema 33 does not repeat the repair or replace
 the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
+
+### Transcript recovery after interrupted writes
+
+A final transcript row takes precedence over an older streaming checkpoint. When the index write failed, recovery repairs SQLite from the transcript and then removes the checkpoint. An unfinished promotion keeps the checkpoint available for retry. A deletion marker prevents late events and orphan recovery from restoring an intentionally deleted conversation. A successful external re-import clears the marker in the same transaction as the new index rows.

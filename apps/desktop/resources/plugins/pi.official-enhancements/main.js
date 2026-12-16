@@ -852,10 +852,8 @@ async function onRegenerate(payload) {
  * ------------------------------------------------------------------ */
 
 async function enhancementDisabledError() {
-  const { locale } = await pluginAppearance();
-  return Object.assign(new Error(isChinese(locale)
-    ? "提示词增强已关闭。请在增强设置中开启。"
-    : "Prompt enhancement is off. Enable it in Enhancements settings."), {
+  const copy = await getRuntimeCopy();
+  return Object.assign(new Error(copy.enhancementDisabled), {
     code: "ENHANCEMENT_DISABLED",
   });
 }
@@ -1212,18 +1210,43 @@ async function pluginAppearance() {
   catch { return {}; }
 }
 
-function isChinese(locale) {
-  return /^zh(?:[-_]|$)/i.test(locale ?? "");
+const runtimeCopy = {
+  en: {
+    settingsTitle: "Enhancements: Open Settings",
+    enhancementDisabled: "Prompt enhancement is off. Enable it in Enhancements settings.",
+    category: "Enhancements",
+    titlesUnavailable: "Enhancements: titles unavailable",
+    commandUnavailable: "Enhancements: settings command unavailable",
+  },
+  zh: {
+    settingsTitle: "增强功能：打开设置",
+    enhancementDisabled: "提示词增强已关闭。请在增强设置中开启。",
+    category: "增强功能",
+    titlesUnavailable: "增强功能：自动标题不可用",
+    commandUnavailable: "增强功能：设置命令不可用",
+  },
+  ru: {
+    settingsTitle: "Дополнения · Открыть настройки",
+    enhancementDisabled: "Улучшение запросов выключено. Включите его в настройках дополнений.",
+    category: "Дополнения",
+    titlesUnavailable: "Дополнения · Автоматические заголовки недоступны",
+    commandUnavailable: "Дополнения · Команда открытия настроек недоступна",
+  },
+};
+
+async function getRuntimeCopy() {
+  const locale = (await pluginAppearance()).locale;
+  const language = typeof locale === "string" ? locale.toLowerCase().split(/[-_]/u)[0] : "en";
+  return Object.hasOwn(runtimeCopy, language) ? runtimeCopy[language] : runtimeCopy.en;
 }
 
-async function registerCommands() {
+async function registerCommands(copy) {
   if (typeof pi.commands?.register !== "function") return;
-  const zh = isChinese((await pluginAppearance()).locale);
   await pi.commands.register({
     id: "enhancements.openSettings",
-    title: zh ? "增强功能：打开设置" : "Enhancements: Open Settings",
-    keywords: ["enhancements", "suggestion", "prompt", "增强", "建议", "设置"],
-    category: zh ? "增强功能" : "Enhancements",
+    title: copy.settingsTitle,
+    keywords: ["enhancements", "suggestion", "prompt", "增强", "建议", "设置", "дополнения", "подсказки", "запрос", "настройки"],
+    category: copy.category,
     run: async () => {
       await pi.ui.openPanel();
     },
@@ -1259,6 +1282,7 @@ async function onLoad() {
   completionBudget.used = 0;
   running = true;
   completionBudget.byPurpose = Object.create(null);
+  const copy = await getRuntimeCopy();
   let host = {};
   try {
     host = await pi.app?.getCapabilities?.() ?? {};
@@ -1271,14 +1295,14 @@ async function onLoad() {
     pi.events.on("session:turnEnded", onSessionTurnEnded);
     if (sessionSuggestions) pi.events.on("composer:suggestionRegenerate", onRegenerate);
   } catch (error) {
-    pi.ui?.showToast?.(`Enhancements: titles unavailable (${error?.code ?? error})`, "warn");
+    pi.ui?.showToast?.(`${copy.titlesUnavailable} (${error?.code ?? error})`, "warn");
   }
   try {
-    await registerCommands();
+    await registerCommands(copy);
   } catch (error) {
     // A host without the command contribution still opens the panel from the
     // plugin row; losing the shortcut is not a load failure.
-    pi.ui?.showToast?.(`Enhancements: settings command unavailable (${error?.code ?? error})`, "warn");
+    pi.ui?.showToast?.(`${copy.commandUnavailable} (${error?.code ?? error})`, "warn");
   }
 }
 

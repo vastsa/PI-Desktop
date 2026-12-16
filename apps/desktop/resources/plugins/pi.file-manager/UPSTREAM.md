@@ -28,13 +28,14 @@ the same or a newer version.
 
 1. Export the pinned commit as LF files.
 2. Replay `patches/file-manager-runtime.patch` on `main.js` for trailing-dot
-   rejection (#2184) and immediate Git deadlines (#1731). Then replay
+   rejection (#2184), immediate Git deadlines (#1731) and safe text saves. Then replay
    `patches/file-manager-position-location.patch`, the cumulative source patch
    for directory locations, pi.1 request identity, source positions, MIME hints,
    receiver regression checks and draft-preserving document activation. It
    replaces the directory-location and open-request patches; do not replay those
    older patches as well. Replay `patches/file-manager-markdown-gfm.patch`
    for the CommonMark/GFM renderer, parser lockfile and regression coverage.
+   Apply `patches/file-manager-russian.patch` last for Russian labels and catalog tests.
    Set the manifest version to `0.14.0-pi.3`, prepend the Desktop changelog
    entry and add the English README entries.
 3. Install from the patched lockfile and run `pnpm typecheck`, `pnpm build`
@@ -65,10 +66,10 @@ card, external-link gate and editable `.env` behavior are preserved.
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
 | `git-history.js` | 8916 | `02e51c58144dde8152b26737421fcb1d7124dbe71dfa4d0b40a7a8906f1f0f4d` |
 | `git-sync.js` | 21840 | `af4a43da4fe9cb9636d4c0739e27c401f15a9bbba8ea552b6e13bf20767c30cf` |
-| `main.js` | 160252 | `9eb16ae02e4bc072e3698074905ab050784c0b2c1ba1280ab27ca09ab98676f0` |
-| `manifest.json` | 5073 | `02e8d0303077845a452378a62db6f1cc3f0f7248e834ca3cc761bb82d1a3d06c` |
+| `main.js` | 160530 | `4946d0dce58da45bf5f5857e3383d2f8f44d5b27267913a9a6c47808461552f1` |
+| `manifest.json` | 7311 | `53dc0220fb3608898ea51e54a095efc20856eeb6c4898df0130a38933000ccf7` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4150 | `aa8526fcf30220f58f21b278fc2736de9a1d2abedab9d320462a936add77b79c` |
-| `views/assets/index.js` | 6868578 | `9c6866c171a84f23252fee4450b3b89e41b0e63297d4b35d34a179aee1800d99` |
+| `views/assets/index.js` | 6894094 | `32b4fed3847c8229063eb01ca3a741933e18fc698276e03f3cdfb18981d04256` |
 | `views/assets/pdfjs-LICENSES.txt` | 61789 | `a8b04e2e9022721482079ee5c85b9f05ae129e6a2cfd59ea67f2629a3fc23640` |
 | `views/index.html` | 345 | `771fd3d8afdea7fca75ed1f1918c1ce93ad1c87babdb321cfb85e910465cd2c1` |

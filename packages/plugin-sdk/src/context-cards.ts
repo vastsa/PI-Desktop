@@ -70,7 +70,9 @@ export function validateContextCardDeclarations(value: unknown): string | undefi
       return "contributes.contextCards requires strict groups with unique, valid ids";
     }
     seen.add(group.id);
-    if (!title(group.title) && !(record(group.title, ["en", "zh-CN"]) && title(group.title.en) && title(group.title["zh-CN"]))) {
+    if (!title(group.title) && !(record(group.title, ["en", "zh-CN", "ru"])
+        && title(group.title.en) && title(group.title["zh-CN"])
+        && (!("ru" in group.title) || title(group.title.ru)))) {
       return "contributes.contextCards requires a bounded title or en/zh-CN titles";
     }
     if (("previewCount" in group && !integer(group.previewCount, 1, 10)) ||

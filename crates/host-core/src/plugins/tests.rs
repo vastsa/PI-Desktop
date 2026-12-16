@@ -2,6 +2,8 @@ use super::*;
 use crate::activation::ActivationMode;
 use tempfile::tempdir;
 
+mod registry_failures;
+
 /// Serializes tests that repoint `PI_DESKTOP_PLUGIN_MARKET_URL`.
 ///
 /// The marketplace source is process-global, so two tests pointing it at
@@ -2388,7 +2390,8 @@ fn plugin_rows_read_the_i18n_block_for_the_active_locale() {
             "main": "main.js",
             "i18n": {
                 "en": { "name": "Todo List", "description": "A calm todo list" },
-                "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单" }
+                "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单" },
+                "ru": { "name": "Список дел" }
             }
         }),
         &[],
@@ -2418,6 +2421,10 @@ fn plugin_rows_read_the_i18n_block_for_the_active_locale() {
     assert_eq!(mgr.get("acme.todo").unwrap().name, "Todo List");
     mgr.set_locale("de");
     assert_eq!(mgr.get("acme.todo").unwrap().name, "Todo List");
+    mgr.set_locale("ru-RU");
+    let russian = mgr.get("acme.todo").unwrap();
+    assert_eq!(russian.name, "Список дел");
+    assert_eq!(russian.description.as_deref(), Some("A calm todo list"));
 }
 
 #[test]
@@ -2703,6 +2710,78 @@ fn local_install(source: &str) -> InstallOptions {
         auto_update: false,
         granted_permissions: None,
     }
+}
+
+#[test]
+fn a_rejected_grant_keeps_the_installed_version_and_files() {
+    let dir = tempdir().unwrap();
+    let id = "fixture.grants";
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let original = dir.path().join("original");
+    write_id_plugin(&original, id, "original");
+    mgr.install_from_path(original.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+
+    let upgrade = dir.path().join("upgrade");
+    write_id_plugin(&upgrade, id, "upgrade");
+    let manifest = upgrade.join("manifest.json");
+    let mut details: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    details["version"] = json!("2.0.0");
+    details["permissions"] = json!(["ui.panel"]);
+    fs::write(manifest, details.to_string()).unwrap();
+    let error = mgr
+        .install_from_path(
+            upgrade.to_str().unwrap(),
+            InstallOptions {
+                granted_permissions: Some(Vec::new()),
+                ..local_install("installed")
+            },
+        )
+        .unwrap_err();
+
+    assert!(error.to_string().starts_with("PLUGIN_PERMISSION_DENIED"));
+    let mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    assert_eq!(mgr.get(id).unwrap().version, "1.0.0");
+    assert_eq!(
+        fs::read_to_string(mgr.installed_dir(id).join("main.js")).unwrap(),
+        "// original\n"
+    );
+}
+
+#[test]
+fn a_registry_write_failure_keeps_the_installed_plugin_and_summary() {
+    let dir = tempdir().unwrap();
+    let id = "fixture.failed-registry";
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let original = dir.path().join("original");
+    write_id_plugin(&original, id, "original");
+    mgr.install_from_path(original.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+
+    let update = dir.path().join("update");
+    write_id_plugin(&update, id, "updated");
+    let registry = mgr.registry_path();
+    let saved = registry.with_extension("before-failure.json");
+    fs::rename(&registry, &saved).unwrap();
+    fs::create_dir(&registry).unwrap();
+    assert!(mgr
+        .install_from_path(update.to_str().unwrap(), local_install("installed"))
+        .is_err());
+
+    assert_eq!(
+        fs::read_to_string(mgr.installed_dir(id).join("main.js")).unwrap(),
+        "// original\n"
+    );
+    assert_eq!(mgr.get(id).unwrap().name, "original");
+    fs::remove_dir(&registry).unwrap();
+    fs::rename(saved, registry).unwrap();
+    assert_eq!(
+        PluginManager::new(dir.path(), MarketChannel::Official, None)
+            .get(id)
+            .unwrap()
+            .name,
+        "original"
+    );
 }
 
 #[test]

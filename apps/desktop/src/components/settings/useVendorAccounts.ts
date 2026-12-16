@@ -16,6 +16,7 @@ import {
   type ProviderPublic,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../../stores/app-store";
+import { persistAppSettings } from "../../lib/persist-app-settings";
 import { api } from "../../lib/api";
 import {
   beginOAuthLogin,
@@ -46,33 +47,26 @@ function providerIsReady(provider: ProviderPublic, excludedId?: string): boolean
 
 /**
  * Let a finished login claim the app default the way adding an API service
- * does. Reads the host's rows and settings rather than the store, which has
- * not seen the new account yet.
+ * does. Read the host's provider rows to include the new account, then decide
+ * against the latest settings when this write reaches the queue.
  */
 async function claimLoginDefault(providerId: string): Promise<void> {
-  const [{ providers }, current] = await Promise.all([
-    api.listProviders(),
-    api.getSettings(),
-  ]);
-  const claim = loginDefaultModel(
-    providers,
-    providerId,
-    current,
-    imageGenerationBindings(current.imageGenerationModels, current.imageGeneration),
-    useAppStore.getState().providerModels,
-  );
-  if (!claim) return;
-  await api.setSettings({
-    ...current,
-    defaultProviderId: claim.providerId,
-    defaultModelId: claim.modelId,
+  const { providers } = await api.listProviders();
+  await persistAppSettings((latest) => {
+    const claim = loginDefaultModel(
+      providers,
+      providerId,
+      latest,
+      imageGenerationBindings(latest.imageGenerationModels, latest.imageGeneration),
+      useAppStore.getState().providerModels,
+    );
+    return claim ? { defaultProviderId: claim.providerId, defaultModelId: claim.modelId } : {};
   });
 }
 
 export function useVendorAccounts() {
   const { t } = useTranslation();
   const providers = useAppStore((s) => s.providers);
-  const settings = useAppStore((s) => s.settings);
   const refreshProviders = useAppStore((s) => s.refreshProviders);
   const showToast = useAppStore((s) => s.showToast);
 
@@ -177,18 +171,13 @@ export function useVendorAccounts() {
       // A deleted account cannot remain the global default. Pick the first
       // still-ready service, including an API provider, so the model picker
       // does not point at a deleted row after refresh.
-      if (settings?.defaultProviderId === provider.id) {
+      await persistAppSettings((current) => {
+        if (current.defaultProviderId !== provider.id) return {};
         const next = providers.find((candidate) =>
           providerIsReady(candidate, provider.id),
         );
-        const nextSettings = {
-          ...settings,
-          defaultProviderId: next?.id ?? "",
-          defaultModelId: next?.defaultModelId ?? "",
-        };
-        await api.setSettings(nextSettings);
-        useAppStore.setState({ settings: nextSettings });
-      }
+        return { defaultProviderId: next?.id ?? "", defaultModelId: next?.defaultModelId ?? "" };
+      });
       await Promise.all([loadVendors(), refreshProviders()]);
       showToast(
         provider.ownerPluginId
@@ -222,12 +211,9 @@ export function useVendorAccounts() {
         models: form.models,
         headers: form.headers,
       });
-      if (settings?.defaultProviderId === provider.id) {
-        await api.setSettings({
-          ...settings,
-          defaultModelId: form.modelId.trim(),
-        });
-      }
+      await persistAppSettings((current) => current.defaultProviderId === provider.id
+        ? { defaultModelId: form.modelId.trim() }
+        : {});
       await Promise.all([loadVendors(), refreshProviders()]);
       showToast(t("settings.vendorAccountUpdated"), { variant: "success" });
       return true;

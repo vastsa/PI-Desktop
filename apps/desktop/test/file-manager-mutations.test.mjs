@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,6 +37,40 @@ test("bundled file manager creates, renames and moves real entries with valid na
     }
     const duplicate = await plugin.onPanelInvoke("fm.create", { name: "新文件夹", isDirectory: true });
     assert.equal(duplicate.code, "EXISTS");
+  } finally {
+    await plugin.onUnload();
+    globalThis.pi = previous;
+    delete require.cache[entry];
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("bundled file manager preserves files when an editor save is incomplete or stale", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-file-stale-save-"));
+  const previous = globalThis.pi;
+  globalThis.pi = { workspace: { get: async () => ({ path: root }) }, plugin: { getDataPath: async () => null, getSettings: async () => ({}) } };
+  const require = createRequire(import.meta.url);
+  const entry = require.resolve("../resources/plugins/pi.file-manager/main.js");
+  delete require.cache[entry];
+  const plugin = require(entry);
+  try {
+    await plugin.onLoad();
+    const file = join(root, "note.txt");
+    await writeFile(file, "existing note");
+    const { mtimeMs, size } = await stat(file);
+    const selection = { path: "note.txt", expectedMtimeMs: mtimeMs, expectedSize: size };
+    const incomplete = await plugin.onPanelInvoke("fm.write", selection);
+    assert.equal(incomplete.code, "INVALID_CONTENT");
+    assert.equal(await readFile(file, "utf8"), "existing note");
+    const empty = await plugin.onPanelInvoke("fm.write", { ...selection, text: "" });
+    assert.equal(empty.ok, true, JSON.stringify(empty));
+    assert.equal(await readFile(file, "utf8"), "");
+    await rm(file);
+    const stale = await plugin.onPanelInvoke("fm.write", {
+      path: "note.txt", text: "unsaved draft", expectedMtimeMs: empty.mtimeMs, expectedSize: 0,
+    });
+    assert.equal(stale.code, "NOT_FOUND");
+    await assert.rejects(stat(file), { code: "ENOENT" });
   } finally {
     await plugin.onUnload();
     globalThis.pi = previous;

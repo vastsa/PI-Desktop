@@ -164,15 +164,24 @@ export async function runComputerLoop(
     steps.push(step);
     deps.onStep?.(step);
   };
+  const publishCursor = (event: ComputerCursorEvent) => {
+    try {
+      deps.onCursor?.(event);
+    } catch {
+      // The overlay can disappear independently of the host action and its result.
+      console.warn("[computer-use] cursor overlay unavailable", { kind: event.kind });
+    }
+  };
 
   let observation: Observation;
   try {
     observation = await deps.observe();
   } catch (error) {
     const code = errorCode(error);
+    const outcome = TERMINAL_CODES[code] ?? "failed";
     return {
-      outcome: TERMINAL_CODES[code] ?? "failed",
-      summary: summarize("failed", steps, undefined, code),
+      outcome,
+      summary: summarize(outcome, steps, undefined, code),
       steps,
       errorCode: code,
     };
@@ -192,7 +201,7 @@ export async function runComputerLoop(
     };
   }
 
-  deps.onCursor?.({ kind: "show", grantId: observation.grant.grantId, bounds: observation.grant.bounds });
+  publishCursor({ kind: "show", grantId: observation.grant.grantId, bounds: observation.grant.bounds });
 
   try {
     while (index < maxSteps) {
@@ -241,7 +250,8 @@ export async function runComputerLoop(
         try {
           observation = await deps.observe(answer.window);
           record({ index, action: "switch", ok: true, target: label });
-          deps.onCursor?.({
+          // The overlay frames the window being worked on, so it moves too.
+          publishCursor({
             kind: "show",
             grantId: observation.grant.grantId,
             bounds: observation.grant.bounds,
@@ -317,12 +327,12 @@ export async function runComputerLoop(
         ...point,
         ...(target ? { label: target } : {}),
       } as const;
-      if (move) deps.onCursor?.({ ...move, action: validated.action.kind });
+      if (move) publishCursor({ ...move, action: validated.action.kind });
 
       try {
         const dispatched = await deps.act(validated.action, observation.inspection.revision);
         if (point) {
-          deps.onCursor?.(
+          publishCursor(
             validated.action.kind === "set_value"
               ? {
                   kind: "type",
@@ -352,7 +362,7 @@ export async function runComputerLoop(
         repeatedRefusals = 0;
         lastRefusal = undefined;
       } catch (error) {
-        if (move) deps.onCursor?.(move);
+        if (move) publishCursor(move);
         const code = errorCode(error);
         record({
           index,
@@ -398,6 +408,6 @@ export async function runComputerLoop(
       errorCode: code,
     };
   } finally {
-    deps.onCursor?.({ kind: "hide", grantId: observation.grant.grantId });
+    publishCursor({ kind: "hide", grantId: observation.grant.grantId });
   }
 }

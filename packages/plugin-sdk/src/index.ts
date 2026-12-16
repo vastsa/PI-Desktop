@@ -2171,8 +2171,8 @@ export function validateContributions(
         return `provider "${provider.id}" category must be at most 128 characters`;
       }
     } else if (provider.category) {
-      for (const locale of ["en", "zh-CN"] as const) {
-        if (provider.category[locale].length > 128) {
+      for (const locale of ["en", "zh-CN", "ru"] as const) {
+        if ((provider.category[locale]?.length ?? 0) > 128) {
           return `provider "${provider.id}" category.${locale} must be at most 128 characters`;
         }
       }
@@ -2190,8 +2190,8 @@ export function validateContributions(
         return `provider "${provider.id}" description must be at most 280 characters`;
       }
     } else if (provider.description) {
-      for (const locale of ["en", "zh-CN"] as const) {
-        if (provider.description[locale].length > 280) {
+      for (const locale of ["en", "zh-CN", "ru"] as const) {
+        if ((provider.description[locale]?.length ?? 0) > 280) {
           return `provider "${provider.id}" description.${locale} must be at most 280 characters`;
         }
       }
@@ -2540,7 +2540,7 @@ function isValidShortcutShape(value: unknown): boolean {
 
 /**
  * Shape check for a label that may be plain or localized. A localized label
- * must carry both shipped locales: a half-translated title would silently fall
+ * must carry both base locales: a half-translated title would silently fall
  * back at runtime and read as a plugin bug rather than a manifest one.
  */
 function localizedStringError(value: unknown, field: string): string | undefined {
@@ -2554,6 +2554,9 @@ function localizedStringError(value: unknown, field: string): string | undefined
     if (typeof entry !== "string" || !entry.trim()) {
       return `${field}.${locale} is required for localized titles`;
     }
+  }
+  if (localized.ru !== undefined && (typeof localized.ru !== "string" || !localized.ru.trim())) {
+    return `${field}.ru must be a non-empty string when present`;
   }
   return undefined;
 }

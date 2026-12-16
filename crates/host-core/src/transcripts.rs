@@ -1377,6 +1377,57 @@ pub fn write_transcript_with_compactions(
     Ok(())
 }
 
+/// Keep the current transcript until the caller commits its staged index.
+pub fn write_transcript_and_commit(
+    data_dir: &Path,
+    session_id: &str,
+    session_created_at: &str,
+    records: &[MessageRecord],
+    compactions: &[CompactionRecord],
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let path = transcript_path(data_dir, session_id)?;
+    let backup = path.with_extension(format!("jsonl.{}.rollback", uuid::Uuid::new_v4()));
+    let has_previous = path.try_exists()?;
+    if has_previous && fs::hard_link(&path, &backup).is_err() {
+        // Some user-selected data directories do not support hard links.
+        fs::copy(&path, &backup)?;
+    }
+    let write = write_transcript_with_compactions(
+        data_dir,
+        session_id,
+        session_created_at,
+        records,
+        compactions,
+    );
+    let write_failed = write.is_err();
+    let result = match write {
+        Ok(()) => commit().or_else(|error| {
+            let restore = if has_previous {
+                swap_into_place(&backup, &path)
+            } else {
+                fs::remove_file(&path).map_err(Into::into)
+            };
+            binary_integrity::invalidate(&path);
+            layout::invalidate(data_dir, session_id);
+            restore.with_context(|| {
+                format!(
+                    "transcript rollback after {error:#}; previous file at {}",
+                    backup.display()
+                )
+            })?;
+            Err(error)
+        }),
+        Err(error) => Err(error),
+    };
+    if has_previous && (write_failed || result.is_ok()) {
+        if let Err(error) = fs::remove_file(&backup) {
+            tracing::warn!(path = %backup.display(), %error, "could not remove transcript rollback copy");
+        }
+    }
+    result
+}
+
 /// Swap a fully written temp file over its target, atomically.
 ///
 /// Both platforms replace the target in place: POSIX `rename(2)`, and on
@@ -1761,18 +1812,20 @@ pub fn read_revision(
 
 /// Remove a session's transcript, revisions, and any temp leftover
 /// (idempotent, best-effort). Called only from session deletion — transcript
-/// files are user data and have no age/orphan sweep.
-pub fn remove_session_files(data_dir: &Path, session_id: &str) {
+/// files are user data and have no age/orphan sweep. Returns true once all
+/// files are absent so the caller can clear a pending deletion.
+pub fn remove_session_files(data_dir: &Path, session_id: &str) -> bool {
     layout::invalidate(data_dir, session_id);
     let Ok(transcript) = transcript_path(data_dir, session_id) else {
-        return;
+        return false;
     };
     let Ok(revisions) = revisions_path(data_dir, session_id) else {
-        return;
+        return false;
     };
     let Ok(inflight) = inflight_path(data_dir, session_id) else {
-        return;
+        return false;
     };
+    let mut removed = true;
     for path in [
         transcript.with_extension("jsonl.tmp"),
         transcript.with_extension("jsonl.layout"),
@@ -1786,10 +1839,12 @@ pub fn remove_session_files(data_dir: &Path, session_id: &str) {
         binary_integrity::invalidate(&path);
         if let Err(error) = fs::remove_file(&path) {
             if error.kind() != std::io::ErrorKind::NotFound {
+                removed = false;
                 tracing::warn!(path = %path.display(), %error, "transcript cleanup failed");
             }
         }
     }
+    removed
 }
 
 #[cfg(test)]

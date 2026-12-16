@@ -19,8 +19,9 @@ fallback without protecting against a compromised release source.
    hosts, and RACP-WS over loopback forwarding. No SSH stdio RPC, public listener,
    elevated privileges, or mandatory systemd service.
 2. Resolve the matching Desktop version and published Linux x64 or arm64 target,
-   and take the named archive SHA-256 from the trusted GitHub Release. A remote
-   download is preferred; only an explicit `download-failed` permits one bounded
+   and take the named archive SHA-256 from the same GitHub release repository as
+   the Desktop updater. A remote download is preferred; only an explicit
+   `download-failed` permits one bounded
    Desktop download and SSH stdin upload of the same archive, while integrity,
    authentication, and version failures never authorize that fallback.
 3. Verify the archive before extraction on the remote machine, and verify the

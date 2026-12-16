@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -246,8 +246,11 @@ test("cold migration copies real data, verifies hashes, preserves secret permiss
   const events = []; const relocations = [];
   const next = await migrate(value, { progress: (event) => events.push(event), relocate: async (...roots) => relocations.push(roots) });
   assert.equal(hash(await readFile(join(next.data, "sessions/chat.jsonl"))), hash(payload));
-  assert.equal((await lstat(join(next.data, "secrets.json"))).mode & 0o777, 0o600);
-  assert.equal((await lstat(next.data)).mode & 0o777, 0o700);
+  assert.equal(await readFile(join(next.data, "secrets.json"), "utf8"), "encrypted-test-secret");
+  if (process.platform !== "win32") {
+    assert.equal((await lstat(join(next.data, "secrets.json"))).mode & 0o777, 0o600);
+    assert.equal((await lstat(next.data)).mode & 0o777, 0o700);
+  }
   assert.equal(await readFile(join(next.browser, "Local Storage/leveldb/test.ldb"), "utf8"), "browser state");
   assert.equal(await exists(join(next.browser, storage.STORAGE_PREFERENCE_FILE)), false);
   for (const name of installLockNames) assert.equal(await exists(join(next.browser, name)), false);
@@ -463,13 +466,70 @@ test("backup cleanup validates all roots before deleting any backup", { timeout:
   assert.equal(await readFile(join(value.roots.data, "sessions/backup"), "utf8"), "preserve backup");
 });
 
+test("backup cleanup preserves a directory moved behind an alias at its former path", { timeout: 60_000 }, async (t) => {
+  const value = await fixture(t);
+  const previous = join(value.root, "old-volume");
+  const moved = join(value.root, "moved-volume");
+  const oldData = join(previous, "data");
+  await put(join(oldData, "saved"), "keep the relocated backup");
+  await put(join(value.anchor, "Local Storage/old"), "keep the other backup");
+  await rename(previous, moved);
+  await symlink(moved, previous, process.platform === "win32" ? "junction" : "dir");
+  const active = { data: join(value.target, "data"), browser: join(value.target, "browser") };
+
+  await assert.rejects(
+    storage.removeBackups([{ data: oldData, browser: value.anchor }], active, value.anchor),
+    /Backup directory changed identity/,
+  );
+  assert.equal(await readFile(join(moved, "data", "saved"), "utf8"), "keep the relocated backup");
+  assert.equal(await readFile(join(value.anchor, "Local Storage/old"), "utf8"), "keep the other backup");
+});
+
+test("backup cleanup preserves a new directory at a recorded backup path", { timeout: 60_000 }, async (t) => {
+  const value = await fixture(t);
+  const oldData = value.roots.data;
+  const moved = join(value.root, "saved-backup");
+  await put(join(oldData, "saved"), "keep the original backup");
+  const info = await lstat(oldData, { bigint: true });
+  const browser = await lstat(value.anchor, { bigint: true });
+  const identities = { data: `${info.dev}:${info.ino}`, browser: `${browser.dev}:${browser.ino}` };
+  const backup = { ...value.roots, identities };
+  await rename(oldData, moved);
+  await put(join(oldData, "new-file"), "keep the new directory");
+  const active = { data: join(value.target, "data"), browser: join(value.target, "browser") };
+
+  await assert.rejects(storage.removeBackups([backup], active, value.anchor), /Backup directory changed identity/);
+  assert.equal(await readFile(join(oldData, "new-file"), "utf8"), "keep the new directory");
+  assert.equal(await readFile(join(moved, "saved"), "utf8"), "keep the original backup");
+});
+
+test("malformed maintenance kinds cannot trigger backup removal", async (t) => {
+  const value = await fixture(t);
+  const file = join(value.anchor, storage.STORAGE_PREFERENCE_FILE);
+  const backup = { data: join(value.target, "data"), browser: join(value.target, "browser") };
+  const saved = await put(join(backup.data, "history"), "keep this backup");
+  resetHarness(value.anchor);
+  const contents = JSON.stringify({
+    version: 1, roots: value.roots, backups: [backup],
+    pending: { id: randomUUID(), kind: ["cache"], language: "en" },
+  });
+  await writeFile(file, contents);
+  await assert.rejects(storage.prepareStorage(value.roots.data, false), (error) => error === exitSignal);
+  assert.equal(await readFile(saved, "utf8"), "keep this backup");
+  assert.equal(await readFile(file, "utf8"), contents);
+  assert.equal(harness.errors.length, 1);
+  assert.equal(harness.restarts, 0);
+});
+
 test("storage preferences round-trip pending work atomically and reject malformed pointers", { timeout: 60_000 }, async (t) => {
   const value = await fixture(t); const file = join(value.anchor, storage.STORAGE_PREFERENCE_FILE);
   assert.deepEqual(storage.readStoragePreferences(file, value.roots), { version: 1, roots: value.roots, backups: [] });
   const preferences = { version: 1, roots: value.roots, backups: [], pending: { id: randomUUID(), kind: "migrate", target: value.target, language: "en" } };
   storage.writeStoragePreferences(file, preferences);
   assert.deepEqual(storage.readStoragePreferences(file, value.roots), preferences);
-  assert.equal((await lstat(file)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal((await lstat(file)).mode & 0o777, 0o600);
+  }
   await writeFile(file, JSON.stringify({ ...preferences, roots: { data: "relative", browser: value.anchor } }));
   assert.throws(() => storage.readStoragePreferences(file, value.roots), /Invalid storage preferences/);
 });
@@ -489,7 +549,12 @@ test("setting the path schedules a cold restart, migration switches the pointer 
   await assert.rejects(storage.prepareStorage(value.roots.data, false), (error) => error === exitSignal);
   const complete = storage.readStoragePreferences(file, value.roots);
   assert.deepEqual(complete.roots, { data: join(value.target, "data"), browser: join(value.target, "browser") });
-  assert.deepEqual(complete.backups, [value.roots]);
+  const data = await lstat(value.roots.data, { bigint: true });
+  const browser = await lstat(value.roots.browser, { bigint: true });
+  assert.deepEqual(complete.backups, [{
+    ...value.roots,
+    identities: { data: `${data.dev}:${data.ino}`, browser: `${browser.dev}:${browser.ino}` },
+  }]);
   assert.equal(complete.pending, undefined);
   assert.equal(await readFile(join(complete.roots.data, "sessions/current"), "utf8"), "conversation");
   assert.equal(harness.windows[0].options.webPreferences.partition.startsWith("persist:"), false);

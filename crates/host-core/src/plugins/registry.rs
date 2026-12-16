@@ -17,6 +17,8 @@ fn builtin_plugins_dir() -> Option<PathBuf> {
 pub struct PluginManager {
     pub(crate) data_dir: PathBuf,
     pub(crate) runtime: Vec<PluginSummary>,
+    /// Never replace an unreadable registry with an empty startup snapshot.
+    registry_loaded: bool,
     /// Ids this build ships from `resources/plugins` (ADR 0241).
     ///
     /// Recomputed from disk on every launch and never persisted: a plugin this
@@ -45,14 +47,19 @@ impl PluginManager {
         let mut mgr = Self {
             data_dir: data_dir.to_path_buf(),
             runtime: Vec::new(),
+            registry_loaded: false,
             bundled_ids: BTreeSet::new(),
             market_channel,
             locale: "en".into(),
         };
         let _ = mgr.ensure_dirs();
         let _ = mgr.ensure_default_catalog();
-        let _ = mgr.reload_from_disk();
-        let _ = mgr.sync_builtin(builtin_plugins_dir().as_deref());
+        if let Err(error) = mgr
+            .reload_from_disk()
+            .and_then(|()| mgr.sync_builtin(builtin_plugins_dir().as_deref()))
+        {
+            tracing::warn!(%error, "could not initialize plugin registry");
+        }
         mgr
     }
 
@@ -75,19 +82,8 @@ impl PluginManager {
     pub fn sync_builtin(&mut self, dir: Option<&Path>) -> Result<()> {
         let mut shipped: Vec<PluginSummary> = Vec::new();
         if let Some(dir) = dir {
-            let entries = match fs::read_dir(dir) {
-                Ok(entries) => entries,
-                // A build without bundled plugins is valid, not an error.
-                Err(_) => {
-                    self.bundled_ids.clear();
-                    for plugin in &mut self.runtime {
-                        plugin.bundled = false;
-                    }
-                    return self.drop_missing_builtin(&shipped);
-                }
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
                 if !path.join("manifest.json").exists() {
                     continue;
                 }
@@ -139,19 +135,19 @@ impl PluginManager {
             }
         }
 
-        self.bundled_ids = shipped.iter().map(|p| p.id.clone()).collect();
-        self.drop_missing_builtin(&shipped)?;
+        let bundled_ids: BTreeSet<_> = shipped.iter().map(|p| p.id.clone()).collect();
+        let mut next = self.runtime.clone();
+        next.retain(|p| p.source != "builtin" || bundled_ids.contains(&p.id));
         for summary in shipped {
             // An install the user made over a bundled plugin is theirs to keep:
             // it stays registered unless this build ships something newer.
-            let user_copy = self
-                .runtime
+            let user_copy = next
                 .iter()
                 .find(|p| p.id == summary.id && p.source != "builtin")
                 .filter(|p| compare_plugin_versions(&p.version, &summary.version) != Ordering::Less)
                 .cloned();
-            self.runtime.retain(|p| p.id != summary.id);
-            self.runtime.push(match user_copy {
+            next.retain(|p| p.id != summary.id);
+            next.push(match user_copy {
                 Some(existing) => PluginSummary {
                     bundled: true,
                     ..existing
@@ -162,18 +158,11 @@ impl PluginManager {
         // What this build ships decides the flag, not what the row says: a
         // plugin dropped from a newer build stops being bundled on the same
         // launch that drops it.
-        let bundled_ids = self.bundled_ids.clone();
-        for plugin in &mut self.runtime {
+        for plugin in &mut next {
             plugin.bundled = bundled_ids.contains(&plugin.id);
         }
-        self.save()
-    }
-
-    /// Forget bundled rows this build no longer ships.
-    fn drop_missing_builtin(&mut self, shipped: &[PluginSummary]) -> Result<()> {
-        let keep: Vec<&str> = shipped.iter().map(|p| p.id.as_str()).collect();
-        self.runtime
-            .retain(|p| p.source != "builtin" || keep.contains(&p.id.as_str()));
+        self.commit_runtime(next)?;
+        self.bundled_ids = bundled_ids;
         Ok(())
     }
 
@@ -224,6 +213,7 @@ impl PluginManager {
     /// on the storage name, not the raw id. Existing rows and directories
     /// keep their names; only the new id is refused.
     pub(crate) fn ensure_storage_identity_free(&self, id: &str) -> Result<()> {
+        self.require_loaded_registry()?;
         let identity = storage_identity(id);
         let Some(other) = self
             .runtime
@@ -273,13 +263,13 @@ impl PluginManager {
     }
 
     pub fn reload_from_disk(&mut self) -> Result<()> {
-        let path = self.registry_path();
-        if !path.exists() {
-            self.runtime.clear();
-            return Ok(());
-        }
-        let raw = fs::read_to_string(path)?;
-        self.runtime = serde_json::from_str(&raw).unwrap_or_default();
+        self.registry_loaded = false;
+        self.runtime = match fs::read(self.registry_path()) {
+            Ok(raw) => serde_json::from_slice(&raw).context("parse plugin registry")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error).context("read plugin registry"),
+        };
+        self.registry_loaded = true;
         for plugin in &mut self.runtime {
             let Some(plugin_path) = plugin.path.as_deref() else {
                 continue;
@@ -297,23 +287,47 @@ impl PluginManager {
         Ok(())
     }
 
-    pub(crate) fn save(&self) -> Result<()> {
+    fn require_loaded_registry(&self) -> Result<()> {
+        if !self.registry_loaded {
+            bail!("plugin registry unavailable: reload it before saving changes");
+        }
+        Ok(())
+    }
+
+    /// Publish the new in-memory snapshot only after the registry swap succeeds.
+    pub(super) fn commit_runtime(&mut self, next: Vec<PluginSummary>) -> Result<()> {
+        self.require_loaded_registry()?;
         let path = self.registry_path();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(path, serde_json::to_string_pretty(&self.runtime)?)?;
+        let bytes = serde_json::to_vec_pretty(&next)?;
+        let staged = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut file = fs::File::create(&staged)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&staged, &path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&staged);
+        }
+        result?;
+        self.runtime = next;
         Ok(())
     }
 
     pub(crate) fn upsert_summary(&mut self, summary: PluginSummary) -> Result<PluginSummary> {
-        self.runtime.retain(|p| p.id != summary.id);
+        let mut next = self.runtime.clone();
+        next.retain(|p| p.id != summary.id);
         // The row is stored as the author wrote it and localized on the way
         // out, so every reader of this summary gets the same treatment as
         // `list()` and `get()`.
         let response = summary.localized(&self.locale);
-        self.runtime.push(summary);
-        self.save()?;
+        next.push(summary);
+        self.commit_runtime(next)?;
         Ok(response)
     }
 
@@ -351,44 +365,46 @@ impl PluginManager {
         self.upsert_summary(summary)
     }
 
+    fn update_plugin(
+        &mut self,
+        id: &str,
+        update: impl FnOnce(&mut PluginSummary),
+    ) -> Result<Option<PluginSummary>> {
+        let Some(index) = self.runtime.iter().position(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let mut next = self.runtime.clone();
+        let plugin = &mut next[index];
+        update(plugin);
+        plugin.updated_at = Some(Utc::now().to_rfc3339());
+        let out = plugin.localized(&self.locale);
+        self.commit_runtime(next)?;
+        Ok(Some(out))
+    }
+
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<Option<PluginSummary>> {
-        if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
+        self.update_plugin(id, |plugin| {
             plugin.enabled = enabled;
             plugin.status = if enabled {
                 "ready".into()
             } else {
                 "disabled".into()
             };
-            plugin.updated_at = Some(Utc::now().to_rfc3339());
-            let out = plugin.localized(&self.locale);
-            self.save()?;
-            return Ok(Some(out));
-        }
-        Ok(None)
+        })
     }
 
     /// Move a plugin between "everywhere" and "these projects". Kept separate
     /// from `set_enabled` so switching a plugin off never discards its list.
     pub fn set_scope(&mut self, id: &str, scope: ActivationScope) -> Result<Option<PluginSummary>> {
-        if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
+        self.update_plugin(id, |plugin| {
             plugin.scope = scope.normalized();
-            plugin.updated_at = Some(Utc::now().to_rfc3339());
-            let out = plugin.localized(&self.locale);
-            self.save()?;
-            return Ok(Some(out));
-        }
-        Ok(None)
+        })
     }
 
     pub fn set_auto_update(&mut self, id: &str, enabled: bool) -> Result<Option<PluginSummary>> {
-        if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
+        self.update_plugin(id, |plugin| {
             plugin.auto_update = Some(enabled);
-            plugin.updated_at = Some(Utc::now().to_rfc3339());
-            let out = plugin.localized(&self.locale);
-            self.save()?;
-            return Ok(Some(out));
-        }
-        Ok(None)
+        })
     }
 
     pub fn uninstall(&mut self, id: &str) -> Result<bool> {
@@ -404,8 +420,9 @@ impl PluginManager {
             bail!("PLUGIN_INVALID: a bundled plugin cannot be uninstalled; disable it instead");
         }
         let before = self.runtime.len();
-        self.runtime.retain(|p| p.id != id);
-        self.save()?;
+        let mut next = self.runtime.clone();
+        next.retain(|p| p.id != id);
+        self.commit_runtime(next)?;
         if let Some(plugin) = existing {
             if plugin.source != "dev" {
                 let installed = self.installed_dir(id);
@@ -432,18 +449,13 @@ impl PluginManager {
         id: &str,
         permissions: Vec<String>,
     ) -> Result<Option<PluginSummary>> {
-        if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
+        self.update_plugin(id, |plugin| {
             for perm in permissions {
                 if !plugin.permissions.iter().any(|p| p == &perm) {
                     plugin.permissions.push(perm);
                 }
             }
-            plugin.updated_at = Some(Utc::now().to_rfc3339());
-            let out = plugin.localized(&self.locale);
-            self.save()?;
-            return Ok(Some(out));
-        }
-        Ok(None)
+        })
     }
 
     pub fn revoke_permissions(
@@ -451,16 +463,11 @@ impl PluginManager {
         id: &str,
         permissions: Vec<String>,
     ) -> Result<Option<PluginSummary>> {
-        if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
+        self.update_plugin(id, |plugin| {
             plugin
                 .permissions
                 .retain(|p| !permissions.iter().any(|x| x == p));
-            plugin.updated_at = Some(Utc::now().to_rfc3339());
-            let out = plugin.localized(&self.locale);
-            self.save()?;
-            return Ok(Some(out));
-        }
-        Ok(None)
+        })
     }
 }
 

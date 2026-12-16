@@ -12,6 +12,7 @@ import { Badge, Button, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { SettingsCard, SettingsRow } from "../primitives";
 import { api } from "../../../lib/api";
+import type { SettingsEdit } from "../../../lib/persist-app-settings";
 import { useComputerPermission } from "../../computer-use/use-computer-permission";
 
 /**
@@ -32,7 +33,7 @@ export function ComputerUseSettings({
 }: {
   t: TFunction;
   settings: AppSettings;
-  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  saveSettings: (patch: SettingsEdit) => Promise<void>;
 }) {
   const value: ComputerUseSettingsValue = settings.computerUse ?? { enabled: false };
   const { capabilities, requesting, waiting, errorCode, requestPermission } = useComputerPermission();
@@ -71,7 +72,7 @@ export function ComputerUseSettings({
     && capabilities.accessibility !== "granted";
 
   const patch = (next: Partial<ComputerUseSettingsValue>) =>
-    void saveSettings({ computerUse: { ...value, ...next } });
+    void saveSettings({ computerUse: next });
 
   return (
     <SettingsCard title={t("computerUse.title")}>

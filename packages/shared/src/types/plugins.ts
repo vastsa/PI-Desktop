@@ -239,6 +239,7 @@ export type PluginFsPolicy = {
 export type PluginLocalizedString = {
   en: string;
   "zh-CN": string;
+  ru?: string;
 };
 
 export type PluginCapability =

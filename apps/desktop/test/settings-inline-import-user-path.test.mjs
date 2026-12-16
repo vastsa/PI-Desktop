@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { loadStyles } from "./helpers/styles.mjs";
 
 const root = repositoryRoot();
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,7 +21,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared";
-import { SettingsPage } from "../../apps/desktop/src/features/settings/SettingsPage";
+import { SettingsDialog } from "../../apps/desktop/src/features/settings/SettingsDialog";
 import { ToastHost } from "../../apps/desktop/src/components/Toast";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
@@ -67,6 +68,25 @@ const builtinSkill = {
   enabled: true,
 };
 let builtinSkillSetCall;
+let codexScanCount = 0;
+let codexImportCompleted = false;
+const codexChat = {
+  source: "codex",
+  externalId: "active-atlas",
+  title: "Atlas migration",
+  projectPath: "X:\\Documents\\old-atlas",
+  projectLabel: "Atlas",
+  model: null,
+  createdAt: "2026-10-04T00:00:00.000Z",
+  updatedAt: "2026-10-04T00:00:00.000Z",
+  messageCount: null,
+};
+const codexChats = [
+  codexChat,
+  { ...codexChat, externalId: "archived-atlas", title: "Archived Atlas", archived: true },
+  { ...codexChat, externalId: "other", title: "Unrelated active", projectPath: null, projectLabel: null },
+  { ...codexChat, source: "claude-code", externalId: "claude", title: "Claude fixture" },
+];
 
 // Toast audio is optional feedback; this hidden fixture checks the visible
 // toast only and does not emit a sound during the automated UI run.
@@ -102,6 +122,33 @@ window.piDesktop = {
           statuses: [],
         };
         break;
+      case IPC.invoke.sessionImportScan:
+        codexScanCount += 1;
+        if (codexScanCount === 1) return { ok: false, error: { message: "Local list unavailable" } };
+        data = { sessions: codexScanCount === 2 ? [] : codexChats };
+        break;
+      case IPC.invoke.sessionImportRun:
+        codexImportCompleted = true;
+        data = {
+          imported: 1,
+          skipped: 0,
+          failed: 1,
+          entries: [
+            {
+              source: "codex", externalId: "active-atlas", sessionId: "import-codex-active-atlas",
+              status: "imported", code: "ATTACHMENTS_PARTIAL", missingAttachments: 3,
+              attachmentWarnings: { missing: 2, unsupported: 1, unreadable: 0 },
+            },
+            { source: "codex", externalId: "archived-atlas", status: "failed", code: "PROJECT_PATH_UNAVAILABLE" },
+          ],
+        };
+        break;
+      case IPC.invoke.sessionList:
+        data = { sessions: codexImportCompleted ? [{
+          ...codexChat, source: "codex", id: "import-codex-active-atlas",
+          projectPath: "X:/Documents/atlas", messageCount: 2, mode: "agent",
+        }] : [] };
+        break;
       case IPC.invoke.mcpImportScan:
         data = { candidates: imported ? [] : [candidate], sources: [] };
         break;
@@ -136,7 +183,7 @@ useAppStore.setState({
 document.documentElement.dataset.theme = "light";
 const root = createRoot(document.getElementById("root"));
 flushSync(() => root.render(React.createElement(React.Fragment, null,
-  React.createElement(SettingsPage),
+  React.createElement(SettingsDialog, { onClose() { throw new Error("Settings must stay open"); } }),
   React.createElement(ToastHost),
 )));
 
@@ -278,18 +325,104 @@ window.settingsInlineMcpImportProbe = async () => {
   const scanCalls = calls.filter((call) => call.channel === IPC.invoke.mcpImportScan);
   const visibleRow = [...document.querySelectorAll(".agent-capability-row")]
     .find((row) => row.querySelector(".agent-capability-name")?.textContent.trim() === candidate.label);
+  const toast = [...document.querySelectorAll(".toast-message")]
+    .map((node) => node.textContent.trim())
+    .find((message) => message.startsWith("Import done:"));
+  const importedServerDisabled = visibleRow?.classList.contains("is-off") ?? false;
+  const codexImport = await codexChatImportProbe();
   return {
     builtinToggleState,
     scanCountBeforeExplicitClick,
     scanCalls,
     runCall,
-    visibleToast: [...document.querySelectorAll(".toast-message")]
-      .map((node) => node.textContent.trim())
-      .find((message) => message.startsWith("Import done:")),
+    visibleToast: toast,
     visibleImportedServer: Boolean(visibleRow),
-    importedServerDisabled: visibleRow?.classList.contains("is-off") ?? false,
+    importedServerDisabled,
+    codexImport,
   };
 };
+
+async function codexChatImportProbe() {
+  const dialog = () => document.querySelector(".codex-chat-import-dialog");
+  const hint = (text) => dialog()?.textContent.includes(text);
+  const click = (label) => flushSync(() => requireNode(buttonByLabel(label), label + " is missing").click());
+  const checkboxes = () => [...dialog().querySelectorAll(".import-row input")];
+  const checkedChats = () => checkboxes().filter((input) => input.checked).map((input) =>
+    input.closest("label").querySelector(".import-row-title").textContent);
+  const setField = (field, value) => flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  click("Conversation");
+  await waitFor(() => buttonByLabel("Choose chats…"), "Chat settings has no import entry");
+  if (codexScanCount !== 0) throw new Error("Opening Chat settings must not scan");
+  click("Choose chats…");
+  await waitFor(() => hint("Could not read the local Codex chat list."), "Scan error was not shown");
+  click("Try again");
+  await waitFor(() => hint("No local Codex chats found."), "Empty scan was not shown");
+  click("Cancel");
+  click("Choose chats…");
+  await waitFor(() => hint("Atlas migration"), "Codex chat rows did not load");
+  if (!dialog().closest("[data-modal-layer-host]")) throw new Error("The importer must open above Settings");
+  const shownByDefault = checkboxes().map((input) => input.closest("label").querySelector(".import-row-title").textContent);
+
+  setField(dialog().querySelector('input[type="search"]'), "atlas");
+  await waitFor(() => checkboxes().length === 1, "Search did not filter the candidate rows");
+  click("Select active");
+  const activeSelection = checkedChats();
+  click("Clear selection");
+  const clearedSelection = checkedChats();
+
+  const archive = () => [...dialog().querySelectorAll("label")].find((label) => label.textContent === "Show archived chats").querySelector("input");
+  flushSync(() => archive().click());
+  await waitFor(() => hint("Archived Atlas"), "Opting in did not expose archived chats");
+  click("Select archived");
+  const archivedSelection = checkedChats();
+  flushSync(() => archive().click());
+  await waitFor(() => checkboxes().length === 1, "Turning the archive filter off did not hide archive rows");
+  const importDisabledAfterHidingArchive = buttonByLabel("Import selected (0)")?.disabled;
+  flushSync(() => archive().click());
+
+  const group = dialog().querySelector('.import-group-header input[type="checkbox"]');
+  flushSync(() => group.click());
+  const projectSelection = checkedChats();
+  const individual = checkboxes().find((input) => input.closest("label").textContent.includes("Archived Atlas"));
+  flushSync(() => individual.click());
+  const individualSelection = checkedChats();
+  flushSync(() => individual.click());
+
+  const destination = dialog().querySelector("details");
+  destination.querySelector("summary").click();
+  setField(destination.querySelector("input"), "X:\\Documents\\atlas");
+  await waitFor(() => hint("Destination: X:\\Documents\\atlas"), "Project remapping is not visible");
+
+  click("Import selected (2)");
+  await waitFor(() => hint("1 imported, 0 skipped, 1 failed"), "Import totals were not shown");
+  const result = dialog().textContent;
+  await waitFor(() => calls.some((call) => call.channel === IPC.invoke.sessionList), "Sidebar sessions were not refreshed");
+  await waitFor(() => useAppStore.getState().openProjectPaths.includes("X:/Documents/atlas"),
+    "Imported Atlas chat never opened its project in the sidebar");
+  if (useAppStore.getState().workspace?.path !== projectPath) {
+    throw new Error("Opening the imported project group must not switch the current project");
+  }
+  click("Close");
+  if (dialog() || !document.querySelector('[data-surface="settings-dialog"]')) {
+    throw new Error("Closing the importer must return to the open settings page");
+  }
+
+  return {
+    shownByDefault,
+    activeSelection,
+    clearedSelection,
+    archivedSelection,
+    importDisabledAfterHidingArchive,
+    projectSelection,
+    individualSelection,
+    result,
+    run: calls.find((call) => call.channel === IPC.invoke.sessionImportRun)?.input,
+  };
+}
 `;
 
 const urlAssets = {
@@ -306,8 +439,8 @@ const urlAssets = {
   },
 };
 
-test("Settings disables a bundled skill and imports an external MCP server into a project", {
-  timeout: 60_000,
+test("Settings runs scoped skill, MCP, and Codex chat actions through their destinations", {
+  timeout: 75_000,
   skip:
     process.platform === "linux" && !process.env.DISPLAY
       ? "Isolated Electron UI test requires a display"
@@ -331,6 +464,7 @@ test("Settings disables a bundled skill and imports an external MCP server into 
       alias: {
         "@pi-desktop/i18n": join(root, "packages/i18n/src"),
         "@pi-desktop/shared": join(root, "packages/shared/src"),
+        "@pi-desktop/voice-runtime/live": join(root, "packages/voice-runtime/src/live/index.ts"),
         react: join(root, "apps/desktop/node_modules/react"),
         "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
         i18next: join(root, "apps/desktop/node_modules/i18next"),
@@ -340,15 +474,11 @@ test("Settings disables a bundled skill and imports an external MCP server into 
       plugins: [urlAssets],
     });
 
-    const renderer = join(root, "apps/desktop/out/renderer");
-    const rendererHtml = await readFile(join(renderer, "index.html"), "utf8");
-    const css = [...rendererHtml.matchAll(/href="([^" ]+\.css)"/g)]
-      .map((match) => match[1]);
-    assert(css.length, "Run pnpm --filter @pi-desktop/desktop build before this test");
-    await cp(join(renderer, "assets"), join(temp, "assets"), { recursive: true });
+    const styles = (await loadStyles()).replace('@import "tailwindcss";', "");
+    await writeFile(join(temp, "renderer.css"), styles);
     await writeFile(
       join(temp, "index.html"),
-      `<!doctype html><html data-platform="darwin"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">${css.map((path) => `<link rel="stylesheet" href="${path}">`).join("")}</head><body><div id="root"></div><script type="module" src="renderer.js"></script></body></html>`,
+      `<!doctype html><html data-platform="darwin"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"><link rel="stylesheet" href="renderer.css"></head><body><div id="root"></div><script type="module" src="renderer.js"></script></body></html>`,
     );
     await writeFile(
       join(temp, "main.cjs"),
@@ -384,7 +514,7 @@ app.whenReady().then(async () => {
       stream.setEncoding("utf8");
       stream.on("data", (chunk) => { output += chunk; });
     }
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 50_000);
     let code;
     try {
       code = await new Promise((resolve, reject) => {
@@ -431,7 +561,21 @@ app.whenReady().then(async () => {
     assert.equal(result.visibleToast, "Import done: 1 imported, 0 skipped, 0 failed");
     assert.equal(result.visibleImportedServer, true);
     assert.equal(result.importedServerDisabled, true);
+    assert.deepEqual(result.codexImport.shownByDefault, ["Atlas migration", "Unrelated active"]);
+    assert.deepEqual(result.codexImport.activeSelection, ["Atlas migration"]);
+    assert.deepEqual(result.codexImport.clearedSelection, []);
+    assert.deepEqual(result.codexImport.archivedSelection, ["Archived Atlas"]);
+    assert.equal(result.codexImport.importDisabledAfterHidingArchive, true);
+    assert.deepEqual(result.codexImport.projectSelection, ["Atlas migration", "Archived Atlas"]);
+    assert.deepEqual(result.codexImport.individualSelection, ["Atlas migration"]);
+    assert.deepEqual(result.codexImport.run, [
+      { source: "codex", externalId: "active-atlas", targetProjectPath: "X:\\Documents\\atlas" },
+      { source: "codex", externalId: "archived-atlas", targetProjectPath: "X:\\Documents\\atlas" },
+    ]);
+    assert.match(result.codexImport.result, /Attachments not imported — 3/);
+    assert.match(result.codexImport.result, /Atlas migrationImportedMissing files — 2 · Unsupported paths or formats — 1/);
+    assert.match(result.codexImport.result, /Archived AtlasFailedThe project folder is unavailable/);
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

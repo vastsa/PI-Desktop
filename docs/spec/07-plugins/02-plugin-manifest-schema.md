@@ -112,22 +112,24 @@ language:
   "description": "作者原话",
   "i18n": {
     "en": { "name": "Todo List", "description": "A calm todo list" },
-    "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单", "safetyNotes": "只写自己的数据" }
+    "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单", "safetyNotes": "只写自己的数据" },
+    "ru": { "name": "Список дел" }
   }
 }
 ```
 
 Rules:
 
-1. `en` and `zh-CN` are the contract locales. Every Chinese shell locale
-   (`zh`, `zh-CN`, `zh-Hans`, `zh-SG`) reads `zh-CN`; every other locale reads
-   `en`. A plugin is not required to translate itself into the other shipped
-   shell locales, so `zh-TW` reads English rather than half a `zh-CN` guess
-   (ADR 0182).
-2. Both locales and all three fields are required by the plugin repository's
-   validator, but the host is permissive: a missing locale, a missing field, or
-   an empty string falls back per field to the other contract locale, and from
-   there to the author's flat `name` / `description`.
+1. `en` and `zh-CN` are the base contract locales. `ru` is optional and is
+   selected for Russian shell locales such as `ru-RU`. Simplified Chinese
+   locales (`zh`, `zh-CN`, `zh-Hans`, `zh-SG`) select `zh-CN`. Other locales
+   select English, including `zh-TW` (ADR 0182).
+2. The plugin repository validator requires both base locales and all three
+   fields. The host can load partial metadata, including a partial Russian
+   entry. A missing locale, missing field, or blank value falls back per field
+   to English, Simplified Chinese, and then the author's flat display text.
+   Inline localized labels still require `en` and `zh-CN` and can also
+   include a non-empty `ru` string.
 3. Resolution happens in the host, against the language the desktop shell
    pushes down (`settings.language`, or the OS locale while it is `auto`). The
    stored row keeps the author's strings, so a language change only changes what

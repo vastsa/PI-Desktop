@@ -1,6 +1,7 @@
 import { app, BrowserWindow, globalShortcut, screen } from "electron";
 import { join } from "node:path";
 import { getModuleDirectory } from "../module-path";
+import { lockRendererNavigation, rendererEntryUrl } from "../renderer-access";
 import {
   APP_NAME,
   IPC,
@@ -172,11 +173,8 @@ export function createLauncher({
         void safeOpenExternal(url).catch(() => undefined);
         return { action: "deny" };
       });
-      window.webContents.on("will-navigate", (event, url) => {
-        const devOrigin = process.env.ELECTRON_RENDERER_URL;
-        if (devOrigin && url.startsWith(devOrigin)) return;
-        event.preventDefault();
-      });
+      const rendererEntry = rendererEntryUrl("plugin-launcher");
+      lockRendererNavigation(window.webContents, rendererEntry);
       window.on("resize", () => schedulePluginLauncherBounds(window));
       window.on("move", () => schedulePluginLauncherBounds(window));
       window.on("blur", () => {
@@ -193,16 +191,7 @@ export function createLauncher({
       });
 
       try {
-        if (process.env.ELECTRON_RENDERER_URL) {
-          const url = new URL(process.env.ELECTRON_RENDERER_URL);
-          url.searchParams.set("surface", "plugin-launcher");
-          await window.loadURL(url.toString());
-        } else {
-          await window.loadFile(
-            join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-            { query: { surface: "plugin-launcher" } },
-          );
-        }
+        await window.loadURL(rendererEntry.href);
         return window;
       } catch (error) {
         if (!window.isDestroyed()) window.destroy();

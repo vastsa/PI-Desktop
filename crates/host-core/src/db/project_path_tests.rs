@@ -85,6 +85,63 @@ fn project_path_upgrade_preserves_every_owner_and_reuses_the_project() {
     assert!(migration_backup_path(&file, 27).exists());
 }
 
+#[cfg(windows)]
+#[test]
+fn reopening_extended_path_alias_keeps_project_settings_and_ownership() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("unavailable-project");
+    let canonical = canonical_project_path(folder.to_str().unwrap()).unwrap();
+    let legacy = format!("//?/{canonical}");
+    let file = root.path().join("pi.sqlite");
+    let project;
+    let memory = serde_json::json!({"content": "Keep the project context", "updatedAt": 1});
+    {
+        let db = Database::open(&file).unwrap();
+        project = db.ensure_project(&canonical, false).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO projects(path,name,pinned,created_at,last_opened_at,worktree_setup_command)
+                 VALUES(?1,'Legacy',1,1,2,'echo setup')",
+                [&legacy],
+            )
+            .unwrap();
+        let alias = db.conn().last_insert_rowid();
+        db.conn()
+            .execute(
+                "INSERT INTO sessions(id,project_id,created_at,updated_at) VALUES('chat',?1,1,1)",
+                [project],
+            )
+            .unwrap();
+        db.kv_set("app", "currentProjectId", &serde_json::json!(alias))
+            .unwrap();
+        db.kv_set("projectMemory", &legacy, &memory).unwrap();
+    }
+
+    let db = Database::open(&file).unwrap();
+    let merged = db.get_project(project).unwrap().unwrap();
+    assert!(merged.pinned);
+    assert_eq!(merged.created_at, 1);
+    assert_eq!(db.project_session_ids(&canonical).unwrap(), ["chat"]);
+    assert_eq!(
+        db.kv_get("app", "currentProjectId").unwrap(),
+        Some(serde_json::json!(project))
+    );
+    assert_eq!(
+        db.kv_get("projectMemory", &canonical).unwrap(),
+        Some(memory)
+    );
+    let setup: String = db
+        .conn()
+        .query_row(
+            "SELECT worktree_setup_command FROM projects WHERE id=?1",
+            [project],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(setup, "echo setup");
+    assert_eq!(db.list_projects().unwrap().len(), 1);
+}
+
 #[test]
 fn project_created_before_directory_exists_is_not_duplicated_when_it_appears() {
     let root = tempfile::tempdir().unwrap();
@@ -198,6 +255,7 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
     let root = root.path().canonicalize().unwrap();
     let folder = root.join("Alpha");
     let alias = root.join("alpha");
+    let original = normalize_project_path(alias.to_str().unwrap()).unwrap();
     let db = Database::open(&root.join("pi.sqlite")).unwrap();
     let first = db.ensure_project(alias.to_str().unwrap(), false).unwrap();
     std::fs::create_dir(&folder).unwrap();
@@ -210,10 +268,7 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         first
     );
     tx.rollback().unwrap();
-    assert_eq!(
-        db.project_path(first).unwrap().unwrap(),
-        alias.to_string_lossy().replace('\\', "/")
-    );
+    assert_eq!(db.project_path(first).unwrap().unwrap(), original);
     let canonical = canonical_project_path(folder.to_str().unwrap()).unwrap();
     db.conn()
         .execute(
@@ -228,10 +283,7 @@ fn path_repair_is_atomic_and_can_run_inside_an_import_transaction() {
         .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 2);
-    assert_eq!(
-        db.project_path(first).unwrap().unwrap(),
-        alias.to_string_lossy().replace('\\', "/")
-    );
+    assert_eq!(db.project_path(first).unwrap().unwrap(), original);
     db.conn()
         .execute_batch("DROP TRIGGER reject_merge")
         .unwrap();

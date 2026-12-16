@@ -91,6 +91,7 @@ export function createComputerCursorOverlay(input: {
     }
     created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     created.webContents.on("will-navigate", (event) => event.preventDefault());
+    created.webContents.on("will-redirect", (event) => event.preventDefault());
     created.on("closed", () => {
       if (window === created) close();
     });

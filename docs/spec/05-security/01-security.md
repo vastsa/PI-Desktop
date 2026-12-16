@@ -33,7 +33,12 @@ Required (all **implemented**):
   that forgets to wire one denies popups instead of inheriting Chromium's
   defaults
 - Preload exposes a whitelist-checked `invoke`/`on` bridge only
-  (`IPC_WHITELIST` enforced on both preload and main sides)
+  (`IPC_WHITELIST` enforced in preload). Main exposes its registered invoke
+  channels only to the current shell window's top frame at the exact
+  renderer entry URL. The launcher and Live Voice widget have their own
+  window identity and entry URL and can invoke only their surface's channels.
+  These privileged windows and the cursor overlay cancel top-level page
+  navigation and redirects away from their respective entry URLs.
 - Transcript Markdown is sanitized (`rehype-sanitize`), but remote `http(s)`
   images, audio, and video that a model writes into a reply are fetched on
   render, without a click. This is a deliberate readability trade-off: a
@@ -48,6 +53,8 @@ local files. A web page can still navigate to workspace files as before, but
 cannot use a file link to escape the workspace. This local-file browsing is
 covered by the high-risk `browser.cdp` capability; `BrowserPreview` and the
 sidecar's workspace file resolver remain restricted to the session workspace.
+The same navigation policy applies to top-level redirects. The guest session
+denies both Chromium permission checks and permission requests.
 
 Browser tool calls derive page identity from the trusted in-flight invocation,
 not plugin arguments or the currently visible page. Session-owned CDP works

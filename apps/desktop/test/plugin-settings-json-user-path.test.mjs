@@ -140,6 +140,6 @@ app.whenReady().then(async () => {
     assert.equal(code, 0, output.slice(-6000));
     assert.match(output, /JSON_SETTINGS_PROBE .*"passed":true,"saves":22/);
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

@@ -35,7 +35,7 @@ const { createScheduledRunner } = await import("../electron/main/runtime/schedul
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function installQuitHandler(answers) {
+function installQuitHandler(answers, overrides = {}) {
   const state = {
     shutdownComplete: false, shutdownPromise: null, quitting: false,
     quitConfirmed: false, closeBehavior: "tray", tray: null,
@@ -47,7 +47,8 @@ function installQuitHandler(answers) {
     hasSingleInstanceLock: true, state,
     getHost: () => null, getSidecar: () => null, getMcpControl: () => null,
     activeTurns: new Map(),
-    persistenceOutbox: { flush: async () => {} },
+    lockAbortReason: () => {},
+    persistenceOutbox: { flush: async () => {}, size: () => 0 },
     inflightCheckpointer: { flushAll: async () => {}, dispose },
     flushEventPersistence: async () => {},
     pluginPanels: { closeAll: async () => {} },
@@ -57,9 +58,32 @@ function installQuitHandler(answers) {
     logger: { app: (_area, level, event) => { if (level === "warn") warnings.push(event); } },
     confirmQuitDialog: async () => answers.shift(),
     disposePowerSaveBlockers: dispose,
+    ...overrides,
   });
   return { state, warnings };
 }
+
+test("confirmed quit locks the live turn as aborted before the sidecar can emit its end event", async (t) => {
+  resetConfirmedQuitForTests();
+  t.after(() => { app.removeAllListeners(); resetConfirmedQuitForTests(); });
+  const activeTurns = new Map([["session", "turn"]]);
+  const calls = [];
+  const { state } = installQuitHandler([true], {
+    activeTurns,
+    lockAbortReason: (sessionId, turnId) => calls.push(["lock", sessionId, turnId]),
+    getSidecar: () => ({
+      async call(method, params) {
+        calls.push([method, params.sessionId, params.turnId]);
+        activeTurns.clear();
+      },
+      async dispose() {},
+    }),
+  });
+  app.quit();
+  await settle();
+  await state.shutdownPromise;
+  assert.deepEqual(calls, [["lock", "session", "turn"], ["agent.abort", "session", "turn"]]);
+});
 
 test("a cancelled quit keeps scheduled tasks dispatching; a confirmed quit stops them", async (t) => {
   resetConfirmedQuitForTests();

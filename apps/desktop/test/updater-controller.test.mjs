@@ -69,6 +69,30 @@ function createController({ updater, settings = {}, persist = async () => {} }) 
   return { controller, sent };
 }
 
+test("isolated Windows profiles cannot install into the managed profile", async (t) => {
+  const updater = new FakeUpdater();
+  const controller = new AppUpdaterController({
+    logger: { app: () => {} },
+    send: () => {},
+    currentVersion: "0.16.0",
+    platform: "win32",
+    distribution: "installed",
+    isPackaged: true,
+    isolatedWindowsProfile: true,
+    autoUpdater: updater,
+    readUpdateSettings: async () => ({ updatePreference: "automatic" }),
+  });
+  t.after(() => controller.dispose());
+  await controller.check();
+  controller.setPreference("automatic");
+  assert.equal(controller.getState().mode, "manual");
+  assert.equal(controller.getState().automaticSupported, false);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.deepEqual(updater.downloadStarts, []);
+  await assert.rejects(controller.download(), /not supported/);
+  assert.throws(() => controller.install(), /no downloaded update/);
+});
+
 test("dismissing a downloading update only hides the banner and keeps the download", async () => {
   const updater = new FakeUpdater();
   const persisted = [];

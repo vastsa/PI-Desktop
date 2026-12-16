@@ -2,6 +2,7 @@
 export type PluginLocalizedString = {
   en: string;
   "zh-CN": string;
+  ru?: string;
 };
 
 /** Resolve a plugin label using the active PI-Desktop locale. */
@@ -12,7 +13,7 @@ export function resolvePluginLocalizedString(
 ): string {
   if (typeof value === "string") return value || fallback;
   if (!value) return fallback;
-  const normalized = locale?.replaceAll("_", "-").toLowerCase();
+  const normalized = locale?.trim().replaceAll("_", "-").toLowerCase();
   const simplifiedChinese =
     normalized === "zh" ||
     normalized === "zh-cn" ||
@@ -21,6 +22,8 @@ export function resolvePluginLocalizedString(
     normalized?.startsWith("zh-hans-") ||
     normalized === "zh-sg" ||
     normalized?.startsWith("zh-sg-");
-  const preferred = simplifiedChinese ? value["zh-CN"] : value.en;
-  return preferred || value.en || value["zh-CN"] || fallback;
+  const russian = normalized === "ru" || normalized?.startsWith("ru-");
+  const preferred = russian ? value.ru : simplifiedChinese ? value["zh-CN"] : value.en;
+  return (typeof preferred === "string" && preferred.trim() ? preferred : undefined)
+    || value.en || value["zh-CN"] || fallback;
 }

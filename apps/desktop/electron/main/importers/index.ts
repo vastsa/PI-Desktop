@@ -1,5 +1,5 @@
 import { claudeImporter } from "./claude";
-import { CODEX_SCAN_MAX_FILES, codexImporter, scanCodexSessionsResult } from "./codex";
+import { CODEX_SCAN_MAX_FILES, codexImporter, scanCodexHistory } from "./codex";
 import { opencodeImporter } from "./opencode";
 import { piImporter } from "./pi";
 import type {
@@ -28,7 +28,7 @@ export async function scanAllSources(): Promise<{
     importers.map(async (imp) => {
       try {
         if (imp.source === "codex") {
-          const result = await scanCodexSessionsResult();
+          const result = await scanCodexHistory();
           if (result.truncated) truncated.codex = CODEX_SCAN_MAX_FILES;
           return result.sessions;
         }

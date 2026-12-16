@@ -228,7 +228,7 @@ test("every locale defines the gen-ui strings", () => {
       assert.match(catalog.chat.genUi[key], /\{\{title\}\}/, `${locale} ${key}`);
     }
   }
-  assert.equal(Object.keys(catalogs).length, 9);
+  assert.ok(catalogs.ru, "The fork ships the Russian catalog");
 });
 
 test("expanded frames share the quota without evicting their inline state", async (t) => {

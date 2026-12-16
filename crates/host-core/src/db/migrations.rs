@@ -178,56 +178,16 @@ impl Database {
             params![NOTIFICATION_KEEP],
         )?;
         let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;");
-        // One-time repair: strip the Windows extended-length path prefix
-        // (`//?/X:/...` → `X:/...`) from project paths stored by older versions.
-        self.fix_extended_length_project_paths()?;
-        Ok(())
-    }
-
-    /// Repair project paths that were stored with the Windows extended-length
-    /// prefix (`//?/X:/...`). Idempotent: rows already in normal form are
-    /// skipped, and duplicates are merged by keeping the most-recently-opened.
-    fn fix_extended_length_project_paths(&self) -> Result<()> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, path FROM projects WHERE path LIKE '//?/%'")?;
-        let rows: Vec<(i64, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, old_path) in rows {
-            let Some(fixed) = normalize_project_path(&old_path) else {
-                continue;
-            };
-            if fixed == old_path {
-                continue;
-            }
-            // Check if a row with the fixed path already exists.
-            let existing: Option<i64> = self
-                .conn
-                .query_row(
-                    "SELECT id FROM projects WHERE path = ?1",
-                    params![fixed],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(keep_id) = existing {
-                // Merge: reassign FKs pointing to old id, then delete the old row.
-                self.conn.execute(
-                    "UPDATE sessions SET project_id = ?1 WHERE project_id = ?2",
-                    params![keep_id, id],
-                )?;
-                self.conn.execute(
-                    "UPDATE scheduled_tasks SET project_id = ?1 WHERE project_id = ?2",
-                    params![keep_id, id],
-                )?;
-                self.conn
-                    .execute("DELETE FROM projects WHERE id = ?1", params![id])?;
-            } else {
-                self.conn.execute(
-                    "UPDATE projects SET path = ?1 WHERE id = ?2",
-                    params![fixed, id],
-                )?;
-            }
+        // A legacy drive-letter spelling can coexist with its plain path.
+        // Use the canonical reconciliation so project settings, memory, and
+        // references survive if either spelling has to be removed.
+        let has_legacy_paths: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE path LIKE '//?/%')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_legacy_paths {
+            super::project_path_migration::reconcile_project_paths(&self.conn, None)?;
         }
         Ok(())
     }

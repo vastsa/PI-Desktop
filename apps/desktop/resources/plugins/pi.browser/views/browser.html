@@ -161,6 +161,7 @@
       let inputFocused = false;
       let started = false;
       let muted = false;
+      let pageState;
       let locale = "en";
 
       const copy = {
@@ -202,6 +203,25 @@
           emptyTitle: "尚未打开页面",
           emptyBody: "输入地址，或从对话预览 HTML 文件。",
         },
+        ru: {
+          back: "Назад",
+          forward: "Вперёд",
+          reload: "Обновить",
+          stop: "Остановить загрузку",
+          external: "Открыть во внешнем браузере",
+          mute: "Выключить звук вкладки",
+          unmute: "Включить звук вкладки",
+          placeholder: "Поиск или адрес страницы",
+          loadingTitle: "Загрузка страницы…",
+          loadingBody: "Ожидаем ответа сайта. Можно остановить загрузку или ввести другой адрес.",
+          stoppedTitle: "Загрузка остановлена",
+          stoppedBody: "Введите адрес, чтобы попробовать снова.",
+          failedTitle: "Не удалось открыть страницу",
+          failedBody: "Проверьте адрес и подключение, затем попробуйте снова.",
+          localFileBody: "Можно открыть только существующий локальный файл.",
+          emptyTitle: "Ни одна страница не открыта",
+          emptyBody: "Введите адрес или откройте предпросмотр HTML-файла из чата.",
+        },
       };
 
       let navigationRequest = 0;
@@ -214,6 +234,15 @@
         mute.setAttribute("aria-label", mute.title);
       };
 
+      const applyPageCopy = () => {
+        const phase = pageState?.loadError === "ERR_ABORTED" ? "stopped" : pageState?.loadError ? "failed" : pageState?.isLoading ? "loading" : "empty";
+        emptyTitle.textContent = t(`${phase}Title`);
+        emptyBody.textContent = pageState?.loadError === "LOCAL_FILE_NOT_ALLOWED"
+          ? t("localFileBody") : t(`${phase}Body`);
+        reload.title = pageState?.isLoading ? t("stop") : t("reload");
+        reload.setAttribute("aria-label", reload.title);
+      };
+
       const applyCopy = () => {
         applyMuteCopy();
         back.title = t("back");
@@ -223,8 +252,7 @@
         external.title = t("external");
         external.setAttribute("aria-label", t("external"));
         input.placeholder = t("placeholder");
-        emptyTitle.textContent = t("emptyTitle");
-        emptyBody.textContent = t("emptyBody");
+        applyPageCopy();
       };
 
       const setBaseTheme = (appearance) => {
@@ -233,13 +261,14 @@
           base === "light" || base === "dark"
             ? base
             : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-        const next = String(appearance?.locale ?? navigator.language).toLowerCase();
-        locale = next.startsWith("zh") ? "zh" : "en";
-        document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+        const next = String(appearance?.locale ?? navigator.language).toLowerCase().split(/[-_]/u)[0];
+        locale = Object.hasOwn(copy, next) ? next : "en";
+        document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
         applyCopy();
       };
 
       const paint = (state) => {
+        pageState = state;
         const context = state?.sessionId && state?.tabId
           ? JSON.stringify([state.sessionId, state.tabId]) : displayedContext;
         const contextChanged = context !== displayedContext;
@@ -250,10 +279,7 @@
         }
         started = Boolean(state?.url) && !state?.loadError;
         empty.hidden = started && !state?.isLoading;
-        const phase = state?.loadError === "ERR_ABORTED" ? "stopped" : state?.loadError ? "failed" : state?.isLoading ? "loading" : "empty";
-        emptyTitle.textContent = t(`${phase}Title`);
-        emptyBody.textContent = state?.loadError === "LOCAL_FILE_NOT_ALLOWED"
-          ? t("localFileBody") : t(`${phase}Body`);
+        applyPageCopy();
         back.disabled = !state?.canGoBack;
         forward.disabled = !state?.canGoForward;
         reload.disabled = !started;
@@ -263,8 +289,6 @@
         mute.setAttribute("aria-pressed", String(muted));
         mute.setAttribute("data-audible", String(state?.audible === true));
         applyMuteCopy();
-        reload.title = state?.isLoading ? t("stop") : t("reload");
-        reload.setAttribute("aria-label", reload.title);
         if (contextChanged || !inputFocused) input.value = state?.url ?? "";
         reportHole();
       };
@@ -296,7 +320,7 @@
       back.addEventListener("click", () => void bridge.invoke("browser.action", { action: "back", ...navigationContext }));
       forward.addEventListener("click", () => void bridge.invoke("browser.action", { action: "forward", ...navigationContext }));
       reload.addEventListener("click", () => {
-        void bridge.invoke("browser.action", { action: reload.title === t("stop") ? "stop" : "reload", ...navigationContext });
+        void bridge.invoke("browser.action", { action: pageState?.isLoading ? "stop" : "reload", ...navigationContext });
       });
       mute.addEventListener("click", () => {
         void bridge.invoke("pi.browser.setAudioMuted", { muted: !muted, ...navigationContext });

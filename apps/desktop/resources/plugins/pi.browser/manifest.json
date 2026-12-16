@@ -12,6 +12,10 @@
     "zh-CN": {
       "name": "浏览器",
       "description": "工作面板里的浏览器外壳，并为 Agent 提供针对宿主访客页的 CDP 调试能力。"
+    },
+    "ru": {
+      "name": "Браузер",
+      "description": "Браузер в рабочей панели с доступом агента к открытой странице через CDP."
     }
   },
   "author": "PI-Desktop",
@@ -22,7 +26,8 @@
         "id": "browser",
         "title": {
           "en": "Browser",
-          "zh-CN": "浏览器"
+          "zh-CN": "浏览器",
+          "ru": "Браузер"
         },
         "icon": "browser",
         "entry": "views/browser.html",

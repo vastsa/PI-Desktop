@@ -4,11 +4,14 @@ import { randomUUID } from "node:crypto";
 
 export const STORAGE_PREFERENCE_FILE = "storage-location.json";
 export type StorageRoots = { data: string; browser: string };
+export type StorageBackup = StorageRoots & {
+  identities?: Record<keyof StorageRoots, string | null>;
+};
 export type StorageJob = { id: string; kind: "migrate" | "cache" | "backup"; target?: string; language: string };
 export type StoragePreferences = {
   version: 1;
   roots: StorageRoots;
-  backups: StorageRoots[];
+  backups: StorageBackup[];
   pending?: StorageJob;
   lastError?: string;
   failedMigration?: StorageJob;
@@ -21,6 +24,14 @@ function roots(value: unknown): value is StorageRoots {
   return record(value) && typeof value.data === "string" && isAbsolute(value.data)
     && typeof value.browser === "string" && isAbsolute(value.browser);
 }
+function backup(value: unknown): value is StorageBackup {
+  if (!roots(value)) return false;
+  const identities = (value as StorageBackup).identities;
+  return identities === undefined || (record(identities) && [identities.data, identities.browser].every(
+    (id) => id === null || (typeof id === "string" && /^\d+:\d+$/.test(id)),
+  ));
+}
+
 export function readStoragePreferences(file: string, defaults: StorageRoots): StoragePreferences {
   let raw: string;
   try { raw = readFileSync(file, "utf8"); }
@@ -30,14 +41,14 @@ export function readStoragePreferences(file: string, defaults: StorageRoots): St
   }
   const value: unknown = JSON.parse(raw);
   if (!record(value) || value.version !== 1 || !roots(value.roots)
-    || !Array.isArray(value.backups) || !value.backups.every(roots)
+    || !Array.isArray(value.backups) || !value.backups.every(backup)
     || (value.lastError !== undefined && typeof value.lastError !== "string")) {
     throw new Error("Invalid storage preferences. Restore storage-location.json before starting.");
   }
   for (const job of [value.pending, value.failedMigration]) {
     if (job === undefined) continue;
     if (!record(job) || typeof job.id !== "string" || !/^[a-f0-9-]{36}$/.test(job.id)
-      || !["migrate", "cache", "backup"].includes(String(job.kind))
+      || typeof job.kind !== "string" || !["migrate", "cache", "backup"].includes(job.kind)
       || typeof job.language !== "string"
       || (job.kind === "migrate" && (typeof job.target !== "string" || !isAbsolute(job.target)))) {
       throw new Error("Invalid pending storage operation.");

@@ -4,7 +4,7 @@ import { register } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const {
@@ -436,25 +436,30 @@ test("default runner caps captured stderr and escalates the timeout kill", async
 });
 test("the default dependency runner isolates npm config sources and proxies", async () => {
   const { defaultDependencyRunner } = await import("../electron/main/agent-extensions.ts");
+  const visible = ["npm_config_userconfig", "npm_config_globalconfig", "npm_config_registry", "npm_config_proxy", "npm_config_https_proxy", "npm_config_noproxy", "npm_config_git", "npm_config_cache", "NPM_TOKEN", "NODE_AUTH_TOKEN"];
   const result = await defaultDependencyRunner(
     process.execPath,
-    ["-e", "process.stderr.write(JSON.stringify(process.env))"],
+    ["-e", `process.stderr.write(JSON.stringify(Object.fromEntries(${JSON.stringify(visible)}.map(key => [key, /TOKEN$/.test(key) ? process.env[key] !== undefined : process.env[key]]))))`],
     process.cwd(),
     30_000,
   );
   assert.equal(result.code, 0);
   const childEnv = JSON.parse(result.stderr);
   assert.notEqual(childEnv.npm_config_userconfig, childEnv.npm_config_globalconfig);
-  assert.ok(childEnv.npm_config_userconfig.startsWith(tmpdir()));
-  assert.ok(childEnv.npm_config_globalconfig.startsWith(tmpdir()));
+  const isTemporary = (path) => {
+    const child = relative(tmpdir(), path);
+    return !!child && !isAbsolute(child) && !child.startsWith("..");
+  };
+  assert.ok(isTemporary(childEnv.npm_config_userconfig));
+  assert.ok(isTemporary(childEnv.npm_config_globalconfig));
   assert.equal(childEnv.npm_config_registry, "https://registry.npmjs.org/");
   assert.equal(childEnv.npm_config_proxy, "");
   assert.equal(childEnv.npm_config_https_proxy, "");
   assert.equal(childEnv.npm_config_noproxy, "*");
-  assert.ok(childEnv.npm_config_git.startsWith(tmpdir()));
+  assert.ok(isTemporary(childEnv.npm_config_git));
   assert.equal(childEnv.npm_config_cache, join(process.cwd(), ".npm-cache"));
-  assert.equal(childEnv.NPM_TOKEN, undefined);
-  assert.equal(childEnv.NODE_AUTH_TOKEN, undefined);
+  assert.equal(childEnv.NPM_TOKEN, false);
+  assert.equal(childEnv.NODE_AUTH_TOKEN, false);
 });
 
 test("dependency install: skips without a manifest or dependencies, runs npm with pinned flags, surfaces failures", async () => {

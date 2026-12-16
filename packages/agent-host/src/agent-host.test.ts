@@ -23,6 +23,7 @@ import {
   type TurnStartRequest,
   type TurnSteerRequest,
 } from "./ports.js";
+import { hashInput } from "./turn-queue.js";
 
 class FixedClock implements Clock {
   constructor(public current = Date.parse("2026-09-10T00:00:00.000Z")) {}
@@ -585,6 +586,61 @@ describe("AgentHost turns", () => {
 
     expect(result.turn.status).toBe("completed");
     expect(host.getTurn(result.turn.id).status).toBe("completed");
+    const snapshot = await host.snapshot("s1");
+    expect(snapshot.session.status).toBe("idle");
+    expect(snapshot.session.activeTurnId).toBeUndefined();
+    expect(snapshot.activeTurn).toBeUndefined();
+  });
+
+  it("keeps draining after a queued turn completes before its prompt is acknowledged", async () => {
+    const { host, runtime } = build();
+    const first = await host.startTurn(owner, {
+      sessionId: "s1", input: { text: "initial turn" }, context: { requestId: "first" },
+    });
+    const quick = await host.enqueueTurn(owner, {
+      sessionId: "s1", input: { text: "quick turn" }, context: { requestId: "quick" },
+    });
+    const next = await host.enqueueTurn(owner, {
+      sessionId: "s1", input: { text: "next turn" }, context: { requestId: "next" },
+    });
+    runtime.promptOverride = async ({ content }) => {
+      if (content === "quick turn") {
+        host.ingest(envelope("s1", "runtime-quick", { type: "agent_start" }));
+        host.ingest(envelope("s1", "runtime-quick", { type: "agent_end", messageIds: [] }));
+        return { turnId: "runtime-quick" };
+      }
+      return { turnId: "runtime-next" };
+    };
+
+    host.ingest(envelope("s1", first.turn.id, { type: "agent_end", messageIds: [] }));
+
+    await vi.waitFor(() => expect(host.getTurn(next.turn.id).status).toBe("running"));
+    expect(host.getTurn(quick.turn.id).status).toBe("completed");
+    expect(host.activeRuntimeTurnId("s1")).toBe("runtime-next");
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual([
+      "initial turn", "quick turn", "next turn",
+    ]);
+  });
+
+  it("ignores a delayed terminal event for an already settled turn", async () => {
+    const { host, received } = build();
+    const first = await host.startTurn(owner, {
+      sessionId: "s1", input: { text: "first turn" }, context: { requestId: "first" },
+    });
+    host.endTurn("s1", first.turn.id, "interrupted");
+    const second = await host.startTurn(owner, {
+      sessionId: "s1", input: { text: "second turn" }, context: { requestId: "second" },
+    });
+    host.ingest(envelope("s1", second.turn.id, { type: "message_start", message: message("m1", "working") }));
+
+    host.ingest(envelope("s1", first.turn.id, { type: "agent_end", messageIds: [] }));
+
+    expect(host.getTurn(first.turn.id).status).toBe("interrupted");
+    const snapshot = await host.snapshot("s1");
+    expect(snapshot.session.status).toBe("running");
+    expect(snapshot.activeTurn?.id).toBe(second.turn.id);
+    expect(snapshot.activeItems.map((item) => item.id)).toEqual(["m1"]);
+    expect(received.filter((event) => event.turnId === first.turn.id && event.kind === "turn.completed")).toHaveLength(0);
   });
 
 
@@ -894,6 +950,122 @@ describe("AgentHost turns", () => {
     })).toMatchObject({ id: "turn_restored_live", status: "queued" });
     expect(await host.workSnapshot("s1")).toMatchObject({ queue: [{ queueEntryId: "turn_restored_live" }] });
     expect(runtime.prompts).toHaveLength(0);
+  });
+
+  it.each(["before", "after"] as const)("recognizes an idempotent retry of a restored queue entry %s controller attach", async (timing) => {
+    const store = new MemoryQueueStore();
+    const voiceOrigin = { callId: "call-held", operationId: "operation-held" };
+    const input = { text: "resume the report", userMessageId: "message-held", voiceOrigin };
+    const idempotencyKey = "report-request";
+    await store.push({
+      id: "turn_held",
+      sessionId: "s1",
+      principalSubject: controller.subject,
+      content: input.text,
+      userMessageId: input.userMessageId,
+      voiceOrigin,
+      effectivePermissionMode: "ask",
+      permissionCeiling: "ask",
+      idempotencyKey,
+      inputHash: hashInput(input),
+      createdAt: 1,
+    });
+    const { host, runtime } = build({ queueStore: store, permissionMode: "auto" });
+    await host.start();
+    try {
+      const request = { sessionId: "s1", input, idempotencyKey, context: { requestId: "retry" } };
+      if (timing === "after") {
+        await host.attach(controller, { sessionId: "s1" });
+        await vi.waitFor(() => expect(host.getTurn("turn_held").status).toBe("running"));
+        expect(await store.listAll("s1")).toHaveLength(0);
+      }
+
+      const onAccepted = vi.fn();
+      const retry = await host.enqueueTurn(controller, request, onAccepted);
+      expect(retry.turn).toMatchObject({
+        id: "turn_held",
+        status: timing === "before" ? "queued" : "running",
+        admission: "queue",
+        effectivePermissionMode: "ask",
+        idempotencyKey,
+      });
+      expect(onAccepted).not.toHaveBeenCalled();
+      await expect(host.enqueueTurn(controller, {
+        ...request, input: { ...input, text: "different report" },
+      })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+      if (timing === "before") {
+        expect(await store.listAll("s1")).toHaveLength(1);
+        expect(runtime.prompts).toHaveLength(0);
+        await host.attach(controller, { sessionId: "s1" });
+      }
+
+      await vi.waitFor(() => expect(host.getTurn("turn_held").status).toBe("running"));
+      expect(runtime.prompts).toEqual([expect.objectContaining({
+        content: input.text, userMessageId: input.userMessageId, voiceOrigin,
+        effectivePermissionMode: "ask", permissionCeiling: "ask",
+      })]);
+      expect(host.lookupTurnByIdempotency(controller, {
+        sessionId: "s1", idempotencyKey, userMessageId: input.userMessageId, voiceOrigin,
+      })).toMatchObject({ id: "turn_held", status: "running" });
+      expect(host.queueEntries("s1")).toEqual([]);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it.each(["steered", "canceled"] as const)("returns the original turn when a restored queue entry was %s", async (outcome) => {
+    const store = new MemoryQueueStore();
+    const voiceOrigin = { callId: "call-held", operationId: "operation-held" };
+    const input = { text: "add this detail", userMessageId: "message-held", voiceOrigin };
+    const idempotencyKey = "detail-request";
+    const queued = {
+      sessionId: "s1",
+      principalSubject: controller.subject,
+      effectivePermissionMode: "ask" as const,
+      permissionCeiling: "ask" as const,
+      createdAt: 1,
+    };
+    if (outcome === "steered") {
+      const first = { text: "start the report" };
+      await store.push({
+        ...queued, id: "turn_first", content: first.text, inputHash: hashInput(first), priority: 1,
+      });
+    }
+    await store.push({
+      ...queued, id: "turn_held", content: input.text, userMessageId: input.userMessageId, voiceOrigin,
+      idempotencyKey, inputHash: hashInput(input), priority: 2,
+    });
+
+    const { host, runtime } = build({ queueStore: store, permissionMode: "auto" });
+    await host.start();
+    try {
+      if (outcome === "steered") {
+        await host.attach(controller, { sessionId: "s1" });
+        await vi.waitFor(() => expect(host.queueEntries("s1")).toHaveLength(0));
+        expect(runtime.steers).toEqual([expect.objectContaining({ content: input.text, voiceOrigin })]);
+        expect(host.getTurn("turn_first").status).toBe("running");
+      } else {
+        await host.attach(viewer, { sessionId: "s1" });
+        await host.cancelTurn(controller, "turn_held");
+        expect(runtime.steers).toEqual([]);
+      }
+
+      expect(await store.listAll("s1")).toHaveLength(0);
+      const request = { sessionId: "s1", input, idempotencyKey, context: { requestId: "retry" } };
+      const onAccepted = vi.fn();
+      const retry = await host.enqueueTurn(controller, request, onAccepted);
+      expect(retry.turn).toMatchObject({
+        id: "turn_held", status: "canceled", admission: "queue", effectivePermissionMode: "ask", idempotencyKey,
+      });
+      expect(onAccepted).not.toHaveBeenCalled();
+      await expect(host.enqueueTurn(controller, {
+        ...request, input: { ...input, text: "a different detail" },
+      })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+      expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(outcome === "steered" ? ["start the report"] : []);
+      expect(await store.listAll("s1")).toHaveLength(0);
+    } finally {
+      host.dispose();
+    }
   });
 });
 

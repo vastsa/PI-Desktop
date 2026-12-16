@@ -12,6 +12,8 @@ use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
 
 #[cfg(test)]
 mod active_revision_tests;
+mod external_import;
+pub use external_import::{import_session, import_session_target};
 mod fork_files;
 mod history_mutations;
 pub use history_mutations::{
@@ -19,6 +21,7 @@ pub use history_mutations::{
 };
 mod model_system;
 mod usage;
+pub(crate) use usage::normalize_codex_usage_records;
 pub use usage::{record_usage, session_usage_cost};
 
 pub const MODES: [&str; 3] = ["plan", "goal", "agent"];
@@ -227,6 +230,11 @@ pub struct MessageAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct UiMessage {
     pub id: String,
+    /// External transcript identity for display. It never references a live Host turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_item_id: Option<String>,
     pub role: String,
     pub content: String,
     /// Original text for a slash template or Skill invocation.
@@ -252,6 +260,10 @@ pub struct UiMessage {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_display_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// Additive transcript metadata; older records have no truncation marker.
@@ -408,7 +420,7 @@ pub struct SearchHit {
 /// "Ñö..." entry) would slip past ASCII-case-insensitive matching (#1755).
 /// Keep this in sync with `LEGACY_DEFAULT_TITLES` in
 /// `apps/desktop/src/lib/session-title-utils.ts`.
-const PLACEHOLDER_TITLES: [&str; 19] = [
+const PLACEHOLDER_TITLES: [&str; 21] = [
     "",
     "new task",
     "new chat",
@@ -428,6 +440,8 @@ const PLACEHOLDER_TITLES: [&str; 19] = [
     "neuer chat",
     "nuevo chat",
     "nouvelle discussion",
+    "новая задача",
+    "новый чат",
 ];
 
 fn is_default_title(title: &str) -> bool {
@@ -441,6 +455,18 @@ fn is_default_title(title: &str) -> bool {
 /// the search index row (None for tool rows, matching the FTS triggers).
 pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String>) {
     let mut meta_obj = serde_json::Map::new();
+    if let Some(turn_id) = &message.turn_id {
+        meta_obj.insert("turnId".into(), json!(turn_id));
+    }
+    if let Some(item_id) = &message.source_item_id {
+        meta_obj.insert("sourceItemId".into(), json!(item_id));
+    }
+    if message.thinking_display_only == Some(true) {
+        meta_obj.insert("thinkingDisplayOnly".into(), json!(true));
+    }
+    if let Some(effort) = &message.reasoning_effort {
+        meta_obj.insert("reasoningEffort".into(), json!(effort));
+    }
     if let Some(system) = &message.model_system {
         meta_obj.insert("modelSystem".into(), system.clone());
     }
@@ -561,36 +587,37 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
         None
     } else {
         blocks.push(json!({ "type": "text", "text": message.content }));
-        if let Some(attachments) = &message.attachments {
-            for attachment in attachments {
-                let mut block = serde_json::Map::new();
-                block.insert("type".into(), json!("attachment"));
-                block.insert("kind".into(), json!(attachment.kind));
-                block.insert("name".into(), json!(attachment.name));
-                block.insert("ref".into(), json!(attachment.reference));
-                if let Some(mime_type) = &attachment.mime_type {
-                    block.insert("mimeType".into(), json!(mime_type));
-                }
-                if let Some(size) = attachment.size {
-                    block.insert("size".into(), json!(size));
-                }
-                if let Some(reference) = &attachment.local_reference {
-                    block.insert("localReference".into(), json!(reference));
-                }
-                if let Some(text) = &attachment.text {
-                    block.insert("text".into(), json!(text));
-                }
-                if let Some(inline_path) = &attachment.inline_path {
-                    block.insert("inlinePath".into(), json!(inline_path));
-                }
-                if let Some(range) = &attachment.line_range {
-                    block.insert("lineRange".into(), json!(range));
-                }
-                blocks.push(Value::Object(block));
-            }
-        }
         Some(message.content.clone())
     };
+
+    if let Some(attachments) = &message.attachments {
+        for attachment in attachments {
+            let mut block = serde_json::Map::new();
+            block.insert("type".into(), json!("attachment"));
+            block.insert("kind".into(), json!(attachment.kind));
+            block.insert("name".into(), json!(attachment.name));
+            block.insert("ref".into(), json!(attachment.reference));
+            if let Some(mime_type) = &attachment.mime_type {
+                block.insert("mimeType".into(), json!(mime_type));
+            }
+            if let Some(size) = attachment.size {
+                block.insert("size".into(), json!(size));
+            }
+            if let Some(reference) = &attachment.local_reference {
+                block.insert("localReference".into(), json!(reference));
+            }
+            if let Some(text) = &attachment.text {
+                block.insert("text".into(), json!(text));
+            }
+            if let Some(inline_path) = &attachment.inline_path {
+                block.insert("inlinePath".into(), json!(inline_path));
+            }
+            if let Some(range) = &attachment.line_range {
+                block.insert("lineRange".into(), json!(range));
+            }
+            blocks.push(Value::Object(block));
+        }
+    }
 
     (
         MessageRecord {
@@ -612,6 +639,19 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         _ => Vec::new(),
     };
     let meta = record.meta.unwrap_or(Value::Null);
+    let turn_id = meta
+        .get("turnId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let source_item_id = meta
+        .get("sourceItemId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let thinking_display_only = meta.get("thinkingDisplayOnly").and_then(Value::as_bool);
+    let reasoning_effort = meta
+        .get("reasoningEffort")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let model_system = meta.get("modelSystem").cloned();
     let provider_replay = meta.get("providerReplay").cloned();
     let command = meta
@@ -733,6 +773,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             .unwrap_or_default();
         UiMessage {
             id: record.id,
+            turn_id,
+            source_item_id,
             role: record.role,
             content: text,
             command: command.clone(),
@@ -740,11 +782,13 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             agent_mentions: agent_mentions.clone(),
             session_message,
             voice_origin: voice_origin.clone(),
-            attachments: None,
+            attachments,
             output_truncated,
             steering,
             created_at: record.created_at,
             thinking,
+            thinking_display_only,
+            reasoning_effort,
             status,
             model_id,
             provider_id,
@@ -790,6 +834,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             .join("");
         UiMessage {
             id: record.id,
+            turn_id,
+            source_item_id,
             role: record.role,
             content,
             command,
@@ -802,6 +848,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             steering,
             created_at: record.created_at,
             thinking,
+            thinking_display_only,
+            reasoning_effort,
             status,
             model_id,
             provider_id,
@@ -1239,7 +1287,9 @@ fn insert_recovered_session_row(
 /// Restore a missing sessions row (and its search index) from an orphaned
 /// JSONL transcript. Returns true when a row was inserted (D318).
 pub fn restore_orphaned_session(db: &Database, session_id: &str) -> Result<bool> {
-    if session_created_at(db, session_id).is_ok() {
+    if session_exists(db, session_id)?
+        || db.kv_get(PENDING_TRANSCRIPT_DELETION, session_id)?.is_some()
+    {
         return Ok(false);
     }
     let path = transcripts::transcript_path(db.data_dir(), session_id)?;
@@ -1311,6 +1361,21 @@ pub fn restore_orphaned_session(db: &Database, session_id: &str) -> Result<bool>
 /// Boot sweep: every live transcript whose sessions row is gone is reinserted
 /// so the sidebar and the persistence outbox can see it again (D318).
 pub fn recover_orphaned_sessions(db: &Database) -> Result<usize> {
+    let pending_deletions = {
+        let mut stmt = db.conn().prepare_cached(
+            "SELECT key FROM kv WHERE ns = ?1 AND value_json = 'true'"
+        )?;
+        let rows = stmt.query_map([PENDING_TRANSCRIPT_DELETION], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for session_id in pending_deletions {
+        if session_exists(db, &session_id)? {
+            // A reimport can deliberately reuse a previously deleted id.
+            db.kv_delete(PENDING_TRANSCRIPT_DELETION, &session_id)?;
+        } else {
+            finish_transcript_deletion(db, &session_id);
+        }
+    }
     let mut restored = 0;
     for session_id in transcripts::list_transcript_sessions(db.data_dir())? {
         match restore_orphaned_session(db, &session_id) {
@@ -1328,6 +1393,9 @@ fn ensure_session_for_append(db: &Database, session_id: &str) -> Result<String> 
     match session_created_at(db, session_id) {
         Ok(created) => Ok(created),
         Err(error) if error.to_string().starts_with("session not found") => {
+            if db.kv_get(PENDING_TRANSCRIPT_DELETION, session_id)?.is_some() {
+                return Err(error);
+            }
             if restore_orphaned_session(db, session_id)? {
                 return session_created_at(db, session_id);
             }
@@ -1716,7 +1784,7 @@ pub(crate) fn get_session_with_snapshot(
         None
     };
     let (
-        records,
+        mut records,
         compactions,
         message_start,
         has_more_before,
@@ -1743,6 +1811,7 @@ pub(crate) fn get_session_with_snapshot(
     // renderer window may additionally request a display cap so a single
     // pasted or tool-produced multi-megabyte message never crosses the UI IPC
     // boundary. The uncapped path remains lossless for model reconstruction.
+    normalize_codex_usage_records(id, &mut records);
     let messages: Vec<UiMessage> = match options.content_limit {
         Some(limit) => records
             .into_iter()
@@ -1903,6 +1972,7 @@ pub fn fork_session_through(
         source_records.truncate(position + 1);
     }
     let source_compactions = transcripts::read_compactions(db.data_dir(), source_id)?;
+    normalize_codex_usage_records(source_id, &mut source_records);
     let (mut records, message_ids, tool_call_ids) = clone_records_for_fork(source_records);
     // Each checkpoint is remapped on its own: a message-scoped fork can cut the
     // anchor of a later checkpoint while the earlier ones stay intact.
@@ -2131,17 +2201,45 @@ pub fn configure_session_with_mode_snapshot(
     session_summary(db, id)
 }
 
+const PENDING_TRANSCRIPT_DELETION: &str = "sessionTranscriptDeletion";
+
 pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
-    let n = db
-        .conn()
-        .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
-        .execute(params![id])?;
+    delete_session_where(db, "DELETE FROM sessions WHERE id = ?1", id, params![id])
+}
+
+pub(crate) fn delete_session_where(
+    db: &Database,
+    sql: &str,
+    id: &str,
+    args: impl rusqlite::Params,
+) -> Result<bool> {
+    let tx = db.conn().unchecked_transaction()?;
+    let n = tx.prepare_cached(sql)?.execute(args)?;
     if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
-        transcripts::remove_session_files(db.data_dir(), id);
+        queue_transcript_deletion(db, id)?;
+    }
+    tx.commit()?;
+    if n > 0 {
+        finish_transcript_deletion(db, id);
     }
     Ok(n > 0)
+}
+
+/// Record this in the same transaction that hard-deletes the session row.
+pub(crate) fn queue_transcript_deletion(db: &Database, id: &str) -> Result<()> {
+    // A locked JSONL must not look like a lost index row after restart.
+    db.kv_set(PENDING_TRANSCRIPT_DELETION, id, &serde_json::Value::Bool(true))
+}
+
+pub(crate) fn finish_transcript_deletion(db: &Database, id: &str) {
+    if transcripts::remove_session_files(db.data_dir(), id) {
+        // Preserve the deletion intent after the file is gone. A delayed
+        // outbox replay must not recreate this session. A deliberate import
+        // with a live row takes precedence over this marker.
+        if let Err(error) = db.kv_set(PENDING_TRANSCRIPT_DELETION, id, &json!(false)) {
+            tracing::warn!(session_id = %id, %error, "could not mark transcript deletion complete");
+        }
+    }
 }
 
 pub fn normalize_session_title(title: &str) -> Result<String> {
@@ -2420,8 +2518,14 @@ pub fn append_message_with_receipt(
                 return Ok(None);
             }
         }
-        let transcript_repaired =
-            stale_turn_reference && repair_unindexed_transcript_message(db, session_id, &record)?;
+        // A crash between the durable append and SQLite commit can also
+        // affect a valid turn or a message without a turn. Use the cached
+        // layout to avoid scanning the whole transcript on normal appends.
+        let missing_index = stale_turn_reference
+            || transcripts::layout::session_layout(db.data_dir(), session_id)?
+                .contains_message_id(&record.id);
+        let transcript_repaired = missing_index
+            && repair_unindexed_transcript_message(db, session_id, &record, turn_id.as_deref())?;
         if !transcript_repaired {
             append_record(
                 db,
@@ -2431,9 +2535,9 @@ pub fn append_message_with_receipt(
                 text.as_deref(),
                 turn_id.as_deref(),
             )?;
-            if turn_id.is_some() && record.role == "user" {
-                inserted_id = Some(record.id.clone());
-            }
+        }
+        if turn_id.is_some() && record.role == "user" {
+            inserted_id = Some(record.id.clone());
         }
     }
     if message.role == "assistant" && message.status.as_deref() == Some("streaming") {
@@ -2535,6 +2639,7 @@ fn repair_unindexed_transcript_message(
     db: &Database,
     session_id: &str,
     record: &MessageRecord,
+    turn_id: Option<&str>,
 ) -> Result<bool> {
     let mut records = dedupe_records(transcripts::read_transcript(db.data_dir(), session_id)?);
     let Some(position) = records.iter().position(|existing| existing.id == record.id) else {
@@ -2544,7 +2649,7 @@ fn repair_unindexed_transcript_message(
         return Ok(false);
     }
     records[position] = record.clone();
-    rebuild_session_message_index(db, session_id, &records)?;
+    rebuild_session_message_index(db, session_id, &records, turn_id.map(|turn| (record.id.as_str(), turn)))?;
     tracing::warn!(
         %session_id,
         message_id = %record.id,
@@ -2557,8 +2662,9 @@ fn rebuild_session_message_index(
     db: &Database,
     session_id: &str,
     records: &[MessageRecord],
+    recovered_turn: Option<(&str, &str)>,
 ) -> Result<()> {
-    let existing_turns: std::collections::HashMap<String, String> = {
+    let mut existing_turns: std::collections::HashMap<String, String> = {
         let mut stmt = db.conn().prepare_cached(
             "SELECT m.id, m.turn_id, t.session_id
              FROM messages m JOIN turns t ON t.id = m.turn_id
@@ -2580,6 +2686,9 @@ fn rebuild_session_message_index(
         }
         turns
     };
+    if let Some((id, turn)) = recovered_turn {
+        existing_turns.insert(id.to_owned(), turn.to_owned());
+    }
     let last_seq = i64::try_from(records.len())
         .map_err(|_| anyhow!("transcript has too many messages to index"))?;
     let conn = db.conn();
@@ -2824,14 +2933,11 @@ pub fn recover_inflight_message(
     let Some(inflight) = transcripts::read_inflight(db.data_dir(), session_id)? else {
         return Ok(None);
     };
-    let session_created = match session_created_at(db, session_id) {
-        Ok(created) => created,
-        // The session is gone; its checkpoint was an orphan.
-        Err(_) => {
-            transcripts::remove_inflight(db.data_dir(), session_id)?;
-            return Ok(None);
-        }
-    };
+    if !session_exists(db, session_id)? {
+        transcripts::remove_inflight(db.data_dir(), session_id)?;
+        return Ok(None);
+    }
+    let session_created = session_created_at(db, session_id)?;
     // The file decides here, not the index. A device that lost a settled row's
     // bytes can leave the index claiming the reply is finished while the
     // transcript still holds the provisional row -- and that provisional row is
@@ -2839,13 +2945,31 @@ pub fn recover_inflight_message(
     // transcript row is gone counts as provisional too, because the checkpoint is
     // then the only copy left.
     let indexed = message_indexed(db, session_id, &inflight.message.id)?;
-    let provisional = streaming_assistant_in_transcript(db, session_id, &inflight.message.id)?
-        || (indexed && streaming_assistant_indexed(db, session_id, &inflight.message.id)?);
-    if indexed && !provisional {
+    let persisted = indexed_message_record(db, session_id, &inflight.message.id)?;
+    if let Some(final_row) = persisted.filter(|row| !record_is_streaming(row)) {
+        // The final JSONL write can succeed before SQLite fails. Repair the
+        // index from that row without promoting an older checkpoint over it.
+        let needs_repair = !indexed || streaming_assistant_indexed(db, session_id, &final_row.id)?;
+        if !indexed {
+            let turn_id = valid_turn_reference(db, session_id, inflight.turn_id.as_deref())?;
+            let records = dedupe_records(transcripts::read_transcript(db.data_dir(), session_id)?);
+            rebuild_session_message_index(
+                db,
+                session_id,
+                &records,
+                turn_id.as_deref().map(|turn| (final_row.id.as_str(), turn)),
+            )?;
+        } else if needs_repair {
+            db.conn().execute(
+                "UPDATE messages SET text = ?3, is_error = ?4, streaming = 0
+                 WHERE session_id = ?1 AND id = ?2",
+                params![session_id, final_row.id, record_index_text(&final_row), final_row.is_error],
+            )?;
+        }
         transcripts::remove_inflight(db.data_dir(), session_id)?;
-        return Ok(None);
+        return Ok(needs_repair.then(|| record_to_ui(final_row)));
     }
-    if indexed && provisional {
+    if indexed {
         // Line the cache up with the file before the promotion below, which asks
         // the index whether this id is still the provisional row.
         db.conn().execute(
@@ -2870,7 +2994,6 @@ pub fn recover_inflight_message(
     if completed && !include_completed {
         return Ok(None);
     }
-    transcripts::remove_inflight(db.data_dir(), session_id)?;
     let promoted_status = if completed { "complete" } else { "aborted" };
     let mut record = inflight.message;
     let mut meta = match record.meta.take() {
@@ -2888,14 +3011,18 @@ pub fn recover_inflight_message(
             inflight.turn_id.as_deref(),
         )?;
     } else {
-        append_record(
-            db,
-            session_id,
-            &session_created,
-            &record,
-            text.as_deref(),
-            inflight.turn_id.as_deref(),
-        )?;
+        let turn_id = valid_turn_reference(db, session_id, inflight.turn_id.as_deref())?;
+        if !repair_unindexed_transcript_message(db, session_id, &record, turn_id.as_deref())? {
+            append_record(
+                db,
+                session_id,
+                &session_created,
+                &record,
+                text.as_deref(),
+                turn_id.as_deref(),
+            )?;
+        }
+        transcripts::remove_inflight(db.data_dir(), session_id)?;
     }
     Ok(Some(record_to_ui(record)))
 }
@@ -3050,13 +3177,6 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
             .into_iter()
             .filter(|record| compaction_valid_for_records(record, &records))
             .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
     // produced in has to be carried across it. Dropping it here cost the whole
@@ -3091,8 +3211,17 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     }
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
-    tx.commit()?;
-    Ok(())
+    // Stage the index before replacing the file. A rejected row keeps the old
+    // transcript, and a failed file replacement rolls the uncommitted index
+    // back. Keep the durable transcript ahead of the committed search index.
+    transcripts::write_transcript_and_commit(
+        db.data_dir(),
+        session_id,
+        &session_created,
+        &records,
+        &compactions,
+        || Ok(tx.commit()?),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4012,98 +4141,6 @@ fn activate_message_revision_with_prefix(
     Ok(combined)
 }
 
-/// Insert a session with caller-provided timestamps and messages in one
-/// transaction. Idempotent: if a session with the same id already exists the
-/// call is a no-op and returns false.
-pub fn import_session(
-    db: &Database,
-    summary: &SessionSummary,
-    messages: &[UiMessage],
-) -> Result<bool> {
-    validate_thinking_level(&summary.thinking_level)?;
-    let mode = normalize_mode(Some(&summary.mode));
-    let conn = db.conn();
-    let exists: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sessions WHERE id = ?1",
-        params![summary.id],
-        |row| row.get(0),
-    )?;
-    if exists > 0 {
-        return Ok(false);
-    }
-    // An import brings no regenerate history, so a pager stamp it carries would
-    // name revisions that do not exist. Forks drop the stamp the same way.
-    let messages: Vec<UiMessage> = messages
-        .iter()
-        .cloned()
-        .map(|mut message| {
-            message.revision_root_id = None;
-            message.revision_count = None;
-            message.active_revision = None;
-            message
-        })
-        .collect();
-    let (records, texts) = records_and_texts(&messages);
-    transcripts::write_transcript(db.data_dir(), &summary.id, &summary.created_at, &records)?;
-    let indexed = (|| -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
-        let project_id = match summary
-            .project_path
-            .as_deref()
-            .filter(|path| !path.trim().is_empty())
-        {
-            Some(path) => Some(db.ensure_project(path, false)?),
-            None => None,
-        };
-        let source = summary.id.strip_prefix("import-").map(|rest| {
-            for known in ["claude-code", "opencode", "codex", "pi"] {
-                if rest.starts_with(&format!("{known}-")) {
-                    return known.to_string();
-                }
-            }
-            "external".to_string()
-        });
-        tx.prepare_cached(
-            "INSERT INTO sessions (
-                id, title, project_id, provider_id, model_id, mode, thinking_level, source,
-                last_seq, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        )?
-        .execute(params![
-            summary.id,
-            summary.title,
-            project_id,
-            summary.provider_id,
-            summary.model_id,
-            mode,
-            summary.thinking_level,
-            source,
-            records.len() as i64,
-            ts_to_ms(&summary.created_at),
-            ts_to_ms(&summary.updated_at),
-        ])?;
-        for (seq, record) in records.iter().enumerate() {
-            insert_index_row(
-                &tx,
-                &summary.id,
-                seq as i64,
-                None,
-                record,
-                texts[seq].as_deref(),
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    })();
-    if let Err(e) = indexed {
-        // Don't leave transcript files behind for a session row that never
-        // materialized.
-        transcripts::remove_session_files(db.data_dir(), &summary.id);
-        return Err(e);
-    }
-    Ok(true)
-}
-
 pub fn session_count(db: &Database) -> Result<i64> {
     Ok(db
         .conn()
@@ -4652,6 +4689,19 @@ mod tests {
         assert!(is_default_title("Nouvelle discussion"));
         assert!(!is_default_title("real session name"));
     }
+
+    #[test]
+    fn new_russian_session_titles_can_be_generated() {
+        let db = test_db();
+        for placeholder in ["Новая задача", "Новый чат"] {
+            let session =
+                create_session(&db, Some(placeholder.into()), None, None, None, None).unwrap();
+            assert!(
+                set_automatic_session_title(&db, &session.id, placeholder, "Generated").unwrap()
+            );
+        }
+    }
+
     use crate::workspace::simple_canonicalize;
 
     fn test_db() -> Database {
@@ -4686,6 +4736,10 @@ mod tests {
         UiMessage {
             output_truncated: None,
             id: id.into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "user".into(),
             content: content.into(),
             command: None,
@@ -5523,6 +5577,116 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_old_codex_usage_when_reading_without_reimporting() {
+        let db = test_db();
+        let mut message = user_msg("historical-answer", "answer", "2025-01-01T00:00:01Z");
+        message.role = "assistant".into();
+        message.usage = Some(
+            serde_json::from_value(json!({
+                "inputTokens": 183303, "cacheReadTokens": 181120, "outputTokens": 2768,
+                "totalTokens": 186071,
+            }))
+            .unwrap(),
+        );
+        let canonical = serde_json::from_value(json!({
+            "inputTokens": 2183, "cacheReadTokens": 181120, "outputTokens": 2768,
+            "totalTokens": 186071,
+        }))
+        .unwrap();
+        let mut next = message.clone();
+        next.id = "new-format".into();
+        next.usage = Some(canonical);
+        for (id, expected) in [("import-codex-abc", 2183), ("other-session", 183303)] {
+            let summary = SessionSummary {
+                id: id.into(),
+                title: "Imported".into(),
+                message_count: 2,
+                project_path: None,
+                model_id: None,
+                provider_id: None,
+                mode: "agent".into(),
+                thinking_level: "off".into(),
+                permission_mode: "inherit".into(),
+                scheduled_run: false,
+                fast_mode: false,
+                worktree: None,
+                created_at: "2025-01-01T00:00:00Z".into(),
+                updated_at: "2025-01-02T00:00:00Z".into(),
+            };
+            assert!(import_session(&db, &summary, &[message.clone(), next.clone()]).unwrap());
+            let detail = get_session(&db, id).unwrap().unwrap();
+            assert_eq!(
+                detail.messages[0].usage.as_ref().unwrap().input_tokens,
+                expected
+            );
+            assert_eq!(
+                detail.messages[1].usage.as_ref().unwrap().input_tokens,
+                2183
+            );
+
+            let ForkSessionResult::Created(fork) =
+                fork_session_through(&db, id, None, None).unwrap()
+            else {
+                panic!("the imported chat should be forkable");
+            };
+            let detail = get_session(&db, &fork.summary.id).unwrap().unwrap();
+            assert_eq!(
+                detail.messages[0].usage.as_ref().unwrap().input_tokens,
+                expected
+            );
+            assert_eq!(
+                detail.messages[1].usage.as_ref().unwrap().input_tokens,
+                2183
+            );
+        }
+    }
+
+    #[test]
+    fn codex_reimport_appends_or_branches_without_overwriting_local_work() {
+        let db = test_db();
+        let ts = "2026-01-02T00:00:00Z";
+        let mut summary: SessionSummary = serde_json::from_value(json!({
+            "id": "import-codex-fixture", "title": "Original", "mode": "agent",
+            "projectPath": "/fixture", "messageCount": 1, "thinkingLevel": "off",
+            "createdAt": ts, "updatedAt": ts
+        })).unwrap();
+        let mut messages = vec![user_msg("one", "start", ts)];
+        assert!(import_session(&db, &summary, &messages).unwrap());
+        summary.project_path = Some("/other".into());
+        messages.push(user_msg("two", "more", ts));
+        let (changed, id) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed);
+        assert_eq!(id, summary.id);
+        let saved = get_session(&db, &id).unwrap().unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert_eq!(saved.summary.project_path.as_deref(), Some("/fixture"));
+        let mut bad = messages.clone();
+        bad.push(user_msg("three", "must roll back", ts));
+        bad.push(user_msg("two", "duplicate source id", ts));
+        assert!(import_session_target(&db, &summary, &bad).is_err());
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages.len(), 2);
+        assert!(!import_session_target(&db, &summary, &messages).unwrap().0);
+        append_message(&db, &id, &user_msg("local", "Pi only", ts), None).unwrap();
+        assert!(!import_session_target(&db, &summary, &messages).unwrap().0);
+        messages.push(user_msg("three", "Codex only", ts));
+        let (changed, branch) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed);
+        assert_ne!(branch, id);
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages[2].content, "Pi only");
+        let fork = get_session(&db, &branch).unwrap().unwrap();
+        assert_eq!(fork.messages[2].content, "Codex only");
+        assert_eq!(fork.summary.project_path.as_deref(), Some("/fixture"));
+        assert_eq!(import_session_target(&db, &summary, &messages).unwrap(), (false, branch.clone()));
+        messages.push(user_msg("four", "later", ts));
+        assert_eq!(import_session_target(&db, &summary, &messages).unwrap(), (true, branch.clone()));
+        assert_eq!(get_session(&db, &branch).unwrap().unwrap().messages.len(), 4);
+        messages[0].content = "edited".into();
+        let (changed, edited) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed && edited != id && edited != branch);
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages[0].content, "start");
+    }
+
+    #[test]
     fn import_session_is_idempotent_and_preserves_timestamps() {
         let db = test_db();
         let summary = SessionSummary {
@@ -5574,6 +5738,46 @@ mod tests {
             )
             .unwrap();
         assert_eq!(source.as_deref(), Some("claude-code"));
+
+        assert!(delete_session(&db, &summary.id).unwrap());
+        assert!(import_session(&db, &summary, &messages).unwrap());
+        db.conn()
+            .execute("DELETE FROM sessions WHERE id = ?1", params![summary.id])
+            .unwrap();
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 1);
+    }
+
+    #[test]
+    fn codex_import_preserves_display_metadata_and_scopes_message_ids() {
+        let db = test_db();
+        let row: UiMessage = serde_json::from_value(json!({
+            "id": "same-item",
+            "sourceItemId": "same-item",
+            "turnId": "original-turn",
+            "role": "assistant",
+            "content": "Answer",
+            "thinking": "Visible reasoning",
+            "thinkingDisplayOnly": true,
+            "reasoningEffort": "xhigh",
+            "createdAt": "2025-01-01T00:00:01Z",
+        }))
+        .unwrap();
+        for id in ["import-codex-one", "import-codex-two"] {
+            let summary: SessionSummary = serde_json::from_value(json!({
+                "id": id, "title": "Codex", "mode": "agent",
+                "createdAt": "2025-01-01T00:00:00Z", "updatedAt": "2025-01-01T00:00:02Z",
+            }))
+            .unwrap();
+            assert!(import_session(&db, &summary, std::slice::from_ref(&row)).unwrap());
+            let detail = get_session(&db, id).unwrap().unwrap();
+            let message = serde_json::to_value(&detail.messages[0]).unwrap();
+            assert_eq!(message["id"], format!("{id}/same-item"));
+            assert_eq!(message["sourceItemId"], "same-item");
+            assert_eq!(message["turnId"], "original-turn");
+            assert_eq!(message["thinking"], "Visible reasoning");
+            assert_eq!(message["thinkingDisplayOnly"], true);
+            assert_eq!(message["reasoningEffort"], "xhigh");
+        }
     }
 
     #[test]
@@ -5672,6 +5876,10 @@ mod tests {
         .unwrap();
         let tool = UiMessage {
             output_truncated: None,
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             id: "m2".into(),
             role: "tool".into(),
             content: "ok".into(),
@@ -6549,6 +6757,10 @@ mod tests {
         let assistant = UiMessage {
             output_truncated: None,
             id: "assistant-1".into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "assistant".into(),
             content: "final answer".into(),
             command: None,
@@ -6715,6 +6927,10 @@ mod tests {
         let assistant = UiMessage {
             output_truncated: None,
             id: "assistant-search-1".into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "assistant".into(),
             content: "answer with sources".into(),
             command: None,
@@ -6930,6 +7146,144 @@ mod tests {
         assert!(delete_session(&db, &session.id).unwrap());
         assert!(!transcript.exists());
         assert!(!revisions.exists());
+    }
+
+    #[test]
+    fn inflight_recovery_keeps_a_final_transcript_after_an_index_failure() {
+        for indexed in [false, true] {
+            let db = test_db();
+            let session = create_session(&db, None, None, None, None, None).unwrap();
+            let id = &session.id;
+            let draft = streaming_assistant("a1", "partial");
+            if indexed {
+                append_message(&db, id, &draft, None).unwrap();
+            } else {
+                save_inflight_message(&db, id, None, &draft).unwrap();
+            }
+            let mut final_reply = streaming_assistant("a1", "partial and complete");
+            final_reply.status = Some("complete".into());
+            let operation = if indexed { "UPDATE" } else { "INSERT" };
+            db.conn().execute_batch(&format!(
+                "CREATE TRIGGER reject_final BEFORE {operation} ON messages
+                 BEGIN SELECT RAISE(ABORT, 'simulated index failure'); END;"
+            )).unwrap();
+            assert!(append_message(&db, id, &final_reply, None).is_err());
+            db.conn().execute_batch("DROP TRIGGER reject_final").unwrap();
+            // The fast path appends the settled version after a provisional
+            // row. Recovery must leave both physical bytes and logical order intact.
+            let before = transcripts::read_transcript(db.data_dir(), id).unwrap();
+            recover_inflight_message(&db, id, true).unwrap();
+            let physical = transcripts::read_transcript(db.data_dir(), id).unwrap();
+            assert_eq!(physical.len(), before.len());
+            assert_eq!(serde_json::to_value(&physical).unwrap(), serde_json::to_value(before).unwrap());
+            let rows = dedupe_records(physical);
+            assert_eq!(rows.len(), 1);
+            let restored = record_to_ui(rows[0].clone());
+            assert_eq!(restored.content, "partial and complete");
+            assert_eq!(restored.status.as_deref(), Some("complete"));
+            assert_eq!(streaming_flag(&db, "a1"), Some(0));
+            assert!(transcripts::read_inflight(db.data_dir(), id).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn failed_inflight_promotion_keeps_the_checkpoint_and_retries_once() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let id = &session.id;
+        assert!(save_inflight_message(&db, id, None, &streaming_assistant("a1", "reply")).unwrap());
+        db.conn().execute_batch(
+            "CREATE TRIGGER reject_promotion BEFORE INSERT ON messages
+             BEGIN SELECT RAISE(ABORT, 'simulated index failure'); END;"
+        ).unwrap();
+        assert!(recover_inflight_message(&db, id, true).is_err());
+        assert!(transcripts::read_inflight(db.data_dir(), id).unwrap().is_some());
+        db.conn().execute_batch("DROP TRIGGER reject_promotion").unwrap();
+        let recovered = recover_inflight_message(&db, id, true).unwrap().unwrap();
+        assert_eq!(recovered.content, "reply");
+        assert!(transcripts::read_inflight(db.data_dir(), id).unwrap().is_none());
+        assert_eq!(transcripts::read_transcript(db.data_dir(), id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unindexed_append_replay_does_not_duplicate_a_transcript_line() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let id = &session.id;
+        let row = user_msg("m1", "retry", "2025-05-01T00:00:00Z");
+        db.conn().execute_batch(
+            "CREATE TRIGGER reject_insert BEFORE INSERT ON messages
+             BEGIN SELECT RAISE(ABORT, 'simulated index failure'); END;"
+        ).unwrap();
+        assert!(append_message(&db, id, &row, None).is_err());
+        db.conn().execute_batch("DROP TRIGGER reject_insert").unwrap();
+        append_message(&db, id, &row, None).unwrap();
+        assert_eq!(transcripts::read_transcript(db.data_dir(), id).unwrap().len(), 1);
+        assert!(message_indexed(&db, id, "m1").unwrap());
+    }
+
+    #[test]
+    fn deleted_session_rejects_late_outbox_replay_after_restart() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let row = user_msg("m1", "late replay", "2025-05-01T00:00:00Z");
+        append_message(&db, &session.id, &row, None).unwrap();
+        assert!(delete_session(&db, &session.id).unwrap());
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 0);
+        assert!(append_message(&db, &session.id, &row, None).is_err());
+        assert!(!session_exists(&db, &session.id).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_deleted_transcript_is_not_restored_on_recovery() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let row = user_msg("m1", "deleted history", "2025-05-01T00:00:00Z");
+        append_message(&db, &session.id, &row, None).unwrap();
+        let transcript = transcripts::transcript_path(db.data_dir(), &session.id).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE
+            .open(&transcript)
+            .unwrap();
+
+        assert!(delete_session(&db, &session.id).unwrap());
+        assert!(transcript.exists(), "Windows must keep the locked file");
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 0);
+        assert!(get_session(&db, &session.id).unwrap().is_none());
+        drop(lock);
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 0);
+        assert!(!transcript.exists());
+    }
+
+    #[test]
+    fn a_failed_index_commit_leaves_the_previous_transcript() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let original = user_msg("m1", "original history", "2025-05-01T00:00:00Z");
+        append_message(&db, &session.id, &original, None).unwrap();
+        let transcript = transcripts::transcript_path(db.data_dir(), &session.id).unwrap();
+        let before = std::fs::read(&transcript).unwrap();
+        db.conn().execute_batch(
+            "CREATE TABLE commit_guard (
+                session_id TEXT NOT NULL REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED
+             );
+             CREATE TRIGGER reject_transcript_commit AFTER UPDATE OF last_seq ON sessions
+             BEGIN
+                INSERT INTO commit_guard VALUES ('missing-session');
+             END;",
+        ).unwrap();
+
+        let replacement = user_msg("m2", "replacement", "2025-05-01T00:00:01Z");
+        assert!(replace_messages(&db, &session.id, &[replacement]).is_err());
+        assert_eq!(std::fs::read(transcript).unwrap(), before);
+        assert_eq!(
+            get_session(&db, &session.id).unwrap().unwrap().messages[0].id,
+            original.id
+        );
     }
 
     #[test]

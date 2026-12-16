@@ -1,13 +1,12 @@
 import { app, BrowserWindow, dialog } from "electron";
 import { mkdirSync, existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { catalogs, resolveLocale } from "@pi-desktop/i18n";
 import type { StorageProgress } from "@pi-desktop/shared";
 import { resolveHostBinary } from "../host-process";
-import { clearCaches, migrateFiles, removeBackups } from "./files";
+import { clearCaches, migrateFiles, recordStorageBackup, removeBackups } from "./files";
 import { readStoragePreferences, STORAGE_PREFERENCE_FILE, writeStoragePreferences, type StoragePreferences } from "./preferences";
 import { recoverMissingDefaultStorage, sameStorageRoots } from "./startup-recovery";
 
@@ -97,19 +96,18 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
   try {
     if (job.kind === "migrate") {
       if (!job.target) throw new Error("Missing migration destination.");
+      const backup = await recordStorageBackup(preferences.roots);
       const next = await migrateFiles({ source: preferences.roots, target: job.target, anchor, id: job.id, progress: report,
         relocate: async (oldRoot, newRoot) => {
           await promisify(execFile)(resolveHostBinary(), ["--relocate-data", oldRoot, newRoot], { timeout: 30 * 60_000, maxBuffer: 1024 * 1024 });
         } });
       writeStoragePreferences(file, { version: 1, roots: next,
-        backups: [...preferences.backups, {
-          data: existsSync(preferences.roots.data) ? await realpath(preferences.roots.data) : preferences.roots.data,
-          browser: await realpath(preferences.roots.browser),
-        }] });
+        backups: [...preferences.backups, backup] });
     } else {
       report({ stage: "cleaning", completedBytes: 0, totalBytes: 0, completedFiles: 0, totalFiles: 0 });
       if (job.kind === "cache") await clearCaches(preferences.roots);
-      else await removeBackups(preferences.backups, preferences.roots, anchor);
+      else if (job.kind === "backup") await removeBackups(preferences.backups, preferences.roots, anchor);
+      else throw new Error("Invalid pending storage operation.");
       writeStoragePreferences(file, { ...preferences, pending: undefined, lastError: undefined,
         backups: job.kind === "backup" ? [] : preferences.backups });
     }

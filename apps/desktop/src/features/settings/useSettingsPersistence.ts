@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppSettings } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { persistAppSettings, type SettingsEdit } from "../../lib/persist-app-settings";
 import { useAppStore } from "../../stores/app-store";
 
 /**
@@ -34,14 +34,12 @@ export function useSettingsPersistence() {
   }, [settings, recoverSettings]);
 
   const saveSettings = useCallback(
-    async (patch: Partial<AppSettings>) => {
-      if (!settings) return;
-      const nextSettings = { ...settings, ...patch };
-      await api.setSettings(nextSettings);
-      useAppStore.setState({ settings: nextSettings });
+    async (patch: SettingsEdit) => {
+      if (!useAppStore.getState().settings) return;
+      await persistAppSettings(patch);
       await refreshProviders();
     },
-    [settings, refreshProviders],
+    [refreshProviders],
   );
 
   return {

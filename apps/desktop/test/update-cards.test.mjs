@@ -20,6 +20,16 @@ function stack(id, count = 3) {
 /** The newest release this build ships. */
 const newest = content.RELEASE_UPDATE_CARDS[0];
 
+test("Russian release cards retain each action and preview from the English release", () => {
+  const release = { id: "0.25.0-beta.3" };
+  const en = content.resolveUpdateCards(release, "en").copy;
+  const ru = content.resolveUpdateCards(release, "ru-RU").copy;
+  const routes = ({ cards }) => cards.map(({ id, preview, action }) => [id, preview, action?.target]);
+  assert.deepEqual(routes(ru), routes(en));
+  for (const card of ru.cards) assert.match(card.title, /[а-яё]/i);
+  assert.match(ru.preview.composer.running, /[а-яё]/i);
+});
+
 test("the rail walks forward and only the last card offers Close", () => {
   const first = model.updateCardNav(0, 3);
   assert.deepEqual(
@@ -311,7 +321,7 @@ test("cards that carry switches write the real settings", async () => {
 });
 
 test("no locale exposes retired presentation or scheduling controls", async () => {
-  const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "pt-BR", "tr"];
+  const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "pt-BR", "tr", "ru"];
   for (const locale of locales) {
     const catalog = await read(`../../../packages/i18n/src/locales/${locale}/index.ts`);
     assert.doesNotMatch(catalog, /sidebarRecentSessionsFoldable|sidebarRunningRail|radialMenu|autoCollapseSettledGroups|smoothStreaming|transcriptDisplayModeFlat|scheduledTasksDesc/, locale);

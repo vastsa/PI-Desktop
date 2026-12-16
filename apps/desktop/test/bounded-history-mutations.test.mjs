@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -77,7 +78,7 @@ for (const outcome of ["success", "exception", "reply_started"]) {
   });
 }
 const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
-  electron: { shell: {} }, "node:fs": fs, "node:path": path, "@pi-desktop/shared": { ErrorCodes, IPC }, "../importers": {}, "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {}, "../services/session-search": {},
+  electron: { shell: {} }, "node:fs": fs, "node:path": path, "@pi-desktop/shared": { ErrorCodes, IPC }, ...sessionImportDependencies, "../importers": {}, "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {}, "../services/session-search": {},
 });
 function ipcHarness(pending = false, result = { ok: true }) {
   const handlers = new Map(); const events = [];
@@ -180,6 +181,7 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
       assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));
       return { ok: true, data: await ipc.invoke(key, input) };
     } } }, "@pi-desktop/shared": shared, "@pi-desktop/shared/protocol": shared,
+    "../shared/renderer-health": load("../electron/shared/renderer-health.ts", {}),
     // Boot-animation descriptor decoding (D679); no argument, nothing to read.
     "@pi-desktop/shared/startup-animation": { decodeStartupAnimationArgument: () => null },
   });

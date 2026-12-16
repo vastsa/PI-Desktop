@@ -151,6 +151,7 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
     "ko",
     "pt-BR",
     "pt_BR",
+    "ru",
   ]);
   assert.ok(packageJson.build.files.includes("!**/*.map"));
   assert.ok(
@@ -193,6 +194,7 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
   // sidecar.js loads in packaged installs (issue #507). Contract tests live
   // in agent-runtime-bundle-package.test.mjs.
   assert.deepEqual(packageJson.build.extraResources, [
+    { from: "../../LICENSE", to: "licenses/PI-Desktop.txt" },
     {
       from: "build/tray-icon.png",
       to: "tray-icon.png",
@@ -223,6 +225,11 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
       to: "models.dev",
     },
   ]);
+  for (const script of ["install-verified-update.ps1", "Import-CodexChats.ps1"]) {
+    assert.ok(packageJson.build.win.extraResources.some(
+      ({ from, to }) => from === "resources/" + script && to === script,
+    ));
+  }
   assert.doesNotMatch(JSON.stringify(packageJson.build), /node-pty/);
 });
 

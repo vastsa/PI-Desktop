@@ -39,6 +39,8 @@ mod plugin_reviews_rpc_tests;
 #[cfg(test)]
 mod review_rpc_tests;
 #[cfg(test)]
+mod settings_defaults_tests;
+#[cfg(test)]
 mod turn_permission_tests;
 #[cfg(test)]
 mod visualization_tests;
@@ -996,23 +998,32 @@ fn normalize_settings_value(mut value: Value) -> Value {
     value
 }
 
-fn merge_settings_value(stored: Option<Value>, incoming: Value) -> Value {
+fn resolve_settings_value(stored: Option<Value>, incoming: Value) -> Value {
     let Value::Object(incoming) = incoming else {
         return incoming;
     };
-    let mut merged = match stored {
-        Some(Value::Object(object)) => object,
-        _ => serde_json::Map::new(),
-    };
+    // The normalizer supplies the shell and paste threshold defaults.
+    let mut merged = serde_json::Map::from_iter([
+        ("defaultMode".into(), json!("agent")),
+        ("theme".into(), json!("dark")),
+        ("enterToSend".into(), json!(true)),
+        (
+            "contextCompaction".into(),
+            json!({"enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000}),
+        ),
+        ("onboardingDismissed".into(), json!(false)),
+    ]);
+    if let Some(Value::Object(stored)) = stored {
+        merged.extend(stored);
+    }
     merged.extend(incoming);
-    Value::Object(merged)
+    normalize_settings_value(Value::Object(merged))
 }
 
 /// Drop image-generation bindings whose provider row is gone.
 ///
-/// `settings.set` merges into the stored object and the shell writes whole
-/// snapshots back, so deleting a provider row used to leave `imageGeneration`
-/// naming an id that no longer resolves. Every `GenerateImages` call then
+/// Deleting a provider row used to leave `imageGeneration` naming an id that
+/// no longer resolves. Every `GenerateImages` call then
 /// answered `IMAGE_MODEL_UNAVAILABLE`, and once the candidate list was empty
 /// the settings row that owns the default hid itself, so the binding could
 /// neither run nor be repaired from the UI. A binding that cannot resolve is
@@ -2457,21 +2468,7 @@ async fn handle_request(
                 .db
                 .get_setting("app")
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut settings = normalize_settings_value(stored.unwrap_or_else(|| {
-                json!({
-                    "defaultMode": "agent",
-                    "defaultCommandShell": tools::shell::default_shell_id(),
-                    "theme": "dark",
-                    "enterToSend": true,
-                    "largePasteThreshold": DEFAULT_LARGE_PASTE_THRESHOLD,
-                    "contextCompaction": {
-                        "enabled": true,
-                        "reserveTokens": 16384,
-                        "keepRecentTokens": 20000
-                    },
-                    "onboardingDismissed": false
-                })
-            }));
+            let mut settings = resolve_settings_value(stored, json!({}));
             // Repair on read: a binding whose provider row is already gone —
             // deleted by a build that did not prune, an uninstalled plugin, or
             // synced bundle — is dropped here and the store is corrected, so
@@ -2498,7 +2495,7 @@ async fn handle_request(
             {
                 gate_default_command_shell_setting(&st)?;
             }
-            let mut settings = normalize_settings_value(merge_settings_value(stored, params));
+            let mut settings = resolve_settings_value(stored, params);
             prune_unresolvable_image_bindings(&st.db, &mut settings)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             st.db
@@ -3280,9 +3277,9 @@ async fn handle_request(
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let imported = sessions::import_session(&st.db, &summary, &messages)
+            let (imported, session_id) = sessions::import_session_target(&st.db, &summary, &messages)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true, "imported": imported, "skipped": !imported }))
+            Ok(json!({ "ok": true, "imported": imported, "skipped": !imported, "sessionId": session_id }))
         }
 
         // Plugin sessions are a separate host-owned domain. Electron main is
@@ -6494,7 +6491,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             workspace["workspace"]["path"],
-            json!(crate::db::canonical_project_path(&new.to_string_lossy()).unwrap())
+            json!(crate::workspace::simple_canonicalize(&new).unwrap())
         );
     }
 
@@ -6526,6 +6523,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
+        let old_workspace = crate::workspace::simple_canonicalize(&old).unwrap();
         {
             let st = state.lock().await;
             crate::sessions::create_session(
@@ -6539,7 +6537,7 @@ mod tests {
             .unwrap();
         }
         fs::rename(&old, &new).unwrap();
-        let new_path = crate::db::canonical_project_path(&new.to_string_lossy()).unwrap();
+        let new_workspace = crate::workspace::simple_canonicalize(&new).unwrap();
 
         send(
             "project.group.update",
@@ -6552,7 +6550,7 @@ mod tests {
         )
         .await;
         let workspace = send("workspace.get", json!({})).await;
-        assert_eq!(workspace["workspace"]["path"], json!(old_path));
+        assert_eq!(workspace["workspace"]["path"], json!(old_workspace));
 
         send(
             "project.group.update",
@@ -6565,7 +6563,7 @@ mod tests {
         )
         .await;
         let workspace = send("workspace.get", json!({})).await;
-        assert_eq!(workspace["workspace"]["path"], json!(new_path));
+        assert_eq!(workspace["workspace"]["path"], json!(new_workspace));
     }
 
     #[tokio::test]

@@ -13,6 +13,7 @@ import { SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { resolveSessionAutoArchiveDays, SESSION_AUTO_ARCHIVE_DAYS } from "../../../lib/session-auto-archive";
 import { ComputerUseSettings } from "../computer-use/ComputerUseSettings";
+import type { SettingsEdit } from "../../../lib/persist-app-settings";
 import { CommandShellRow, SettingsCard, SettingsRow } from "../primitives";
 
 export function AgentBehaviorSettings({
@@ -20,7 +21,7 @@ export function AgentBehaviorSettings({
   saveSettings,
 }: {
   settings: AppSettings;
-  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  saveSettings: (patch: SettingsEdit) => Promise<void>;
 }) {
   const { t } = useTranslation();
   return (

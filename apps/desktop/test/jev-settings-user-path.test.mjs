@@ -59,7 +59,7 @@ window.piDesktop = {
         savedKey = undefined;
         return { ok: true, data: undefined };
       case "pi-desktop/settings/set":
-        savedSettings = input;
+        savedSettings = { ...savedSettings, ...input };
         useAppStore.setState({ settings: savedSettings });
         return { ok: true, data: undefined };
       default:

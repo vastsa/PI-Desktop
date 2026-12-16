@@ -1,0 +1,653 @@
+diff --git a/views-src/src/components/EditorPane.tsx b/views-src/src/components/EditorPane.tsx
+--- a/views-src/src/components/EditorPane.tsx
++++ b/views-src/src/components/EditorPane.tsx
+@@ -2,7 +2,7 @@
+ import { useEffect, useCallback, useLayoutEffect, useRef, useState } from "react";
+ import { createEditor, type EditorHandle, type TabEditorSnapshot } from "../lib/editor";
+ import type { Base } from "../lib/appearance";
+-import type { T } from "../i18n";
++import type { Locale, T } from "../i18n";
+ import { baseNameOf, formatSize, formatTime } from "../lib/format";
+ import { MarkdownPreview } from "../lib/markdown";
+ import { csvDelimiterOf, isWorkbook, type ViewerView } from "../lib/viewers";
+@@ -26,7 +26,7 @@
+   restore?: TabEditorSnapshot;
+   position?: { path: string; loadToken: number; generation: number; line: number; column?: number } | null;
+   base: Base;
+-  locale: "en" | "zh";
++  locale: Locale;
+   dirty: boolean;
+   saving: boolean;
+   /** 当前文件可用的视图模式（源码 / Markdown / 表格 / 树）；纯文本为 null。 */
+diff --git a/views-src/src/components/GitHistory.tsx b/views-src/src/components/GitHistory.tsx
+--- a/views-src/src/components/GitHistory.tsx
++++ b/views-src/src/components/GitHistory.tsx
+@@ -32,19 +32,19 @@
+ }
+ 
+ export function historyFailure(error: Failure, locale: Locale): string {
+-  const zh = locale === "zh";
++  const t = makeT(locale);
+   switch (error.code) {
+-    case "GIT_REPO_ROOT": case "GIT_LAYOUT": return zh ? "请选择本地普通 Git 仓库的根目录。" : "Select the root of an ordinary local Git repository.";
+-    case "GIT_BRANCH": return zh ? "请先切换到本地分支。" : "Check out a local branch to view its history.";
+-    case "GIT_LIMIT": return zh ? "仓库超过预览限制，请直接使用 Git 查看。" : "History exceeds the preview limits. Inspect it in Git.";
+-    case "GIT_COMMIT": case "GIT_STALE": case "WORKSPACE_CHANGED": return zh ? "项目或分支已变化；请刷新并重新选择提交。" : "The folder or branch changed. Refresh and select a commit again.";
+-    default: return zh ? "无法读取 Git 历史记录，请刷新或直接使用 Git 查看。" : "Git history could not be read. Refresh or inspect the repository in Git.";
++    case "GIT_REPO_ROOT": case "GIT_LAYOUT": return t("scmSelectRoot");
++    case "GIT_BRANCH": return t("scmHistoryBranch");
++    case "GIT_LIMIT": return t("scmHistoryLimit");
++    case "GIT_COMMIT": case "GIT_STALE": case "WORKSPACE_CHANGED": return t("scmHistoryStale");
++    default: return t("scmHistoryError");
+   }
+ }
+ 
+ function dateLabel(date: string, locale: Locale) {
+   const value = new Date(date);
+-  return Number.isFinite(value.getTime()) ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en") : date;
++  return Number.isFinite(value.getTime()) ? value.toLocaleString(locale === "zh" ? "zh-CN" : locale) : date;
+ }
+ 
+ /**
+@@ -55,7 +55,6 @@
+  */
+ export function GitHistoryList({ workspacePath, rootPath, projectId, locale, onInspect, inspected, version }: HistoryProps) {
+   const t = makeT(locale);
+-  const zh = locale === "zh";
+   const { data, error, refresh } = useHistoryRequest<History>("fm.git.history", { workspacePath, rootPath, projectId }, version);
+   return <>
+     <div className="scm-actions">
+@@ -66,11 +65,11 @@
+       <ul className="scm-commits">{data.commits.map(c => (
+         <li key={c.oid}>
+           <button type="button" className="scm-commit" data-selected={inspected?.oid === c.oid}
+-            title={`${c.subject || (zh ? "（无标题）" : "(no subject)")}\n${c.author} · ${dateLabel(c.date, locale)}\n${c.oid}`}
++            title={`${c.subject || (t("scmNoSubject"))}\n${c.author} · ${dateLabel(c.date, locale)}\n${c.oid}`}
+             onClick={() => onInspect(c)}>
+             <span className="scm-commit-pip" aria-hidden="true"><HistoryMark name="commitDot" /></span>
+             <span className="scm-commit-text">
+-              <span className="scm-commit-subject">{c.subject || (zh ? "（无标题）" : "(no subject)")}</span>
++              <span className="scm-commit-subject">{c.subject || (t("scmNoSubject"))}</span>
+               <span className="scm-commit-meta"><code>{c.oid.slice(0, 7)}</code><span>{c.author}</span><span>{dateLabel(c.date, locale)}</span></span>
+             </span>
+           </button>
+@@ -93,7 +92,6 @@
+ function Commit({ workspacePath, rootPath, projectId, locale, oid }: DetailProps) {
+   const [path, selectPath] = useState<string>();
+   const [copied, setCopied] = useState(false);
+-  const zh = locale === "zh";
+   const t = makeT(locale);
+   const { data, error, refresh } = useHistoryRequest<Detail>("fm.git.commitDetail", { workspacePath, rootPath, projectId, oid, path });
+   if (error) return <div className="scm-guide"><p role="alert">{historyFailure(error, locale)}</p><button type="button" className="scm-primary" onClick={refresh}>{t("refresh")}</button></div>;
+@@ -105,7 +103,7 @@
+   return <article className="scm-commit-view" aria-label={t("commitDetail")}>
+     <header className="scm-commit-head">
+       <div className="scm-commit-title">
+-        <h2>{commit.subject || (zh ? "（无标题）" : "(no subject)")}</h2>
++        <h2>{commit.subject || (t("scmNoSubject"))}</h2>
+         <span className="scm-commit-meta">
+           <span>{commit.author}</span>
+           <time dateTime={commit.date}>{dateLabel(commit.date, locale)}</time>
+@@ -131,7 +129,7 @@
+       </nav>
+       <div className="scm-commit-patch">
+         {patch?.kind === "text" ? <>
+-          <pre tabIndex={0} aria-label={zh ? "文件差异" : "File diff"}>{patch.text}</pre>
++          <pre tabIndex={0} aria-label={t("scmFileDiff")}>{patch.text}</pre>
+           {patch.truncated && <p className="scm-note">{t("diffPreviewTruncated")}</p>}
+         </> : patch ? <p className="scm-note">{({
+           binary: t("binaryNoDiff"),
+diff --git a/views-src/src/components/PdfSidebar.tsx b/views-src/src/components/PdfSidebar.tsx
+--- a/views-src/src/components/PdfSidebar.tsx
++++ b/views-src/src/components/PdfSidebar.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef, useState } from "react";
+ import { AnnotationMode, PDFDateString, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
+-import type { CopyKey, T } from "../i18n";
++import type { Locale, CopyKey, T } from "../i18n";
+ import { formatSize } from "../lib/format";
+ import { Skeleton } from "./Skeleton";
+ 
+@@ -11,7 +11,7 @@
+   pdf: PDFDocumentProxy;
+   name: string;
+   size: number;
+-  locale: "en" | "zh";
++  locale: Locale;
+   page: number;
+   labels: string[] | null;
+   tab: PdfSidebarTab;
+@@ -178,7 +178,7 @@
+ }
+ 
+ function DocumentInfo({ metadata, failed, pdf, name, size, locale, t }: {
+-  metadata: Metadata | null; failed: boolean; pdf: PDFDocumentProxy; name: string; size: number; locale: "en" | "zh"; t: T;
++  metadata: Metadata | null; failed: boolean; pdf: PDFDocumentProxy; name: string; size: number; locale: Locale; t: T;
+ }) {
+   const info = (metadata?.info ?? {}) as Record<string, unknown>;
+   const text = (key: string, xmp?: string) => {
+@@ -190,7 +190,7 @@
+     const value = info[key];
+     if (typeof value !== "string") return "—";
+     const parsed = PDFDateString.toDateObject(value);
+-    return parsed ? parsed.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : value;
++    return parsed ? parsed.toLocaleString(locale === "zh" ? "zh-CN" : locale === "ru" ? "ru-RU" : "en-US") : value;
+   };
+   const rows: [CopyKey, string | number][] = [
+     ["pdfFileName", name], ["pdfFileSize", formatSize(size)], ["pdfPageTotal", pdf.numPages],
+diff --git a/views-src/src/components/PdfView.tsx b/views-src/src/components/PdfView.tsx
+--- a/views-src/src/components/PdfView.tsx
++++ b/views-src/src/components/PdfView.tsx
+@@ -1,6 +1,6 @@
+ import { useCallback, useEffect, useId, useRef, useState } from "react";
+ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+-import type { T } from "../i18n";
++import type { Locale, T } from "../i18n";
+ import { createPdfSession } from "../lib/pdf";
+ import { clampPdfZoom, createDocumentViewer, MAX_PDF_ZOOM, MIN_PDF_ZOOM, type DocumentViewer, type PdfFindState, type PdfSpread } from "../lib/pdfViewer";
+ import { DEFAULT_PDF_SEARCH_OPTIONS, type PdfSearchOptions } from "../lib/pdfSearch";
+@@ -8,7 +8,7 @@
+ import { Skeleton } from "./Skeleton";
+ import "../styles/pdf.css";
+ 
+-type Props = { src: string; name: string; size: number; locale: "en" | "zh"; t: T };
++type Props = { src: string; name: string; size: number; locale: Locale; t: T };
+ type PdfError = "failed" | "encrypted" | null;
+ 
+ /** Continuous PDF.js viewer with a document-scoped worker and optional sidebar. */
+diff --git a/views-src/src/i18n.ts b/views-src/src/i18n.ts
+--- a/views-src/src/i18n.ts
++++ b/views-src/src/i18n.ts
+@@ -3,12 +3,19 @@
+  * 带占位符的 t()，语言跟随 app.getAppearance().locale。
+  */
+ 
+-export type Locale = "en" | "zh";
++export type Locale = "en" | "zh" | "ru";
+ 
+ /** 导出：verify-git.mjs 要断言中英两套文案键一一对齐（少一个中文键，界面上会突然
+  *  冒出一句英文，而 tsc 抓不到）。 */
+ export const COPY_TABLES = {
+   en: {
++    scmSelectRoot: "Select the root of an ordinary local Git repository.",
++    scmHistoryBranch: "Check out a local branch to view its history.",
++    scmHistoryLimit: "History exceeds the preview limits. Inspect it in Git.",
++    scmHistoryStale: "The folder or branch changed. Refresh and select a commit again.",
++    scmHistoryError: "Git history could not be read. Refresh or inspect the repository in Git.",
++    scmNoSubject: "(no subject)",
++    scmFileDiff: "File diff",
+     title: "File Manager",
+     expandAll: "Expand all", collapseAll: "Collapse all",
+     indexTab: "Staged", workingTab: "Changes", closeChanges: "Close changes tab",
+@@ -382,6 +389,13 @@
+     diffScope: "Diff scope",
+   },
+   zh: {
++    scmSelectRoot: "请选择本地普通 Git 仓库的根目录。",
++    scmHistoryBranch: "请先切换到本地分支。",
++    scmHistoryLimit: "仓库超过预览限制，请直接使用 Git 查看。",
++    scmHistoryStale: "项目或分支已变化；请刷新并重新选择提交。",
++    scmHistoryError: "无法读取 Git 历史记录，请刷新或直接使用 Git 查看。",
++    scmNoSubject: "（无标题）",
++    scmFileDiff: "文件差异",
+     title: "文件管理器",
+     expandAll: "全部展开", collapseAll: "全部收起",
+     indexTab: "暂存区", workingTab: "工作区", closeChanges: "关闭差异标签",
+@@ -751,6 +765,387 @@
+     gitPanelLimit: "此仓库超过面板限制，请直接使用 Git。",
+     diffScope: "差异范围",
+   },
++  ru: {
++    errHostLocation: "Неверное расположение файла или неподдерживаемая версия.",
++    viewFiles: "Проводник",
++    viewSearch: "Поиск",
++    viewGit: "Контроль версий",
++    explorer: "Проводник",
++    sourceControl: "Контроль версий",
++    commitHistory: "История",
++    toggleSidebar: "Показать или скрыть боковую панель",
++    sidebarWidth: "Изменить ширину боковой панели",
++    noRemote: "Нет удалённого репозитория",
++    syncAhead: "К отправке — {count}",
++    syncBehind: "К получению — {count}",
++    syncCurrent: "Изменений нет",
++    statusWatching: "Отслеживание включено",
++    statusNotWatching: "Отслеживание выключено",
++    statusBranch: "Текущая ветка",
++    stage: "Подготовить",
++    unstage: "Отменить подготовку",
++    stageAllTitle: "Подготовить всё",
++    unstageAllTitle: "Отменить подготовку всех файлов",
++    stagedChanges: "Подготовленные изменения",
++    workingTreeChanges: "Изменения",
++    untrackedFiles: "Неотслеживаемые файлы",
++    workingTreeClean: "В рабочей копии нет изменений.",
++    commitMessage: "Сообщение коммита",
++    commitMessageHint: "Введи сообщение коммита",
++    commitOnBranch: "Коммит в {branch} · подготовлено {count}",
++    committedLocally: "Локальный коммит создан.",
++    gitOperationDone: "Операция Git завершена.",
++    indexBlocked: "В индексе есть защищённые или неподдерживаемые изменения. Проверь их и отмени подготовку в Git.",
++    hiddenPaths: "Защищённые и неподдерживаемые пути скрыты.",
++    initializeRepo: "Создать репозиторий",
++    initializeHelp: "Создать локальный репозиторий в этой папке. Файлы останутся без изменений, коммит и отправка не выполняются.",
++    gitMissing: "Git не установлен",
++    gitMissingHelp: "Установи Git, перезапусти приложение и обнови список.",
++    startTracking: "Начать отслеживать эту папку",
++    historyEmpty: "В этой ветке ещё нет коммитов.",
++    historyFooter: "Текущая ветка · последние 50 коммитов",
++    branchesEmpty: "Нет данных о ветках.",
++    currentBranch: "текущая",
++    diffScopeWorktree: "Неподготовленные",
++    diffScopeStaged: "Подготовленные",
++    diffAgainstIndex: "Индекс → диск",
++    diffAgainstHead: "HEAD → индекс",
++    copySha: "Скопировать SHA коммита",
++    commitFilesTitle: "Файлы в коммите",
++    compareWithParent: "Сравнение с родительским коммитом {parent}",
++    initialCommit: "Первый коммит",
++    noFileChanges: "Нет изменений для просмотра.",
++    commitDetail: "Сведения о коммите",
++    changedFile: "Изменённый файл",
++    diffOmitted: "Защищённые и неподдерживаемые пути, а также пути сверх лимита скрыты.",
++    diffPreviewTruncated: "Показана только часть изменений.",
++    noTextDiff: "Нет текстовых изменений для просмотра.",
++    binaryNoDiff: "Двоичный файл без текстового сравнения.",
++    fileOverDiffLimit: "Файл превышает лимит для сравнения.",
++    modeOnlyChange: "Изменился только режим файла.",
++    goToFile: "Показать в проводнике",
++    emptyWorkspaceTitle: "Нет открытых файлов",
++    emptyWorkspaceCopy: "Выбери файл в проводнике или нажми Ctrl+Shift+G для просмотра изменений.",
++    shortcutsTitle: "Сочетания клавиш",
++    shortcutsCopy: "Ctrl+Shift+E Проводник · Ctrl+Shift+F Поиск · Ctrl+Shift+G Контроль версий · Ctrl+S Сохранить · Ctrl+W Закрыть вкладку",
++    previewBadge: "Предпросмотр",
++    closeTab: "Закрыть вкладку",
++    filterPlaceholder: "Фильтр загруженных файлов…",
++    filterFiles: "Фильтр файлов",
++    filterEmpty: "Среди загруженных файлов совпадений нет.",
++    wrapOn: "Включить перенос строк",
++    wrapOff: "Выключить перенос строк",
++    themeLight: "Светлая тема",
++    themeDark: "Тёмная тема",
++    workbenchViews: "Разделы боковой панели",
++    searchResultsCount: "Найдено — {count}",
++    statusPosition: "Стр. {line}, столб. {column}",
++    statusPolling: "Проверка файлов",
++    statusSource: "Исходный текст",
++    statusMedia: "Медиа",
++    statusImage: "Изображение",
++    statusBinary: "Двоичный файл",
++    gitBranches: "Ветки",
++    gitBranchesTruncated: "Показаны первые 100 локальных веток.",
++    gitBranchInTerminal: "Для переключения веток используй Git в терминале.",
++    gitPull: "Получить и объединить",
++    gitPullRebase: "Получить и перебазировать",
++    gitPush: "Отправить",
++    gitPushTo: "Отправить в…",
++    gitFetch: "Получить",
++    gitFetchFrom: "Получить из…",
++    gitForcePush: "Принудительно отправить с проверкой версии…",
++    gitRemoteActions: "Действия с удалённым репозиторием",
++    gitRemote: "Удалённый репозиторий",
++    gitForceWarning: "История на сервере будет переписана. Git отменит операцию, если удалённая ветка изменилась после получения данных.",
++    gitBusyStatus: "Выполняется операция Git…",
++    gitBatchActions: "Групповая подготовка",
++    gitCommit: "Создать коммит",
++    gitCommitStaged: "Создать коммит из подготовленных изменений ({count})",
++    gitRootRequired: "Чтобы управлять изменениями, открой корень репозитория.",
++    gitRemoteConfig: "Настройки удалённого репозитория не поддерживаются. Для синхронизации используй Git напрямую.",
++    gitStale: "Проект, ветка или индекс изменились. Обнови данные и проверь ещё раз.",
++    gitFilter: "Файлы с пользовательскими фильтрами подготовь в Git.",
++    gitLayout: "Для такой структуры репозитория используй Git напрямую.",
++    gitMessageLimit: "Сообщение коммита должно занимать не больше 4096 байт.",
++    gitBranchRequired: "Перед коммитом переключись на локальную ветку.",
++    gitInProgress: "Заверши текущую операцию Git, затем создай коммит.",
++    gitBusy: "Выполняется операция Git. Обнови данные и повтори попытку.",
++    gitNothingToStage: "Нет подходящих файлов для этой операции.",
++    gitPanelLimit: "Репозиторий превышает лимиты панели. Используй Git напрямую.",
++    diffScope: "Область сравнения",
++    title: "Файловый менеджер",
++    expandAll: "Развернуть всё",
++    collapseAll: "Свернуть всё",
++    indexTab: "В индексе",
++    workingTab: "Изменения",
++    closeChanges: "Закрыть вкладку изменений",
++    openDocuments: "Открытые документы",
++    closeDirtyFile: "Сохранить изменения в файле {name} перед закрытием?",
++    dropAtRoot: "Перетащите сюда, чтобы переместить в корень проекта",
++    autoOn: "Автообновление включено",
++    autoOff: "Автообновление выключено",
++    watchFallback: "События файловой системы недоступны. Открытые папки будут проверяться периодически.",
++    gitChangesPanel: "Изменения Git",
++    projectFiles: "Файлы проекта",
++    noWorkspaceTitle: "Проект не открыт",
++    noWorkspaceCopy: "Выберите проект на боковой панели и вернитесь к его файлам.",
++    noWorkspace: "Сначала откройте проект.",
++    empty: "Эта папка пуста.",
++    emptyProject: "В проекте нет доступных для чтения файлов.",
++    loading: "Загрузка…",
++    refreshing: "Обновление…",
++    refresh: "Обновить",
++    retry: "Повторить",
++    error: "Не удалось загрузить папку.",
++    filter: "Фильтр загруженных файлов",
++    newFile: "Новый файл",
++    newFolder: "Новая папка",
++    rename: "Переименовать",
++    move: "Переместить…",
++    showIgnored: "Показать игнорируемые",
++    hideIgnored: "Скрыть игнорируемые",
++    ignoredBadge: "Игнорируется по .gitignore",
++    ignoredHidden: "Некоторые элементы скрыты правилами игнорирования",
++    search: "Найти файлы",
++    searchPlaceholder: "Поиск по имени файла…",
++    searchEmpty: "Совпадений нет.",
++    searchHint: "Введите запрос для поиска по всему проекту.",
++    searchScanning: "Поиск…",
++    clear: "Очистить",
++    save: "Сохранить",
++    saving: "Сохранение…",
++    saved: "Сохранено",
++    dirty: "Несохранённые изменения",
++    editMode: "Редактирование",
++    previewMode: "Предпросмотр",
++    preview: "Предпросмотр",
++    linkHint: "Ссылка не открыта: {url}",
++    reload: "Перечитать с диска",
++    close: "Закрыть",
++    open: "Открыть",
++    cancel: "Отмена",
++    confirm: "Подтвердить",
++    create: "Создать",
++    overwrite: "Перезаписать",
++    discard: "Отбросить",
++    readOnly: "только чтение",
++    remoteReadOnly: "Удалённый проект · Только просмотр папок, текста и изображений",
++    remoteUpgrade: "Обновите PI-Desktop и pi-host, чтобы просматривать удалённые файлы.",
++    workspaceChanged: "Проект изменился. Снова откройте файл в текущем проекте.",
++    binary: "Двоичный файл (zip, apk, exe и другие форматы). Предпросмотр недоступен.",
++    tooLarge: "Этот файл слишком большой для просмотра.",
++    limitHint: "предел {limit}",
++    viewMode: "Просмотр",
++    tableMode: "Таблица",
++    xlsxTruncated: "Предпросмотр ограничен: листов — {sheets}, строк — {rows}, столбцов — {cols}.",
++    xlsxIncomplete: "Часть книги не удалось прочитать. Отсутствует часть листа или превышен лимит размера. Показаны доступные данные.",
++    treeMode: "Дерево",
++    imageFit: "Вписать в окно",
++    imageActual: "Исходный размер",
++    imageReset: "Сбросить масштаб",
++    imageFailed: "Не удалось показать изображение.",
++    mediaFailed: "Не удалось воспроизвести файл. Возможно, этот кодек или контейнер не поддерживается.",
++    pdfPreview: "Предпросмотр PDF",
++    pdfLoading: "Загрузка PDF…",
++    pdfRendering: "Подготовка страницы…",
++    pdfFailed: "Не удалось показать PDF. Файл может быть повреждён или иметь неподдерживаемый формат.",
++    pdfEncrypted: "Для этого PDF нужен пароль. Откройте его в приложении по умолчанию.",
++    pdfPage: "Номер страницы",
++    pdfZoomIn: "Увеличить",
++    pdfZoomOut: "Уменьшить",
++    pdfFitWidth: "По ширине",
++    pdfActual: "100%",
++    pdfSearch: "Поиск в PDF",
++    pdfSearchPlaceholder: "Найти в PDF…",
++    pdfSearchPrevious: "Предыдущее совпадение",
++    pdfSearchNext: "Следующее совпадение",
++    pdfSearchClose: "Закрыть поиск по PDF",
++    pdfSearchCount: "{current} из {total}",
++    pdfSearchSearching: "Поиск…",
++    pdfSearchNoMatches: "Совпадений нет",
++    pdfSearchCaseSensitive: "Учитывать регистр",
++    pdfSearchWholeWord: "Только целые слова",
++    pdfSearchRegex: "Использовать регулярное выражение",
++    pdfSearchInvalidRegex: "Некорректное или неподдерживаемое регулярное выражение. Проверьте шаблон и классы символов.",
++    pdfSearchRegexTimeout: "Поиск по регулярному выражению прерван по времени. Упростите шаблон и повторите попытку.",
++    pdfSearchRegexLimit: "У регулярного выражения слишком много совпадений. Уточните шаблон и повторите попытку.",
++    pdfSidebar: "Навигация",
++    pdfCloseSidebar: "Закрыть навигацию по PDF",
++    pdfThumbnails: "Миниатюры",
++    pdfOutline: "Оглавление",
++    pdfInfo: "Сведения о документе",
++    pdfLayout: "Вид страниц",
++    pdfSinglePage: "Одна страница",
++    pdfDoublePage: "Две страницы",
++    pdfCoverPage: "Две страницы с отдельной обложкой",
++    pdfPageLabel: "Метка страницы PDF",
++    pdfNoOutline: "У PDF нет встроенного оглавления или закладок.",
++    pdfOutlineFailed: "Не удалось прочитать оглавление PDF.",
++    pdfInfoFailed: "Не удалось прочитать часть сведений о документе.",
++    pdfThumbnailFailed: "Миниатюра недоступна",
++    pdfNavigationFailed: "Не удалось перейти к этой закладке.",
++    pdfExpandBookmark: "Развернуть закладку",
++    pdfCollapseBookmark: "Свернуть закладку",
++    pdfUnnamedBookmark: "Закладка без названия",
++    pdfFileName: "Имя файла",
++    pdfFileSize: "Размер файла",
++    pdfPageTotal: "Страницы",
++    pdfTitle: "Название",
++    pdfAuthor: "Автор",
++    pdfSubject: "Тема",
++    pdfKeywords: "Ключевые слова",
++    pdfCreated: "Создан",
++    pdfModified: "Изменён",
++    pdfCreator: "Приложение-источник",
++    pdfProducer: "Генератор PDF",
++    pdfVersion: "Версия PDF",
++    tableEmpty: "Строк для показа нет.",
++    tableRows: "Строк: {count}",
++    tableParseLimit: "Прочитано первых строк: {count}.",
++    tableColumns: "Скрыто столбцов: {count}.",
++    rowsRange: "{from}–{to} из {total}",
++    pageOf: "Страница {page} из {count}",
++    pageSize: "Строк на странице",
++    firstPage: "Первая страница",
++    prevPage: "Предыдущая страница",
++    nextPage: "Следующая страница",
++    lastPage: "Последняя страница",
++    sortAsc: "Сортировать по возрастанию",
++    sortDesc: "Сортировать по убыванию",
++    sortClear: "Сбросить сортировку",
++    openWithApp: "Открыть в приложении по умолчанию",
++    revealInFolder: "Показать в папке",
++    openError: "Не удалось открыть этот файл.",
++    openInBuiltInBrowserError: "Не удалось открыть этот HTML-файл во встроенном браузере.",
++    revealError: "Не удалось показать файл в папке.",
++    delete: "Удалить",
++    deleteTitle: "Удаление",
++    deleteBodyFile: "Удалить файл {name}? Восстановить его этим способом нельзя.",
++    deleteBodyDir: "Удалить папку {name} со всем содержимым? Действие необратимо.",
++    copyPath: "Копировать путь",
++    copySelection: "Копировать",
++    copySelectionFailed: "Не удалось скопировать выделенный текст.",
++    addSelectionToChat: "Добавить в чат",
++    addSelectionFailed: "Не удалось добавить выделенный текст в чат.",
++    fileLineCopyFallback: "Не удалось скопировать ссылку на строки файла. Можно скопировать обычный текст.",
++    saveForLineReference: "Сохраните или перечитайте файл, чтобы сослаться на его строки.",
++    pathCopied: "Скопировано: {path}",
++    copyFailed: "Не удалось скопировать путь.",
++    copyRelativePath: "Копировать относительный путь",
++    copyAbsolutePath: "Копировать абсолютный путь",
++    openWithSubmenu: "Открыть с помощью…",
++    openInBuiltInBrowser: "Открыть во встроенном браузере",
++    openWithDefault: "Приложение системы по умолчанию",
++    openWithEmpty: "На этом компьютере редактор не найден",
++    openWith: "Открыть в {name}",
++    openWithFailed: "Не удалось открыть файл в выбранном приложении.",
++    jsonInvalid: "Не удалось прочитать JSON: {message}",
++    jsonItems: "Элементов: {count}",
++    jsonMore: "Показать оставшиеся элементы ({count})",
++    sqliteNotADatabase: "Этот файл не является базой данных SQLite.",
++    sqliteUnavailable: "В этой среде недоступна поддержка SQLite (нет node:sqlite).",
++    sqliteBroken: "SQLite не прочитал файл. Возможно, он зашифрован или повреждён.",
++    sqliteSqlEmpty: "Сначала введите запрос.",
++    sqliteSqlTooLong: "Слишком длинный запрос.",
++    sqliteSqlMultiple: "Выполняйте по одному запросу.",
++    sqliteSqlReadOnly: "Только запросы чтения: select, with, values, explain или pragma только для чтения.",
++    sqliteNoSuchObject: "Эта таблица или представление больше недоступны.",
++    sqliteOffsetLimit: "Эта страница вне доступного диапазона. Уточните запрос.",
++    sqliteTabBrowse: "Просмотр",
++    sqliteTabSql: "SQL",
++    sqliteObject: "Объект",
++    sqliteTablesGroup: "Таблицы",
++    sqliteViewsGroup: "Представления",
++    sqliteQueryThis: "Запрос в SQL",
++    sqliteStructure: "Структура",
++    sqliteRun: "Выполнить",
++    sqliteRunHint: "Ctrl/Cmd + Enter",
++    sqliteLimit: "Строки",
++    sqliteRowsReturned: "Строк: {count} · {ms} мс",
++    sqliteTruncated: "Достигнут лимит строк. Добавьте условие where или повысьте лимит.",
++    sqliteEstimate: "Строк: ≈ {count}",
++    pageOnly: "Страница {page}",
++    sqliteNoTables: "В этой базе нет таблиц.",
++    sqliteWalWarning: "Режим WAL. Часть изменений, которые ещё не записаны в основной файл, может быть не видна.",
++    sqliteColumns: "Столбцы",
++    sqliteIndexes: "Индексы",
++    sqliteTriggers: "Триггеры",
++    readError: "Не удалось прочитать этот файл.",
++    saveError: "Не удалось сохранить этот файл.",
++    dirtyPromptTitle: "Есть несохранённые изменения",
++    dirtyPromptBody: "Файл {name} изменён. Сохранить изменения перед переключением?",
++    saveAndSwitch: "Сохранить",
++    discardAndSwitch: "Отбросить",
++    conflictTitle: "Файл изменился на диске",
++    conflictBody: "После открытия файл {name} изменили в другом приложении. При перезаписи эти изменения потеряются.",
++    conflictReload: "Перечитать с диска",
++    newFileTitle: "Новый файл",
++    newFolderTitle: "Новая папка",
++    renameTitle: "Переименование",
++    moveTitle: "Перемещение",
++    nameLabel: "Имя",
++    moveToLabel: "Папка назначения",
++    createIn: "Создать в {path}",
++    renameFrom: "Переименовать {path}",
++    moveHint: "Введите путь к папке относительно проекта. Пустое поле означает корень проекта.",
++    treeSection: "Файлы",
++    showTree: "Показать список файлов",
++    hideTree: "Скрыть список файлов",
++    switchFolder: "Переключить папку проекта",
++    switchFolderNamed: "Переключить папку проекта ({name}). Папок в проекте: {count}",
++    primaryRoot: "Основная",
++    switchFailed: "Не удалось переключить папку проекта.",
++    truncated: "Показан неполный список. В этой папке больше элементов, чем можно отобразить.",
++    symlink: "Символьная ссылка",
++    symlinkOutside: "Символьная ссылка за пределы проекта",
++    lines: "Строк: {count}",
++    errDenied: "Этот путь защищён. Его нельзя открыть здесь.",
++    errEscape: "Этот путь за пределами проекта. Доступ отклонён.",
++    errExists: "Элемент с таким именем уже есть.",
++    errName: "Недопустимое имя.",
++    errNotFound: "Этот путь больше недоступен.",
++    errUnsupported: "Хост не поддерживает это действие.",
++    errNoBridge: "Откройте эту страницу в PI-Desktop.",
++    changes: "Изменения",
++    viewChanges: "Посмотреть изменения",
++    backToEditor: "Вернуться к файлу",
++    gitUnavailable: "Состояние Git недоступно. Git не установлен или папка не является репозиторием.",
++    gitAdded: "Добавлен",
++    gitModified: "Изменён",
++    gitDeleted: "Удалён",
++    gitRenamed: "Переименован",
++    gitConflicted: "Конфликт",
++    gitTypechange: "Изменён тип",
++    gitUntracked: "не отслеживается",
++    gitStaged: "в индексе",
++    gitChangedFiles: "Файлов в папке: {count}",
++    gitCountModified: "Изменено: {count}",
++    gitCountAdded: "Добавлено: {count}",
++    gitCountDeleted: "Удалено: {count}",
++    gitCountRenamed: "Переименовано: {count}",
++    gitCountConflicted: "Конфликтов: {count}",
++    gitClean: "нет локальных изменений",
++    gitTruncated: "показана часть изменений",
++    gitNoChanges: "Файл совпадает с последним коммитом. Изменений для показа нет.",
++    gitDiffBinary: "Этот файл двоичный. Построчное сравнение недоступно.",
++    gitDiffTooLarge: "Размер файла — {size}. Его новые данные не показаны из-за ограничения {limit}.",
++    gitDiffTruncated: "результат сокращён",
++    gitScopeStaged: "В индексе (HEAD → индекс)",
++    gitScopeWorktree: "Рабочая копия (индекс → диск)",
++    watchOn: "Автоматически обновлять при изменении файлов на диске",
++    watchOff: "Автообновление выключено. Используйте кнопку «Обновить».",
++    watchUnavailable: "В этой среде нельзя отслеживать изменения файлов.",
++    externalChanged: "Файл изменился на диске. Обновите просмотр, чтобы увидеть изменения. Несохранённые правки пока сохранены в редакторе.",
++    errIsDirectory: "По этому пути находится папка.",
++    scmSelectRoot: "Выберите корневую папку обычного локального репозитория Git.",
++    scmHistoryBranch: "Переключитесь на локальную ветку, чтобы посмотреть её историю.",
++    scmHistoryLimit: "История превышает предел предпросмотра. Посмотрите её средствами Git.",
++    scmHistoryStale: "Папка или ветка изменилась. Обновите историю и снова выберите коммит.",
++    scmHistoryError: "Не удалось прочитать историю. Обновите панель или откройте репозиторий в Git.",
++    scmNoSubject: "(без темы)",
++    scmFileDiff: "Изменения файла",
++  },
+ } as const;
+ 
+ export type CopyKey = keyof (typeof COPY_TABLES)["en"];
+diff --git a/views-src/src/lib/appearance.ts b/views-src/src/lib/appearance.ts
+--- a/views-src/src/lib/appearance.ts
++++ b/views-src/src/lib/appearance.ts
+@@ -8,6 +8,7 @@
+  * 同时保留事件订阅，便于将来宿主补上或本页被放进独立窗口时立刻生效。
+  */
+ 
++import type { Locale } from "../i18n";
+ import { invoke, on } from "./bridge";
+ 
+ export type Appearance = {
+@@ -17,7 +18,7 @@
+ };
+ 
+ export type Base = "light" | "dark";
+-export type Locale = "en" | "zh";
++export type { Locale } from "../i18n";
+ 
+ const POLL_MS = 2000;
+ 
+@@ -28,6 +29,7 @@
+ 
+ export function localeOf(appearance: Appearance | null): Locale {
+   const tag = String(appearance?.locale ?? navigator.language ?? "").toLowerCase();
++  if (/^ru(?:[-_]|$)/u.test(tag)) return "ru";
+   return tag.startsWith("zh") ? "zh" : "en";
+ }
+ 
+@@ -52,7 +54,7 @@
+     if (key === last) return;
+     last = key;
+     applyBase(base);
+-    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
++    document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
+     onChange(appearance ?? {}, base, locale);
+   };
+ 
+diff --git a/views-src/src/lib/format.ts b/views-src/src/lib/format.ts
+--- a/views-src/src/lib/format.ts
++++ b/views-src/src/lib/format.ts
+@@ -8,7 +8,7 @@
+ export function formatTime(ms?: number, locale = "en"): string {
+   if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+   try {
+-    return new Date(ms).toLocaleString(locale === "zh" ? "zh-CN" : "en-US", {
++    return new Date(ms).toLocaleString(locale === "zh" ? "zh-CN" : locale === "ru" ? "ru-RU" : "en-US", {
+       year: "numeric",
+       month: "short",
+       day: "numeric",
+diff --git a/views-src/verify-git.mjs b/views-src/verify-git.mjs
+--- a/views-src/verify-git.mjs
++++ b/views-src/verify-git.mjs
+@@ -17,6 +17,7 @@
+  * 用法：pnpm verify:git
+  */
+ 
++import assert from "node:assert/strict";
+ import { build } from "esbuild";
+ import { execFileSync } from "node:child_process";
+ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+@@ -267,6 +268,9 @@
+ // 中英文案必须一一对齐：少一个中文键，界面上会突然冒一句英文，而 tsc 抓不到。
+ const enKeys = Object.keys(COPY_TABLES.en);
+ const zhKeys = Object.keys(COPY_TABLES.zh);
++assert.deepEqual(Object.keys(COPY_TABLES.ru).sort(), [...enKeys].sort());
++const placeholders = (value) => [...value.matchAll(/\{(\w+)\}/g)].map((item) => item[1]).sort();
++for (const key of enKeys) assert.deepEqual(placeholders(COPY_TABLES.ru[key]), placeholders(COPY_TABLES.en[key]), key);
+ const missingZh = enKeys.filter((key) => !zhKeys.includes(key));
+ const missingEn = zhKeys.filter((key) => !enKeys.includes(key));
+ check("中英文案键完全对齐", missingZh.length === 0 && missingEn.length === 0, `zh 缺 ${missingZh.join(",")}；en 缺 ${missingEn.join(",")}`);

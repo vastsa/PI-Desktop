@@ -33,6 +33,13 @@ locale since its first release, but the desktop shell read none of it.
 5. A malformed block fails `validateManifest`, while unknown locales and unknown fields
    are ignored so a publisher may carry more than the contract requires.
 
+## Russian locale extension
+
+The base locale contract remains `en` and `zh-CN`. A plugin can additionally
+ship `ru` in its manifest identity and existing localized chrome labels.
+The host reads it for Russian locales, with English and Simplified Chinese
+fallbacks. A missing Russian entry or field needs no change to the plugin.
+
 ## Consequences
 
 - A translated plugin reads in the user's language on the Extensions page, launcher,

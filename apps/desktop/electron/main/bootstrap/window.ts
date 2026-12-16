@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getModuleDirectory } from "../module-path";
+import { startHidden } from "../login-startup";
+import { lockRendererNavigation, rendererEntryUrl } from "../renderer-access";
 import { createWindowRendererCrashLoopFallback } from "./renderer-crash-loop-window";
 import {
   APP_NAME,
@@ -148,6 +150,8 @@ export type WindowLifecycleDependencies = {
   pluginViews: PluginViewHost;
   logger: Pick<Logger, "app">;
 };
+
+let initialLaunch = true;
 
 export async function createWindow({
   state: windowState,
@@ -860,12 +864,9 @@ export async function createWindow({
     }
   });
 
-  // Block navigation away from the app shell (dev server origin or local file).
-  window.webContents.on("will-navigate", (event, url) => {
-    const devOrigin = process.env.ELECTRON_RENDERER_URL;
-    if (devOrigin && url.startsWith(devOrigin)) return;
-    event.preventDefault();
-    logger.app("diagnostics", "warn", "blocked navigation attempt", { data: { url } });
+  const rendererEntry = rendererEntryUrl("main");
+  lockRendererNavigation(window.webContents, rendererEntry, () => {
+    logger.app("diagnostics", "warn", "blocked navigation attempt");
   });
 
   // Codex-like default footprint. CG bounds are truth under Stage Manager.
@@ -1218,6 +1219,10 @@ export async function createWindow({
 
   window.once("ready-to-show", () => {
     if (!isLiveWindow()) return;
+    const loginTray = initialLaunch && startHidden(process.platform, process.argv,
+      !!windowState.tray && !windowState.tray.isDestroyed());
+    initialLaunch = false;
+    if (loginTray && !window.isVisible()) return;
     // Capture runs need the deterministic Codex footprint; normal launches
     // must respect restored user bounds and only fix real shelf states.
     ensureStableBounds(process.env.PI_DESKTOP_CAPTURE === "1");
@@ -2234,14 +2239,8 @@ export async function createWindow({
     }
   });
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    await window.loadURL(process.env.ELECTRON_RENDERER_URL);
-    if (process.env.PI_DESKTOP_DEVTOOLS === "1") {
-      window.webContents.openDevTools({ mode: "detach" });
-    }
-  } else {
-    await window.loadFile(
-      join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-    );
+  await window.loadURL(rendererEntry.href);
+  if (process.env.ELECTRON_RENDERER_URL && process.env.PI_DESKTOP_DEVTOOLS === "1") {
+    window.webContents.openDevTools({ mode: "detach" });
   }
 }

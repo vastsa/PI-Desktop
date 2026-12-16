@@ -11,7 +11,7 @@ import { standaloneMermaidSvg } from "../../src/lib/mermaid-export";
 import "../../src/styles/prose.css";
 
 const previewStyle = {
-  "--font-sans": '"Courier New", monospace',
+  "--font-reply": '"Courier New", monospace',
 };
 
 const i18n = createInstance();

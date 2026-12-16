@@ -53,6 +53,53 @@ export function DeveloperSection({
  * prompts once (main-process dialog); the remembered choice can be changed
  * here between tray and quit, but never reverted to prompting.
  */
+type LoginMode = "off" | "window" | "tray";
+
+export function LoginStartupSection() {
+  const { t } = useTranslation();
+  const [mode, setMode] = useState<LoginMode | null>(null);
+  const [saving, setSaving] = useState(false);
+  const showToast = useAppStore((state) => state.showToast);
+  useEffect(() => {
+    let active = true;
+    void api.getLoginStartup().then(({ mode }) => {
+      if (active) setMode(mode);
+    }).catch(() => {
+      if (active) showToast(t("settings.loginError"), { variant: "error" });
+    });
+    return () => { active = false; };
+  }, [showToast, t]);
+  if (mode === null) return null;
+  const choose = async (value: LoginMode) => {
+    if (saving || mode === value) return;
+    setSaving(true);
+    try {
+      setMode((await api.setLoginStartup(value)).mode);
+    } catch {
+      showToast(t("settings.loginError"), { variant: "error" });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingsCard title={t("settings.loginTitle")}>
+      <SettingsRow title={t("settings.loginTitle")} description={t("settings.loginHint")}>
+        <SegmentedControl<LoginMode>
+          value={mode}
+          disabled={saving}
+          label={t("settings.loginTitle")}
+          onChange={(next) => void choose(next)}
+          options={[
+            { value: "off", label: t("settings.loginOff") },
+            { value: "window", label: t("settings.loginWindow") },
+            { value: "tray", label: t("settings.loginTray") },
+          ]}
+        />
+      </SettingsRow>
+    </SettingsCard>
+  );
+}
+
 export function CloseBehaviorSection() {
   const { t } = useTranslation();
   const [behavior, setBehavior] = useState<CloseBehavior | null>(null);

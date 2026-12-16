@@ -41,7 +41,9 @@ await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   interpolation: { escapeValue: false } });
 
 const now = new Date().toISOString();
-const session = (id) => ({ id, title: id, createdAt: now, updatedAt: now });
+const session = (id) => ({ id, title: id,
+  createdAt: id === "s1" ? "2026-08-11T12:00:00Z" : now,
+  updatedAt: id === "s1" ? "2026-12-09T12:00:00Z" : now });
 useAppStore.setState({
   activeSessionId: "s1",
   sessions: [session("s1"), session("s2")],
@@ -167,6 +169,10 @@ window.usageCostProbe = async () => {
   check(pages.length === 0, "closed inspector must not read history");
   document.querySelector(".context-inspector-trigger").click();
   await until(() => cells()["Turn cost"] === "≈$0.042", "turn cost missing");
+  const period = [...document.querySelectorAll(".context-inspector-kpis > div")]
+    .find((row) => row.querySelector("span").textContent === "Session period");
+  check(/Aug 11.*Dec 9.*2026/.test(period?.querySelector("strong").textContent ?? ""),
+    "session calendar dates missing");
   const pending = () => document.querySelector(".context-statistics [role=status][aria-busy=true]");
   const loading = i18n.t("common.loading");
   await until(() => pages.length === 1, "session history was not requested");

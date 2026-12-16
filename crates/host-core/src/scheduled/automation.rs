@@ -170,7 +170,8 @@ pub fn running(db: &Database, id: &str) -> Result<bool> {
     )?)
 }
 
-/// Polling never replays missed occurrences or overlaps an unfinished run.
+/// One durable deadline per task. Admission advances it from now, coalescing
+/// any number of missed occurrences without replaying a backlog.
 pub fn due(db: &Database, now: i64) -> Result<Vec<String>> {
     let mut result = Vec::new();
     for task in super::list_tasks(db)? {
@@ -180,7 +181,7 @@ pub fn due(db: &Database, now: i64) -> Result<Vec<String>> {
         if !task.enabled || task.schedule.is_none() || task.cadence == "manual" || next > now {
             continue;
         }
-        if now - next > 90_000 || running(db, &task.id)? {
+        if running(db, &task.id)? {
             reschedule(db, &task.id, now)?;
         } else {
             result.push(task.id);
@@ -191,9 +192,9 @@ pub fn due(db: &Database, now: i64) -> Result<Vec<String>> {
 
 pub fn recover(db: &Database) -> Result<()> {
     // Database boot maintenance owns interruption of orphaned task_runs.
-    // Restart starts from future occurrences; downtime never creates a burst.
+    // Keep both overdue and future deadlines. Only repair missing deadlines.
     for task in super::list_tasks(db)? {
-        if task.schedule.is_some() {
+        if task.enabled && task.cadence != "manual" && task.schedule.is_some() && task.next_run_at.is_none() {
             reschedule(db, &task.id, now_ms())?;
         }
     }
@@ -204,6 +205,33 @@ pub fn recover(db: &Database) -> Result<()> {
 mod tests {
     use super::*;
     use crate::scheduled::{begin_run, create_task, finish_run, update_task};
+
+    #[test]
+    fn restart_preserves_future_deadlines_and_coalesces_weeks_of_downtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        let task = create_task(&db, &json!({
+            "prompt":"check", "cadence":"hourly", "schedule":{"hour":9,"minute":0,"weekday":0}
+        })).unwrap();
+        let now = now_ms();
+        let set_due = |at: i64| db.conn().execute(
+            "UPDATE scheduled_tasks SET config_json=json_set(config_json,'$.nextRunAt',?1) WHERE id=?2",
+            params![at, task.id],
+        ).unwrap();
+        set_due(now + 600_000);
+        recover(&db).unwrap();
+        assert_eq!(get_task(&db, &task.id).unwrap().unwrap().next_run_at,
+                   Some(crate::db::ms_to_ts(now + 600_000)));
+        set_due(now - 21 * 86_400_000);
+        drop(db);
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        recover(&db).unwrap();
+        assert_eq!(due(&db, now).unwrap(), vec![task.id.clone()]);
+        reschedule(&db, &task.id, now).unwrap();
+        recover(&db).unwrap();
+        assert!(due(&db, now + 1).unwrap().is_empty());
+        assert_eq!(due(&db, now + 3_600_000).unwrap(), vec![task.id]);
+    }
 
     #[test]
     fn legacy_tasks_are_not_armed_and_explicit_schedule_survives_edits() {
@@ -235,7 +263,7 @@ mod tests {
         let run = begin_run(&db, &task.id, None).unwrap();
         assert!(due(&db, at).unwrap().is_empty());
         finish_run(&db, &run, "completed", None).unwrap();
-        assert!(due(&db, at + 3_600_000 + 90_001).unwrap().is_empty());
+        assert_eq!(due(&db, at + 3_600_000 + 90_001).unwrap(), vec![task.id.clone()]);
         update_task(&db, &json!({"id":task.id,"enabled":false})).unwrap();
         assert!(due(&db, at + 10 * 3_600_000).unwrap().is_empty());
         let interrupted = begin_run(&db, &task.id, None).unwrap();

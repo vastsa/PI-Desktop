@@ -989,9 +989,14 @@ system while preserving their different data ownership:
 - Skills and MCP imports use the destination selected by the page's current
   Global / Project filter. Project scans and writes carry the selected project
   path, and the scan panel resets when that scope changes.
-- Settings has no session-import panel. Session ingestion is available to
-  plugins through the existing host-owned plugin session API; project binding
-  and refresh behavior remain documented with the plugin session contracts.
+- The Chat page ends with an explicit Codex chat import action. Its workbench
+  supports text search, project and individual selection, and a separate
+  archive opt-in. Assigning a different project uses an existing folder.
+- The importer displays per-chat outcomes and continues after individual chat
+  or attachment errors, with counts and reasons for missing attachments.
+  Explicit Codex imports show the projects of successfully imported or
+  already present chats in the sidebar without switching the active project.
+  PowerShell applies the same behavior on Windows.
 
 ### Project archive
 - Reuses the durable Projects index as a settings-scale management surface

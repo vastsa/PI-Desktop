@@ -1,3 +1,4 @@
+import { sessionImportDependencies } from "./helpers/session-import-dependencies.mjs";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -56,7 +57,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     "node:fs": fs,
     "node:path": path,
     "@pi-desktop/shared": { ErrorCodes, IPC },
-    "../importers": {},
+    ...sessionImportDependencies, "../importers": {},
     "../services/session-collaboration": {},
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
     "../services/session-search": {
