@@ -5,6 +5,7 @@ export const esEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "En Ajustes → Comportamiento puedes archivar automáticamente las sesiones tras 7, 14 o 30 días de inactividad. La barra lateral se actualiza con más fluidez cuando hay muchas sesiones.",
       "Si la ventana se bloquea, elige «Recargar interfaz» en el aviso o en la bandeja del sistema sin interrumpir las tareas en curso.",
       "La revisión local resalta la sintaxis del código en los cambios registrados y se adapta al tema claro u oscuro.",
       "Computer use ya funciona en Windows mediante UI Automation y recurre a la entrada real de ratón y teclado cuando un control no ofrece una acción de accesibilidad.",

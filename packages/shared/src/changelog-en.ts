@@ -5,6 +5,7 @@ export const enEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "In Settings → Behavior, choose whether to archive inactive sessions after 7, 14, or 30 days. Large sidebars also update more efficiently.",
       "If the window freezes, choose Reload interface in the prompt or tray menu to keep running tasks going without restarting the app.",
       "Local Review highlights code syntax in recorded diffs and follows the light or dark theme.",
       "Computer use now works on Windows through UI Automation, falling back to real mouse and keyboard input when a control offers no accessibility action.",
