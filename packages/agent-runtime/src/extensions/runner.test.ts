@@ -89,7 +89,120 @@ function fakeBridge(
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+function assistantCalls(...calls: [id: string, name: string][]) {
+  return {
+    role: "assistant", api: "fixture", provider: "fixture", model: "fixture", stopReason: "toolUse",
+    usage: {}, timestamp: 1,
+    content: calls.map(([id, name]) => ({ type: "toolCall", id, name, arguments: {} })),
+  };
+}
+
+function toolResult(toolCallId: string, toolName: string) {
+  return { role: "toolResult", toolCallId, toolName, content: [], isError: false, timestamp: 1 };
+}
+
 describe("TrustedExtensionRunner", () => {
+  it("binds detached history and storage to the first successfully loaded strategy", async () => {
+    const broken = spec("broken", `export default pi => {
+      pi.registerContextStrategy({ id: 'broken', transform: () => ({ messages: [] }) });
+      throw new Error('failed after registration');
+    }`);
+    const first = spec("first", `export default pi => {
+      pi.registerContextStrategy({ id: 'fold', async transform(messages, ctx) {
+        const sm = ctx.sessionManager;
+        sm.getEntries()[0].message.content = 'mutated';
+        await ctx.sessionStorage.set('leaf', sm.getLeafId());
+        messages[0].content = [sm.getEntry('old').message.content, sm.getBranch('old').length,
+          sm.getBranch().length, sm.getBranch('unknown').length, sm.getLeafId()].join(':');
+        return { messages };
+      }});
+    }`);
+    const second = spec("second", `export default pi => {
+      pi.registerContextStrategy({ id: 'other', transform: messages => ({ messages }) });
+    }`);
+    const { bridge } = fakeBridge();
+    const message = { role: "user" as const, content: "original", timestamp: 1 };
+    bridge.getSessionEntries = () => [{ id: "old", parentId: null, message }, { id: "new", parentId: "old", message }];
+    const writes: unknown[] = [];
+    bridge.sessionStorage = (id, signal) => ({ get: async () => undefined, delete: async () => {},
+      set: async (key, value) => { writes.push([id, key, value, signal.aborted]); } });
+    const runner = new TrustedExtensionRunner({ specs: [broken, first, second], bridge });
+    await runner.load();
+    expect(runner.contextStrategyId).toBe("fold");
+    expect(await runner.transformContext([message])).toEqual([{ ...message, content: "original:1:2:0:new" }]);
+    expect(message.content).toBe("original");
+    expect(writes).toEqual([[first.id, "leaf", "new", false]]);
+    expect(runner.getDiagnostics()).toContainEqual(expect.objectContaining({ extensionId: second.id, kind: "rejected_registration" }));
+    await runner.dispose();
+    expect(runner.contextStrategyId).toBeUndefined();
+  });
+
+  it.each([
+    ['throw new Error("private content")', "handler_error"],
+    ['return { messages: [{role:"invalid"}] }', "handler_error"],
+    ['return { messages: [{ role:"user", content:[{type:"text", text:123}], timestamp:1 }] }', "handler_error"],
+    ['return { messages: [{ role:"user", content:[{type:"image"}], timestamp:1 }] }', "handler_error"],
+    ['return { messages: [{ role:"assistant", usage:{}, content:[{type:"invalid"}], timestamp:1 }] }', "handler_error"],
+    ['return { messages: [{role:"toolResult",toolCallId:"orphan",content:[],timestamp:1}] }', "handler_error"],
+    // Composite Responses ids share the wire id before "|": two pending calls
+    // would collide on the provider and pair a result with the wrong call.
+    [`return { messages: [${JSON.stringify(assistantCalls(["call_A|fc_a", "Read"], ["call_A|fc_b", "List"]))},
+      ${JSON.stringify(toolResult("call_A|fc_b", "List"))}, ${JSON.stringify(toolResult("call_A|fc_a", "Read"))}] }`, "handler_error"],
+    ["await new Promise(() => {})", "handler_timeout"],
+  ])("retires the strategy safely on %s", async (body, kind) => {
+    const ext = spec("invalid", `export default pi => pi.registerContextStrategy({ id: 'bad', async transform(messages) {
+      messages[0].content = 'mutated'; ${body}
+    }})`);
+    const { bridge } = fakeBridge();
+    const runner = new TrustedExtensionRunner({ specs: [ext], bridge });
+    await runner.load();
+    expect(runner.contextStrategyId).toBe("bad");
+    vi.useFakeTimers();
+    const message = { role: "user" as const, content: "original", timestamp: 1 };
+    const pending = runner.transformContext([message]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await pending).toBeUndefined();
+    expect(message.content).toBe("original");
+    expect(runner.contextStrategyId).toBeUndefined();
+    expect(runner.getDiagnostics()).toContainEqual(expect.objectContaining({ kind, member: "registerContextStrategy" }));
+    expect(JSON.stringify(runner.getDiagnostics())).not.toContain("private content");
+    await runner.dispose();
+  });
+
+  it("accepts a wire id reused after its call was answered", async () => {
+    const projection = [
+      assistantCalls(["call_A|fc_a", "Read"]), toolResult("call_A|fc_a", "Read"),
+      assistantCalls(["call_A|fc_b", "List"]), toolResult("call_A|fc_b", "List"),
+    ];
+    const ext = spec("reuse", `export default pi => pi.registerContextStrategy({ id: 'reuse',
+      transform: () => ({ messages: ${JSON.stringify(projection)} }) })`);
+    const { bridge } = fakeBridge();
+    const runner = new TrustedExtensionRunner({ specs: [ext], bridge });
+    await runner.load();
+    expect(await runner.transformContext([{ role: "user", content: "original", timestamp: 1 }])).toEqual(projection);
+    expect(runner.contextStrategyId).toBe("reuse");
+    await runner.dispose();
+  });
+
+  it("tells extensions whether the session strategy is still in force", async () => {
+    const ext = spec("probe", `export default pi => {
+      globalThis.__strategyProbe = () => pi.getContextStrategy();
+      pi.registerContextStrategy({ id: 'probe', transform() { throw new Error('fails'); } });
+    }`);
+    const { bridge } = fakeBridge();
+    const runner = new TrustedExtensionRunner({ specs: [ext], bridge });
+    try {
+      await runner.load();
+      const probe = (globalThis as { __strategyProbe?: () => unknown }).__strategyProbe;
+      expect(probe?.()).toBe("probe");
+      expect(await runner.transformContext([{ role: "user", content: "original", timestamp: 1 }])).toBeUndefined();
+      expect(probe?.()).toBeUndefined();
+    } finally {
+      await runner.dispose();
+      delete (globalThis as { __strategyProbe?: unknown }).__strategyProbe;
+    }
+  });
+
   it("keeps the legacy extension version marker tied to its tested shim subset", async () => {
     const missing: string[] = [];
     const extensionId = "coding-agent-compat-check";

@@ -63,6 +63,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "tools.list",
   "session.get",
   "session.restoreContext",
+  "session.extensionStorage",
   "session.appendMessage",
   "session.appendCompaction",
   "session.replaceMessages",
@@ -170,6 +171,7 @@ export class AgentSidecar {
   // record immediately before starting a runtime turn.
   private projectInstructionRoots = new Map<string, string>();
   private vendorAuthResolver: VendorAuthResolver | null = null;
+  private storageOwners = new Map<string, Set<string>>();
   private trustedExtensionBridge: TrustedExtensionSidecarBridge | null = null;
   private pluginModelContextReader?: (params: Record<string, unknown>) => Promise<unknown>;
 
@@ -228,6 +230,7 @@ export class AgentSidecar {
     this.unsubscribeHostExit?.();
     this.unsubscribeHostExit = null;
     this.host = null;
+    this.storageOwners.clear();
     for (const [, p] of this.pending) {
       if (p.timer) clearTimeout(p.timer);
       p.reject(error);
@@ -506,6 +509,12 @@ export class AgentSidecar {
           );
         }
         const params = (msg.params?.params ?? {}) as Record<string, unknown>;
+        if (method === "session.extensionStorage" && (
+          typeof params.sessionId !== "string" || typeof params.extensionId !== "string" ||
+          !this.storageOwners.get(params.sessionId)?.has(params.extensionId)
+        )) {
+          throw Object.assign(new Error("Extension session storage is not bound"), { code: -32601 });
+        }
         const requestedToolName = String(params.toolName ?? "");
         const planLocalTool =
           requestedToolName === "Skill" ||
@@ -653,6 +662,25 @@ export class AgentSidecar {
     return () => this.handlers.delete(handler);
   }
 
+  // Bind only modules in a host-initiated launch, never a sidecar claim.
+  private bindStorageOwners(method: string, params: unknown): void {
+    if (!params || typeof params !== "object" || !("sessionId" in params) ||
+      typeof params.sessionId !== "string") return;
+    if (method === "agent.disposeSession") {
+      this.storageOwners.delete(params.sessionId);
+      return;
+    }
+    if (method !== "agent.prompt" && method !== "agent.executeApprovedPlan" && method !== "agent.compact") return;
+    const ids = new Set<string>();
+    if ("trustedExtensions" in params && Array.isArray(params.trustedExtensions)) {
+      for (const spec of params.trustedExtensions) {
+        if (typeof spec?.id === "string") ids.add(spec.id);
+      }
+    }
+    if (ids.size) this.storageOwners.set(params.sessionId, ids);
+    else this.storageOwners.delete(params.sessionId);
+  }
+
   async call<T = unknown>(method: string, params: unknown = {}): Promise<T> {
     if (this.closed) throw new Error("agent sidecar is unavailable");
     const id = randomUUID();
@@ -676,6 +704,8 @@ export class AgentSidecar {
       };
       if (!this.writeToChild(payload)) {
         settle((pending) => pending.reject(new Error("agent sidecar stdin is unavailable")));
+      } else {
+        this.bindStorageOwners(method, params);
       }
       if (timeoutMs !== undefined) {
         const timer = setTimeout(() => {

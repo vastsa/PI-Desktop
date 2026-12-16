@@ -1,0 +1,8 @@
+{
+  "name": "pi-desktop-example-billion-context",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "pi": { "extensions": ["./index.js"] },
+  "dependencies": { "acp-kernel": "0.0.101" }
+}

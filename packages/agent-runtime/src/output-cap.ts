@@ -111,7 +111,7 @@ const OUTPUT_SAFETY_FLOOR_TOKENS = 4096;
 const OUTPUT_SAFETY_WINDOW_RATIO = 0.01;
 /** Wire-format estimate constants, matching pi-ai's internal estimator. */
 const CHARS_PER_TOKEN = 4;
-const ESTIMATED_CHARS_PER_IMAGE = 4800;
+export const ESTIMATED_CHARS_PER_IMAGE = 4800;
 
 // Han, Japanese kana, and Korean Hangul tokenize at ~1 token per character,
 // as do CJK punctuation and full-width forms. The chars/4 baseline charges

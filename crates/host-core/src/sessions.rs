@@ -2175,16 +2175,14 @@ pub fn configure_session_with_mode_snapshot(
 }
 
 pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
-    let n = db
-        .conn()
-        .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
-        .execute(params![id])?;
-    if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
+    let tx = db.conn().unchecked_transaction()?;
+    let deleted = db.delete_session_row(id)?;
+    tx.commit()?;
+    if deleted {
+        // Also clean up transcripts outside RPC (e.g. failed scheduled runs).
         transcripts::remove_session_files(db.data_dir(), id);
     }
-    Ok(n > 0)
+    Ok(deleted)
 }
 
 pub fn normalize_session_title(title: &str) -> Result<String> {
@@ -3093,6 +3091,7 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
             .into_iter()
             .filter(|record| compaction_valid_for_records(record, &records))
             .collect();
+    db.clear_extension_storage(session_id)?;
     transcripts::write_transcript_with_compactions(
         db.data_dir(),
         session_id,
@@ -4002,6 +4001,7 @@ fn activate_message_revision_with_prefix(
         &combined,
         &[root_user_id.to_string()],
     )?;
+    db.clear_extension_storage(session_id)?;
     transcripts::write_transcript_with_compactions(
         db.data_dir(),
         session_id,

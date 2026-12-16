@@ -533,7 +533,29 @@ preserve the existing session/checkpoint behavior while keeping the Rust host
 as the only durable session owner; OpenCode DCP remains an AGPL-3.0 behavioral
 reference only, not a linked or copied dependency.
 
-Compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
+With an explicit [trusted context strategy](../07-plugins/16-trusted-extensions.md#51-desktop-session-context-strategies),
+the raw preflight, native automatic checkpoints, `new_context` and automatic
+budget reminders yield to a single transformation per request. The runtime
+retains the original history and applies the hard guard **after** projection,
+tool-call deduplication and provider-message conversion. It re-estimates the
+adapter transcript including instructions and tool declarations without using
+prior usage anchors. A non-finite estimate or one at or above `hardLimit`
+ends the turn locally with `CONTEXT_TOO_LARGE`, without a provider retry.
+The limit covers the request each attempt sends, not only the projection: the
+guard measures the messages again after plugin model context is appended, and
+charges the growth of a trusted `before_provider_request` replacement before
+the adapter dispatches it. The growth is measured on decoded payload content,
+with each inline image at the transcript's image allowance, so JSON escaping or
+a swapped encoding cannot hide it. Either rejection makes no provider call, and
+neither re-runs the projection. The guard also covers the request that falls
+back to the unprojected history after a failed transform, because that request
+skipped native compaction at its boundary.
+`getContextUsage()` reports the last accepted projection (the initial history
+before the first projection) and `autoCompactAt: null`. The composer continues
+to use the latest actual provider usage, not the original history estimate.
+Manual compaction remains available under the existing settings.
+
+By default, compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
 inline at turn boundaries, and the model can request it through `new_context`.
 Automatic compaction starts at 90% of the derived `hardLimit`; there is no
 background pre-computation.

@@ -474,7 +474,7 @@ function normalizeRateLimitMessage(message: AssistantMessage): AssistantMessage 
   };
 }
 
-function setupErrorMessage(
+export function setupErrorMessage(
   model: Model<Api>,
   error: unknown,
   aborted: boolean,

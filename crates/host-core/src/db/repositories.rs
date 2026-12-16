@@ -381,6 +381,17 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn extension_storage_namespace(session_id: &str) -> String {
+        format!("extensionStorage:{session_id}")
+    }
+
+    pub(crate) fn clear_extension_storage(&self, session_id: &str) -> Result<()> {
+        self.conn
+            .prepare_cached("DELETE FROM kv WHERE ns = ?1")?
+            .execute([Self::extension_storage_namespace(session_id)])?;
+        Ok(())
+    }
+
     // ---- settings compatibility shims (kv ns='app') -----------------------
 
     pub fn get_setting(&self, key: &str) -> Result<Option<Value>> {
@@ -514,6 +525,7 @@ impl Database {
     /// Callers wrapping multiple deletions in one transaction defer file removal
     /// until after `commit()` succeeds.
     pub fn delete_session_row(&self, id: &str) -> Result<bool> {
+        self.clear_extension_storage(id)?;
         let deleted = self
             .conn
             .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
