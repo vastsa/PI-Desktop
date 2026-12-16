@@ -1,6 +1,6 @@
 # ADR 0300: Host-owned encrypted portable configuration sync
 
-- Status: Partially superseded by [S3-only configuration backup and sync](s3-only-configuration-backup-sync.md)
+- Status: Partially superseded by [S3-only configuration backup and sync](s3-only-configuration-backup-sync.md); the project-root identity sentence below is superseded by [ADR 0349](0349-config-sync-root-identity-is-path-based.md)
 - Date: 2026-09-22
 
 The ownership and encryption rationale below remains historical context. The WebDAV

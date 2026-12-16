@@ -368,7 +368,32 @@ pub(crate) async fn map_project(state: Arc<Mutex<AppState>>, params: Value) -> R
         config.project_mappings.remove(logical_id);
         config
             .project_group_mappings
-            .insert(logical_id.to_string(), paths);
+            .insert(logical_id.to_string(), paths.clone());
+        // Record explicit per-root bindings from the staged entities:
+        // the picked folders correspond to the roots at their payload
+        // positions in this bundle. From now on each root identity
+        // resolves to its folder directly, so a later promotion or
+        // reorder on the sender cannot reroute another root's content.
+        // Derivation is best-effort: with the vault locked or nothing
+        // staged there is nothing to bind yet, and apply stays deferred
+        // until a mapping exists.
+        let pending = local_vault_key(&st, &config)
+            .ok()
+            .flatten()
+            .and_then(|key| load_pending(&st, &key).ok().flatten());
+        if let Some(pending) = pending {
+            for entity in &pending.manifest.entities {
+                let (group_id, root_id, position) = domains::entity_root_identity(&entity.payload);
+                if group_id.as_deref() != Some(logical_id) {
+                    continue;
+                }
+                if let (Some(root_id), Some(position)) = (root_id, position) {
+                    if let Some(path) = paths.get(position) {
+                        config.project_mappings.insert(root_id, path.clone());
+                    }
+                }
+            }
+        }
     } else {
         config.project_group_mappings.remove(logical_id);
         config

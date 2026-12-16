@@ -37,7 +37,7 @@ pub(super) async fn sync_once(
         send_state_notification(tx, &mut st);
     }
     for _attempt in 0..MAX_RETRIES {
-        let (config, key, base, local, local_before, local_digest) = {
+        let (mut config, key, mut base, mut local, mut local_before, local_digest) = {
             let mut st = state.lock().await;
             let mut config = load_config(&st)?
                 .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
@@ -54,8 +54,7 @@ pub(super) async fn sync_once(
             } else {
                 false
             };
-            let baseline = baseline::load(&st, &key)?;
-            let base = baseline.as_ref().map(|value| value.shared.clone());
+            let mut baseline = baseline::load(&st, &key)?;
             observer.report(SyncProgress::started(SyncPhase::Capture));
             let mut local = domains::capture(
                 &mut st,
@@ -65,6 +64,37 @@ pub(super) async fn sync_once(
                 &config.plugin_intents,
                 &identity_overrides(&config),
             )?;
+            // Migrate legacy position-based root identities before any
+            // tombstone or merge logic sees them: rewriting the baseline
+            // and the local projection to the current identities keeps the
+            // first post-upgrade sync from publishing deletions for roots
+            // that merely changed identity, which a peer could otherwise
+            // apply to the wrong folder.
+            {
+                let mut manifests: Vec<&RevisionManifest> = vec![&local.manifest];
+                if let Some(value) = baseline.as_ref() {
+                    manifests.push(&value.shared);
+                    manifests.push(&value.observed);
+                }
+                let aliases = domains::derive_root_aliases(
+                    &config.project_mappings,
+                    &config.project_group_mappings,
+                    &manifests,
+                );
+                if !aliases.is_empty() {
+                    if let Some(value) = baseline.as_mut() {
+                        domains::rewrite_manifest_root_ids(&mut value.shared, &aliases);
+                        domains::rewrite_manifest_root_ids(&mut value.observed, &aliases);
+                    }
+                    domains::rewrite_manifest_root_ids(&mut local.manifest, &aliases);
+                    for (old, new) in &aliases {
+                        if let Some(path) = config.project_mappings.remove(old) {
+                            config.project_mappings.entry(new.clone()).or_insert(path);
+                        }
+                    }
+                }
+            }
+            let base = baseline.as_ref().map(|value| value.shared.clone());
             let local_digest = domains::snapshot_digest(&local);
             let local_before = local.manifest.clone();
             if config.mode == SyncMode::Sync {
@@ -118,6 +148,36 @@ pub(super) async fn sync_once(
         let resolved_conflicts = remote
             .as_mut()
             .is_some_and(|remote| conflicts::reconcile(&config.resolved_conflicts, remote));
+        // Learn any remaining legacy-to-current root aliases from the
+        // remote revision (a peer that migrated first) and rewrite every
+        // merge input to the current identities before merging, so the
+        // legacy and current forms of one root cannot diverge into a
+        // delete-plus-recreate pair. Conflict reconciliation above runs
+        // on the entities as received, matching the digests it recorded.
+        if let Some(remote_manifest) = remote.as_mut() {
+            let mut manifests: Vec<&RevisionManifest> = vec![&local.manifest, remote_manifest];
+            if let Some(base_manifest) = base.as_ref() {
+                manifests.push(base_manifest);
+            }
+            let aliases = domains::derive_root_aliases(
+                &config.project_mappings,
+                &config.project_group_mappings,
+                &manifests,
+            );
+            if !aliases.is_empty() {
+                domains::rewrite_manifest_root_ids(remote_manifest, &aliases);
+                domains::rewrite_manifest_root_ids(&mut local.manifest, &aliases);
+                domains::rewrite_manifest_root_ids(&mut local_before, &aliases);
+                if let Some(base_manifest) = base.as_mut() {
+                    domains::rewrite_manifest_root_ids(base_manifest, &aliases);
+                }
+                for (old, new) in &aliases {
+                    if let Some(path) = config.project_mappings.remove(old) {
+                        config.project_mappings.entry(new.clone()).or_insert(path);
+                    }
+                }
+            }
+        }
         let remote_parent_ids = remote_head
             .as_ref()
             .map(|(head, _)| vec![head.revision_id.clone()])
