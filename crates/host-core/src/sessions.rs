@@ -268,12 +268,8 @@ pub struct UiMessage {
     pub response_model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<MessageUsage>,
-    /// Elapsed model streaming time for the response throughput statistic.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_duration_ms: Option<i64>,
-    /// Partial output estimate used when a user stops before final usage arrives.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_output_tokens: Option<i64>,
+    #[serde(flatten)]
+    pub response_metrics: usage::ResponseMetrics,
     /// Structured AppError for an assistant turn that failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Value>,
@@ -487,12 +483,7 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
     if let Some(usage) = &message.usage {
         meta_obj.insert("usage".into(), json!(usage));
     }
-    if let Some(duration) = message.response_duration_ms {
-        meta_obj.insert("responseDurationMs".into(), json!(duration));
-    }
-    if let Some(tokens) = message.response_output_tokens {
-        meta_obj.insert("responseOutputTokens".into(), json!(tokens));
-    }
+    message.response_metrics.write_meta(&mut meta_obj);
     if let Some(error) = &message.error {
         meta_obj.insert("error".into(), error.clone());
     }
@@ -648,41 +639,9 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         .get("providerId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let usage = meta.get("usage").and_then(|value| {
-        let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
-        let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
-        let total_tokens = value
-            .get("totalTokens")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(input_tokens + output_tokens);
-        Some(MessageUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
-            cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
-            reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
-            total_tokens,
-            accounting: value
-                .as_object()?
-                .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.as_str(),
-                        "inputTokens"
-                            | "outputTokens"
-                            | "cacheReadTokens"
-                            | "cacheWriteTokens"
-                            | "reasoningTokens"
-                            | "totalTokens"
-                    )
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        })
-    });
+    let usage = meta.get("usage").and_then(usage::decode_message_usage);
     let error = meta.get("error").cloned();
-    let response_duration_ms = meta.get("responseDurationMs").and_then(|v| v.as_i64());
-    let response_output_tokens = meta.get("responseOutputTokens").and_then(|v| v.as_i64());
+    let response_metrics = usage::ResponseMetrics::from_meta(&meta);
     let output_truncated = meta.get("outputTruncated").and_then(Value::as_bool);
     let response_model_id = meta
         .get("responseModelId")
@@ -790,8 +749,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
             revision_root_id,
@@ -848,8 +806,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             model_id,
             provider_id,
             usage,
-            response_duration_ms,
-            response_output_tokens,
+            response_metrics,
             response_model_id: response_model_id.clone(),
             error,
             revision_root_id,
@@ -4743,8 +4700,7 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,
@@ -5731,8 +5687,7 @@ mod tests {
             model_id: None,
             provider_id: None,
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,
@@ -6614,10 +6569,17 @@ mod tests {
                 cache_write_tokens: None,
                 reasoning_tokens: Some(5),
                 total_tokens: 48,
-                accounting: serde_json::Map::new(),
+                accounting: serde_json::Map::from_iter([(
+                    "modelCall".into(),
+                    json!({"durationMs": 2000, "firstTokenMs": 123, "stopReason": "stop"}),
+                )]),
             }),
-            response_duration_ms: Some(2_000),
-            response_output_tokens: Some(34),
+            response_metrics: usage::ResponseMetrics {
+                response_duration_ms: Some(2_000),
+                provider_wait_ms: Some(100),
+                model_stream_duration_ms: Some(1_900),
+                response_output_tokens: Some(34),
+            },
             response_model_id: Some("vendor/concrete-model".into()),
             error: None,
             revision_root_id: None,
@@ -6676,8 +6638,12 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, Some(2));
         assert_eq!(usage.reasoning_tokens, Some(5));
         assert_eq!(usage.total_tokens, 48);
-        assert_eq!(detail.messages[0].response_duration_ms, Some(2_000));
-        assert_eq!(detail.messages[0].response_output_tokens, Some(34));
+        let metrics = &detail.messages[0].response_metrics;
+        assert_eq!(metrics.response_duration_ms, Some(2_000));
+        assert_eq!(metrics.provider_wait_ms, Some(100));
+        assert_eq!(metrics.model_stream_duration_ms, Some(1_900));
+        assert_eq!(usage.accounting["modelCall"]["firstTokenMs"], 123);
+        assert_eq!(metrics.response_output_tokens, Some(34));
         assert_eq!(
             detail.messages[0].response_model_id.as_deref(),
             Some("vendor/concrete-model")
@@ -6763,8 +6729,7 @@ mod tests {
             model_id: Some("model-1".into()),
             provider_id: Some("provider-1".into()),
             usage: None,
-            response_duration_ms: None,
-            response_output_tokens: None,
+            response_metrics: Default::default(),
             response_model_id: None,
             error: None,
             revision_root_id: None,

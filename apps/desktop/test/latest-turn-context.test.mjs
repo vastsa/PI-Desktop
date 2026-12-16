@@ -45,6 +45,10 @@ test("latest turn inspector returns nothing without parent usage", () => {
           parentToolCallId: "task-1",
           usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
         }),
+        message("nested", "assistant", "nested", {
+          nestedParentToolCallId: "task-2",
+          usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 },
+        }),
       ],
       providerModels,
       providers,

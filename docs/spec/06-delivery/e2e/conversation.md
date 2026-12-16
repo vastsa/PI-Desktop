@@ -2548,21 +2548,26 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
   badge and no context inspector under the answer. Confirm the turn usage
   capsule follows the badge with its average speed and compact total, then
-  hover or keyboard-focus it and inspect the cache-read/input/output exact
-  counts, the turn total, and cache write only when non-zero. Move the pointer
-  into the popover and confirm it stays open, then dismiss it with Escape and
+  pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
+  Inspect exact input, cache and output including reported zeroes. Cross the
+  gap, hover the call row for 130 ms and check the bottom edge stays anchored
+  during expansion. Check observed time, speed, first token and stop reasons
+  before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
+  Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  unboxed turn/speed values, total session duration, and three timing rows for
+  turn/speed values, total session duration, and three timing rows for
   network/provider wait, streamed model response (including thinking and
   answer), and tool execution, each with its share of session duration. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and one inline provider-usage summary plus one aggregate
-  tool-usage summary remain. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  are excluded, and switch between request, turn and session. Check the
+  aggregate tool summary. There is no doubled heading rule or inner section
+  hairline. With multiple history pages, check the localized loading state,
+  then verify that replayed operations count once across page boundaries.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from
@@ -2606,12 +2611,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   percentage is relative to that wall-time span. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
-  aggregate total, and no per-tool list, source badge, progress bar, or
-  explanatory estimate paragraph is rendered. Occupancy, turn total, and
-  provider cache/input/output/reasoning/hit-rate are the last usage-bearing
-  assistant message, not the summed tool-loop, so cache read stays on the
-  same scale as the context window; this last-request value remains distinct
-  from the capsule's visual-turn aggregate. The cache hit rate is omitted
+  aggregate total, and no per-tool list or source badge is rendered.
+  Capacity always uses the latest request or newer compaction. The turn
+  matches the capsule. The session includes earlier pages without duplicating
+  operations or nested calls. Changing scopes never changes capacity. The cache hit rate is omitted
   when cache-read metadata is absent rather than inferred. A published 1m-class
   limit (for example `gpt-5.6-luna` at 1,050,000 tokens) is shown instead of
   128k, the same effective window is used by the agent runtime, and a non-default
