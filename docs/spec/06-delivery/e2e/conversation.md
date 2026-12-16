@@ -4174,17 +4174,23 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 - **Preconditions**: A plugin that contributes a Composer transform is
   installed, enabled, and granted `composer.transform`. An Agent session has a
-  draft with ordinary prompt text and inline file and image chips.
+  draft with ordinary prompt text and inline file and image chips, and its
+  transcript holds a running tool call so the shared spinner is visible in a
+  tool row.
 - **Steps**: 1) Add file and image chips to the draft. 2) Invoke the plugin's
-  Composer action. 3) Observe the plugin request and updated draft. 4) Undo the
-  transform and confirm the draft and chips return.
+  Composer action. 3) Observe the action while the request is pending, and the
+  running tool row's spinner. 4) Observe the plugin request and updated draft.
+  5) Undo the transform and confirm the draft and chips return.
 - **Expected**: The plugin action is visible only while its plugin is loaded and
   its permission is granted. The transform callback receives the visible draft
   text and optional model key, but no image bytes, attachment metadata, file
-  reference token, session id, or conversation history. The file and image
-  chips remain in place and removable through the transform and its one-step
-  undo. The transform does not create a transcript row. Without the plugin, no
-  prompt-enhancement action appears.
+  reference token, session id, or conversation history. While the request is
+  pending the action keeps its square footprint and shows the shared spinner
+  centred inside it, and it stays disabled until the transform completes or is
+  invalidated; the running tool row keeps its right-aligned spinner (#2966). The
+  file and image chips remain in place and removable through the transform and
+  its one-step undo. The transform does not create a transcript row. Without the
+  plugin, no prompt-enhancement action appears.
 - **Specs linked**: `04-ux/12-prompt-enhancement.md`,
   `07-plugins/02-plugin-manifest-schema.md`,
   `07-plugins/03-plugin-api.md`,
@@ -4193,8 +4199,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Milestone**: M6+
 - **Status**: Covered by `test:e2e:plugin-ui-slots` for plugin-process dispatch,
   draft-only update, inline file/image chip preservation, one-step undo, and no
-  transcript row. Attachment sending is covered by the separate Composer send
-  E2E.
+  transcript row. The pending spinner's centring is covered by
+  `composer-transform-spinner.test.mjs` and was captured in Electron against
+  both revisions of #2971. Attachment sending is covered by the separate
+  Composer send E2E.
 
 ## E2E-SESSION-independent-top-level-communication: SessionTask discovers and communicates with existing sessions
 
