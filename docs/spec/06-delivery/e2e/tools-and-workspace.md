@@ -1193,7 +1193,8 @@ journeys cover successful reads, saves and directory browsing.
     — or a third failed shell patch command — returns a terminating tool result
     plus a visible `MUTATION_RETRY_BUDGET_EXHAUSTED` row, stops the mutation
     workflow, and does not repeatedly modify an old patch artifact or its hunk
-    headers.
+    headers. Calls issued in one assistant batch count as one attempt, and the
+    batch's remaining results terminate with it.
   - The final file contains exactly the intended change, and diff/review data
     contains no partial or interleaved mutation.
 - **Specs linked**: `03-runtime/03-tools-and-permissions.md`,
