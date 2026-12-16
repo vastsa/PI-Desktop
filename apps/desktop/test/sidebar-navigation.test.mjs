@@ -56,7 +56,7 @@ test("home sidebar exposes only the supported destination entries", async () => 
   );
   assert.match(primary, /t\("nav\.pluginMarket"\)/);
   assert.match(primary, /usePluginBrowseState\.getState\(\)\.setTab\("market"\)/);
-  assert.match(primary, /settings\?\.scheduledTasksEnabled !== false/);
+  assert.match(primary, /sidebarModuleVisible\(modules, "scheduled"\)/);
   assert.doesNotMatch(sidebarSource + navigationSource, /data-nav="projects"/);
   assert.doesNotMatch(sidebarSource + navigationSource, /t\("nav\.scheduled"\)/);
 });

@@ -11,38 +11,52 @@ const { zhCN } = await import("../../../packages/i18n/src/locales/zh-CN/index.ts
 const { flattenCatalog } = await import("../../../packages/i18n/src/locale-info.ts");
 const main = createProviderCatalogRuntime({ getHost: () => null, modelsDevCatalog: {} });
 
-test("scheduled tasks default on and preserve an explicit choice through settings edits", () => {
+const retired = {
+  scheduledTasksEnabled: false,
+  radialMenu: { enabled: true },
+  sidebarRunningRail: true,
+  sidebarRecentSessionsFoldable: false,
+  autoCollapseSettledGroups: false,
+  smoothStreaming: false,
+};
+
+test("old settings load without retired preferences and unrelated edits still save", () => {
   const previousWindow = globalThis.window;
   globalThis.window = { piDesktop: { platform: "win32" } };
   try {
-    for (const enabled of [undefined, false, true]) {
-      const stored = { defaultMode: "agent", theme: "light", enterToSend: true,
-        ...(enabled === undefined ? {} : { scheduledTasksEnabled: enabled }) };
-      const displayed = renderer.normalizeSettings(main.normalizeSettings(stored));
-      assert.equal(displayed.scheduledTasksEnabled, enabled !== false);
-      const written = main.validateSettingsWrite(renderer.validateSettingsWrite({ ...displayed, theme: "dark" }));
-      assert.equal(written.scheduledTasksEnabled, enabled !== false);
+    const stored = { ...retired, theme: "light", transcriptDisplayMode: "flat",
+      autoCollapseThinking: false, sidebarModules: { scheduled: false }, keepCommandsExpanded: false };
+    for (const read of [main.normalizeSettings, renderer.normalizeSettings]) {
+      const displayed = read(stored);
+      assert.equal(displayed.transcriptDisplayMode, "fully-folded");
+      for (const key of Object.keys(retired)) assert.equal(Object.hasOwn(displayed, key), false, key);
+      assert.equal(displayed.theme, "light");
+      assert.equal(displayed.autoCollapseThinking, false);
+      assert.equal(displayed.sidebarModules.scheduled, false);
+      assert.equal(displayed.keepCommandsExpanded, false);
     }
+    const displayed = renderer.normalizeSettings(main.normalizeSettings(stored));
+    const written = main.validateSettingsWrite(renderer.validateSettingsWrite({ ...displayed, theme: "dark" }));
+    assert.equal(written.theme, "dark");
+    assert.equal(stored.scheduledTasksEnabled, false);
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
 });
 
-test("scheduled task switch rejects non-boolean writes at renderer and main boundaries", () => {
-  for (const scheduledTasksEnabled of [undefined, null, "false", 0, {}]) {
-    for (const validate of [renderer.validateSettingsWrite, main.validateSettingsWrite]) {
-      assert.throws(() => validate({ scheduledTasksEnabled }), /scheduledTasksEnabled is invalid/);
+test("retired keys and flat layout are rejected at both write boundaries", () => {
+  for (const validate of [renderer.validateSettingsWrite, main.validateSettingsWrite]) {
+    for (const [key, value] of Object.entries({ ...retired, transcriptDisplayMode: "flat" })) {
+      assert.throws(() => validate({ [key]: value }), new RegExp(`${key} is invalid`));
     }
   }
 });
 
-test("the scheduled task switch remains searchable in Behavior in English and Chinese", () => {
-  // The switch withholds scheduled Agent tools and blocks new runs, so it
-  // belongs to agent behavior rather than to the chrome (D684).
+test("scheduled tasks no longer appear as a Behavior switch", () => {
   for (const [catalog, query] of [[en, "scheduled tasks"], [zhCN, "定时任务"]]) {
     const copy = flattenCatalog(catalog);
     const hits = searchSettings(query, (key) => copy[key] ?? key);
-    assert.ok(hits.some((hit) => hit.tab === "behavior" && hit.rowKey === "settings.scheduledTasks"));
+    assert.ok(!hits.some((hit) => hit.tab === "behavior" && hit.rowKey === "settings.scheduledTasks"));
   }
 });

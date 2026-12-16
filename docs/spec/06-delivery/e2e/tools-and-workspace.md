@@ -2663,33 +2663,16 @@ are withdrawn with ADR 0165.
      remote host's project.
   4. Open Settings → Appearance → Sidebar and turn off **Show running activity
      on projects**, then re-check the sidebar.
-  5. Turn the master switch back on and turn on **Activity rail**.
-  6. Turn off **Count badge** only and re-check; turn it back on.
-  7. Turn off **Activity rail** only and re-check; turn it back on.
-  8. Enable the OS "reduce motion" setting and re-check the rail.
-- **Expected**: A project with live work marks its header — the collapsed
-  header shows only the count badge by default; the activity rail is off.
-  Running and permission-waiting counts are separate figures and never merge
-  into one number. The remote host group shows the same default. Turning on the
-  activity rail displays it alongside the badge, while the counts stay in the
-  badge alone; with the badge switched off the rail takes them over, so no
-  group ever shows the same figure twice. The master switch removes
-  both affordances at once and leaves the two sub-switches disabled while
-  retaining their stored value, so
-  re-enabling the master restores the previous choice. Each sub-switch hides
-  only its own affordance. Under reduced motion both affordances stay visible
-  with their animation removed. Settings persist across a renderer reload.
-- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`
-  (General → Sidebar card).
-- **Acceptance**: The "is anything running under here?" answer is available
-  from a collapsed project group, and each affordance can be switched off
-  independently through a persisted setting.
-- **Status**: Draft. Existing unit coverage in
-  `apps/desktop/test/sidebar-project-runs.test.mjs` covers count
-  classification, master/sub-switch gating, both render call sites, and
-  theme-token and reduced-motion guarantees. It does not exercise settings
-  API default normalization or the full interaction; those remain manual
-  validation in a capable environment.
+  5. Turn the master back on. Switch **Count badge** off, reload, and restore it.
+  6. Enable the OS reduced-motion setting and inspect the counts.
+- **Expected**: Local and remote headers show separate running and waiting
+  counts exactly once, as badges by default or compact counts when badges are
+  off. No moving track appears. Turning off the master hides both forms and
+  disables the nested switch without resetting its choice. Reduced motion
+  keeps the counts visible and static.
+- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`.
+- **Coverage**: `apps/desktop/test/sidebar-project-runs.test.mjs` and
+  `apps/desktop/test/sidebar-modules-visibility.test.mjs`.
 
 ## Computer use (ADR 0342, ADR 0344)
 

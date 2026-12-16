@@ -12,7 +12,6 @@ import { FontFamilyRow } from "../../../components/settings/FontFamilyRow";
 import { FontSizeRow } from "../../../components/settings/FontSizeRow";
 import { LanguageRow } from "../../../components/settings/LanguageRow";
 import { MacosWindowTranslucencyRow } from "../../../components/settings/MacosWindowTranslucencyRow";
-import { RadialMenuSettings } from "../../../components/settings/RadialMenuSettings";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
 import { SidebarModulesSettings } from "../../../components/settings/SidebarModulesSettings";
 import { StartupAnimationRows } from "../../../components/settings/StartupAnimationRows";
@@ -84,11 +83,6 @@ export function AppearanceSettings({
             })}
           />
         </SettingsRow>
-        {/*
-          The two sub-switches are gated by the master switch. They keep
-          their stored value while disabled, so turning the master back
-          on restores the previous choice instead of resetting it.
-        */}
         <SettingsRow title={t("settings.sidebarRunningBadge")} nested>
           <SettingsToggle
             checked={settings.sidebarRunningBadge === true}
@@ -96,16 +90,6 @@ export function AppearanceSettings({
             disabled={settings.sidebarRunningIndicators !== true}
             onChange={() => void saveSettings({
               sidebarRunningBadge: settings.sidebarRunningBadge !== true,
-            })}
-          />
-        </SettingsRow>
-        <SettingsRow title={t("settings.sidebarRunningRail")} nested>
-          <SettingsToggle
-            checked={settings.sidebarRunningRail === true}
-            label={t("settings.sidebarRunningRail")}
-            disabled={settings.sidebarRunningIndicators !== true}
-            onChange={() => void saveSettings({
-              sidebarRunningRail: settings.sidebarRunningRail !== true,
             })}
           />
         </SettingsRow>
@@ -118,9 +102,6 @@ export function AppearanceSettings({
             })}
           />
         </SettingsRow>
-        {/* Recent sessions: how many rows one page holds (#2714) and whether
-            the section may be folded at all (#2706 / #2811). Both are sidebar
-            presentation; the rest of the app is unaffected. */}
         <SettingsRow
           title={t("settings.sidebarRecentSessionsPageSize")}
           description={t("settings.sidebarRecentSessionsPageSizeDesc")}
@@ -139,24 +120,9 @@ export function AppearanceSettings({
             }}
           />
         </SettingsRow>
-        <SettingsRow
-          title={t("settings.sidebarRecentSessionsFoldable")}
-          description={t("settings.sidebarRecentSessionsFoldableDesc")}
-        >
-          <SettingsToggle
-            checked={settings.sidebarRecentSessionsFoldable !== false}
-            label={t("settings.sidebarRecentSessionsFoldable")}
-            onChange={() => void saveSettings({
-              sidebarRecentSessionsFoldable:
-                settings.sidebarRecentSessionsFoldable === false,
-            })}
-          />
-        </SettingsRow>
       </SettingsCard>
 
       <SidebarModulesSettings settings={settings} saveSettings={saveSettings} />
-
-      <RadialMenuSettings settings={settings} saveSettings={saveSettings} />
 
       <SettingsCard title={t("settings.startup")}>
         <StartupAnimationRows settings={settings} saveSettings={saveSettings} />

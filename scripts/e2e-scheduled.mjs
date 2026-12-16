@@ -11,9 +11,9 @@ import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { resolveElectronBinary } from "./e2e/boot.mjs";
 import { waitFor } from "./e2e/wait.mjs";
 import { scheduledModelFixture } from "./e2e/scheduled-model.mjs";
-import { verifyScheduledSettingsSwitch } from "./e2e/scheduled-settings.mjs";
+import { verifyScheduledModule } from "./e2e/scheduled-settings.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "pi-scheduled-e2e-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-scheduled-e2e-")));
 const dataDir = join(root, "data"),
   project = join(root, "project"),
   alternateProject = join(root, "project-alt");
@@ -222,14 +222,15 @@ try {
     await screenshot("failure.png");
     throw error;
   }
+  await evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   if (process.argv.includes("--settings-switch-only")) {
     const { task } = await invoke("scheduledCreate", {
       title: "Project review", prompt: "Reply OK", cadence: "manual", permissionMode: "auto",
     });
-    await verifyScheduledSettingsSwitch({ task, invoke, evaluate, click, fill, key, send });
+    await verifyScheduledModule({ task, invoke, evaluate, click, fill, key, send });
     await click("Run now");
-    await waitFor(async () => (await invoke("scheduledListRuns")).runs[0]?.status === "completed", 30_000, "re-enabled task runs through the local model");
-    console.log("PASS re-enabled task executes through real Host and agent sidecar");
+    await waitFor(async () => (await invoke("scheduledListRuns")).runs[0]?.status === "completed", 30_000, "scheduled task runs through the local model");
+    console.log("PASS scheduled task executes through real Host and agent sidecar");
   } else {
   await evaluate(`document.querySelector('[data-nav="scheduled"]').click()`);
   await waitFor(
@@ -393,7 +394,7 @@ try {
     "edit",
   );
   await screenshot("after-tasks.png");
-  await verifyScheduledSettingsSwitch({ task: { ...task, title: "Project review" }, invoke, evaluate, click, fill, key, send });
+  await verifyScheduledModule({ task: { ...task, title: "Project review" }, invoke, evaluate, click, fill, key, send });
   await click("Run now");
   let runs;
   await waitFor(
@@ -485,7 +486,13 @@ try {
   throw error;
 } finally {
   ws?.close();
-  child.kill();
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    const forceQuit = setTimeout(() => child.kill("SIGKILL"), 5000);
+    child.kill();
+    await exited;
+    clearTimeout(forceQuit);
+  }
   server.close();
   // Preserve this uniquely named fixture profile for diagnosing failures.
 }

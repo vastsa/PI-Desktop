@@ -641,13 +641,6 @@
   letter-spacing: var(--tracking-normal, 0);
 }
 
-/* Without the fold permission the caption keeps the label typography but is not
-   a control: no chevron, no hover. */
-.update-card-recent-label.is-static {
-  padding: 2px 4px 2px 0;
-  cursor: default;
-}
-
 .update-card-recent-disclosure:hover .update-card-recent-label {
   color: var(--ds-text-primary);
 }
