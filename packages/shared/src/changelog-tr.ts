@@ -5,6 +5,7 @@ export const trEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Ayarlar → Davranış bölümünden 7, 14 veya 30 gün boyunca etkin olmayan oturumları otomatik olarak arşivleyebilirsiniz. Çok sayıda oturum olduğunda kenar çubuğu daha akıcı güncellenir.",
       "Pencere donarsa uyarıda veya sistem tepsisi menüsünde “Arayüzü yeniden yükle” seçeneğini kullanabilirsiniz. Çalışan görevler kesintiye uğramaz.",
       "Yerel inceleme, kaydedilen farklarda kod sözdizimini açık veya koyu temaya uygun şekilde vurgular.",
       "Computer use artık Windows'ta UI Automation ile çalışıyor; erişilebilirlik eylemi sunmayan denetimlerde gerçek fare ve klavye girdisine geçiyor.",

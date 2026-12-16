@@ -329,6 +329,7 @@ export type AppSettings = {
    * disabled, so a fresh install shows a clean sidebar until the user opts in.
    */
   sidebarSessionTime?: boolean;
+  sessionAutoArchiveDays?: 7 | 14 | 30 | null;
   /**
    * How many recent sessions the sidebar lists per page (issue #2714).
    *

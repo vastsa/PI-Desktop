@@ -12,6 +12,7 @@ import type {
 import { isRenderableAttachment, modeForProposalKind } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
 import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
+import { isRemoteSession, safeSessionSummary } from "../../lib/remote-session-safety";
 import {
   sessionIsArchived,
   sessionIsPinned,
@@ -140,15 +141,47 @@ export function openPlanArtifact(
   );
 }
 
+function sameSummaryValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => sameSummaryValue(value, right[index]));
+  }
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key =>
+    Object.hasOwn(right, key) && sameSummaryValue(Reflect.get(left, key), Reflect.get(right, key)));
+}
+
 export function decorateSessions(
   sessions: SessionSummary[],
   meta: Record<string, SessionMeta>,
+  previous?: SessionSummary[],
 ): SessionSummary[] {
-  return sessions.map((session) => ({
-    ...session,
-    pinned: sessionIsPinned(session.id, meta),
-    archived: sessionIsArchived(session.id, meta),
-  }));
+  const byId = new Map(previous?.map(session => [session.id, session]));
+  const next = sessions.map(session => {
+    const existing = byId.get(session.id);
+    const decorated = {
+      ...session,
+      pinned: sessionIsPinned(session.id, meta),
+      archived: sessionIsArchived(session.id, meta),
+    };
+    return existing && sameSummaryValue(existing, decorated) ? existing : decorated;
+  });
+  return previous && previous.length === next.length && next.every((session, index) => session === previous[index])
+    ? previous : next;
+}
+
+export function reconcileSessionList(
+  sessions: SessionSummary[],
+  state: Pick<AppState, "sessions" | "sessionMeta" | "activeSessionId">,
+): SessionSummary[] {
+  const next = sessions.map(safeSessionSummary);
+  const active = state.sessions.find(session => session.id === state.activeSessionId);
+  if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
+    next.push(safeSessionSummary(active));
+  }
+  return decorateSessions(next, state.sessionMeta, state.sessions);
 }
 
 export function promoteProjectPath(paths: string[], rawPath: string): string[] {

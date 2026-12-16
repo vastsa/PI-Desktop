@@ -93,7 +93,7 @@ test("opening a conversation acknowledges its outcome badge before loading detai
 
 test("renders semantic, shape-distinct sidebar status indicators", () => {
   const sidebar = fs.readFileSync(
-    new URL("../src/components/Sidebar.tsx", import.meta.url),
+    new URL("../src/components/SidebarSessionRow.tsx", import.meta.url),
     "utf8",
   );
   const styles = loadStylesSync();

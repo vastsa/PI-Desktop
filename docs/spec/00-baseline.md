@@ -193,7 +193,9 @@
     plugin management remains the app shell's independent **Plugins** destination
 41. Sidebar organization: **retained logical project groups with host-owned
     ordered local roots and renderer-local project/session pin, archive,
-    collapse, and sort metadata**
+    collapse, and sort metadata**. Optional idle-session archiving (Off by
+    default, 7/14/30 days) uses the same reversible sidebar archive flag;
+    it never deletes conversations or changes transcripts.
 42. Project activation: **one visible host workspace via existing
     `project.set`; group sessions and context default to the primary root,
     while explicit absolute paths under registered group roots use host
