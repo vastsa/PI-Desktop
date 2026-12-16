@@ -538,13 +538,14 @@ async function main() {
 
     if (process.argv.includes("--sidebar-only")) {
       await cdp.send("Page.enable");
+      const previousDocument = await cdp.evaluate("performance.timeOrigin");
       await cdp.send("Page.reload", {});
       const projectKeys = JSON.stringify(sidebarSeed.keys);
       await waitFor(
         () => cdp.evaluate(`(() => {
           const keys = [...document.querySelectorAll("[data-sidebar-project-group]")]
             .map((element) => element.getAttribute("data-sidebar-project-group"));
-          return !document.querySelector(".startup-splash") &&
+          return performance.timeOrigin !== ${previousDocument} && !document.querySelector(".startup-splash") &&
             ${projectKeys}.every((key) => keys.includes(key));
         })()`),
         "all seeded project groups load for menu placement",
