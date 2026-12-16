@@ -1017,7 +1017,7 @@ export const de = {
       "unavailable": "Nicht verfügbar",
     },
     "run": {
-      "queueModeUnavailable": "Der Modus „{{mode}}“ der Sitzung „{{session}}“ ist nicht verfügbar. Diese Nachricht wurde übersprungen.",
+      "queueModeUnavailable": "Der Modus „{{mode}}“ ist in „{{session}}“ nicht verfügbar. Die Nachricht wurde ohne Ausführung aus der Warteschlange entfernt. Versuche, sie mit ↑ im leeren Eingabefeld dieses Chats abzurufen.",
       "queueReplyInterrupted": "Der Einwurf konnte nicht abgeschlossen werden. Die ursprüngliche Aufgabe wurde pausiert. Bestätige, um mit der nächsten Phase fortzufahren.",
       "region": "Modus-Lauf",
       "stage": "Phase",

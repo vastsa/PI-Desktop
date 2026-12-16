@@ -1018,6 +1018,15 @@ editing a shipped composed recipe in Desktop.
   Hold a real model reply after approving or rejecting an exact artifact revision, then click Composer Stop in both built-in and custom strict Plan. Expect no open Plan, unchanged chat history, no further Plan request, and a successful switch to Goal in the same chat. Exercise a Goal with a held reply: Composer Stop leaves the same run paused, Resume reuses it, Remove allows closeout, and the separate Stop run confirmation terminates directly. Host tests also cover cancellation after the target reply has settled, pending decisions, and stale run, stage or turn IDs.
 - **Composition authoring**: Reject undeclared gate IDs, default branches, unknown checks, repeat/context and cycles without an exit. Verify both short and structured inputs and both custom and generated paths. Confirm an objective on a self-loop warns without blocking save. Switch themes, complete a YAML token and open Simulate beside Save without writing the draft. Verify no model or tool requests.
 - **Ordered routes**: Both ID outcomes short-circuit on a match. Without a match, a failed check still reaches later gates. After pending approval, test all-pass, all-fail and mixed results; mixed ends without another claim. Reject and revise a snapshot before work, then check the precise revision in two turns, per-stage and global counters, and the unchanged request. With no reply output, verify neither the live transcript nor reopened history exposes ordinary assistant text.
+- **Unavailable queued mode**: in the composed Plan queue E2E disable a queued
+  Goal before dispatch. Check the warning names the session and mode, explains
+  non-execution and removal, and suggests Up for possible recall. The skipped
+  message must not enter the transcript. The next eligible item runs once.
+- **Rewrite cleanup**: in `session-rewrite-sidecar.test.mjs` hold or fail a
+  disposal acknowledgement. Prompts, extension commands and foreground cache
+  warming for that session wait for one reset and fail closed on rejection.
+  Other sessions continue. A later retry can restore service without rolling
+  back the committed transcript.
 - **Mode selection lock**: In the isolated Desktop select Plan and click send in the same renderer event before configuration resolves; the loopback provider must receive only a Plan draft. Repeat while holding an existing Agent reply and changing to Plan; assert no queued request starts in Agent and a single Plan draft runs after the reply settles and the new mode is confirmed.
 - **Dock interaction**: After building Desktop, run
   `node scripts/e2e-goal-layout.mjs` with `PI_SCRATCH_DIR` and an isolated

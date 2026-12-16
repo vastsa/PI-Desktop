@@ -1017,7 +1017,7 @@ export const fr = {
       "unavailable": "Indisponible",
     },
     "run": {
-      "queueModeUnavailable": "Le mode « {{mode}} » de la session « {{session}} » est indisponible. Ce message a été ignoré.",
+      "queueModeUnavailable": "Le mode « {{mode}} » est indisponible dans « {{session}} ». Ce message a été retiré de la file sans être exécuté. Pour tenter de le retrouver, appuyez sur ↑ dans le champ de saisie vide de cette conversation.",
       "queueReplyInterrupted": "L'intervention n'a pas pu aboutir. La tâche initiale est en pause. Confirmez pour passer à l'étape suivante.",
       "region": "Exécution du mode",
       "stage": "Étape",

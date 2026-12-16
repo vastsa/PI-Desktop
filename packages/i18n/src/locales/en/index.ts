@@ -1033,7 +1033,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
       unavailable: "Unavailable",
     },
     run: {
-      queueModeUnavailable: "Mode “{{mode}}” for session “{{session}}” is unavailable. This message was skipped.",
+      queueModeUnavailable: "Mode “{{mode}}” is unavailable in “{{session}}”. This message was not run and was removed from the queue. Try pressing ↑ in that chat’s empty composer to recall it.",
       queueReplyInterrupted: "The interjection could not finish. The original task is paused. Confirm before continuing to the next stage.",
       region: "Mode run",
       stage: "Stage",

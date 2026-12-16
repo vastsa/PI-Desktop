@@ -1018,7 +1018,7 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
       unavailable: "不可用",
     },
     run: {
-      queueModeUnavailable: "会话「{{session}}」的模式「{{mode}}」不可用，已跳过此条消息。",
+      queueModeUnavailable: "会话「{{session}}」的模式「{{mode}}」不可用。此消息未执行，已从队列移除。可在该会话的空输入框中按 ↑ 尝试找回。",
       queueReplyInterrupted: "插话未能完成，原任务已暂停。确认后继续下一阶段。",
       region: "模式运行",
       stage: "阶段",

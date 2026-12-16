@@ -172,6 +172,12 @@ All branches hold ordinary queued messages through approval and any required man
 
 Mode selection and turn finalization are session-local. Before dispatch, skip an unavailable queued mode with a notice and continue to the next item. Do not substitute another mode. A background completion belongs to its source turn and run and cannot resume a different task. Restart pauses interrupted work and withdraws old wakeups without reconstructing usage for unfinished turns. Pending decisions survive.
 
+A skipped entry is removed from the persisted queue without execution or
+substitution. The warning identifies the session and mode, explains removal,
+and suggests trying Up in that chat's empty composer. Recall uses bounded,
+best-effort local input history; it is not a restored draft or a retry guarantee.
+The notice contains neither the queued text nor attachment paths.
+
 Settings must identify unreadable bundle files and refuse a whole-bundle save until the user resolves the error. First save must report an existing mode ID instead of replacing its bundle.
 
 Workspace artifact paths are relative and contain a `{runId}` directory. Snapshot

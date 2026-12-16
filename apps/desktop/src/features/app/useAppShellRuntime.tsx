@@ -722,7 +722,7 @@ export function useAppShellRuntime() {
     // Host-pushed toasts (plugin runtime etc.) are informational.
     const offToast = api.onToast((message) => {
       if (typeof message === "string") showToast(message);
-      else showToast(t("modes.run.queueModeUnavailable", message), { variant: "warning" });
+      else showToast(t("modes.run.queueModeUnavailable", message), { variant: "warning", duration: 8_000 });
     });
     const offNotificationSound = api.onNotificationSound(playNotificationChime);
     // The first plaintext hop to an endpoint the user typed. The shell owns the

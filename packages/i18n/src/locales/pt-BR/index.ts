@@ -1015,7 +1015,7 @@ export const ptBR = {
       unavailable: "Indisponível",
     },
     run: {
-      queueModeUnavailable: "O modo “{{mode}}” da sessão “{{session}}” está indisponível. Esta mensagem foi ignorada.",
+      queueModeUnavailable: "O modo “{{mode}}” não está disponível em “{{session}}”. A mensagem foi removida da fila sem ser executada. Para tentar recuperá-la, pressione ↑ no campo de texto vazio dessa conversa.",
       queueReplyInterrupted: "Não foi possível concluir a intervenção. A tarefa original está pausada. Confirme antes de avançar para a próxima etapa.",
       region: "Execução do modo",
       stage: "Etapa",

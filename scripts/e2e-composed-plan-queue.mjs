@@ -766,8 +766,13 @@ try {
   await ipc("modesSetEnabled", "goal", false);
   try {
     await decide(skipId, skipDecision, "approve", 1);
-    await until("notice names the unavailable mode", () => evaluate(
-      'document.body.innerText.includes("goal") && /已跳过此条消息|This message was skipped/.test(document.body.innerText)'));
+    await until("unavailable mode notice explains removal and best-effort recall", () => evaluate(
+      `Array.from(document.querySelectorAll('.toast.warning .toast-message')).some(node => {
+        const text = node.textContent;
+        return text.includes('goal') && text.includes('skip-disabled') && text.includes('↑') &&
+          (text.includes('not run') && text.includes('removed from the queue') ||
+           text.includes('未执行') && text.includes('已从队列移除'));
+      })`));
     await until("ordinary follow-up delivered", async () => records.length === flow.start + 3 && !(await readRun(skipId)));
     const detail = await readSession(skipId);
     assert.deepEqual(detail.messages.filter(m => m.role === "user").map(m => m.content),

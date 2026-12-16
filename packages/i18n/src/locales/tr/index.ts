@@ -1024,7 +1024,7 @@ export const tr = {
       unavailable: "Kullanılamıyor",
     },
     run: {
-      queueModeUnavailable: "“{{session}}” oturumunun “{{mode}}” modu kullanılamıyor. Bu ileti atlandı.",
+      queueModeUnavailable: "“{{session}}” oturumunda “{{mode}}” modu kullanılamıyor. Mesaj çalıştırılmadan kuyruktan kaldırıldı. Geri çağırmayı denemek için bu sohbette boş giriş alanında ↑ tuşuna basın.",
       queueReplyInterrupted: "Araya giren istek tamamlanamadı. Asıl görev duraklatıldı. Sonraki aşamaya geçmek için onaylayın.",
       region: "Mod çalışması",
       stage: "Aşama",

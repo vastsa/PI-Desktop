@@ -1023,7 +1023,7 @@ export const ko = {
       unavailable: "사용 불가",
     },
     run: {
-      queueModeUnavailable: "‘{{session}}’ 세션에서 ‘{{mode}}’ 모드를 사용할 수 없어 이 메시지를 건너뛰었습니다.",
+      queueModeUnavailable: "“{{session}}”에서 “{{mode}}” 모드를 사용할 수 없어 메시지가 실행되지 않고 대기열에서 삭제되었습니다. 해당 대화의 빈 입력창에서 ↑ 키를 눌러 복구를 시도하세요.",
       queueReplyInterrupted: "끼어들기 요청을 완료하지 못해 원래 작업을 일시 정지했습니다. 확인 후 다음 단계로 진행하세요.",
       region: "모드 실행",
       stage: "단계",

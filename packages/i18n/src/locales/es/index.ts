@@ -1016,7 +1016,7 @@ export const es = {
       "unavailable": "No disponible",
     },
     "run": {
-      "queueModeUnavailable": "El modo «{{mode}}» de la sesión «{{session}}» no está disponible. Se ha omitido este mensaje.",
+      "queueModeUnavailable": "El modo «{{mode}}» no está disponible en «{{session}}». Se eliminó el mensaje de la cola sin ejecutarlo. Pulsa ↑ en el campo de texto vacío de ese chat para intentar recuperarlo.",
       "queueReplyInterrupted": "No se pudo completar la intervención. La tarea original está en pausa. Confirma antes de continuar a la siguiente etapa.",
       "region": "Ejecución del modo",
       "stage": "Etapa",
