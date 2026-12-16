@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,7 +18,11 @@ const run = (name, id) => ({
   path: `.github/workflows/${name}.yml`, run_attempt: 1,
   head_sha: sha, head_branch: branch, head_repository: fork, pull_requests: [],
 });
-const report = { security: "No finding", data: "Save may lose edits", docs: "Update the spec" };
+const report = { correctness: "Check the caller", security: "No finding", data: "Save may lose edits", docs: "Update the spec" };
+const appearance = {
+  filename: "apps/desktop/src/features/settings/pages/AppearanceSettings.tsx",
+  changes: 1, patch: '@@ -34,0 +35,1 @@\n+<FontFamilyRow labelKey="settings.codeFont" />',
+};
 const usage = JSON.stringify({ input: 100, cacheRead: 10, cacheWrite: 5, output: 30, totalTokens: 145, missing: 0 });
 
 async function fixture(t) {
@@ -50,7 +55,7 @@ async function fixture(t) {
         actions: {
           listWorkflowRunArtifacts: ({run_id}) => {
             assert.equal(run_id, 2);
-            return ["before", "after"].map((side, i) => ({name: `pi-desktop-${side}-${sha}`, id: 10 + i}));
+            return s.artifacts ?? [{ name: `pi-ui-demo-${pr.base.sha}-${sha}-appearance`, id: 10 }];
           },
           listWorkflowRunsForRepo: ({ event, head_sha }) => {
           assert.equal(event, "pull_request");
@@ -63,7 +68,11 @@ async function fixture(t) {
             return { data: { title: "Add export button", body: "Save the current session as Markdown." } };
           },
           listComments: () => s.comments,
-          createComment: (comment) => s.comments.push({ ...comment, user: { id: 41898282 } }),
+          createComment: (comment) => {
+            if (s.failAt === s.comments.length) throw new Error("Interrupted publication");
+            s.comments.push({ ...comment, id: s.comments.length + 1, user: { id: 41898282 } });
+          },
+          updateComment: ({comment_id,body}) => { s.comments.find(item => item.id === comment_id).body = body; },
         },
       },
     },
@@ -73,6 +82,16 @@ async function fixture(t) {
     await review.prepare(api, temp);
     return s.outputs.number;
   };
+  async function execution(stage, text, options) {
+    const file = join(temp, stage + "-events.json");
+    const events = [
+      { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Not the final review" }] } },
+      { type: "message_end", message: { role: "toolResult", toolName: "review_repo", isError: false, details:{operation:options?.operation ?? "read"}, content: [{ type: "text", text: "untrusted tool output" }] } },
+      { type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "private" }, { type: "text", text }] } },
+    ];
+    await writeFile(file, JSON.stringify(events));
+    return {STAGE:stage, RUNNER_TEMP:temp, EXECUTION_FILE:file, CONCLUSION:"success", USAGE:usage,...options};
+  }
   s.execute = async (override = {}) => {
     for (const stage of JSON.parse(s.outputs.stages)) {
       await reports.prepareStage(api.core, stage, temp);
@@ -80,22 +99,21 @@ async function fixture(t) {
       s.tasks[stage] = task;
       assert.ok(task.startsWith(reports.promptFor(stage)));
       assert.ok(task.includes("untrusted data"));
-      await reports.saveStage({RUNNER_TEMP: temp, STAGE: stage, CONCLUSION: "success", USAGE: usage,
-        REVIEW: JSON.stringify({text:report[stage]}), ARTIFACT_ID: stage === "demo" ? "12345" : "", ...override[stage]});
+      await reports.saveStage(await execution(stage, override[stage]?.text ?? report[stage], override[stage]));
     }
-    await reports.prepareSummary(api.core, temp, s.outputs.ui === "true");
+    await reports.prepareSummary(api.core, temp);
     return readFile(join(temp, "summary.txt"), "utf8");
   };
-  s.publish = (changes) => review.publish(api, {
-    CONCLUSION: "success", REVIEW: JSON.stringify({text: Object.values(report).join("\n")}), PR_NUMBER: s.outputs.number,
-    REPORTS:s.outputs.reports, UI:s.outputs.ui, CI_RUN:s.outputs.ci, USAGE:usage,
+  s.publish = async (changes = {}) => review.publish(api, {
+    ...await execution("summary", changes.text ?? Object.values(report).join("\n")), PR_NUMBER: s.outputs.number,
+    REPORT_DIR:temp, CI_RUN:s.outputs.ci,
     BASE_SHA: s.outputs.base, COVERAGE: s.outputs.coverage, INCOMPLETE: s.outputs.incomplete, ...changes,
   });
   s.prompt = () => readFile(join(temp, "pi-review.txt"), "utf8");
   return s;
 }
 
-test("a green fork PR without an event number gets one three-part report for its exact head", async (t) => {
+test("a green fork PR without an event number gets one four-part report for its exact head", async (t) => {
   const s = await fixture(t);
   s.runs.push({ ...run("ci", 1), conclusion: "cancelled" }, { ...run("ci", 3), head_sha: "old", conclusion: "failure" });
   s.comments.push({ user: { id: 1 }, body: `<!-- pi-pr-review:${sha} -->` });
@@ -104,7 +122,7 @@ test("a green fork PR without an event number gets one three-part report for its
   for (const text of ["save.ts", "+save()", "Trusted", "Compatibility and Persistence", "Specs Stay Synchronized"]) {
     assert.ok(prompt.includes(text), text);
   }
-  assert.deepEqual(JSON.parse(s.outputs.stages), ["security", "data", "docs"]);
+  assert.deepEqual(JSON.parse(s.outputs.stages), Object.keys(report));
   const summary = await s.execute();
   for (const text of Object.values(report)) assert.ok(summary.includes(text));
   assert.ok(!summary.includes("+save()"));
@@ -112,7 +130,8 @@ test("a green fork PR without an event number gets one three-part report for its
   const comment = s.comments.at(-1);
   assert.equal(comment.issue_number, 123);
   for (const text of [sha, ...Object.values(report)]) assert.ok(comment.body.includes(text));
-  assert.match(comment.body, /400 \| 40 \| 20 \| 120 \| 580/);
+  assert.match(comment.body, /500 \| 50 \| 25 \| 150 \| 725/);
+  assert.doesNotMatch(comment.body, /private|Not the final review|untrusted tool output/);
   assert.ok(!s.failure);
   assert.equal(await s.prepare(), undefined);
   assert.equal(s.comments.length, 2);
@@ -123,14 +142,14 @@ test("automatic review distinguishes usage context from findings without forward
   state.pr.body = "Closes #567";
   await state.prepare();
   const story = "A reader wants to share a session. The PR proposes saving it as Markdown instead of copying each message.";
-  const summary = await state.execute({ docs: { REVIEW: JSON.stringify({ text: `Context: ${story}\nNo findings` }) } });
+  const summary = await state.execute({ docs: { text: `Context: ${story}\nNo findings` } });
   assert.match(state.tasks.docs, /context \(not a finding\).*prior vs intended outcome/i);
   assert.match(state.tasks.docs, /Save the current session as Markdown/);
   assert.match(summary, /after the opening answer.*usage story.*visible/i);
   assert.match(summary, /usage context separate from findings/i);
   assert.ok(summary.includes(story));
   assert.doesNotMatch(summary, /\+save\(\)|Closes #567/);
-  await state.publish({ REVIEW: JSON.stringify({ text: `Check for lost edits.\n${story}\n${report.data}` }) });
+  await state.publish({ text: `Check for lost edits.\n${story}\n${report.data}` });
   assert.ok(state.comments[0].body.includes(story));
   assert.ok(state.comments[0].body.includes(report.data));
 });
@@ -140,8 +159,8 @@ test("a French PR carries Chinese and French through the reports, summary and fa
   state.pr.body = "## Summary / 概要\nImpossible de sauvegarder la session. Closes #567";
   await state.prepare();
   const bilingual = "中文\n保存会丢失修改。\nFrançais\nLes modifications sont perdues.";
-  const summary = await state.execute({ data: { REVIEW: JSON.stringify({ text: bilingual }) } });
-  for (const stage of ["security", "data", "docs"]) {
+  const summary = await state.execute({ data: { text: bilingual } });
+  for (const stage of Object.keys(report)) {
     assert.match(state.tasks[stage], /Chinese only.*Chinese first.*original language/i);
     assert.match(state.tasks[stage], /Impossible de sauvegarder/);
   }
@@ -158,26 +177,26 @@ test("a Chinese PR with an English commit title gets Chinese review notices and 
   state.pr.body = "## Summary / 概要\n修复导出时文件丢失的问题。";
   await state.prepare();
   await state.execute();
-  await state.publish({ REVIEW: JSON.stringify({ text: "未发现阻塞问题。" }) });
+  await state.publish({ text: "未发现阻塞问题。" });
   const body = state.comments[0].body;
-  assert.match(body, /仅供参考[\s\S]+1 个文件[\s\S]+未发现阻塞问题/);
+  assert.match(body, /未发现阻塞问题[\s\S]+1 个文件[\s\S]+仅供参考/);
   assert.match(body, /用量/);
   assert.doesNotMatch(body, /Advisory only|Text patches|Token usage|Workflow run/);
 });
 
 test("Chinese partial UI reviews preserve failure notices, safe file names, usage gaps and artifact links", async (context) => {
   const state = await fixture(context);
-  state.pr.title = "修复工作区导出按钮";
-  state.files[0].filename = "apps/desktop/src/components/Export.tsx";
+  state.pr.title = "新增代码字体设置";
+  state.files[0] = appearance;
   state.files.push({ filename: "@sample.png" });
   state.pr.changed_files = 2;
   await state.prepare();
   await state.execute({ docs: { CONCLUSION: "failure", USAGE: "" } });
-  assert.doesNotMatch(state.tasks.demo.split("\n\n")[0], /Chinese first/);
-  await state.publish({ REVIEW: JSON.stringify({ text: "文档检查未完成。" }) });
+  assert.equal(state.tasks.demo, undefined);
+  await state.publish({ text: "文档检查未完成。" });
   const body = state.comments[0].body;
   assert.ok(state.failure);
-  for (const text of ["仅 1/2", "未完成的阶段** — 文档", "修改前", "修改后", "已知小计", "不完整的补丁", "/artifacts/12345"]) {
+  for (const text of ["2 个文件", "未完成的阶段** — 文档", "设置 → 外观", "已知小计", "不完整的补丁", "/artifacts/10"]) {
     assert.ok(body.includes(text), text);
   }
   assert.doesNotMatch(body, /@sample|Incomplete stages|Partial coverage|Cache read|Generated HTML/);
@@ -186,11 +205,11 @@ test("Chinese partial UI reviews preserve failure notices, safe file names, usag
 test("a failed documentation stage cannot supply a story to the summary", async (context) => {
   const state = await fixture(context);
   await state.prepare();
-  const summary = await state.execute({ docs: { CONCLUSION: "failure", REVIEW: JSON.stringify({ text: "Discard this story" }) } });
+  const summary = await state.execute({ docs: { CONCLUSION: "failure", text: "Discard this story" } });
   assert.match(summary, /missing context.*inventing/i);
   assert.match(summary, /"stage":"docs","text":null/);
   assert.doesNotMatch(summary, /Discard this story/);
-  await state.publish({ REVIEW: JSON.stringify({ text: "The affected workflow is unknown." }) });
+  await state.publish({ text: "The affected workflow is unknown." });
   assert.match(state.comments[0].body, /Incomplete stages.*docs/);
   assert.ok(state.failure);
 });
@@ -251,7 +270,7 @@ test("repeat the gate after inference, including for duplicate deliveries", asyn
 });
 
 test("failed summary publishes available findings once and visibly fails the job", async (t) => {
-  for (const changes of [{ CONCLUSION: "failure" }, { REVIEW: "bad" }, { REVIEW: "{}" }, { REVIEW: JSON.stringify({ text: " " }) }]) {
+  for (const changes of [{ CONCLUSION: "failure" }, { EXECUTION_FILE: "" }, { text: " " }]) {
     const s = await fixture(t);
     await s.prepare();
     await s.execute();
@@ -268,10 +287,32 @@ test("failed stage is unavailable and missing usage never counts as zero", async
   await s.prepare();
   const prompt = await s.execute({ data: { CONCLUSION: "failure", USAGE: "" } });
   assert.ok(prompt.includes('"stage":"data","text":null'));
-  await s.publish({REVIEW: JSON.stringify({text:"Review incomplete"})});
+  await s.publish({text:"Review incomplete"});
   assert.ok(s.failure);
   assert.match(s.comments[0].body, /Incomplete stages.*data/);
-  assert.match(s.comments[0].body, /Known subtotal.*435/);
+  assert.match(s.comments[0].body, /Known subtotal.*580/);
+});
+
+test("listing changes without opening source cannot pass as a repository review", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  const summary = await state.execute({security:{operation:"changes", text:"Everything is safe"}});
+  assert.doesNotMatch(summary,/Everything is safe/);
+  await state.publish({text:"Review incomplete"});
+  assert.ok(state.failure);
+  assert.match(state.comments[0].body,/Incomplete stages.*security/);
+});
+
+test("#2965 cannot substitute the idle composer for unobserved suggestion actions", async context => {
+  const state = await fixture(context);
+  state.files = [{filename:"apps/desktop/src/features/chat/composer/plugins/suggestion-controls.tsx",
+    patch:'+<Button title={t("chat.suggestionAccept")} />',changes:1}];
+  state.artifacts = [{id:10, name:`pi-ui-demo-${state.pr.base.sha}-${sha}-appearance`}];
+  await state.prepare();
+  await state.execute();
+  await state.publish();
+  assert.match(state.comments[0].body,/No matching visible difference/);
+  assert.doesNotMatch(state.comments[0].body,/artifacts\/|Settings → Appearance/);
 });
 
 test("partial diffs are disclosed and generated text cannot embed images or ping users", async (t) => {
@@ -283,12 +324,12 @@ test("partial diffs are disclosed and generated text cannot embed images or ping
   assert.ok(Buffer.byteLength(prompt) <= 95000);
   assert.ok(prompt.includes('"truncated":true'));
   await s.execute();
-  await s.publish({ REVIEW: JSON.stringify({ text: "@someone\n![x](https://invalid.example)" }) });
+  await s.publish({ text: "@someone\n![x](https://invalid.example)\n<img src=x>\n<!-- hidden -->" });
   const body = s.comments[0].body;
-  assert.match(body, /Partial coverage .*1\/3/);
+  assert.match(body, /3 changed files/);
   assert.match(body, /binary\.png/);
   assert.match(body, /big\.ts/);
-  assert.doesNotMatch(body, /@someone|^!\[/m);
+  assert.doesNotMatch(body, /@someone|^!\[|<img|<!-- hidden/m);
 });
 
 test("wait for applicable docs checks and load only default-branch policy excerpts", async (t) => {
@@ -299,6 +340,97 @@ test("wait for applicable docs checks and load only default-branch policy excerp
   s.runs.push(run("docs-check", 5));
   assert.equal(await s.prepare(), "123");
   assert.ok((await s.prompt()).includes("docs/spec/03-runtime/04-data-storage.md"));
+});
+
+test("#2965-sized changes keep the full path inventory ahead of patch excerpts", async context => {
+  const state = await fixture(context);
+  state.files = Array.from({length:64}, (_, index) => ({filename:`src/part-${index}.ts`, changes:1, patch:"+" + "界".repeat(3000)}));
+  state.pr.changed_files = state.files.length;
+  await state.prepare();
+  const prompt = await state.prompt();
+  for (const file of state.files) assert.ok(prompt.includes(file.filename), file.filename);
+  for (const revision of [sha, state.pr.base.sha]) assert.ok(prompt.includes(revision));
+  const summary = await state.execute();
+  for (const task of Object.values(state.tasks)) {
+    assert.match(task, /review_repo/);
+    assert.match(task, /unchanged callers/);
+    assert.match(task, /Markdown/);
+  }
+  assert.match(summary, /Markdown/);
+  assert.doesNotMatch(summary, /plain-text PR comment|part-63/);
+});
+
+test("rich Markdown survives long reports, fallback and GitHub comment boundaries", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  const text = "### Findings\n\n- **High** · `file.ts:12`\n\n" + "Evidence. ".repeat(650) + "End of report";
+  assert.ok((await state.execute({data:{text}})).includes("End of report"));
+  await state.publish({text:text.repeat(11)});
+  assert.ok(state.comments.length > 1);
+  assert.ok(state.comments.every(comment => comment.body.length <= 65536));
+  const body = state.comments.map(comment => comment.body).join("\n");
+  assert.match(body, /^### Findings\n\n- \*\*High\*\* · `file.ts:12`/m);
+  assert.equal(body.match(/End of report/g).length,11);
+  assert.equal(await state.prepare(),undefined);
+  const fallback = await fixture(context);
+  await fallback.prepare();
+  await fallback.execute({data:{text}});
+  await fallback.publish({CONCLUSION:"failure"});
+  assert.ok(fallback.comments[0].body.includes(text));
+});
+
+test("the review tool examines pinned Git objects without reading the worktree or following links", async context => {
+  const { createRepository } = await import("./pi-review-repository.mjs");
+  const root = await mkdtemp(join(tmpdir(), "pi-object-view-"));
+  context.after(() => rm(root, {recursive:true,force:true}));
+  const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8"}).trim();
+  git("init","-q");
+  const save = () => {
+    git("add","--","feature.ts","caller.ts","link");
+    git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","commit","-qm","fixture");
+    return git("rev-parse","HEAD");
+  };
+  await writeFile(join(root,"caller.ts"), "callFeature(42)\n" + "const previous = callFeature(42);\n".repeat(260) + "const key = `part\0other`;\n");
+  await writeFile(join(root,"binary"), Buffer.from([0, 45, 222, 0]));
+  git("add", "--", "binary");
+  await writeFile(join(root,"feature.ts"), "export function callFeature() {}\n");
+  const {symlink} = await import("node:fs/promises");
+  await symlink("../outside", join(root,"link"));
+  const base = save();
+  await writeFile(join(root,"feature.ts"), "export function callFeature() { return 42; }\n");
+  const head = save();
+  await writeFile(join(root,"feature.ts"), "untrusted uncommitted replacement");
+  const query = createRepository(root,base,head);
+  assert.match(query({operation:"changes"}), /feature.ts/);
+  assert.match(query({operation:"files",revision:"base"}), /caller.ts/);
+  assert.match(query({operation:"search",query:"callFeature"}), /caller.ts:1:callFeature/);
+  assert.match(query({operation:"diff",path:"feature.ts"}), /\+export.*return 42/);
+  assert.match(query({operation:"read",path:"feature.ts"}), /return 42/);
+  assert.match(query({operation:"read",path:"caller.ts"}), /start=201/);
+  assert.match(query({operation:"read",path:"caller.ts",start:201}), /262: const key = `part\\0other`/);
+  assert.throws(() => query({operation:"read",path:"binary"}), /Binary/);
+  assert.doesNotMatch(query({operation:"read",revision:"base",path:"feature.ts"}), /return 42/);
+  for (const path of ["link","../outside","/etc/passwd",".git/config",":(glob)**","--help"]) {
+    assert.throws(() => query({operation:"read",path}));
+  }
+  assert.throws(() => query({operation:"files",revision:"main"}));
+  assert.throws(() => createRepository(root,"HEAD",head));
+});
+
+test("an interrupted multipart review can resume without duplicating its first comment", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  await state.execute();
+  const text = "Evidence\n\n".repeat(6800) + "Last finding";
+  state.failAt = 1;
+  await assert.rejects(() => state.publish({text}), /Interrupted publication/);
+  state.failAt = undefined;
+  assert.equal(await state.prepare(), "123");
+  await state.publish({text:"**Updated**\n\n" + text});
+  assert.equal(state.comments.length, 2);
+  assert.ok(state.comments[0].body.includes("**Updated**"));
+  assert.ok(state.comments[1].body.includes("Last finding"));
+  assert.equal(await state.prepare(), undefined);
 });
 
 test("every Windows snap PR path waits for a successful run, including renames", async (context) => {
@@ -351,23 +483,56 @@ test("unrelated files next to Windows snap paths do not require that workflow", 
   }
 });
 
+test("#2953 renderer subscriptions do not create a visible change or a demo stage", async (context) => {
+  const state = await fixture(context);
+  state.pr.body = "UI slots: add a dashboard demo";
+  state.files = [
+    ["features/chat/composer/hooks/useComposerCompletions.ts", "+const triggers = useSyncExternalStore(subscribeToTriggers, getTriggers, getTriggers);"],
+    ["plugins/renderer-slots/registry.ts", "+private readonly listeners = new Map<PluginRendererSlot | undefined, Set<() => void>>();"],
+    ["plugins/renderer-slots/use-slots.tsx", " <Unchanged />\n+const version = useSlotVersion(slot);"],
+  ].map(([path, patch]) => ({ filename: `apps/desktop/src/${path}`, changes: 1, patch }));
+  state.pr.changed_files = state.files.length;
+  await state.prepare();
+  assert.deepEqual(JSON.parse(state.outputs.stages), Object.keys(report));
+  await state.execute();
+  await state.publish();
+  assert.doesNotMatch(state.comments[0].body, /UI evidence|Electron|artifacts\/|demo/);
+});
+
+test("unmatched, stale and expired captures never substitute for a changed setting", async (context) => {
+  const state = await fixture(context);
+  state.files = [appearance];
+  state.artifacts = [
+    { name: `pi-ui-demo-${state.pr.base.sha}-${sha}-sidebar`, id: 11 },
+    { name: `pi-ui-demo-${sha}-${sha}-appearance`, id: 12 },
+    { name: `pi-ui-demo-${state.pr.base.sha}-${sha}-appearance`, id: 13, expired: true },
+    { name: `pi-desktop-before-${sha}`, id: 14 },
+  ];
+  await state.prepare();
+  await state.execute();
+  await state.publish();
+  assert.match(state.comments[0].body, /No matching.*#2137/s);
+  assert.doesNotMatch(state.comments[0].body, /artifacts\/|Incomplete stages/);
+  assert.ok(!state.failure);
+});
+
 test("#2137 review includes linked requirements and PR text, treating screenshot links as unverified", async (t) => {
   const s = await fixture(t);
   s.pr.body = "<!-- Refs #2137 --> Closes #567\n![Before](https://invalid.example/before.png)";
-  s.files[0].filename = "apps/desktop/src/components/Export.tsx";
+  s.files[0] = appearance;
   await s.prepare();
   const prompt = await s.prompt();
   assert.ok(prompt.includes("Save the current session as Markdown."));
   assert.ok(prompt.includes("before.png"));
   assert.ok(reports.promptFor("docs").includes("before/after screenshots"));
   assert.ok(reports.promptFor("docs").includes("No image pixels"));
-  assert.deepEqual(JSON.parse(s.outputs.stages), ["security", "data", "docs", "demo"]);
+  assert.deepEqual(JSON.parse(s.outputs.stages), Object.keys(report));
   await s.execute();
   await s.publish();
   const body = s.comments[0].body;
-  assert.match(body, /runs\/88\/artifacts\/12345/);
+  assert.match(body, /Settings → Appearance/);
   assert.match(body, /runs\/2\/artifacts\/10/);
-  assert.match(body, /runs\/2\/artifacts\/11/);
+  assert.doesNotMatch(body, /Generated HTML|workspace and settings overview|\| demo \|/);
   assert.match(body, /500 \| 50 \| 25 \| 150 \| 725/);
   assert.match(body, /human reviewer/);
   assert.ok(!prompt.includes("<!-- Refs #2137 -->"));
@@ -384,6 +549,9 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
   assert.match(mention, /bash,edit,write/);
   assert.doesNotMatch(mention, /allowed_non_write_users|allowed_bots|^ +prompt:/m);
   assert.match(automatic, /no_tools: "true"/);
+  assert.match(automatic, /allowed_tools: "review_repo"/);
+  assert.match(automatic, /--no-extensions .*--no-context-files .*pi-review-repository/);
+  assert.doesNotMatch(automatic, /structured_output|json_schema|REPORTS:|allowed_tools: .*bash/);
   assert.match(automatic, /ref: \$\{\{ github.sha \}\}/);
   assert.doesNotMatch(automatic, /contents: write|pull_request_target|ref: .*head_sha|mergePullRequest|createReview/);
   assert.match(automatic, /fail-fast: false/);
@@ -391,6 +559,8 @@ test("workflow contracts preserve permission gates, only execute trusted code, a
   assert.equal(automatic.match(/pull-requests: write/g).length, 1);
   const capture = (await load("ci")).split("  ui-evidence:")[1];
   assert.match(capture, /side: \[before, after\]/);
+  assert.match(capture, /node scripts\/pi-ui-demo.mjs/);
+  assert.doesNotMatch(automatic, /SCENE|pi-ui-demo|pi-desktop-|ARTIFACT_ID/);
   assert.doesNotMatch(capture, /secrets\.|: write/);
   for (const name of ["ci", "pr-base", "docs-check", "windows-native-snap"]) {
     const workflow = (await load(name)).match(/^name: (.+)$/m)[1];
@@ -453,10 +623,10 @@ test("mention commands, review models and effort are independent", () => {
     assert.equal(models.mentionStage({payload:{review:{body}}}), stage);
   }
   for (const key of ["triage", "refine", "docs"]) assert.equal(models.profile(key).model, "hy4-flash");
-  for (const key of ["implementation", "analysis", "security", "data", "docs", "demo", "summary"]) assert.equal(models.profile(key).thinking, "max");
+  for (const key of ["implementation", "analysis", "security", "data", "docs", "summary"]) assert.equal(models.profile(key).thinking, "max");
   assert.throws(() => models.profile("constructor"));
   assert.throws(() => models.profile("docs", {stages:{docs:{provider:"a", model:"b", thinking:"invalid"}}}));
-  for (const stage of ["security", "data", "docs", "demo"]) assert.ok(reports.promptFor(stage).length < 500);
+  for (const stage of Object.keys(report)) assert.ok(reports.promptFor(stage).includes("Review only this dimension"));
   assert.ok(!reports.promptFor("data").includes("#2137"));
 });
 

@@ -674,7 +674,7 @@ The checkout that supplies the model configuration is always trusted.
 | Stage | Default model | Thinking |
 |---|---|---|
 | Issue triage and duplicate detection, requirement refinement | HY4 Flash | high |
-| Analysis, implementation, security, data safety, demo and summary | DeepSeek V4.1 Flash | max |
+| Analysis, implementation, correctness, security, data safety and summary | DeepSeek V4.1 Flash | max |
 | Documentation | HY4 Flash | max |
 
 - `pi.yml` accepts `@pi <request>` from a human with repository write access.
@@ -739,36 +739,59 @@ The checkout that supplies the model configuration is always trusted.
   PR base must be present. Markdown and docs-only changes may skip CI.
   Before inference and again before publishing, require a complete file list
   and successful Docs check and Windows native snap acceptance runs whenever
-  their paths match, including the original paths of renamed files. Missing
-  patch text is a coverage gap, not a missing filename.
+  their paths match, including the original paths of renamed files. List
+  changed paths before patch excerpts. Excerpts are navigation hints, not
+  the review boundary. Disclose incomplete GitHub patches separately.
   The review uses trusted policy and spec excerpts. It treats PR text, patches
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
-  context and UI evidence. Separate jobs review security, data safety and
-  documentation in parallel. The documentation report supplies usage context
-  separately from findings when available. A fourth model call uses only the
-  reports to produce a single advisory reply per PR head. Each text report
+  context and UI evidence. Separate jobs review functional correctness,
+  security, data safety and documentation in parallel. Each has just one
+  [read-only repository tool](../../adr/ci-review-git-objects.md): inspect
+  the pinned head and base as Git objects, check changes against surrounding
+  implementations, unchanged callers, tests and specs. A report without a
+  successful file read is unavailable, not a clean review. The documentation
+  report supplies usage context separately from findings when available.
+  A tool-free fifth call uses only the reports to produce one advisory
+  review per PR head. Each text report
   follows the same language rule so the summary can retain the second
   language without receiving raw PR text. If synthesis fails, the available
   reports appear together. A failed stage is identified in the comment and
   fails the run. Fixed review notices and usage labels use Chinese for
   Chinese posts and English otherwise. The publisher rechecks the head, base, CI and
-  prior comments. No review job executes PR code or gives the model tools.
+  prior comments. Review jobs never check out or execute PR code. Render
+  the final assistant Markdown, not tool output, thinking or a code block.
+  Lead with the conclusion and story, distinguish evidence and uncertainty,
+  and keep usage folded. Do not impose a model response character quota;
+  split only when a GitHub comment cannot hold the complete response.
   Only a human decides whether to accept or merge a PR.
 - The report shows measured per-stage token usage and totals for this review,
-  including synthesis and the optional demo. Cache reads and writes are shown
+  including synthesis. UI comparisons do not use a model. Cache reads and writes are shown
   separately and already included in total tokens. Missing usage produces a
   known subtotal. Separate mentions and triage have their own run accounting.
-- Desktop UI paths selected by `scripts/pi-ui-paths.cjs` also trigger an
-  independent text-only demo job. Chrome renders a validated scene pair into
-  offline `demo.html`, `before.png` and `after.png`, with a comparison PNG
-  when available. These illustrate the expected change. In regular PR CI,
-  separate read-only jobs build the actual base and head without provider
-  credentials and capture the workspace and settings overview in Electron.
-  The comment links to 30-day artifacts. Check the recorded revision and the
-  changed surface manually. Deeper navigation may need additional captures.
-  Attach relevant screenshots to the PR body under #2137. Artifacts do not
-  satisfy the attachment requirement by themselves. No vision model runs.
+- `scripts/pi-ui-paths.cjs` selects candidate controls from changed patch
+  lines, not PR prose or renderer paths alone. Subscription-only edits such
+  as #2953 do not request UI evidence. For a supported control, read-only PR
+  CI builds the actual base and head separately, without provider credentials.
+  Each Electron run uses an isolated profile, the same synthetic project and
+  that revision's English labels. The driver checks the active Settings tab
+  and heading, scrolls to the row and records its visible bounds. Supported
+  destinations are Appearance, Conversation, Behavior and System, plus the
+  visible workspace sidebar and composer. Never substitute an overview or
+  a reconstructed screen for a missing destination.
+- A separate read-only CI job matches the revisions, destination and control.
+  A new or removed row needs a nearby shared visible label on the other side.
+  An existing row needs a changed rendered state. Identical images, mismatched
+  viewports, ambiguous controls and missing evidence do not produce a demo.
+  Each matched destination gets one representative pair: untouched Electron
+  `before.png` and `after.png`, revision IDs, a script-free offline `demo.html`
+  with optional highlights, and `comparison.png` when Chrome is available.
+  Intermediate frames expire after one day. The privileged publisher reads
+  artifact metadata only and links matching 30-day comparisons from the current
+  CI run for the exact base and head. Uncaptured changes (including unsupported
+  routes, unanchored styles or interaction-only states) require manual review;
+  no missing comparison is evidence of visual parity. Attach relevant captures
+  to the PR body under #2137. CI artifacts do not replace that requirement.
 - `pi-triage.yml` — a newly opened issue gets a type label and a priority, and
   when it duplicates an earlier issue the two are linked in both directions.
   This one is silent: it posts no comment unless it finds a duplicate.
@@ -781,6 +804,8 @@ scripts/pi-reply-language.cjs     public reply language and static locale select
 scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
+scripts/pi-review-repository.mjs  restricted head/base Git object queries
+scripts/pi-review-report.cjs      per-dimension evidence and Markdown output
 .github/workflows/pi-triage.yml   configuration validation and live triage
 scripts/pi-triage.cjs             manual write authorization and target check
 ```
