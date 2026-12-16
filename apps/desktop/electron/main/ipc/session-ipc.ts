@@ -762,8 +762,7 @@ export function registerSessionIpc({
     const importHost = getHost();
     if (!importHost) throw new Error("host unavailable");
     const result = await sessionImports.run(selections, async ({ session, messages }) => {
-      const response = await importHost.call<{ imported: boolean }>("session.import", { session, messages });
-      return response.imported === true;
+      return importHost.call<{ imported: boolean; sessionId?: string }>("session.import", { session, messages });
     });
     const attachmentWarnings = { missing: 0, unsupported: 0, unreadable: 0 };
     let attachmentsNotImported = 0;

@@ -161,7 +161,7 @@ test("moving an imported chat preserves attachments in the source project", asyn
   }
 });
 
-test("skips known imported chats before staging and falls back when listing fails", async () => {
+test("rechecks existing Codex chats once per batch and reports the actual branch", async () => {
   const candidates = [make("known"), make("new")];
   const prepared = [];
   const saved = [];
@@ -181,19 +181,21 @@ test("skips known imported chats before staging and falls back when listing fail
   });
   const save = async ({ session }) => {
     saved.push(session.id);
-    return session.id === "import-codex-new";
+    return session.id === "import-codex-new"
+      ? true
+      : { imported: false, sessionId: "import-codex-branch" };
   };
   await service.scan();
   const result = await service.run([select("known"), select("new"), select("new")], save);
   assert.deepEqual(result.entries.map(({ status, sessionId }) => [status, sessionId]), [
-    ["skipped", "import-codex-known"], ["imported", "import-codex-new"], ["skipped", "import-codex-new"],
+    ["skipped", "import-codex-branch"], ["imported", "import-codex-new"], ["skipped", "import-codex-new"],
   ]);
-  assert.deepEqual(prepared, ["import-codex-new"]);
+  assert.deepEqual(prepared, ["import-codex-known", "import-codex-new"]);
   assert.deepEqual(saved, prepared);
 
   listAvailable = false;
   const fallback = await service.run([select("known")], save);
   assert.equal(fallback.skipped, 1);
-  assert.deepEqual(prepared, ["import-codex-new", "import-codex-known"]);
+  assert.deepEqual(prepared, ["import-codex-known", "import-codex-new", "import-codex-known"]);
   assert.deepEqual(saved, prepared);
 });

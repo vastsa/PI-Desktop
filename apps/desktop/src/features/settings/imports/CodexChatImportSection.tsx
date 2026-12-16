@@ -276,7 +276,10 @@ function CodexChatImportDialog({
                   const otherCode = entry.code === "ATTACHMENTS_PARTIAL" ? undefined : entry.code;
                   return (
                     <li key={entry.externalId}>
-                      <span>{resultRows.get(entry.externalId)?.title || entry.externalId}</span>
+                      <span>
+                        {resultRows.get(entry.externalId)?.title || entry.externalId}
+                        {entry.sessionId?.startsWith("import-codex-branch-") ? " (Codex)" : ""}
+                      </span>
                       <span className="codex-chat-import-result-status">{t(`settings.codexChatImport.result.${entry.status}`)}</span>
                       {otherCode && (
                         <span className="codex-chat-import-result-detail">

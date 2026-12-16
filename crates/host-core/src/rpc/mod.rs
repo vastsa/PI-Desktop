@@ -3277,9 +3277,9 @@ async fn handle_request(
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let imported = sessions::import_session(&st.db, &summary, &messages)
+            let (imported, session_id) = sessions::import_session_target(&st.db, &summary, &messages)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "ok": true, "imported": imported, "skipped": !imported }))
+            Ok(json!({ "ok": true, "imported": imported, "skipped": !imported, "sessionId": session_id }))
         }
 
         // Plugin sessions are a separate host-owned domain. Electron main is

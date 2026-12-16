@@ -13,7 +13,7 @@ use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
 #[cfg(test)]
 mod active_revision_tests;
 mod external_import;
-pub use external_import::import_session;
+pub use external_import::{import_session, import_session_target};
 mod fork_files;
 mod history_mutations;
 pub use history_mutations::{
@@ -5639,6 +5639,51 @@ mod tests {
                 2183
             );
         }
+    }
+
+    #[test]
+    fn codex_reimport_appends_or_branches_without_overwriting_local_work() {
+        let db = test_db();
+        let ts = "2026-01-02T00:00:00Z";
+        let mut summary: SessionSummary = serde_json::from_value(json!({
+            "id": "import-codex-fixture", "title": "Original", "mode": "agent",
+            "projectPath": "/fixture", "messageCount": 1, "thinkingLevel": "off",
+            "createdAt": ts, "updatedAt": ts
+        })).unwrap();
+        let mut messages = vec![user_msg("one", "start", ts)];
+        assert!(import_session(&db, &summary, &messages).unwrap());
+        summary.project_path = Some("/other".into());
+        messages.push(user_msg("two", "more", ts));
+        let (changed, id) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed);
+        assert_eq!(id, summary.id);
+        let saved = get_session(&db, &id).unwrap().unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert_eq!(saved.summary.project_path.as_deref(), Some("/fixture"));
+        let mut bad = messages.clone();
+        bad.push(user_msg("three", "must roll back", ts));
+        bad.push(user_msg("two", "duplicate source id", ts));
+        assert!(import_session_target(&db, &summary, &bad).is_err());
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages.len(), 2);
+        assert!(!import_session_target(&db, &summary, &messages).unwrap().0);
+        append_message(&db, &id, &user_msg("local", "Pi only", ts), None).unwrap();
+        assert!(!import_session_target(&db, &summary, &messages).unwrap().0);
+        messages.push(user_msg("three", "Codex only", ts));
+        let (changed, branch) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed);
+        assert_ne!(branch, id);
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages[2].content, "Pi only");
+        let fork = get_session(&db, &branch).unwrap().unwrap();
+        assert_eq!(fork.messages[2].content, "Codex only");
+        assert_eq!(fork.summary.project_path.as_deref(), Some("/fixture"));
+        assert_eq!(import_session_target(&db, &summary, &messages).unwrap(), (false, branch.clone()));
+        messages.push(user_msg("four", "later", ts));
+        assert_eq!(import_session_target(&db, &summary, &messages).unwrap(), (true, branch.clone()));
+        assert_eq!(get_session(&db, &branch).unwrap().unwrap().messages.len(), 4);
+        messages[0].content = "edited".into();
+        let (changed, edited) = import_session_target(&db, &summary, &messages).unwrap();
+        assert!(changed && edited != id && edited != branch);
+        assert_eq!(get_session(&db, &id).unwrap().unwrap().messages[0].content, "start");
     }
 
     #[test]

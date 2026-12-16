@@ -20,7 +20,7 @@ type Scan = () => Promise<{
   sessions: ExternalSessionSummary[];
   truncated: Partial<Record<ExternalSource, number>>;
 }>;
-type Save = (session: ImportedSession) => Promise<boolean>;
+type Save = (session: ImportedSession) => Promise<boolean | { imported: boolean; sessionId?: string }>;
 type Dependencies = {
   dataDir: string;
   scan: Scan;
@@ -75,7 +75,7 @@ export function createSessionImportService(deps: Dependencies) {
         } catch {
           // A failed preflight leaves the native save as the authority for duplicates.
         }
-        const knownIds = new Set(existing);
+        const processed = new Map<string, string>();
         for (const selection of Array.isArray(selections) ? selections : []) {
           const key = selectionKey(selection);
           const source = key ? snapshot.get(key) : undefined;
@@ -95,8 +95,11 @@ export function createSessionImportService(deps: Dependencies) {
               continue;
             }
             const sessionId = importedSessionId(source.source, source.externalId);
-            if (knownIds.has(sessionId)) {
-              entries.push({ ...origin, sessionId, status: "skipped" });
+            // Only the Host can tell whether a previously imported Codex chat
+            // has a new suffix or needs a branch. Other importers stay one-shot.
+            const previous = processed.get(sessionId);
+            if (previous || (source.source !== "codex" && existing?.has(sessionId))) {
+              entries.push({ ...origin, sessionId: previous ?? sessionId, status: "skipped" });
               continue;
             }
             const converted = await deps.convert(source);
@@ -107,21 +110,23 @@ export function createSessionImportService(deps: Dependencies) {
             const missingAttachments = attachmentWarnings
               ? attachmentWarnings.missing + attachmentWarnings.unsupported + attachmentWarnings.unreadable
               : 0;
-            const imported = await save(converted);
-            knownIds.add(converted.session.id);
+            const result = await save(converted);
+            const imported = typeof result === "boolean" ? result : result.imported;
+            const target = typeof result === "boolean" ? converted.session.id : result.sessionId ?? converted.session.id;
+            processed.set(sessionId, target);
             let code: ImportCode | undefined = folder && !projectPath
               ? "PROJECT_PATH_UNAVAILABLE"
               : missingAttachments ? "ATTACHMENTS_PARTIAL" : undefined;
             if (imported && source.archived) {
               try {
-                deps.archiveImported?.(converted.session.id);
+                deps.archiveImported?.(target);
               } catch {
                 code = "ARCHIVE_FLAG_UNAVAILABLE";
               }
             }
             entries.push({
               ...origin,
-              sessionId: converted.session.id,
+              sessionId: target,
               status: imported ? "imported" : "skipped",
               ...(code ? { code } : {}),
               ...(missingAttachments ? { missingAttachments, attachmentWarnings } : {}),

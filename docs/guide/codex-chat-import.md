@@ -40,9 +40,18 @@ wait, it may still complete in the app. Set `-TimeoutSeconds` for longer batches
 
 Only existing local project folders are attached. A missing original folder
 keeps the transcript accessible without a project, while an invalid explicit
-destination is reported for that selection. A subsequent import skips chats
-that have already been imported and shows their existing projects in the
-sidebar. Import is a snapshot of the selected chats.
+destination is reported for that selection. Run the same import again to pick
+up new chats and messages. The importer keeps the original Pi project mapping
+for existing chats. It skips unchanged chats and appends messages when the
+local transcript is an exact prefix of the selected Codex history.
+
+If both conversations have continued independently, the importer keeps the
+local conversation intact and creates a separate branch titled with the
+`(Codex)` suffix. The branch includes the shared history. A later import
+reuses that branch while its messages still match. Changes to earlier messages
+or attachments can also create a branch. If Codex has a shorter matching
+history, Pi keeps its remaining messages. Imports run only on request and
+never write to Codex. Reopen an already displayed chat to reload its history.
 
 Supported history includes messages, readable reasoning summaries, historical
 model labels when available, recognized tool activity and recoverable images.
