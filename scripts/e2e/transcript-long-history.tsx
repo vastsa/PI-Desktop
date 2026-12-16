@@ -12,7 +12,7 @@ import { slotRegistry } from "../../apps/desktop/src/plugins/renderer-slots/regi
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const createdAt = "2026-09-01T00:00:00.000Z";
-function assert(value: unknown, label: string): asserts value {
+export function assert(value: unknown, label: string): asserts value {
   if (!value) throw new Error(`Long history: ${label}`);
 }
 // A hidden CI window can starve rAF; race it with a timer so every bounded wait
@@ -24,7 +24,7 @@ const frame = () => new Promise<void>((resolve) => {
   requestAnimationFrame(finish);
   window.setTimeout(finish, 50);
 });
-async function until(predicate: () => boolean, label: string, diagnostic?: () => unknown) {
+export async function until(predicate: () => boolean, label: string, diagnostic?: () => unknown) {
   const deadline = performance.now() + 60_000;
   for (;;) {
     if (predicate()) return;
@@ -36,7 +36,7 @@ async function until(predicate: () => boolean, label: string, diagnostic?: () =>
 }
 
 type FixtureSession = { summary: SessionSummary; messages: UiMessage[]; reads: { count: number }; tail: string };
-const row = (id: string, role: UiMessage["role"], content: string, extra: Partial<UiMessage> = {}): UiMessage => ({
+export const row = (id: string, role: UiMessage["role"], content: string, extra: Partial<UiMessage> = {}): UiMessage => ({
   id, role, content, createdAt, status: "complete", ...extra,
 });
 const tool = (id: string): UiMessage => row(id, "tool", "Synthetic result", {
@@ -45,7 +45,7 @@ const tool = (id: string): UiMessage => row(id, "tool", "Synthetic result", {
   toolName: "Read", toolCallId: id, toolStatus: "success",
   toolArgs: { path: `${id}.ts` }, toolResult: { details: { content: "Synthetic result" } },
 });
-function session(id: string, messages: UiMessage[]): FixtureSession {
+export function session(id: string, messages: UiMessage[]): FixtureSession {
   const reads = { count: 0 };
   // Count actual body access, including projection, Composer and mounted rows.
   // Keep each row immutable: this is observation, not a mocked render/projector.
@@ -99,7 +99,7 @@ function Surface({ sessions, errors }: { sessions: FixtureSession[]; errors: unk
   const tab = useAppStore((state) => state.activeWorkPanelTabId);
   return <>
     <nav aria-label="Synthetic session navigation">
-      {sessions.map(({ summary }) => <button key={summary.id} data-session={summary.id}
+      {sessions.map(({ summary }) => <button key={summary.id} data-session={summary.id} aria-current={id === summary.id ? "page" : undefined}
         onClick={() => void useAppStore.getState().selectSession(summary.id).catch((error) => errors.push(error))}>
         {summary.title}
       </button>)}
@@ -113,8 +113,19 @@ function Surface({ sessions, errors }: { sessions: FixtureSession[]; errors: unk
   </>;
 }
 
+type HistoryScenario = {
+  sessions: FixtureSession[];
+  run(driver: {
+    host: HTMLElement;
+    select(item: FixtureSession): Promise<void>;
+    stream(item: FixtureSession, text: string): Promise<void>;
+    delta(item: FixtureSession, text: string): void;
+    settled(): Promise<void>;
+  }): Promise<unknown>;
+};
+
 /** Credential-free production React/store integration; no direct projection calls. */
-export async function transcriptLongHistoryProbe() {
+export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
   // Store actions use the default i18next instance, not just React's provider.
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const initial = useAppStore.getState();
@@ -123,7 +134,7 @@ export async function transcriptLongHistoryProbe() {
   const originals = { getSession: api.getSession, listSessions: api.listSessions,
     pendingPlans: api.pendingPlans, listQueuedPrompts: api.listQueuedPrompts, composerCommands: api.composerCommands };
   const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  const sessions = [history(100), history(1000), history(10784)];
+  const sessions = scenario?.sessions ?? [history(100), history(1000), history(10784)];
   const records = new Map(sessions.map((item) => [item.summary.id, item]));
   const copied: string[] = [];
   const reads: { id: string; limit?: number }[] = [];
@@ -175,7 +186,7 @@ export async function transcriptLongHistoryProbe() {
     const { listeners, demandListeners } = slotRegistry.stats();
     return listeners + demandListeners;
   };
-  const beforeMount = listenerCount();
+  const beforeMount = scenario ? 0 : listenerCount();
   const workCounts: { session: string; loaded: number; oldBodyReads: number; unchangedGroupRenders: number; mountedRows: number; slotListeners: number }[] = [];
   try {
     // Keep elapsed-label intervals deterministic without replacing rAF,
@@ -212,6 +223,7 @@ export async function transcriptLongHistoryProbe() {
     for (const item of sessions) useAppStore.setState({ activeSessionId: item.summary.id, messages: item.messages });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Surface sessions={sessions} errors={errors} /></I18nextProvider>));
     await settled();
+    if (scenario) return await scenario.run({ host, select, stream, delta, settled });
 
     for (const item of sessions) {
       await select(item);

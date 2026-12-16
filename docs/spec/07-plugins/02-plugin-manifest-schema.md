@@ -207,6 +207,8 @@ agent tool, a `blockRenderer` key is a lowercase `<pluginId>:<lang>` (suffix
 `[a-z0-9_-]+`), and a `composerTrigger` key is `@`, `#` or `/`. Any matching
 outlet can start the module. This is not a reservation: the first registered
 owner of an exclusive key still wins. Without the array, loading stays eager.
+`examples/plugins/code-review` pairs a host-rendered help command with `/`
+activation. The trigger key is the symbol; the provider filters `review`.
 
 ## 4. contributes
 

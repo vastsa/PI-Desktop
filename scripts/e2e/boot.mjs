@@ -7,7 +7,7 @@ export function repositoryRoot() {
   return join(dirname(fileURLToPath(import.meta.url)), "../..");
 }
 
-export function pluginWindowArgs(profile, port) {
+export function isolatedWindowArgs(profile) {
   const frameFlags = process.platform === "darwin"
     ? ["--disable-features=CADisplayLinkInBrowser,CADisplayLinkInGpu"]
     : [];
@@ -17,9 +17,11 @@ export function pluginWindowArgs(profile, port) {
     "--disable-renderer-backgrounding",
     "--disable-background-timer-throttling",
     `--user-data-dir=${profile}`,
-    `--remote-debugging-port=${port}`,
-    ".",
   ];
+}
+
+export function pluginWindowArgs(profile, port) {
+  return [...isolatedWindowArgs(profile), `--remote-debugging-port=${port}`, "."];
 }
 
 export function desktopPaths(root = repositoryRoot()) {

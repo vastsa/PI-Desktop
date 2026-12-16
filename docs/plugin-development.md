@@ -996,7 +996,12 @@ through the window's import map, so no bundled React is needed.
 app's own React, so `renderer.extension` is a high-risk permission: grant it
 only to code you trust.
 
-`examples/plugins/ui-slots-lab` mounts a sample on every slot.
+`examples/plugins/ui-slots-lab` mounts a sample on every slot. For a smaller
+example, load `examples/plugins/code-review` as a development plugin. Click
+**Review help**, then type `/review` in a local chat. The first `/` activates
+the renderer and **Review code** offers a prompt chip. Replies with fenced code
+gain **Insert review prompt** near the viewport. It inserts plain text without
+reading the draft or sending it. Disable competing `/` providers for this demo.
 `packages/plugin-sdk/src/renderer.ts` carries the types and each slot's props,
 and the manifest side is [spec 07-plugins/02 §3.2](spec/07-plugins/02-plugin-manifest-schema.md).
 
@@ -1546,7 +1551,8 @@ unsupported. The panel bridge is a smaller surface listed in API spec §6.
 | `pi.events` | `on`, `off` |
 
 Renderer modules use a different `pi`: `plugin.id` / `version`,
-`slots.register`, `ui.injectStyle`, `ui.openLayer`, `composer.subscribeDraft`,
+`slots.register`, `slots.batch`, `slots.createScope`, `ui.injectStyle`,
+`ui.openLayer`, `composer.subscribeDraft`,
 and `dispatch`. Draft subscriptions require `composer.readDraft` in
 `rendererActions`. Draft replacements use the captured `generation` as `expectedGeneration`,
 require a user input event while the Composer is unfocused, and preserve every
@@ -1562,7 +1568,7 @@ host store state. No renderer action sends a message.
 | `apps/desktop/electron/main/plugin-runtime.ts`, `plugin-host-process.mjs` | Broker dispatch, process callbacks, lifecycle, events, audit, and limits |
 | `apps/desktop/electron/preload/plugin-panel.ts` | Actual panel bridge and page-owned chrome |
 | `apps/desktop/test/plugin-*.test.mjs` | Host API, lifecycle, invocation scope, and representative plugin paths |
-| `examples/plugins/hello`, `ui-slots-lab`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
+| `examples/plugins/hello`, `ui-slots-lab`, `code-review`, `fetch-redirect`, `roundtable` | Working contributions and focused probes |
 
 `docs/plugin-plan` contains slot/API review pages and proposed runtime hooks.
 A draft page is not an implemented SDK export. Start with the current SDK and

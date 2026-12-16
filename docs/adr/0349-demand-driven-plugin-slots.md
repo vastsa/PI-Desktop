@@ -35,11 +35,14 @@ its optional stable name. Abort pending component work on disposal, not when
 one of several consumers scrolls away. Visible-only components release their
 own effects on unmount; scopes also close at renderer teardown.
 
-## Alternatives and consequences
+## Alternatives
 
 Always deferring old renderers would break startup registrations. Keeping
 everything mounted but hidden would leave effects running. A nested extension
 tree would introduce new ownership and ordering rules without a concrete need.
+
+## Consequences
+
 Instead, legacy entries remain eager, and components stay mounted by default.
 The trade-offs are first-use latency, and loss of local component state when
 opting into visible-only mounts. An imported ES module can remain cached by

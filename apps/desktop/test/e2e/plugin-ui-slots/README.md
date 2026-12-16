@@ -19,7 +19,7 @@ pnpm test:e2e:plugin-ui-slots
 | `clients.mjs` | MCP control client (sessions, prompts, turn status) and a CDP renderer client, with trusted mouse and text input |
 | `drive.mjs` | The scenarios and their checks |
 | `composer-draft.mjs` | The composer draft, `#` trigger and attachment scenarios |
-| `demand/`, `drive-demand.mjs` | A separately enabled plugin and its host-command, first-use, pane-switch and disposal checks |
+| `drive-demand.mjs` | Enables a copy of `examples/plugins/code-review` and exercises its host command, first query, draft insertion, pane switching and disposal |
 
 Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
 
@@ -61,10 +61,15 @@ Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
   closing one, and the root leaving with the last layer
 - disabling the plugin removes every mount, menu, block, layer and sheet;
   enabling it mounts fresh samples
-- the demand fixture runs a host-rendered command before its renderer starts;
-  typing `/demand` activates the renderer for the same query. Only matching
-  visible replies mount the lazy component. Switching sessions and disabling
-  the plugin release its resources; returning reuses the component loader.
+- Code Review runs a host-rendered command before its renderer starts;
+  typing `/review` activates it for that same query. A trusted click on a
+  matching reply inserts the review prompt. Switching sessions and disabling
+  the plugin remove its visible contributions.
+
+For load counts, scope disposal and a side-by-side performance screenshot,
+run `pnpm test:e2e:plugin-slot-history --base origin/main`. It uses the same
+example on three loaded histories, each over one million `o200k_base` tokens.
+See [the scenario](../../../../../docs/spec/06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-ui-slots-demand).
 
 Environment knobs: `E2E_ROOT` (fixed run root, kept), `E2E_KEEP_ARTIFACTS=1`,
 `E2E_TIMEOUT_MS` (drive budget, default 240000), `DEBUG_E2E=1` (Electron
