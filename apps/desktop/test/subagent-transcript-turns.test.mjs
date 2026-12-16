@@ -196,7 +196,6 @@ test("a delegation turn uses the shared process layout and keeps its answer sepa
   const { process, responses } = projectTurnProcess(turn.reply);
   assert.deepEqual(responses.map((part) => part.message.id), ["answer"]);
   assert.ok(process.some((part) => part.kind === "message" && part.message.id === "progress"));
-  assert.deepEqual(segmentTurnProcess(process, "flat").map((segment) => segment.kind), ["process"]);
   assert.deepEqual(segmentTurnProcess(process, "command-first").map((segment) => segment.kind), ["process", "run", "process"]);
   assert.deepEqual(segmentTurnProcess(process, "fully-folded").map((segment) => segment.kind), ["process"]);
 });

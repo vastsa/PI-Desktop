@@ -8,6 +8,8 @@ import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
+import { rejectRetiredSettings, withoutRetiredSettings } from "./retired-settings.ts";
+import { isTranscriptDisplayMode } from "./transcript-display-mode.ts";
 import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import { resolveSessionAutoArchiveDays } from "./session-auto-archive.ts";
 import type {
@@ -185,9 +187,7 @@ import {
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
-  normalizeRadialMenuPreferences,
   normalizeSidebarModulePreferences,
-  radialMenuWriteError,
   sidebarModulesWriteError,
   resolveFontScale,
   resolveFontScaleReply,
@@ -452,12 +452,6 @@ export type SessionHistoryReadOptions = {
   contentLimit?: number;
 };
 
-type TranscriptDisplayMode = NonNullable<AppSettings["transcriptDisplayMode"]>;
-
-function isTranscriptDisplayModeValue(value: unknown): value is TranscriptDisplayMode {
-  return value === "flat" || value === "command-first" || value === "fully-folded";
-}
-
 /**
  * A font stack is stored as free text. Only a string can be applied, so any
  * other type reads as the built-in stack rather than failing the settings read.
@@ -468,16 +462,13 @@ function normalizeFontStack(value: unknown): string | undefined {
 
 export function normalizeSettings(settings: AppSettings): AppSettings {
   return {
-    ...settings,
+    ...withoutRetiredSettings(settings),
     sidebarRunningIndicators: settings.sidebarRunningIndicators !== false,
     sidebarRunningBadge: settings.sidebarRunningBadge !== false,
-    sidebarRunningRail: settings.sidebarRunningRail === true,
     keepCommandsExpanded: settings.keepCommandsExpanded !== false,
-    scheduledTasksEnabled: settings.scheduledTasksEnabled !== false,
-    transcriptDisplayMode: isTranscriptDisplayModeValue(settings.transcriptDisplayMode)
+    transcriptDisplayMode: isTranscriptDisplayMode(settings.transcriptDisplayMode)
       ? settings.transcriptDisplayMode
       : "fully-folded",
-    autoCollapseSettledGroups: settings.autoCollapseSettledGroups !== false,
     autoCollapseThinking: settings.autoCollapseThinking !== false,
     sessionContextDefaultOpen: settings.sessionContextDefaultOpen !== false,
     ...normalizeRecentSessionsPreferences(settings),
@@ -509,7 +500,6 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     // settings file) reads as the built-in stack instead of failing the read.
     codeFontFamily: normalizeFontStack(settings.codeFontFamily),
     replyFontFamily: normalizeFontStack(settings.replyFontFamily),
-    radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
       (settings as { networkProxy?: unknown }).networkProxy,
@@ -521,6 +511,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
 }
 
 export function validateSettingsWrite(settings: AppSettings): AppSettings {
+  rejectRetiredSettings(settings);
   if (
     settings.thinkingDisplayMode !== undefined &&
     settings.thinkingDisplayMode !== "detailed" &&
@@ -540,17 +531,9 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   }
   if (
     Object.prototype.hasOwnProperty.call(settings, "transcriptDisplayMode") &&
-    !isTranscriptDisplayModeValue(settings.transcriptDisplayMode)
+    !isTranscriptDisplayMode(settings.transcriptDisplayMode)
   ) {
     throw Object.assign(new Error("transcriptDisplayMode is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(settings, "autoCollapseSettledGroups") &&
-    typeof settings.autoCollapseSettledGroups !== "boolean"
-  ) {
-    throw Object.assign(new Error("autoCollapseSettledGroups is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -564,12 +547,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   }
   if (settings.sessionAutoArchiveDays != null && !resolveSessionAutoArchiveDays(settings.sessionAutoArchiveDays)) {
     throw Object.assign(new Error("sessionAutoArchiveDays is invalid"), { errorCode: "INVALID_PARAMS" });
-  }
-  const radialMenuProblem = radialMenuWriteError(settings.radialMenu);
-  if (radialMenuProblem) {
-    throw Object.assign(new Error(radialMenuProblem), {
-      errorCode: "INVALID_PARAMS",
-    });
   }
   const sidebarModulesProblem = sidebarModulesWriteError(settings.sidebarModules);
   if (sidebarModulesProblem) {
@@ -588,10 +565,8 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     infiniteProviderRetry?: unknown;
     jevEnabled?: unknown;
     codemodeEnabled?: unknown;
-    smoothStreaming?: unknown;
     sidebarRunningIndicators?: unknown;
     sidebarRunningBadge?: unknown;
-    sidebarRunningRail?: unknown;
     sidebarSessionTime?: unknown;
     updatePreference?: unknown;
     updateChannel?: unknown;
@@ -668,14 +643,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     });
   }
   if (
-    Object.prototype.hasOwnProperty.call(settings, "scheduledTasksEnabled") &&
-    typeof settings.scheduledTasksEnabled !== "boolean"
-  ) {
-    throw Object.assign(new Error("scheduledTasksEnabled is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
-  }
-  if (
     Object.prototype.hasOwnProperty.call(value, "jevEnabled") &&
     typeof value.jevEnabled !== "boolean"
   ) {
@@ -688,14 +655,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     typeof value.codemodeEnabled !== "boolean"
   ) {
     throw Object.assign(new Error("codemodeEnabled is invalid"), {
-      errorCode: "INVALID_PARAMS",
-    });
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(value, "smoothStreaming") &&
-    typeof value.smoothStreaming !== "boolean"
-  ) {
-    throw Object.assign(new Error("smoothStreaming is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
@@ -728,7 +687,6 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     "sessionContextDefaultOpen",
     "sidebarRunningIndicators",
     "sidebarRunningBadge",
-    "sidebarRunningRail",
     "sidebarSessionTime",
     "macosWindowTranslucency",
     "keepCommandsExpanded",

@@ -70,7 +70,6 @@ export async function transcriptAutoCollapseProbe() {
     onboardingDismissed: true,
     showThinking: true,
     transcriptDisplayMode: "fully-folded",
-    smoothStreaming: false,
   };
   const configure = (patch: Partial<AppSettings> = {}) =>
     flushSync(() => useAppStore.setState({ settings: { ...settings, ...patch } }));
@@ -211,14 +210,14 @@ export async function transcriptAutoCollapseProbe() {
       "closing and reopening a parent preserves a manually collapsed child",
     );
 
-    for (const mode of ["flat", "command-first", "fully-folded"] as const) {
+    for (const mode of ["command-first", "fully-folded"] as const) {
       configure({ transcriptDisplayMode: mode });
 
       // Work the turn still owns never folds mid-run, however large the group.
       render(`live-${mode}`, [thoughtLive, ...reads], true);
       check(expanded(header()), `${mode}: a running turn stays open`);
       check(
-        mode === "flat" || expanded(groupHeader()),
+        expanded(groupHeader()),
         `${mode}: the running activity group stays open beyond four items`,
       );
       check(
@@ -239,33 +238,23 @@ export async function transcriptAutoCollapseProbe() {
       // Settled: both nested levels fold, whatever the group's size.
       render(`settled-${mode}`, [...reads, answer], false);
       check(
-        mode === "flat" || !expanded(groupHeader()),
+        !expanded(groupHeader()),
         `${mode}: a settled group of plain tool rows folds`,
       );
       click(header());
       check(
-        mode === "flat" || !expanded(groupHeader()),
+        !expanded(groupHeader()),
         `${mode}: opening the process leaves the settled group folded`,
       );
-      configure({ transcriptDisplayMode: mode, autoCollapseSettledGroups: false });
-      render(`settled-open-${mode}`, [...reads, answer], false);
-      click(header());
-      check(
-        mode === "flat" || expanded(groupHeader()),
-        `${mode}: turning auto-collapse off opens the settled group`,
-      );
-      configure({ transcriptDisplayMode: mode });
       render(`reasoning-${mode}`, [thoughtDone, ...reads, answer], false);
       click(header());
       check(
-        (mode === "flat" || !expanded(groupHeader())) && !expanded(thoughtHeader()),
+        !expanded(groupHeader()) && !expanded(thoughtHeader()),
         `${mode}: a settled group and the reasoning inside it both fold`,
       );
       // Opening the group exposes the reasoning header, still folded; the row
       // opens only on its own request.
-      configure({ transcriptDisplayMode: mode, autoCollapseSettledGroups: false });
-      render(`reasoning-open-${mode}`, [thoughtDone, ...reads, answer], false);
-      click(header());
+      click(groupHeader());
       check(
         !expanded(thoughtHeader()),
         `${mode}: an opened group does not open the reasoning inside it`,
@@ -307,9 +296,6 @@ export async function transcriptAutoCollapseProbe() {
         `${mode}: the previous group folds as the next group takes over in the same running turn`,
       );
 
-      configure({ transcriptDisplayMode: mode, autoCollapseSettledGroups: false });
-      check(expanded(previous) && expanded(current), `${mode}: turning folding off reopens the previous group`);
-      configure({ transcriptDisplayMode: mode });
       click(previous);
       focusOutside();
       render(id, [...afterHandoff, reads[4]], true);
@@ -326,7 +312,7 @@ export async function transcriptAutoCollapseProbe() {
     configure();
     // The group header no longer renders an issue counter: a failed call is
     // reported by the tool row that failed, not repeated on the group.
-    for (const mode of ["flat", "command-first", "fully-folded"] as const) {
+    for (const mode of ["command-first", "fully-folded"] as const) {
       configure({ transcriptDisplayMode: mode });
       render(`no-issue-${mode}`, [thoughtLive, ...reads], true);
       check(

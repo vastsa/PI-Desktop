@@ -21,6 +21,8 @@ const settingsModel = await import("../src/features/modes/modes-settings-model.t
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
 const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
+const retiredSettings = await import("../src/lib/retired-settings.ts");
+const transcriptDisplayMode = await import("../src/lib/transcript-display-mode.ts");
 const archiveSettings = await import("../src/lib/session-auto-archive.ts");
 const pluginViewApi = await import("../src/lib/plugin-view-api.ts");
 const suggestionMessage = await import("../src/lib/composer-suggestion-message.ts");
@@ -318,6 +320,8 @@ function loadApi(bridge) {
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
     "./sidebar-recent-sessions-settings.ts": recentSettings,
+    "./retired-settings.ts": retiredSettings,
+    "./transcript-display-mode.ts": transcriptDisplayMode,
     "./session-auto-archive.ts": archiveSettings,
   };
   const module = { exports: {} };

@@ -22,6 +22,7 @@ mod plugin_sessions;
 mod plugin_usage;
 mod plugins;
 mod providers;
+mod retired_settings;
 mod review;
 mod rpc;
 mod scheduled;

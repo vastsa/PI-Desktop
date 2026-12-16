@@ -16,7 +16,7 @@ test("transcript display mode defaults to the released fully-folded layout", () 
   );
   assert.equal(
     resolveTranscriptDisplayMode({ transcriptDisplayMode: "flat" }),
-    "flat",
+    "fully-folded",
   );
   assert.equal(
     resolveTranscriptDisplayMode({ transcriptDisplayMode: "command-first" }),
@@ -37,7 +37,7 @@ test("the deprecated command-folding preference cannot select a mode", () => {
     resolveTranscriptDisplayMode({ keepCommandsExpanded: false }),
     "fully-folded",
   );
-  assert.equal(isTranscriptDisplayMode("flat"), true);
+  assert.equal(isTranscriptDisplayMode("flat"), false);
   assert.equal(isTranscriptDisplayMode("command-first"), true);
   assert.equal(isTranscriptDisplayMode("fully-folded"), true);
   assert.equal(isTranscriptDisplayMode("compact"), false);

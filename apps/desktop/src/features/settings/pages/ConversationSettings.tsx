@@ -13,7 +13,6 @@ import { SettingsToggle } from "../../../components/ui";
 import { ShowThinkingRow } from "../../../components/settings/ShowThinkingRow";
 import { TranscriptDisplayModeRow } from "../../../components/settings/TranscriptDisplayModeRow";
 import {
-  AutoCollapseSettledGroupsRow,
   AutoCollapseThinkingRow,
 } from "../../../components/settings/TranscriptFoldingRows";
 import {
@@ -38,18 +37,7 @@ export function ConversationSettings({
         <ShowThinkingRow settings={settings} saveSettings={saveSettings} />
         <AutoCollapseThinkingRow settings={settings} saveSettings={saveSettings} />
         <TranscriptDisplayModeRow settings={settings} saveSettings={saveSettings} />
-        <AutoCollapseSettledGroupsRow settings={settings} saveSettings={saveSettings} />
         <ContextUsageDisplayRow settings={settings} saveSettings={saveSettings} />
-        <SettingsRow
-          title={t("settings.smoothStreaming")}
-          description={t("settings.smoothStreamingDesc")}
-        >
-          <SettingsToggle
-            checked={settings.smoothStreaming !== false}
-            label={t("settings.smoothStreaming")}
-            onChange={() => void saveSettings({ smoothStreaming: !(settings.smoothStreaming !== false) })}
-          />
-        </SettingsRow>
         <SettingsRow
           title={t("settings.inlineVisualizations")}
           description={t("settings.inlineVisualizationsDesc")}

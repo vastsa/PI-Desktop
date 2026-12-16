@@ -18,16 +18,21 @@ async fn call(state: &State, method: &str, params: Value) -> Value {
     request(state, method, params).await.unwrap()
 }
 
-async fn set_enabled(state: &State, enabled: bool) {
-    assert_eq!(
-        call(
-            state,
-            "settings.set",
-            json!({"scheduledTasksEnabled":enabled}),
+async fn seed_legacy_settings(state: &State) {
+    state
+        .lock()
+        .await
+        .db
+        .set_setting(
+            "app",
+            &json!({
+                "scheduledTasksEnabled":false, "sidebarModules":{"scheduled":false},
+                "defaultPermissionMode":"auto", "theme":"dark", "transcriptDisplayMode":"flat",
+                "sidebarRecentSessionsFoldable":false, "radialMenu":{}, "smoothStreaming":false,
+                "autoCollapseSettledGroups":false, "sidebarRunningRail":true
+            }),
         )
-        .await["ok"],
-        true
-    );
+        .unwrap();
 }
 
 fn scheduled_names(definitions: &Value) -> Vec<&str> {
@@ -40,12 +45,6 @@ fn scheduled_names(definitions: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn assert_disabled(error: JsonRpcError) {
-    assert_eq!(error.code, 1002);
-    assert_eq!(error.data.unwrap()["errorCode"], "INVALID_PARAMS");
-    assert_eq!(error.message, "scheduled tasks are disabled");
-}
-
 async fn tool(state: &State, session: &str, name: &str, args: Value) -> Value {
     call(
         state,
@@ -56,63 +55,44 @@ async fn tool(state: &State, session: &str, name: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
-async fn scheduled_settings_defaults_to_enabled_unless_explicitly_false() {
+async fn scheduled_settings_retired_writes_are_atomic_and_legacy_reads_preserve_other_fields() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());
-    // Legacy/malformed persisted values must not opt a user out; writes through
-    // settings.set are validated separately.
-    for settings in [
-        None,
-        Some(json!({"theme":"dark"})),
-        Some(json!({"scheduledTasksEnabled":true})),
-        Some(json!({"scheduledTasksEnabled":null})),
-        Some(json!({"scheduledTasksEnabled":"false"})),
-        Some(json!({"scheduledTasksEnabled":0})),
-    ] {
-        if let Some(settings) = settings {
-            state.lock().await.db.set_setting("app", &settings).unwrap();
-        }
-        let definitions = call(&state, "tools.list", json!({})).await;
-        assert_eq!(scheduled_names(&definitions).len(), 4);
-        assert!(call(
-            &state,
-            "scheduled.create",
-            json!({"prompt":"Review","cadence":"manual","schedule":null}),
-        )
-        .await["task"]["id"]
-            .is_string());
-    }
-}
-
-#[tokio::test]
-async fn scheduled_settings_set_rejects_non_boolean_without_changing_settings() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = open_state(dir.path());
-    set_enabled(&state, false).await;
+    seed_legacy_settings(&state).await;
     let before = call(&state, "settings.get", json!({})).await;
-    for invalid in [
-        Value::Null,
-        json!(0),
-        json!(1),
-        json!("false"),
-        json!([]),
-        json!({}),
+    assert_eq!(before["theme"], "dark");
+    assert_eq!(before["transcriptDisplayMode"], "fully-folded");
+    for key in [
+        "scheduledTasksEnabled",
+        "radialMenu",
+        "sidebarRunningRail",
+        "sidebarRecentSessionsFoldable",
+        "smoothStreaming",
+        "autoCollapseSettledGroups",
+        "transcriptDisplayMode",
     ] {
-        let rejected = request(
-            &state,
-            "settings.set",
-            json!({"scheduledTasksEnabled":invalid,"theme":"light"}),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(rejected.code, 1002);
-        assert_eq!(rejected.data.unwrap()["errorCode"], "INVALID_PARAMS");
+        let value = match key {
+            "transcriptDisplayMode" => json!("flat"),
+            "radialMenu" => json!({}),
+            _ => json!(false),
+        };
+        if key != "transcriptDisplayMode" {
+            assert!(before.get(key).is_none());
+        }
+        let error = request(&state, "settings.set", json!({(key):value,"theme":"light"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.data.unwrap()["errorCode"], "INVALID_PARAMS");
         assert_eq!(call(&state, "settings.get", json!({})).await, before);
     }
+    call(&state, "settings.set", json!({"theme":"light"})).await;
+    let saved = call(&state, "settings.get", json!({})).await;
+    assert_eq!(saved["theme"], "light");
+    assert_eq!(saved["sidebarModules"]["scheduled"], false);
 }
 
 #[tokio::test]
-async fn scheduled_settings_false_survives_restart_and_true_restores_the_saved_task() {
+async fn scheduled_settings_legacy_opt_out_does_not_block_manual_runs_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());
     let task = call(
@@ -129,23 +109,10 @@ async fn scheduled_settings_false_survives_restart_and_true_restores_the_saved_t
     )
     .await;
     let before = call(&state, "scheduled.list", json!({})).await;
-    set_enabled(&state, false).await;
-    call(&state, "settings.set", json!({"theme":"light"})).await;
+    seed_legacy_settings(&state).await;
     drop(state);
-
     let state = open_state(dir.path());
-    assert_eq!(
-        call(&state, "settings.get", json!({})).await["scheduledTasksEnabled"],
-        false
-    );
     assert_eq!(call(&state, "scheduled.list", json!({})).await, before);
-    assert!(scheduled_names(&call(&state, "tools.list", json!({})).await).is_empty());
-    assert_disabled(
-        request(&state, "scheduled.run", json!({"id":task["id"]}))
-            .await
-            .unwrap_err(),
-    );
-    set_enabled(&state, true).await;
     assert_eq!(
         scheduled_names(&call(&state, "tools.list", json!({})).await).len(),
         4
@@ -161,7 +128,7 @@ async fn scheduled_settings_false_survives_restart_and_true_restores_the_saved_t
 }
 
 #[tokio::test]
-async fn scheduled_settings_disabled_due_manual_auto_and_crud_do_not_mutate() {
+async fn scheduled_settings_hidden_module_does_not_block_due_work() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());
     let mut tasks = Vec::new();
@@ -185,55 +152,9 @@ async fn scheduled_settings_disabled_due_manual_auto_and_crud_do_not_mutate() {
         tasks.push(task);
     }
     let before = call(&state, "scheduled.list", json!({})).await;
-    let sessions_before = call(&state, "session.list", json!({})).await;
-    let runs_before = call(&state, "scheduled.listRuns", json!({})).await;
-    set_enabled(&state, false).await;
-    assert_eq!(call(&state, "scheduled.list", json!({})).await, before);
-    assert_eq!(
-        call(&state, "scheduled.due", json!({})).await,
-        json!({"ids":[]})
-    );
-    for task in &tasks {
-        for automatic in [false, true] {
-            assert_disabled(
-                request(
-                    &state,
-                    "scheduled.run",
-                    json!({"id":task["id"],"automatic":automatic}),
-                )
-                .await
-                .unwrap_err(),
-            );
-        }
-    }
-    for (method, params) in [
-        (
-            "scheduled.create",
-            json!({"prompt":"New","cadence":"manual"}),
-        ),
-        (
-            "scheduled.update",
-            json!({"id":tasks[0]["id"],"enabled":false}),
-        ),
-        ("scheduled.delete", json!({"id":tasks[0]["id"]})),
-    ] {
-        assert_disabled(request(&state, method, params).await.unwrap_err());
-    }
-    assert_eq!(call(&state, "scheduled.list", json!({})).await, before);
-    assert_eq!(
-        call(&state, "session.list", json!({})).await,
-        sessions_before
-    );
-    assert_eq!(
-        call(&state, "scheduled.listRuns", json!({})).await,
-        runs_before
-    );
-    assert_eq!(
-        call(&state, "scheduled.listRuns", json!({"latestPerTask":true})).await,
-        runs_before
-    );
-
-    set_enabled(&state, true).await;
+    seed_legacy_settings(&state).await;
+    let due = call(&state, "scheduled.due", json!({})).await;
+    assert_eq!(due["ids"], json!([tasks[0]["id"]]));
     let run = call(
         &state,
         "scheduled.run",
@@ -254,22 +175,20 @@ async fn scheduled_settings_disabled_due_manual_auto_and_crud_do_not_mutate() {
 }
 
 #[tokio::test]
-async fn scheduled_settings_tools_hide_and_reject_stale_calls_including_list() {
+async fn scheduled_settings_legacy_opt_out_keeps_tools_available() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());
-    call(
-        &state,
-        "settings.set",
-        json!({"defaultPermissionMode":"auto"}),
-    )
-    .await;
+    seed_legacy_settings(&state).await;
     let session = {
         let st = state.lock().await;
         sessions::create_session(&st.db, None, Some("agent".into()), None, None, None)
             .unwrap()
             .id
     };
-    let definitions_before = call(&state, "tools.list", json!({})).await;
+    assert_eq!(
+        scheduled_names(&call(&state, "tools.list", json!({})).await).len(),
+        4
+    );
     let created = tool(
         &state,
         &session,
@@ -284,42 +203,6 @@ async fn scheduled_settings_tools_hide_and_reject_stale_calls_including_list() {
         true
     );
     let before = call(&state, "scheduled.list", json!({})).await;
-    set_enabled(&state, false).await;
-    let definitions = call(&state, "tools.list", json!({})).await;
-    assert!(scheduled_names(&definitions).is_empty());
-    let expected: Vec<_> = definitions_before["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|item| !item["name"].as_str().unwrap().starts_with("ScheduledTask"))
-        .cloned()
-        .collect();
-    assert_eq!(definitions["tools"], json!(expected));
-    for (name, args) in [
-        ("ScheduledTaskList", json!({})),
-        (
-            "ScheduledTaskCreate",
-            json!({"title":"New","prompt":"Review","cadence":"manual"}),
-        ),
-        ("ScheduledTaskUpdate", json!({"id":id,"title":"Changed"})),
-        ("ScheduledTaskDelete", json!({"id":id})),
-    ] {
-        let rejected = tool(&state, &session, name, args).await;
-        assert_eq!(rejected["ok"], false, "{rejected}");
-        assert_eq!(rejected["isError"], true);
-        assert_eq!(rejected["errorCode"], "INVALID_PARAMS");
-        assert_eq!(rejected["content"]["error"], "scheduled tasks are disabled");
-    }
-    // The adapter's guard precedes session lookup and argument validation, not
-    // only the mutation RPCs (List bypasses those RPCs).
-    let params = serde_json::from_value(json!({"sessionId":"missing","toolCallId":"stale","toolName":"ScheduledTaskList","args":null,"mode":"agent"})).unwrap();
-    let rejected = {
-        let st = state.lock().await;
-        super::super::scheduled_tools::execute(&st, &params)
-    };
-    assert_eq!(rejected.error_code.as_deref(), Some("INVALID_PARAMS"));
-    assert_eq!(call(&state, "scheduled.list", json!({})).await, before);
-    set_enabled(&state, true).await;
     assert_eq!(
         tool(&state, &session, "ScheduledTaskList", json!({})).await["content"],
         before
@@ -331,7 +214,8 @@ async fn scheduled_settings_tools_hide_and_reject_stale_calls_including_list() {
 }
 
 #[tokio::test]
-async fn scheduled_settings_disabled_keeps_import_history_and_in_flight_completion_available() {
+async fn scheduled_settings_hidden_module_keeps_import_history_and_in_flight_completion_available()
+{
     let dir = tempfile::tempdir().unwrap();
     let state = open_state(dir.path());
     let task = call(
@@ -343,7 +227,12 @@ async fn scheduled_settings_disabled_keeps_import_history_and_in_flight_completi
         .clone();
     let run = call(&state, "scheduled.run", json!({"id":task["id"]})).await;
     let task_before = call(&state, "scheduled.list", json!({})).await;
-    set_enabled(&state, false).await;
+    call(
+        &state,
+        "settings.set",
+        json!({"sidebarModules":{"scheduled":false}}),
+    )
+    .await;
     assert_eq!(
         call(
             &state,
@@ -365,53 +254,10 @@ async fn scheduled_settings_disabled_keeps_import_history_and_in_flight_completi
             .len(),
         2
     );
-    assert_disabled(
-        request(&state, "scheduled.run", json!({"id":"legacy"}))
-            .await
-            .unwrap_err(),
-    );
     drop(state);
     let state = open_state(dir.path());
     assert_eq!(
         call(&state, "scheduled.listRuns", json!({"taskId":task["id"]})).await,
         history
     );
-    assert_eq!(
-        call(&state, "settings.get", json!({})).await["scheduledTasksEnabled"],
-        false
-    );
-}
-
-#[tokio::test]
-async fn scheduled_settings_read_errors_propagate_instead_of_enabling_execution() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = open_state(dir.path());
-    set_enabled(&state, false).await;
-    state
-        .lock()
-        .await
-        .db
-        .conn()
-        .execute(
-            "UPDATE kv SET value_json = '{' WHERE ns = 'app' AND key = 'app'",
-            [],
-        )
-        .unwrap();
-    for method in [
-        "tools.list",
-        "scheduled.due",
-        "scheduled.run",
-        "scheduled.create",
-        "scheduled.update",
-        "scheduled.delete",
-    ] {
-        let error = request(&state, method, json!({})).await.unwrap_err();
-        assert_eq!(error.code, 1000, "{method}");
-        assert_eq!(error.data.unwrap()["errorCode"], "INTERNAL", "{method}");
-    }
-    let params = serde_json::from_value(json!({"sessionId":"missing","toolCallId":"stale","toolName":"ScheduledTaskList","args":{},"mode":"agent"})).unwrap();
-    let st = state.lock().await;
-    let result = super::super::scheduled_tools::execute(&st, &params);
-    assert!(!result.ok);
-    assert_eq!(result.error_code.as_deref(), Some("INTERNAL"));
 }

@@ -41,7 +41,7 @@ function instrumentExample() {
   return { loader, active, stats };
 }
 
-export async function exerciseExample({ host, select, stream, delta, settled }, sessions, counts) {
+export async function exerciseExample({ host, select, stream, waitForTail, delta, settled }, sessions, counts) {
   const { loader, active, stats } = instrumentExample();
   const samples = [];
   const baseline = slotRegistry.stats();
@@ -89,7 +89,7 @@ export async function exerciseExample({ host, select, stream, delta, settled }, 
         () => ({ ...stats, buttons: buttons().length, scrollTop: host.querySelector(".thread-scroll").scrollTop }));
       const switchMs = performance.now() - started;
       if (index) {
-        assert(host.querySelector(`[data-message-id="${item.tail}"]`)?.textContent.includes(`${item.summary.id} is ready.`), "lost background delta");
+        await waitForTail(item, `${item.summary.id} is ready.`);
         assert(buttons().every((button) => button.closest(".assistant-turn")?.querySelector(".code-block")), "matched a plain reply");
       }
       await stream(item, ` Case ${samples.length + 1}:`);
