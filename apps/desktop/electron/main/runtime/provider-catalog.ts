@@ -27,6 +27,7 @@ import {
   type ModelsDevCatalog,
 } from "../models-dev-catalog";
 import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
+import { resolveSessionAutoArchiveDays } from "../../../src/lib/session-auto-archive.ts";
 
 const ErrorCodes = {
   ...SharedErrorCodes,
@@ -203,6 +204,7 @@ export function createProviderCatalogRuntime({
       // shared rule the renderer reads with, so an unusable value falls back to
       // the shipped default instead of failing the whole settings read.
       ...normalizeRecentSessionsPreferences(value),
+      sessionAutoArchiveDays: resolveSessionAutoArchiveDays((value as T & { sessionAutoArchiveDays?: unknown }).sessionAutoArchiveDays),
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
@@ -243,6 +245,7 @@ export function createProviderCatalogRuntime({
       autoCollapseSettledGroups?: unknown;
       autoCollapseThinking?: unknown;
       sessionContextDefaultOpen?: unknown;
+      sessionAutoArchiveDays?: unknown;
       codeFontFamily?: unknown;
     };
     if (
@@ -330,6 +333,9 @@ export function createProviderCatalogRuntime({
       throw Object.assign(new Error("autoCollapseThinking is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
+    }
+    if (value.sessionAutoArchiveDays != null && !resolveSessionAutoArchiveDays(value.sessionAutoArchiveDays)) {
+      throw Object.assign(new Error("sessionAutoArchiveDays is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
     }
     if (Object.prototype.hasOwnProperty.call(value, "sessionContextDefaultOpen") && typeof value.sessionContextDefaultOpen !== "boolean") {
       throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
