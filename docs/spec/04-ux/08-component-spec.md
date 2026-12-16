@@ -2389,8 +2389,9 @@ Single message render — either user (plaintext) or assistant (markdown streami
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing
   capacity. Session usage shares the timing history read, counts only settled
-  parent messages, deduplicates physical operation IDs, and is unavailable
-  while history is loading or failed. Tool usage is
+  parent messages and deduplicates physical operation IDs across pages.
+  Pending history and initial cost reads use the localized loading label,
+  not partial session totals. Failed history reads show unavailable. Tool usage is
   compressed into one aggregate row showing tool types, calls, and estimated
   tokens; per-tool rows, share bars, source badges, and the explanatory
   estimate note are intentionally omitted from the default view. Rows below

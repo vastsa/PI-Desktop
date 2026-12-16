@@ -75,7 +75,7 @@ function sessionCostValue(
   locale: string,
 ): UsageCostText | string | undefined {
   if (!state) return undefined;
-  if (state.status === "loading") return "…";
+  if (state.status === "loading") return t("common.loading");
   if (state.status === "error") {
     return { text: t("chat.usageCostUnknown"), help: t("chat.usageCostSessionError") };
   }

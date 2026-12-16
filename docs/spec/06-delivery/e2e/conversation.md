@@ -2553,6 +2553,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   gap, hover the call row for 130 ms and check the bottom edge stays anchored
   during expansion. Check observed time, speed, first token and stop reasons
   before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
   Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
@@ -2563,9 +2564,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   overlapping top-level tool calls are counted once, nested delegate timings
   are excluded, and switch between request, turn and session. Check the
   aggregate tool summary. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  hairline. With multiple history pages, check the localized loading state,
+  then verify that replayed operations count once across page boundaries.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from

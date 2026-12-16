@@ -1,7 +1,7 @@
 /**
  * Cost in the composer context inspector and the per-turn capsule, driven
  * through the real components, store, and English catalog in Electron. Only
- * the host rollup read (`api.getSessionUsageCost`) is stubbed, with deferred
+ * the host rollup and history reads are stubbed, with deferred
  * answers so loading, refresh, and session switches are observable.
  */
 import assert from "node:assert/strict";
@@ -30,6 +30,10 @@ import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 const calls = [];
 api.getSessionUsageCost = (sessionId) => new Promise((resolve, reject) => {
   calls.push({ sessionId, resolve, reject });
+});
+const pages = [];
+api.getSession = (sessionId, options) => new Promise((resolve) => {
+  pages.push({ sessionId, before: options.messageBefore, resolve });
 });
 
 await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
@@ -152,17 +156,32 @@ async function verifyHover(billed) {
 window.usageCostProbe = async () => {
   // Opening the inspector shows the turn at once and the session once the host answers.
   const first = usage("api", "estimated", 0.042);
-  useAppStore.setState({ messages: [first, usage("api", "reported", 0.01, 40)].map((usage) => ({ role: "assistant", usage })) });
+  const earlier = usage("api", "reported", 0.01, 40);
+  useAppStore.setState({
+    messages: [{ role: "assistant", usage: first }],
+    sessionHistory: { s1: { messageStart: 2000, hasMoreBefore: true } },
+  });
   flushSync(() => rootNode.render(inspector(first)));
   check(!document.querySelector(".context-inspector-cost"), "closed inspector shows no cost");
   check(calls.length === 0, "closed inspector must not read the host rollup");
+  check(pages.length === 0, "closed inspector must not read history");
   document.querySelector(".context-inspector-trigger").click();
   await until(() => cells()["Turn cost"] === "≈$0.042", "turn cost missing");
-  check(cells()["Session total"] === "…", "session total should be loading");
+  const pending = () => document.querySelector(".context-statistics [role=status][aria-busy=true]");
+  const loading = i18n.t("common.loading");
+  await until(() => pages.length === 1, "session history was not requested");
+  check(pending()?.textContent === loading, "missing localized session loading status");
+  check(cells()["Session total"] === loading, "session total should be loading");
+  check(document.querySelector(".context-inspector-summary[aria-busy=true]")?.textContent.includes(loading), "missing timing loading status");
   check(calls.length === 1 && calls[0].sessionId === "s1", "one rollup read for s1");
   const scopes = document.querySelectorAll(".context-statistics [role=radio]");
   const tokenTotal = () => document.querySelector(".usage-details-heading strong")?.textContent;
-  check(tokenTotal() === "52", "session total missing");
+  check(!tokenTotal() && pages[0].before === 2000, "partial session total shown before history");
+  pages[0].resolve({ session: { messages: [{ role: "assistant", usage: earlier }], messageStart: 1000, hasMoreBefore: true } });
+  await until(() => pages.length === 2, "second page not requested");
+  check(!tokenTotal() && pages[1].before === 1000, "partial session total shown between pages");
+  pages[1].resolve({ session: { messages: [earlier, first].map((usage) => ({ role: "assistant", usage })), hasMoreBefore: false } });
+  await until(() => tokenTotal() === "52", "session total missing or duplicate operations counted");
   const capacity = document.querySelector(".context-inspector-window").textContent;
   flushSync(() => scopes[0].click());
   check(tokenTotal() === "6", "request breakdown includes other requests");
@@ -183,13 +202,18 @@ window.usageCostProbe = async () => {
   // A session switch never shows the previous session's spend, and a late s1 answer is dropped.
   flushSync(() => rootNode.render(inspector(usage("api", "reported", 0.07, 30))));
   await until(() => calls.length === 3, "third read");
-  flushSync(() => useAppStore.setState({ activeSessionId: "s2" }));
+  flushSync(() => scopes[2].click());
+  flushSync(() => useAppStore.setState({ sessionHistory: { s1: { messageStart: 900, hasMoreBefore: true } } }));
+  await until(() => pages.length === 3 && pending(), "changed history window did not reload");
+  flushSync(() => useAppStore.setState({ activeSessionId: "s2", messages: [{ role: "assistant", usage: earlier }] }));
   flushSync(() => rootNode.render(inspector(usage("max", "estimated", 0.3, 40))));
   await until(() => calls.at(-1).sessionId === "s2", "s2 was not read");
-  check(cells()["Session total"] === "…", "s2 must not show s1's total");
+  check(cells()["Session total"] === loading, "s2 must not show s1's total");
+  pages[2].resolve({ session: { messages: [{ role: "assistant", usage: first }], messageStart: 100, hasMoreBefore: true } });
   calls[2].resolve({ sessionId: "s1", turnCount: 9, requestCount: 9, providers: [bucket("api", 99, 9, 9, 0)] });
   await settle();
-  check(cells()["Session total"] === "…", "a late s1 answer leaked into s2");
+  check(cells()["Session total"] === loading, "a late s1 answer leaked into s2");
+  check(pages.length === 3 && tokenTotal() === "40", "stale history continued paging or leaked into s2");
   check(cells()["Turn cost"] === "Subscription", "subscription turn is named");
   calls.at(-1).resolve({ sessionId: "s2", turnCount: 1, requestCount: 1, providers: [bucket("max", 0.3, 1, 0, 0)] });
   await until(() => cells()["Session total"] === "Subscription", "subscription session total");

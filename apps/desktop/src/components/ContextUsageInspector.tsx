@@ -117,7 +117,7 @@ export function ContextUsageInspector({
     responseOutputEstimated ? undefined : turnUsage,
   );
   const formatTimingValue = (durationMs?: number, percent?: number) => {
-    if (sessionTiming.historyStatus === "loading") return "…";
+    if (sessionTiming.historyStatus === "loading") return t("common.loading");
     if (sessionTiming.historyStatus === "error" || durationMs === undefined) {
       return t("chat.usageTimingUnavailable");
     }
@@ -501,7 +501,9 @@ function ContextStatistics({ request, turn, session, loading }: {
           { value: "session", label: t("chat.usageSession") },
         ]} />
       {selected ? <UsageDetails key={scope} usage={selected} /> : (
-        <div role="status" aria-busy={loading}>{loading ? "…" : t("chat.usageTimingUnavailable")}</div>
+        <div role="status" aria-busy={loading}>
+          {t(loading ? "common.loading" : "chat.usageTimingUnavailable")}
+        </div>
       )}
     </div>
   );
