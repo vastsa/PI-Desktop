@@ -41,16 +41,6 @@ export function ConversationSettings({
         <AutoCollapseSettledGroupsRow settings={settings} saveSettings={saveSettings} />
         <ContextUsageDisplayRow settings={settings} saveSettings={saveSettings} />
         <SettingsRow
-          title={t("settings.smoothStreaming")}
-          description={t("settings.smoothStreamingDesc")}
-        >
-          <SettingsToggle
-            checked={settings.smoothStreaming !== false}
-            label={t("settings.smoothStreaming")}
-            onChange={() => void saveSettings({ smoothStreaming: !(settings.smoothStreaming !== false) })}
-          />
-        </SettingsRow>
-        <SettingsRow
           title={t("settings.inlineVisualizations")}
           description={t("settings.inlineVisualizationsDesc")}
         >
