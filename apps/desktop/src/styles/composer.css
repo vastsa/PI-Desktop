@@ -522,6 +522,15 @@
   padding: 4px 8px 8px;
 }
 
+.composer-toolbar:has([data-pi-slot="composerControl"]) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.composer-toolbar:has([data-pi-slot="composerControl"]) > .composer-right {
+  margin-inline-start: auto;
+}
+
 .composer-left,
 .composer-right {
   display: flex;

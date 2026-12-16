@@ -74,6 +74,22 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
             return button?.getAttribute("aria-label") && button.querySelector('svg[aria-hidden="true"]') && !button.textContent.trim();
           });
       }, slot));
+    check("the slot stays usable when the composer cannot fit both groups", await renderer.run(async (selector) => {
+      const stack = document.querySelector(".composer-stack");
+      const group = document.querySelector(selector);
+      const right = stack.querySelector(".composer-right");
+      const previous = stack.style.cssText;
+      try {
+        stack.style.transition = "none";
+        stack.style.width = "440px";
+        const bounds = group.getBoundingClientRect();
+        const actions = right.getBoundingClientRect();
+        return group.scrollWidth <= group.clientWidth + 1 && bounds.bottom <= actions.top &&
+          actions.right <= stack.getBoundingClientRect().right + 1;
+      } finally {
+        stack.style.cssText = previous;
+      }
+    }, slot));
     await renderer.click(`${slot} button[aria-keyshortcuts="ArrowUp"]`);
     await waitForLine("Explain 1");
     await renderer.click(`${slot} button[aria-keyshortcuts="ArrowDown"]`);
