@@ -129,7 +129,7 @@ Session grants are unchanged and still per `toolName` per session: a delegate's
 - A local Plan keeps the draft editable for the revision flow in §9. For legacy
   Goal and remote proposals the draft stays read-only. Mode, thinking, permission,
   and model controls stay disabled while the card offers Approve and Reject.
-- the left-of-input Composer Agent/Plan/Goal chip and Composer model × reasoning
+- the left-of-input Composer Agent/PTC/Plan/Goal chip and Composer model × reasoning
   picker re-enable when the
   host closes the approval as rejected, expired, or interrupted; terminal
   proposal snapshots are not gates

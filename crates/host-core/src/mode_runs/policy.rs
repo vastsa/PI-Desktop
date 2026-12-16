@@ -54,6 +54,7 @@ impl Authorization {
     /// names keep their own spelling, custom contract modes read as `plan`.
     pub fn plugin_mode(&self) -> &str {
         match self.policy {
+            ToolPolicy::Agent if self.mode == "ptc" => "ptc",
             ToolPolicy::Agent => "agent",
             ToolPolicy::Contract if matches!(self.mode.as_str(), "plan" | "goal") => &self.mode,
             ToolPolicy::Contract => "plan",
@@ -104,7 +105,7 @@ fn resolve(
             }
         }
     }
-    Ok(if mode == "agent" {
+    Ok(if crate::sessions::is_agent_like_mode(mode) {
         ToolPolicy::Agent
     } else {
         ToolPolicy::Contract

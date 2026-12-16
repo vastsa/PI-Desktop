@@ -95,12 +95,15 @@ test("the picker lists available and unavailable user modes after the builtins, 
 
 test("cycling covers the builtins and the available user modes only", () => {
   const cycle = picker.pickerModeCycle(CATALOG);
-  assert.deepEqual(cycle, ["agent", "plan", "goal", "review", "drafting"]);
+  assert.deepEqual(cycle, ["agent", "ptc", "plan", "goal", "review", "drafting"]);
+  assert.equal(picker.nextPickerMode("agent", cycle), "ptc");
+  assert.equal(picker.nextPickerMode("ptc", cycle), "plan");
+  assert.equal(picker.modeDisplayLabel(t, "ptc", null), "t:settings.modePtc");
   assert.equal(picker.nextPickerMode("goal", cycle), "review");
   assert.equal(picker.nextPickerMode("drafting", cycle), "agent");
   // A mode that left the catalog starts the cycle over.
   assert.equal(picker.nextPickerMode("broken", cycle), "agent");
-  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "plan", "goal"]);
+  assert.deepEqual(picker.pickerModeCycle(null), ["agent", "ptc", "plan", "goal"]);
 });
 
 test("labels are localized for builtins and written as-is for custom ids", () => {
@@ -252,6 +255,8 @@ test("Goal and user modes are never shown as Plan-style planning and keep their 
   // Plan keeps the ADR 0053 behavior.
   assert.equal(planning.visiblePlanningState("plan", "planning", false), "planning");
   assert.equal(planning.modeAfterPlanningUpdate("agent", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "planning", plan), "plan");
+  assert.equal(planning.modeAfterPlanningUpdate("ptc", "inactive", agent), "ptc");
   assert.equal(planning.modeAfterPlanningUpdate("plan", "inactive", agent), "agent");
   // host-core answers `planning` for any non-Agent session.
   for (const mode of ["goal", "review"]) {

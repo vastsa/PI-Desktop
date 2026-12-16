@@ -21,6 +21,23 @@ function cachedAction(message: UiMessage): ActivityBucketId {
   return action;
 }
 
+function countCalls(counts: Map<ActivityBucketId, number>, calls: readonly UiMessage[]) {
+  for (const call of calls) {
+    const id = cachedAction(call);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+}
+
+function actionBuckets(counts: Map<ActivityBucketId, number>) {
+  return ACTIVITY_BUCKET_ORDER.map(id => ({ id, count: counts.get(id) ?? 0 }));
+}
+
+export function scriptActionBuckets(calls: readonly UiMessage[]) {
+  const counts = new Map<ActivityBucketId, number>();
+  countCalls(counts, calls);
+  return actionBuckets(counts);
+}
+
 /**
  * What a group or a whole turn did, in one scan.
  *
@@ -43,13 +60,18 @@ export function cachedActivitySummary(items: readonly AssistantActivityItem[]): 
       thinking += 1;
       continue;
     }
+    if (item.kind === "tool" && item.nested?.length) {
+      tools += item.nested.length;
+      countCalls(counts, item.nested);
+      continue;
+    }
     tools += 1;
     // A hosted search is a search even though it carries no tool name.
     const id = item.kind === "hostedSearch" ? "search" : cachedAction(item.message);
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   return {
-    buckets: ACTIVITY_BUCKET_ORDER.map((id) => ({ id, count: counts.get(id) ?? 0 })),
+    buckets: actionBuckets(counts),
     tools,
     thinking,
   };

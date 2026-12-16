@@ -59,6 +59,8 @@ function runtimeFixture(
   provider: RuntimeProviderConfig,
   options: {
     codemodeEnabled: boolean;
+    mode?: "ptc" | "agent";
+    withControls?: boolean;
     history?: UiMessage[];
     deny?: (toolName: string) => boolean;
     /** Hold this tool's Host execution until Host receives `tools.abort` for it. */
@@ -72,8 +74,10 @@ function runtimeFixture(
   const events: AgentEventEnvelope[] = [];
   const executed: Array<{ toolName: string; toolCallId: string }> = [];
   const runtime = new DesktopAgentRuntime({
-    sessionId: "codemode-fixture", mode: "agent", provider, thinkingLevel: "off", history: options.history ?? [],
-    pluginTools, codemodeEnabled: options.codemodeEnabled,
+    sessionId: "codemode-fixture", mode: options.mode ?? "agent", provider, thinkingLevel: "off", history: options.history ?? [],
+    pluginTools: [...pluginTools, { ...pluginTools[0], name: "mcp_notes_find", mcpServerId: "notes" }],
+    codemodeEnabled: options.codemodeEnabled,
+    ...(options.withControls ? { pluginSkills: [{ id: "demo/notes", name: "Notes" }], computerUseEnabled: true } : {}),
     compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: { call: async <T>(method: string, params?: unknown): Promise<T> => {
@@ -95,7 +99,7 @@ function runtimeFixture(
           await new Promise<void>((resolve) => held.set(call.toolCallId, resolve));
           return { ok: false, content: "Command aborted", errorCode: "TOOL_ABORTED" } as T;
         }
-        return { ok: true, content: "alpha\nbeta\ngamma" } as T;
+        return { ok: true, content: call.toolName === "Skill" ? "skill-start\n" + "rule\n".repeat(3200) + "skill-end" : "alpha\nbeta\ngamma" } as T;
       }
       throw new Error(`Unexpected host method: ${method}`);
     }, onNotification: () => () => {} },
@@ -115,6 +119,116 @@ return { lines: text.split("\\n").length, blocked, listed, summary: summary.text
 `;
 
 describe("codemode through the session runtime", () => {
+  it("does not carry an Agent activation into the PTC SDK or change declarations on activation", async () => {
+    const code = "return await tools.plugin_alpha({});";
+    const model = await fixtureModel([
+      { call: { id: "agent-search", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+      { text: "Ready" },
+      { call: { id: "before-search", name: "codemode", args: { code } } },
+      { call: { id: "ptc-search", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+      { call: { id: "after-search", name: "codemode", args: { code } } },
+      { text: "Done" },
+      { call: { id: "next-prompt", name: "codemode", args: { code } } },
+      { text: "Done again" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: false });
+    await fixture.runtime.prompt("Find the plugin", "lookup", "turn-lookup");
+    expect(model.requests[1].tools?.map(tool => tool.name)).toContain("plugin_alpha");
+    fixture.runtime.setMode("ptc");
+    await fixture.runtime.prompt("Use the plugin", "script", "turn-script");
+    await fixture.runtime.prompt("Repeat", "repeat", "turn-repeat");
+    expect(JSON.stringify(model.requests[3].input)).toContain("tools.plugin_alpha does not exist");
+    for (const request of model.requests.slice(2)) {
+      expect(request.tools).toEqual(model.requests[2].tools);
+      expect(request.tools?.map(tool => tool.name)).not.toContain("plugin_alpha");
+    }
+    expect(fixture.executed.map(call => call.toolCallId)).toEqual([
+      expect.stringMatching(/^after-search.*\/1$/), expect.stringMatching(/^next-prompt.*\/1$/),
+    ]);
+  });
+
+  it("does not turn the PTC sidecar flag into an Agent opt-in", async () => {
+    const model = await fixtureModel([{ text: "Back" }]);
+    const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: true });
+    fixture.runtime.setMode("agent");
+    await fixture.runtime.prompt("Use Agent", "back", "turn-back");
+    const names = model.requests[0].tools?.map(tool => tool.name);
+    expect(names).toContain("Read");
+    expect(names).not.toContain("codemode");
+  });
+
+  it("routes PTC work only through scripts, keeps declarations stable and restores Agent on switch", async () => {
+    const model = await fixtureModel([
+      { call: { id: "direct", name: "Read", args: { path: "private.txt" } } },
+      { call: { id: "activate", name: "ToolSearch", args: { query: "plugin_alpha" } } },
+      { call: { id: "bypass", name: "plugin_alpha", args: {} } },
+      { call: { id: "script", name: "codemode", args: { code: `
+        const source = await tools.Read({ path: "notes.txt" });
+        await tools.Write({ path: "copy.txt", content: source });
+        await tools.Edit({ path: "copy.txt", old_string: "alpha", new_string: "changed" });
+        await tools.Bash({ command: "pwd" });
+        return (await tools.plugin_alpha({})).split("\\n").length;
+      ` } } },
+      { text: "Done" },
+      { text: "Agent again" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: false });
+    fixture.runtime.setMode("ptc");
+    await fixture.runtime.prompt("Check and copy the file", "user-ptc", "turn-ptc");
+    expect(model.requests).toHaveLength(5);
+    const names = model.requests[0].tools?.map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["codemode", "ToolSearch", "asktool", "EnterPlanMode"]));
+    for (const name of ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "plugin_alpha"]) expect(names).not.toContain(name);
+    for (const request of model.requests) expect(request.tools).toEqual(model.requests[0].tools);
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Read", "Write", "Edit", "Bash", "plugin_alpha"]);
+    expect(fixture.executed.every(call => call.toolCallId.startsWith("script"))).toBe(true);
+    expect(JSON.stringify(model.requests.at(-1)?.input)).not.toContain("alpha\\nbeta");
+    fixture.runtime.setMode("agent");
+    await fixture.runtime.prompt("Back", "user-agent", "turn-agent");
+    const restored = model.requests.at(-1)?.tools?.map(tool => tool.name);
+    expect(restored).toContain("Read");
+    expect(restored).not.toContain("codemode");
+  });
+
+  it.each(["agent", "ptc"] as const)("%s keeps Skill outside scripts and activates MCP for the next script", async mode => {
+    const model = await fixtureModel([
+      { call: { id: "skill", name: "Skill", args: { id: "demo/notes" } } },
+      { call: { id: "before", name: "codemode", args: { code: `
+        const blocked = [];
+        for (const name of ["Skill", "mcp_notes_find"]) {
+          try { await tools[name]({}); } catch (error) { blocked.push(error.message); }
+        }
+        return blocked;
+      ` } } },
+      { call: { id: "activate", name: "ToolSearch", args: { query: "mcp_notes_find" } } },
+      { call: { id: "after", name: "codemode", args: { code: "return await tools.mcp_notes_find({});" } } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { codemodeEnabled: mode === "agent", mode, withControls: true });
+    await fixture.runtime.prompt("Use the notes skill", "notes", "turn-notes");
+    const inputs = model.requests.map(request => JSON.stringify(request.input));
+    expect(inputs[1]).toContain("skill-start");
+    expect(inputs[1]).toContain("skill-end");
+    expect(inputs[2]).toContain("tools.Skill does not exist");
+    expect(inputs[2]).toContain("tools.mcp_notes_find does not exist");
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["Skill", "mcp_notes_find"]);
+    if (mode === "ptc") {
+      expect(model.requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(["Computer", "ScheduledTaskList", "Skill"]));
+      for (const request of model.requests) expect(request.tools?.map(tool => tool.name)).not.toContain("mcp_notes_find");
+    }
+  });
+
+  it("exposes explicit MCP selection to a PTC script without declaring the selected tool", async () => {
+    const model = await fixtureModel([
+      { call: { id: "selected", name: "codemode", args: { code: "return await tools.mcp_notes_find({});" } } },
+      { text: "Done" },
+    ]);
+    const fixture = runtimeFixture(model.provider, { mode: "ptc", codemodeEnabled: false });
+    await fixture.runtime.prompt({ text: "Find the notes", mcpServerIds: ["notes"], mcpToolNames: ["mcp_notes_find"] }, "notes", "turn-notes");
+    expect(fixture.executed.map(call => call.toolName)).toEqual(["mcp_notes_find"]);
+    for (const request of model.requests) expect(request.tools?.map(tool => tool.name)).not.toContain("mcp_notes_find");
+  });
+
   it("is not offered unless enabled", async () => {
     const model = await fixtureModel([{ text: "Hello." }]);
     const f = runtimeFixture(model.provider, { codemodeEnabled: false });
@@ -168,7 +282,7 @@ describe("codemode through the session runtime", () => {
     expect(new Set(usage.map((entry) => entry.operationId)).size).toBe(usage.length);
   });
 
-  it("calls a tool once ToolSearch activated it, and surfaces Host denials to the script", async () => {
+  it.each(["agent", "ptc"] as const)("%s surfaces Host denials to the script after activation", async mode => {
     const model = await fixtureModel([
       { call: { id: "call_search", name: "ToolSearch", args: { query: "plugin_alpha" } } },
       { call: { id: "call_code", name: "codemode", args: { code: `
@@ -179,7 +293,7 @@ describe("codemode through the session runtime", () => {
       ` } } },
       { text: "Done." },
     ]);
-    const f = runtimeFixture(model.provider, { codemodeEnabled: true, deny: (name) => name === "Bash" });
+    const f = runtimeFixture(model.provider, { mode, codemodeEnabled: mode === "agent", deny: (name) => name === "Bash" });
     await f.runtime.prompt("Use the plugin", "user-1", "turn-1");
     expect(f.executed.map((call) => call.toolName)).toEqual(["plugin_alpha", "Bash"]);
     const output = JSON.stringify(model.requests.at(-1)!.input.filter((item) => item.type === "function_call_output").at(-1)?.output);
@@ -192,12 +306,12 @@ describe("codemode through the session runtime", () => {
     expect(bashEnd?.event).toMatchObject({ isError: true });
   });
 
-  it("Stop aborts the script's in-flight Host call", async () => {
+  it.each(["agent", "ptc"] as const)("%s Stop aborts the script's in-flight Host call", async mode => {
     const model = await fixtureModel([
       { call: { id: "call_code", name: "codemode", args: { code: `await tools.Bash({ command: "sleep 100" }); return "unreachable";` } } },
       { text: "Stopped." },
     ]);
-    const f = runtimeFixture(model.provider, { codemodeEnabled: true, holdUntilAbort: "Bash" });
+    const f = runtimeFixture(model.provider, { mode, codemodeEnabled: mode === "agent", holdUntilAbort: "Bash" });
     const pending = f.runtime.prompt("Run it", "user-1", "turn-1");
     await f.heldStarted;
     await f.runtime.abort();
@@ -209,7 +323,7 @@ describe("codemode through the session runtime", () => {
     expect(codemodeEnd?.event).toMatchObject({ isError: true });
   });
 
-  it("keeps persisted nested rows out of the replayed model context", async () => {
+  it.each(["agent", "ptc"] as const)("%s keeps persisted nested rows out of the replayed model context", async mode => {
     const createdAt = "2026-11-20T00:00:00Z";
     const history: UiMessage[] = [
       { id: "u0", role: "user", content: "Earlier", createdAt, status: "complete" },
@@ -221,10 +335,11 @@ describe("codemode through the session runtime", () => {
         toolResult: "Script completed", content: "Script completed", toolStatus: "success", createdAt, status: "complete" },
     ];
     const model = await fixtureModel([{ text: "Ok." }]);
-    const f = runtimeFixture(model.provider, { codemodeEnabled: true, history });
+    const f = runtimeFixture(model.provider, { mode, codemodeEnabled: mode === "agent", history });
     await f.runtime.prompt("Continue", "user-2", "turn-2");
     const input = model.requests[0].input;
     expect(input.some((item) => item.call_id === "call_old")).toBe(true);
     expect(input.some((item) => item.call_id === "call_old/1")).toBe(false);
+    expect(JSON.stringify(input)).not.toContain("nested result");
   });
 });

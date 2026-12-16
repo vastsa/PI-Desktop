@@ -146,7 +146,10 @@ test("session launch resolves Jev credentials only for opted-in Agent mode", asy
     assert.equal("jevApiKey" in plan.sidecarParams, false);
     assert.deepEqual(keyReads, []);
 
-    // Codemode is opt-in and Agent-only (ADR codemode-sandbox-boundary).
+    const ptc = await launch("ptc", false, { codemodeEnabled: false, computerUse: { enabled: true } });
+    assert.equal(ptc.sidecarParams.mode, "ptc");
+    assert.equal(ptc.sidecarParams.codemodeEnabled, true);
+    assert.equal(ptc.sidecarParams.computerUseEnabled, true);
     assert.equal("codemodeEnabled" in disabledAgent.sidecarParams, false);
     const codemodeAgent = await launch("agent", false, { codemodeEnabled: true });
     assert.equal(codemodeAgent.sidecarParams.codemodeEnabled, true);

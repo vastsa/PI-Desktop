@@ -1,8 +1,3 @@
-/**
- * Isolated Electron user path for the Codemode switch (ADR
- * codemode-sandbox-boundary). The switch lives in Agent behavior → Execution,
- * is off by default, and toggling it writes exactly `codemodeEnabled`.
- */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -22,6 +17,8 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { AgentBehaviorSettings } from "../../apps/desktop/src/features/settings/pages/AgentBehaviorSettings";
+import { ScriptActivityRow } from "../../apps/desktop/src/features/chat/transcript/ScriptActivityRow";
+import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const writes = [];
 window.piDesktop = {
@@ -55,19 +52,14 @@ async function settle() { await frame(); await frame(); }
 
 window.codemodeSettingsProbe = async () => {
   await settle();
-  const toggle = () => document.querySelector('[role="switch"][aria-label="Codemode scripts"]');
-  if (!toggle()) throw new Error("the Codemode switch is missing");
-  const offByDefault = toggle().getAttribute("aria-checked") === "false";
-  // Row descriptions are offered through the help control's accessible label.
-  const describesApprovals = [...document.querySelectorAll("[aria-label]")].some(
-    (node) => node.getAttribute("aria-label").includes("Each nested call still uses your permission mode and approvals."),
-  );
-  flushSync(() => toggle().click());
+  const legacyToggle = document.querySelector('[role="switch"][aria-label="Codemode scripts"]');
+  const option = name => [...document.querySelectorAll("button")].find(element => element.textContent.trim() === name);
+  const agentDefault = option("Agent").getAttribute("aria-pressed") === "true";
+  flushSync(() => option("PTC").click());
   await settle();
-  const onAfterClick = toggle().getAttribute("aria-checked") === "true";
-  flushSync(() => toggle().click());
+  const ptcSelected = option("PTC").getAttribute("aria-pressed") === "true";
+  flushSync(() => option("Agent").click());
   await settle();
-  const offAfterSecondClick = toggle().getAttribute("aria-checked") === "false";
   const cacheToggle = () => document.querySelector('[role="switch"][aria-label="Keep prompt cache warm (experimental)"]');
   if (!cacheToggle()) throw new Error("the foreground cache warming switch is missing");
   const cacheOffByDefault = cacheToggle().getAttribute("aria-checked") === "false";
@@ -77,14 +69,44 @@ window.codemodeSettingsProbe = async () => {
   flushSync(() => cacheToggle().click());
   await settle();
   const cacheOffAfterSecondClick = cacheToggle().getAttribute("aria-checked") === "false";
+  const script = { id: "script", toolCallId: "script", toolName: "codemode", toolStatus: "running",
+    role: "tool", toolArgs: { code: "return '<safe>';" } };
+  const calls = ["Read", "Read", "Write", "plugin_publish"].map((toolName, index) => ({
+    toolName, id: "nested-" + index, toolCallId: "nested-" + index, role: "tool", nestedParentToolCallId: "script",
+    toolArgs: { path: index + ".md", token: "hidden-argument" }, toolStatus: index === 3 ? "running" : "success",
+  }));
+  useAppStore.setState({ activeSessionId: "probe", pendingPermissions: { probe: [{ nestedParentToolCallId: "script" }] } });
+  const render = () => flushSync(() => rootNode.render(React.createElement(ScriptActivityRow, {
+    message: script, calls, onUserInteraction() {},
+  })));
+  render();
+  const preview = document.body.textContent;
+  const waiting = preview.includes("Awaiting approval") && preview.includes("Files changed: 1") &&
+    !preview.includes("0.md") && !preview.includes("hidden-argument") && !preview.includes("<safe>") &&
+    document.querySelectorAll(".script-preview").length === 3;
+  calls[3] = { ...calls[3], toolStatus: "error", toolResult: { details: { denied: true } } };
+  script.toolStatus = "error";
+  script.toolResult = { content: [{ type: "text", text: "partial result" }] };
+  render();
+  const denied = document.body.textContent.includes("Denied: 1") && !document.body.textContent.includes("Awaiting approval");
+  const toggle = () => flushSync(() => document.querySelector(".script-heading").click());
+  toggle();
+  const expanded = document.body.textContent.includes("<safe>") && !document.querySelector("safe") &&
+    document.body.textContent.includes("partial result") && document.querySelectorAll("[data-message-id]").length === 5;
+  toggle();
+  const folded = !document.body.textContent.includes("partial result") && document.body.textContent.includes("Files changed: 1");
+  script.toolResult = { details: { errorKind: "aborted" } };
+  render();
+  const stopped = document.querySelector(".script-heading").textContent.includes("Stopped");
   return {
-    offByDefault, describesApprovals, onAfterClick, offAfterSecondClick,
+    waiting, denied, expanded, folded, stopped,
+    agentDefault, ptcSelected, legacyToggle: Boolean(legacyToggle),
     cacheOffByDefault, cacheOnAfterClick, cacheOffAfterSecondClick, writes,
   };
 };
 `;
 
-test("Agent Behavior experiment switches default off and persist independently", {
+test("Agent Behavior switches between Agent and PTC independently of the legacy setting and cache warming", {
   timeout: 60_000,
   skip:
     process.platform === "linux" && !process.env.DISPLAY
@@ -102,6 +124,7 @@ test("Agent Behavior experiment switches default off and persist independently",
       },
       outfile: join(temp, "renderer.js"),
       bundle: true,
+      loader: { ".css": "empty" },
       platform: "browser",
       format: "esm",
       jsx: "automatic",
@@ -164,15 +187,15 @@ app.whenReady().then(async () => {
     const line = output.split(/\r?\n/).find((item) => item.startsWith("CODEMODE_SETTINGS_PROBE "));
     assert(line, output.slice(-6000));
     assert.deepEqual(JSON.parse(line.slice("CODEMODE_SETTINGS_PROBE ".length)), {
-      offByDefault: true,
-      describesApprovals: true,
-      onAfterClick: true,
-      offAfterSecondClick: true,
+      waiting: true, denied: true, expanded: true, folded: true, stopped: true,
+      agentDefault: true,
+      ptcSelected: true,
+      legacyToggle: false,
       cacheOffByDefault: true,
       cacheOnAfterClick: true,
       cacheOffAfterSecondClick: true,
       writes: [
-        { codemodeEnabled: true }, { codemodeEnabled: false },
+        { defaultMode: "ptc" }, { defaultMode: "agent" },
         { foregroundCacheWarmingEnabled: true }, { foregroundCacheWarmingEnabled: false },
       ],
     });

@@ -206,6 +206,7 @@ export function composeModeInstructions(state: ModePromptState): string {
   const stage = modeTurn ? modeStage(definition, modeTurn.stageId) : undefined;
   const vars = modeTurn ? modeTurnVariables(modeTurn) : {};
   const parts = [modeTurn ? substituteModeVariables(definition.prompt, vars) : definition.prompt];
+  if (modeId === "ptc" && definition.source === "user") parts.unshift(modeSystemPrompt(modeId));
   if (level === "contract" && modeId !== "plan") parts.push(CONTRACT_MODE_POLICY_PROMPT);
   if (modeTurn && stage) {
     if (stage.prompt) parts.push(`# Stage instructions\n${substituteModeVariables(stage.prompt, vars)}`);

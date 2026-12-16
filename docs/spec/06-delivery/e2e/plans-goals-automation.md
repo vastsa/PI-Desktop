@@ -347,12 +347,12 @@ being fetched on every subsequent poll.
   rejection before side effects and explicit Agent execution independent of the
   global default
 
-## E2E-117: Agent/Plan/Goal UX and locales contain no Chat controls
+## E2E-117: Agent/PTC/Plan/Goal UX and locales contain no Chat controls
 
 - **Preconditions**: App can run in English and zh-CN with an idle session,
   Plan artifact fixture, shell settings, and global search's Commands section
   available.
-- **Steps**: 1) Inspect Agent/Plan/Goal, permission, artifact approval, and shell
+- **Steps**: 1) Inspect Agent/PTC/Plan/Goal, permission, artifact approval, and shell
   controls in English. 2) Enter Plan and inspect planning/approval/queue/
   terminal states while the renderer remains alive. 3) Approve and reject a
   proposal, confirming that the approval surface disappears after host
@@ -373,7 +373,7 @@ being fetched on every subsequent poll.
   request-changes controls. Host/app restart recovery is exercised separately
   by E2E-108 and E2E-109.
 - **Expected**: Agent is the default; the left-of-input Composer chip is the
-  sole active-session Agent/Plan/Goal control; Plan and Goal show
+  sole active-session Agent/PTC/Plan/Goal control; Plan and Goal show
   Ask/Accept edits/Auto, the submitted title, an artifact opener,
   remembered approval mode, approve/reject only, shell catalog/fallback status,
   and localized failed-closed states. No

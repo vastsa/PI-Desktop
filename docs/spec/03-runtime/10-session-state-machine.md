@@ -2,42 +2,33 @@
 
 ## 0. Durable operating mode versus live planning state
 
-Each session persists exactly one operating mode: `agent | plan | goal`. There
-is one
-pi Agent. Live planning state and execution status are host/runtime projections.
-Plan and Goal are **contract modes**: both negotiate a proposal before executing
-and share one projection, one approval row, and one hard deny (**D198**). `kind`
-(`plan | goal`) is what distinguishes them, and the diagram below reads the same
-with Goal/`SubmitGoal` substituted for Plan/`SubmitPlan`:
+Each session persists one operating mode: `agent | ptc | plan | goal` or a
+custom id. There is one pi Agent. PTC has inactive planning state, needs no
+mode snapshot, and may enter Plan by the same controls as Agent. An inactive
+planning update alone must not switch it to Agent. Approving a plan continues
+in Agent. Live planning state and execution status are host/runtime projections.
+Only Plan negotiates a new proposal. Legacy Goal approvals retain their `kind`
+for history. Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`.
 
 ```text
-Agent / inactive
+Agent or PTC / inactive
   -- user selects Plan while idle OR Agent calls EnterPlanMode --> Plan / planning
-  -- user selects Goal while idle OR Agent calls EnterGoalMode --> Goal / planning
-Plan | Goal / planning
-  -- SubmitPlan | SubmitGoal (title, markdown, question) --> awaiting_approval
-Plan | Goal / awaiting_approval
+  -- user selects Goal while idle --> Goal / inactive (staged run on send)
+Plan / planning
+  -- SubmitPlan (title, markdown, question) --> awaiting_approval
+Plan / awaiting_approval
   -- approve(permission mode) --> Agent / queued, same Agent continues
   -- reject | expiry | abort | crash | persistence failure
-       --> same contract mode / planning
+       --> Plan / planning
 Agent / queued
   -- dispatcher starts --> Agent / running
 Agent / running
   -- complete | fail | abort --> Agent / inactive
 ```
 
-Both contract modes retain the permission-mode selector. Their `Bash` policy is
-`ask` or
-`accept-edits` = confirmation and `auto` = no confirmation, so a contract mode
-expresses negotiating intent but is not a strict read-only security profile.
-Write/Edit and
-plugin tools remain denied by host policy in every Plan or Goal permission mode.
-
-The kinds differ only in what the contract says and what the queued execution
-instruction asks for: Plan proposes ordered steps to carry out, while Goal
-proposes a goal statement, acceptance criteria, and boundaries, and its
-execution keeps working — choosing its own approach — until every acceptance
-criterion is verified or a boundary blocks it.
+Plan retains the permission selector. Bash requires confirmation in `ask` and
+`accept-edits`, but not in `auto`. Host denies Write/Edit and limits plugin
+tools to declared plan-safe actions. See the [policy matrix](03-tools-and-permissions.md).
 
 Goal is carried by **a staged run plus one persisted session goal** (issue
 #1995). A Goal send starts the staged run as it always did, and then records

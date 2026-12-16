@@ -579,6 +579,7 @@ fn tool_policy_resolution_order() {
     let fx = fixture();
     for (mode, expected) in [
         ("agent", ToolPolicy::Agent),
+        ("ptc", ToolPolicy::Agent),
         ("plan", ToolPolicy::Contract),
         ("goal", ToolPolicy::Contract),
         ("unknown-custom", ToolPolicy::Contract),

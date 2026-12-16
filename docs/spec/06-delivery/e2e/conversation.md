@@ -1473,8 +1473,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (46px), bg-primary surface, and bottom border; Windows/Linux reserve the
   same 120px native-control band at the right. On the chat route the
   conversation top bar renders with its title and actions only; it has no model
-  or Agent|Plan|Goal mode control. The
-  left-of-input Composer chip owns the active session's Agent/Plan/Goal switch,
+  or Agent|PTC|Plan|Goal mode control. The
+  left-of-input Composer chip owns the active session's Agent/PTC/Plan/Goal switch,
   and the Composer-right combined chip owns model and reasoning selection. The
   task title is the only visible title text and uses the available width,
   with an ellipsis only on overflow. Check an English title longer than 10
@@ -1522,7 +1522,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`apps/desktop/test/plugins-page-style.test.mjs`,
   `apps/desktop/test/route-scroll.test.mjs`); full UI scenario Draft
 
-## E2E-088: Composer Agent/Plan/Goal chip updates the session
+## E2E-088: Composer Agent/PTC/Plan/Goal chip updates the session
 
 - **Preconditions**: Chat route active; a session selected.
 - **Steps**: 1) Click the left-of-input Composer mode chip to enter Plan. 2)
@@ -1587,7 +1587,7 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Expected**: Empty home and idle conversations cycle through the launcher
   shortcut, launcher purpose and `/` and `@` guidance. Moving focus inside the
   window leaves the cadence intact. The slash menu still contains `/new`,
-  `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
+  `/compact`, `/agent-mode`, `/ptc-mode`, `/plan-mode`, and `/goal-mode`, followed by a
   Skills group at the bottom. Select a Skill mid-sentence and type its arguments;
   verify the editor has one atomic Skill node, deletion removes the whole node,
   and native undo restores it. The node serializes to `/skill:<id>` without an attachment; sending

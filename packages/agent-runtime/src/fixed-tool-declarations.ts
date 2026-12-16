@@ -21,17 +21,19 @@ export type ToolDeclarationPolicy = {
 /** The verified Flash route has chronological system updates, but no tool deltas. */
 export function toolDeclarationPolicy(
   model: Model<Api>, tools: readonly AgentTool[], deferred: ReadonlySet<string>, prompt: string, accountId: string,
+  direct?: ReadonlySet<string>,
 ): ToolDeclarationPolicy {
-  const ordered = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const catalog = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const key = createHash("sha256").update(JSON.stringify({
     account: accountId, model: model.id, api: model.api, endpoint: model.baseUrl.replace(/\/+$/, ""),
-    tools: ordered.map(toToolDeclaration), deferred: [...deferred].sort(),
+    tools: catalog.map(toToolDeclaration), ...(direct ? { direct: [...direct].sort() } : {}), deferred: [...deferred].sort(),
   })).digest("hex");
   if (model.id !== "deepseek-flash" || model.api !== "openai-completions"
     || model.baseUrl.replace(/\/+$/, "") !== "https://api.deepseek.com"
     || !model.compat || !("supportsMidConvoSystemMessages" in model.compat)
     || model.compat.supportsMidConvoSystemMessages !== true) return { key };
   // DeepSeek Chat Completions permits at most 128 functions. Never truncate.
+  const ordered = direct ? catalog.filter(tool => direct.has(tool.name)) : catalog;
   if (ordered.length > 128) return { key, fallback: "tool-count" };
   const budget = contextBudgetLimitsFor(model);
   const tokens = estimateOutputCapInputTokens({ messages: [], systemPrompt: prompt, tools: ordered }, model);

@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-Define the six first-party command palette entries available without plugins.
+Define the seven first-party command palette entries available without plugins.
 The same entries are available in the composer `/` menu.
 
 Shortcut: **Cmd/Ctrl + Shift + P** (D014)
@@ -15,7 +15,7 @@ builtin.<domain>.<action>
 
 ## 3. Core builtin catalog
 
-The builtin registry intentionally contains exactly these six commands. Plugin
+The builtin registry intentionally contains exactly these seven commands. Plugin
 commands extend the searchable command list dynamically; app navigation,
 project management, settings, plugin management, and diagnostics are not
 builtin command contracts.
@@ -25,13 +25,14 @@ builtin command contracts.
 | `builtin.session.new` | New Task | new, chat, task | Session | low | reuse the selected eligible empty session in the target group, else its latest empty session, or create a durable empty session, then focus the composer |
 | `builtin.agent.compact` | Compact Conversation Context | compact, context, tokens | Session | low | create a model-context checkpoint for the idle active session |
 | `builtin.mode.agent` | Switch to Agent | mode, agent | Session | low | set the idle session mode to Agent |
+| `builtin.mode.ptc` | Switch to PTC | mode, ptc, codemode | Session | low | set the idle session mode to PTC |
 | `builtin.mode.plan` | Switch to Plan | mode, plan, planning | Session | low | set the idle session mode to Plan |
 | `builtin.mode.goal` | Switch to Goal | mode, goal, objective, autonomous | Session | low | set the idle session mode to Goal |
 | `builtin.session.fast` | Toggle Fast mode | fast, speed, priority, service tier | Session | medium | toggle the session's OpenAI priority service tier (ADR 0334) |
 
 ## 4. Visibility and execution rules
 
-- The six IDs are the complete first-party registry. Removed IDs are not
+- The seven IDs are the complete first-party registry. Removed IDs are not
   palette results and are not renderer dispatch cases; plugin commands remain
   independently discoverable.
 - `New Task` starts in the temporary group, never the project the user happens
@@ -49,7 +50,7 @@ builtin command contracts.
   an active turn or checkpoint remains busy according to the existing compaction
   contract.
 - Mode commands use the same active-session configuration path as the Composer
-  Agent/Plan/Goal chip. They update an idle session immediately. With no active
+  Agent/PTC/Plan/Goal chip. They update an idle session immediately. With no active
   session, they update the persisted default for the next session; a running
   session or pending approval is not changed.
 - `Toggle Fast mode` flips the session's persisted `fastMode` through the same
@@ -79,9 +80,9 @@ type CommandExecutionResult =
 
 ## 6. Acceptance
 
-1. The builtin registry contains exactly six unique, prefixed IDs.
+1. The builtin registry contains exactly seven unique, prefixed IDs.
 2. Palette search matches each title and keyword set.
-3. Mode switch commands update the idle session mode immediately; Plan, Goal,
+3. Mode switch commands update the idle session mode immediately; PTC, Plan, Goal,
    and Agent refer to the same pi Agent.
 4. Compact works while idle and returns `AGENT_BUSY` during an active
    turn/checkpoint.
@@ -99,6 +100,7 @@ in the same registry that feeds palette search
 | `/new` | `builtin.session.new` |
 | `/compact` | `builtin.agent.compact` |
 | `/agent-mode` | `builtin.mode.agent` |
+| `/ptc-mode` | `builtin.mode.ptc` |
 | `/plan-mode` | `builtin.mode.plan` |
 | `/goal-mode` | `builtin.mode.goal` |
 | `/fast` | `builtin.session.fast` |
@@ -107,8 +109,8 @@ Aliases share one namespace with template and plugin command names; builtin
 aliases win collisions, then project templates, then user templates, then
 plugin commands. Selecting an alias inserts `/alias `; sending `/new`,
 `/compact`, or `/fast` alone executes locally without creating an empty prompt. The
-Agent/Plan/Goal aliases also support a prompt body:
-`/agent-mode <prompt>`, `/plan-mode <prompt>`, or `/goal-mode <prompt>` switches
+Agent/PTC/Plan/Goal aliases also support a prompt body:
+`/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, or `/goal-mode <prompt>` switches
 the idle session (or the next-session default) and sends `<prompt>` through the
 normal prompt path. A mode alias sent with no body remains a local mode switch.
 The prompt body remains the visible user turn; a failed dispatch does not clear

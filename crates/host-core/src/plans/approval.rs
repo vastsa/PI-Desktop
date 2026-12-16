@@ -146,7 +146,7 @@ impl PlanManager {
         let Some(mode) = sessions::session_mode(db, session_id)? else {
             return Err(plan_error("PLAN_SESSION_NOT_FOUND"));
         };
-        if mode != "agent" {
+        if !sessions::is_agent_like_mode(&mode) {
             return Err(plan_error("PLAN_ALREADY_ACTIVE"));
         }
         let now = now_ms();
@@ -154,7 +154,7 @@ impl PlanManager {
         let changed = tx
             .prepare_cached(
                 "UPDATE sessions SET mode = ?4, mode_snapshot_hash = NULL, updated_at = ?1
-             WHERE id = ?2 AND mode = 'agent'
+             WHERE id = ?2 AND mode IN ('agent', 'ptc')
                AND EXISTS (
                  SELECT 1 FROM turns
                  WHERE id = ?3 AND session_id = ?2 AND status = 'running'

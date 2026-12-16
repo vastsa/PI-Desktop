@@ -17,6 +17,7 @@
 
 import {
   BUILTIN_MODE_IDS,
+  isAgentLikeMode,
   MODE_LIMITS,
   parseModeDefinition,
   type ModeCatalogEntry,
@@ -36,6 +37,7 @@ import {
   GOAL_MODE_SYSTEM_PROMPT,
   GOAL_WORK_STAGE_PROMPT,
   PLAN_MODE_SYSTEM_PROMPT,
+  PTC_MODE_SYSTEM_PROMPT,
 } from "./mode-prompts.js";
 
 /** User modes beyond this many are reported, not loaded. */
@@ -102,6 +104,15 @@ permission: agent
 ---
 
 ${AGENT_MODE_SYSTEM_PROMPT}
+`,
+  ptc: `---
+name: ptc
+label: PTC
+description: Run task tools through sandboxed JavaScript with Agent permissions
+permission: agent
+---
+
+${PTC_MODE_SYSTEM_PROMPT}
 `,
   plan: `---
 name: plan
@@ -269,7 +280,7 @@ export function builtinOverrideProblems(id: string, definition: ModeDefinition):
     if (definition.returnTo !== "agent") errors.push(`returnTo: the builtin "goal" mode must return to "agent"`);
     return errors;
   }
-  const permission = id === "agent" ? "agent" : "contract";
+  const permission = isAgentLikeMode(id) ? "agent" : "contract";
   if (definition.stages.length > 0) errors.push(`stages: the builtin "${id}" mode cannot declare stages`);
   if (definition.permission !== permission) errors.push(`permission: the builtin "${id}" mode must keep "${permission}"`);
   return errors;

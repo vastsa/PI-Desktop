@@ -14,6 +14,17 @@ const policy = (tools = [tool("Alpha"), tool("Beta")], overrides: Partial<Model<
   toolDeclarationPolicy({ ...model, ...overrides } as Model<Api>, tools, deferred, prompt, "fixture-account");
 
 describe("fixed tool declaration policy", () => {
+  it("budgets only the PTC control plane but invalidates activation when a hidden schema changes", () => {
+    const direct = new Set(["codemode", "ToolSearch"]);
+    const hidden = Array.from({ length: 150 }, (_, index) => tool(`plugin_${index}`));
+    const declarations = [...hidden, tool("codemode"), tool("ToolSearch")];
+    const project = () => toolDeclarationPolicy(model, declarations, deferred, "", "fixture-account", direct);
+    const first = project();
+    expect(first.tools?.map(entry => entry.name)).toEqual(["ToolSearch", "codemode"]);
+    declarations[0] = { ...hidden[0], parameters: Type.Object({ path: Type.String() }) };
+    expect(project().key).not.toEqual(first.key);
+    expect(project().tools).toEqual(first.tools);
+  });
   it("has a deterministic declaration order and snapshot identity", () => {
     const first = policy();
     const second = policy([tool("Beta"), tool("Alpha")]);

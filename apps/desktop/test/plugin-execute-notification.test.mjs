@@ -10,6 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { createHostRuntime } = await import("../electron/main/runtime/host.ts");
+const { toolBinding } = await import("../electron/main/runtime/tool-binding.ts");
 const { createSessionCoordination } = await import(
   "../electron/main/runtime/session-coordination.ts"
 );
@@ -80,7 +81,7 @@ const TOOL_NAME = VALUE_BY_FIELD.toolName;
  * decide that question itself. `activeTurn` seeds the session's live turn;
  * leaving it out models a session whose turn has already ended.
  */
-function fixture({ activeTurn } = {}) {
+function fixture({ activeTurn, registrations } = {}) {
   const calls = [];
   const invocations = [];
   let notification = null;
@@ -115,7 +116,7 @@ function fixture({ activeTurn } = {}) {
     activeToolCallKey: (sessionId, toolCallId) => `${sessionId}:${toolCallId}`,
     sessionProjects: new Map(),
     plugins: {
-      getTools: () => [
+      getTools: () => registrations ?? [
         {
           fullName: TOOL_NAME,
           pluginId: "demo",
@@ -185,6 +186,22 @@ test("the host-core notification carries every field the receiver reads", () => 
     1,
     "the turn identity must be sent exactly once",
   );
+});
+
+test("PTC rechecks the generation and project after approval without changing plugin policy", async () => {
+  assert.ok(FIELDS.includes("ptcBinding"));
+  const modes = [];
+  const registration = { fullName: TOOL_NAME, pluginId: "demo", execute: async (_args, ctx) => { modes.push(ctx.mode); } };
+  const binding = toolBinding(registration, null, TOOL_NAME);
+  for (const [current, ptcBinding, ok] of [
+    [registration, binding, true], [{ ...registration }, binding, false], [registration, undefined, false],
+    [registration, toolBinding(registration, "/other", TOOL_NAME), false],
+  ]) {
+    const harness = fixture({ activeTurn: TURN_ID, registrations: [current] });
+    const [resolution] = await dispatch(harness, { ...fullPayload(), mode: "ptc", ptcBinding });
+    assert.equal(resolution.params.ok, ok);
+  }
+  assert.deepEqual(modes, ["agent"]);
 });
 
 test("the live turn's payload runs the plugin tool and is answered", async () => {

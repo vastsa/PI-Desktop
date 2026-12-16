@@ -1,6 +1,6 @@
 import { app, dialog, shell } from "electron";
 import { importSkillFolders, readLastSkillImportDirectory, writeLastSkillImportDirectory } from "../skill-folder-import";
-import { ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentRecord } from "@pi-desktop/shared";
+import { isAgentLikeMode, ErrorCodes, IPC, type ActivationScope, type AgentCapabilityMove, type AgentCapabilityQuery, type BuiltinSkillRecord, type UserSkillRecord, type UserSubagentRecord } from "@pi-desktop/shared";
 import { loadSubagentDefinitions, type UserSubagentDocument } from "@pi-desktop/agent-runtime";
 import { builtinSkillCatalog } from "../builtin-skills";
 import type { HostProcess } from "../host-process";
@@ -365,7 +365,7 @@ export function registerSkillsIpc({
       projectPath = detail.session.projectPath;
     }
     const bundle = mode && modeCatalog ? await currentModeBundle(modeCatalog, mode) : undefined;
-    if (mode && mode !== "agent") {
+    if (mode && !isAgentLikeMode(mode)) {
       const definition = bundle && await modeCatalog?.definition(mode);
       const result = definition?.stages.length && query?.sessionId
         ? await host?.call<ModeRunResult>("modes.get", { sessionId: query.sessionId }) : undefined;

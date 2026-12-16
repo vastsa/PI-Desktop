@@ -63,7 +63,7 @@ fn pending(db: &Database, session_id: &str, run_id: &str) -> Result<Option<Strin
     let return_to = snapshot::require(conn, &run.snapshot_hash)?
         .definition
         .return_to;
-    if matches!(return_to.as_str(), "agent" | "plan") {
+    if matches!(return_to.as_str(), "agent" | "ptc" | "plan") {
         return Ok(None);
     }
     let Some((mode, hash)) = repository::session_mode_row(conn, session_id)? else {

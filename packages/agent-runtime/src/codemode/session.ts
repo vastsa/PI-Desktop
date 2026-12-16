@@ -16,8 +16,6 @@ import { createCodemodeTool } from "./tool.js";
 
 export type SessionCodemodeBindings = {
   sessionId: string;
-  /** Every tool of the session catalog; nested calls resolve against it. */
-  catalog(): readonly AgentTool[];
   /** Tools callable right now: core plus ToolSearch-activated, allowed in this mode. */
   active(): readonly AgentTool[];
   /** Control and interactive tools a script must never call. */
@@ -44,7 +42,7 @@ const ZERO_USAGE = {
 
 export function createSessionCodemodeTool(bindings: SessionCodemodeBindings): AgentTool {
   const host: NestedToolHost = {
-    tools: () => bindings.catalog(),
+    tools: () => bindings.active(),
     hooks: () => bindings.hooks,
     issuingMessage: (toolCall) => {
       const model = bindings.model();

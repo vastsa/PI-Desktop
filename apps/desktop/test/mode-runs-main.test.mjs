@@ -328,7 +328,7 @@ test("the catalog reads, validates, writes and deletes user modes in its own dir
     const changes = [];
     const catalog = createModeCatalogService({ dir, onChanged: (next) => changes.push(next) });
     const initial = await catalog.catalog();
-    assert.deepEqual(initial.modes.slice(0, 3).map((mode) => mode.id), ["agent", "plan", "goal"]);
+    assert.deepEqual(initial.modes.slice(0, 4).map((mode) => mode.id), ["agent", "ptc", "plan", "goal"]);
     assert.equal(initial.directory, dir);
 
     const source = "---\nname: review\nlabel: Review\npermission: contract\n---\nReview only.\n";

@@ -132,7 +132,7 @@ Let the agent get things done, but stay under control by default.
 | `Glob` | low | List files by pattern |
 | `Grep` | low | Content search; uses system `rg` when installed, else in-process; mints a per-file `tag` |
 | `BrowserPreview` | low | Open a workspace-relative preview in the bundled Browser plugin (fails if `pi.browser` is disabled) |
-| `EnterPlanMode` | low | Move the same Agent from Agent to Plan after host validation |
+| `EnterPlanMode` | low | Move the same Agent from Agent or PTC to Plan after host validation |
 | `SubmitPlan` | low | Preserve exact Markdown bytes in a new `.pi/plan/*.md` artifact and request approval |
 | `EnterGoalMode` | low | Move the same Agent from Agent to Goal after host validation |
 | `SubmitGoal` | low | Preserve exact Markdown bytes in a new `.pi/goal/*.md` artifact and request approval |
@@ -165,9 +165,11 @@ their full schemas up front:
 These tools appear in a bounded `# On-demand tools` catalog with compact
 descriptions. The model calls the local `ToolSearch` tool with an exact name or
 capability query; the matching schemas become available on the next model turn.
-At the beginning of every new user prompt, the sidecar clears the in-memory
-deferred set and restores only successful activation evidence from the effective
-session context: canonical `details.addedToolNames` on successful `ToolSearch`
+Within one runtime, activation survives subsequent prompts; a catalog rebuild
+prunes removed tools. PTC restores activation only for a matched declaration
+snapshot, never from a previous Agent tool list or a nested audit row. Legacy
+on-demand sessions can also restore successful activation evidence from the
+effective session context: canonical `details.addedToolNames` on successful `ToolSearch`
 results and the names of successful deferred-tool results. For compatibility,
 historical `details.activated` and top-level `addedToolNames` markers are
 accepted as well. Failed rows, interrupted or missing-result placeholders, and
@@ -177,7 +179,7 @@ workspace/scratch containment, timeout, and audit rules do not change when a
 tool is loaded. `ToolSearch` itself never executes a workspace operation and
 never bypasses host-core policy.
 
-`JevClassify` is offered only in Agent mode, only when explicitly enabled in
+`JevClassify` is available in Agent and through the PTC SDK, only when explicitly enabled in
 Settings → Models, and only while its TypeSafe key is available. It is a
 structured classifier call, not a chat model or workspace operation. The Agent
 must supply its JSON state and typed questions; those values go directly to
@@ -196,6 +198,7 @@ selected server. Unknown, differently owned or mode-denied requested tools fail;
 there is no fallback to whole-server activation. Steering activates only
 when the queued user message is consumed, before the next provider dispatch.
 Unknown servers and selections with no mode-allowed tools fail explicitly.
+In PTC, selection changes the next script's SDK, not the provider declarations.
 Activation preserves other tools, follows existing session restoration, and
 never bypasses execution permissions. Missing selection fields retain normal
 on-demand discovery. Main rejects a selected MCP command without task text or
@@ -204,16 +207,16 @@ an attachment before opening or persisting a turn. See
 
 ### 2.2 Codemode (ADR codemode-sandbox-boundary)
 
-`codemode` is offered only in Agent mode and only when Settings → Agent
-behavior → Execution enables it (`AppSettings.codemodeEnabled`, off when
-absent). When enabled it is declared with the first request. Its `code` runs
+PTC always declares `codemode`. Agent still honors the strictly boolean
+`AppSettings.codemodeEnabled` (off when absent); there is no longer a settings
+switch for this legacy preference. When enabled it is declared with the first request. Its `code` runs
 as the body of an async function in a QuickJS-WASI worker with no Node,
 filesystem, network, timer, or module access.
 
 - `tools.<name>(args)` reaches only the session's currently active tools: core
   tools plus tools activated through `ToolSearch`, allowed in the current mode.
-  `ToolSearch`, `asktool`, mode/stage control, `new_context`, `Task`,
-  `TaskWait`, `TaskList`, `TaskStop`, and `codemode` are never callable.
+  `ToolSearch`, `Skill`, `asktool`, mode/stage control, `new_context`, `Task`,
+  `TaskWait`, `TaskList`, `TaskSend`, `TaskStop`, and `codemode` are never callable.
 - `api(name, ...)` renders signatures for tools in that same set.
   `api({ query })` searches those tools. `ALL_TOOLS`, `searchTools()` and
   `describeTool()` remain available to scripts written for earlier versions.
@@ -238,6 +241,26 @@ filesystem, network, timer, or module access.
 - Nested calls are recorded as `<callId>/<n>` with `nestedParentToolCallId`;
   they never set `parentToolCallId` and never re-enter the model context.
   Delegates never inherit `codemode`.
+
+### 2.3 PTC routing (ADR ptc-mode)
+
+| Capability | Provider function | Script SDK |
+|---|---|---|
+| `codemode` | Always | Never |
+| Read, Glob, Grep, Write, Edit, Bash | Never | Active from start |
+| Other task tools, plugin registrations, both forms of MCP | Never | When activated |
+| Skill, ToolSearch, asktool, new_context, delegation lifecycle and mode control | When applicable | Never |
+| BrowserPreview, Computer and scheduled tasks | Under their existing gates | Never |
+
+The model cannot invoke a hidden task function even by guessing its name. A
+script cannot activate new tools. ToolSearch adds a bounded signature to its
+result; the next script takes the current active snapshot. Recheck the original
+registration immediately before dispatch, including after hooks and permission
+waits. The internal `ptcBinding` travels with `tools.execute` and `plugins.execute`,
+not in tool arguments, schemas or script metadata. A changed project, removed
+registration or replaced MCP configuration invalidates the old binding. Keep
+`pi.agent.registerTool`, the plan-safe gate, the plugin's Agent policy view,
+and the host's actual permission, scope and audit checks. No blanket approval.
 
 ## 3. Common Tool Constraints
 
@@ -875,7 +898,7 @@ Rules:
   under `ask`) or `autonomous-in-scope` policy. Plan and Goal deny the tool
   outright ([computer-use](computer-use.md)).
 - UI: Settings → segmented global default; composer shows a per-session chip in
-  Agent, Plan, and Goal whose menu offers the three effective modes without a
+  Agent, PTC, Plan, and Goal whose menu offers the three effective modes without a
   separate global-default/inherit entry. The chip and selected menu item
   display the effective mode; choosing an item stores that explicit session
   override. Existing inherited sessions continue to resolve through the
@@ -941,7 +964,7 @@ mode the runtime claims:
 | `agent` | allow | allow | permission policy | permission policy | registered risk policy |
 | `contract` | allow | allow | deny | `ask`/`accept-edits`: confirm; `auto`: allow | plan-safe actions only |
 
-Builtins: Agent uses `agent`; Plan uses `contract`; Goal is a staged run whose
+Builtins: Agent and PTC use `agent`; Plan uses `contract`; Goal is a staged run whose
 `work` stage uses `agent`. A legacy Goal session without a snapshot, and any
 mode id the Host cannot resolve, falls back to `contract` (fail closed).
 
@@ -950,8 +973,8 @@ its persisted snapshot without consulting the current catalog. Editing, removing
 or making the catalog definition simple does not change an existing run.
 Without a claim, simple custom modes carry the current catalog definition to the
 runtime. An unavailable mode closes the admission turn without persisting a user
-message or invoking the sidecar. Plan-state projection may rename only Agent/Plan
-sessions; an inactive projection preserves Goal and custom-mode identity unless
+message or invoking the sidecar. Entering Plan is available from Agent or PTC;
+an inactive projection preserves PTC, Goal and custom-mode identity unless
 a legacy Goal proposal was approved. Live approval and restoration of a pending
 legacy proposal then show Agent; unrelated historical approvals do not rename
 a newly selected staged Goal.
@@ -968,7 +991,7 @@ an orphan snapshot. Legacy callers without a snapshot keep their existing behavi
 - `contract` Bash may mutate workspace or scratch state when the user selected Auto;
   the UI must make that tradeoff visible.
 - `Computer` and scheduled-task tools are available only in the builtin Agent
-  mode, never in a user-defined mode.
+  and PTC modes, never in a user-defined mode.
 - Builtin Goal retains the session permission on its first and subsequent
   claimed turns, including Host continuation; `auto` is not downgraded.
   Other Host-started staged turns (loop continuation, `onFail.goto`) continue
@@ -990,7 +1013,7 @@ own once the hard budget is reached (see
 Plan and must be the only tool call in its assistant batch. It preserves the
 exact Markdown bytes in a new unique artifact under `.pi/plan/*.md` through
 host-core before creating one pending approval. `EnterPlanMode` is available
-only in Agent and must be the only tool call in its batch. The host validates
+only in Agent or PTC and must be the only tool call in its batch. The host validates
 the durable mode, the proposal kind, and the active-turn/configuration boundary
 before any transition; the visible tool list is guidance, not the security
 boundary.
@@ -1008,9 +1031,9 @@ Host rejects a gate call whose command, run, gate index or claim does not match.
 
 ### 10.2 Delegation and subagent tool scope (D201, ADR 0062)
 
-`Task` is available in Agent mode only, and only when the session has at least
-one subagent definition. Plan and Goal are read-only contract negotiations, so a
-delegate with `Bash`, `Edit` or `Write` would drive straight through them.
+`Task` requires an agent-level turn and at least one subagent definition.
+PTC keeps it as a direct control. Delegates use their own tool policy and do
+not inherit the parent's script routing. Contract turns cannot delegate.
 
 A definition declares the tools its delegate may call. By default those names
 are drawn only from the seven working tools `Read`, `Glob`, `Grep`,
@@ -1074,8 +1097,9 @@ session's root unchanged.
 
 ## 11. Plugin Tools
 
-Plugins can contribute tools via `agentTools`. Agent mode sees every registered
-plugin tool. Plan and Goal see only tools whose `planSafeActions` list is
+Plugins can contribute tools via `agentTools`. Agent and PTC can discover
+registered plugin tools. PTC invokes them through the SDK, not as provider
+functions. Contract turns see only tools whose `planSafeActions` list is
 non-empty (ADR 0211 / D384):
 
 1. manifest declaration

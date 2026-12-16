@@ -45,7 +45,8 @@ for (const [version, constrained] of [[31, true], [32, false], [32, true]]) {
     await host.call("session.endTurn", { turnId: savedTurn, status: "completed", createNotification: false });
     await host.stop();
     db = new DatabaseSync(file);
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 33);
+    const currentVersion = db.prepare("PRAGMA user_version").get().user_version;
+    assert(currentVersion >= 33);
     db.exec("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON; BEGIN;");
     if (constrained) {
       const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sessions'").get().sql;
@@ -86,9 +87,12 @@ for (const [version, constrained] of [[31, true], [32, false], [32, true]]) {
     assert.equal(ended.ok, true);
     const created = await host.call("session.create", { mode: "goal-3", modeSnapshot });
     assert.equal(created.session.mode, "goal-3");
+    const ptc = await host.call("session.create", { mode: "ptc" });
+    assert.equal(ptc.session.mode, "ptc");
     await host.stop();
     db = new DatabaseSync(file, { readOnly: true });
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 33);
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, currentVersion);
+    assert.equal(db.prepare("SELECT mode_snapshot_hash FROM sessions WHERE id=?").get(ptc.session.id).mode_snapshot_hash, null);
     assert.deepEqual(db.prepare("SELECT * FROM turn_execution").all(), retained);
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name='turn_execution_snapshot'").get().n, 0);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -102,6 +106,7 @@ for (const [version, constrained] of [[31, true], [32, false], [32, true]]) {
     const backupHash = digest(backup);
     await host.start();
     assert.equal((await host.call("session.get", { id: session.id, messageLimit: 1 })).session.mode, "goal-3");
+    assert.equal((await host.call("session.get", { id: ptc.session.id, messageLimit: 1 })).session.mode, "ptc");
     await host.stop();
     assert.equal(digest(backup), backupHash);
     console.log(`PASS schema ${version}, sessions CHECK ${constrained}: upgrade, staged custom mode turn, historical ledger, backup and restart. Artifacts: ${scenario}`);

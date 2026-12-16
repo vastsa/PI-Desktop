@@ -1723,10 +1723,8 @@ async fn execute_plugin_tool(
             "turnId": p.turn_id,
             "toolCallId": p.tool_call_id,
             "toolName": p.tool_name,
+            "ptcBinding": p.ptc_binding,
             "args": p.args,
-            // Durable session mode, not the sidecar-supplied field: ADR 0052
-            // forbids a conflicting sidecar mode from authorizing a tool
-            // (ADR 0211).
             "mode": session_mode,
             "planSafeActions": p.plan_safe_actions,
         }),

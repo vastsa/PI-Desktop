@@ -12,7 +12,7 @@
  * unscheduled; `RACP-GRPC` is reserved.
  */
 import Type from "typebox";
-
+import { BUILTIN_MODE_IDS } from "./types/common.js";
 import { ErrorCodes } from "./errors.js";
 import type { AgentEvent } from "./types.js";
 
@@ -45,9 +45,9 @@ export const RACP_PERMISSION_MODES = ["ask", "accept-edits", "auto"] as const;
 export type RacpPermissionMode = (typeof RACP_PERMISSION_MODES)[number];
 export const RacpPermissionModeSchema = Type.Union([Type.Literal("ask"), Type.Literal("accept-edits"), Type.Literal("auto")]);
 
-export const RACP_SESSION_MODES = ["agent", "plan", "goal"] as const;
+export const RACP_SESSION_MODES = BUILTIN_MODE_IDS;
 export type RacpSessionMode = (typeof RACP_SESSION_MODES)[number];
-export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("plan"), Type.Literal("goal")]);
+export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("ptc"), Type.Literal("plan"), Type.Literal("goal")]);
 
 export const RACP_SESSION_STATUSES = [
   "idle",

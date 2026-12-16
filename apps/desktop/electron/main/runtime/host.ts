@@ -1,3 +1,5 @@
+import { isBuiltinMode, type BuiltinMode } from "@pi-desktop/shared";
+import { toolBinding } from "./tool-binding";
 import { ErrorCodes, IPC, type AgentEventEnvelope, type PlanExecutionFinishStatus, type Risk } from "@pi-desktop/shared";
 import { assertLinuxGlibcSupported } from "../linux-glibc";
 import { HostProcess } from "../host-process";
@@ -180,6 +182,7 @@ export function createHostRuntime({
            */
           turnId?: string;
           toolCallId?: string;
+          ptcBinding?: string;
           toolName: string;
           args: unknown;
           mode?: string;
@@ -189,9 +192,11 @@ export function createHostRuntime({
           : null;
         const tool = plugins.getTools().find((t) => t.fullName === q.toolName);
         let payload: Record<string, unknown>;
-        if (q.toolName.startsWith("mcp_")) {
+        if (q.mode === "ptc" && (!q.ptcBinding || !isTurnDispatchable(q.sessionId ?? "", q.turnId))) {
+          payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "Inactive PTC tool binding" } };
+        } else if (q.toolName.startsWith("mcp_")) {
           try {
-            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId);
+            const result = await userMcp.callTool(q.toolName, q.args, projectPath, q.sessionId, q.ptcBinding ?? undefined);
             payload = { executionId: q.executionId, ok: true, content: result ?? null };
           } catch (e) {
             payload = {
@@ -204,7 +209,7 @@ export function createHostRuntime({
               content: { error: e instanceof Error ? e.message : String(e) },
             };
           }
-        } else if (!tool) {
+        } else if (!tool || (q.ptcBinding && q.ptcBinding !== toolBinding(tool, projectPath, q.toolName))) {
           payload = {
             executionId: q.executionId,
             ok: false,
@@ -230,9 +235,9 @@ export function createHostRuntime({
             // call when it is missing (legacy callers). The plugin-runtime
             // uses the mode to enforce plan-safe action restrictions
             // (ADR 0211).
-            let sessionMode: "agent" | "plan" | "goal" | undefined;
+            let sessionMode: BuiltinMode | undefined;
             const normalizedMode = typeof q.mode === "string" ? q.mode : undefined;
-            if (normalizedMode === "agent" || normalizedMode === "plan" || normalizedMode === "goal") {
+            if (isBuiltinMode(normalizedMode)) {
               sessionMode = normalizedMode;
             } else if (normalizedMode) {
               // A user-defined mode id: host-core reports its tool policy as
@@ -249,7 +254,7 @@ export function createHostRuntime({
                   };
                 }>("session.get", { id: q.sessionId, messageLimit: 1 });
                 const session = detail?.session;
-                if (session?.mode === "agent" || session?.mode === "plan" || session?.mode === "goal") {
+                if (isBuiltinMode(session?.mode)) {
                   sessionMode = session.mode;
                 } else if (typeof session?.mode === "string" && session.mode) {
                   sessionMode = "plan";
@@ -286,11 +291,15 @@ export function createHostRuntime({
                   error: `turn ${q.turnId ?? "(none)"} is no longer dispatchable`,
                 },
               };
+            } else if (sessionMode === "ptc" && (!q.ptcBinding || !q.sessionId ||
+              (sessionProjects.get(q.sessionId) ?? null) !== projectPath ||
+              !plugins.getTools().includes(tool) || !pluginActiveInProject(tool.pluginId, projectPath))) {
+              payload = { executionId: q.executionId, ok: false, errorCode: "TOOL_NOT_FOUND", content: { error: "PTC tool changed" } };
             } else {
               const result = await tool.execute(q.args, {
                 sessionId: q.sessionId,
                 turnId: q.turnId,
-                mode: sessionMode,
+                mode: sessionMode === "ptc" ? "agent" : sessionMode,
                 modelKey,
                 thinkingLevel,
               });

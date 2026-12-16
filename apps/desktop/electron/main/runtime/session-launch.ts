@@ -1,3 +1,4 @@
+import { runtimeToolDefinitions } from "./tool-binding";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sessionSubagents } from "./mode-subagents";
@@ -18,6 +19,7 @@ import {
   GEN_UI_DIRECTORY_NAME,
   imageGenerationBindings,
   isActiveInProject,
+  isAgentLikeMode,
   isCommandShellCatalog,
   isImageOnlyChatModel,
   JEV_API_KEY_SECRET_REF,
@@ -28,7 +30,6 @@ import {
   type ModelInfo,
   modelWireIdsEqual,
   normalizeMode,
-  type Risk,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
   trustedExtensionAgentKeyFromProviderId,
@@ -794,7 +795,7 @@ export function createSessionLaunchRuntime({
         ),
     );
     let jevApiKey: string | undefined;
-    if (mode === "agent" && settings.jevEnabled === true) {
+    if (isAgentLikeMode(mode) && settings.jevEnabled === true) {
       try {
         const saved = await runtimeState.host!.call<{ value?: string | null }>(
           "secrets.getForRuntime",
@@ -821,18 +822,17 @@ export function createSessionLaunchRuntime({
         ...(overrides.turnId ? { turnId: overrides.turnId } : {}),
         thinkingLevel,
         infiniteProviderRetry: settings.infiniteProviderRetry === true,
-        backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === true && mode === "agent",
+        backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled === true && isAgentLikeMode(mode),
         // The session `/fast` switch only reaches a model the user allowed it
         // for in model settings (ADR 0334).
         fastMode: session.fastMode === true && storedModel?.fastModeAllowed === true,
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised
         // and refused on every call (ADR 0342 §13).
-        ...(mode === "agent" && settings.computerUse?.enabled === true
+        ...(isAgentLikeMode(mode) && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
-        // Codemode is opt-in and Agent-only (ADR codemode-sandbox-boundary).
-        ...(mode === "agent" && settings.codemodeEnabled === true
+        ...(mode === "ptc" || (mode === "agent" && settings.codemodeEnabled === true)
           ? { codemodeEnabled: true }
           : {}),
         commandShell,
@@ -867,30 +867,10 @@ export function createSessionLaunchRuntime({
           supportedThinkingLevels: [...thinkingCapabilities.supportedThinkingLevels],
           ...(modelConfig ? { modelConfig } : {}),
         },
-        pluginTools: [
-          ...plugins
-            .getTools()
-            .filter((tool) => pluginActiveInProject(tool.pluginId, projectPath))
-            .map((tool) => ({
-              name: tool.fullName,
-              description: tool.description,
-              parameters: tool.schema ?? { type: "object", properties: {} },
-              ...(tool.risk === "low" || tool.risk === "medium" || tool.risk === "high"
-                ? { risk: tool.risk as Risk }
-                : {}),
-              // Plan-safe action list is forwarded to host-core so it can
-              // admit the tool in Plan/Goal modes (ADR 0211).
-              ...(tool.planSafeActions && tool.planSafeActions.length > 0
-                ? { planSafeActions: tool.planSafeActions }
-                : {}),
-            })),
-          ...userMcpTools.map((tool) => ({
-            name: tool.fullName,
-            mcpServerId: tool.serverId,
-            description: tool.description,
-            parameters: tool.schema ?? { type: "object", properties: {} },
-          })),
-        ],
+        pluginTools: runtimeToolDefinitions(
+          plugins.getTools().filter(tool => pluginActiveInProject(tool.pluginId, projectPath)),
+          userMcpTools, projectPath, mode === "ptc",
+        ),
         // Plugin skills (D174): only the catalog crosses to the sidecar; the
         // document body is fetched on demand through the local `Skill` tool.
         pluginSkills,

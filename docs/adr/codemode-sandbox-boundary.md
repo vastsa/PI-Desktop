@@ -18,9 +18,9 @@ authority beside Desktop's runtime and Host.
 
 1. Desktop adds an opt-in `codemode` tool in `packages/agent-runtime` on a
    narrow adapter over `pi-codemode` (`src/codemode/`). It does not use
-   `AgentSession` or the coding-agent extension runtime. The setting is
-   `AppSettings.codemodeEnabled`, off when absent, and Electron main forwards it
-   only for Agent sessions. When on, the tool is declared up front.
+   `AgentSession` or the coding-agent extension runtime. [PTC](ptc-mode.md)
+   always declares the tool up front. Agent still honors the legacy boolean
+   `AppSettings.codemodeEnabled`, off when absent.
 2. Scripts run in a QuickJS-WASI worker thread with a 256 MiB heap cap, a
    default 120 s and maximum 600 s deadline, a 64 KiB source cap, at most 256
    nested calls, a bounded call record (8 KiB arguments per call, 32 KiB in
@@ -34,7 +34,7 @@ authority beside Desktop's runtime and Host.
    hooks, path instructions, Host permission/approval, file admission, audit,
    and mutation recovery are exactly those of a direct call. Only the session's
    currently active tools (core plus ToolSearch-activated, allowed in the mode)
-   are present in the sandbox. Discovery, `asktool`, mode and stage control,
+   are present in the sandbox. Activation, `Skill`, `asktool`, mode and stage control,
    `new_context`, delegation lifecycle, and `codemode` itself are never callable.
    QuickJS isolation does not grant permission to anything.
 4. Tools that are not parallel-safe run one at a time in call order across all
@@ -65,7 +65,7 @@ authority beside Desktop's runtime and Host.
 ## Consequences
 
 Scripts can batch and filter tool output locally while every effect still
-crosses the same Host boundary. The feature is invisible until enabled.
+crosses the same Host boundary. A script cannot activate another capability.
 `agent-runtime` takes a direct dependency on `@earendil-works/pi-codemode`
 (already in the lockfile through coding-agent). Script state (`store`/`load`)
 is not persisted across scripts in this version. Codemode is not offered in

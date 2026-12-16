@@ -1294,7 +1294,7 @@ queued, and running outcomes may remain visible across session switches. A
 renderer reload rehydrates only a pending row; terminal cards are dropped and
 are not restored. Host restart interrupts prior work without replay or stale
 action, and the UI is not required to present the interrupted terminal
-snapshot. The Composer-left Agent/Plan/Goal chip is the only active-session mode
+snapshot. The Composer-left Agent/PTC/Plan/Goal chip is the only active-session mode
 control.
 
 During project or session initialization, the home composer can render before

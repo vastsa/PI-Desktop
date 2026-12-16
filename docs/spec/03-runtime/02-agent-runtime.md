@@ -815,7 +815,7 @@ its own (ADR 0299).
 ## 5b. Operating mode and planning state
 
 - Default product mode: **Agent**
-- The product selector is **Agent | Plan | Goal**; the internal conversation page
+- The product selector is **Agent | PTC | Plan | Goal**; the internal conversation page
   may still use `page = "chat"`
 - Mode is session-scoped and persisted with session metadata
 - Thinking level is session-scoped and persisted with session metadata
@@ -847,7 +847,7 @@ from the next prompt; a failed definition never becomes a model request.
 The live planning state is derived and projected as:
 
 ```ts
-type OperatingMode = "agent" | "plan" | "goal";
+type OperatingMode = "agent" | "ptc" | "plan" | "goal";
 type ProposalKind = "plan" | "goal";
 type PlanningState =
   | "inactive"
@@ -856,15 +856,12 @@ type PlanningState =
 type PlanExecutionState = "queued" | "running" | "completed" | "interrupted";
 ```
 
-Plan and Goal are the two **contract modes** (D198). They share one durable
-approval table, one projected `PlanningState`, one approval surface, and one
-execution queue; a `kind` discriminator (`plan` | `goal`) on the proposal selects
-the prompt, the artifact directory, and the user-facing copy. `Agent` is the only
-mode with no kind, and is the only mode that executes freely. Because the
-projection is shared, `planning` and `awaiting_approval` are always read together
-with the kind to know which durable mode a session is in.
+Only Plan negotiates new proposals. The `goal` proposal kind is retained for
+legacy records. New Goal sessions run a user-selected staged definition.
+Agent and PTC have no proposal kind and share the Agent permission policy.
+An inactive planning projection does not identify the session's durable mode.
 
-`Agent / inactive` enters `Plan / planning` either when the user selects Plan
+`Agent / inactive` or `PTC / inactive` enters `Plan / planning` either when the user selects Plan
 while idle or when the Agent calls `EnterPlanMode`. In Plan, the Agent can
 inspect, use context controls, run Bash through the selected permission mode,
 and call `SubmitPlan(title, markdown, question)`. Host-core preserves the
@@ -873,7 +870,7 @@ submitted Markdown bytes in a new immutable
 structured title/question in `plan_approvals`, and moves the live state to
 `awaiting_approval`.
 
-Plan/Goal requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
+Contract requests retain Write/Edit and TaskWait/TaskList/TaskStop declarations,
 plus Task when subagents are configured. They are marked
 unavailable in the active mode. The execution allowlist remains unchanged:
 prohibited calls are blocked before extension call hooks and handlers, and a
@@ -883,7 +880,7 @@ no editing, delegation, fake user message or transcript deletion occurs.
 Other deferred/plugin tools keep their existing visibility rules. See
 [the declaration/permission decision](../../adr/plan-tool-declarations-and-execution-denials.md).
 
-Plan/Goal entry remains available without a project workspace. A submission
+Plan entry remains available without a project workspace. A submission
 requires a persisted session workspace for its approval artifact.
 `PLAN_WORKSPACE_REQUIRED` from submission is a recoverable tool error: it
 explains how to bind a workspace and directs the agent to present the proposal
@@ -923,24 +920,8 @@ session has one active turn, one pending approval, and one queued/running
 execution; a second prompt or execution is rejected, while staged
 configuration is submitted only after the session is idle.
 
-`Agent / inactive` enters `Goal / planning` the same two ways, by user selection
-while idle or by the Agent calling `EnterGoalMode`. Goal has the identical tool
-surface as Plan, except that its submit tool is
-`SubmitGoal(title, markdown, question)` and its artifact is written to
-`.pi/goal/<unique-name>.md`. The submitted Markdown is a **goal contract** — the
-outcome to reach, the acceptance criteria that prove it was reached, and the
-boundaries that must not be crossed — not a list of implementation steps. A
-submit tool is rejected with `PLAN_KIND_MISMATCH` when the session's active kind
-is the other one, and with `PLAN_NOT_ACTIVE` when no contract is active.
-
-Goal approval commits exactly what Plan approval commits: `mode = agent`, the
-explicit permission mode, an execution ID, and `execution_state = queued` on the
-same row. The queued execution instruction differs by kind. An approved plan is
-replayed as steps to follow; an approved goal instructs the Agent to choose its
-own approach, verify every acceptance criterion by running the checks the
-contract names, keep working while a criterion is unmet and an untried approach
-remains, stop early only when a boundary blocks it, and close with a
-criterion-by-criterion report of what was met and the evidence observed.
+Neither Agent nor PTC offers `EnterGoalMode` or `SubmitGoal`. See the
+[session state machine](10-session-state-machine.md) for staged Goal runs.
 
 ## 5c. Thinking capability and stream contract
 
@@ -1648,7 +1629,7 @@ gains no affinity header or body key.
 
 ```text
 [base product prompt in English]
-+ [operating-state prompt: agent/plan/goal]
++ [operating-state prompt: agent/ptc/plan/goal]
 + [workspace info]
 + [tool instructions]
 + [project instruction chain, when present]
@@ -1787,17 +1768,23 @@ declares the mode's core set plus activated deferred tools. The verified Flash
 binding uses the fixed-declaration policy below, while preserving the same
 execution activation rules:
 
-- Agent: `Read`, `Bash`, `Edit`, and `Write` (matching pi's coding-agent core)
+- Agent: `Read`, `Glob`, `Grep`, `Bash`, `Edit`, and `Write`
+- PTC: `codemode` and applicable control functions only. See [the routing matrix](03-tools-and-permissions.md) §2.3.
 - Agent: `Skill` whenever the skill catalog is non-empty (D404, ADR 0230) — the
   `# Skills` section and a user-typed `/skill:<skill-id>` both ask the model to call
   it, and a tool that is missing from the schema cannot be called at all
 - Agent: `TaskWait`, `TaskList` and `TaskStop` for session jobs, plus `Task`
   when the subagent catalog is non-empty (§5f)
 - Plan: `Read`, `Glob`, `Grep`, `BrowserPreview`, and `Bash`
-- both modes: `ToolSearch` when at least one deferred capability exists
+- all modes: `ToolSearch` when at least one deferred capability exists
 
-In Agent mode, `Glob` and `Grep` join `BrowserPreview`, plugin tools,
-and plugin-development helpers in the deferred set. Both contract modes keep
+In Agent mode, `BrowserPreview`, plugin tools and plugin-development helpers
+are deferred. In PTC, filter declarations before applying provider count and
+context budgets. Preserve the complete schema fingerprint for activation
+replay, including hidden tools. Without matching evidence, do not infer PTC
+activation from another mode's declarations. ToolSearch changes the activation
+section and result, not the tool array. Keep nested results out of model replay.
+No prompt transformation guarantees a provider cache hit. Both contract modes keep
 their read/inspection core available, while the kind's submit tool
 (`SubmitPlan` or `SubmitGoal`) is exposed only during the planning state, and
 only for the active kind. Deferred tools are registered but their names and

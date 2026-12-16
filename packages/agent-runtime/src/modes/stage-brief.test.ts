@@ -7,6 +7,7 @@ import {
   CONTRACT_MODE_POLICY_PROMPT,
   GOAL_MODE_SYSTEM_PROMPT,
   PLAN_MODE_SYSTEM_PROMPT,
+  PTC_MODE_SYSTEM_PROMPT,
 } from "../mode-prompts.js";
 import { createHostModeArtifactReader } from "./mode-artifact-reader.js";
 import { RuntimeModeState } from "./mode-state.js";
@@ -97,6 +98,12 @@ function readerOf(files: Record<string, string>): ModeArtifactReader & { paths: 
 }
 
 describe("mode instructions in the system prompt", () => {
+  it("preserves the PTC routing rules when the user overrides its prompt", () => {
+    const definition = loadUserMode("ptc", "---\npermission: agent\n---\nMy rules.\n");
+    expect(composeModeInstructions({ modeId: "ptc", definition, level: "agent" }))
+      .toBe(`${PTC_MODE_SYSTEM_PROMPT}\n\nMy rules.`);
+  });
+
   it("appends a simple custom mode prompt to the base prompt", () => {
     const instructions = composeModeInstructions({ modeId: "builder", definition: builder, level: "agent" });
     expect(instructions).toBe("Build what was asked.");

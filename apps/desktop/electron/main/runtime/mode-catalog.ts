@@ -31,6 +31,7 @@ import {
   MODE_BUNDLE_FILE,
   MODE_DOCUMENT_FILE,
   MODE_LIMITS,
+  isAgentLikeMode,
   isModeId,
   type ModeCatalog,
   type ModeDefinition,
@@ -280,7 +281,7 @@ export function createModeCatalogService(options: {
      * builtin Host semantics and need none; every other mode must resolve.
      */
     async snapshotFor(mode: string): Promise<ModeDefinition | undefined> {
-      if (mode === "agent" || mode === "plan") return undefined;
+      if (isAgentLikeMode(mode) || mode === "plan") return undefined;
       const definition = (await current()).definitions.get(mode);
       if (!definition) throw modeError("MODE_NOT_FOUND", `Mode "${mode}" is not available`);
       return definition;

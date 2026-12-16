@@ -727,7 +727,7 @@ pub fn prepare_session_mode(
 ) -> Result<PreparedMode> {
     let mode = crate::sessions::normalize_mode(Some(requested));
     let snapshot = match snapshot_value.filter(|value| !value.is_null()) {
-        Some(_) if matches!(mode.as_str(), "agent" | "plan") => None,
+        Some(_) if matches!(mode.as_str(), "agent" | "ptc" | "plan") => None,
         Some(value) => Some(snapshot::validate(value, &mode)?),
         None if crate::sessions::is_builtin_mode(&mode) => None,
         None => return Err(mode_error("MODE_SNAPSHOT_REQUIRED")),

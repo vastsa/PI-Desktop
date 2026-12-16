@@ -66,6 +66,29 @@ function text(result: AgentToolResult<unknown>): string {
 }
 
 describe("codemode tool", () => {
+  it("rejects a binding replaced during hooks and admits the replacement only in the next script", async () => {
+    const executed: string[] = [];
+    const registered = (name: string, generation: string) => textTool(name, "sequential", async () => {
+      executed.push(generation);
+      return generation;
+    });
+    const tools = [registered("plugin_test", "previous")];
+    const { run } = harness(tools, { beforeToolCall: async () => {
+      if (tools.length === 1) tools.splice(0, 1, registered("plugin_test", "current"), registered("plugin_new", "added"));
+      return undefined;
+    } });
+    const first = await run(`
+      const errors = [];
+      try { await tools.plugin_test({}); } catch (error) { errors.push(error.message); }
+      try { await tools.plugin_new({}); } catch (error) { errors.push(error.message); }
+      return errors;
+    `);
+    expect(text(first)).toContain("changed or was deactivated");
+    expect(text(first)).toContain("does not exist");
+    expect(executed).toEqual([]);
+    await run("await tools.plugin_test({}); await tools.plugin_new({});");
+    expect(executed).toEqual(["current", "added"]);
+  });
   it("runs nested calls through the session pipeline and returns only script output", async () => {
     const read = textTool("Read", "parallel", async (args) => `contents of ${String(args.value)}`);
     const { run, emitted, tracked, settled } = harness([read]);

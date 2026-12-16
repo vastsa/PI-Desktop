@@ -183,7 +183,7 @@ window.modesProbe = async () => {
       const found = all('[role="menuitemradio"]');
       return found.some((item) => item.dataset.modeId === "sisyphus") && found;
     }, "Picker never loaded user modes");
-    result.pickerLabels = items.slice(0, 3).map((item) => item.textContent.trim());
+    result.pickerLabels = items.slice(0, 4).map((item) => item.textContent.trim());
     const broken = items.find((item) => item.dataset.modeId === "broken");
     result.unavailableReason = broken.title;
     result.unavailable = broken.getAttribute("aria-disabled");
@@ -620,7 +620,7 @@ test("modes: grouped Electron settings create, copy and edit private mode docume
 
     const result = await runElectron(temp);
     await t.test("grouped tabs, user mode picker, run controls and legacy restore", () => {
-      assert.deepEqual(result.pickerLabels, ["Agent", "Plan", "Goal"]);
+      assert.deepEqual(result.pickerLabels, ["Agent", "PTC", "Plan", "Goal"]);
       assert.equal(result.unavailable, "true");
       assert.match(result.unavailableReason, /^Unavailable: .*invalid:/);
       assert.deepEqual(result.picks, ["sisyphus"]);

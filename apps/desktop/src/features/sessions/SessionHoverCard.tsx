@@ -96,7 +96,8 @@ export function SessionHoverCard({
     return () => observer.disconnect();
   }, [target]);
 
-  const modeKey = session.mode === "plan" ? "chat.modePlan"
+  const modeKey = session.mode === "ptc" ? "chat.modePtc"
+    : session.mode === "plan" ? "chat.modePlan"
     : session.mode === "goal" ? "chat.modeGoal"
       : session.permissionMode === "auto" ? "chat.permissionAuto"
         : session.permissionMode === "accept-edits" ? "chat.permissionAcceptEdits"

@@ -1,3 +1,4 @@
+import { isAgentLikeMode } from "@pi-desktop/shared";
 /**
  * Electron main coordination for staged mode runs (ADR mode-definitions).
  *
@@ -32,7 +33,7 @@ type ModeSettleReturnResult = { pending: string | null; applied: string | null }
 
 /** Builtins whose Host semantics need no snapshot. */
 function isPlainMode(mode: string): boolean {
-  return mode === "agent" || mode === "plan";
+  return isAgentLikeMode(mode) || mode === "plan";
 }
 
 /** Model-facing content of a Host-started turn. It is never persisted as a
@@ -117,7 +118,7 @@ export function createModeRunCoordinator(deps: {
       // Agent and Plan use the runtime's builtin instructions unless the user
       // overrides them; the Host never needs a snapshot for either.
       if (isPlainMode(modeId)) return definition?.source === "user" ? definition : undefined;
-      if (!definition && modeId !== "agent" && modeId !== "plan") {
+      if (!definition) {
         throw Object.assign(new Error("Mode is not available"), { errorCode: "MODE_NOT_FOUND" });
       }
       return definition;

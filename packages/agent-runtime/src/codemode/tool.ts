@@ -56,6 +56,10 @@ function description(models: boolean): string {
   ].join("\n");
 }
 
+export function scriptSignature(tool: AgentTool): string {
+  return renderToolSample(declaration(tool));
+}
+
 function declaration(tool: AgentTool): DiscoveryTool {
   return {
     name: tool.name,
@@ -80,9 +84,9 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
     execute: async (toolCallId, params, signal, onUpdate) => {
       const startedAt = performance.now();
       const elapsed = () => performance.now() - startedAt;
-      const fail = (reason: string): AgentToolResult<CodemodeDetails> => ({
+      const fail = (reason: string, errorKind?: string): AgentToolResult<CodemodeDetails> => ({
         content: formatNotStarted(reason, elapsed()),
-        details: { calls: [], complete: true, status: "failed" },
+        details: { calls: [], complete: true, status: "failed", ...(errorKind ? { errorKind } : {}) },
         isError: true,
       });
       const raw = (params as { code?: unknown }).code;
@@ -111,7 +115,8 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
       const runNested = async (name: string, args: unknown, callSignal: AbortSignal): Promise<unknown> => {
         const tool = byName.get(name);
         if (terminate) throw new Error("A previous call ended this turn; no further calls run.");
-        const outcome = await options.runner.run(toolCallId, name, args, recorder, callSignal);
+        if (!tool) throw new Error(`Tool ${name} is not in this script’s snapshot.`);
+        const outcome = await options.runner.run(toolCallId, tool, args, recorder, callSignal);
         if (outcome.terminate) {
           terminate = true;
           options.onTerminate?.(toolCallId);
@@ -120,7 +125,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
       };
       const tools: CodemodeTool[] = callable.map((tool) => ({
         name: tool.name,
-        description: renderToolSample(declaration(tool)),
+        description: scriptSignature(tool),
         execute: (args, context) => runNested(tool.name, args, context.signal),
       }));
       const describe: CodemodeTool = {
@@ -129,7 +134,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
         execute: (name) => {
           if (typeof name !== "string") throw new Error("describeTool() expects a tool name.");
           const tool = callable.find((candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name);
-          return tool ? renderToolSample(declaration(tool)) : undefined;
+          return tool ? scriptSignature(tool) : undefined;
         },
       };
       const search: CodemodeTool = {
@@ -184,7 +189,7 @@ export function createCodemodeTool(options: CodemodeToolOptions): AgentTool<Retu
         if (!run.started) {
           return fail(run.reason === "aborted"
             ? "Script aborted before a sandbox worker was free."
-            : `No codemode worker became free within ${Math.round(Math.min(timeoutMs, CODEMODE_LIMITS.workerWaitMs) / 1000)} seconds. Retry after other scripts finish.`);
+            : `No codemode worker became free within ${Math.round(Math.min(timeoutMs, CODEMODE_LIMITS.workerWaitMs) / 1000)} seconds. Retry after other scripts finish.`, run.reason);
         }
         recorder.cancelRunning();
         const { result } = run;

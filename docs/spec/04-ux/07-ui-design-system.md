@@ -998,7 +998,7 @@ reads files on the remote host, so oversized text stays native editor content.
 
 The composer renders only controls connected to the active pi session:
 
-- Agent / Plan / Goal updates the durable session mode and changes the next pi
+- Agent / PTC / Plan / Goal updates the durable session mode and changes the next pi
   toolset. Plan and Goal are contract states of the same Agent.
 - The model trigger shows only the active model ID. Its menu selects a
   configured provider/default-model pair for the active session and links to
@@ -1033,8 +1033,8 @@ The composer renders only controls connected to the active pi session:
   Settings can explicitly configure a level for an unknown or proxied model.
   Unknown models do not gain reasoning automatically. Changing provider clamps
   or resets the durable session value before the next turn.
-- The left-of-input Composer Agent/Plan/Goal chip is the sole active-session mode
-  control and opens a menu listing Agent, Plan, and Goal. The Composer-right combined
+- The left-of-input Composer Agent/PTC/Plan/Goal chip is the sole active-session mode
+  control and opens a menu listing Agent, PTC, Plan, and Goal. The Composer-right combined
   chip owns model and reasoning changes; the top bar has no duplicate mode or
   model control. The combined Composer picker closes and is disabled while an active
   `pending` Plan or Goal approval exists;
@@ -1066,7 +1066,7 @@ device storage and shows an empty query in most-recently-used order; a typed
 query still ranks relevance first and uses recency only as a tiebreaker.
 - Local and branch context are non-interactive status labels; the project name
   remains an action because it opens the project picker.
-- Runtime chip labels (Agent/Plan/Goal, Thinking, permission mode, model ID) use
+- Runtime chip labels (Agent/PTC/Plan/Goal, Thinking, permission mode, model ID) use
   `--text-sm` with `--leading-compact` inside the 28px hit target. They must not
   use `leading-none` with overflow clipping: descenders on glyphs such as
   `g`/`y`/`p` stay fully visible. Long model IDs still truncate horizontally via

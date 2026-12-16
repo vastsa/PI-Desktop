@@ -1887,7 +1887,7 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-123: asktool renders rich options, reminds the user, and returns answers
 
-- **Preconditions**: Agent, Plan, or Goal mode; a configured provider; a
+- **Preconditions**: Agent, PTC, Plan, or Goal mode; a configured provider; a
   session with an active transcript.
 - **Steps**: 1) Ask the agent to call `asktool` with a single-select question,
   a multi-select question, and question/option text with Markdown emphasis,
@@ -2990,14 +2990,14 @@ session data is used.
 - Preconditions: deterministic localhost Responses fixture and a fake Host; no
   external model account. The packaged probe runs from a temporary directory
   with no reachable node_modules.
-- Steps: with the setting off, confirm `codemode` is not declared. Turn it on;
+- Steps: in Agent with the legacy value absent, confirm `codemode` is not declared. Seed the value as true;
   run a script that uses `api()` to inspect a callable file tool and an
   unavailable control tool, then reads a file. Run a script that calls a
   never-activated on-demand tool, lists models and requests a sub-model
   completion. Activate a plugin tool with
   ToolSearch and call it from a script while Host denies Bash. Stop a script
   whose nested Bash call is held by Host. Replay a transcript that contains a
-  nested row. Toggle the Settings switch.
+  nested row. Select PTC in Session defaults and return to Agent.
 - Expected: nested Host calls carry `<callId>/<n>` and `nestedParentToolCallId`
   only. `api()` shows the callable tool's signature and excludes the
   unavailable tool. The inactive tool is absent from the sandbox. Host denial rejects inside
@@ -3005,7 +3005,27 @@ session data is used.
   result reaches the next request; model metadata carries no credential or
   header; each physical request emits distinct identified usage; nested rows
   are not replayed; the packaged worker and WASM run outside node_modules and a
-  missing asset fails the script; the switch is off by default and persists
-  `codemodeEnabled`, and Electron main forwards it only in Agent mode.
+  missing asset fails the script. The old switch is absent. Selecting PTC
+  enables scripts independently of `codemodeEnabled` and does not rewrite it.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
+
+## E2E-PTC: mandatory task routing, approval and partial execution
+
+- Entry: `pnpm test:e2e:ptc` after building Host and JS. Use an isolated
+  workspace, production sidecar, loopback provider and MCP, and a synthetic
+  plugin receiver. The renderer fixture is `codemode-settings-user-path.test.mjs`.
+- Activate an MCP tool and plugin, then read, write, edit, run a harmless
+  shell command and call both through one script. Check the provider schema
+  before and after activation and confirm six child calls, not six model results.
+  Restart the sidecar. Reuse activation with the same catalog but require a
+  fresh one-time approval; neither registration binding appears on the wire.
+- Refuse a plugin call after an approved write; verify the file and failure
+  record. Stop during another write's approval and confirm no file. Switch to
+  Agent, check direct Read, return to PTC and check the persisted mode and
+  declaration order. Spawn a collaboration worker and verify it starts in Agent.
+- Check a running child awaiting approval, the three latest previews, hidden
+  arguments, a denied action, file counts, keyboard-expandable source, output
+  and child records. Repeat with a replaced registration or different project:
+  the old approval must not dispatch to the new implementation.
+- Performance: [paired local baseline](../../../project/ptc-baseline.md).

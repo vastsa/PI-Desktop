@@ -1187,7 +1187,7 @@ window; opening a normal panel afterward must still work.
      Restart the application and confirm the same most-recently-used order
      survives the restart.
   4. Start an Agent answer. While it streams, type the next draft and change
-     Thinking, permission mode, and Agent/Plan/Goal. Confirm every selection is
+     Thinking, permission mode, and Agent/PTC/Plan/Goal. Confirm every selection is
      editable, Stop remains present, and Send cannot dispatch.
   5. Stop after partial output. Confirm the partial answer remains, the queued
      configuration becomes durable only after termination, and the next turn

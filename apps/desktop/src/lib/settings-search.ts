@@ -198,6 +198,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.foregroundCacheWarmingDesc",
       "settings.mode",
       "settings.modeDesc",
+      "settings.modePtc",
+      "settings.modePtcDesc",
       "settings.permissions",
       "settings.permissionMode",
       "settings.permissionModeDesc",

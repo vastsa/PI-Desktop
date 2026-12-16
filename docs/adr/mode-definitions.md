@@ -37,11 +37,12 @@ is still supported when there is no YAML manifest.
 
 `~/.pi/modes/<name>/mode.md` holds YAML frontmatter and a Markdown body that is the
 shared system prompt, with optional artifact templates in `templates/`; builtins
-`agent`, `plan` and `goal` use the same format. A document in a builtin's own folder
+`agent`, `ptc`, `plan` and `goal` use the same format. A document in a builtin's own folder
 (`~/.pi/modes/goal/mode.md`) overrides that builtin: Settings → Modes edits it in
 place and Restore default deletes the file. An override must keep the shape the
-builtin's id-keyed behavior relies on (Agent and Plan stay simple at `agent` and
-`contract`; Goal stays staged and returns to `agent`); an invalid one is reported and
+builtin's id-keyed behavior relies on (Agent and [PTC](ptc-mode.md) stay simple
+at `agent`, Plan stays simple at `contract`, Goal stays staged and returns to
+`agent`); an invalid one is reported and
 the shipped definition stays in effect. Any other document that claims a builtin id
 is reported and not loaded. Discovery is global only, and settings re-read the
 directory on each catalog load. A simple mode is a prompt and a

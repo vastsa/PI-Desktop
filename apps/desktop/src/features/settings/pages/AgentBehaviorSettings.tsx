@@ -35,6 +35,7 @@ export function AgentBehaviorSettings({
             onChange={(value) => void saveSettings({ defaultMode: value })}
             options={[
               { value: "agent", label: t("settings.modeAgent") },
+              { value: "ptc", label: t("settings.modePtc") },
               { value: "plan", label: t("settings.modePlan") },
               { value: "goal", label: t("settings.modeGoal") },
             ]}
@@ -101,13 +102,6 @@ export function AgentBehaviorSettings({
             checked={settings.backgroundJobContinuationEnabled === true}
             label={t("settings.backgroundJobContinuation")}
             onChange={() => void saveSettings({ backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== true })}
-          />
-        </SettingsRow>
-        <SettingsRow title={t("settings.codemode")} description={t("settings.codemodeDesc")}>
-          <SettingsToggle
-            checked={settings.codemodeEnabled === true}
-            label={t("settings.codemode")}
-            onChange={() => void saveSettings({ codemodeEnabled: settings.codemodeEnabled !== true })}
           />
         </SettingsRow>
         <SettingsRow
