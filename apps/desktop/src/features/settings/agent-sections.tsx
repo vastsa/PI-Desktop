@@ -1,15 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-  AgentInstructionFile,
-  AppSettings,
-  UpdateChannel,
-  UpdatePreference,
+import {
+  MAX_MAX_GLOBAL_INSTRUCTION_BYTES,
+  MIN_MAX_GLOBAL_INSTRUCTION_BYTES,
+  normalizeMaxGlobalInstructionBytes,
+  type AgentInstructionFile,
+  type AppSettings,
+  type UpdateChannel,
+  type UpdatePreference,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import { useUpdateState } from "../../hooks/use-update-state";
-import { Button } from "../../components/ui";
+import { Button, Input } from "../../components/ui";
 import {
   IconCheck,
   IconCircleCheck,
@@ -31,7 +34,79 @@ const ReleaseNotesDialog = lazy(() =>
   })),
 );
 
-export function AgentInstructionsSection() {
+function MaxGlobalInstructionBytesRow({
+  settings,
+  saveSettings,
+}: {
+  settings: AppSettings;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const current = normalizeMaxGlobalInstructionBytes(
+    settings.maxGlobalInstructionBytes,
+  );
+  const [draft, setDraft] = useState(String(current));
+  const showToast = useAppStore((state) => state.showToast);
+
+  useEffect(() => {
+    setDraft(String(current));
+  }, [current]);
+
+  const commit = async () => {
+    const parsed = Number(draft.trim());
+    const next =
+      Number.isInteger(parsed) &&
+      parsed >= MIN_MAX_GLOBAL_INSTRUCTION_BYTES &&
+      parsed <= MAX_MAX_GLOBAL_INSTRUCTION_BYTES
+        ? parsed
+        : current;
+    setDraft(String(next));
+    if (next === current) return;
+    try {
+      await saveSettings({ maxGlobalInstructionBytes: next });
+    } catch {
+      setDraft(String(current));
+      showToast(t("settings.maxGlobalInstructionBytesSaveError"), {
+        variant: "error",
+      });
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={t("settings.maxGlobalInstructionBytes")}
+      description={t("settings.maxGlobalInstructionBytesDesc")}
+    >
+      <div className="settings-number-control">
+        <Input
+          type="number"
+          min={MIN_MAX_GLOBAL_INSTRUCTION_BYTES}
+          max={MAX_MAX_GLOBAL_INSTRUCTION_BYTES}
+          step={1}
+          inputMode="numeric"
+          value={draft}
+          aria-label={t("settings.maxGlobalInstructionBytes")}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+export function AgentInstructionsSection({
+  settings,
+  saveSettings,
+}: {
+  settings: AppSettings;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+}) {
   const { t } = useTranslation();
   const [global, setGlobal] = useState<AgentInstructionFile | null>(null);
   const [globalDraft, setGlobalDraft] = useState("");
@@ -89,6 +164,12 @@ export function AgentInstructionsSection() {
             {saving ? t("settings.saving") : t("settings.instructionsSave")}
           </Button>
         </div>
+      </SettingsCard>
+      <SettingsCard title={t("settings.instructionLimits")}>
+        <MaxGlobalInstructionBytesRow
+          settings={settings}
+          saveSettings={saveSettings}
+        />
       </SettingsCard>
     </div>
   );

@@ -239,6 +239,11 @@ export type AppSettings = {
   /** Text length above which a plain-text paste becomes a session file reference. */
   largePasteThreshold?: number;
   /**
+   * Maximum UTF-8 bytes loaded from the global instruction file
+   * (`~/.pi/agent/AGENTS.md`). Absent means 32 KiB.
+   */
+  maxGlobalInstructionBytes?: number;
+  /**
    * @deprecated No longer read. Compaction derives its budgets from the model
    * window instead of exposing knobs; persisted values are ignored so a
    * session disabled long ago is not stuck without a switch to re-enable it.

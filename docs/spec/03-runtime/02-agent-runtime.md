@@ -1951,9 +1951,11 @@ project root, or the root path itself, resolves to the root's own chain instead
 of an empty result. File tools on attachments or other locations therefore
 keep the root chain (which may itself be empty). Empty, unreadable, and
 out-of-root files are skipped. The global file and the combined project
-entries have independent 32 KiB UTF-8 budgets, so an oversized global file
-never removes project instructions. A file that exceeds its remaining budget is
-cut on a UTF-8 character boundary and followed by a
+entries have independent UTF-8 budgets: the project chain is fixed at 32 KiB
+and the global file defaults to 32 KiB with its limit configured by
+`AppSettings.maxGlobalInstructionBytes` (Settings → Instructions, 1 KiB–1 MiB),
+so an oversized global file never removes project instructions. A file that
+exceeds its remaining budget is cut on a UTF-8 character boundary and followed by a
 `[PI-Desktop truncated <source>: loaded the first <n> of <total> bytes; ...]`
 notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
@@ -1967,7 +1969,9 @@ project-instruction-updates, #2795). Delegates still switch their own prompt to
 the chain of the path they touch. The resolver's timeout and fallback
 are operational safeguards; they do not emit a separate timing log record.
 
-Settings provides dedicated management for the fixed global path. The Projects
+Settings provides dedicated management for the fixed global path, including the
+`maxGlobalInstructionBytes` byte limit. Changing that limit affects the next
+prompt without restarting the application. The Projects
 view project-list menu provides an `AGENTS.md` editor for its corresponding
 registered project root. Its IPC does not accept arbitrary renderer file paths.
 Saves affect the next prompt without restarting the application.

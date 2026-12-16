@@ -80,6 +80,7 @@ import { Type } from "typebox";
 import {
   DEFAULT_COMMAND_TIMEOUT_MS,
   OAUTH_AUTH_KIND,
+  normalizeMaxGlobalInstructionBytes,
   type TrustedExtensionCommand,
   type TrustedExtensionDiagnostic,
   type TrustedExtensionSpec,
@@ -1170,6 +1171,8 @@ export type AgentRuntimeOptions = {
   workspaceRoot?: string;
   /** Instructions resolved from the session's workspace. */
   projectInstructions?: ProjectInstructions;
+  /** Global instruction byte limit used when re-reading instructions for cache warming. */
+  maxGlobalInstructionBytes?: number;
   /** Durable project context loaded from host-owned project memory. */
   projectMemory?: string;
   /** Persisted transcript to seed the agent with (session isolation: each
@@ -1243,6 +1246,7 @@ export type RuntimeMatchConfig = {
   trustedExtensions?: TrustedExtensionSpec[];
   customSystemPrompt?: CustomSystemPrompt;
   projectInstructions?: ProjectInstructions;
+  maxGlobalInstructionBytes?: number;
   projectMemory?: string;
   projectPath?: string;
   /** Remote tool root. Model requests and runtime state remain on this machine. */
@@ -1972,6 +1976,7 @@ export class DesktopAgentRuntime {
   private commandShell: CommandShellOption;
   /** The chain in the system prompt; later chains arrive as tool-result updates. */
   private projectInstructions?: ProjectInstructions;
+  private maxGlobalInstructionBytes: number;
   private projectInstructionUpdates = new ProjectInstructionUpdates();
   /** Weak argument identity binds preparation to the exact validated call, without retained IDs. */
   private preparedPathToolArgs = new WeakMap<object, unknown>();
@@ -2185,6 +2190,7 @@ export class DesktopAgentRuntime {
     this.workspaceRoot = opts.remoteWorkspace ? undefined : opts.workspaceRoot?.trim() || undefined;
     this.customSystemPrompt = opts.customSystemPrompt;
     this.projectInstructions = opts.projectInstructions;
+    this.maxGlobalInstructionBytes = normalizeMaxGlobalInstructionBytes(opts.maxGlobalInstructionBytes);
     this.projectInstructionUpdates.reset(opts.projectInstructions);
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
@@ -2716,6 +2722,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const root = this.workspaceRoot ?? this.projectPath;
     return matchesCacheWarmingInstructions(
       root, undefined, this.projectPath, this.projectInstructions, this.customSystemPrompt,
+      this.maxGlobalInstructionBytes,
     );
   }
 
@@ -3020,6 +3027,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ["pluginTools", current === next],
       ["commandShell", safeJson(this.commandShell) === safeJson(config.commandShell)],
       ["projectInstructions", safeJson(this.projectInstructions ?? null) === safeJson(config.projectInstructions ?? null)],
+      ["maxGlobalInstructionBytes", normalizeMaxGlobalInstructionBytes(this.maxGlobalInstructionBytes) === normalizeMaxGlobalInstructionBytes(config.maxGlobalInstructionBytes)],
       // Editing SYSTEM.md / APPEND_SYSTEM.md retires the runtime so the next
       // prompt recomposes from the fresh content.
       ["customSystemPrompt", safeJson(this.customSystemPrompt ?? null) === safeJson(config.customSystemPrompt ?? null)],

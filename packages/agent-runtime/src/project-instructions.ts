@@ -1,6 +1,10 @@
 import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath, { type PlatformPath, dirname, join, relative, resolve } from "node:path";
+import {
+  DEFAULT_MAX_GLOBAL_INSTRUCTION_BYTES,
+  normalizeMaxGlobalInstructionBytes,
+} from "@pi-desktop/shared";
 
 const INSTRUCTION_FILE_NAMES = [
   "AGENTS.override.md",
@@ -10,7 +14,6 @@ const INSTRUCTION_FILE_NAMES = [
 ];
 // The global file and the project chain have independent budgets so an
 // oversized global file can never starve project instructions.
-const MAX_GLOBAL_INSTRUCTION_BYTES = 32 * 1024;
 const MAX_PROJECT_INSTRUCTION_BYTES = 32 * 1024;
 const GLOBAL_INSTRUCTION_PATH = join(homedir(), ".pi", "agent", "AGENTS.md");
 const GLOBAL_INSTRUCTION_SOURCE = "~/.pi/agent/AGENTS.md";
@@ -156,13 +159,15 @@ export async function loadInstructionChain(
   workspaceRoot: string | null | undefined,
   workspacePath?: string,
   globalPath = GLOBAL_INSTRUCTION_PATH,
+  maxGlobalBytes = DEFAULT_MAX_GLOBAL_INSTRUCTION_BYTES,
 ): Promise<ProjectInstructions | undefined> {
   const entries: ProjectInstruction[] = [];
+  const globalLimit = normalizeMaxGlobalInstructionBytes(maxGlobalBytes);
   try {
     const content = (await readFile(globalPath, "utf8")).trim();
     if (content) {
       entries.push(
-        limitInstruction(GLOBAL_INSTRUCTION_SOURCE, content, MAX_GLOBAL_INSTRUCTION_BYTES)
+        limitInstruction(GLOBAL_INSTRUCTION_SOURCE, content, globalLimit)
           .entry,
       );
     }

@@ -3,6 +3,7 @@ import {
   SESSION_THINKING_LEVELS,
   defaultCommandShellForPlatform,
   isCommandShellId,
+  normalizeMaxGlobalInstructionBytes,
   normalizeRadialMenuPreferences,
   radialMenuWriteError,
   normalizeSidebarModulePreferences,
@@ -203,6 +204,9 @@ export function createProviderCatalogRuntime({
       // shared rule the renderer reads with, so an unusable value falls back to
       // the shipped default instead of failing the whole settings read.
       ...normalizeRecentSessionsPreferences(value),
+      maxGlobalInstructionBytes: normalizeMaxGlobalInstructionBytes(
+        (value as T & { maxGlobalInstructionBytes?: unknown }).maxGlobalInstructionBytes,
+      ),
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
@@ -226,6 +230,7 @@ export function createProviderCatalogRuntime({
     }
     const value = settings as T & {
       defaultCommandShell?: unknown;
+      maxGlobalInstructionBytes?: unknown;
       infiniteProviderRetry?: unknown;
       backgroundJobContinuationEnabled?: unknown;
       keepAwakeWhileRunning?: unknown;
@@ -255,6 +260,15 @@ export function createProviderCatalogRuntime({
     }
     if (Object.prototype.hasOwnProperty.call(value, "backgroundJobContinuationEnabled") && typeof value.backgroundJobContinuationEnabled !== "boolean") {
       throw Object.assign(new Error("backgroundJobContinuationEnabled is invalid"), { errorCode: "INVALID_ARGUMENT" });
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(value, "maxGlobalInstructionBytes") &&
+      normalizeMaxGlobalInstructionBytes(value.maxGlobalInstructionBytes) !==
+        value.maxGlobalInstructionBytes
+    ) {
+      throw Object.assign(new Error("maxGlobalInstructionBytes is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "codeFontFamily") &&

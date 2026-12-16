@@ -883,6 +883,8 @@ fn drop_session_side_data(st: &AppState, id: &str) {
 const DEFAULT_LARGE_PASTE_THRESHOLD: i64 = 600;
 const MIN_LARGE_PASTE_THRESHOLD: i64 = 1;
 const MAX_LARGE_PASTE_THRESHOLD: i64 = 1_000_000;
+const MIN_MAX_GLOBAL_INSTRUCTION_BYTES: i64 = 1024;
+const MAX_MAX_GLOBAL_INSTRUCTION_BYTES: i64 = 1024 * 1024;
 /// Upper bound for a legacy prompt-enhancement template, in characters. The
 /// setting remains validated while older profiles and config-sync backups can
 /// still contain it for the optional plugin's one-time migration.
@@ -1276,6 +1278,24 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 1002,
                 format!(
                     "largePasteThreshold must be between {MIN_LARGE_PASTE_THRESHOLD} and {MAX_LARGE_PASTE_THRESHOLD}"
+                ),
+                "INVALID_PARAMS",
+            ));
+        }
+    }
+    if let Some(limit_value) = object.get("maxGlobalInstructionBytes") {
+        let Some(limit) = limit_value.as_i64() else {
+            return Err(rpc_err(
+                1002,
+                "maxGlobalInstructionBytes must be an integer",
+                "INVALID_PARAMS",
+            ));
+        };
+        if !(MIN_MAX_GLOBAL_INSTRUCTION_BYTES..=MAX_MAX_GLOBAL_INSTRUCTION_BYTES).contains(&limit) {
+            return Err(rpc_err(
+                1002,
+                format!(
+                    "maxGlobalInstructionBytes must be between {MIN_MAX_GLOBAL_INSTRUCTION_BYTES} and {MAX_MAX_GLOBAL_INSTRUCTION_BYTES}"
                 ),
                 "INVALID_PARAMS",
             ));
@@ -8474,6 +8494,32 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             invalid_threshold.data.unwrap()["errorCode"],
+            "INVALID_PARAMS"
+        );
+
+        handle_request(
+            state.clone(),
+            "settings.set",
+            json!({ "maxGlobalInstructionBytes": 131072 }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        let instruction_settings = handle_request(state.clone(), "settings.get", json!({}), tx.clone())
+            .await
+            .unwrap();
+        assert_eq!(instruction_settings["maxGlobalInstructionBytes"], 131072);
+
+        let invalid_instruction_limit = handle_request(
+            state.clone(),
+            "settings.set",
+            json!({ "maxGlobalInstructionBytes": 0 }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            invalid_instruction_limit.data.unwrap()["errorCode"],
             "INVALID_PARAMS"
         );
 

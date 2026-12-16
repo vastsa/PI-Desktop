@@ -1082,13 +1082,17 @@
   3. Open the Projects view and use a project's more menu to edit and save its
      displayed `AGENTS.md`.
   4. Submit a prompt in a new or idle session.
+  5. Change the global instruction byte limit in Settings -> Instructions and
+     verify the updated limit applies to the next session's instruction load.
 - **Expected**: The global editor targets only `~/.pi/agent/AGENTS.md`. The
   project editor is available only from a known project's Projects-view more
   menu and targets only that project's root `AGENTS.md`. Both editors show
   their resolved paths, preserve the typed text, and save through the dedicated
   IPC rather than a general file write API. Global content precedes project
   content in the next runtime; the saved project content follows it and takes
-  precedence on conflicts. The project editor is a viewport-level dialog.
+  precedence on conflicts. The global instruction byte limit defaults to 32768
+  bytes, validates 1 KiB–1 MiB, and persists through app settings. The project
+  editor is a viewport-level dialog.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`, ADR 0037
 - **Acceptance**: C (chat/stream), D (workspace), F (persistence)
 - **Milestone**: M5

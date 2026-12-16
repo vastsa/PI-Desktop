@@ -180,6 +180,7 @@ import {
   isCommandShellId,
   normalizeBuiltinMode,
   normalizeLargePasteThreshold,
+  normalizeMaxGlobalInstructionBytes,
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
@@ -496,6 +497,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     largePasteThreshold: normalizeLargePasteThreshold(
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
+    maxGlobalInstructionBytes: normalizeMaxGlobalInstructionBytes(
+      (settings as { maxGlobalInstructionBytes?: unknown }).maxGlobalInstructionBytes,
+    ),
     fontScale: resolveFontScale(settings),
     // Only an explicit body scale is written back: absent means "inherit the
     // interface scale", and materializing the inherited number here would cut
@@ -584,6 +588,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
   const value = settings as AppSettings & {
     defaultCommandShell?: unknown;
     largePasteThreshold?: unknown;
+    maxGlobalInstructionBytes?: unknown;
     fontScale?: unknown;
     fontScaleReply?: unknown;
     codeFontFamily?: unknown;
@@ -617,6 +622,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       value.largePasteThreshold
   ) {
     throw Object.assign(new Error("largePasteThreshold is invalid"), {
+      errorCode: "INVALID_PARAMS",
+    });
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(value, "maxGlobalInstructionBytes") &&
+    normalizeMaxGlobalInstructionBytes(value.maxGlobalInstructionBytes) !==
+      value.maxGlobalInstructionBytes
+  ) {
+    throw Object.assign(new Error("maxGlobalInstructionBytes is invalid"), {
       errorCode: "INVALID_PARAMS",
     });
   }
