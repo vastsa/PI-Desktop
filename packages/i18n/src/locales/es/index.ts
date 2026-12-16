@@ -384,6 +384,7 @@ export const es = {
     promptRetractionFailed: "No se pudo restaurar el borrador de forma segura. Se ha conservado la conversación.",
     "tableActions": "Acciones de tabla",
     "markdownPlainTextFallback": "La respuesta extensa se muestra como texto sin formato para mantener la fluidez.",
+    "markdownRenderFailed": "No se pudo mostrar el formato Markdown. Se muestra el texto original.",
     "largeTextPageControls": "Páginas de la salida extensa",
     "largeTextPage": "Parte {{current}} de {{total}}",
     "largeTextPreviousPage": "Parte anterior",

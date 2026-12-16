@@ -391,6 +391,7 @@ export const tr = {
     promptRetractionFailed: "Taslak güvenli biçimde geri yüklenemedi. Konuşmanız korundu.",
     tableActions: "Tablo işlemleri",
     markdownPlainTextFallback: "Büyük yanıtlar arayüzün duyarlı kalması için düz metin olarak gösterilir.",
+    markdownRenderFailed: "Markdown işlenemedi. Özgün metin gösteriliyor.",
     largeTextPageControls: "Büyük çıktı sayfaları",
     largeTextPage: "{{total}} bölümden {{current}}. bölüm",
     largeTextPreviousPage: "Önceki bölüm",
