@@ -192,6 +192,10 @@ try {
     await waitFor(() => evaluate(`!document.querySelector('.settings-menu-select-menu')`), 5000, "closed single select");
   };
   const selectedDays = () => evaluate(`[...document.querySelectorAll('[aria-multiselectable] [role="option"][aria-selected="true"]')].map(e=>e.textContent.trim())`);
+  const openEditor = async (label) => {
+    await click(label);
+    await waitFor(() => evaluate(`!!document.querySelector('form input')`), 5000, "scheduled task editor");
+  };
   const fill = (selector, value) =>
     evaluate(
       `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error('field missing'); Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
@@ -238,7 +242,7 @@ try {
     10_000,
     "scheduled page",
   );
-  await click("Create task");
+  await openEditor("Create task");
   await fill("form input", "Daily project review");
   await fill("form textarea", "Summarize the current project status.");
   assert.equal(await evaluate(`document.querySelector('button[aria-label="Cadence"]').textContent.trim()`), "Manual");
@@ -250,16 +254,16 @@ try {
   assert.ok(await evaluate(`document.body.innerText.includes('Auto can run restricted actions')`));
   await click(await evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-chip').getAttribute('aria-label')`), 'button[aria-haspopup]', true);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-menu.is-open .composer-menu-root')`), 5000, "measured root menu");
-  await evaluate(`document.querySelector('.composer-menu-root .composer-menu-entry').click()`);
   await waitFor(() => evaluate(`document.activeElement?.getAttribute('aria-label') === 'Search models'`), 5000, "model search focus");
   await fill('.composer-model-search input', 'fixture-alt');
   await waitFor(() => evaluate(`document.querySelectorAll('.composer-model-option').length === 1`), 5000, "filtered model");
   await key("ArrowDown", 40);
   await key("Enter", 13);
-  await waitFor(() => evaluate(`!!document.querySelector('.composer-menu-root')`), 5000, "task model selection returns to root");
-  // The reasoning level is an inline slider on the measured root menu (issue
-  // #417); there is no separate reasoning view left to open.
-  await click("high", ".composer-thinking-tick");
+  await waitFor(() => evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-model')?.textContent.includes('fixture-alt')`), 5000, "task model selected");
+  const high = await evaluate(`[...document.querySelectorAll('.composer-thinking-tick')].findIndex(tick => tick.textContent === 'high')`);
+  assert.ok(high >= 0);
+  await fill('.composer-thinking-range', String(high));
+  await waitFor(() => evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-level')?.textContent === 'high'`), 5000, "reasoning level selected");
   await key("Escape", 27);
   const unchangedDefaults = await invoke("settingsGet");
   assert.equal(unchangedDefaults.defaultProviderId, provider.id, "task selection cannot change the conversation default provider");
@@ -330,16 +334,15 @@ try {
   assert.equal(task.providerId, alternateProvider.id);
   assert.equal(task.modelId, "fixture-alt");
   assert.equal(task.thinkingLevel, "high");
-  await click("Edit task");
+  await openEditor("Edit task");
   assert.equal(await evaluate(`document.querySelector('button[aria-label="Select project"]').textContent.trim()`), "project-alt");
   assert.equal(await evaluate(`document.querySelector('button[aria-label="Permission mode"]').textContent.trim()`), "Auto");
-  assert.equal(await evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-model').textContent.trim()`), "fixture-alt");
+  assert.equal(await evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-model').textContent.trim()`), "Scheduled alternate model · fixture-alt");
   assert.equal(await evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-level').textContent.trim()`), "high");
   await click(await evaluate(`document.querySelector('.scheduled-execution-toolbar .composer-model-thinking-chip').getAttribute('aria-label')`), 'button[aria-haspopup]', true);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-menu.is-open')`), 5000, "composer model menu");
   await screenshot("after-model-menu.png");
-  await evaluate(`document.querySelector('.composer-menu-root .composer-menu-entry').click()`);
-  await waitFor(() => evaluate(`!!document.querySelector('.composer-model-search')`), 5000, "shared model submenu");
+  await waitFor(() => evaluate(`!!document.querySelector('.composer-model-search')`), 5000, "shared model search");
   await screenshot("after-model-search.png");
   await key("Escape", 27);
   await choose("Cadence", "Weekly");
@@ -354,7 +357,7 @@ try {
   await click("Save task");
   await waitFor(async () => (await invoke("scheduledList")).tasks[0].schedule.weekdays?.length === 3 && !(await evaluate("!!document.querySelector('form')")), 5000, "saved custom weekdays");
   assert.deepEqual((await invoke("scheduledList")).tasks[0].schedule.weekdays, [0,5,6]);
-  await click("Edit task");
+  await openEditor("Edit task");
   await openSelect("Day of the week");
   assert.deepEqual(await selectedDays(), ["Mon", "Sat", "Sun"]);
   for (const day of ["Mon", "Sat", "Sun"]) await click(day, '[role="option"]');
@@ -383,7 +386,7 @@ try {
   await waitFor(() => evaluate(`document.body.innerText.includes('Resume')`), 5000, "paused UI");
   await click("Resume");
   await waitFor(async () => (await invoke("scheduledList")).tasks[0].enabled, 5000, "resume");
-  await click("Edit task");
+  await openEditor("Edit task");
   await fill("form input", "Project review");
   await click("Save task");
   await waitFor(
@@ -410,7 +413,7 @@ try {
   assert.ok(model.calls > 0, "real sidecar reached the local model");
   assert.ok(model.requestedModels.includes("fixture-alt"), "task-owned model reached the sidecar");
   await waitFor(
-    () => evaluate(`document.body.innerText.includes('Completed')`),
+    () => evaluate(`document.querySelector('.scheduled-run.is-selected')?.innerText.includes('Session ended')`),
     15_000,
     "visible run result",
   );
@@ -463,7 +466,7 @@ try {
       assert.equal(tasks[0].schedule.minute,30);
       await evaluate(`document.querySelector('[data-nav="scheduled"]').click()`);
       await waitFor(() => evaluate(`document.body.innerText.includes('AI managed task')`),15000,"AI task appears on page");
-      await click("Edit task");
+      await openEditor("Edit task");
       assert.equal(await evaluate(`document.querySelector('button[aria-label="Time"]').textContent.trim()`),'Custom · 15:30');
       await screenshot('after-ai-custom-time.png');
       await fill('form input','AI managed task renamed');

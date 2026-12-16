@@ -15,6 +15,7 @@ export async function verifyScheduledModule({ task, invoke, evaluate, click, fil
       5000, "scheduled navigation follows the module switch");
   };
   await toggleModule(false);
+  await evaluate(`document.querySelector('[data-nav="home"]').click()`);
   await click("Search", "button", true);
   await fill(".search-input", "Scheduled");
   await waitFor(() => evaluate(`document.querySelector('.search-dialog')?.innerText.includes('Appearance')`),
