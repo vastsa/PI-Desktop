@@ -30,7 +30,7 @@ export function useSidebarFamilyPages<T extends Entry>({
 }: SidebarFamilyPagesInput<T>) {
   const projects = useMemo(() => entries.map(entry => ({ entry, collapsedProject: entry.meta.collapsed ?? collapsed[entry.key] ?? false,
     candidates: entry.sessions.filter(s => !pins.has(s.id)) })), [entries, pins, collapsed]);
-  const collaboration = useSidebarCollaborations(showRecent ? recent : null, showProjects ? projects : null);
+  const collaboration = useSidebarCollaborations(showRecent && !recentCollapsed ? recent : null, showProjects ? projects : null);
   // A folded section renders no rows, so its page — including the
   // collaboration projection over every recent session — is skipped rather
   // than computed and thrown away.

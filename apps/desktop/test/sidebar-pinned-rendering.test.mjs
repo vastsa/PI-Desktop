@@ -163,15 +163,9 @@ test("sidebar renders global pins once, outside project folding and history limi
       collapsedGroup,
       /class="sidebar-session-group-body project collapsed"[^>]*aria-hidden="true"/,
     );
-    // A folded group keeps its rows mounted inside a 0fr grid row, so the same
-    // element has to leave the tab order too: `aria-hidden` alone still lets a
-    // keyboard walk into invisible rows.
     assert.match(collapsedGroup, /inert=""/);
-    assert.match(
-      collapsedGroup,
-      /<div class="sidebar-session-group-clip"><div class="sidebar-session-group-list">/,
-    );
-    assert.deepEqual(rows(collapsedGroup), ["collapsed-pin"], "unpin returns to folded history");
+    assert.deepEqual(rows(collapsedGroup), [], "folded history has no mounted session rows");
+    assert.doesNotMatch(collapsedGroup, /sidebar-load-more|sidebar-session-empty/);
 
     // The same three layers carry an expanded group, which is neither hidden
     // from AT nor inert.

@@ -1,5 +1,24 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a completed Task and a stored checkpoint.
+- **Steps**: Open the delegate from the session context card. Its reply contains
+  `<summary>` and `<changes>` lines, a backtick-wrapped command with `<input.json>`
+  and `<output-directory>`, then a checked task. Replace the reply with deeply
+  nested raw HTML that exceeds the parser stack, then with valid bold Markdown.
+  Open the checkpoint containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and
+  `<source.wav>` followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a localized
+  notice without losing the task prompt or panel. Rich formatting returns on the
+  next source change. The checkpoint keeps the following text with no active media.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/session-context-user-path.test.mjs`
+  and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
+  `apps/desktop/test/markdown-void-elements.test.mjs`.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -2933,15 +2952,21 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: PI-Desktop is open on chat (empty home or a transcript)
   at a viewport wider than 760px. Reduced motion off.
 - **Steps**: 1) Confirm no divider is visible at rest. 2) Hover the left
-  content edge and confirm a short faint capsule, then the right edge. 3) Drag
-  the right handle outward and confirm both edges move, the composer matches,
-  and both capsules lengthen slightly while dragging. 4) Open the work panel or
-  expand the sidebar until the pane is narrower than the new preference; the band
-  compresses without a horizontal scroll. 5) Close the panel / collapse the
-  sidebar and confirm the preference returns. 6) Double-click a handle to
-  restore 760px. 7) Repeat with Arrow keys on a focused handle.
-- **Expected**: Default 760px. Drag floor 560px (or the pane if smaller).
-  User bubbles stay compact. Handles stay keyboard-accessible
+  content edge: confirm a dashed column track appears along the band edge with
+  a small three-dot grip capsule at its midpoint, then hover the right edge and
+  confirm the same treatment (distinct from the short seam capsule of the
+  sidebar / work-panel handles). 3) Drag the right handle outward and confirm
+  both edges move, the composer matches, the grip and track take the accent,
+  and a width hint pill appears on the dragged side only. 4) Open the work panel
+  or expand the sidebar until the pane is narrower than the new preference; the
+  band compresses without a horizontal scroll and the handles stay at least
+  24px inside the pane, never overlapping the seam handles. 5) Close the panel /
+  collapse the sidebar and confirm the preference returns. 6) Double-click a
+  handle to restore 760px. 7) Repeat with Arrow keys on a focused handle.
+- **Expected**: Default 760px. Drag floor 560px (or the pane minus the gutter if
+  smaller). The band is `min(pane - 2 × 24px gutter, preferred)`. Message
+  handles never share a hit zone with the sidebar / work-panel handles at any
+  pane width. User bubbles stay compact. Handles stay keyboard-accessible
   (`role="separator"`). Preference persists as `chatContentMaxWidth`.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`,
   ADR 0277, D439
@@ -5300,15 +5325,15 @@ Build two actual runtimes with identical configuration and different scratch dir
   TTFT, one-second TPS sampling and lifecycle clearing. Source checks remain
   in `composer-placeholder-context.test.mjs`.
 
-## E2E-CHAT-macos-scroll-cadisplaylink-and-anchor-caching: macOS ProMotion scrolling paces on CADisplayLink without per-scroll reflows
+## E2E-CHAT-macos-scroll-anchor-caching: macOS scrolling without per-scroll reflows
 
 - **Non-text rows**: Hold a tool-only or image-only row in view and scroll
   by one pixel in alternating directions. After initial row capture, verify
   text anchor capture skips viewport rectangle reads. Insert prose into the
   same row and check that scrolling can anchor it when it enters the viewport.
 - **Preconditions**: Running on macOS with an active multi-turn conversation exceeding viewport height, including collapsed activity groups (`hidden={!open}`).
-- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting Viz VSync callbacks, main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
-- **Expected**: macOS frames pace on `CADisplayLink`, steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
+- **Steps**: 1) Scroll continuously through the transcript on a 120Hz display while inspecting main-thread `Blink.ForcedStyleAndLayout.UpdateTime` events during unchanged-layout scroll frames, and GPU utilization (`IOAccelerator`). 2) Trigger a layout change above the reading viewport and verify anchor restoration still holds the visible text position.
+- **Expected**: Steady scrolling emits zero per-frame reading-anchor `getBoundingClientRect` / `Range` reflows while layout is unchanged, sustained GPU utilization stays well below 30%, and `.tool-activity-collapse[hidden]` resolves to `display: none`.
 - **Specs linked**: `docs/spec/03-runtime/07-process-model.md`, `docs/spec/04-ux/09-interaction-patterns.md`
 - **Acceptance criterion**: E (conversation scrolling and performance)
 - **Status**: Documented (covered by `chromium-switches.test.mjs`, `transcript-reading-anchor.test.mjs`, and `transcript-style.test.mjs`; Electron E2E harness not run in this checkout without installed dependencies)

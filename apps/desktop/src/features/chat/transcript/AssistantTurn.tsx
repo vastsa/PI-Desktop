@@ -13,7 +13,7 @@ import {
   type TranscriptEntry,
 } from "../../../lib/assistant-turns";
 import { sessionAllows } from "../../../lib/remote-session-safety";
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
 import { IconBranch, IconReview } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
@@ -240,9 +240,12 @@ export const AssistantTurn = memo(function AssistantTurn({
     () => complete ? getAssistantTurnContent(entry) : "",
     [complete, entry],
   );
-  const slotReply = useMemo(() => complete && actionMessage
+  const hasActions = useHasMessageEntries("assistantAction");
+  const hasExtras = useHasMessageEntries("entryExtra");
+  const hasAttachments = Boolean(actionMessage?.attachments?.length);
+  const slotReply = useMemo(() => complete && actionMessage && (hasActions || hasExtras)
     ? slotMessage("assistant", { ...actionMessage, content }) : undefined,
-  [complete, actionMessage, content]);
+  [complete, actionMessage, content, hasActions, hasExtras]);
   const streaming = isActive && summary.streaming;
   /*
     The turn owns the menu for its whole subtree, the answer rows it renders
@@ -294,7 +297,7 @@ export const AssistantTurn = memo(function AssistantTurn({
         />
         {/* Mounted with the reply slots, so a streaming turn never grows it;
             plugin entry extras stay beneath it. */}
-        {slotReply ? <TurnChangesCard tools={tools} /> : null}
+        {complete && actionMessage ? <TurnChangesCard tools={tools} /> : null}
         {!isActive && metaMessage ? (
           <MessageMeta
             modelId={modelId}
@@ -308,7 +311,7 @@ export const AssistantTurn = memo(function AssistantTurn({
         {complete && actionMessage ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={actionMessage.createdAt} />
-            <ActionSlotSide slot="assistantAction" side="left" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="left" message={slotReply} hasAttachments={hasAttachments} />}
             <CopyButton text={content} label={t("chat.copy")} />
             {canEditMessages ? <TooltipButton
               className="copy-btn icon"
@@ -326,10 +329,10 @@ export const AssistantTurn = memo(function AssistantTurn({
             >
               <IconReview size={13} />
             </TooltipButton> : null}
-            <ActionSlotSide slot="assistantAction" side="right" message={slotReply} />
+            {hasActions && <ActionSlotSide slot="assistantAction" side="right" message={slotReply} hasAttachments={hasAttachments} />}
           </div>
         ) : null}
-        {slotReply ? <EntryExtraStack message={slotReply} /> : null}
+        {hasExtras && slotReply ? <EntryExtraStack message={slotReply} hasAttachments={hasAttachments} /> : null}
       </div>
     </div>
   );

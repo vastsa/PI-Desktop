@@ -6,6 +6,7 @@ export const ptBREntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Passe o cursor sobre o uso da resposta para ver cache, saída e chamadas ao modelo. O painel de contexto permite comparar a última solicitação, a rodada e a sessão.",
+      "Em Configurações → Comportamento, arquive sessões automaticamente após 7, 14 ou 30 dias de inatividade. A barra lateral também fica mais ágil com muitas sessões.",
       "Se a janela travar, escolha “Recarregar interface” no aviso ou no menu da bandeja do sistema sem interromper as tarefas em andamento.",
       "A revisão local realça a sintaxe do código nos diffs registrados e acompanha o tema claro ou escuro.",
       "O Computer use agora funciona no Windows por meio do UI Automation e recorre a entradas reais de mouse e teclado quando um controle não oferece uma ação de acessibilidade.",
@@ -22,6 +23,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "O runtime do Pi foi atualizado para a 1.10.0: mais erros temporários do provedor são repetidos automaticamente, e os modelos de imagem do OpenRouter usam o endpoint em que cada um é servido.",
       "Escolha GPT-6.3 Astra nas contas da API da OpenAI e do ChatGPT que oferecem o modelo.",
       "Scripts do Codemode podem usar api() para consultar as ferramentas e os argumentos disponíveis na sessão atual.",
+      "Os plugins podem exibir controles simples no chat sem carregar código de interface próprio e carregar componentes mais complexos só quando necessário.",
     ],
   },
   {

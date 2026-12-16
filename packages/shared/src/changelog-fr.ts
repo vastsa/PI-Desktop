@@ -6,6 +6,7 @@ export const frEntries: ChangelogEntry[] = [
     date: "2026-12-03",
     highlights: [
       "Survolez la consommation d’une réponse pour voir le cache, la sortie et les appels au modèle. Le panneau de contexte compare la dernière requête, le tour et la session.",
+      "Dans Paramètres → Comportement, archivez automatiquement les sessions après 7, 14 ou 30 jours d’inactivité. Les longues listes de la barre latérale se mettent à jour plus efficacement.",
       "Si la fenêtre se fige, choisissez « Recharger l’interface » dans la boîte de dialogue ou le menu de la zone de notification sans interrompre les tâches en cours.",
       "La vue de révision locale colore la syntaxe du code dans les diff enregistrés et suit le thème clair ou sombre.",
       "Computer use fonctionne désormais sous Windows via UI Automation et bascule sur de vraies saisies souris et clavier lorsqu’un contrôle ne propose aucune action d’accessibilité.",
@@ -22,6 +23,7 @@ export const frEntries: ChangelogEntry[] = [
       "Le runtime Pi passe à la version 1.10.0 : davantage d’erreurs temporaires des fournisseurs sont réessayées automatiquement, et les modèles d’image OpenRouter utilisent le point de terminaison sur lequel chacun est servi.",
       "Choisissez GPT-6.3 Astra dans les comptes de l’API OpenAI et de ChatGPT qui le proposent.",
       "Les scripts Codemode peuvent utiliser api() pour consulter les outils et les arguments disponibles dans la session en cours.",
+      "Les extensions peuvent afficher des commandes simples dans la conversation sans charger leur propre code d’interface, et charger les composants plus complexes à la demande.",
     ],
   },
   {

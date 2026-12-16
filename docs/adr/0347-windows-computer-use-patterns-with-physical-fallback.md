@@ -63,7 +63,7 @@ the two happened on every dispatch.
    `Dispatched::AccessibilityAction` and move nothing.
 2. **Physical input is the fallback, and it is recorded.** A `Click` whose element offers
    neither invoke nor legacy default action falls back to a real left click at the
-   element's clickable point. `RightClick` and `DoubleClick` go straight to real input,
+   element's clickable point. `RightClick`, `DoubleClick` and `LongPress` go straight to real input,
    because no pattern expresses them. `PressKeys` is delivered as real key events to the
    granted window. Every one of these reports `Dispatched::PhysicalInput`, a distinct value
    in the cross-process contract, so a review of what happened can always tell "the control
@@ -110,9 +110,26 @@ the two happened on every dispatch.
     whatever that position covered — so the failure is a refusal rather than a
     silently misdirected input.
 
+## Amendment: bounded left-button holds (2026-12-16)
+
+A slow response to a click says nothing about how long the button was down.
+Windows therefore offers `long_press` as a distinct operation on enabled,
+bounded, non-password controls. The alternative, separate down and up actions,
+could strand a pressed button across model turns, a failed request, or Stop.
+The host owns the whole gesture instead: one physical down, a fixed 650 ms
+hold and a guarded release. There is no model-controlled duration or button.
+
+The successful down consumes one input even if the hold is interrupted. A
+pending hold excludes another action, grant creation or window rebind, but
+does not hold the application mutex while waiting. Stop cancels it, and a
+dropped request still attempts release. Only completion after release is
+reported as success. The outer `Computer` arguments and stored data are
+unchanged. A backend that does not advertise `long_press` cannot be asked
+to emulate one by delaying a click.
+
 ## Consequences
 
-- Windows now delivers the same action set as the other platforms. What remains partial is
+- Windows additionally offers the bounded hold. What remains partial is
   the *mechanism* mix, and the backend declares it: `fidelity: partial`, a `windows-uia`
   backend, and a `Dispatched` value per action.
 - ADR 0342 §10's "the pointer never warps" no longer holds unconditionally on Windows. It is

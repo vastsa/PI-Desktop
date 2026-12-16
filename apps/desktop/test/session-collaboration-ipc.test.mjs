@@ -102,6 +102,7 @@ function rendererApi(invoke) {
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./plan-history": load("../src/lib/plan-history.ts", {}),
     "./plugin-view-api": load("../src/lib/plugin-view-api.ts", { "@pi-desktop/shared": shared }),
     "./remote-ipc-safety": load("../src/lib/remote-ipc-safety.ts", {
@@ -109,6 +110,7 @@ function rendererApi(invoke) {
       i18next: { default: i18n },
     }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
+    "./session-auto-archive.ts": load("../src/lib/session-auto-archive.ts", {}),
     // Pure resolver for the recent-session preferences: no IPC surface.
     "./sidebar-recent-sessions-settings.ts": load(
       "../src/lib/sidebar-recent-sessions-settings.ts",

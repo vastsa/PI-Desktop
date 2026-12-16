@@ -1739,8 +1739,19 @@ by an inner box with `min-height: 0`, never faded — opacity stays 1 for the wh
 fold — and the 2px / 7px inset lives on the list inside that clip, so it travels
 with the rows instead of holding the closed row open. Under
 `prefers-reduced-motion: reduce` the fold keeps both endpoints and runs in a
-near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
-`inert`, so they leave the tab order as well as the accessibility tree.
+near-zero duration. Local and remote project bodies become `aria-hidden` and
+`inert` at the start of a fold. Keep children only for the running transition,
+then unmount them. Initially folded groups and folds without motion have no
+rows. Expanding or reversing restores the rows before the first open frame;
+an obsolete transition must not unmount them.
+
+Memoized session rows receive scalar display state and use current action
+handlers. A catalog refresh reuses unchanged summaries by ID, including nested
+fields and sidebar flags, and keeps the array when order and contents match.
+Recent and project occurrences remain independent. While eligible rows are
+visible, read collaboration data on activation, plugin changes, collaboration
+events and worker settlement, not every session refresh. Filter the snapshot
+by current eligibility.
 
 ### 6.3 States
 
@@ -2096,14 +2107,20 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (D439 / ADR 0277). Assistant, tool, decision, and structured assistant-error
   rows follow the band; error cards fill their message column without a second
   fixed width cap. User plates stay `min(82%, 600px)`.
-- The live band is `min(available pane, preferred)`. Collapsing the sidebar
-  no longer tightens a 640px ceiling; the outer pane stays fluid and the
-  width transition follows the sidebar dock.
-- Dual 12px handles sit on the band edges: invisible at rest; hover/focus
-  reveals a short 2×40px capsule mixed from `--ds-text-primary` (18% dark /
-  12% light). Dragging lengthens it to 56px at a slightly stronger mix.
-  Double-click resets to 760px. Arrow keys step the width; Home restores the
-  default; End fills the pane.
+- The live band is `min(pane - 2 × 24px gutter, preferred)`. Collapsing the
+  sidebar no longer tightens a 640px ceiling; the outer pane stays fluid and
+  the width transition follows the sidebar dock. The gutter is the shared
+  `CHAT_CONTENT_WIDTH_GUTTER` (24px), published as
+  `--chat-width-handle-gutter`, so the transcript, home stack, settle band and
+  handles all stop short of the pane seams.
+- Dual 16px hit-area handles sit on the band edges, always at least 24px inside
+  the pane so they never overlap the sidebar / work-panel seam handles.
+  Invisible at rest; hover or focus reveals a full-height dashed column track
+  with a small three-dot grip capsule (2px dots, 2px gap) riding on it, cut from
+  the track by a ring of `--ds-bg-primary`. Dragging fills the grip and track
+  with `--ds-accent`, inverts the dots, and shows a width hint pill on the
+  dragged side only. Double-click resets to 760px. Arrow keys step the width;
+  Home restores the default; End fills the pane.
 
 - User: right-aligned, theme-neutral soft plate (`color-mix` on primary ink,
   never a fixed accent tint), borderless, `radius-lg-plus` with a tighter
@@ -2515,11 +2532,20 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   changing literal code/escaped markers; shared by splitting and rendering),
   `remark-math` + `rehype-katex` (inline `$…$` or `\(…\)`, display `$$…$$`
   or `\[…\]`). Raw HTML is
-  parsed by `rehype-raw` and immediately constrained by the extended
+  parsed by `rehype-raw`, normalized as described below and constrained by the extended
   `rehype-sanitize` default schema; only the renderer-owned audio/video/source
   additions and the `math-inline`/`math-display` classes on `code` (which keep
   TeX `\[…\]` in display layout) are admitted. KaTeX's Vite-inlined WOFF2 fonts
   are allowed by the renderer's `font-src 'self' data:` CSP directive.
+- **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
+  or `<video#file>` is not a native control or media element. Recover the name
+  from its parser offset, preserve bare placeholders as text, and move any
+  children of actual HTML void elements immediately after them, in order.
+  All resulting nodes still pass through the same sanitizer. Real GFM task
+  checkboxes remain disabled and retain their checked state. If parsing or
+  rendering still throws, only that Markdown instance shows a localized notice
+  and the full, inert source with its original offsets. A changed source retries
+  rich rendering without remounting healthy messages on each streaming update.
 - **Copying a formula (D619)**: a selection that covers rendered math reaches
   the clipboard as the TeX it was written in — `$…$` inline, `$$…$$` on its own
   lines, each run widened past any run inside the formula the way a code span's
@@ -3341,6 +3367,15 @@ reasoning-level control.
 
 ### 11.3 Layout
 
+- Session-retained suggestions show the selected candidate in the empty
+  placeholder. Optional previous / accept / next and independent regenerate
+  actions use the existing left `composerControl` slot, never a second inline
+  button row. The navigation buttons use labeled up/down chevron icons.
+  A single candidate hides the arrows. Accept fills the draft
+  without sending. Switching away and back restores an unhandled selection.
+- When a `composerControl` slot is mounted and the two toolbar groups cannot
+  fit side by side, move the right group to a trailing-aligned second line
+  rather than clipping individual controls. Without slots the layout is unchanged.
 - Height: compact one-line shell by default; textarea auto-grows through seven
   visible lines, then the textarea scrolls internally
 - Workspace context: no project, Local, or branch rail is rendered or

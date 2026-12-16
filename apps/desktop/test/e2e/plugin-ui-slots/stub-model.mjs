@@ -58,7 +58,7 @@ function reply(payload) {
 }
 
 /** Starts the stub on a loopback port; resolves with its port and a closer. */
-export async function startStubModel() {
+export async function startStubModel(respond = reply) {
   let counter = 0;
   const server = createServer((req, res) => {
     let body = "";
@@ -73,7 +73,7 @@ export async function startStubModel() {
       const id = `chatcmpl-${++counter}`;
       const base = { id, object: "chat.completion.chunk", created: 1, model: payload.model };
       const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
-      const answer = reply(payload);
+      const answer = respond(payload);
       const delta = answer.call
         ? {
             role: "assistant",

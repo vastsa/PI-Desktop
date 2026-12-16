@@ -398,10 +398,18 @@ as binary content.
   native path spelling. In a temporary session, that same scratch directory is
   the session workspace root, so relative Read/Glob/Grep/Write/Edit/Bash paths
   work there without inheriting a project.
-- **Containment.** `resolve_tool_path` tries the workspace root first, then
-  the scratch root, applying the identical two-layer defense (lexical `..`
-  normalization + canonicalized-ancestor symlink check) to each. A symlink
-  planted inside scratch cannot reach the workspace or anywhere else.
+- **Containment.** `resolve_tool_path` checks an absolute path claimed by a
+  contained root before the workspace, applying lexical `..` normalization
+  and canonicalized-ancestor checks. A symlink planted inside scratch cannot
+  reach the workspace or anywhere else.
+- **Scoped delegation.** A local project `Task` may name an absolute scratch
+  file or directory in `scope.write` ([ADR 0349](../../adr/0349-explicit-delegated-scratch-writes.md)).
+  Workspace entries do not grant scratch access. A permitted creation can
+  initialize the host-owned base and session directories, but not missing
+  intermediate parents outside the grant. For example, authorize the `reports`
+  directory to create `reports/out.md` when `reports` does not exist. An
+  exact file grant is enough if its parent is the session root or already
+  exists. A scoped `MV` requires both paths in scope and in the same root.
 - **Permissions.** `Write`/`Edit` whose `path` is lexically inside the
   session's scratch root auto-allow without a permission card — they cannot
   touch the project. The lexical check only skips the prompt; execution still

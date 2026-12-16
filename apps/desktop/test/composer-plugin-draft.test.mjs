@@ -92,16 +92,16 @@ test("the signature follows the draft, its key and its own references only", () 
   const file = hostChip("a.ts");
   const base = draftOf(`x${file.token}`, [file]);
   const signature = draftSignature(base);
-  assert.equal(draftSignature(null), "");
-  assert.equal(draftSignature({ ...base, references: [...base.references, hostChip("b", "s2")] }), signature);
-  assert.notEqual(draftSignature({ ...base, text: `y${file.token}` }), signature);
-  assert.notEqual(draftSignature({ ...base, draftKey: "session:s9" }), signature);
-  assert.notEqual(draftSignature({ ...base, references: [{ ...file, name: "renamed" }] }), signature);
-  assert.notEqual(draftSignature({ ...base, references: [file, image("p.png")] }), signature);
+  assert.deepEqual(draftSignature(draftOf("x", [])), draftSignature(draftOf("x", [hostChip("b", "s2")])));
+  assert.deepEqual(draftSignature({ ...base, references: [...base.references, hostChip("b", "s2")] }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, text: `y${file.token}` }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, draftKey: "session:s9" }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, references: [{ ...file, name: "renamed" }] }), signature);
+  assert.notDeepEqual(draftSignature({ ...base, references: [file, image("p.png")] }), signature);
   const folded = fold(1);
   const withFold = draftOf(`x${folded.token}`, [folded]);
   const joined = { ...folded, plugin: { ...folded.plugin, count: 2 } };
-  assert.notEqual(draftSignature({ ...withFold, references: [joined] }), draftSignature(withFold));
+  assert.notDeepEqual(draftSignature({ ...withFold, references: [joined] }), draftSignature(withFold));
 });
 
 test("a replacement moves chips by id, adds the caller's marks and keeps the rest", () => {
@@ -218,6 +218,23 @@ function quietBridge() {
   const warnings = [];
   return { bridge: new ComposerDraftBridge((...args) => warnings.push(args)), warnings };
 }
+
+test("idle drafts skip editor reads and an observed ABA change still invalidates a write", () => {
+  const { bridge } = quietBridge();
+  const composer = fakeComposer({ text: "before" });
+  let reads = 0;
+  const read = composer.handle.read;
+  composer.handle.read = () => { reads++; return read(); };
+  bridge.register(composer.handle);
+  bridge.publish(composer.handle);
+  assert.equal(reads, 0);
+  const before = bridge.readDraft(SELF);
+  composer.state.text = "other";
+  bridge.publish(composer.handle);
+  composer.state.text = "before";
+  bridge.publish(composer.handle);
+  assert.throws(() => bridge.replaceDraft(SELF, { expectedGeneration: before.generation, text: "late" }, true), refused("PLUGIN_DRAFT_STALE"));
+});
 
 test("the generation moves with every change of the live draft, switches included", () => {
   const { bridge } = quietBridge();

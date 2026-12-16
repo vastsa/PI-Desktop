@@ -441,9 +441,28 @@ async function reviewAndDelegate() {
   await until(() => first('.review-history-file.open [data-snapshot-id="snap-2"]'), "Review expanded the latest round's snapshots");
   const focus = currentReviewFocusRequest();
   check(surface() === card && focus?.sessionId === demo && focus.snapshotIds.join(",") === "snap-1,snap-2" && !first('[data-snapshot-id="snap-5"]'), "A file opens the owning session's recorded changes, not an older round");
+  const command = "node scripts/pi-ui-demo.mjs <input.json> <output-directory> [--html-only] [--browser <path>]";
+  const report = ["<summary>Done</summary>", "<changes>", `\`${command}\``, "</changes>", "", "- [x] verified"].join("\n");
+  const showReply = (content: string) => flushSync(() => useAppStore.setState({
+    messages: demoMessages.map(message => message === delegateReply ? { ...message, content } : message),
+  }));
+  showReply(report);
   press(delegateRows().find(row => row.textContent?.includes("reviewer")));
   await until(() => first(".subagent-transcript-tab")?.textContent?.includes("Check index ordering"), "A delegate row opens its transcript");
   check(surface() === card && !dialog() && useAppStore.getState().activeWorkPanelTabId === "subagent:worker-1", "A delegate opens in the panel without dismissing the card");
+  const tab = first(".subagent-transcript-tab")!;
+  check(tab.textContent?.includes(command) && tab.querySelector("summary"), "The delegate's raw HTML report keeps the command readable");
+  check(tab.querySelectorAll("input").length === 1 && tab.querySelector('input[type="checkbox"]:checked:disabled'), "Only the real task renders a checkbox");
+  const deep = `<changes>\n${"<b>".repeat(10_000)}still readable`;
+  showReply(deep);
+  await until(() => tab.querySelector("pre")?.textContent === deep, "A parser failure shows the original source as inert text");
+  const fallback = tab.querySelector("pre")!.parentElement!;
+  check(fallback.querySelector('[role="status"]')?.textContent === en.chat.markdownRenderFailed &&
+    fallback.dataset.sourceStart === "0" && fallback.dataset.sourceEnd === String(deep.length), "The fallback explains the failure and retains the full source range");
+  check(tab.isConnected && tab.textContent?.includes("Check index ordering") && surface() === card, "The panel and neighboring content survive a bad reply");
+  showReply("**Recovered**");
+  await until(() => tab.querySelector("strong")?.textContent === "Recovered", "The same reply recovers rich text after a source change");
+  showReply(delegateReply.content);
   dockClose(); check(surface() === card, "Closing the work panel also leaves the card open");
   press(trigger()); check(!cardOpen() && retainedSurface()?.hidden, "Explicitly collapse before the narrow keyboard test");
 }
