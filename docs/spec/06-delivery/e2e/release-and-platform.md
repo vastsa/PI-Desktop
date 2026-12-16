@@ -17,6 +17,11 @@
   stage that only lists changes. Send a long Markdown report with headings,
   bullets, inline code, a mention and an image, then exceed one comment.
   Interrupt publication after two parts and retry with a shorter review.
+  Replay a large change like #2732. Use scoped searches and short line
+  windows. With a local provider fixture, keep requesting tools until the
+  budget closes, then return a final answer. Simulate a stalled provider,
+  a truncated response and a run with no valid reports. Retry a failed job
+  on the same head, then change the base or workflow run ID.
   Replay the subscription-only changes in #2953 and the Code font addition
   in Appearance. Add adjacent rows below the fold, then try a hidden row,
   an unsupported dialog, identical captures and artifacts for an older base.
@@ -50,6 +55,12 @@
   Markdown without active images, mentions or leaked event data. Long reports
   survive synthesis and fallback; oversized comments continue in order.
   A shorter retry leaves no stale parts and preserves other authors and heads.
+  At the exploration boundary, the next model request has no tools and can
+  still submit Markdown. A budget-limited report is marked as such. A timed
+  out stage preserves only known usage and reports the reason, not a clean
+  verdict. No reports means no synthesis call. A successful same-run retry
+  reuses the other reports and updates the partial comment in place; another
+  run or a changed base cannot overwrite it.
   Check the four parallel reports and AI summary, simulate one failed review
   and missing usage, and verify a single comment with a measured subtotal.
   #2953 produces no capture jobs, UI section or demo usage. For Code font,

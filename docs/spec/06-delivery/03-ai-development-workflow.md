@@ -753,12 +753,26 @@ The checkout that supplies the model configuration is always trusted.
   implementations, unchanged callers, tests and specs. A report without a
   successful file read is unavailable, not a clean review. The documentation
   report supplies usage context separately from findings when available.
-  A tool-free fifth call uses only the reports to produce one advisory
+  Scoped searches and numbered read windows support targeted verification;
+  an inspector should stop as soon as the main risks have been checked.
+  The gate classifies up to 10 files and 500 changed lines as small, up to
+  60 files and 4,000 changed lines as medium, and larger changes as large.
+  Allow 16/32/64 exploration turns respectively, half for documentation.
+  At a turn boundary reaching that limit, three times as many tool calls,
+  or 40 minutes, remove the tools and request a final report with gaps.
+  The action has two extra turns as a backstop and a 50-minute step limit
+  inside a 60-minute job. These are ceilings, not response length targets.
+  A tool-free fifth call uses only the available reports to produce one advisory
   review per PR head. Each text report
   follows the same language rule so the summary can retain the second
   language without receiving raw PR text. If synthesis fails, the available
-  reports appear together. A failed stage is identified in the comment and
-  fails the run. Fixed review notices and usage labels use Chinese for
+  reports appear together. Skip synthesis if no inspection produced evidence.
+  Distinguish a budget-limited final report from a failed stage. Identify
+  failures in the comment and fail the affected job. While the one-day input
+  and successful reports remain available, **Re-run failed jobs** can reuse
+  them. Only a completed retry from the same workflow run, PR head and base
+  may replace its partial comment, after the usual CI recheck. An incomplete
+  retry preserves that comment. Fixed review notices and usage labels use Chinese for
   Chinese posts and English otherwise. The publisher rechecks the head, base, CI and
   prior comments. Review jobs never check out or execute PR code. Render
   the final assistant Markdown, not tool output, thinking or a code block.
@@ -771,7 +785,10 @@ The checkout that supplies the model configuration is always trusted.
 - The report shows measured per-stage token usage and totals for this review,
   including synthesis. UI comparisons do not use a model. Cache reads and writes are shown
   separately and already included in total tokens. Missing usage produces a
-  known subtotal. Separate mentions and triage have their own run accounting.
+  known subtotal. Checkpoint only aggregate turns, calls, budget status and
+  measured usage, never intermediate prose or raw events. Prefer the action's
+  final usage over the checkpoint; a recovered subtotal is marked incomplete.
+  Separate mentions and triage have their own run accounting.
 - `scripts/pi-ui-paths.cjs` selects candidate controls from changed patch
   lines, not PR prose or renderer paths alone. Subscription-only edits such
   as #2953 do not request UI evidence. For a supported control, read-only PR
@@ -808,6 +825,7 @@ scripts/pi-mention-evidence.cjs   bounded Node test log observations
 .github/workflows/pi-pr-review.yml   automatic review of green PRs
 scripts/pi-pr-review.cjs          PR resolution, CI gate, prompt and comment
 scripts/pi-review-repository.mjs  restricted head/base Git object queries
+scripts/pi-review-budget.mjs      inspection limits and safe turn checkpoints
 scripts/pi-review-report.cjs      per-dimension evidence and Markdown output
 .github/workflows/pi-triage.yml   configuration validation and live triage
 scripts/pi-triage.cjs             manual write authorization and target check
