@@ -911,7 +911,8 @@ model):
 - Inner scroller (`.home-scroll`) is the only vertical overflow surface for
   the hero and optional checklist
 - Stack (`.home-stack-inner`) uses content width
-  **`min(100%, var(--chat-content-max-width))`** (default 760px, D439),
+  **`min(calc(100% - 2 * var(--chat-width-handle-gutter, 24px)), var(--chat-content-max-width))`**
+  (default 760px, 24px gutter per side, D439),
   with **`gap: 16px`** (workstation ceiling), and auto margins to center the
   column when the viewport is tall
 - The content order is **hero → optional onboarding checklist**. Task entry

@@ -107,12 +107,18 @@ test("a collapsed sidebar keeps the preferred chat band and only changes motion"
 
   const threadContentBlock =
     globalStyles.match(/^\.thread-content\s*\{[\s\S]*?\}/m)?.[0] ?? "";
-  assert.match(threadContentBlock, /width:\s*min\(100%,\s*var\(--chat-content-max-width\)\)/);
+  assert.match(
+    threadContentBlock,
+    /width:\s*min\(\s*calc\(100% - 2 \* var\(--chat-width-handle-gutter, 24px\)\),\s*var\(--chat-content-max-width\)\s*\)/,
+  );
   assert.match(threadContentBlock, /transition:\s*width var\(--chat-width-transition\)/);
 
   const homeStackBlock =
     globalStyles.match(/^\.home-stack-inner\s*\{[\s\S]*?\}/m)?.[0] ?? "";
-  assert.match(homeStackBlock, /width:\s*min\(100%,\s*var\(--chat-composer-max-width\)\)/);
+  assert.match(
+    homeStackBlock,
+    /width:\s*min\(\s*calc\(100% - 2 \* var\(--chat-width-handle-gutter, 24px\)\),\s*var\(--chat-composer-max-width\)\s*\)/,
+  );
   assert.match(homeStackBlock, /transition:\s*width var\(--chat-width-transition\)/);
 
   const composerBlock =
