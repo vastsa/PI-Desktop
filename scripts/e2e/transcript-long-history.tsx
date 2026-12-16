@@ -119,6 +119,7 @@ type HistoryScenario = {
     host: HTMLElement;
     select(item: FixtureSession): Promise<void>;
     stream(item: FixtureSession, text: string): Promise<void>;
+    waitForTail(item: FixtureSession, text: string): Promise<void>;
     delta(item: FixtureSession, text: string): void;
     settled(): Promise<void>;
   }): Promise<unknown>;
@@ -227,7 +228,7 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     for (const item of sessions) useAppStore.setState({ activeSessionId: item.summary.id, messages: item.messages });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Surface sessions={sessions} errors={errors} /></I18nextProvider>));
     await settled();
-    if (scenario) return await scenario.run({ host, select, stream, delta, settled });
+    if (scenario) return await scenario.run({ host, select, stream, waitForTail, delta, settled });
 
     for (const item of sessions) {
       await select(item);
