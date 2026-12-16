@@ -4,7 +4,7 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import {
-  addUsage,
+  summarizeMessageUsage,
   hostedSearchRounds,
   withoutReasoningReplayPlaceholder,
 } from "@pi-desktop/shared";
@@ -586,10 +586,5 @@ export { getAssistantTurnContent as assistantTurnContent } from "./transcript-su
 export function assistantTurnUsage(
   entry: AssistantTurnEntry,
 ): MessageUsage | undefined {
-  const usages = assistantTurnMessages(entry).flatMap((message) =>
-    message.usage ? [message.usage] : [],
-  );
-  if (usages.length === 0) return undefined;
-
-  return usages.reduce<MessageUsage | undefined>((total, usage) => addUsage(total, usage), undefined);
+  return summarizeMessageUsage(assistantTurnMessages(entry));
 }

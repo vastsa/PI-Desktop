@@ -5,6 +5,7 @@ export const ptBREntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Passe o cursor sobre o uso da resposta para ver cache, saída e chamadas ao modelo. O painel de contexto permite comparar a última solicitação, a rodada e a sessão.",
       "Em Configurações → Comportamento, arquive sessões automaticamente após 7, 14 ou 30 dias de inatividade. A barra lateral também fica mais ágil com muitas sessões.",
       "Se a janela travar, escolha “Recarregar interface” no aviso ou no menu da bandeja do sistema sem interromper as tarefas em andamento.",
       "A revisão local realça a sintaxe do código nos diffs registrados e acompanha o tema claro ou escuro.",

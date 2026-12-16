@@ -172,6 +172,7 @@ export function MessageMeta({
   const throughput = calculateTokenRate(
     responseOutputTokens ?? usage?.outputTokens ?? 0,
     responseDurationMs,
+    responseOutputEstimated ? undefined : usage,
   );
   // Completed turns with usage replace the legacy estimated-throughput chip
   // with the full turn capsule; only usage-less turns keep the estimate.

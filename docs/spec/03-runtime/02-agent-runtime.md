@@ -707,6 +707,12 @@ history replay and operation deduplication. Missing or invalid cache counts
 remain absent, so consumers can distinguish a known zero from unavailable
 usage. Previously stored missing fields are not backfilled as zero.
 
+The physical stream observer measures elapsed monotonic time from dispatch to
+the terminal message. Only a nonempty text or thinking delta establishes first
+token latency; starting a response, tool arguments and completion alone do not.
+The final provider stop reason is retained on that request's usage. Iteration
+and `result()` must not report twice or re-time a completed request.
+
 The calibration still measures the two errors separately — per-character bias
 as a scale-free ratio over the guessed tail, and an unanchored residual as a
 ratio only for observations taken at a comparable scale (0.5×–2× of the

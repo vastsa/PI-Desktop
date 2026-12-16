@@ -5,6 +5,7 @@ export const frEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Survolez la consommation d’une réponse pour voir le cache, la sortie et les appels au modèle. Le panneau de contexte compare la dernière requête, le tour et la session.",
       "Dans Paramètres → Comportement, archivez automatiquement les sessions après 7, 14 ou 30 jours d’inactivité. Les longues listes de la barre latérale se mettent à jour plus efficacement.",
       "Si la fenêtre se fige, choisissez « Recharger l’interface » dans la boîte de dialogue ou le menu de la zone de notification sans interrompre les tâches en cours.",
       "La vue de révision locale colore la syntaxe du code dans les diff enregistrés et suit le thème clair ou sombre.",
