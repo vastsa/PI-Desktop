@@ -5,6 +5,7 @@ import { ignoreBrokenStdio } from "./logger";
 import { hasGpuFallbackMarker } from "./renderer-crash-loop";
 import { installMainProcessErrorHandlers } from "./main-process-errors";
 import { applyPlatformChromiumSwitches } from "./chromium-switches";
+import { installedDistribution } from "./login-startup";
 
 // Complete identity and locking synchronously, before the ready promise or any writer.
 ignoreBrokenStdio();
@@ -25,6 +26,10 @@ if (process.platform === "win32") {
   }
 }
 export const singleInstanceRequired = !process.env.PI_DESKTOP_DATA_DIR;
+// Capture the original profile before main publishes its data path to children.
+export const supportsLoginStartup = process.platform === "win32" && !isDevelopmentBuild &&
+  singleInstanceRequired && !app.commandLine.hasSwitch("user-data-dir") &&
+  !process.env.PORTABLE_EXECUTABLE_FILE && installedDistribution(app);
 export const hasSingleInstanceLock = singleInstanceRequired ? app.requestSingleInstanceLock() : true;
 export const defaultDataDir = desktopDataDir(isDevelopmentBuild);
 if (!hasSingleInstanceLock) app.quit();

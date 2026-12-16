@@ -3,9 +3,7 @@ use chrono::{Datelike, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 
 /// Elapsed minutes between runs of an `interval` task: five minutes to 24
-/// hours. The floor keeps an occurrence from being skipped the moment it is
-/// admitted, because the host polls every 30 s and drops one more than 90 s
-/// late. Mirrored by `SCHEDULED_INTERVAL_MINUTES` in the renderer.
+/// hours. Mirrored by `SCHEDULED_INTERVAL_MINUTES` in the renderer.
 pub const INTERVAL_MIN_MINUTES: u32 = 5;
 pub const INTERVAL_MAX_MINUTES: u32 = 1440;
 

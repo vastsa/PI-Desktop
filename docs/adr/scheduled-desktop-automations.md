@@ -43,13 +43,19 @@ conversation cannot retarget tasks, and list stays read-only.
 
 ## Consequences
 
-- The app must keep running: a due occurrence more than ninety seconds late is
-  skipped rather than replayed in a burst, and an active run suppresses an
-  overlapping occurrence.
+- The app must be running to execute tasks. A saved deadline survives restart.
+  At the next poll, each enabled overdue task is admitted once, regardless of
+  downtime. Admission schedules the next future occurrence from the current
+  time. Running tasks suppress overlapping occurrences. Interrupted runs are
+  never replayed just because the app restarted.
 - Daily and weekly times follow the host timezone and weekly schedules need a
   nonempty unique weekday selection, while hourly tasks wait one elapsed hour after
-  saving, enabling, startup, or the previous admission.
-- No cloud execution, OS service, arbitrary cron, or sub-hourly interval is added.
+  saving, enabling, or the previous admission.
+- Windows users can opt into launch at sign-in in System settings. The installed
+  app registers its own executable for the current user, optionally starting in
+  the tray. Manual launches remain visible. Missing tray support falls back to
+  a visible window. Development, portable and isolated profiles do not register.
+- No cloud execution or OS service is added.
 
 ## Alternatives
 

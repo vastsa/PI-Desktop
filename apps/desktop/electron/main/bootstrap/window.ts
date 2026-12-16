@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getModuleDirectory } from "../module-path";
+import { startHidden } from "../login-startup";
 import { lockRendererNavigation, rendererEntryUrl } from "../renderer-access";
 import { createWindowRendererCrashLoopFallback } from "./renderer-crash-loop-window";
 import {
@@ -149,6 +150,8 @@ export type WindowLifecycleDependencies = {
   pluginViews: PluginViewHost;
   logger: Pick<Logger, "app">;
 };
+
+let initialLaunch = true;
 
 export async function createWindow({
   state: windowState,
@@ -1216,6 +1219,10 @@ export async function createWindow({
 
   window.once("ready-to-show", () => {
     if (!isLiveWindow()) return;
+    const loginTray = initialLaunch && startHidden(process.platform, process.argv,
+      !!windowState.tray && !windowState.tray.isDestroyed());
+    initialLaunch = false;
+    if (loginTray && !window.isVisible()) return;
     // Capture runs need the deterministic Codex footprint; normal launches
     // must respect restored user bounds and only fix real shelf states.
     ensureStableBounds(process.env.PI_DESKTOP_CAPTURE === "1");

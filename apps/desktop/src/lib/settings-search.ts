@@ -384,6 +384,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.keepAwakeWhileRunningDesc",
       "settings.preventScreenSleep",
       "settings.preventScreenSleepDesc",
+      "settings.loginTitle",
+      "settings.loginTray",
       "settings.closeBehaviorTitle",
       "settings.closeBehaviorTray",
       "settings.closeBehaviorQuit",

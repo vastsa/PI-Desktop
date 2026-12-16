@@ -20,4 +20,17 @@
       ${EndIf}
     !endif
   !macroend
+!else
+  !macro customUnInstall
+    ; Keep login settings across updates and leave other installations alone.
+    ${IfNot} ${isUpdated}
+      Push $0
+      ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+      ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
+      ${OrIf} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --pi-login-tray'
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+      ${EndIf}
+      Pop $0
+    ${EndIf}
+  !macroend
 !endif

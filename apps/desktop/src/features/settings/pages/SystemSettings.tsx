@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { SettingsToggle } from "../../../components/ui";
 import { NetworkProxySection } from "../../../components/settings/NetworkProxySection";
 import { LanWebUiSection } from "../../lan-webui/LanWebUiSection";
-import { CloseBehaviorSection } from "../developer-sections";
+import { CloseBehaviorSection, LoginStartupSection } from "../developer-sections";
 import { SettingsCard, SettingsRow } from "../primitives";
 import { StorageSettingsSection } from "../StorageSettingsSection";
 
@@ -58,6 +58,7 @@ export function SystemSettings({
         </SettingsRow>
       </SettingsCard>
 
+      {platform === "win32" && <LoginStartupSection />}
       {platform !== "darwin" && <CloseBehaviorSection />}
     </div>
   );

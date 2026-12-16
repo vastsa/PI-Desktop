@@ -1895,6 +1895,10 @@ export const api = {
       IPC.invoke.windowControl,
       { action },
     ),
+  getLoginStartup: () =>
+    invoke<{ mode: "off" | "tray" | "window" | null }>(IPC.invoke.loginStartupGet),
+  setLoginStartup: (mode: "off" | "tray" | "window") =>
+    invoke<{ mode: "off" | "tray" | "window" }>(IPC.invoke.loginStartupSet, mode),
   getCloseBehavior: () =>
     invoke<{ behavior: CloseBehavior; supported: boolean }>(
       IPC.invoke.closeBehaviorGet,
