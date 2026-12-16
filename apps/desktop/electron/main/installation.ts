@@ -21,8 +21,7 @@ export const hasSingleInstanceLock = singleInstanceRequired ? app.requestSingleI
 export const defaultDataDir = desktopDataDir(isDevelopmentBuild);
 if (!hasSingleInstanceLock) app.quit();
 
-// Preserve the existing Chromium accessibility crash workaround before ready,
-// and enable macOS CADisplayLink VSync pacing before Chromium GPU startup.
+// Preserve the existing Chromium accessibility crash workaround before ready.
 applyPlatformChromiumSwitches(app.commandLine);
 // A spent renderer crash-loop fallback (#2595) also covers manual launches;
 // hardware acceleration can only be disabled before ready.

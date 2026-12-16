@@ -191,6 +191,19 @@
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
 
+## E2E-POWER-macos-lid-reopen-keeps-painting
+
+- **Preconditions:** macOS laptop running a packaged build with a running agent
+  turn in the focused main window.
+- **Steps:** Close the lid for a few seconds, reopen it and unlock. Repeat with
+  display sleep (`pmset displaysleepnow`).
+- **Expected:** The main window keeps presenting new frames: streaming output
+  advances and input responds without reloading, minimizing or restarting the
+  app. The GPU process command line does not enable `CADisplayLinkInBrowser` or
+  `CADisplayLinkInGpu`.
+- **Status:** Manual on hardware (lid close cannot be automated). The switch
+  contract is covered by `apps/desktop/test/chromium-switches.test.mjs`.
+
 ## E2E-POWER-keep-awake-setting
 
 - **Preconditions:** An isolated desktop profile with the setting absent; no
