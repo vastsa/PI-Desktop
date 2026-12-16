@@ -21,6 +21,7 @@ export const deEntries: ChangelogEntry[] = [
       "Die Pi-Laufzeit ist auf 1.10.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
       "Wähle GPT-6.3 Astra in OpenAI-API- und ChatGPT-Konten, die das Modell anbieten.",
       "Codemode-Skripte können mit api() die in der aktuellen Sitzung verfügbaren Werkzeuge und Argumente nachschlagen.",
+      "Plugins können einfache Bedienelemente im Chat ohne eigenen Oberflächencode anzeigen und komplexere Komponenten bei Bedarf laden.",
     ],
   },
   {

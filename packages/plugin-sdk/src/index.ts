@@ -1,6 +1,8 @@
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
 import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
 import type { PluginLocalizedString } from "./localized-string.js";
+import { validateUiSlots, type PluginUiSlot, type PluginRendererActivation } from "./ui-slots.js";
+export type { PluginUiSlot, PluginRendererActivation } from "./ui-slots.js";
 export * from "./context-cards.js";
 export * from "./localized-string.js";
 import {
@@ -144,6 +146,8 @@ export type PluginManifest = {
     resizable?: boolean;
   };
   contributes?: {
+    uiSlots?: PluginUiSlot[];
+    rendererActivation?: PluginRendererActivation[];
     commands?: Array<{
       id: string;
       title: string;
@@ -1918,6 +1922,10 @@ export function validateManifest(raw: unknown): {
     }
   }
   const contributesError = validateContributions(m.contributes);
+  if (!contributesError) {
+    const slotsError = validateUiSlots(m);
+    if (slotsError) return { ok: false, error: slotsError };
+  }
   if (m.contributes?.contextCards?.length && !(Array.isArray(m.permissions) && m.permissions.includes("ui.contextCards"))) {
     return { ok: false, error: "contributes.contextCards requires the ui.contextCards permission" };
   }
@@ -2830,44 +2838,7 @@ export {
   type ResolvedFsAccess,
 } from "./fs-policy.js";
 
-export {
-  PLUGIN_RENDERER_SCHEME,
-  PLUGIN_RENDERER_SLOTS,
-  PLUGIN_SLOT_POSITIONS,
-  PLUGIN_RENDERER_ACTIONS,
-  PLUGIN_INSERT_TEXT_MAX_BYTES,
-  blockRendererLanguageKey,
-  slotRegistrationRefusal,
-  type PiRendererApi,
-  type PiRendererModule,
-  type PluginRendererSlot,
-  type PluginSlotPosition,
-  type PluginSlotMessage,
-  type PluginActionSlotProps,
-  type PluginEntryExtraSlotProps,
-  type PluginToolCardStatus,
-  type PluginToolCardSlotProps,
-  type PluginBlockRendererSlotProps,
-  type PluginComposerControlSlotProps,
-  type PluginSlotComponent,
-  type PluginActionSlotRegistration,
-  type PluginEntryExtraSlotRegistration,
-  type PluginToolCardSlotRegistration,
-  type PluginBlockRendererSlotRegistration,
-  type PluginComposerControlSlotRegistration,
-  type PluginSlotRegistration,
-  type PluginDisposer,
-  type PluginLayer,
-  type PluginRendererActionName,
-  type PluginRendererActionMap,
-  type PluginRendererDispatch,
-  type PluginCallPayload,
-  type PluginInsertTextPayload,
-  type PluginSlotErrorCode,
-  type PluginRendererErrorCode,
-  type PluginSlotRefusal,
-  type PluginComponentSlot,
-} from "./renderer.js";
+export * from "./renderer.js";
 
 export {
   PLUGIN_COMPOSER_TRIGGERS,

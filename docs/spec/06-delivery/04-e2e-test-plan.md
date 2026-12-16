@@ -181,6 +181,8 @@ The minimum selection is:
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
+- Renderer UI slots, declarative controls and deferred renderer activation:
+  `pnpm test:e2e:plugin-ui-slots` (including `E2E-PLUGIN-ui-slots-demand`).
 - Session collaboration / Session Orchestrator: `pnpm test:e2e:collaboration`.
 - Completion-notice silence or the silent-turn contract (D193 / D446): `pnpm test:e2e:session-completion`.
 - Session collaboration, completion batches, and the session-context default

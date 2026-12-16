@@ -7,6 +7,20 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PLUGIN-ui-slots-demand
+
+Run `pnpm test:e2e:plugin-ui-slots` against the built desktop and host-core
+with the isolated profile and stub provider. Exercise the legacy UI Slots Lab
+first: all seven slots, folding, size limits, draft protections, crash fallback,
+permission-layer suspension and reload. Enable the demand fixture after that.
+Run its host button and verify the command toast with no renderer stylesheet.
+Type `/demand` and verify the provider answers that same query. Verify that
+the lazy component appears only on matching replies, releases its scopes
+on a session switch and returns with the same loader result. Disable the
+fixture and check that controls, stylesheet, component and scopes are gone.
+Supplement with registry, loader, composer and command-owner tests for stale
+callbacks, key collisions, batching, permission failures and cancellation.
+
 ## E2E-PLUGIN-local-session-context-cards
 
 Load a process-only plugin with `ui.contextCards` and a localized group. Select

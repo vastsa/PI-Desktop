@@ -213,6 +213,39 @@ command, but registering an ID owned by another loaded plugin rejects with
 `PERMISSION_DENIED`. Unregistering an absent ID succeeds without changes.
 Disabling or unloading a plugin removes its commands and releases their IDs.
 
+### Renderer slots (`renderer.extension`)
+
+`pi.slots.register` returns an idempotent callable disposer. The optional `id`
+is unique among the plugin's live registrations (1–80 ASCII letters, digits,
+dots, underscores or hyphens). A component registration supplies exactly one
+of `component` or `load(signal)` returning a promise for the component function.
+One registration shares its first load across all mounts. Errors stay local;
+tool and code outlets keep the host fallback while pending or failed.
+
+- `order` is a safe integer, default 0. Lower values come first, ties retain
+  registration order. `handle.update({ order, when, visibility })` changes only
+  supplied options, without changing identity. Dispose and re-register to
+  change a key, component or position. Trigger providers have no such options.
+- Only `userAction`, `assistantAction` and `entryExtra` accept `when`. The host
+  tests the conjunction of optional `sessionId`, `messageId` (nonempty strings),
+  `hasAttachments` and `hasCode` (booleans) before mounting. `hasCode` detects
+  a triple-backtick or tilde fence at a line start with up to three spaces,
+  not inline code. No plugin predicate runs and attachments are not passed.
+- `visibility: "mounted"` is the default. `"visible"` unmounts outside the
+  viewport margin or when the transcript pane hides. Local state can reset.
+- `pi.slots.batch(fn)` coalesces notifications during synchronous work, including
+  nested calls. It neither rolls back changes nor waits across `await`.
+- `pi.slots.createScope()` returns `{ signal, add, dispose }`. `add(cleanup)`
+  returns an early release. Disposal aborts the signal, then runs remaining
+  cleanups once in reverse order. Dispose in the component's effect cleanup;
+  renderer teardown is a backstop, not a substitute for that cleanup.
+- `composerTrigger.items(query, signal)` gets a cancellation signal. Replacing
+  the query, losing the provider or timing out invalidates late answers. Old
+  one-argument providers still work.
+
+See [manifest §3.3](02-plugin-manifest-schema.md) for data-only controls and
+module activation, and [the author guide](../../plugin-development.md) for examples.
+
 ### Composer text transforms (`composer.transform`)
 
 A plugin may contribute explicit, user-invoked text actions through

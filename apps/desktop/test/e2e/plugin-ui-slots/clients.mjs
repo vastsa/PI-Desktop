@@ -60,7 +60,8 @@ export async function connectControl(dataDir) {
  */
 export async function connectRenderer(port) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const target = targets.find((entry) => entry.type === "page" && entry.webSocketDebuggerUrl);
+  const target = targets.find((entry) =>
+    entry.type === "page" && entry.webSocketDebuggerUrl && entry.url.endsWith("/renderer/index.html"));
   if (!target) throw new Error("Missing Electron renderer target");
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -103,6 +104,7 @@ export async function connectRenderer(port) {
   // element.focus(), and the focus-return checks would read the desktop's
   // window stacking instead of the app.
   await call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   // A fresh profile shows the first-launch guide over the shell; automation
   // drives the shell itself, so keep the startup overlays off. The automation
   // surface is installed when the shell mounts, before the overlays decide.

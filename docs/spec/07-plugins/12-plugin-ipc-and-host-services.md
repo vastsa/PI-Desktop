@@ -40,7 +40,14 @@ They are not plugin-process APIs or panel bridge channel names. The handler
 registrations, rather than the conceptual services above, define what is callable.
 
 ### plugin domain
-- `plugin/list`
+- `plugin/list` — ready plugins may include `uiSlots`; authorized renderer
+  descriptors may also include `activateOn` (manifest §3.3).
+- `commandPalette/execute(commandId, owner?)` — existing one-argument palette
+  calls are unchanged. Host slot controls additionally supply `{ pluginId,
+  slotId }`. After resolving the workspace, main checks that the same load is
+  ready, active, owns the registered command and names it in that declaration.
+  It rejects built-ins, extension commands and stale or mismatched owners.
+  The command receives no message, session, draft or DOM payload.
 - `plugin/rendererCall`
 - `plugin/composerTransform`
 - `plugin/importExtension`

@@ -15,7 +15,8 @@ import type { PluginSlotMessage, PluginSlotPosition } from "@pi-desktop/plugin-s
 import {
   SlotBoundary,
   slotElement,
-  useSlotEntries,
+  matchedEntries,
+  useActionEntries,
   useSlotSessionId,
 } from "../../../plugins/renderer-slots/use-slots";
 import type { SlotEntry } from "../../../plugins/renderer-slots/registry";
@@ -80,7 +81,7 @@ function ActionOverflowMenu({ entries, context }: { entries: SlotEntry[]; contex
       {open ? (
         <div className="pi-action-overflow-panel" role="group" aria-label={t("chat.actionSlotMore")}>
           {entries.map((entry) => (
-            <ActionSlotItem key={entry.id} entry={entry} context={context} />
+            <ActionSlotItem key={entry.sequence} entry={entry} context={context} />
           ))}
         </div>
       ) : null}
@@ -98,20 +99,24 @@ export function ActionSlotSide({
   slot,
   side,
   message,
+  hasAttachments = false,
 }: {
   slot: ActionSlot;
+  hasAttachments?: boolean;
   side: PluginSlotPosition;
   /** What the items act on; `undefined` keeps the side empty. */
   message: PluginSlotMessage | undefined;
 }) {
-  const entries = useSlotEntries(slot, side);
+  const candidates = useActionEntries(slot, side);
   const sessionId = useSlotSessionId();
-  if (!message || entries.length === 0) return null;
+  if (!message || !candidates.length) return null;
+  const entries = matchedEntries(candidates, message, sessionId, hasAttachments);
+  if (!entries.length) return null;
   const context: ItemContext = { message, sessionId, side };
   const { visible, overflow } = splitActionSide(entries);
   const menu = overflow.length ? <ActionOverflowMenu entries={overflow} context={context} /> : null;
   const items = visible.map((entry) => (
-    <ActionSlotItem key={entry.id} entry={entry} context={context} />
+    <ActionSlotItem key={entry.sequence} entry={entry} context={context} />
   ));
   return side === "left" ? (
     <>

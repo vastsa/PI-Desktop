@@ -9,10 +9,12 @@ import { Host } from "../../../../../scripts/e2e/host.mjs";
 export async function seed({ hostBin, dataDir, runRoot, labDir, stubPort }) {
   const project = join(runRoot, "project");
   const pluginDir = join(runRoot, "plugins", "ui-slots-lab");
+  const demandDir = join(runRoot, "plugins", "demand");
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, "README.md"), "UI slots E2E project\n");
   // The dev plugin is watched from its directory: load a copy, not the repo.
   cpSync(labDir, pluginDir, { recursive: true });
+  cpSync(new URL("./demand/", import.meta.url), demandDir, { recursive: true });
 
   const host = new Host(hostBin, dataDir);
   await host.start();
@@ -30,6 +32,8 @@ export async function seed({ hostBin, dataDir, runRoot, labDir, stubPort }) {
     const providerId = created.provider?.id ?? created.id;
     await host.call("settings.set", { defaultProviderId: providerId, defaultModelId: "stub-1", defaultMode: "agent" });
     const loaded = await host.call("plugins.loadDev", { path: pluginDir });
+    await host.call("plugins.loadDev", { path: demandDir });
+    await host.call("plugins.disable", { id: "lab.demand" });
     return { project: realpathSync(project), pluginId: loaded?.plugin?.id };
   } finally {
     await host.stop();

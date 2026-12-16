@@ -12,7 +12,7 @@
  * does not build the repository.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,12 +20,12 @@ import { connectControl, connectRenderer } from "../apps/desktop/test/e2e/plugin
 import { drive } from "../apps/desktop/test/e2e/plugin-ui-slots/drive.mjs";
 import { seed } from "../apps/desktop/test/e2e/plugin-ui-slots/seed.mjs";
 import { startStubModel } from "../apps/desktop/test/e2e/plugin-ui-slots/stub-model.mjs";
-import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
+import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
 const configuredRoot = process.env.E2E_ROOT?.trim();
-const runRoot = configuredRoot ? resolve(configuredRoot) : mkdtempSync(join(tmpdir(), "pi-ui-slots-e2e-"));
+const runRoot = configuredRoot ? resolve(configuredRoot) : realpathSync(mkdtempSync(join(tmpdir(), "pi-ui-slots-e2e-")));
 const dataDir = join(runRoot, "data");
 const homeDir = join(runRoot, "home");
 const keepArtifacts = process.env.E2E_KEEP_ARTIFACTS === "1";
@@ -68,7 +68,7 @@ function isolatedEnv(extra) {
 function launchElectron(electronBinary, hostBin, mcpPort, cdpPort) {
   const child = spawn(
     electronBinary,
-    [`--user-data-dir=${join(runRoot, "profile")}`, `--remote-debugging-port=${cdpPort}`, "."],
+    pluginWindowArgs(join(runRoot, "profile"), cdpPort),
     {
       cwd: join(root, "apps", "desktop"),
       env: isolatedEnv({

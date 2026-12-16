@@ -7,6 +7,21 @@ export function repositoryRoot() {
   return join(dirname(fileURLToPath(import.meta.url)), "../..");
 }
 
+export function pluginWindowArgs(profile, port) {
+  const frameFlags = process.platform === "darwin"
+    ? ["--disable-features=CADisplayLinkInBrowser,CADisplayLinkInGpu"]
+    : [];
+  return [
+    ...frameFlags,
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${port}`,
+    ".",
+  ];
+}
+
 export function desktopPaths(root = repositoryRoot()) {
   const appDir = join(root, "apps", "desktop");
   const electronBinary =

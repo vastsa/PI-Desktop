@@ -21,6 +21,7 @@ export const zhCNEntries: ChangelogEntry[] = [
       "Pi 运行时升级到 1.10.0：更多临时性的供应商错误会自动重试，OpenRouter 图像模型改用各自实际提供服务的接口。",
       "在提供该模型的 OpenAI API 和 ChatGPT 账号中选择 GPT-6.3 Astra。",
       "Codemode 脚本可用 api() 查询当前会话可用的工具及其参数。",
+      "插件无需加载自定义界面代码即可显示简单的对话控件，也可按需加载复杂组件。",
     ],
   },
   {

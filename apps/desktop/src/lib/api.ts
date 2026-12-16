@@ -1775,8 +1775,8 @@ export const api = {
       IPC.invoke.commandPaletteSearch,
       query,
     ),
-  executeCommand: (commandId: string) =>
-    invoke(IPC.invoke.commandPaletteExecute, commandId),
+  executeCommand: (commandId: string, owner?: { pluginId: string; slotId: string }) =>
+    invoke(IPC.invoke.commandPaletteExecute, commandId, ...(owner ? [owner] : [])),
   openLogs: () => invoke(IPC.invoke.logOpenFolder),
   /** What the next launch would play as its boot animation (D679). */
   startupAnimationStatus: () =>

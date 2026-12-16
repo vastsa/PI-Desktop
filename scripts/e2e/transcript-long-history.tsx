@@ -8,6 +8,7 @@ import { Composer } from "../../apps/desktop/src/components/Composer";
 import { SubagentTranscriptTab } from "../../apps/desktop/src/components/workpanel/SubagentTranscriptTab";
 import { ChatTranscript } from "../../apps/desktop/src/features/chat/transcript/ChatTranscript";
 import { api } from "../../apps/desktop/src/lib/api";
+import { slotRegistry } from "../../apps/desktop/src/plugins/renderer-slots/registry";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const createdAt = "2026-09-01T00:00:00.000Z";
@@ -170,7 +171,12 @@ export async function transcriptLongHistoryProbe() {
     await settled();
     latencies.push(performance.now() - start);
   };
-  const workCounts: { session: string; loaded: number; oldBodyReads: number; unchangedGroupRenders: number; mountedRows: number }[] = [];
+  const listenerCount = () => {
+    const { listeners, demandListeners } = slotRegistry.stats();
+    return listeners + demandListeners;
+  };
+  const beforeMount = listenerCount();
+  const workCounts: { session: string; loaded: number; oldBodyReads: number; unchangedGroupRenders: number; mountedRows: number; slotListeners: number }[] = [];
   try {
     // Keep elapsed-label intervals deterministic without replacing rAF,
     // performance.now(), event batching, or React scheduling.
@@ -214,9 +220,12 @@ export async function transcriptLongHistoryProbe() {
       globalThis.__activityGroupRenders = [];
       for (let index = 0; index < 3; index++) await stream(item, ` delta-${index}`);
       const sample = { session: item.summary.id, loaded: item.messages.length, oldBodyReads: item.reads.count,
+        slotListeners: listenerCount() - beforeMount,
         unchangedGroupRenders: globalThis.__activityGroupRenders.length,
         mountedRows: host.querySelectorAll(".message-row").length };
       workCounts.push(sample);
+      assert(sample.slotListeners <= 10 && sample.slotListeners === workCounts[0].slotListeners,
+        `${item.summary.id}: empty UI slot listeners grew with history (${sample.slotListeners})`);
       assert(sample.oldBodyReads === 0, `${item.summary.id}: warmed deltas reread ${sample.oldBodyReads} unchanged bodies`);
       assert(sample.unchangedGroupRenders === 0, `${item.summary.id}: unchanged groups rendered ${sample.unchangedGroupRenders} times`);
       assert(sample.mountedRows < 150, `${item.summary.id}: mounted unbounded history (${sample.mountedRows})`);
@@ -340,6 +349,7 @@ export async function transcriptLongHistoryProbe() {
       item.reads.count = 0; globalThis.__activityGroupRenders = [];
       await stream(item, " giant-tail-fresh");
       const sample = { session: item.summary.id, loaded: item.messages.length, oldBodyReads: item.reads.count,
+        slotListeners: listenerCount() - beforeMount,
         unchangedGroupRenders: globalThis.__activityGroupRenders.length,
         mountedRows: host.querySelectorAll(".message-row").length };
       workCounts.push(sample);
@@ -423,6 +433,8 @@ export async function transcriptLongHistoryProbe() {
     assert(host.querySelector('[data-message-id="appended-long-history-tool-2"]'), "switch lost appended tool");
     assert(reads.every((read) => read.limit === 100), "ordinary selection requested unbounded Host history");
     assert(errors.length === 0, `render errors: ${errors.map(String)}`);
+    flushSync(() => root.render(null));
+    assert(listenerCount() === beforeMount, "unmount retained UI slot listeners");
     return { ok: true, workCounts, hostPageSize: 100, simultaneousRunningSessions: 3,
       diagnostics: { eventToSettledDomMs: latencies, longTasksMs: observer ? longTasks : null,
         heapBefore, heapAfter: heap() } };
