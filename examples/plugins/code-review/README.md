@@ -5,7 +5,7 @@ sends a message, copies code, reads the draft, or calls a model.
 
 ## Try it
 
-1. Use a Desktop build with demand-driven slots (ADR 0349). In **Plugins →
+1. Use a Desktop build with demand-driven slots (ADR 0350). In **Plugins →
    Load development plugin**, select `examples/plugins/code-review`. Inspect
    the source before granting `renderer.extension`: the renderer runs in the
    app's document, not in a sandbox. No npm install or API key is needed.

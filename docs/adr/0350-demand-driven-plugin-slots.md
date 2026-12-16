@@ -1,4 +1,4 @@
-# ADR 0349: Pay for plugin UI at the point of demand
+# ADR 0350: Pay for plugin UI at the point of demand
 
 - Status: Proposed
 - Date: 2026-12-16

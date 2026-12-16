@@ -382,6 +382,7 @@ export const ptBR = {
     promptRetractionFailed: "Não foi possível restaurar o rascunho com segurança. A conversa foi preservada.",
     tableActions: "Ações da tabela",
     markdownPlainTextFallback: "Respostas extensas são exibidas como texto simples para manter a interface responsiva.",
+    markdownRenderFailed: "Não foi possível renderizar o Markdown. Exibindo o texto original.",
     largeTextPageControls: "Páginas da saída extensa",
     largeTextPage: "Parte {{current}} de {{total}}",
     largeTextPreviousPage: "Parte anterior",
