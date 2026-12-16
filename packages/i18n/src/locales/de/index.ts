@@ -385,6 +385,7 @@ export const de = {
     promptRetractionFailed: "Der Entwurf konnte nicht sicher wiederhergestellt werden. Der Gesprächsverlauf bleibt erhalten.",
     "tableActions": "Tabellenaktionen",
     "markdownPlainTextFallback": "Große Antworten werden zur besseren Reaktionsfähigkeit als Klartext angezeigt.",
+    "markdownRenderFailed": "Markdown konnte nicht dargestellt werden. Der Originaltext wird angezeigt.",
     "largeTextPageControls": "Seiten der großen Ausgabe",
     "largeTextPage": "Abschnitt {{current}} von {{total}}",
     "largeTextPreviousPage": "Vorheriger Abschnitt",

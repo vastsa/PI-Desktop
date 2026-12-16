@@ -1997,15 +1997,33 @@ journeys cover successful reads, saves and directory browsing.
   1. Use Read to display the file content and record the whole-file `tag`.
   2. Issue an Edit with that `tag` and a `PUT N.=N:` whose body uses LF-only
      endings (as the model always produces from Read output).
-  3. Inspect the file on disk after the edit.
+  3. Repeat with a UTF-8 BOM, replacing the first line with `+---`, `+ ---`
+     and `+  indented` in separate calls. Inspect the bytes on disk.
 - **Expected**: The Edit succeeds and returns a new `tag`. The written file
   preserves CRLF line endings throughout — both in modified and unmodified
-  lines. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
+  lines. The BOM is preserved and the three rows start with zero, one and
+  two spaces respectively. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
 - **Specs linked**: `03-runtime/18-line-anchored-edit-contract.md` §3.1,
   `03-runtime/03-tools-and-permissions.md`
 - **Acceptance**: E (tools & permissions)
 - **Milestone**: M5
 - **Status**: Documented
+
+## E2E-Task-scoped-scratch: Delegate a report without touching the project
+
+- **Preconditions**: A local Agent project, a write-capable role, an empty
+  session scratch path and the offline model fixture.
+- **Steps**: Start `Task` with only the absolute scratch `report.md` in
+  `scope.write`. Have the worker `Write` the report, `Edit` its frontmatter,
+  and try to write an unlisted sibling. `TaskWait`, then `Read` the report as
+  the parent.
+- **Expected**: Bash is withheld. Both authorized writes report `scratch`,
+  the sibling returns `WRITE_SCOPE_VIOLATION`, and the parent sees the exact
+  indentation. No permission card, sibling file or project file appears.
+  Other sessions, visualization paths, redirected roots, `.git` and cross-root
+  moves remain refused. Denials never initialize a missing scratch tree.
+- **Coverage**: `pnpm test:e2e:subagent-scratch` with built shared,
+  agent-runtime and host-core; `cargo test -p host-core --locked write_scope_`.
 
 ## E2E-142: Background delegation converges through TaskWait and honors permission scopes
 

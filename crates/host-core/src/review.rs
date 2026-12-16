@@ -227,6 +227,34 @@ fn tool_operation(tool_name: &str) -> Option<ReviewChangeOperation> {
     }
 }
 
+pub(crate) fn prepare_scoped_change(
+    data_dir: &Path,
+    call: &crate::tools::ToolsExecuteParams,
+    workspace: Option<&Path>,
+    roots: &ContainedRoots,
+    scope: &crate::tools::write_scope::BoundWriteScope,
+) -> Result<Option<PendingChange>> {
+    let (Some(root), Some(operation), Some(input)) = (
+        workspace,
+        tool_operation(&call.tool_name),
+        call.args.get("path").and_then(Value::as_str),
+    ) else {
+        return Ok(None);
+    };
+    let Ok((resolved, kind)) = scope.resolve(root, roots, input) else {
+        return Ok(None);
+    };
+    prepare_resolved_change(
+        data_dir,
+        &call.session_id,
+        &call.tool_call_id,
+        root,
+        operation,
+        resolved,
+        kind,
+    )
+}
+
 /// Capture the pre-tool file without making review a prerequisite for tool
 /// success. A missing or unreadable old file simply produces a non-reversible
 /// review record after the tool completes.
@@ -262,6 +290,20 @@ pub fn prepare_change(
     else {
         return Ok(None);
     };
+    prepare_resolved_change(
+        data_dir, session_id, message_id, root, operation, resolved, root_kind,
+    )
+}
+
+fn prepare_resolved_change(
+    data_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    root: &Path,
+    operation: ReviewChangeOperation,
+    resolved: PathBuf,
+    root_kind: ToolRoot,
+) -> Result<Option<PendingChange>> {
     if crate::tools::ignore_rules::is_sensitive_path(&resolved) {
         return Ok(None);
     }

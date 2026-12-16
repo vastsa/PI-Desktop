@@ -32,6 +32,7 @@ const records = [
   record(5, ["## Second checkpoint", "- Preserve the task list.", "```mermaid\ngraph LR\nA --> B\n```",
     "```demo.fixture:sample\nexample\n```", "![Demo image](./demo-image.png)",
     '<video src="demo.mp4"></video>', '<iframe title="demo"></iframe>', '<script type="application/json">{}</script>',
+    "<changes>\n<video.mp4> video tail <audio#file> audio tail <img.jpg> image tail <source.wav> source tail\n</changes>",
     ...Array.from({ length: 36 }, (_, i) => `Checkpoint detail ${i + 1}.`)].join("\n\n"),
     { providerId: "checkpoint-provider", modelId: "checkpoint-model" }),
 ];
@@ -128,6 +129,7 @@ const probe = {
     check(body.getAttribute("role") === "region" && document.getElementById(body.getAttribute("aria-labelledby")!)?.textContent?.includes("#5"), "Region has no checkpoint name");
     check(body.querySelector("h2")?.textContent === "Second checkpoint" && body.querySelector("li") && body.querySelectorAll("pre code").length === 2, "Checkpoint lost Markdown structure");
     check(!body.querySelector("iframe, img, audio, video, script, .mermaid-block, .pi-plugin-block-renderer") && body.textContent?.includes("Demo image"), "Summary activated embedded content");
+    check(["video", "audio", "image", "source"].every(kind => body.textContent?.includes(`${kind} tail`)), "Suppressed media swallowed summary text");
     const tokens = formatCompactTokenCount(contextCompactionMark(records[4]).summaryTokens);
     check(row(5).textContent?.split(`≈${tokens} tokens`).length === 2 && meta.textContent?.includes("checkpoint-provider / checkpoint-model") && meta.querySelector("time")?.dateTime === createdAt, "Metadata missing or duplicated");
     check(body.clientHeight === Math.min(420, Math.floor(innerHeight / 2)) && body.scrollHeight > body.clientHeight, "Long Markdown is not bounded by its own scrollport");
