@@ -2096,14 +2096,20 @@ Single message render — either user (plaintext) or assistant (markdown streami
   (D439 / ADR 0277). Assistant, tool, decision, and structured assistant-error
   rows follow the band; error cards fill their message column without a second
   fixed width cap. User plates stay `min(82%, 600px)`.
-- The live band is `min(available pane, preferred)`. Collapsing the sidebar
-  no longer tightens a 640px ceiling; the outer pane stays fluid and the
-  width transition follows the sidebar dock.
-- Dual 12px handles sit on the band edges: invisible at rest; hover/focus
-  reveals a short 2×40px capsule mixed from `--ds-text-primary` (18% dark /
-  12% light). Dragging lengthens it to 56px at a slightly stronger mix.
-  Double-click resets to 760px. Arrow keys step the width; Home restores the
-  default; End fills the pane.
+- The live band is `min(pane - 2 × 24px gutter, preferred)`. Collapsing the
+  sidebar no longer tightens a 640px ceiling; the outer pane stays fluid and
+  the width transition follows the sidebar dock. The gutter is the shared
+  `CHAT_CONTENT_WIDTH_GUTTER` (24px), published as
+  `--chat-width-handle-gutter`, so the transcript, home stack, settle band and
+  handles all stop short of the pane seams.
+- Dual 16px hit-area handles sit on the band edges, always at least 24px inside
+  the pane so they never overlap the sidebar / work-panel seam handles.
+  Invisible at rest; hover or focus reveals a full-height dashed column track
+  with a small three-dot grip capsule (2px dots, 2px gap) riding on it, cut from
+  the track by a ring of `--ds-bg-primary`. Dragging fills the grip and track
+  with `--ds-accent`, inverts the dots, and shows a width hint pill on the
+  dragged side only. Double-click resets to 760px. Arrow keys step the width;
+  Home restores the default; End fills the pane.
 
 - User: right-aligned, theme-neutral soft plate (`color-mix` on primary ink,
   never a fixed accent tint), borderless, `radius-lg-plus` with a tighter

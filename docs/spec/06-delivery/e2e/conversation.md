@@ -2932,15 +2932,21 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Preconditions**: PI-Desktop is open on chat (empty home or a transcript)
   at a viewport wider than 760px. Reduced motion off.
 - **Steps**: 1) Confirm no divider is visible at rest. 2) Hover the left
-  content edge and confirm a short faint capsule, then the right edge. 3) Drag
-  the right handle outward and confirm both edges move, the composer matches,
-  and both capsules lengthen slightly while dragging. 4) Open the work panel or
-  expand the sidebar until the pane is narrower than the new preference; the band
-  compresses without a horizontal scroll. 5) Close the panel / collapse the
-  sidebar and confirm the preference returns. 6) Double-click a handle to
-  restore 760px. 7) Repeat with Arrow keys on a focused handle.
-- **Expected**: Default 760px. Drag floor 560px (or the pane if smaller).
-  User bubbles stay compact. Handles stay keyboard-accessible
+  content edge: confirm a dashed column track appears along the band edge with
+  a small three-dot grip capsule at its midpoint, then hover the right edge and
+  confirm the same treatment (distinct from the short seam capsule of the
+  sidebar / work-panel handles). 3) Drag the right handle outward and confirm
+  both edges move, the composer matches, the grip and track take the accent,
+  and a width hint pill appears on the dragged side only. 4) Open the work panel
+  or expand the sidebar until the pane is narrower than the new preference; the
+  band compresses without a horizontal scroll and the handles stay at least
+  24px inside the pane, never overlapping the seam handles. 5) Close the panel /
+  collapse the sidebar and confirm the preference returns. 6) Double-click a
+  handle to restore 760px. 7) Repeat with Arrow keys on a focused handle.
+- **Expected**: Default 760px. Drag floor 560px (or the pane minus the gutter if
+  smaller). The band is `min(pane - 2 × 24px gutter, preferred)`. Message
+  handles never share a hit zone with the sidebar / work-panel handles at any
+  pane width. User bubbles stay compact. Handles stay keyboard-accessible
   (`role="separator"`). Preference persists as `chatContentMaxWidth`.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`,
   ADR 0277, D439
