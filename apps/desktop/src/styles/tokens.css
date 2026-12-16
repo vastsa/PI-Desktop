@@ -83,6 +83,8 @@
    */
   --ds-bg-dock: var(--ds-bg-secondary);
   --ds-bg-dock-raised: transparent;
+  --ds-work-panel-card: color-mix(in oklab, var(--ds-bg-dock), var(--ds-text-primary) 7%);
+  --ds-work-panel-card-shadow: 0 1px 4px #0002;
   --ds-bg-elevated: color-mix(in oklab, var(--gray-800) 96%, transparent);
   --ds-bg-elevated-opaque: var(--gray-750);
   --ds-bg-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
@@ -174,6 +176,12 @@
   --ds-error: #ff6764;
   --ds-info: var(--gray-300);
   --ds-purple: #c27aff;
+  --usage-input: #76aeff;
+  --usage-output: #bb99f2;
+  --usage-hit: #4bcca5;
+  --usage-write: #e3bf61;
+  --usage-miss: #f28599;
+  --usage-rate: #63d9b5;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --ds-shadow-model-menu: var(--ds-shadow-dialog);
   /* Codex --elevation-prominent (same stroke+lift in dark and light) */
@@ -274,6 +282,8 @@
   /* Dock column reads as quiet inset paper on the white chat pane (D419). */
   --ds-bg-dock: #fafafa;
   --ds-bg-dock-raised: #ffffff;
+  --ds-work-panel-card: var(--ds-bg-elevated-opaque);
+  --ds-work-panel-card-shadow: 0 1px 2px #121d2910, 0 3px 12px #26364d08;
   --ds-bg-elevated: color-mix(in oklab, #ffffff 70%, transparent);
   --ds-bg-elevated-opaque: #ffffff;
   --ds-bg-hover: color-mix(in oklab, #1a1c1f 5%, transparent);
@@ -328,6 +338,12 @@
   --ds-error: #e02e2a;
   --ds-info: #5d5d5d;
   --ds-purple: #7c3aed;
+  --usage-input: #589af0;
+  --usage-output: #ad86e5;
+  --usage-hit: #37be95;
+  --usage-write: #dfb54b;
+  --usage-miss: #ee798a;
+  --usage-rate: #087c5d;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.12);
   /* Preserve the opaque light model menu's existing stroke and lift. */
   --ds-shadow-model-menu:

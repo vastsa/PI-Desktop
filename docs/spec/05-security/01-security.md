@@ -116,6 +116,14 @@ storage, Target and network-interception methods remain denied.
   (`workspace::tests::blocks_escape` covers escape attempts)
 - Symlink targets outside the root are rejected when detectable unless the
   explicit path was approved by the host permission layer
+- A local project delegation's `scope.write` is an additional restriction,
+  not permission. Only explicit absolute entries in the host-derived current
+  session scratch root supplement workspace entries. A broad workspace grant
+  cannot cover managed scratch or visualization roots. Both roots exclude
+  `.git` and sensitive files, check single-link files, and pin parent handles
+  without following symlinks or Windows reparse points. No scoped move can
+  cross roots, even when both endpoints are listed. Denial does not create a
+  scratch root or a session grant ([ADR 0349](../../adr/0349-explicit-delegated-scratch-writes.md)).
 
 Plan is not itself the workspace security boundary. Host-core resolves the
 durable session mode for every `tools.execute` call and applies the Plan matrix

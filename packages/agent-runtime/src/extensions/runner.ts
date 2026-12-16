@@ -553,8 +553,8 @@ export class TrustedExtensionRunner {
   }
 
   /** Chain prompt replacements within this turn while keeping handler inputs isolated. */
-  async emitBeforeAgentStart(prompt: string, systemPrompt: string): Promise<string | undefined> {
-    const payload = { type: "before_agent_start", messageType: "user", prompt, systemPrompt, systemPromptOptions: {} };
+  async emitBeforeAgentStart(prompt: string, systemPrompt: string, mode?: string): Promise<string | undefined> {
+    const payload = { type: "before_agent_start", messageType: "user", prompt, systemPrompt, mode, systemPromptOptions: {} };
     const result = await this.emit<{ systemPrompt?: string }>(
       "before_agent_start",
       payload,

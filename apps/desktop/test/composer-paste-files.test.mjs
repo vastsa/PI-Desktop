@@ -353,3 +353,20 @@ test("a pasted session link becomes an inline chip with the link as its text", (
   assert.match(composer, /chip\.dataset\.action = editableText[\s\S]*?"open-session-reference"/);
   assert.match(composer, /selectSession\(reference\.path\)/);
 });
+
+test("remote-workspace sessions keep oversized text paste inline", async () => {
+  const { usesRemoteWorkspace } = await import("../src/lib/remote-session-safety.ts");
+  const remoteWorkspace = { hostKey: "synthetic-host", path: "/srv/project" };
+  assert.equal(usesRemoteWorkspace({ remoteWorkspace }, "session", false), true);
+  assert.equal(usesRemoteWorkspace({}, "session", true), false);
+  // A home draft inherits the workspace it will materialize into.
+  assert.equal(usesRemoteWorkspace(undefined, null, true), true);
+  assert.equal(usesRemoteWorkspace(undefined, null, false), false);
+  // An unknown active session never borrows the visible workspace identity.
+  assert.equal(usesRemoteWorkspace(undefined, "session", true), false);
+  assert.match(
+    composer,
+    /largePasteAsFile: !usesRemoteWorkspace\(activeSessionSummary, activeSessionId, workspaceRemote\)/,
+  );
+  assert.match(composer, /const isLargeTextPaste = largePasteAsFile && !files\.length && textLength > largePasteThreshold/);
+});

@@ -1219,6 +1219,25 @@ describe("AgentHost approvals and inputs", () => {
 });
 
 describe("AgentHost attach and subscribe", () => {
+  it("preserves frames at the limit and the exact UTF-16 prefix of larger frames", () => {
+    const { host, received } = build();
+    const payload = (result: string) => ({
+      itemType: "tool", itemId: "c1", event: { type: "tool_end" as const, toolCallId: "c1", result },
+    });
+    const atLimit = payload("x".repeat(host.limits.maxFrameBytes - JSON.stringify(payload("")).length));
+    host.ingest(envelope("s1", "rt_1", atLimit.event));
+    expect(received[0]!.payload).toEqual(atLimit);
+
+    // The 2,000th code unit is the first half of the surrogate pair.
+    const offset = JSON.stringify(payload("|")).indexOf("|");
+    const large = payload("x".repeat(1_999 - offset) + "😀" + atLimit.event.result);
+    host.ingest(envelope("s1", "rt_1", large.event));
+    expect(received[1]!.payload).toEqual({
+      truncated: true, itemType: "tool", itemId: "c1", event: { type: "tool_end" },
+      preview: JSON.stringify(large).slice(0, 2_000),
+    });
+  });
+
   it("replays from a cursor or reports a resync, and paginates history", async () => {
     const { host, sessions } = build();
     sessions.items = [{ id: "old", turnId: "t0", itemType: "message", status: "completed", createdAt: "2026-09-09T00:00:00.000Z", content: {} }];

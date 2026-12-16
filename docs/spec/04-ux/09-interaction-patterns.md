@@ -699,10 +699,30 @@ no eligible rows the sidebar does not request the collaboration list.
 
 - Electron Main checks the fixed release feed 15 seconds after packaged app
   startup and every 6 hours afterward. Development builds remain disabled.
-  The checker always tracks GitHub's latest stable release
-  (`allowPrerelease = false`), so installs that still carry a prerelease
-  version such as `0.2.0-rc.6` are offered the newer stable tag instead of
-  staying pinned to the same prerelease channel.
+- Settings → Info offers a *preview program* instead of a channel selector. It
+  starts unjoined and the row says what joining does. *Join the preview program*
+  opens a consent dialog: test builds arrive first, they share the same local
+  data as the release version, and once a test build has upgraded or migrated
+  that data the installation cannot go back to an older version. Only *Accept
+  and join* joins; cancel, Escape, the close control, and the backdrop leave the
+  state untouched, and a failed save keeps the dialog open with an inline error.
+- A joined install persists the `beta` update channel and shows a joined badge
+  with *Leave the preview program*. Leaving explains that only release versions
+  will follow from then on and that an installed test build stays until the next
+  release ships. Joining again asks for the same consent.
+- The persisted channel decides discovery: the release channel keeps
+  `allowPrerelease = false` against GitHub's latest published release, so
+  installs that still carry a prerelease version such as `0.2.0-rc.6` are
+  offered the newer stable tag instead of staying pinned to that prerelease
+  channel. The preview channel allows prereleases and therefore offers the
+  newest published release. Both force `allowDowngrade = false`, because
+  electron-updater's channel setter enables downgrades and Host data does not
+  migrate backwards: returning to the release channel from a newer test build
+  waits for the next release.
+- Changing the program re-checks immediately and drops a notice the previous
+  channel produced; a download that is already running or already staged keeps
+  its state (#2725). A check that was in flight during the change settles first,
+  and the download it started is cancelled before the new check runs.
 - Settings → Info and application-menu checks share one typed update state.
   Manual checks expose up-to-date or error feedback; automatic failures do not
   open a toast or ambient banner.
@@ -762,44 +782,12 @@ no eligible rows the sidebar does not request the collaboration list.
   close buttons, and focus handling remain authoritative; native selection is
   not prevented and no pointer capture is added for dismissal.
 
-### 1.11 Transcript background radial menu (opt-in)
+### 1.11 Transcript background menu
 
-- **Settings → General → Radial context menu** carries one switch and four
-  direction pickers. The switch is off unless `AppSettings.radialMenu.enabled`
-  is true, so an upgrade keeps the vertical menu every earlier build shipped.
-- With the switch on, a right-click on the empty transcript background opens a
-  four-sector ring centred on the pointer instead of the vertical conversation
-  menu. Each sector shows its action's icon and label at rest, so the ring is
-  readable without hovering; the sector under the pointer or keyboard focus
-  fills with the hover tone, and the hub at the centre is a recessed well that
-  marks the click point. Message rows, markdown links, file references, tool
-  rows, the sidebar, and the work panel keep their vertical menus.
-- The vocabulary is: copy conversation, select conversation text, copy the last
-  answer, scroll to top, jump to latest, open the built-in browser, toggle the work
-  panel (Open work panel, or Close work panel while it is open), open the
-  project folder, and **Leave empty**. A direction with no action
-  renders a disabled sector rather than reshaping the ring; an action the surface
-  cannot fill stays visible and disabled — copy last answer before any answer
-  text exists, and the three open actions on a remote session (open project
-  folder also before the session has a project path). There is no terminal
-  action: the work panel ships no terminal surface.
-- The sector under the pointer highlights; clicking it runs the action and
-  closes the ring. A click on the hub or outside closes without running. The
-  standard marking gesture works too: a right-press that starts while the ring
-  is open runs the sector it is released on, and releasing in the hub dismisses
-  without running — the release trailing the right-click that opened the ring
-  is inert. Arrow keys move the highlight clockwise and counter-clockwise,
-  Enter runs the highlighted action, and Escape or Tab dismisses. Focus returns
-  through the same outside-press, scroll, resize, and blur listeners as
-  `ContextMenu`.
-- Placement follows the shared floating-layer contract: a viewport-fixed portal
-  measured before reveal, clamped inside the window with the same 8px margin,
-  so a right-click near an edge moves the ring rather than clipping it.
-- An absent preference, a non-boolean `enabled`, or an unknown action resolves
-  per direction to the defaults (up: copy conversation, right: select
-  conversation text, down: jump to latest, left: scroll to top). Settings
-  writes naming an unknown action are rejected by both the renderer and
-  Electron Main.
+Right-clicking empty transcript space opens the vertical conversation menu:
+copy the conversation, select conversation text, scroll to the top or return
+to the latest message. Message, link and file-reference menus keep ownership
+of their own targets.
 
 ### 1.12 User-supplied startup animation (D679, ADR 0338)
 
@@ -912,7 +900,7 @@ no eligible rows the sidebar does not request the collaboration list.
 - Sending a new prompt, retrying, or regenerating always re-pins follow mode and jumps to the bottom before the turn continues, even if the user had scrolled up
 - "Scroll to bottom" floating button appears as soon as manual upward scrolling
   releases follow mode
-- Return-to-latest ("Scroll to bottom" button, context menu, radial menu) uses
+- Return-to-latest ("Scroll to bottom" button, context menu) uses
   browser `scrollTo({ behavior: "smooth" })`, matching conversation turn markers;
   reduced motion uses `auto`. Duration and easing belong to the browser, not
   a custom frame loop. Competing follow, layout, previous search alignment, and
@@ -1161,7 +1149,7 @@ no eligible rows the sidebar does not request the collaboration list.
   process disclosure. It contains thinking, tools, hosted searches, intermediate
   progress text and the turn's `Bash`/run rows; the trailing answer, assistant
   errors and stopped trailing text remain outside it. The `Transcript display`
-  mode selects the layout: `flat` has no nested groups, `command-first` lifts
+  mode selects the layout: `command-first` lifts
   commands into standalone rows, and `fully-folded` (the default) keeps commands
   inside their groups.
 - A contiguous activity segment receives a group disclosure only when it has at
@@ -1172,12 +1160,9 @@ no eligible rows the sidebar does not request the collaboration list.
   hidden thinking does not create a redundant group, and existing Task topology
   remains separate. No mode adds a second top-level disclosure or leaves a run
   row outside the process.
-- Every ordinary group of a turn stays open while that turn runs, whether or not
-  it still owns the live segment. After the turn settles, ordinary groups with at
-  most four visible items, Task topology groups and groups that still render a
-  Thinking row remain open; larger ordinary groups of plain tool rows start
-  closed. Apart from visible reasoning these defaults do not depend on the
-  thinking preference. Closing the turn's disclosure hides every group and run
+- The current group and groups that still own live work stay open by default.
+  Other untouched groups fold regardless of size or reasoning visibility.
+  Closing the turn's disclosure hides every group and run
   row under it without erasing their choices; reopening restores their defaults
   and any explicit user choices.
 - The turn header reports `Failed`, `Stopped`, `Running`, or `Finished` in that
@@ -1760,7 +1745,9 @@ Project drag/drop follows these patterns:
   displacement and corrects prepend/layout changes before paint. While scroll
   layout is unchanged, continuous scroll tracking advances cached row and line
   bounds without querying DOM `getBoundingClientRect` or `Range` rects,
-  re-capturing only when the row or anchored line exits the viewport. Collapsed
+  re-capturing only when the row or anchored line exits the viewport. If the
+  row has no eligible text blocks, skip viewport measurement and check for
+  newly available blocks on subsequent scrolls. Collapsed
   disclosure bodies (`[hidden]`, including `.tool-activity-collapse[hidden]`)
   resolve to `display: none`. Request
   settlement does not release the reading anchor: ordinary reading retains its

@@ -181,6 +181,10 @@ The minimum selection is:
 - Subagent lifecycle: `pnpm test:e2e` and `pnpm test:e2e:subagents`.
 - Imported-extension dependency installation or registry-boundary changes: `pnpm test:e2e:plugin-import-deps`.
 - Trusted extension or plugin-extension changes: `pnpm test:e2e:trusted-extensions`.
+- Renderer UI slots, declarative controls and deferred renderer activation:
+  `pnpm test:e2e:plugin-ui-slots` and `pnpm test:e2e:plugin-slot-history --base origin/main`
+  (both parts of `E2E-PLUGIN-ui-slots-demand`). The latter writes two PNGs
+  and raw samples for three synthetic million-token conversations.
 - Session collaboration / Session Orchestrator: `pnpm test:e2e:collaboration`.
 - Completion-notice silence or the silent-turn contract (D193 / D446): `pnpm test:e2e:session-completion`.
 - Session collaboration, completion batches, and the session-context default
@@ -224,6 +228,9 @@ identify the platform validation still needed.
 
 | Acceptance | Scenarios |
 |---|---|
+| C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |
+| E / Quality — Computer use input budget, cursor feedback and bounded Windows holds | [E2E-COMPUTER-USE-desktop-grant-is-automatic-and-stoppable](e2e/tools-and-workspace.md#e2e-computer-use-desktop-grant-is-automatic-and-stoppable) |
+| Security / Quality — GitHub mention changes and automatic PR review | [E2E-1176](e2e/release-and-platform.md#e2e-1176-github-mention-changes-and-automatic-pr-review) |
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
@@ -238,6 +245,7 @@ identify the platform validation still needed.
 | C / G / Quality — Plugins navigation | E2E-NAV-plugins-button-goes-back |
 | C / D / Quality — Sidebar row states | E2E-LAYOUT-sidebar-row-states |
 | C / D / Quality — Sidebar lists at high zoom | E2E-LAYOUT-sidebar-height |
+| C / D / Quality — Reversible idle-session archiving | E2E-SESSION-auto-archive |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
 | E / Quality — Hidden Browser pages released after 30 idle minutes | E2E-BROWSER-idle-page-release |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |

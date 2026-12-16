@@ -16,10 +16,10 @@ import {
 import { useAppStore } from "../stores/app-store";
 import { formatToolDuration } from "../lib/tool-display";
 import { formatSessionPeriod } from "../lib/session-timing";
-import { TooltipButton } from "./ui";
+import { SegmentedControl, TooltipButton } from "./ui";
+import { UsageDetails } from "../features/chat/context-usage/UsageDetails";
 import {
   aggregateToolTokenUsage,
-  calculateCacheRate,
   composerContextUsage,
   calculateTokenRate,
   contextOccupancyTokens,
@@ -111,23 +111,17 @@ export function ContextUsageInspector({
     resolveContextUsageDisplay(state.settings?.contextUsageDisplay),
   );
   const display = contextUsageView(context, usageDisplay);
-  // Occupancy, turn total, and provider cache/input/output are the last
-  // model request. Summing every tool-loop call inflates cache read past
-  // the window (OpenCode last-message accounting).
-  const turnTotal = contextOccupancyTokens(usage);
+  const turnTotal = contextOccupancyTokens(turnUsage);
   const throughput = calculateTokenRate(
     responseOutputTokens ?? turnUsage.outputTokens,
     responseDurationMs,
-  );
-  const cacheRate = calculateCacheRate(
-    usage.inputTokens,
-    usage.cacheReadTokens,
+    responseOutputEstimated ? undefined : turnUsage,
   );
   const sessionPeriod = open && session
     ? formatSessionPeriod(session.createdAt, session.updatedAt, i18n.resolvedLanguage ?? i18n.language)
     : undefined;
-  const formatTimingValue = (durationMs?: number) => {
-    if (sessionTiming.historyStatus === "loading") return "…";
+  const formatTimingValue = (durationMs?: number, percent?: number) => {
+    if (sessionTiming.historyStatus === "loading") return t("common.loading");
     if (sessionTiming.historyStatus === "error" || durationMs === undefined) {
       return t("chat.usageTimingUnavailable");
     }
@@ -338,6 +332,9 @@ export function ContextUsageInspector({
           {context.usedPercent}%
         </span>
       </div>
+      <div className="context-capacity-track" aria-hidden="true">
+        <span style={{ width: `${Math.min(context.usedPercent, 100)}%` }} />
+      </div>
       <div className="context-inspector-kpis">
         <div>
           <span>{t("chat.usageTurnTotal")}</span>
@@ -373,11 +370,19 @@ export function ContextUsageInspector({
           </div>
         </div>
       ) : null}
+      <ContextStatistics key={sessionId} request={usage} turn={turnUsage} session={sessionTiming.usage}
+        loading={sessionTiming.historyStatus === "loading"} />
       {sessionTiming.timing ? (
         <div
           className="context-inspector-summary"
           aria-busy={sessionTiming.historyStatus === "loading"}
         >
+          <div className="context-inspector-summary-row">
+            <strong>{t("chat.usageSessionTime")}</strong>
+            <span className="context-inspector-summary-values">
+              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}
+            </span>
+          </div>
           <div className="context-inspector-summary-row">
             <strong title={t("chat.usageNetworkRequestHelp")}>
               {t("chat.usageNetworkRequest")}
@@ -405,37 +410,6 @@ export function ContextUsageInspector({
         </div>
       ) : null}
       <div className="context-inspector-summary">
-        <div className="context-inspector-summary-row">
-          <strong>{t("chat.usageProviderUsage")}</strong>
-          <span className="context-inspector-summary-values">
-            <span>
-              {t("chat.usageInput")} {formatCompactTokenCount(usage.inputTokens)}
-            </span>
-            <span>
-              {t("chat.usageOutput")} {formatCompactTokenCount(usage.outputTokens)}
-            </span>
-            {usage.cacheReadTokens !== undefined ? (
-              <span>
-                {t("chat.usageCacheRead")} {formatCompactTokenCount(usage.cacheReadTokens)}
-              </span>
-            ) : null}
-            {cacheRate !== undefined ? (
-              <span>
-                {t("chat.usageCacheRate")} {cacheRate}%
-              </span>
-            ) : null}
-            {usage.cacheWriteTokens !== undefined ? (
-              <span>
-                {t("chat.usageCacheWrite")} {formatCompactTokenCount(usage.cacheWriteTokens)}
-              </span>
-            ) : null}
-            {usage.reasoningTokens !== undefined ? (
-              <span>
-                {t("chat.usageReasoning")} {formatCompactTokenCount(usage.reasoningTokens)}
-              </span>
-            ) : null}
-          </span>
-        </div>
         <div className="context-inspector-summary-row">
           <strong>{t("chat.usageTools")}</strong>
           <span className="context-inspector-summary-values">
@@ -506,6 +480,32 @@ export function ContextUsageInspector({
       {popover && typeof document !== "undefined"
         ? portalToBody(popover)
         : null}
+    </div>
+  );
+}
+
+function ContextStatistics({ request, turn, session, loading }: {
+  request: MessageUsage;
+  turn: MessageUsage;
+  session?: MessageUsage;
+  loading: boolean;
+}) {
+  const { t } = useTranslation();
+  const [scope, setScope] = useState<"request" | "turn" | "session">("session");
+  const selected = { request, turn, session }[scope];
+  return (
+    <div className="context-statistics">
+      <SegmentedControl value={scope} onChange={setScope} label={t("chat.usageProviderUsage")}
+        options={[
+          { value: "request", label: t("chat.usageLastRequest") },
+          { value: "turn", label: t("chat.usageTurn") },
+          { value: "session", label: t("chat.usageSession") },
+        ]} />
+      {selected ? <UsageDetails key={scope} usage={selected} /> : (
+        <div role="status" aria-busy={loading}>
+          {t(loading ? "common.loading" : "chat.usageTimingUnavailable")}
+        </div>
+      )}
     </div>
   );
 }

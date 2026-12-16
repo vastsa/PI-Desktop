@@ -5,6 +5,9 @@ export const deEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Wenn du geplante Aufgaben global deaktiviert hast, laufen aktive Aufgaben nach dem Update wieder. Das Ausblenden in der Seitenleiste hält sie nicht an. Pausiere die gewünschten Aufgaben einzeln.",
+      "Fahre über den Verbrauch einer Antwort, um Cache, Ausgabe und Modellaufrufe zu sehen. Im Kontextbereich lassen sich Anfrage, Runde und Sitzung vergleichen.",
+      "Unter Einstellungen → Verhalten lassen sich inaktive Sitzungen nach 7, 14 oder 30 Tagen automatisch archivieren. Große Seitenleisten werden effizienter aktualisiert.",
       "Reagiert das Fenster nicht mehr, kannst du im Dialog oder im Infobereich „Oberfläche neu laden“ wählen. Laufende Aufgaben werden nicht unterbrochen.",
       "Die lokale Review-Ansicht hebt die Codesyntax in aufgezeichneten Diffs passend zum hellen oder dunklen Design hervor.",
       "Computer use funktioniert jetzt unter Windows über UI Automation und weicht auf echte Maus- und Tastatureingaben aus, wenn ein Steuerelement keine Bedienungshilfe-Aktion anbietet.",
@@ -21,6 +24,7 @@ export const deEntries: ChangelogEntry[] = [
       "Die Pi-Laufzeit ist auf 1.10.0 aktualisiert: Mehr vorübergehende Anbieterfehler werden automatisch wiederholt, und OpenRouter-Bildmodelle nutzen den Endpunkt, über den sie jeweils angeboten werden.",
       "Wähle GPT-6.3 Astra in OpenAI-API- und ChatGPT-Konten, die das Modell anbieten.",
       "Codemode-Skripte können mit api() die in der aktuellen Sitzung verfügbaren Werkzeuge und Argumente nachschlagen.",
+      "Plugins können einfache Bedienelemente im Chat ohne eigenen Oberflächencode anzeigen und komplexere Komponenten bei Bedarf laden.",
     ],
   },
   {

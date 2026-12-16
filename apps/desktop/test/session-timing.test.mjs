@@ -216,6 +216,7 @@ test("earlier timing pages include request, response, and tool metadata", async 
         createdAt: "2026-10-01T00:00:00.000Z",
         providerWaitMs: 700,
         modelStreamDurationMs: 1_200,
+        usage: { inputTokens: 100, outputTokens: 25, totalTokens: 125, operationId: "one" },
       }],
       messageStart: 1_000,
       hasMoreBefore: true,
@@ -239,6 +240,7 @@ test("earlier timing pages include request, response, and tool metadata", async 
   });
 
   assert.equal(totals.providerWaitMs, 700);
+  assert.equal(totals.usage.totalTokens, 125);
   assert.equal(totals.modelResponseMs, 1_200);
   assert.equal(totals.toolMessageCount, 1);
   assert.equal(totals.toolTimingCount, 1);

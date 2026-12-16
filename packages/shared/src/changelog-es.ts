@@ -5,6 +5,9 @@ export const esEntries: ChangelogEntry[] = [
     version: "0.25.0",
     date: "2026-12-03",
     highlights: [
+      "Si desactivaste las tareas programadas de forma global, las que sigan activas se reanudarán tras la actualización. Ocultarlas en la barra lateral no las detiene. Pausa cada tarea que quieras detener.",
+      "Pasa el cursor sobre el uso de una respuesta para ver la caché, la salida y las llamadas al modelo. El panel de contexto permite comparar solicitud, turno y sesión.",
+      "En Ajustes → Comportamiento puedes archivar automáticamente las sesiones tras 7, 14 o 30 días de inactividad. La barra lateral se actualiza con más fluidez cuando hay muchas sesiones.",
       "Si la ventana se bloquea, elige «Recargar interfaz» en el aviso o en la bandeja del sistema sin interrumpir las tareas en curso.",
       "La revisión local resalta la sintaxis del código en los cambios registrados y se adapta al tema claro u oscuro.",
       "Computer use ya funciona en Windows mediante UI Automation y recurre a la entrada real de ratón y teclado cuando un control no ofrece una acción de accesibilidad.",
@@ -21,6 +24,7 @@ export const esEntries: ChangelogEntry[] = [
       "El runtime de Pi se actualiza a la 1.10.0: más errores temporales del proveedor se reintentan automáticamente y los modelos de imagen de OpenRouter usan el endpoint en el que se sirve cada uno.",
       "Elige GPT-6.3 Astra en las cuentas de la API de OpenAI y de ChatGPT que lo ofrezcan.",
       "Los scripts de Codemode pueden usar api() para consultar las herramientas y los argumentos disponibles en la sesión actual.",
+      "Los complementos pueden mostrar controles sencillos en el chat sin cargar código de interfaz propio y cargar componentes más complejos solo cuando se necesiten.",
     ],
   },
   {

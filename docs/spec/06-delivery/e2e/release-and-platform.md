@@ -3,6 +3,110 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Packaging, boot, hardening, storage, configuration sync, power, and platform integration.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-1176: GitHub mention changes and automatic PR review
+
+- **Preconditions** — A test repository with Pi configured, a writable topic
+  branch, a fork PR, and permission to run the provider.
+- **Steps** — Ask a question, then request a change with `@pi` on an issue.
+  Request a follow-up in a PR comment. Exercise an untrusted PR and a
+  non-writer mention. Deliver successful, pending, failed, repeated and
+  superseded PR workflow runs. Include a docs-only PR and a binary change.
+  Replay a 64-file PR like #2965. Inspect a file beyond the initial patch
+  budget, a caller outside the diff, and both revisions of the implementation.
+  Try traversal, symlinks, untracked files, credential paths and arbitrary refs. Repeat with a
+  stage that only lists changes. Send a long Markdown report with headings,
+  bullets, inline code, a mention and an image, then exceed one comment.
+  Interrupt publication after two parts and retry with a shorter review.
+  Replay a large change like #2732. Use scoped searches and short line
+  windows. With a local provider fixture, keep requesting tools until the
+  budget closes, then return a final answer. Simulate a stalled provider,
+  a truncated response and a run with no valid reports. Retry a failed job
+  on the same head, then change the base or workflow run ID.
+  Replay the subscription-only changes in #2953 and the Code font addition
+  in Appearance. Add adjacent rows below the fold, then try a hidden row,
+  an unsupported dialog, identical captures and artifacts for an older base.
+  Try `@pi help` in a new issue, an issue or PR comment, an inline comment
+  and a submitted review. Rerun the same request; repeat as a non-writer
+  and a bot. Try `@pi review:`, `@pi analyze:` and `@pi refine：` on comments and
+  reviews. Request one literal Windows path comparison and a brief explanation
+  of an authorization failure. Without asking for examples, analyze an issue
+  where a user can start a task but cannot resume it with two accounts enabled.
+  Review a proposed fix that must still reject a different account. Compare
+  the automatic summary, then repeat with no usable scenario evidence.
+  Trigger an English review request on a Chinese PR and a Chinese request on
+  a French PR. Use bilingual form headings, a quoted log in a third language
+  and an English commit title. Repeat with a Japanese issue, a title-only
+  issue, a failed summary and a Chinese UI PR with incomplete evidence.
+  Review a fork with a green historical base
+  check but a newer main revision, one passing browser test and one skipped
+  Node test. Repeat with missing logs, a pending retry and a changed head.
+  Change or rename a Windows snap file, starting without the snap
+  run, then deliver a pending run and a success. Remove the successful run
+  before publication. Dispatch Pi Triage with just an issue number, then
+  explicitly apply to a test issue. Try an invalid number and a PR number.
+- **Expected** — Questions, forks and non-writers produce no code changes.
+  A successful issue change links to a new PR, and a trusted topic PR gets an
+  additional commit. Only a current green head receives a single report on
+  correctness, security, data safety and documentation, with gaps disclosed.
+  The only inspection tool reads pinned Git data, including unchanged callers;
+  no untracked content, followed links or arbitrary revisions are available.
+  Credential filenames remain visible, but their patches and contents do not.
+  A list-only stage is unavailable. Headings, bullets and code render as
+  Markdown without active images, mentions or leaked event data. Long reports
+  survive synthesis and fallback; oversized comments continue in order.
+  A shorter retry leaves no stale parts and preserves other authors and heads.
+  At the exploration boundary, the next model request has no tools and can
+  still submit Markdown. A budget-limited report is marked as such. A timed
+  out stage preserves only known usage and reports the reason, not a clean
+  verdict. No reports means no synthesis call. A successful same-run retry
+  reuses the other reports and updates the partial comment in place; another
+  run or a changed base cannot overwrite it.
+  Check the four parallel reports and AI summary, simulate one failed review
+  and missing usage, and verify a single comment with a measured subtotal.
+  #2953 produces no capture jobs, UI section or demo usage. For Code font,
+  open the linked offline comparison and verify Settings → Appearance on both
+  sides, not the workspace. Only the new side shows the extra picker. Compare
+  the raw PNGs byte-for-byte with the selected Electron frames and check both
+  revision IDs. Switch views and hide the measured highlights. A scrolled
+  addition shows the same neighboring rows; adjacent controls can share one
+  comparison. Hidden, unsupported, stale or identical evidence never supplies
+  a substitute image or fails a completed text review. An idle composer is
+  not evidence of #2965's active suggestion controls. No scene is invented.
+  AI review does not execute PR code, inspect pixels or decide on a merge.
+  Help posts one localized guide per authorized run, with no model selection,
+  PR inspection or code changes. Unauthorized help requests post nothing.
+  The original post controls the reply language, not the trigger or form.
+  Chinese posts get a single Chinese answer. For other posts, model replies
+  give Chinese followed by the author's language, not always English. Both
+  versions agree on the story, evidence, uncertainty and next action. The
+  automatic summary and its fallback preserve the same language choice.
+  Chinese review notices, coverage gaps and usage labels remain readable
+  with intact artifact links. The static guide uses Chinese plus Japanese
+  or Korean for kana or Hangul, with English as the other-language fallback.
+  Punctuated commands get no shell, editing or PR creation. Read-only answers
+  lead with a concise conclusion, respect the requested example count and
+  link evidence at the correct revision. Analysis, review and the automatic
+  summary put a visible story after the opening answer: a user can start a
+  task but loses access to its context on resume. Distinguish the expected
+  or proposed outcome from verified behavior. Contrast continuing with the
+  original authorized account against refusing a switch to another account.
+  Readers need no code identifiers to follow either case. Missing context is
+  disclosed, not filled in with fictional results. Review identifies the base
+  gap as blocking, distinguishes passing from skipped tests and never substitutes
+  stale or absent evidence. Raw logs and test titles do not enter system
+  instructions. Neither automatic review nor publication proceeds with
+  missing applicable checks or an
+  incomplete file list. Default manual triage validates configuration and
+  labels without model calls or issue writes. Explicit apply rejects invalid
+  targets before inference; valid issues and new issue events retain live
+  labeling and duplicate detection.
+- **Spec** — [AI development workflow](../03-ai-development-workflow.md), §9.
+- **Acceptance** — Security and Quality, M6+.
+- **Status** — Partially automated with
+  `node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs`,
+  the CI Electron capture matrix and upstream mention tests. Live delivery requires an
+  authorized test repository.
+
 ## Windows background process snapshot clock
 
 - **Preconditions:** Isolated Windows Host and a synthetic background task.
@@ -120,6 +224,19 @@
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
+
+## E2E-POWER-macos-lid-reopen-keeps-painting
+
+- **Preconditions:** macOS laptop running a packaged build with a running agent
+  turn in the focused main window.
+- **Steps:** Close the lid for a few seconds, reopen it and unlock. Repeat with
+  display sleep (`pmset displaysleepnow`).
+- **Expected:** The main window keeps presenting new frames: streaming output
+  advances and input responds without reloading, minimizing or restarting the
+  app. The GPU process command line does not enable `CADisplayLinkInBrowser` or
+  `CADisplayLinkInGpu`.
+- **Status:** Manual on hardware (lid close cannot be automated). The switch
+  contract is covered by `apps/desktop/test/chromium-switches.test.mjs`.
 
 ## E2E-POWER-keep-awake-setting
 
@@ -666,7 +783,8 @@
   ADR 0022
 - **Acceptance**: A (app startup), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`auto-update.test.mjs` asserts
+- **Status**: Unit-covered (`auto-update.test.mjs` and
+  `update-preference.test.mjs` assert the stable channel keeps
   `allowPrerelease = false`); packaged discovery scenario Draft
 
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
@@ -728,6 +846,40 @@
 - **Milestone**: M5
 - **Status**: Script-covered (`scripts/check-release-docs.mjs`); manual release
   rehearsal Draft
+
+## E2E-067D: Preview program selects the discovery feed (D692/#2846)
+
+- **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
+  newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+- **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
+  *Preview program* with a *Join the preview program* action. 2) Check for
+  updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
+  it once, then join by accepting. 4) Inspect the row and the check that
+  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
+  build, leave the program and read the leaving dialog. 7) While a download is
+  in flight, join or leave again.
+- **Expected**: The row starts unjoined and the dialog names all three facts —
+  test builds arrive first, they share local data with the release version, and
+  a migrated data set cannot be rolled back. Cancelling leaves the state
+  untouched; accepting persists `beta` and the row then shows a joined badge
+  with *Leave the preview program*. The release channel keeps
+  `allowPrerelease = false`, so only the latest published release is offered.
+  The preview channel sets `allowPrerelease = true` with the `beta` provider
+  channel and offers the newest published release, prerelease or release; the
+  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
+  state. The choice survives the restart. Neither program offers a downgrade:
+  leaving from a newer test build reports up-to-date until the next release. A
+  download that was already running when the program changed keeps downloading;
+  a check that was in flight is superseded, its download cancelled, and the
+  channel's discovery replaces the old notice. No IPC channel is added and the
+  renderer still cannot supply a feed URL.
+- **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
+  `03-runtime/07-process-model.md`, `05-security/01-security.md`,
+  `08-meta/decisions-log.md` (D692), ADR 0022
+- **Acceptance**: A (app startup), Quality
+- **Milestone**: M5
+- **Status**: Unit-covered (`updater-channel.test.mjs`,
+  `update-preference.test.mjs`); packaged discovery scenario Draft
 
 ## E2E-070: Native select menus follow the Windows theme across the app
 

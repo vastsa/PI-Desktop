@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Fix host-bound memory writes, deletions and compaction. Register only enabled
+  actions and scopes, remove the always-on skill, and keep disabled levels local.
+  Check source coverage and key facts before retiring a level's previous rows.
+- Improve draft rewrites without changing custom prompts or automatic send behavior.
+- Offer one to three follow-ups per request. Newer hosts retain unused groups across
+  session switches and support optional left-slot navigation, acceptance and retry.
+
 ## 0.14.1 — 2026-12-09
 
 - Choose the model compaction uses. The memory page gains **Compaction model**:

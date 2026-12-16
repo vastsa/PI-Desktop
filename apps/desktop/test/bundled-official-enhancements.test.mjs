@@ -44,6 +44,12 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
     listModels: async () => [{ key: "fixture/model", isDefault: true }],
     complete: async (request) => {
       completions.push(request);
+      if (request.system?.includes("Compact one level")) {
+        const payload = JSON.parse(request.messages[0].content);
+        assert.equal(payload.entries.length, 4);
+        assert.equal(payload.pendingWrite.content, "Keep this text verbatim.");
+        return { text: JSON.stringify({ memories: [{ sources: [1, 2, 3, 4], content: "Use pnpm in projects 1 2 3 4" }] }) };
+      }
       return { text: completions.length === 1 ? "New generated title" : "Improved draft" };
     },
     session: {
@@ -85,9 +91,24 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const memoryState = await invoke("memory.state");
   assert.equal(memoryState.ok, true, JSON.stringify(memoryState));
   assert.equal(memoryState.settings.enabled, false);
-  const memory = runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
+  const findMemory = () => runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
+  assert.equal(findMemory(), undefined);
+  await invoke("memory.settings", { partial: { enabled: true, aiWriteEnabled: true } });
+  const memory = findMemory();
   assert.ok(memory);
-  await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }), { code: "MEMORY_DISABLED" });
+  const ctx = { sessionId: "session-1", mode: "agent" };
+  const savedFact = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
+  const deletion = { action: "delete", scope: "user", id: savedFact.memory.id, expectedRevision: 1 };
+  for (const mode of ["plan", "goal"]) {
+    const result = await memory.execute({ action: "recall", query: "pnpm" }, { ...ctx, mode });
+    assert.equal(result.memories[0].content, "Use pnpm");
+    await assert.rejects(memory.execute(deletion, { ...ctx, mode }), { code: "PERMISSION_DENIED" });
+  }
+  await memory.execute(deletion, ctx);
+  assert.equal((await invoke("memory.state")).entries.length, 0);
+  await invoke("memory.settings", { partial: { enabled: false } });
+  assert.equal(findMemory(), undefined);
+  await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }), /tool not registered: memory/);
   await assert.rejects(transform(), {
     code: "ENHANCEMENT_DISABLED",
     message: "Улучшение запросов выключено. Включите его в настройках дополнений.",
@@ -118,4 +139,13 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   assert.equal(await transform(), "Improved draft");
   assert.deepEqual(contextReads, ["session-1"]);
   assert.equal(completions.length, 2);
+  await invoke("memory.settings", { partial: { enabled: true, limits: { userEntries: 5 } } });
+  const saveFact = (content) => findMemory().execute({ action: "save", scope: "user", content }, ctx);
+  for (const number of [1, 2, 3, 4]) await saveFact(`Use pnpm in project ${number}`);
+  assert.equal((await saveFact("Keep this text verbatim.")).compressed, true);
+  assert.equal(completions.length, 3);
+  await runtime.unload(id);
+  await load();
+  assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
+    ["Keep this text verbatim.", "Use pnpm in projects 1 2 3 4"]);
 });

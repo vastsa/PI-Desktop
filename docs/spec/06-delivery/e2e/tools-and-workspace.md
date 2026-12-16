@@ -1698,6 +1698,8 @@ journeys cover successful reads, saves and directory browsing.
      is no longer dispatched.
   6. Delete the owning session and confirm its temporary paste files are
      removed.
+  7. Open a local-agent session on a remote (SSH) workspace and, separately, a
+     home draft on that workspace. Paste text above the threshold in each.
 - **Expected**:
   - The threshold is persisted as an AI default, defaults to 600 on older
     settings, and accepts only integer values from 1 through 1,000,000.
@@ -1714,6 +1716,9 @@ journeys cover successful reads, saves and directory browsing.
     Removing the chip removes that mapping.
   - Session switching, project switching, unanswered Stop restoration, and
     session deletion respect the existing session ownership and cleanup rules.
+  - In a remote-workspace session or home draft the oversized text is inserted
+    as plain editor text, no `pasted-text-*.txt` chip or local scratch file is
+    created, and the sent prompt contains no local scratch path.
 - **Specs linked**: `04-ux/06-settings-ia.md`,
   `04-ux/07-ui-design-system.md` §8.1, `04-ux/08-component-spec.md` §11.7–11.8,
   `04-ux/09-interaction-patterns.md` §8a,
@@ -1724,7 +1729,8 @@ journeys cover successful reads, saves and directory browsing.
   F (persistence), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`composer-trigger.test.ts`,
-  `apps/desktop/test/composer-paste-files.test.mjs`); full UI journey Draft
+  `apps/desktop/test/composer-paste-files.test.mjs`,
+  `apps/desktop/test/composer-directory-paste.test.mjs`); full UI journey Draft
   (run only in a capable environment when this surface changes)
 
 ## E2E-153: The vendored file manager replaces the built-in Files tool
@@ -1991,15 +1997,33 @@ journeys cover successful reads, saves and directory browsing.
   1. Use Read to display the file content and record the whole-file `tag`.
   2. Issue an Edit with that `tag` and a `PUT N.=N:` whose body uses LF-only
      endings (as the model always produces from Read output).
-  3. Inspect the file on disk after the edit.
+  3. Repeat with a UTF-8 BOM, replacing the first line with `+---`, `+ ---`
+     and `+  indented` in separate calls. Inspect the bytes on disk.
 - **Expected**: The Edit succeeds and returns a new `tag`. The written file
   preserves CRLF line endings throughout — both in modified and unmodified
-  lines. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
+  lines. The BOM is preserved and the three rows start with zero, one and
+  two spaces respectively. No `MUTATION_RETRY_BUDGET_EXHAUSTED` error occurs.
 - **Specs linked**: `03-runtime/18-line-anchored-edit-contract.md` §3.1,
   `03-runtime/03-tools-and-permissions.md`
 - **Acceptance**: E (tools & permissions)
 - **Milestone**: M5
 - **Status**: Documented
+
+## E2E-Task-scoped-scratch: Delegate a report without touching the project
+
+- **Preconditions**: A local Agent project, a write-capable role, an empty
+  session scratch path and the offline model fixture.
+- **Steps**: Start `Task` with only the absolute scratch `report.md` in
+  `scope.write`. Have the worker `Write` the report, `Edit` its frontmatter,
+  and try to write an unlisted sibling. `TaskWait`, then `Read` the report as
+  the parent.
+- **Expected**: Bash is withheld. Both authorized writes report `scratch`,
+  the sibling returns `WRITE_SCOPE_VIOLATION`, and the parent sees the exact
+  indentation. No permission card, sibling file or project file appears.
+  Other sessions, visualization paths, redirected roots, `.git` and cross-root
+  moves remain refused. Denials never initialize a missing scratch tree.
+- **Coverage**: `pnpm test:e2e:subagent-scratch` with built shared,
+  agent-runtime and host-core; `cargo test -p host-core --locked write_scope_`.
 
 ## E2E-142: Background delegation converges through TaskWait and honors permission scopes
 
@@ -2639,33 +2663,16 @@ are withdrawn with ADR 0165.
      remote host's project.
   4. Open Settings → Appearance → Sidebar and turn off **Show running activity
      on projects**, then re-check the sidebar.
-  5. Turn the master switch back on and turn on **Activity rail**.
-  6. Turn off **Count badge** only and re-check; turn it back on.
-  7. Turn off **Activity rail** only and re-check; turn it back on.
-  8. Enable the OS "reduce motion" setting and re-check the rail.
-- **Expected**: A project with live work marks its header — the collapsed
-  header shows only the count badge by default; the activity rail is off.
-  Running and permission-waiting counts are separate figures and never merge
-  into one number. The remote host group shows the same default. Turning on the
-  activity rail displays it alongside the badge, while the counts stay in the
-  badge alone; with the badge switched off the rail takes them over, so no
-  group ever shows the same figure twice. The master switch removes
-  both affordances at once and leaves the two sub-switches disabled while
-  retaining their stored value, so
-  re-enabling the master restores the previous choice. Each sub-switch hides
-  only its own affordance. Under reduced motion both affordances stay visible
-  with their animation removed. Settings persist across a renderer reload.
-- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`
-  (General → Sidebar card).
-- **Acceptance**: The "is anything running under here?" answer is available
-  from a collapsed project group, and each affordance can be switched off
-  independently through a persisted setting.
-- **Status**: Draft. Existing unit coverage in
-  `apps/desktop/test/sidebar-project-runs.test.mjs` covers count
-  classification, master/sub-switch gating, both render call sites, and
-  theme-token and reduced-motion guarantees. It does not exercise settings
-  API default normalization or the full interaction; those remain manual
-  validation in a capable environment.
+  5. Turn the master back on. Switch **Count badge** off, reload, and restore it.
+  6. Enable the OS reduced-motion setting and inspect the counts.
+- **Expected**: Local and remote headers show separate running and waiting
+  counts exactly once, as badges by default or compact counts when badges are
+  off. No moving track appears. Turning off the master hides both forms and
+  disables the nested switch without resetting its choice. Reduced motion
+  keeps the counts visible and static.
+- **Specs linked**: `04-ux/01-ui-ia.md` §3.2, `04-ux/06-settings-ia.md`.
+- **Coverage**: `apps/desktop/test/sidebar-project-runs.test.mjs` and
+  `apps/desktop/test/sidebar-modules-visibility.test.mjs`.
 
 ## Computer use (ADR 0342, ADR 0344)
 
@@ -2721,16 +2728,30 @@ permission-request UI below has isolated fixture automation.
   bound, OS permissions granted on the platform under test, two fixture target
   applications, one PI-Desktop window in front, no provider account needed.
 - **Steps**: Ask the agent to operate an application with no grant in existence.
-  Watch the indicator, run `inspect` and one `act`. Press Stop mid-task and have
+  Watch the indicator during two successful inputs separated by a window
+  switch. Exercise a click, secondary click, double click, delayed click and
+  explicit long press on a scaled Windows display. Use a disposable control
+  that records button events. Repeat with a refused hold, pointer displacement
+  and Stop during the hold. Have
   the agent immediately call `Computer` again. Wait out the cooldown and call
   again. Ask from a second session while the first grant is active. Let a grant
   idle past its expiry, and exhaust an action budget. Restart the app.
 - **Expected**: No picker appears and the user is never asked which window: the
   first call mints a desktop grant bound to the frontmost window that is not
   PI-Desktop's, with no OS prompt and no capture under `a11y-only`. The
-  indicator names that window, shows budget and capture mode, follows every
-  rebind, and stays visible while the app is backgrounded. Stop revokes the
-  grant, aborts the owning turn, and the immediate re-call fails
+  indicator shows the target and capture mode and stays visible while the app
+  is backgrounded. With defaults the remaining
+  actions go 40 → 39 → 39 → 38 during the call, never resetting on a rebind
+  or stale initial read. The final debit returns `budget-exhausted`, not
+  `revoked`. The cursor draws no preview, opaque block or label and never takes
+  focus. The arrow tip points to the intended target; primary, secondary and
+  double clicks show one ring, a shaded right half and two rings respectively.
+  A slow primary click never shows a hold. Only `long_press` shows an amber
+  progress ring. One left down and up about 650 ms apart cost one input and
+  report `physical-input`. A pre-dispatch refusal costs nothing. Interruption
+  releases early, without replay or a success pulse; no further action can
+  start before release. Stop revokes the grant, aborts the owning turn, and the
+  immediate re-call fails
   `COMPUTER_STOPPED_BY_USER` without touching the screen; after the cooldown a
   new grant is minted normally. The second session is refused
   `COMPUTER_GRANT_IN_USE`. Idle expiry and budget exhaustion close the grant
@@ -2744,15 +2765,25 @@ permission-request UI below has isolated fixture automation.
   `another_session_cannot_use_the_active_grant`,
   `an_idle_grant_expires_and_stays_expired`, and
   `the_budget_closes_the_grant_and_refuses_the_next_action` in host-core;
+  `computer::long_press::tests` covers release, cancellation and blocking new
+  input after failed cleanup until the left button is up. The ignored
+  Windows test `the_target_receives_a_timed_left_press_and_release` requires
+  explicit device approval and measures real events in its own WinForms window.
   `apps/desktop/test/computer-use-service.test.mjs` covers the automatic mint,
-  the Stop refusal, and the wrong-session refusal the agent would hit. Device:
+  Stop and ownership refusals, the live budget and termination paths.
+  `apps/desktop/test/computer-use-permission-user-path.test.mjs`
+  covers live updates and Stop. `apps/desktop/test/computer-cursor-overlay.test.mjs`
+  simulates 150% Windows scaling and a secondary monitor. After building Desktop,
+  `node scripts/e2e-computer-cursor.mjs` checks the real cursor document, preload,
+  production script and connection restrictions, IPC, transparent pixels and
+  teardown without operating a target application. Device:
   `scripts/e2e-computer-use-device.mjs`.
 - **Status**: PARTIAL — the device probe confirmed the automatic desktop grant
   binding the frontmost usable window (with our own window refused in front of
   it), the settings defaults reaching the grant, the real tree, and the Stop
-  cooldown on macOS 15 with Stage Manager active. The indicator, Stop aborting
-  the owning turn, budget and idle closure in a running app, and the restart
-  case are NOT RUN.
+  cooldown on macOS 15 with Stage Manager active. The isolated Electron grant
+  and cursor probes passed on macOS. Native Windows cursor placement, Stop and
+  budget/idle closure in a live task, and restart are NOT RUN.
 
 ## E2E-COMPUTER-USE-window-switching-stays-inside-the-refusals
 

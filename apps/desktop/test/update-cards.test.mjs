@@ -312,10 +312,7 @@ test("cards that carry switches write the real settings", async () => {
   );
   assert.match(previews, /import \{ SettingsToggle \} from "\.\.\/\.\.\/components\/ui"/);
 
-  // The sidebar card is the section beside the two settings that shape it.
   assert.match(previews, /writeSettings\(\{ recentSessionsPageSize: next \}\)/);
-  assert.match(previews, /writeSettings\(\{ sidebarRecentSessionsFoldable: !foldable \}\)/);
-  assert.match(previews, /t\("settings\.sidebarRecentSessionsFoldable"\)/);
   assert.match(previews, /t\("nav\.loadMoreCount"/);
 
   // A running turn turns the composer's send affordance into the stop button.
@@ -323,16 +320,11 @@ test("cards that carry switches write the real settings", async () => {
   assert.match(previews, /running \? <IconStop size=\{14\} \/> : <IconArrowUp size=\{14\} \/>/);
 });
 
-test("every locale renames the fold setting, none keeps the old key", async () => {
+test("no locale exposes retired presentation or scheduling controls", async () => {
   const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "pt-BR", "tr", "ru"];
   for (const locale of locales) {
     const catalog = await read(`../../../packages/i18n/src/locales/${locale}/index.ts`);
-    assert.match(
-      catalog,
-      /sidebarRecentSessionsFoldable: /,
-      `${locale} ships the fold permission`,
-    );
-    assert.match(catalog, /sidebarRecentSessionsFoldableDesc: /, `${locale} explains it`);
+    assert.doesNotMatch(catalog, /sidebarRecentSessionsFoldable|sidebarRunningRail|radialMenu|autoCollapseSettledGroups|smoothStreaming|transcriptDisplayModeFlat|scheduledTasksDesc/, locale);
     assert.doesNotMatch(
       catalog,
       /sidebarRecentSessionsCollapsed/,

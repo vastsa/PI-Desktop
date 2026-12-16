@@ -44,7 +44,7 @@ holds its lock, and the two never share a database, an outbox, or a log tree
 (D599, ADR 0094). An explicit `--user-data-dir` is honored instead, because the
 E2E harnesses point a build at a throwaway profile with it.
 
-1. Electron main starts (pre-ready startup applies `disable-renderer-accessibility` on all platforms and merges `CADisplayLinkInBrowser,CADisplayLinkInGpu` into `--enable-features` on macOS)
+1. Electron main starts (pre-ready startup applies `disable-renderer-accessibility` on all platforms; macOS keeps Chromium's default CVDisplayLink VSync because the `CADisplayLinkInBrowser` / `CADisplayLinkInGpu` features leave the main window frozen after the lid is reopened)
 2. Load English locale defaults
 3. Spawn Rust host-core
 4. `app.handshake` with host-core
@@ -354,10 +354,16 @@ the next launch rather than changing the NSIS installer or writing into
   pure-JS helpers it calls without changing process or protocol ownership
 - renderer dependencies ship through Vite output rather than duplicate raw
   package trees; no interactive PTY native module is packaged
-- packaged builds use the Main-owned update controller and a persisted
-  per-install `updatePreference`. Automatic mode keeps the existing in-app
-  download/install flow on supported packages; Manual mode checks the fixed
-  stable feed without starting downloads or installing on quit, and reminds
+- packaged builds use the Main-owned update controller, a persisted per-install
+  `updatePreference`, and a persisted per-install `updateChannel`. Automatic
+  mode keeps the existing in-app download/install flow on supported packages;
+  Manual mode checks the selected channel without starting downloads or
+  installing on quit, and reminds once per available version. `stable` keeps
+  `allowPrerelease = false` against GitHub's latest published release; `beta`
+  allows prereleases with an explicit `beta` provider channel, which needs a
+  channel name and falls back to the release's `latest*.yml` feed. Both channels
+  set `allowDowngrade = false` after the assignment, because electron-updater's
+  channel setter enables downgrades and Host data does not migrate backwards.
   once per available version. Switching to Manual cancels an in-flight
   automatic download, including one whose check result arrives after the
   preference changes, without dismissing the version. Switching back to

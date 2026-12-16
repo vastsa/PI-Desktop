@@ -131,6 +131,7 @@ fn apply_entity(
                     })
                     .map(|(name, value)| (name.clone(), value.clone())),
             );
+            crate::retired_settings::normalize_display_mode(current);
         }
         return st.db.set_setting("app", &current);
     }

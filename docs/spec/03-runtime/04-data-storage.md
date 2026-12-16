@@ -534,12 +534,20 @@ reasoning visibility. It is a portable application preference and synchronizes
 across devices like the legacy field. Missing values fall back to the legacy
 `thinkingDisplayMode` field (`compact` hides, `detailed`/unknown/absent shows),
 which is retained only for persisted-settings compatibility and as that
-fallback. The app settings JSON also optionally stores `transcriptDisplayMode`
-(`flat` | `command-first` | `fully-folded`) for transcript process grouping:
-`flat` renders no nested activity groups, `command-first` renders `Bash`/run rows
+fallback.
+
+Settings reads omit `radialMenu`, `sidebarRunningRail`,
+`sidebarRecentSessionsFoldable`, `autoCollapseSettledGroups`, `smoothStreaming`
+and `scheduledTasksEnabled`. Writes containing these keys or the retired `flat`
+layout are rejected before mutation. Other saved fields survive upgrades;
+no database schema change or eager rewrite is needed.
+
+The app settings JSON also optionally stores `transcriptDisplayMode`
+(`command-first` | `fully-folded`) for transcript process grouping:
+`command-first` renders `Bash`/run rows
 as standalone rows beside activity groups, and `fully-folded` keeps each command
-inside the group around it. Missing or unknown values normalize to
-`fully-folded` in both the renderer and main-process settings normalizers. It is
+inside the group around it. Missing, legacy `flat` or unknown values normalize to
+`fully-folded` on settings reads and when capturing or applying synced settings. It is
 a portable application preference and changes presentation only. The deprecated
 `keepCommandsExpanded` boolean is retained only for persisted-settings
 compatibility; it is no longer exposed in Settings and no longer read for
@@ -1222,8 +1230,10 @@ type Block =
   answer previews do not expose or mix reasoning.
 - Per-response usage/model metadata rides in the file line's `meta` object;
   `turns` holds the summable rollup — no `json_each` at query time. Optional
-  response stream duration and estimated tool token footprints are preserved
-  with the message metadata so the context inspector survives reload.
+  `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
+  tool token footprints survive reload. Per-operation `modelCall` remains in
+  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the
   file's line order is the same ordering. `UNIQUE(session_id, seq)` doubles
@@ -1745,6 +1755,24 @@ against its own transcript and rejects a boundary it cannot find rather than
 truncating at a guessed position.
 
 ## 6. Performance notes
+
+The renderer targets 20 transcript cache entries and budgets 16 MiB across
+idle snapshots. The estimate counts UTF-16 text and nested tool data. The
+renderer evicts the oldest reloadable pages with their paging metadata and
+skips caching idle pages larger than the budget. Active, retained, running
+and pending sessions keep their snapshots. Pending reads also keep their
+snapshots so that concurrent edits remain detectable.
+
+Idle live snapshots count toward the budget. Under pressure, check one local
+session at a time using a content-limited Host read. Release only an unchanged,
+still idle snapshot whose settled message IDs the same session covers in one
+page. A Task can update its delegation result under the same message ID after
+the tool call has returned. For these rows, reclamation and history hydration
+require the matching, untruncated terminal payload, not just outer tool success.
+Under pressure the proof read remains bounded; ambiguous or clipped results stay
+live. A failed or incomplete check can retry on new pressure after 30 seconds.
+Unconfirmed rows, including live snapshots beyond the Host's 1,000-row page
+limit, may exceed the targets. No cache eviction changes durable history.
 
 - Single writer + WAL: readers never block; no lock contention by design.
 - All timestamps INTEGER Unix ms — smaller rows, integer compares, index-friendly.

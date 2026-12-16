@@ -20,6 +20,7 @@ import { api } from "../../lib/api";
 import { applyRendererPalette } from "../../lib/renderer-palette";
 import { scheduledWorkspaceCache } from "../scheduled/scheduled-workspace-cache";
 import { composerSuggestion } from "../chat/composer/plugins/suggestion-bridge";
+import { mountSuggestionControls } from "../chat/composer/plugins/suggestion-controls";
 import { usePluginBrowseState } from "../plugins/browse-state";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { startModesSync } from "../modes/modes-sync";
@@ -78,11 +79,6 @@ export function useAppShellRuntime() {
   const handlePlansChanged = useAppStore((s) => s.handlePlansChanged);
   const abort = useAppStore((s) => s.abort);
   const settings = useAppStore((s) => s.settings);
-  useEffect(() => {
-    if (page === "scheduled" && settings?.scheduledTasksEnabled === false) {
-      useAppStore.getState().setPage("chat", { record: false });
-    }
-  }, [page, settings?.scheduledTasksEnabled]);
   usePluginPageGuard();
   const workPanelOpen = useAppStore((s) => s.workPanelOpen);
   const workPanelWidth = useAppStore((s) => s.workPanelWidth);
@@ -766,16 +762,14 @@ export function useAppShellRuntime() {
       });
     });
     // The renderer owns the composer; only it can answer a target probe or offer.
+    const unmountSuggestionControls = mountSuggestionControls();
     const offComposerSuggestion = api.onPluginComposerSuggestion((event) => {
       if (event.kind === "clear") {
-        composerSuggestion.clear({
-          ...(event.pluginId ? { pluginId: event.pluginId } : {}),
-          ...(event.sessionId ? { sessionId: event.sessionId } : {}),
-        });
+        composerSuggestion.clear(event);
         return;
       }
       if (event.kind === "target") {
-        const revision = composerSuggestion.getTarget(event.sessionId);
+        const revision = composerSuggestion.getTarget(event.sessionId, event);
         void api.pluginComposerSuggestionResult({
           requestId: event.requestId,
           shown: revision !== null,
@@ -783,12 +777,7 @@ export function useAppShellRuntime() {
         });
         return;
       }
-      const outcome = composerSuggestion.offer(event);
-      void api.pluginComposerSuggestionResult({
-        requestId: event.requestId,
-        shown: outcome.shown === true,
-        ...(outcome.shown ? {} : { reason: outcome.reason }),
-      });
+      void api.pluginComposerSuggestionResult({ requestId: event.requestId, ...composerSuggestion.offer(event) });
     });
     const offHostStatus = api.onHostStatus((status) => {
       if (status.component !== "sidecar" && (!status.ok || status.restarted)) scheduledWorkspaceCache.clear();
@@ -1020,6 +1009,7 @@ export function useAppShellRuntime() {
       offHostStatus();
       offNotificationChanged();
       offComposerSuggestion();
+      unmountSuggestionControls();
       offSessionsChanged();
       offRemoteInteractions();
       offLanCatalog();

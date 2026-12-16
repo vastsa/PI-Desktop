@@ -1,0 +1,179 @@
+# All jobs run default-branch code. Only the publisher can write PR comments.
+name: Pi PR review
+
+on:
+  workflow_run:
+    workflows: [CI, PR base, Docs check, Windows native snap acceptance]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi-review-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.gate.outputs.number }}
+      base: ${{ steps.gate.outputs.base }}
+      coverage: ${{ steps.gate.outputs.coverage }}
+      incomplete: ${{ steps.gate.outputs.incomplete }}
+      ci: ${{ steps.gate.outputs.ci }}
+      stages: ${{ steps.gate.outputs.stages }}
+      size: ${{ steps.gate.outputs.size }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: gate
+        uses: actions/github-script@v8
+        with:
+          script: await require('./scripts/pi-pr-review.cjs').prepare({ github, context, core })
+      - uses: actions/upload-artifact@v7
+        if: steps.gate.outputs.number != ''
+        with:
+          name: pi-review-input
+          path: ${{ runner.temp }}/pi-review.txt
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  inspect:
+    needs: gate
+    if: needs.gate.outputs.number != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.gate.outputs.stages || '[]') }}
+    name: Pi · ${{ matrix.stage }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      STAGE: ${{ matrix.stage }}
+      REVIEW_SIZE: ${{ needs.gate.outputs.size }}
+      REVIEW_BASE: ${{ needs.gate.outputs.base }}
+      REVIEW_HEAD: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Fetch the pinned review objects without checking out PR files
+        env:
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+        run: |
+          [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ && "$REVIEW_HEAD" =~ ^[0-9a-f]{40}$ && "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$REVIEW_BASE" "refs/pull/$PR_NUMBER/head:refs/review/head"
+          test "$(git rev-parse refs/review/head)" = "$REVIEW_HEAD"
+          git cat-file -e "$REVIEW_BASE^{commit}"
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-review-input
+          path: ${{ runner.temp }}
+      - id: model
+        uses: actions/github-script@v8
+        with:
+          script: await require('./scripts/pi-review-report.cjs').prepareStage(core, process.env.STAGE, process.env.RUNNER_TEMP)
+      - uses: Tioit-Wang/pi-agent-action/base-action@v1
+        id: pi
+        timeout-minutes: 50
+        with:
+          max_turns: ${{ steps.model.outputs.max_turns }}
+          provider: ${{ steps.model.outputs.provider }}
+          model: ${{ steps.model.outputs.model }}
+          thinking: ${{ steps.model.outputs.thinking }}
+          base_url: ${{ steps.model.outputs.base_url }}
+          api_style: ${{ steps.model.outputs.api_style }}
+          api_key: ${{ secrets.API_KEY }}
+          allowed_tools: "review_repo"
+          pi_args: "--no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files -e ./scripts/pi-review-repository.mjs"
+          trust_project_files: "false"
+          prompt_file: ${{ runner.temp }}/task.txt
+      - name: Record findings and measured usage even on failure
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@v8
+        env:
+          STARTED_AT: ${{ steps.model.outputs.started_at }}
+          CONCLUSION: ${{ steps.pi.outputs.conclusion }}
+          EXECUTION_FILE: ${{ steps.pi.outputs.execution_file }}
+          USAGE: ${{ steps.pi.outputs.usage }}
+        with:
+          script: |
+            const completed = await require('./scripts/pi-review-report.cjs').saveStage(process.env)
+            if (!completed) core.setFailed('Incomplete inspection. Re-run failed jobs to retry this stage.')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pi-result-${{ matrix.stage }}
+          path: ${{ runner.temp }}/${{ matrix.stage }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  summarize:
+    needs: [gate, inspect]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pi-result-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/reports
+      - id: model
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const path = require('node:path').join(process.env.RUNNER_TEMP, 'reports')
+            await require('node:fs/promises').mkdir(path, { recursive: true })
+            await require('./scripts/pi-review-report.cjs').prepareSummary(core, path)
+      - uses: Tioit-Wang/pi-agent-action/base-action@v1
+        id: pi
+        if: steps.model.outputs.has_reports == 'true'
+        timeout-minutes: 12
+        with:
+          provider: ${{ steps.model.outputs.provider }}
+          model: ${{ steps.model.outputs.model }}
+          thinking: ${{ steps.model.outputs.thinking }}
+          base_url: ${{ steps.model.outputs.base_url }}
+          api_style: ${{ steps.model.outputs.api_style }}
+          api_key: ${{ secrets.API_KEY }}
+          no_tools: "true"
+          trust_project_files: "false"
+          prompt_file: ${{ runner.temp }}/reports/summary.txt
+      - name: Recheck the head and publish the advisory review
+        if: ${{ !cancelled() && steps.model.outcome == 'success' }}
+        uses: actions/github-script@v8
+        env:
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+          BASE_SHA: ${{ needs.gate.outputs.base }}
+          COVERAGE: ${{ needs.gate.outputs.coverage }}
+          INCOMPLETE: ${{ needs.gate.outputs.incomplete }}
+          CI_RUN: ${{ needs.gate.outputs.ci }}
+          REPORT_DIR: ${{ runner.temp }}/reports
+          CONCLUSION: ${{ steps.pi.outputs.conclusion }}
+          EXECUTION_FILE: ${{ steps.pi.outputs.execution_file }}
+          USAGE: ${{ steps.pi.outputs.usage }}
+        with:
+          script: await require('./scripts/pi-pr-review.cjs').publish({ github, context, core }, process.env)

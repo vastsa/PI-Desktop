@@ -1,4 +1,9 @@
-import { IPC, isSubagentStyle, type UpdatePreference } from "@pi-desktop/shared";
+import {
+  IPC,
+  isSubagentStyle,
+  type UpdateChannel,
+  type UpdatePreference,
+} from "@pi-desktop/shared";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { IpcRegistrar } from "./types";
@@ -7,7 +12,7 @@ import type { AppSettings } from "@pi-desktop/shared";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
 
 const CACHE_WARMING_SETTINGS = [
-  "codemodeEnabled", "computerUse", "scheduledTasksEnabled", "inlineVisualizations",
+  "codemodeEnabled", "computerUse", "inlineVisualizations",
   "backgroundJobContinuationEnabled", "defaultCommandShell", "jevEnabled",
   "defaultProviderId", "defaultModelId", "defaultMode", "language",
   "imageGeneration", "imageGenerationModels",
@@ -42,6 +47,7 @@ export type SettingsIpcDependencies = {
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
   applyUpdatePreference: (preference: UpdatePreference) => void;
+  applyUpdateChannel: (channel: UpdateChannel) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
   liveCallService?: Pick<LiveCallService, "beginSettingsWrite" | "settingsWritten">;
 };
@@ -64,6 +70,7 @@ export function registerSettingsIpc({
   applyKeepAwakeWhileRunning,
   applyForegroundCacheWarming,
   applyUpdatePreference,
+  applyUpdateChannel,
   resolveEffectiveCommandShell,
   liveCallService,
 }: SettingsIpcDependencies): void {
@@ -122,7 +129,10 @@ export function registerSettingsIpc({
       // Apply the stored state so omitted preferences and newer writes survive.
       const committed = await owner.call<AppSettings>("settings.get");
       if (getHost() !== owner) return;
-      const { updatePreference } = committed;
+      const { updatePreference, updateChannel } = committed;
+      if (updateChannel === "stable" || updateChannel === "beta") {
+        applyUpdateChannel(updateChannel);
+      }
       if (updatePreference === "automatic" || updatePreference === "manual") {
         applyUpdatePreference(updatePreference);
       }

@@ -59,6 +59,9 @@ jobs:
       - name: Unit-test the Pi patch checks
         run: node --test scripts/pi-patch-hash.test.mjs
 
+      - name: Test Pi PR automation
+        run: node --test scripts/pi-mention.test.mjs scripts/pi-pr-review.test.mjs scripts/pi-ui-demo.test.mjs
+
       - name: Unit tests
         run: pnpm -r --if-present test
 
@@ -136,6 +139,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - uses: pnpm/action-setup@v6
 
@@ -222,6 +227,28 @@ jobs:
       - name: Run transcript rendering and disclosure E2E
         run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs'
 
+      - name: Compare plugin slot work on million-token histories
+        id: slot-history
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- apps/desktop/src/plugins/renderer-{slots,host} \
+            packages/plugin-sdk/src/{renderer,renderer-composer,ui-slots}.ts examples/plugins/code-review \
+            scripts/e2e-plugin-slot-history.mjs 'scripts/e2e/slot-history*' scripts/e2e/transcript-long-history.tsx)
+          if [ -n "$changed" ]; then
+            xvfb-run --auto-servernum node scripts/e2e-plugin-slot-history.mjs --base "$BASE" --out "$RUNNER_TEMP/slot-history"
+            echo 'captured=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.slot-history.outputs.captured == 'true'
+        with:
+          name: plugin-slot-history-${{ github.sha }}
+          path: ${{ runner.temp }}/slot-history/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Run transcript turn-completion E2E
         run: xvfb-run --auto-servernum sh -c 'openbox >/dev/null 2>&1 & exec node scripts/e2e-transcript-turn-completion.mjs'
 
@@ -237,3 +264,133 @@ jobs:
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-theme
       - name: Run File Manager directory location E2E
         run: xvfb-run --auto-servernum pnpm test:e2e:file-manager-directory
+
+  ui-paths:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.changes.outputs.targets }}
+      surfaces: ${{ steps.changes.outputs.surfaces }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: changes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { planUI } = require('./scripts/pi-ui-paths.cjs')
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: context.issue.number, per_page: 100,
+            })
+            const { targets } = planUI(files)
+            core.setOutput('targets', JSON.stringify(targets))
+            core.setOutput('surfaces', JSON.stringify(Object.keys(targets)))
+
+  ui-evidence:
+    needs: ui-paths
+    if: needs.ui-paths.outputs.surfaces != '[]'
+    name: Electron screenshots · ${{ matrix.side }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.side == 'before' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .pi-evidence-driver
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/pi-ui-capture.mjs
+            /scripts/pi-ui-paths.cjs
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the isolated revision
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes openbox xauth x11-utils xvfb
+          pnpm install --frozen-lockfile
+          pnpm --filter @pi-desktop/desktop exec install-electron
+          sandbox=apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+          pnpm build:js
+          pnpm --filter @pi-desktop/agent-runtime bundle
+          cargo build -p host-core --locked
+      - name: Capture with an isolated profile and synthetic project
+        env:
+          PI_SCRATCH_DIR: ${{ runner.temp }}
+          PI_UI_TARGETS: ${{ needs.ui-paths.outputs.targets }}
+        run: |
+          xvfb-run --auto-servernum -s '-screen 0 1600x1000x24' sh scripts/e2e/with-openbox.sh \
+            node .pi-evidence-driver/scripts/pi-ui-capture.mjs . "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pi-frames-${{ matrix.side }}-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/screens/*.png
+            ${{ runner.temp }}/screens/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  ui-comparison:
+    needs: [ui-paths, ui-evidence]
+    if: needs.ui-paths.outputs.surfaces != '[]'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: ${{ fromJSON(needs.ui-paths.outputs.surfaces || '[]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-frames-before-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/before
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-frames-after-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/after
+      - name: Compare matching controls in the two Electron builds
+        id: compare
+        env:
+          PI_UI_TARGETS: ${{ needs.ui-paths.outputs.targets }}
+          SURFACE: ${{ matrix.surface }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/pi-ui-demo.mjs "$RUNNER_TEMP" "$SURFACE" "$BASE_SHA" "$HEAD_SHA"
+      - uses: actions/upload-artifact@v7
+        if: steps.compare.outputs.matched == 'true'
+        with:
+          name: pi-ui-demo-${{ github.event.pull_request.base.sha }}-${{ github.event.pull_request.head.sha }}-${{ matrix.surface }}
+          path: ${{ runner.temp }}/preview/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

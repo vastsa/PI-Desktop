@@ -313,34 +313,24 @@ export async function runComputerLoop(
 
       const target = describeTarget(validated.action, validated.node?.label);
       const bounds = validated.node?.bounds;
-      if (bounds) {
-        publishCursor({
-          kind: "move",
-          grantId: observation.grant.grantId,
-          x: bounds.x + bounds.width / 2,
-          y: bounds.y + bounds.height / 2,
-          ...(target ? { label: target } : {}),
-        });
-      } else if (validated.action.point) {
-        publishCursor({
-          kind: "move",
-          grantId: observation.grant.grantId,
-          x: observation.grant.bounds.x + validated.action.point.x,
-          y: observation.grant.bounds.y + validated.action.point.y,
-          ...(target ? { label: target } : {}),
-        });
-      }
+      const point = bounds
+        ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+        : validated.action.point
+          ? {
+              x: observation.grant.bounds.x + validated.action.point.x,
+              y: observation.grant.bounds.y + validated.action.point.y,
+            }
+          : undefined;
+      const move = point && {
+        kind: "move",
+        grantId: observation.grant.grantId,
+        ...point,
+        ...(target ? { label: target } : {}),
+      } as const;
+      if (move) publishCursor({ ...move, action: validated.action.kind });
 
       try {
-        await deps.act(validated.action, observation.inspection.revision);
-        const point = bounds
-          ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
-          : validated.action.point
-            ? {
-                x: observation.grant.bounds.x + validated.action.point.x,
-                y: observation.grant.bounds.y + validated.action.point.y,
-              }
-            : undefined;
+        const dispatched = await deps.act(validated.action, observation.inspection.revision);
         if (point) {
           publishCursor(
             validated.action.kind === "set_value"
@@ -361,9 +351,18 @@ export async function runComputerLoop(
           );
         }
         record({ index, action: validated.action.kind, ok: true, ...(target ? { target } : {}) });
+        if (dispatched.remainingBudget === 0) {
+          return {
+            outcome: "budget-exhausted",
+            summary: summarize("budget-exhausted", steps),
+            steps,
+            errorCode: "COMPUTER_BUDGET_EXHAUSTED",
+          };
+        }
         repeatedRefusals = 0;
         lastRefusal = undefined;
       } catch (error) {
+        if (move) publishCursor(move);
         const code = errorCode(error);
         record({
           index,
@@ -372,7 +371,7 @@ export async function runComputerLoop(
           errorCode: code,
           ...(target ? { target } : {}),
         });
-        const terminal = TERMINAL_CODES[code];
+        const terminal = TERMINAL_CODES[code] ?? (validated.action.kind === "long_press" ? "failed" : undefined);
         if (terminal) {
           return {
             outcome: terminal,

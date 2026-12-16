@@ -43,6 +43,8 @@ type UseComposerAttachmentsOptions = {
   activeSessionId: string | null | undefined;
   draftKey: string;
   largePasteThreshold: number;
+  /** False when the agent cannot read local scratch files (remote workspaces). */
+  largePasteAsFile?: boolean;
   t: TFunction;
   draft: Pick<
     ComposerDraftController,
@@ -83,6 +85,7 @@ export function useComposerAttachments({
   activeSessionId,
   draftKey,
   largePasteThreshold,
+  largePasteAsFile = true,
   t,
   draft,
 }: UseComposerAttachmentsOptions): ComposerAttachmentsController {
@@ -289,7 +292,9 @@ export function useComposerAttachments({
       file.type.toLowerCase().startsWith("image/") && !api.getDroppedFilePath(file),
     );
     const textLength = Array.from(text).length;
-    const isLargeTextPaste = !files.length && textLength > largePasteThreshold;
+    // A remote-workspace agent cannot read local scratch, so oversized text
+    // stays inline exactly like a remote session paste.
+    const isLargeTextPaste = largePasteAsFile && !files.length && textLength > largePasteThreshold;
     if (isLargeTextPaste || files.length || nativeFilePaste) {
       event.preventDefault();
       const editor = event.currentTarget;

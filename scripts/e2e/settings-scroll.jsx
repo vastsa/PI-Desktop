@@ -191,8 +191,8 @@ async function exerciseUpdatePreference() {
   const updateActionLabels = [...document.querySelectorAll(".about-update-actions button")]
     .map((button) => button.textContent?.trim() ?? "");
   assert(
-    updateActionLabels.some((label) => label.includes("Download update")),
-    `Automatic mode offers the available installer: ${updateActionLabels.join(", ")}`,
+    updateActionLabels.includes(i18n.t("updates.download")),
+    `Automatic mode offers the available update: ${updateActionLabels.join(", ")}`,
   );
 
   async function choosePreference(label, value) {
@@ -388,11 +388,11 @@ window.settingsSegmentProbe = async (language, fontScale) => {
 
   const group = [...document.querySelectorAll('[role="radiogroup"]')]
     .find((node) => node.getAttribute("aria-label") === i18n.t("settings.transcriptDisplayMode"));
-  assert(group, "Transcript display selector must render in AI settings");
+  assert(group, "Transcript display selector must render in Conversation settings");
   const row = group.closest(".settings-row");
   const copy = row.querySelector(".settings-row-copy");
   const buttons = [...group.querySelectorAll('[role="radio"]')];
-  assert(buttons.length === 3, "All transcript display choices must be visible");
+  assert(buttons.length === 2, "Both transcript display choices must be visible");
   for (const button of buttons) {
     const text = document.createRange();
     text.selectNodeContents(button);
@@ -408,11 +408,10 @@ window.settingsSegmentProbe = async (language, fontScale) => {
   assert(copy.clientWidth > 0 && copy.scrollWidth <= copy.clientWidth + 1,
     "The setting title and help control must retain their space");
   if (innerWidth >= 1440) {
-    assert(bounds.width > 240, "Long labels must grow beyond the old 240px control cap");
     assert(bounds.top < copy.getBoundingClientRect().bottom, "Wide rows must retain the inline title/control layout");
   }
 
-  for (const [index, value] of ["flat", "command-first", "fully-folded"].entries()) {
+  for (const [index, value] of ["command-first", "fully-folded"].entries()) {
     flushSync(() => buttons[index].click());
     await settle();
     assert(settings.transcriptDisplayMode === value, "The selected display mode must persist through settings IPC");

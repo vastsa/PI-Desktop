@@ -122,6 +122,17 @@ describe("runComputerLoop", () => {
     expect(result.summary).toContain("may be unfinished");
   });
 
+  it.each([[undefined, 12], [40, 40], [41, 40]] as const)(
+    "bounds model decisions independently of grant debits (maxSteps: %s)",
+    async (maxSteps, expected) => {
+      const run = harness(['{"kind":"switch","window":"88:4"}']);
+      const result = await runComputerLoop({ instruction: "inspect windows", maxSteps }, run.deps);
+      expect(result.outcome).toBe("step-limit");
+      expect(run.decisions).toBe(expected);
+      expect(run.acted).toEqual([]);
+    },
+  );
+
   it("gives up after repeated unusable answers", async () => {
     const h = harness(["I clicked Save for you."]);
     const result = await runComputerLoop({ instruction: "save" }, h.deps);
@@ -158,6 +169,25 @@ describe("runComputerLoop", () => {
     });
     const result = await runComputerLoop({ instruction: "save" }, h.deps);
     expect(result.outcome).toBe("budget-exhausted");
+  });
+
+  it.each([1, 12])("stops on the last successful input even with a %i-step ceiling", async (maxSteps) => {
+    const run = harness(['{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}']);
+    let observations = 0;
+    const result = await runComputerLoop({ instruction: "save", maxSteps }, {
+      ...run.deps,
+      observe: async () => {
+        observations += 1;
+        if (observations > 1) throw coded("COMPUTER_NO_GRANT");
+        return observation([saveButton], { grant: grant({ remainingBudget: 1 }) });
+      },
+      act: async () => ({ grantId: "cug_1", revision: 3, remainingBudget: 0, dispatched: "accessibility-action" }),
+    });
+    expect(result.outcome).toBe("budget-exhausted");
+    expect(result.steps).toMatchObject([{ action: "click", ok: true }]);
+    expect(observations).toBe(1);
+    expect(run.decisions).toBe(1);
+    expect(run.cursor.at(-1)?.kind).toBe("hide");
   });
 
   it("stops when the same non-terminal refusal repeats", async () => {
@@ -222,7 +252,40 @@ describe("runComputerLoop", () => {
     expect(kinds[kinds.length - 1]).toBe("hide");
     const move = h.cursor.find((event) => event.kind === "move");
     // The drawn point is the element's centre, in screen coordinates.
-    expect(move).toMatchObject({ x: 190, y: 212 });
+    expect(move).toMatchObject({ x: 190, y: 212, action: "click" });
+  });
+
+  it("clears an interrupted hold without replaying the press or showing success", async () => {
+    const run = harness(['{"kind":"action","action":{"kind":"long_press","uid":"0.1#ab"}}'], {
+      observe: () => observation([{ ...saveButton, actions: ["long_press"] }]),
+      act: () => { throw coded("COMPUTER_INTERNAL"); },
+    });
+    const result = await runComputerLoop({ instruction: "hold Save" }, run.deps);
+    expect(result).toMatchObject({ outcome: "failed", errorCode: "COMPUTER_INTERNAL" });
+    expect(run.decisions).toBe(1);
+    expect(run.cursor.map((event) => [event.kind, "action" in event ? event.action : undefined])).toEqual([
+      ["show", undefined], ["move", "long_press"], ["move", undefined], ["hide", undefined],
+    ]);
+  });
+
+  it("clears a refused pending click before retrying and marks only the successful right click", async () => {
+    const run = harness([
+      '{"kind":"action","action":{"kind":"click","uid":"0.1#ab"}}',
+      '{"kind":"action","action":{"kind":"right_click","uid":"0.1#ab"}}',
+      '{"kind":"done","summary":"opened menu"}',
+    ], { observe: () => observation([{ ...saveButton, actions: ["click", "right_click"] }]) });
+    const result = await runComputerLoop({ instruction: "open menu" }, {
+      ...run.deps,
+      act: async (action, revision) => {
+        if (action.kind === "click") throw coded("COMPUTER_NOT_ACTIONABLE");
+        return run.deps.act(action, revision);
+      },
+    });
+    expect(result.outcome).toBe("done");
+    expect(run.cursor.map((event) => [event.kind, "action" in event ? event.action : undefined])).toEqual([
+      ["show", undefined], ["move", "click"], ["move", undefined],
+      ["move", "right_click"], ["press", "right_click"], ["hide", undefined],
+    ]);
   });
 
   it.each(["show", "move", "press", "hide"] as const)(

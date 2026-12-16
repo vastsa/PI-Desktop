@@ -52,6 +52,10 @@
   --chat-content-max-width: 760px;
   --chat-composer-max-width: var(--chat-content-max-width);
   --chat-prose-max-width: var(--chat-content-max-width);
+  /* Mirror of CHAT_CONTENT_WIDTH_GUTTER; proven by the resize-handle unit
+     test so the band, the handles and the drag clamp keep one inset. */
+  --chat-width-handle-gutter: 24px;
+  --chat-width-handle-hit: 16px;
   --chat-width-transition: var(--motion-duration-normal) var(--motion-ease-out);
 }
 
@@ -284,7 +288,10 @@
 }
 
 .thread-content {
-  width: min(100%, var(--chat-content-max-width));
+  width: min(
+    calc(100% - 2 * var(--chat-width-handle-gutter, 24px)),
+    var(--chat-content-max-width)
+  );
   margin: 0 auto;
   transition: width var(--chat-width-transition);
   /* Reserve exactly the composer's real height (+ a small gap) so the last
@@ -337,7 +344,10 @@
   justify-content: flex-end;
   gap: 24px;
   box-sizing: border-box;
-  width: min(100%, var(--chat-content-max-width));
+  width: min(
+    calc(100% - 2 * var(--chat-width-handle-gutter, 24px)),
+    var(--chat-content-max-width)
+  );
   padding: calc(var(--ds-toolbar-height) + 20px) 28px
     calc(var(--composer-dock-height, 228px) + 16px);
 }
@@ -424,9 +434,12 @@
 }
 
 
-/* Conversation width handles (D439). Rest: invisible. Hover/drag: a short
- * capsule, not a full-height glow. Dark uses a faint white ink mix; light
- * uses a fainter black mix so the same rule does not read as a bright seam. */
+/* Conversation width handles (D439, ADR 0277). Rest: invisible. Hover/focus:
+ * a dashed column track down the band edge with a small three-dot grip
+ * capsule riding on it; drag fills the capsule and the track with the accent.
+ * Sidebar and work-panel handles keep their single seam capsule, so the
+ * content-width control reads differently and the shared gutter keeps the two
+ * hit zones from meeting at the pane seams. */
 .chat-width-handles {
   position: absolute;
   inset: 0 0 var(--composer-dock-height, 168px);
@@ -438,7 +451,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 12px;
+  width: var(--chat-width-handle-hit, 16px);
   pointer-events: auto;
   cursor: col-resize;
   touch-action: none;
@@ -447,59 +460,157 @@
   app-region: no-drag;
 }
 
+/* Both handles sit on the rendered band edge
+ * `min(pane - 2 * gutter, preferred)`, never on the pane seam, so they cannot
+ * overlap the sidebar / work-panel handles whose hit zones straddle that seam. */
 .chat-width-handle-left {
-  left: max(0px, calc((100% - min(100%, var(--chat-content-max-width))) / 2 - 6px));
+  left: calc(
+    (100% - min(calc(100% - 2 * var(--chat-width-handle-gutter, 24px)), var(--chat-content-max-width))) /
+      2 - var(--chat-width-handle-hit, 16px) / 2
+  );
 }
 
 .chat-width-handle-right {
-  right: max(0px, calc((100% - min(100%, var(--chat-content-max-width))) / 2 - 6px));
+  right: calc(
+    (100% - min(calc(100% - 2 * var(--chat-width-handle-gutter, 24px)), var(--chat-content-max-width))) /
+      2 - var(--chat-width-handle-hit, 16px) / 2
+  );
 }
 
-.chat-width-handle::before {
-  content: "";
+.chat-width-handle-track,
+.chat-width-handle-grip,
+.chat-width-handle-hint {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 2px;
-  height: 40px;
-  border-radius: var(--radius-full);
-  background: color-mix(in oklab, var(--ds-text-primary) 18%, transparent);
-  box-shadow: none;
+  pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, -50%);
   transition:
     opacity var(--motion-duration-fast) var(--motion-ease-out),
-    height var(--motion-duration-fast) var(--motion-ease-out),
-    background var(--motion-duration-fast) var(--motion-ease-out);
+    transform var(--motion-duration-fast) var(--motion-ease-out),
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-:root[data-theme="light"] .chat-width-handle::before {
-  background: color-mix(in oklab, var(--ds-text-primary) 12%, transparent);
+/* Full-height dashed column track: drawn at the band edge so it reads as the
+ * content column boundary, unlike the short seam capsule of pane handles. */
+.chat-width-handle-track {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--ds-text-primary) 24%, transparent) 0 4px,
+    transparent 4px 8px
+  );
 }
 
-.chat-width-handle:hover::before,
-.chat-width-handle:focus-visible::before {
+.chat-width-handle-grip {
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 4px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-elevated-opaque);
+  /* The outer 2px ring is the chat background, so the grip cuts the track
+   * instead of letting the dashes show through behind it. */
+  box-shadow: 0 0 0 2px var(--ds-bg-primary), 0 3px 10px rgba(0, 0, 0, 0.28);
+  transform: translate(-50%, -50%) scale(0.94);
+}
+
+.chat-width-handle-dot {
+  width: 2px;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-text-primary) 45%, transparent);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.chat-width-handle-hint {
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 3px 8px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  white-space: nowrap;
+}
+
+.chat-width-handle-left .chat-width-handle-hint {
+  left: calc(50% + 16px);
+}
+
+.chat-width-handle-right .chat-width-handle-hint {
+  right: calc(50% + 16px);
+}
+
+/* Hover / focus: track and grip appear together. */
+.chat-width-handle:hover .chat-width-handle-track,
+.chat-width-handle:focus-visible .chat-width-handle-track {
+  opacity: 0.8;
+}
+
+.chat-width-handle:hover .chat-width-handle-grip,
+.chat-width-handle:focus-visible .chat-width-handle-grip {
   opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.chat-width-handle:hover .chat-width-handle-dot,
+.chat-width-handle:focus-visible .chat-width-handle-dot {
+  background: color-mix(in oklab, var(--ds-text-primary) 70%, transparent);
 }
 
 .chat-width-handle:focus-visible {
   outline: none;
 }
 
-.chat-width-handle:focus-visible::before {
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ds-accent) 22%, transparent);
+.chat-width-handle:focus-visible .chat-width-handle-grip {
+  box-shadow:
+    0 0 0 2px var(--ds-bg-primary),
+    0 0 0 4px color-mix(in oklab, var(--ds-focus) 40%, transparent),
+    0 3px 10px rgba(0, 0, 0, 0.28);
 }
 
-.chat-width-handle.is-resizing::before,
-.chat-surface[data-chat-resizing="true"] .chat-width-handle::before {
+/* Drag: the accent fills the grip and the track, and only the dragged handle
+ * shows its width hint. */
+.chat-width-handle.is-resizing .chat-width-handle-track,
+.chat-surface[data-chat-resizing="true"] .chat-width-handle-track {
   opacity: 1;
-  height: 56px;
-  background: color-mix(in oklab, var(--ds-text-primary) 32%, transparent);
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--ds-accent) 60%, transparent) 0 4px,
+    transparent 4px 8px
+  );
 }
 
-:root[data-theme="light"] .chat-width-handle.is-resizing::before,
-:root[data-theme="light"] .chat-surface[data-chat-resizing="true"] .chat-width-handle::before {
-  background: color-mix(in oklab, var(--ds-text-primary) 20%, transparent);
+.chat-width-handle.is-resizing .chat-width-handle-grip,
+.chat-surface[data-chat-resizing="true"] .chat-width-handle-grip {
+  opacity: 1;
+  border-color: var(--ds-accent);
+  background: var(--ds-accent);
+  box-shadow:
+    0 0 0 2px var(--ds-bg-primary),
+    0 0 0 5px color-mix(in oklab, var(--ds-accent) 18%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.chat-width-handle.is-resizing .chat-width-handle-dot,
+.chat-surface[data-chat-resizing="true"] .chat-width-handle-dot {
+  background: var(--ds-bg-primary);
+}
+
+.chat-width-handle.is-active .chat-width-handle-hint {
+  opacity: 1;
 }
 
 .chat-surface[data-chat-resizing="true"] .thread-content,
@@ -515,7 +626,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-width-handle::before {
+  .chat-width-handle-track,
+  .chat-width-handle-grip,
+  .chat-width-handle-hint,
+  .chat-width-handle-dot {
     transition: none;
   }
 }
@@ -673,7 +787,10 @@
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  width: min(100%, var(--chat-composer-max-width));
+  width: min(
+    calc(100% - 2 * var(--chat-width-handle-gutter, 24px)),
+    var(--chat-composer-max-width)
+  );
   max-width: 100%;
   transition: width var(--chat-width-transition);
   /* Auto block margins center the stack when it fits and degrade to
@@ -744,21 +861,21 @@
   user-select: none;
 }
 
-:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
-:root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
-  display: block;
+@media (prefers-reduced-motion: no-preference) {
+  .home-mascot-logo[data-active="true"] {
+    --mascot-motion-display: block;
+    --mascot-still-display: none;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
-  :root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
-    display: none;
-  }
+:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-motion.home-mascot-dark,
+:root[data-theme="light"] .home-mascot-logo .home-mascot-motion.home-mascot-light {
+  display: var(--mascot-motion-display, none);
+}
 
-  :root:not([data-theme="light"]) .home-mascot-logo .home-mascot-still.home-mascot-dark,
-  :root[data-theme="light"] .home-mascot-logo .home-mascot-still.home-mascot-light {
-    display: block;
-  }
+:root:not([data-theme="light"]) .home-mascot-logo .home-mascot-still.home-mascot-dark,
+:root[data-theme="light"] .home-mascot-logo .home-mascot-still.home-mascot-light {
+  display: var(--mascot-still-display, block);
 }
 
 .empty-hero h1 {

@@ -36,7 +36,7 @@ two:
 
 | Destination | Subject | Cards |
 |---|---|---|
-| Appearance | How the product looks | Interface · Sidebar · Radial context menu · Startup |
+| Appearance | How the product looks | Interface · Sidebar · Sidebar modules · Startup |
 | Conversation | How a transcript reads and the composer takes input | Display · Input & links |
 | Behavior | What a run starts with and may do | Session defaults · Execution · Computer use |
 | System | This installation | Network · Storage · Power · Close behavior (Windows/Linux) |
@@ -51,8 +51,9 @@ Three judgement calls are worth stating:
    command shell in **Session defaults**, because all three answer what a new
    conversation starts with; a page made of one-row cards is the pile this ADR
    removes.
-2. **Scheduled tasks is agent behavior, not chrome.** It withholds scheduled Agent
-   tools and blocks new runs at the Host; the footer clock is a consequence.
+2. **Scheduled visibility belongs to Appearance.** With the app-wide execution
+   switch retired (#2967), the module switch only hides navigation. A task's
+   own pause state, not a chrome preference, controls automatic admission.
 3. **The retired ids stay resolvable.** `general` → Appearance and `ai` → Behavior
    through `resolveSettingsTab`, so a persisted selection, native menu item,
    capture scene, or older deep link opens a real page. Neither id appears in the

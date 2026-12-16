@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  CHAT_CONTENT_WIDTH_GUTTER,
   DEFAULT_CHAT_CONTENT_MAX_WIDTH,
   MIN_CHAT_CONTENT_MAX_WIDTH,
   chatContentWidthFromDrag,
@@ -43,6 +44,13 @@ function applyPreferredWidth(surface: HTMLElement | null, width: number) {
   // rows stay frozen at the `.main-pane` default (760px) while the band it
   // sits in widens (the bug this fixes: content no longer scales with it).
   surface.style.setProperty("--chat-prose-max-width", px);
+  // CSS keeps the band and its handles this far inside the pane so their hit
+  // zones never reach the sidebar / work-panel seams. Published from the
+  // shared constant so the drag clamp and the rendered gutter stay equal.
+  surface.style.setProperty(
+    "--chat-width-handle-gutter",
+    `${CHAT_CONTENT_WIDTH_GUTTER}px`,
+  );
 }
 
 function setResizing(surface: HTMLElement | null, on: boolean) {
@@ -69,6 +77,9 @@ export function ConversationWidthHandles() {
   );
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [paneWidth, setPaneWidth] = useState(0);
+  const [activeSide, setActiveSide] = useState<ChatContentResizeSide | null>(
+    null,
+  );
   const width = dragWidth ?? persisted;
 
   useLayoutEffect(() => {
@@ -119,6 +130,7 @@ export function ConversationWidthHandles() {
       setResizing(surfaceOf(hostRef.current), false);
       const committed = cancelled ? drag.startWidth : drag.currentWidth;
       setDragWidth(null);
+      setActiveSide(null);
       applyPreferredWidth(surfaceOf(hostRef.current), committed);
       if (!cancelled) void persistWidth(committed);
     },
@@ -129,7 +141,6 @@ export function ConversationWidthHandles() {
     (side: ChatContentResizeSide) =>
       (event: ReactPointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
-        event.preventDefault();
         event.stopPropagation();
         event.currentTarget.focus({ preventScroll: true });
         const surface = surfaceOf(hostRef.current);
@@ -145,6 +156,7 @@ export function ConversationWidthHandles() {
           frame: 0,
         };
         setDragWidth(startWidth);
+        setActiveSide(side);
         setResizing(surface, true);
         event.currentTarget.setPointerCapture(event.pointerId);
       },
@@ -247,6 +259,7 @@ export function ConversationWidthHandles() {
             `chat-width-handle-${side}`,
             "no-drag",
             resizing && "is-resizing",
+            activeSide === side && "is-active",
           )}
           onPointerDown={onPointerDown(side)}
           onPointerMove={onPointerMove}
@@ -254,7 +267,17 @@ export function ConversationWidthHandles() {
           onPointerCancel={onPointerCancel}
           onDoubleClick={onDoubleClick}
           onKeyDown={onKeyDown}
-        />
+        >
+          <span className="chat-width-handle-track" aria-hidden="true" />
+          <span className="chat-width-handle-grip" aria-hidden="true">
+            <span className="chat-width-handle-dot" />
+            <span className="chat-width-handle-dot" />
+            <span className="chat-width-handle-dot" />
+          </span>
+          <span className="chat-width-handle-hint" aria-hidden="true">
+            {valueText}
+          </span>
+        </div>
       ))}
     </div>
   );

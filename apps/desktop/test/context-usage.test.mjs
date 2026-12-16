@@ -285,6 +285,9 @@ test("generation throughput uses provider output and stream duration", () => {
   assert.equal(calculateTokenRate(1_200, 4_000), 300);
   assert.equal(calculateTokenRate(0, 4_000), undefined);
   assert.equal(calculateTokenRate(1_200, undefined), undefined);
+  assert.equal(calculateTokenRate(80, 800, {
+    inputTokens: 20, outputTokens: 80, totalTokens: 100, modelCall: { durationMs: 1500 },
+  }), 53.3);
 });
 
 test("stopped responses get immediate estimated output and duration metadata", () => {
@@ -309,6 +312,7 @@ test("stopped responses get immediate estimated output and duration metadata", (
 
 test("cache rate measures cached prompt tokens against the full prompt", () => {
   assert.equal(calculateCacheRate(100, 300), 75);
+  assert.equal(calculateCacheRate(100, 300, 100), 60);
   assert.equal(calculateCacheRate(100, 0), 0);
   assert.equal(calculateCacheRate(0, 100), 100);
   assert.equal(calculateCacheRate(100, undefined), undefined);

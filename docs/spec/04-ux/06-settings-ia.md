@@ -145,7 +145,7 @@ the page underneath keeps its state.
 ### Appearance
 
 How the product looks and the chrome around a conversation, in four cards:
-**Interface**, **Sidebar**, **Radial context menu**, **Startup**. Nothing here
+**Interface**, **Sidebar**, **Sidebar modules**, **Startup**. Nothing here
 changes what the agent does, and the machine-level cards this page used to
 carry — network, storage, power, close behavior — belong to **System** since
 D684.
@@ -201,17 +201,12 @@ D684.
   - native select triggers and their opened option lists use the active theme's
     readable foreground/background pairing on macOS, Windows, and Linux; the
     shared native-select contract applies to every app surface
-- **Sidebar** card: one master switch for project running activity
-  (`AppSettings.sidebarRunningIndicators`) plus independently gated
-  **Count badge** and **Activity rail** switches
-  (`sidebarRunningBadge`, `sidebarRunningRail`). When unset, the master and
-  Count badge resolve on while Activity rail resolves off; explicit saved
-  values remain authoritative. The two gated switches render as indented
-  sub-rows of the master, so the dependency is visible without a sentence
-  explaining it. They are disabled while the master switch is off and keep
-  their stored value, so re-enabling the master restores the previous choice
-  instead of resetting it. The affordances themselves are described in
-  [01-ui-ia.md §3.2](01-ui-ia.md#32-sidebar-project-groups).
+- **Sidebar** card: **Show running activity on projects** (`sidebarRunningIndicators`)
+  gates the nested **Count badge** (`sidebarRunningBadge`). Both default on.
+  Disabling the master preserves the badge choice; disabling only the badge
+  substitutes compact counts on local and remote project headers. Session time
+  and Recent sessions page size remain independent. Recent sessions always
+  starts expanded and can be collapsed without changing the saved settings.
 - **Sidebar modules** card: one switch per hideable sidebar module, in sidebar
   order — **New task**, **Scheduled**, **Plugin marketplace**, **Pinned
   sessions**, **Sessions** (nested: **Sort button**, **New session button**),
@@ -219,21 +214,10 @@ D684.
   and **Version**. Stored as `AppSettings.sidebarModules`, a map from module id
   to boolean; an absent object or key means shown, so existing installs keep
   the released layout without migration. Nested switches are disabled while
-  their section is off and keep their stored value. **Scheduled** is disabled
-  while scheduled tasks are turned off. **Settings** has no switch: it is the
+  their section is off and keep their stored value. **Scheduled** controls only
+  the sidebar entry and the page result in global search, not execution. **Settings** has no switch: it is the
   visible way back. Both Electron Main and the renderer reject a non-object
   value or a non-boolean entry; unknown keys are dropped on read.
-- **Radial context menu** card: one switch (**Enable on the transcript
-  background**) and four direction pickers (**Up**, **Right**, **Down**,
-  **Left**). The switch is off when `AppSettings.radialMenu.enabled` is absent
-  or false, which keeps the vertical background menu. Each picker stores one
-  `RadialMenuAction`: copy conversation, select conversation text, copy the
-  last answer, scroll to top, jump to latest, open the built-in browser, toggle
-  the work panel, open the project folder, or **Leave empty**. The work panel
-  direction follows the panel's state: it reads **Open work panel** while
-  collapsed and **Close work panel** while open. Pickers are disabled while the
-  switch is off and keep their stored directions for when it is turned back on.
-  Settings search indexes the card and its rows.
 - **Startup** card — **Startup animation** (D679 / ADR 0338): one switch, plus
   an **End early when ready** sub-switch gated by it. The animation itself is a
   file, not a value, so the row's other job is making the folder findable: its
@@ -249,7 +233,8 @@ D684.
 ### System
 
 This installation rather than the product's look or the agent's behavior:
-**Network**, **Storage**, **Power**, and on Windows/Linux **Close behavior**.
+**Network**, **Storage**, **Browser login state**, **Power**, and on
+Windows/Linux **Close behavior**.
 Platform-specific close behavior lives here because it changes
 application-window behavior rather than agent behavior.
 
@@ -279,6 +264,22 @@ application-window behavior rather than agent behavior.
   by the host. Environment-controlled profiles display why maintenance is disabled.
   Confirmation gets keyboard focus, asynchronous errors remain visible, and all
   visible copy is localized. These operations affect only this local installation.
+- **Browser login state** card (macOS only; other platforms show the reason and
+  disable import): copies cookies from a local Google Chrome profile into the
+  in-app browser jar (`persist:work-browser`) so sites open signed in. It runs
+  only when the user clicks Import — opening Settings, the agent, and plugins
+  never trigger it. The user picks a Chrome profile (from `Local State`, only
+  profiles with a cookie store) and every cookie of that profile is imported.
+  The "Chrome Safe Storage" Keychain item is read by host-core
+  (`browser.chromeSafeStoragePassword`, fixed service/account, not on the
+  sidecar `host.proxy` allowlist) only when the store has cookies, so the macOS
+  consent prompt names the signed host binary; "Always Allow" binds to its code
+  signature and later imports do not prompt. Main copies
+  the cookie database to a temporary directory, decrypts `v10` values (verifying
+  the database-version-24 host-key hash), skips expired cookies, and reports
+  imported / skipped / failed counts; values never reach the renderer. **Clear**
+  removes every in-app browser cookie after an inline confirmation. Channels
+  `pi-desktop/browserCookies/{status,import,clear}` accept only the main window.
 - **Network** card:
   - **Proxy**: a segmented control — System, Direct, Custom. System is the
     default and lets Chromium follow the OS proxy; Direct disables the proxy;
@@ -371,9 +372,9 @@ so no row repeats it.
 
 - **Display** card, in rendered order: the **Show thinking** toggle with its
   **Auto-fold finished thinking** sub-row, the **Transcript display** segmented
-  control with its **Auto-fold finished groups** sub-row, **Context usage
+  control, **Context usage
   display** (remaining or used), **Open the session context card by default**
-  (on; manual open/close does not change the preference), **Smooth streaming**, **Inline
+  (on; manual open/close does not change the preference), **Inline
   visualizations**, and **Subagent style**. Context usage display controls whether
   the composer toolbar context ring and its popover lead with the remaining or
   the used capacity figure; the default is remaining.
@@ -426,14 +427,13 @@ so no row repeats it.
   back with the parent. Settings search indexes both the row and its description.
 - **Transcript display** is a segmented control in Display immediately after the
   **Show thinking** pair. It persists the optional `transcriptDisplayMode` field as
-  `flat`, `command-first`, or `fully-folded`, with the labels **Flat**,
-  **Commands first**, and **Fully folded**; an absent or unknown value resolves
-  to **Fully folded**, the layout released in v0.20.0. **Flat** renders one
-  outer process disclosure with no nested activity groups. **Commands first**
+  `command-first` or `fully-folded`, labelled **Commands first** and
+  **Fully folded**. Absent, legacy `flat` and unknown values resolve to
+  **Fully folded**. **Commands first**
   keeps activity groups but lifts `Bash`/run rows into standalone rows, and a
   normal assistant progress message or a command ends a group. **Fully folded**
   keeps commands inside their groups and lets only ordinary progress text split
-  them. All three render exactly one process disclosure, change presentation
+  them. Both render exactly one process disclosure, change presentation
   only, and are read at render time, so switching repaints the transcript
   immediately. The deprecated `keepCommandsExpanded` boolean is no longer
   exposed and is not read for rendering. Settings search indexes the row.
@@ -441,21 +441,15 @@ so no row repeats it.
   standard 240px field-column cap. Labels stay on one line; when space is
   insufficient, the control moves below the title and whole options wrap
   within the available pane width without horizontal overflow.
-- **Auto-fold finished groups** is an indented sub-row directly under
-  **Transcript display**, and appears only for **Commands first** and **Fully
-  folded**; **Flat** renders no activity groups, so the row is hidden there and
-  has no effect. It persists the optional `autoCollapseSettledGroups` boolean,
-  absent and `true` both meaning fold: a group closes as soon as it is no
-  longer current and has no live work. The current group and groups still
-  running a tool, search, or delegation stay open by default. Turning it off
-  leaves every group open by default - there is no size tier. Hiding the sub-row
-  by switching to **Flat** never writes a value, so the choice survives.
-  Settings search indexes both the row and its description.
+- Untouched activity groups fold as soon as they are no longer current and
+  have no running tool, search or delegation. Manual choices and reading
+  protection still apply. Streaming text is released progressively except
+  under the system reduced-motion preference.
 
 ### Agent behavior (`behavior` tab)
 
-What a new conversation starts with, and what the agent may do while it runs.
-Card order is **Session defaults → Execution → Computer use**.
+Conversation defaults and lifecycle, and what the agent may do while it runs.
+Card order is **Session defaults → Sessions → Execution → Computer use**.
 
 - **Session defaults** card: the host-backed default operating mode (Agent /
   Plan / Goal), the global permission mode (ask / accept-edits / auto) that
@@ -465,21 +459,31 @@ Card order is **Session defaults → Execution → Computer use**.
   anchored-menu surface rather than a platform-drawn `<select>` popup, so every
   Settings picker opens the same way. The closed trigger sizes to the current
   label, capped by the settings control column.
+- **Sessions** card: **Auto-archive after** offers Off (the default), 7, 14,
+  or 30 days. Settings search indexes the card, row and description. Invalid
+  or absent `AppSettings.sessionAutoArchiveDays` reads as Off; selecting Off
+  writes `null` to clear the previous value through the host's merge write.
+  Turning it off or increasing the interval never restores existing archives.
+  The renderer scans on successful startup and on a fresh session list after
+  a deadline change; other list refreshes scan at most once per ten minutes.
+  No background job runs while the app is closed.
+  - Archive only nonempty conversations with valid activity strictly earlier
+    than `now - days × 24 hours`. Use host `updatedAt`, not the title or the
+    time the user opened the session. Skip scheduled runs, archived, pinned,
+    active, opening or running sessions, pending approvals, questions and
+    queued prompts. Protect both live state and the incoming running snapshot.
+  - Persist the usual renderer-local archive flag and internal origin together.
+    **Show archived**, restore and typed search behave as for manual archives;
+    no origin badge is shown. Restoring an automatic archive protects it until
+    its activity advances beyond the restored timestamp or the user archives
+    it manually. This exemption survives reloads and renames.
 - **Execution** card: the background-job continuation switch, the
-  **Codemode scripts** switch, the infinite provider retry switch and the
-  app-wide **Scheduled tasks** switch. The Codemode switch persists as optional
+  **Codemode scripts** switch and the infinite provider retry switch. The Codemode switch persists as optional
   `AppSettings.codemodeEnabled`, off when absent; it offers the Agent-mode
   `codemode` tool and states that every nested call still uses the permission
   mode and approvals (ADR codemode-sandbox-boundary). The retry switch is off by default and explains
   that network/transient provider failures keep retrying until success; Stop
   still cancels the turn and the setting may continue API usage while enabled.
-  The scheduled-tasks switch persists as optional
-  `AppSettings.scheduledTasksEnabled`, on when absent or true. Off hides the
-  footer clock and global-search page entry, leaves the route if already open,
-  withholds scheduled Agent tools, and blocks new manual/automatic runs and task
-  edits at the Host. Existing task enable states, schedules, and history remain
-  unchanged; active runs can finish. Re-enabling restores access and resumes
-  normal due-time admission without replaying missed occurrences.
 - **Computer use** card: last on the page. It omits card/row explanatory copy
   and the static scope note; controls, platform and permission status, errors,
   and the missing-model hint remain unchanged.
@@ -1140,7 +1144,7 @@ system while preserving their different data ownership:
    load, enable, disable, and uninstall
 6. Appearance shows the host-backed Interface card; Conversation shows Display
    and Input & links; Behavior shows Session defaults — including the
-   permission mode and the Command shell row — then Execution and Computer use;
+   permission mode and the Command shell row — then Sessions, Execution and Computer use;
    the Shortcuts destination shows the Keyboard shortcuts card; Info shows the
    Developer card. Plugin-contributed destinations, when present, appear after
    every core group under Extensions. Each destination is a renderer-composited

@@ -5,10 +5,71 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use super::MessageUsage;
 use crate::db::Database;
 use crate::transcripts::MessageRecord;
 
-pub(super) const TOKENS: [&str; 6] = [
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseMetrics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_wait_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_stream_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_output_tokens: Option<i64>,
+}
+
+impl ResponseMetrics {
+    pub(super) fn from_meta(meta: &Value) -> Self {
+        Self {
+            response_duration_ms: meta.get("responseDurationMs").and_then(Value::as_i64),
+            provider_wait_ms: meta.get("providerWaitMs").and_then(Value::as_i64),
+            model_stream_duration_ms: meta.get("modelStreamDurationMs").and_then(Value::as_i64),
+            response_output_tokens: meta.get("responseOutputTokens").and_then(Value::as_i64),
+        }
+    }
+
+    pub(super) fn write_meta(&self, meta: &mut Map<String, Value>) {
+        for (key, value) in [
+            ("responseDurationMs", self.response_duration_ms),
+            ("providerWaitMs", self.provider_wait_ms),
+            ("modelStreamDurationMs", self.model_stream_duration_ms),
+            ("responseOutputTokens", self.response_output_tokens),
+        ] {
+            if let Some(value) = value {
+                meta.insert(key.into(), json!(value));
+            }
+        }
+    }
+}
+
+pub(super) fn decode_message_usage(value: &Value) -> Option<MessageUsage> {
+    let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
+    let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
+    let total_tokens = value
+        .get("totalTokens")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(input_tokens + output_tokens);
+    Some(MessageUsage {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
+        cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
+        reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
+        total_tokens,
+        accounting: value
+            .as_object()?
+            .iter()
+            .filter(|(key, _)| !TOKENS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    })
+}
+
+const TOKENS: [&str; 6] = [
     "inputTokens",
     "outputTokens",
     "cacheReadTokens",

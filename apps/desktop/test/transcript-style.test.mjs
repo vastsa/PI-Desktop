@@ -588,10 +588,9 @@ test("assistant context inspector keeps a compact summary and retry action wired
   assert.match(inspectorSource, /context-inspector-window-percent/);
   assert.match(inspectorSource, /chat\.usageContextLeft/);
   assert.match(inspectorSource, /chat\.usageThroughput/);
-  assert.match(inspectorSource, /calculateCacheRate/);
-  assert.match(inspectorSource, /chat\.usageCacheRate/);
-  assert.match(inspectorSource, /contextOccupancyTokens\(usage\)/);
-  assert.match(inspectorSource, /usage\.cacheReadTokens/);
+  assert.match(inspectorSource, /contextOccupancyTokens\(turnUsage\)/);
+  assert.match(inspectorSource, /<ContextStatistics/);
+  assert.match(inspectorSource, /<UsageDetails/);
   assert.doesNotMatch(inspectorSource, /turnUsage\.cacheReadTokens/);
   assert.match(inspectorSource, /portalToBody\(popover\)/);
   assert.match(inspectorSource, /getBoundingClientRect\(\)/);

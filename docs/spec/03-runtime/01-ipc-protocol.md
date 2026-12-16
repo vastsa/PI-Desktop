@@ -1320,6 +1320,12 @@ same normalized `AppError` carried by the lifecycle `error` event to the
 assistant message before `message_end`. Error messages persist with the
 transcript but are excluded from restored model context.
 
+An atomic `MessageUsage` may carry `modelCall: { durationMs: number;
+firstTokenMs?: number; stopReason?: "stop" | "length" | "toolUse" | "error" |
+"aborted" | "deferred" }`. Milliseconds are nonnegative, measured from dispatch.
+Aggregates keep observations on `operations[]`, not on a synthetic combined call.
+Missing observations are not zeroes. This is additive, with no new RPC or event.
+
 The context inspector consumes additive usage and timing signals. `MessageUsage`
 is the provider-reported assistant usage and `responseDurationMs` is the
 elapsed request duration used to display output tokens per second. Completed
@@ -1973,11 +1979,18 @@ overrides. These records are independent from plugin `ActivationScope`.
 ## 13. Command Palette API
 
 - `commandPalette/search(query)`
-- `commandPalette/execute(commandId)`
+- `commandPalette/execute(commandId, owner?)`
 
 Command sources:
 - Built-in commands
 - Plugin contributes.commands
+
+Ordinary palette calls omit `owner`. Plugin commands still require an active
+plugin in the current project. A host-rendered slot passes `{ pluginId, slotId }`
+as an additional ownership check, not a permission grant. Main rejects malformed
+owners, built-in or extension targets, stale plugin instances, and commands
+not owned by the active plugin and declared by that slot. The slot passes no
+message, session, draft or DOM data. See the [plugin IPC contract](../07-plugins/12-plugin-ipc-and-host-services.md#plugin-domain).
 
 ## 13a. Work Panel APIs
 

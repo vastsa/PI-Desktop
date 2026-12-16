@@ -13,10 +13,10 @@ import {
   FONT_FAMILY_KINDS,
   buildFontOptions,
   fontFamilyPatch,
-  loadSystemFonts,
   readableFontFamily,
   type FontFamilyField,
 } from "../../lib/fonts";
+import { loadSystemFonts } from "../../lib/system-fonts";
 import {
   buildFontListLayout,
   FONT_GROUP_ROW_HEIGHT,
