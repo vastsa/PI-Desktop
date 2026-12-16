@@ -539,8 +539,8 @@ button.modes-settings-row:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.mode-override-dialog {
-  width: min(40rem, 92vw);
+.dialog.mode-override-dialog {
+  width: min(680px, 92vw);
   max-height: 86vh;
   overflow: auto;
   display: grid;
@@ -558,7 +558,12 @@ button.modes-settings-row:focus-visible {
 
 .mode-override-dialog table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
+}
+
+.mode-override-dialog thead td {
+  width: 22%;
 }
 
 .mode-override-dialog :is(td, th) {
