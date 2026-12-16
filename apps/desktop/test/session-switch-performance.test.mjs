@@ -118,6 +118,28 @@ test("sidebar owns feedback and prefetch while store owns workspace alignment", 
   assert.doesNotMatch(projectSelection, /await selectProject\(|activateProject\(/);
 });
 
+test("sidebar session rows keep a memo boundary across unrelated updates", () => {
+  assert.match(sidebar, /const SidebarSessionRow = memo\(\s*function SidebarSessionRow\(/);
+  // Every callback crossing the memo boundary must keep its identity across
+  // parent renders; row-local option bags would be new objects every render.
+  assert.match(sidebar, /const handleMultiSelectClick = useCallback\([\s\S]*?\}, \[\]\);/);
+  assert.match(sidebar, /const addSessionToSelection = useCallback\(/);
+  assert.match(sidebar, /const selectProjectSession = useCallback\(/);
+  assert.match(sidebar, /const selectTemporarySession = useCallback\(/);
+  assert.match(sidebar, /const scheduleSessionPrefetch = useCallback\(/);
+  assert.match(sidebar, /const cancelSessionPrefetch = useCallback\(/);
+  // Multi-select reads the current order and selection through refs so its
+  // empty dependency list stays valid.
+  assert.match(sidebar, /const flatSessionOrderRef = useRef<string\[\]>\(\[\]\);/);
+  assert.match(sidebar, /const selectedIdsSizeRef = useRef\(0\);/);
+  assert.match(sidebar, /selectedIdsSizeRef\.current > 0/);
+  assert.match(sidebar, /flatSessionOrderRef\.current/);
+  const rowCall = sidebar.match(/<SidebarSessionRow[\s\S]*?\/>/)?.[0] ?? "";
+  assert.match(rowCall, /active=\{active\}/);
+  assert.match(rowCall, /sessionMenu=\{sessionMenu\}/);
+  assert.doesNotMatch(rowCall, /options=\{/);
+});
+
 test("each retained session keeps its own mounted pane", () => {
   // One pane per retained session, keyed by session id, so a switch reveals an
   // already-painted pane instead of re-pointing one transcript (ADR 0137).

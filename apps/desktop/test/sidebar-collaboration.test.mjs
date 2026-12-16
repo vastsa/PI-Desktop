@@ -4,6 +4,7 @@ import { getVisibleProjectSessions } from "../src/lib/sidebar-project-sessions.t
 import { getVisibleRecentSessions } from "../src/lib/sidebar-recent-sessions.ts";
 import {
   collaborationAttention,
+  collaborationRefreshKey,
   eligibleCollaborationSessionIds,
   indexSidebarCollaborations,
   projectSessionCollaborationSidebarRows,
@@ -95,6 +96,24 @@ test("all 23 reciprocal workers nest; rows outside the hundred-session host wind
   assert.deepEqual(project(rows, records), [["p", ...workers]]);
   const fillers = Array.from({ length: 99 }, (_, i) => ({ sessionId: `other${i}` }));
   assert.deepEqual(project(rows, [...fillers, ...records]), rows.map(({ id }) => [id]));
+});
+
+test("the collaboration refresh key tracks only eligible session updates", () => {
+  const eligible = new Set(["worker"]);
+  const worker = session("worker", "/repo", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const bystander = session("bystander", "/repo", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const key = collaborationRefreshKey([worker, bystander], eligible);
+  assert.equal(
+    collaborationRefreshKey([worker, { ...bystander, updatedAt: "2026-01-02T00:00:00.000Z" }], eligible),
+    key,
+    "an ineligible session update keeps the snapshot",
+  );
+  assert.notEqual(
+    collaborationRefreshKey([{ ...worker, updatedAt: "2026-01-02T00:00:00.000Z" }, bystander], eligible),
+    key,
+    "an eligible session update refreshes the collaboration list",
+  );
+  assert.notEqual(collaborationRefreshKey([bystander], eligible), key, "removing an eligible row refreshes");
 });
 
 test("live work supersedes stale failure and a pending permission is counted only as waiting", () => {

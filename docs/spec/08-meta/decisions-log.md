@@ -5525,3 +5525,19 @@ See ADR 0344.
   is absent and the GitHub provider falls back to the platform's `latest*.yml`.
 - See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
   E2E-067D.
+
+## 2026-12-16 — Sidebar rendering skips unchanged rows and folded groups (#2957)
+
+- Session rows render through a memoized component whose props are scalar plus
+  stable callbacks, and `decorateSessions` reuses each unchanged session object
+  (and the whole array when every row is unchanged), so switching sessions or
+  finishing a turn does not re-render unrelated rows.
+- A folded project group unmounts its rows once the `0fr` fold completes and
+  mounts them again on expand, while keeping `aria-hidden` and `inert` during
+  the fold. This supersedes the mounted-rows sentence in the 2026-09-16 entry;
+  the grid, clip, list layers and fold motion are unchanged.
+- The sidebar collaboration list reads again only when an eligible session id,
+  `updatedAt`, or `messageCount` changes, not on any session array update.
+- Renderer and store only: no protocol, storage, host, permission, or migration
+  change. See `04-ux/08-component-spec.md` §6.2 and
+  `06-delivery/04-e2e-test-plan.md` E2E-LAYOUT-sidebar-project-group-fold.

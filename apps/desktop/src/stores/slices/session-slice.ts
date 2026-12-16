@@ -67,6 +67,7 @@ export type SessionSliceDependencies = StoreAccess & {
   decorateSessions: (
     sessions: SessionSummary[],
     meta: Record<string, SessionMeta>,
+    previous?: SessionSummary[],
   ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
   sessionModeForPlanningState: (
@@ -199,7 +200,7 @@ export function createSessionSlice({
       // A disconnected host may temporarily disappear from inventory; keep the
       // active identity fail-closed until an authoritative detail/list replaces it.
       if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
+      return { sessions: decorateSessions(next, state.sessionMeta, state.sessions) };
     });
     return result;
   });
@@ -619,7 +620,7 @@ export function createSessionSlice({
           const { messages: _messages, ...summary } = detail.session;
           set((state) => ({ sessions: decorateSessions([
             safeSessionSummary(summary), ...state.sessions.filter((session) => session.id !== id),
-          ], state.sessionMeta) }));
+          ], state.sessionMeta, state.sessions) }));
           }
           if (!transcriptMovedWhileReading) {
             runtime.cacheSessionTranscript(id, selectedMessages, historyWindow);

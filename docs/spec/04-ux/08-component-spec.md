@@ -1739,8 +1739,10 @@ by an inner box with `min-height: 0`, never faded — opacity stays 1 for the wh
 fold — and the 2px / 7px inset lives on the list inside that clip, so it travels
 with the rows instead of holding the closed row open. Under
 `prefers-reduced-motion: reduce` the fold keeps both endpoints and runs in a
-near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
-`inert`, so they leave the tab order as well as the accessibility tree.
+near-zero duration. A folded group keeps its rows `aria-hidden` and `inert`
+while the fold runs, so they leave the tab order as well as the accessibility
+tree, then unmounts them once the fold settles; expanding mounts them again, so
+a folded group holds no session-row DOM.
 
 ### 6.3 States
 

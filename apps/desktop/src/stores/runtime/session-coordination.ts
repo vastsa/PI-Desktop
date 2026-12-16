@@ -68,6 +68,7 @@ export type SessionCoordinationDependencies = StoreAccess & {
   decorateSessions: (
     sessions: SessionSummary[],
     meta: AppState["sessionMeta"],
+    previous?: SessionSummary[],
   ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
   untitledTaskTitle: () => string;
@@ -185,7 +186,7 @@ export function createSessionCoordination({
         activate: options.activate,
       });
       const shared: Partial<AppState> = {
-        sessions: decorateSessions(commit.sessions, current.sessionMeta),
+        sessions: decorateSessions(commit.sessions, current.sessionMeta, current.sessions),
         sessionHistory: {
           ...current.sessionHistory,
           [summary.id]: historyWindow,
@@ -250,7 +251,7 @@ export function createSessionCoordination({
         activate: options.activate,
       });
       const shared: Partial<AppState> = {
-        sessions: decorateSessions(commit.sessions, current.sessionMeta),
+        sessions: decorateSessions(commit.sessions, current.sessionMeta, current.sessions),
         sessionHistory: {
           ...current.sessionHistory,
           [summary.id]: EMPTY_SESSION_WINDOW,

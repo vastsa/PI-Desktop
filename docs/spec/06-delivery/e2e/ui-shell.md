@@ -3606,8 +3606,9 @@ PowerShell-launched fixture; activation must not restore the native outline.
   plus the 1px scroller gap read as an 8px tail to the group below it; the last
   group in the list has no neighbour, so it is checked against its own inset and
   clip instead. A folded group's tail leaves with its rows, its section is its
-  header plus the 1px scroller gap, and its rows stay mounted past the clipped
-  edge while the group is `aria-hidden` and `inert`. A reversal mid-flight turns
+  header plus the 1px scroller gap; its rows are `aria-hidden` and `inert` while
+  the fold runs and unmount once the fold transition ends, so a folded group
+  holds no session rows. A reversal mid-flight turns
   on the frame it reached and settles back on the open height without
   overshooting, and the empty group folds its empty state the same way. Under
   reduced motion both endpoints are kept and the travel is dropped. The pinned

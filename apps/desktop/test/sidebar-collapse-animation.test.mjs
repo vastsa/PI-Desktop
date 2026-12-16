@@ -271,8 +271,8 @@ test("the project body renders the grid, clip, and list layers", () => {
   );
   assert.match(sidebarSource, /aria-hidden=\{collapsedProject\}/);
   // `inert` is the React 19 boolean form, and only while folded: the rows stay
-  // mounted inside the 0fr row, so they must leave the tab order as well as the
-  // accessibility tree.
+  // in the 0fr row until the fold settles, so they must leave the tab order as
+  // well as the accessibility tree while the motion runs.
   assert.match(sidebarSource, /inert=\{collapsedProject \? true : undefined\}/);
   assert.match(
     sidebarSource,
@@ -282,8 +282,23 @@ test("the project body renders the grid, clip, and list layers", () => {
   // fold is supposed to carry away.
   assert.match(
     sidebarSource,
-    /sidebar-session-group-list">\s*\{entry\.sessions\.length > 0 \? renderProjectSessions\(visibleSessions\) : \(/,
+    /sidebar-session-group-list">\s*\{showContent \? renderContent\(\) : null\}/,
   );
+});
+
+test("a folded project group unmounts its rows after the fold settles", () => {
+  const foldBody = sidebarSource.slice(sidebarSource.indexOf("function ProjectGroupBody"));
+  assert.match(foldBody, /const \[showContent, setShowContent\] = useState\(!collapsedProject\)/);
+  // Expanding remounts before commit so the 0fr -> 1fr fold measures rows.
+  assert.match(foldBody, /if \(!collapsedProject && !showContent\) setShowContent\(true\);/);
+  // Only this body's own grid-row transition may unmount the rows; bubbling
+  // child transitions and reversals during the fold must keep them mounted.
+  assert.match(
+    foldBody,
+    /if \(\s*!collapsedProject \|\|\s*event\.target !== event\.currentTarget \|\|\s*event\.propertyName !== "grid-template-rows"\s*\) \{\s*return;\s*\}/,
+  );
+  assert.match(foldBody, /setShowContent\(false\)/);
+  assert.match(sidebarSource, /<ProjectGroupBody/);
 });
 
 test("reduced motion keeps the fold's endpoints and drops its travel", () => {

@@ -13,6 +13,10 @@ import { isRenderableAttachment, modeForProposalKind } from "@pi-desktop/shared"
 import type { ComposerDraftSnapshot } from "../../lib/composer-smart-stop";
 import { normalizeProjectPath } from "../../lib/sidebar-session-groups";
 import {
+  sameSessionSummary,
+  type DecoratedSessionSummary,
+} from "../../lib/session-summary-equality";
+import {
   sessionIsArchived,
   sessionIsPinned,
   type ProjectMeta,
@@ -143,12 +147,28 @@ export function openPlanArtifact(
 export function decorateSessions(
   sessions: SessionSummary[],
   meta: Record<string, SessionMeta>,
+  previous: DecoratedSessionSummary[] = [],
 ): SessionSummary[] {
-  return sessions.map((session) => ({
-    ...session,
-    pinned: sessionIsPinned(session.id, meta),
-    archived: sessionIsArchived(session.id, meta),
-  }));
+  const previousById = new Map<string, DecoratedSessionSummary>();
+  for (const session of previous) previousById.set(session.id, session);
+  let unchanged = previous.length === sessions.length;
+  const next = sessions.map((session, index) => {
+    const pinned = sessionIsPinned(session.id, meta);
+    const archived = sessionIsArchived(session.id, meta);
+    const prior = previousById.get(session.id);
+    if (
+      prior &&
+      prior.pinned === pinned &&
+      prior.archived === archived &&
+      sameSessionSummary(session, prior)
+    ) {
+      if (previous[index] !== prior) unchanged = false;
+      return prior;
+    }
+    unchanged = false;
+    return { ...session, pinned, archived };
+  });
+  return unchanged ? previous : next;
 }
 
 export function promoteProjectPath(paths: string[], rawPath: string): string[] {

@@ -35,6 +35,24 @@ export function eligibleCollaborationSessionIds(
   return eligible;
 }
 
+/**
+ * Refresh key for the sidebar collaboration read. It changes only when an
+ * eligible session appears, disappears, or updates, so unrelated session
+ * list refreshes keep the previous collaboration snapshot.
+ */
+export function collaborationRefreshKey(
+  sessions: readonly SessionSummary[],
+  eligible: ReadonlySet<string>,
+): string {
+  const parts: string[] = [];
+  for (const session of sessions) {
+    if (eligible.has(session.id)) {
+      parts.push(`${session.id}\u0000${session.updatedAt}\u0000${session.messageCount}`);
+    }
+  }
+  return parts.join("\u0001");
+}
+
 export function indexSidebarCollaborations(
   items: readonly SessionCollaborationListItem[],
   eligible: ReadonlySet<string>,
