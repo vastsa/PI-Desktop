@@ -29,6 +29,7 @@ policy nor the tool is available to the model, even after tool discovery.
 | `drive.mjs` | The scenarios and their checks |
 | `enhancements.mjs` | Isolated memory and suggestion fixture, model responses and slot journey |
 | `composer-draft.mjs` | The composer draft, `#` trigger and attachment scenarios |
+| `drive-demand.mjs` | Enables a copy of `examples/plugins/code-review` and exercises its host command, first query, draft insertion, pane switching and disposal |
 
 Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
 
@@ -70,6 +71,15 @@ Covered behavior (`E2E-PLUGIN-ui-slots-*` in the E2E test plan):
   closing one, and the root leaving with the last layer
 - disabling the plugin removes every mount, menu, block, layer and sheet;
   enabling it mounts fresh samples
+- Code Review runs a host-rendered command before its renderer starts;
+  typing `/review` activates it for that same query. A trusted click on a
+  matching reply inserts the review prompt. Switching sessions and disabling
+  the plugin remove its visible contributions.
+
+For load counts, scope disposal and a side-by-side performance screenshot,
+run `pnpm test:e2e:plugin-slot-history --base origin/main`. It uses the same
+example on three loaded histories, each over one million `o200k_base` tokens.
+See [the scenario](../../../../../docs/spec/06-delivery/e2e/plugins-and-extensions.md#e2e-plugin-ui-slots-demand).
 
 Environment knobs: `E2E_ROOT` (fixed run root, kept), `E2E_KEEP_ARTIFACTS=1`,
 `E2E_TIMEOUT_MS` (drive budget, default 240000), `DEBUG_E2E=1` (Electron

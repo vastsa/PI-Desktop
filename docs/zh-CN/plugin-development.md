@@ -897,7 +897,29 @@ export function onLoad(pi) {
 
 `examples/plugins/ui-slots-lab` 在每个插槽上都挂了一个样例。
 `packages/plugin-sdk/src/renderer.ts` 里有类型和各插槽的 props，manifest 侧见
-[规格 07-plugins/02 §3.2](/spec/07-plugins/02-plugin-manifest-schema)。
+[规格 07-plugins/02 §3.2–3.3](/spec/07-plugins/02-plugin-manifest-schema)。
+
+#### 按需要加载插槽
+
+从「插件 → 加载开发插件」选择 `examples/plugins/code-review`，无需安装依赖。先点
+**Review help**：宿主根据 `contributes.uiSlots` 绘制按钮，主入口执行本插件的命令，
+此时还未加载渲染器。只需文字、徽标、命令按钮或菜单时，可以完全省去渲染器和
+`renderer.extension` 权限。命令须同时在 `contributes.commands` 声明并在主入口注册。
+
+在本地会话输入 `/review`，首个 `/` 就会触发 `contributes.rendererActivation`，
+同一次查询即可选中 **Review code** 加入提示词。声明不会预占键；演示时请避开已占用
+`/` 的插件。还可以按自有工具名或代码块语言激活。省略该字段仍按原方式立即加载，
+它不影响主入口启动。
+
+示例用 `pi.slots.batch` 一次注册候选和 `entryExtra`，以 `when: { hasCode: true }`
+筛选带围栏的回复。`visibility: "visible"` 让组件在视口附近才挂载。点击
+**Insert review prompt** 只向草稿插入文字，不会读取草稿或发送消息。
+`load(signal)` 的结果由一次注册共享，异步导入后应检查取消信号。滚出视口或切换会话
+会卸载组件，局部状态可能丢失。为每次挂载创建 `pi.slots.createScope()`，用
+`scope.add` 登记清理函数，并在 effect 清理时调用 `scope.dispose`。
+注册返回的句柄可调用 `handle.update({ order: 10 })` 调整顺序，调用 `handle()`
+提前注销。兼容旧宿主时要先检测新方法，按需降级为同步 `component`。
+详见[插槽选项和生命周期](/spec/07-plugins/03-plugin-api)。
 
 ### 6.13 模型 Provider 与 OAuth
 
@@ -1316,7 +1338,7 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 | `pi.events` | `on`, `off` |
 
 渲染器模块的 `pi` 是另一套接口：`plugin.id` / `version`、`slots.register`、
-`ui.injectStyle`、`ui.openLayer`、`composer.subscribeDraft`、`dispatch`。
+`slots.batch`、`slots.createScope`、`ui.injectStyle`、`ui.openLayer`、`composer.subscribeDraft`、`dispatch`。
 订阅草稿需要在 `rendererActions` 声明 `composer.readDraft`；替换草稿需使用捕获的
 `generation` 作为 `expectedGeneration` 防止过时写入，要求用户输入事件、Composer 未聚焦，并保留全部宿主 chip。应查阅 `renderer-composer.ts`，不要直接写入宿主 store 状态。
 没有用于直接发送消息的 renderer action。
@@ -1330,7 +1352,7 @@ SHA-256 并发布该版本，再把目录与安装包同步到
 | `apps/desktop/electron/main/plugin-runtime.ts`、`plugin-host-process.mjs` | 代理分发、进程回调、生命周期、事件、审计及限制 |
 | `apps/desktop/electron/preload/plugin-panel.ts` | 实际面板桥与页面自有的窗口装饰 |
 | `apps/desktop/test/plugin-*.test.mjs` | 宿主 API、生命周期、调用上下文与代表性插件路径 |
-| `examples/plugins/hello`、`ui-slots-lab`、`fetch-redirect`、`roundtable` | 可运行的贡献示例与针对性验证 |
+| `examples/plugins/hello`、`ui-slots-lab`、`code-review`、`fetch-redirect`、`roundtable` | 可运行的贡献示例与针对性验证 |
 
 `docs/plugin-plan` 包含评审材料和规划中的运行时钩子，draft 页面不是已实现的 SDK 导出。
 判断能力是否存在时，以 SDK 与实际运行时为准。应用内置开发说明位于

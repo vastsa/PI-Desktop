@@ -22,6 +22,7 @@ export const trEntries: ChangelogEntry[] = [
       "Pi çalışma zamanı 1.10.0'a güncellendi: daha fazla geçici sağlayıcı hatası otomatik olarak yeniden denenir ve OpenRouter görsel modelleri her birinin sunulduğu uç noktayı kullanır.",
       "Modeli sunan OpenAI API ve ChatGPT hesaplarında GPT-6.3 Astra’yı seçin.",
       "Codemode betikleri, geçerli oturumda kullanılabilen araçları ve bağımsız değişkenleri api() ile sorgulayabilir.",
+      "Eklentiler, özel arayüz kodu yüklemeden basit sohbet denetimlerini gösterebilir ve daha karmaşık bileşenleri yalnızca gerektiğinde yükleyebilir.",
     ],
   },
   {

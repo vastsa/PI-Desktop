@@ -55,6 +55,27 @@ function hostOnly(html) {
   return html.replaceAll(/<div class="pi-plugin-slot"[^>]*><output data-probe="[^"]*">[^<]*<\/output><\/div>/g, "");
 }
 
+test("declarative controls mount without a renderer and follow the project and enable state", async (t) => {
+  const ssr = await composer(t);
+  const { syncHostUiSlots } = await ssr.load("/src/plugins/renderer-host/host-ui-slots.tsx");
+  t.after(() => syncHostUiSlots([], null));
+  const slot = { id: "test", title: { en: "Run task", "zh-CN": "执行任务" }, slot: "composerControl", position: "left" };
+  const plugin = { id: "demo.action", enabled: true, status: "ready", scope: { mode: "projects", projects: ["/app"] }, uiSlots: [
+    { ...slot, command: "demo.run" }, { ...slot, id: "status", title: "Connected", tone: "success" },
+    { ...slot, id: "menu", title: "Menu", items: [{ command: "demo.run", title: "Start" }] },
+  ] };
+  const empty = ssr.toolbar();
+  syncHostUiSlots([plugin], "/other");
+  assert.equal(ssr.toolbar(), empty);
+  syncHostUiSlots([plugin], "/app");
+  assert.match(ssr.toolbar(), /Run task.*Connected.*Menu.*Start/);
+  const active = ssr.registry.getSnapshot();
+  syncHostUiSlots([structuredClone(plugin)], "/app");
+  assert.equal(ssr.registry.getSnapshot(), active);
+  syncHostUiSlots([{ ...plugin, enabled: false }], "/app");
+  assert.equal(ssr.toolbar(), empty);
+});
+
 test("suggestion controls use the owner's left slot and disappear with the group", async (t) => {
   const ssr = await composer(t);
   const { composerSuggestion } = await ssr.load("/src/features/chat/composer/plugins/suggestion-bridge.ts");

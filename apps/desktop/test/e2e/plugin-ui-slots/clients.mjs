@@ -103,6 +103,7 @@ export async function connectRenderer(port) {
   // element.focus(), and the focus-return checks would read the desktop's
   // window stacking instead of the app.
   await call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   // A fresh profile shows the first-launch guide over the shell; automation
   // drives the shell itself, so keep the startup overlays off. The automation
   // surface is installed when the shell mounts, before the overlays decide.

@@ -21,7 +21,7 @@ import { drive } from "../apps/desktop/test/e2e/plugin-ui-slots/drive.mjs";
 import { enhancementsScenario } from "../apps/desktop/test/e2e/plugin-ui-slots/enhancements.mjs";
 import { seed } from "../apps/desktop/test/e2e/plugin-ui-slots/seed.mjs";
 import { startStubModel } from "../apps/desktop/test/e2e/plugin-ui-slots/stub-model.mjs";
-import { assertDesktopBuild, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
+import { assertDesktopBuild, pluginWindowArgs, repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
@@ -69,7 +69,7 @@ function isolatedEnv(extra) {
 function launchElectron(electronBinary, hostBin, mcpPort, cdpPort) {
   const child = spawn(
     electronBinary,
-    [`--user-data-dir=${join(runRoot, "profile")}`, `--remote-debugging-port=${cdpPort}`, "."],
+    pluginWindowArgs(join(runRoot, "profile"), cdpPort),
     {
       cwd: join(root, "apps", "desktop"),
       env: isolatedEnv({

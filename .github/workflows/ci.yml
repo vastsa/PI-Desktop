@@ -139,6 +139,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - uses: pnpm/action-setup@v6
 
@@ -224,6 +226,28 @@ jobs:
 
       - name: Run transcript rendering and disclosure E2E
         run: xvfb-run --auto-servernum sh -c 'node scripts/e2e-transcript-render.mjs && node scripts/e2e-transcript-disclosure-anchor.mjs'
+
+      - name: Compare plugin slot work on million-token histories
+        id: slot-history
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- apps/desktop/src/plugins/renderer-{slots,host} \
+            packages/plugin-sdk/src/{renderer,renderer-composer,ui-slots}.ts examples/plugins/code-review \
+            scripts/e2e-plugin-slot-history.mjs 'scripts/e2e/slot-history*' scripts/e2e/transcript-long-history.tsx)
+          if [ -n "$changed" ]; then
+            xvfb-run --auto-servernum node scripts/e2e-plugin-slot-history.mjs --base "$BASE" --out "$RUNNER_TEMP/slot-history"
+            echo 'captured=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.slot-history.outputs.captured == 'true'
+        with:
+          name: plugin-slot-history-${{ github.sha }}
+          path: ${{ runner.temp }}/slot-history/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Run transcript turn-completion E2E
         run: xvfb-run --auto-servernum sh -c 'openbox >/dev/null 2>&1 & exec node scripts/e2e-transcript-turn-completion.mjs'

@@ -6,6 +6,7 @@ mod global_shortcuts;
 mod launcher_triggers;
 mod model_context;
 mod provider_catalog;
+mod ui_slots;
 
 use contribution_ids::is_contrib_id;
 
@@ -134,6 +135,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
     global_shortcuts::validate(map, manifest)?;
     launcher_triggers::validate(map, manifest)?;
     composer_transforms::validate(map, manifest)?;
+    ui_slots::validate(map, manifest)?;
     context_cards::validate(map, manifest)?;
     model_context::validate(map, manifest)?;
     if let Some(skills) = map.get("skills") {

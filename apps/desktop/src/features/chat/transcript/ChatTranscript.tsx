@@ -432,7 +432,7 @@ function TranscriptBody({
   return (
     <TranscriptSearchContext.Provider value={searchTarget}>
     <DisclosureAnchorContext.Provider value={disclosureAnchorNotifier}>
-    <SlotSessionProvider sessionId={sessionId ?? ""}>
+    <SlotSessionProvider sessionId={sessionId ?? ""} visible={paneVisible}>
     <div
       className="thread-wrap"
       ref={wrapRef}

@@ -22,6 +22,7 @@ export const zhTWEntries: ChangelogEntry[] = [
       "Pi 執行環境升級至 1.10.0：更多暫時性的供應商錯誤會自動重試，OpenRouter 圖像模型改用各自實際提供服務的端點。",
       "在提供此模型的 OpenAI API 和 ChatGPT 帳號中選擇 GPT-6.3 Astra。",
       "Codemode 指令碼可用 api() 查詢目前工作階段可用的工具及其參數。",
+      "外掛程式不必載入自訂介面程式碼即可顯示簡單的對話控制項，也能視需要載入複雜元件。",
     ],
   },
   {

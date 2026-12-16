@@ -504,7 +504,7 @@ function PreBlock({
   if (blockEntry) {
     return (
       <PluginBlockRenderer
-        key={blockEntry.id}
+        key={blockEntry.sequence}
         entry={blockEntry}
         language={info.lang}
         source={info.code}
