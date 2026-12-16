@@ -122,10 +122,9 @@ test("the previews are slices of the real surfaces", async () => {
       assert.match(recent, /update-card-recent-sidebar/, "the sidebar slice is drawn");
       assert.match(recent, /update-card-recent-list/);
       assert.match(recent, /update-card-recent-row/, "the real 28px rows are there");
-      // The two settings that shape the list are the shipped controls.
-      assert.match(recent, /update-card-recent-setting/);
-      assert.match(recent, /role="switch"/);
-      assert.match(recent, /settings-menu-select|update-card-recent-setting/, "a page-size control");
+      assert.match(recent, /update-card-recent-disclosure" aria-expanded="true"/);
+      assert.doesNotMatch(recent, /role="switch"/);
+      assert.match(recent, /settings-menu-select/, "a page-size control");
       // The roomy card asks the stage for the taller crop.
       assert.match(recent, /update-card-stage is-roomy/);
     }

@@ -54,10 +54,8 @@ import { TranscriptSearchContext } from "../../../lib/transcript-search-context"
 import { useAppStore } from "../../../stores/app-store";
 import { resolveShowThinking } from "../../../lib/thinking-visibility";
 import {
-  resolveAutoCollapseSettledGroups,
   resolveAutoCollapseThinking,
 } from "../../../lib/transcript-folding";
-import { resolveTranscriptDisplayMode } from "../../../lib/transcript-display-mode";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -210,8 +208,6 @@ export const ActivityGroup = memo(function ActivityGroup({
 }: ActivityGroupProps) {
   const showThinking = useAppStore((state) => resolveShowThinking(state.settings));
   const hideThinking = !showThinking;
-  const displayMode = useAppStore((state) => resolveTranscriptDisplayMode(state.settings));
-  const collapseSettledGroups = useAppStore((state) => resolveAutoCollapseSettledGroups(state.settings));
   const collapseThinking = useAppStore((state) => resolveAutoCollapseThinking(state.settings));
   const { t } = useTranslation();
   const detailsId = useId();
@@ -261,16 +257,7 @@ export const ActivityGroup = memo(function ActivityGroup({
   const first = items[0];
   // Groups frame their rows; each tool or search payload keeps its own
   // disclosure, so leaving a group open never reveals tool details.
-  //
-  // Live work stays visible; everything settled follows the reader's
-  // `autoCollapseSettledGroups` preference. A group no longer inherits "open"
-  // from the reasoning it contains - the group and its Thinking rows answer to
-  // their own switch, and the group's header states what it holds, so folding it
-  // hides no detail the reader needs to expand the group to discover.
-  const automaticallyOpen = activityGroupStartsOpen({
-    groupActive: live || runningOperation,
-    collapseSettled: collapseSettledGroups,
-  });
+  const automaticallyOpen = activityGroupStartsOpen({ live, runningOperation });
   const disclosure = useAutomaticDisclosure(
     automaticallyOpen,
     revealRequest,
@@ -354,10 +341,6 @@ export const ActivityGroup = memo(function ActivityGroup({
     collapseThinking={collapseThinking}
     onUserInteraction={claimDisclosure}
   />;
-
-  // Flat mode has one outer process disclosure and no nested group at all.
-  // The rows themselves still keep their own tool/thinking disclosures.
-  if (displayMode === "flat") return <>{renderedItems}</>;
 
   if (!hasSubagentTopology) {
     return (

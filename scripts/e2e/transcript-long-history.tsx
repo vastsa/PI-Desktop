@@ -119,6 +119,7 @@ type HistoryScenario = {
     host: HTMLElement;
     select(item: FixtureSession): Promise<void>;
     stream(item: FixtureSession, text: string): Promise<void>;
+    waitForTail(item: FixtureSession, text: string): Promise<void>;
     delta(item: FixtureSession, text: string): void;
     settled(): Promise<void>;
   }): Promise<unknown>;
@@ -175,10 +176,14 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     assert(useAppStore.getState().messages.length === item.messages.length,
       `${item.summary.id}: bounded revalidation discarded loaded canonical history`);
   };
+  const waitForTail = (item: FixtureSession, text: string) => until(
+    () => host.querySelector(`[data-message-id="${item.tail}"]`)?.textContent?.includes(text) === true,
+    `${item.summary.id}: reveal ${text}`,
+  );
   const stream = async (item: FixtureSession, text: string) => {
     const start = performance.now();
     delta(item, text);
-    await until(() => host.querySelector(`[data-message-id="${item.tail}"]`)?.textContent?.includes(text) === true, text);
+    await waitForTail(item, text);
     await settled();
     latencies.push(performance.now() - start);
   };
@@ -216,14 +221,14 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
       runningSessions: Object.fromEntries(sessions.map((item) => [item.summary.id, true])),
       isRunning: true, page: "chat", selectingSessionId: undefined,
       settings: { defaultMode: "agent", theme: "dark", enterToSend: true, onboardingDismissed: true,
-        ...initial.settings, smoothStreaming: false, showThinking: true },
+        ...initial.settings, showThinking: true },
     });
     // Seed canonical loaded snapshots through the real store subscription/cache
     // writer, rather than bypassing it with a projection builder or custom store.
     for (const item of sessions) useAppStore.setState({ activeSessionId: item.summary.id, messages: item.messages });
     flushSync(() => root.render(<I18nextProvider i18n={i18n}><Surface sessions={sessions} errors={errors} /></I18nextProvider>));
     await settled();
-    if (scenario) return await scenario.run({ host, select, stream, delta, settled });
+    if (scenario) return await scenario.run({ host, select, stream, waitForTail, delta, settled });
 
     for (const item of sessions) {
       await select(item);
@@ -252,12 +257,15 @@ export async function transcriptLongHistoryProbe(scenario?: HistoryScenario) {
     const foreground = useAppStore.getState().messages;
     const background = sessions.slice(0, 2);
     for (const item of background) { item.reads.count = 0; delta(item, " background-fresh"); }
+    await new Promise(requestAnimationFrame);
     await settled();
     assert(useAppStore.getState().messages === foreground, "background deltas replaced foreground messages");
     for (const item of background) {
       assert(item.reads.count === 0, `${item.summary.id}: background delta reread old bodies`);
       await select(item);
-      assert(element(`[data-message-id="${item.tail}"]`).textContent?.includes("background-fresh"), "switch lost cached background delta");
+      const tail = useAppStore.getState().messages.at(-1);
+      assert(tail?.id === item.tail && tail.content.includes("background-fresh"), "switch lost cached background delta");
+      await waitForTail(item, "background-fresh");
     }
     const largest = sessions[2];
     await select(largest);
