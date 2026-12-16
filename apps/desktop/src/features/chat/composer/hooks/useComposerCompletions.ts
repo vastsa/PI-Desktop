@@ -24,6 +24,8 @@ import {
   type AutocompleteItem,
 } from "../../../../hooks/use-composer-autocomplete";
 import { slotRegistry } from "../../../../plugins/renderer-slots/registry";
+import { demandKey } from "../../../../plugins/renderer-slots/demand";
+import { PLUGIN_COMPOSER_TRIGGERS } from "@pi-desktop/plugin-sdk";
 import { useAppStore } from "../../../../stores/app-store";
 import { createFileReference, isImageFilePath, nextChipToken } from "../editor";
 import type { ComposerFileReference } from "../model";
@@ -89,12 +91,21 @@ export function useComposerCompletions({
   invalidateComposerTransforms: () => void;
 }) {
   const host = useComposerAutocomplete({ value, cursor, composing, enabled, agentsEnabled, agentMode });
-  const { triggers } = useSyncExternalStore(
-    slotRegistry.subscribe,
-    slotRegistry.getSnapshot,
-    slotRegistry.getSnapshot,
+  const triggers = useSyncExternalStore(
+    slotRegistry.subscribeTriggers,
+    slotRegistry.getTriggers,
+    slotRegistry.getTriggers,
   );
   const plugins = useAppStore((state) => state.plugins);
+  const { demand } = slotRegistry;
+  const waiting = useSyncExternalStore(demand.subscribe, demand.getSnapshot, demand.getSnapshot);
+  const symbols = useMemo(() => {
+    const owned = new Set(triggers.map((entry) => entry.trigger));
+    for (const symbol of PLUGIN_COMPOSER_TRIGGERS) {
+      if (waiting.has(demandKey("composerTrigger", symbol))) owned.add(symbol);
+    }
+    return owned;
+  }, [triggers, waiting]);
   const [typedValue, setTypedValue] = useState<string | null>(null);
   const [answer, setAnswer] = useState<PluginAnswer | null>(null);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -104,9 +115,9 @@ export function useComposerCompletions({
   const liveMatch = useMemo(
     () =>
       enabled && value === typedValue
-        ? detectPluginTrigger(value, cursor, new Set(triggers.map((entry) => entry.trigger)))
+        ? detectPluginTrigger(value, cursor, symbols)
         : null,
-    [enabled, value, typedValue, cursor, triggers],
+    [enabled, value, typedValue, cursor, symbols],
   );
   const match = composing ? frozenRef.current : liveMatch;
   useEffect(() => {
@@ -114,7 +125,9 @@ export function useComposerCompletions({
   }, [composing, liveMatch]);
 
   const entry = match ? triggers.find((candidate) => candidate.trigger === match.trigger) : undefined;
-  const tokenKey = entry && match ? `${entry.id}:${match.tokenStart}` : null;
+  const activate = enabled && !composing && !entry && match ? waiting.get(demandKey("composerTrigger", match.trigger)) : undefined;
+  useEffect(() => { activate?.(); }, [activate]);
+  const tokenKey = entry && match ? `${entry.sequence}:${referenceSessionId}:${match.tokenStart}` : null;
   const requestKey = tokenKey && match ? `${tokenKey}:${match.query}` : null;
   const dismissed = tokenKey !== null && tokenKey === dismissedKey;
 
@@ -124,13 +137,11 @@ export function useComposerCompletions({
 
   useEffect(() => {
     if (!entry || !match || !requestKey || dismissed) return;
-    let current = true;
-    void askPluginTrigger(entry.items, match, entry.pluginId).then((rows) => {
-      if (current) setAnswer({ key: requestKey, rows });
+    const request = new AbortController();
+    void askPluginTrigger(entry.items, match, entry.pluginId, undefined, request.signal).then((rows) => {
+      if (!request.signal.aborted) setAnswer({ key: requestKey, rows });
     });
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- requestKey names entry and match
   }, [requestKey, dismissed]);
 

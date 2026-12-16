@@ -135,8 +135,11 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
     safeSessionSummary,
     sessionAllows,
   },
-  "../../../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "local-session" },
   "../../modes/modes-store": { useHistoryMutationDecision: () => historyDecision },
+  "../../../plugins/renderer-slots/use-slots": {
+    useSlotSessionId: () => "local-session",
+    useHasMessageEntries: () => false,
+  },
   "../../../plugins/renderer-slots/slot-message": { slotMessage: () => undefined },
   "./menu-items": { userMessageMenuItems: () => [] },
   "./ActionBarSlots": { ActionSlotSide: () => null },

@@ -436,6 +436,7 @@ git history.
 | 0347 | [Windows computer use prefers accessibility patterns and falls back to recorded physical input](0347-windows-computer-use-patterns-with-physical-fallback.md) | Accepted (D682; amends ADR 0342 §10 and §11) |
 | 0348 | [The vendored file manager declares context cards and link opening](0348-vendored-file-manager-declares-context-cards-and-link-opening.md) | Accepted (amends ADR 0241 §2) |
 | 0349 | [Bind delegated scratch writes to the current session](0349-explicit-delegated-scratch-writes.md) | Accepted |
+| 0350 | [Pay for plugin UI at the point of demand](0350-demand-driven-plugin-slots.md) | Proposed |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |

@@ -22,6 +22,7 @@ export const enEntries: ChangelogEntry[] = [
       "The Pi runtime is updated to 1.10.0: more temporary provider errors are retried automatically, and OpenRouter image models use the endpoint each one is served on.",
       "Choose GPT-6.3 Astra on OpenAI API and ChatGPT accounts that offer it.",
       "Codemode scripts can use api() to look up the tools and arguments available in the current session.",
+      "Plugins can show simple chat controls without loading custom UI code, and load richer components only when needed.",
     ],
   },
   {

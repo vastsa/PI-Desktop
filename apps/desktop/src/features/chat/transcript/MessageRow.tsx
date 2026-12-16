@@ -13,7 +13,7 @@ import { splitComposerDirectoryPrompt, splitInlineContent } from "@pi-desktop/sh
 import { DirectoryReferenceCard } from "../DirectoryReferenceCard";
 import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
 import { sessionAllows } from "../../../lib/remote-session-safety";
-import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
+import { useHasMessageEntries, useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
 import { useHistoryMutationDecision } from "../../modes/modes-store";
 import { Markdown } from "../../../components/Markdown";
@@ -115,7 +115,8 @@ export const MessageRow = memo(function MessageRow({
   const workspaceRoot = sessionAllows(session, "canUseLocalTools") ? localWorkspaceRoot : undefined;
   const openFileRef = useOpenChatFileRef();
   // userAction belongs to user cards; other rows keep a plugin-free bar.
-  const slotUser = isUser ? slotMessage("user", message) : undefined;
+  const hasUserActions = useHasMessageEntries("userAction");
+  const slotUser = isUser && hasUserActions ? slotMessage("user", message) : undefined;
   // Slash prompts are stored expanded; editing works on the typed form so the
   // resent turn re-expands the template (D123).
   const editSeed =
@@ -416,7 +417,7 @@ export const MessageRow = memo(function MessageRow({
         {!editing && (hasAnswer || showRevisionPager) ? (
           <div className="message-actions">
             <MessageTimestamp createdAt={message.createdAt} />
-            <ActionSlotSide slot="userAction" side="left" message={slotUser} />
+            {slotUser && <ActionSlotSide slot="userAction" side="left" message={slotUser} hasAttachments={Boolean(message.attachments?.length)} />}
             {showRevisionPager ? (
               <div className="message-revision-pager" role="group" aria-label={t("chat.revisions")}>
                 <TooltipButton
@@ -475,7 +476,7 @@ export const MessageRow = memo(function MessageRow({
                 <IconTrash size={13} />
               </TooltipButton>
             ) : null}
-            <ActionSlotSide slot="userAction" side="right" message={slotUser} />
+            {slotUser && <ActionSlotSide slot="userAction" side="right" message={slotUser} hasAttachments={Boolean(message.attachments?.length)} />}
           </div>
         ) : null}
       </div>

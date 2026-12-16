@@ -106,6 +106,8 @@ export function usePluginComposerBridge(source: BridgeSource): void {
     if (handleRef.current) composerSuggestion.publish(handleRef.current);
   }, [value, fileReferences, draftKey, referenceSessionId, inputBlocked, composing]);
   useEffect(() => {
-    if (handleRef.current) composerDraftBridge.publish(handleRef.current);
+    if (handleRef.current) composerDraftBridge.publish(handleRef.current, inputBlocked ? null : {
+      draftKey, sessionId: referenceSessionId, text: value, references: fileReferences,
+    });
   }, [value, fileReferences, draftKey, referenceSessionId, inputBlocked]);
 }

@@ -84,7 +84,7 @@
       <tr><td><code>messageId</code> / <code>sessionId</code></td><td>各种 id</td></tr>
     </tbody>
   </table>
-  <p>权限：随 <code>renderer.extension</code>。副作用走插件自己的 <code>plugin.call</code>。</p>
+  <p>权限：<code>renderer.extension</code>。副作用通过已声明的 <code>pi.dispatch</code> 动作执行。</p>
 </section>
 
 <section>
@@ -93,11 +93,11 @@
     <thead><tr><th>方向</th><th>内容</th></tr></thead>
     <tbody>
       <tr><td>宿主 → 插件</td><td>props 一次给全；消息重渲染时整份重推</td></tr>
-      <tr><td>插件 → 宿主</td><td><strong>无</strong></td></tr>
+      <tr><td>插件 → 宿主</td><td>例如 <code>examples/plugins/code-review</code> 点击后用 <code>composer.insertText</code> 插入提示词</td></tr>
       <tr><td>插件 → 自己</td><td>交互由插件自理</td></tr>
     </tbody>
   </table>
-  <p>递交模型：<strong>props-push</strong>。多插件按注册顺序叠放。</p>
+  <p>递交模型：<strong>props-push</strong>。宿主先检查 <code>when</code>，再按可见性决定挂载。<code>load(signal)</code> 在首次挂载时加载组件，同一次注册共享结果。</p>
 </section>
 
 <section>
@@ -143,7 +143,7 @@
    <h2><span class="n">6</span>定稿记录 <span class="tag decided">已定</span></h2>
   <ul>
      <li>SDK 槽名 <code>entryExtra</code>；「仅挂 AI 回复」写死进类型：props 只收 assistant 消息变体、无 <code>position</code> 字段</li>
-     <li>单块折叠态宿主钳制 320px（超出 8% 渐隐 + 宿主「展开」钮），展开态 600px 内部滚动；多块按注册顺序叠放</li>
+     <li>单块折叠态宿主钳制 320px（超出 8% 渐隐 + 宿主「展开」钮），展开态 600px 内部滚动；多块按 order 升序，同序按注册先后叠放</li>
   </ul>
 </section>
 

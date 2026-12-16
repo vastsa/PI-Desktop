@@ -61,15 +61,15 @@ function chipsByToken(draft: LiveDraft): Map<string, ComposerFileReference> {
  * What changes the draft's generation: the draft switching, its text, and
  * any of its references, detached images and fold counts included.
  */
-export function draftSignature(draft: LiveDraft | null): string {
-  if (!draft) return "";
-  const references = draftReferences(draft).map((reference) => [
+export function draftSignature(draft: LiveDraft) {
+  const own = draft.references.length ? draftReferences(draft) : draft.references;
+  const references = own.length ? JSON.stringify(own.map((reference) => [
     reference.id,
     reference.token ?? "",
     reference.name,
     reference.plugin?.kind === "fold" ? reference.plugin.count : 0,
-  ]);
-  return JSON.stringify([draft.draftKey, draft.text, references]);
+  ])) : "";
+  return { key: draft.draftKey, text: draft.text, references };
 }
 
 function markOf(reference: ComposerFileReference, pluginId: string): PluginDraftMark {

@@ -43,6 +43,19 @@ export function PluginBlockRenderer({
 }) {
   // props-once: the first mount's projection is the only one there is.
   const onceRef = useRef<PluginBlockRendererSlotProps>({ language, source });
+  return (
+    <SlotErrorBoundary entry={entry} fallback={fallback}>
+      <ClampedBlock entry={entry} content={onceRef.current} sourcePosition={sourcePosition} fallback={fallback} />
+    </SlotErrorBoundary>
+  );
+}
+
+function ClampedBlock({ entry, content, sourcePosition, fallback }: {
+  entry: SlotEntry;
+  content: PluginBlockRendererSlotProps;
+  sourcePosition: SourcePositionProps;
+  fallback: ReactNode;
+}) {
   const clampRef = useRef<HTMLDivElement>(null);
   const [overflowed, setOverflowed] = useState(false);
 
@@ -55,15 +68,13 @@ export function PluginBlockRenderer({
 
   if (overflowed) return fallback;
   return (
-    <SlotErrorBoundary entry={entry} fallback={fallback}>
-      <div
-        ref={clampRef}
-        className="pi-plugin-block-renderer"
-        style={{ maxHeight: BLOCK_RENDERER_MAX_HEIGHT_PX }}
-        {...sourcePosition}
-      >
-        <SlotMount entry={entry}>{slotElement(entry, onceRef.current)}</SlotMount>
-      </div>
-    </SlotErrorBoundary>
+    <div
+      ref={clampRef}
+      className="pi-plugin-block-renderer"
+      style={{ maxHeight: BLOCK_RENDERER_MAX_HEIGHT_PX }}
+      {...sourcePosition}
+    >
+      <SlotMount entry={entry}>{slotElement(entry, content)}</SlotMount>
+    </div>
   );
 }

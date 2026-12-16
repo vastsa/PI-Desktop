@@ -7,6 +7,71 @@ Hold the first project's plugin view request, switch projects and complete the s
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Plugins, MCP, trusted extensions, subagents, hooks, skills, and generated UI.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PLUGIN-ui-slots-demand
+
+Run `pnpm test:e2e:plugin-ui-slots` against the built desktop and host-core
+with the isolated profile and stub provider. Exercise the legacy UI Slots Lab
+first: all seven slots, folding, size limits, draft protections, crash fallback,
+permission-layer suspension and reload. Enable `examples/plugins/code-review`.
+Click **Review help** and verify the toast with no renderer stylesheet. Type
+`/review` and verify the first query shows **Review code**. Click the lazy
+button on a matching reply and verify the draft, switch sessions, return,
+then disable and check that the controls, stylesheet and components are gone.
+Supplement with registry, loader, composer and command-owner tests for stale
+callbacks, key collisions, batching, permission failures and cancellation.
+
+### Million-token histories and screenshot evidence
+
+After `pnpm build:js`, run `pnpm test:e2e:plugin-slot-history --base origin/main`.
+Use a trusted local Git ref for `--base`, or omit it for candidate-only checks.
+The benchmark extracts that revision's renderer and Plugin SDK sources into
+scratch space. Both sides run the same production React build mode, desktop
+CSS, other workspace dependencies, fixture, viewport and subscription counters
+in fresh Electron windows. It compares renderer work, not two packaged apps.
+
+| Running session | Loaded messages | Body tokens (`o200k_base`) | Replies |
+| --- | ---: | ---: | --- |
+| Prose | 10,240 | 1,095,276 | No fences; activation must not load the button |
+| Parser | 12,288 | 1,337,335 | JavaScript fences |
+| Formatter | 16,384 | 1,785,327 | Python fences |
+
+The synthetic histories are loaded into the production store concurrently;
+the foreground mounts the real transcript and Composer. Host reads are local
+fixtures. Counts sum each initial message body's tokens, excluding roles,
+wrappers and later deltas. This does not test inference, compaction or a
+provider context window. CI verifies the exact JSON body arrays by SHA-256.
+To recount after a fixture change, from the repository root with Python
+`tiktoken` and the `o200k_base` vocabulary available (measured with 0.13.0):
+
+```sh
+node --input-type=module -e 'import { histories, body } from "./scripts/e2e/slot-history-data.mjs";
+for (const item of histories) console.log(JSON.stringify(Array.from({length:item.count}, (_, index) => body(item, index))))' |
+python3 -c 'import hashlib, json, sys, tiktoken
+encoding = tiktoken.get_encoding("o200k_base")
+for line in sys.stdin.buffer:
+    rows = json.loads(line)
+    print(len(rows), sum(len(encoding.encode_ordinary(row)) for row in rows), hashlib.sha256(line.rstrip()).hexdigest())'
+```
+
+- **Empty slots, both revisions:** measure live registry and demand listeners,
+  notification callbacks per unrelated tool-card registration and disposal,
+  and the median synchronous time for 100 such pairs (20 warm-up pairs, 15
+  samples, React flush included). The candidate permits at most ten listeners
+  and two notifications per pair. Mounted rows stay below 150. The timer is
+  diagnostic, not a frame-rate claim or a CI threshold.
+- **Code Review, candidate only:** load the actual example modules through the
+  renderer loader with a local module transport. Check first-query activation,
+  no component load for prose, one shared lazy load, background deltas, eight
+  foreground switches, native wheel scrolling away and jumping back, draft insertion, and
+  disable/re-enable. Check zero unchanged body reads on warmed deltas, bounded
+  mounts and scopes, balanced scope disposal, and zero listeners after unmount.
+  Switch timing includes settling and the first lazy load.
+- **Evidence:** `.cache/plugin-slot-history/` (override with `--out`) contains
+  `comparison.png`, `example.png` and `results.json` with revisions, fixture
+  hashes, environment and raw samples. On relevant PRs the trusted extensions
+  job compares the merge candidate with its base and uploads `plugin-slot-history-<sha>`
+  for 30 days. Attach evidence to the PR, not the source tree.
+
 ## E2E-PLUGIN-local-session-context-cards
 
 Load a process-only plugin with `ui.contextCards` and a localized group. Select

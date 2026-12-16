@@ -1973,11 +1973,18 @@ overrides. These records are independent from plugin `ActivationScope`.
 ## 13. Command Palette API
 
 - `commandPalette/search(query)`
-- `commandPalette/execute(commandId)`
+- `commandPalette/execute(commandId, owner?)`
 
 Command sources:
 - Built-in commands
 - Plugin contributes.commands
+
+Ordinary palette calls omit `owner`. Plugin commands still require an active
+plugin in the current project. A host-rendered slot passes `{ pluginId, slotId }`
+as an additional ownership check, not a permission grant. Main rejects malformed
+owners, built-in or extension targets, stale plugin instances, and commands
+not owned by the active plugin and declared by that slot. The slot passes no
+message, session, draft or DOM data. See the [plugin IPC contract](../07-plugins/12-plugin-ipc-and-host-services.md#plugin-domain).
 
 ## 13a. Work Panel APIs
 

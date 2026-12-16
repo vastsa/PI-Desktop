@@ -47,7 +47,10 @@ function loadComponent(name, extras = {}) {
     "../../../stores/app-store": { useAppStore },
     "../../modes/modes-store": decisions,
     "../../../lib/remote-session-safety": { isRemoteSession, safeSessionSummary, sessionAllows },
-    "../../../plugins/renderer-slots/use-slots": { useSlotSessionId: () => "local-session" },
+    "../../../plugins/renderer-slots/use-slots": {
+      useSlotSessionId: () => "local-session",
+      useHasMessageEntries: () => false,
+    },
     "../../../hooks/use-preview-target": { useOpenChatFileRef: () => () => {} },
     "../../../lib/text-direction": { directionAttr: () => undefined },
     "../../../lib/chat-links": { splitChatText: () => [] },
