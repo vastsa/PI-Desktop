@@ -1302,8 +1302,10 @@ type Block =
   answer previews do not expose or mix reasoning.
 - Per-response usage/model metadata rides in the file line's `meta` object;
   `turns` holds the summable rollup — no `json_each` at query time. Optional
-  response stream duration and estimated tool token footprints are preserved
-  with the message metadata so the context inspector survives reload.
+  `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
+  tool token footprints survive reload. Per-operation `modelCall` remains in
+  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the
   file's line order is the same ordering. `UNIQUE(session_id, seq)` doubles

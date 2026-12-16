@@ -6,10 +6,10 @@
     "refine":         { "provider": "custom",   "model": "hy4-flash",           "thinking": "high" },
     "analysis":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "implementation": { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
+    "correctness":    { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "security":       { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "data":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "docs":           { "provider": "custom",   "model": "hy4-flash",           "thinking": "max" },
-    "demo":           { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" },
     "summary":        { "provider": "deepseek", "model": "deepseek-v4.1-flash", "thinking": "max" }
   }
 }
