@@ -182,6 +182,7 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared, "./plan-history": {}, "./remote-session-safety": safety,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./sidebar-recent-sessions-settings.ts": recentSettings,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
     "./plugin-view-api": load("../src/lib/plugin-view-api.ts", { "@pi-desktop/shared": shared }),
