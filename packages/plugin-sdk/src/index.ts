@@ -1,4 +1,5 @@
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
+import { manifestEntryError, relativePathError } from "./manifest-entry.js";
 import { validateContextCardDeclarations, type PluginContextCardContrib, type PluginContextCardHooks } from "./context-cards.js";
 import type { PluginLocalizedString } from "./localized-string.js";
 export * from "./context-cards.js";
@@ -116,7 +117,8 @@ export type PluginManifest = {
    * Requires `renderer.extension`.
    */
   rendererCallMethods?: string[];
-  main: string;
+  /** Omit only for declarative skills and/or agent extensions. */
+  main?: string;
   icon?: string;
   /**
    * First-registration default for bundled plugins. Omitted means enabled.
@@ -1861,10 +1863,7 @@ export function validateManifest(raw: unknown): {
   if (typeof m.version !== "string" || !m.version) {
     return { ok: false, error: "manifest.version is required" };
   }
-  if (typeof m.main !== "string" || !m.main) {
-    return { ok: false, error: "manifest.main is required" };
-  }
-  const mainError = relativePathError(m.main, "manifest.main");
+  const mainError = manifestEntryError(m);
   if (mainError) return { ok: false, error: mainError };
   const rendererError = manifestRendererError(m);
   if (rendererError) return { ok: false, error: rendererError };
@@ -2701,16 +2700,6 @@ function manifestRendererError(m: Partial<PluginManifest>): string | undefined {
   const pathError = relativePathError(m.renderer, "manifest.renderer");
   if (pathError) return pathError;
   if (!/\.m?js$/.test(m.renderer)) return "manifest.renderer must be a .js or .mjs module";
-  return undefined;
-}
-
-function relativePathError(value: string, field: string): string | undefined {
-  if (/^[a-zA-Z]:[\\/]/.test(value) || value.startsWith("/") || value.startsWith("\\")) {
-    return `${field} must not be an absolute path`;
-  }
-  if (value.split(/[\\/]/).includes("..")) {
-    return `${field} must not contain ".."`;
-  }
   return undefined;
 }
 

@@ -147,7 +147,9 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                 _ => bail!("PLUGIN_INVALID: contributes.skills entry must be a string or object"),
             };
             let resolved = safe_join(root, path)?;
-            if !resolved.exists() {
+            if !resolved.exists()
+                || (manifest.main.is_none() && (path.trim().is_empty() || !resolved.is_file()))
+            {
                 bail!("PLUGIN_INVALID: skill file missing: {path}");
             }
         }
@@ -175,7 +177,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
                 );
             }
             let resolved = safe_join(root, path)?;
-            if !resolved.exists() {
+            if !resolved.exists() || (manifest.main.is_none() && !resolved.is_file()) {
                 bail!("PLUGIN_INVALID: agent extension file missing: {path}");
             }
         }

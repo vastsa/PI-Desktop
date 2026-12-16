@@ -51,6 +51,24 @@ function readZipLikeHostCore(bytes: Buffer): ReadEntry[] {
 }
 
 describe("pack", () => {
+  it("packs declarative plugins only when their contributions ship", async () => {
+    const dir = await tempDir();
+    const manifest = {
+      schemaVersion: 1, id: "local.letters", name: "Letters", version: "0.1.0",
+      permissions: ["agent.extension"], contributes: { agentExtensions: ["letters.mjs"] },
+    };
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+    await writeFile(join(dir, "letters.mjs"), "export default function letters() {}");
+    const result = await pack(dir);
+    const entries = readZipLikeHostCore(await readFile(result.packagePath));
+    expect(entries.map((entry) => entry.name).sort()).toEqual(["letters.mjs", "manifest.json"]);
+
+    manifest.contributes.agentExtensions = ["dist/excluded.mjs"];
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+    await writeFile(join(dir, "dist/excluded.mjs"), "export default function excluded() {}");
+    await expect(pack(dir)).rejects.toThrow(/missing from the package/);
+  });
+
   it("writes a store-only piplug host-core can extract", async () => {
     const dir = join(await tempDir(), "packable");
     await scaffold({ dir, template: "full-demo" });

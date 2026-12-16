@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseSkillFrontmatter } from "@pi-desktop/plugin-sdk";
+import { parseSkillFrontmatter, validateManifest } from "@pi-desktop/plugin-sdk";
 import { GEN_UI_SKILL_ID } from "@pi-desktop/shared";
 import type { PluginSkillDef } from "@pi-desktop/agent-runtime";
 import type { LoadedSkillDocument } from "./skill-document";
@@ -61,7 +61,7 @@ export function isPluginWorkspace(
         manifest &&
         typeof manifest === "object" &&
         typeof manifest.schemaVersion === "number" &&
-        typeof manifest.main === "string"
+        (typeof manifest.main === "string" || validateManifest(manifest).ok)
       ) {
         return true;
       }
