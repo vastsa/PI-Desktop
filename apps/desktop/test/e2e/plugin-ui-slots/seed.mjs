@@ -12,7 +12,7 @@ export async function seed({ hostBin, dataDir, runRoot, labDir, stubPort }) {
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, "README.md"), "UI slots E2E project\n");
   // The dev plugin is watched from its directory: load a copy, not the repo.
-  cpSync(labDir, pluginDir, { recursive: true });
+  if (labDir) cpSync(labDir, pluginDir, { recursive: true });
 
   const host = new Host(hostBin, dataDir);
   await host.start();
@@ -29,7 +29,7 @@ export async function seed({ hostBin, dataDir, runRoot, labDir, stubPort }) {
     });
     const providerId = created.provider?.id ?? created.id;
     await host.call("settings.set", { defaultProviderId: providerId, defaultModelId: "stub-1", defaultMode: "agent" });
-    const loaded = await host.call("plugins.loadDev", { path: pluginDir });
+    const loaded = labDir && await host.call("plugins.loadDev", { path: pluginDir });
     return { project: realpathSync(project), pluginId: loaded?.plugin?.id };
   } finally {
     await host.stop();

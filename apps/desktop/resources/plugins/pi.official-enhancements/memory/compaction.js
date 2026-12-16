@@ -202,7 +202,38 @@ function validateCompactionResult(raw, { scope, active, pending, limits = DEFAUL
   return { entries: accepted, totalChars: total };
 }
 
+function verifySources(entries, replacements, pending) {
+  const invalid = () => fail("COMPACTION_INVALID", "Compression did not preserve source coverage or key facts. Nothing was changed.");
+  const anchors = (text) => text.match(/`[^`\n]+`|(?<![\w.-])(?:[A-Za-z]:|[\w.-]+)?[/\\][\w./\\-]*[\w-]|\b[\w-]*\d[\w-]*(?:\.[\w-]+)*\b|\b(?:never|not|without|cannot|don't|mustn't)\b|禁止|不得|不能|不要|不可/giu) ?? [];
+  const terms = (text) => text.toLowerCase().match(/[\p{Script=Han}]{1,2}|[\p{L}\p{N}_-]{2,}|\d/gu) ?? [];
+  const covered = new Set();
+  const bodies = new Set();
+  for (const item of replacements) {
+    if (!Array.isArray(item?.sources) || !item.sources.length || typeof item.content !== "string") invalid();
+    const body = item.content.trim();
+    if (fold(body) === fold(pending.content) || bodies.has(body) || (pending.title && fold(item.title) === fold(pending.title))) invalid();
+    bodies.add(body);
+    const originals = [];
+    const result = new Set(anchors(`${item.title ?? ""} ${body}`));
+    const normalized = body.toLowerCase();
+    for (const source of item.sources) {
+      if (!Number.isSafeInteger(source) || source < 1 || source > entries.length || covered.has(source)) invalid();
+      covered.add(source);
+      const entry = entries[source - 1];
+      const original = `${entry.title ?? ""} ${entry.content}`;
+      if (anchors(original).some((value) => !result.has(value))) invalid();
+      const words = terms(entry.content).filter((word) => !/^(?:the|and|use|for|in|to|is|should|must|never|not)$/.test(word));
+      if (words.length && !words.some((word) => normalized.includes(word))) invalid();
+      originals.push(original);
+    }
+    const allowed = new Set(originals.flatMap(anchors));
+    for (const value of result) if (!allowed.has(value)) invalid();
+  }
+  if (covered.size !== entries.length) invalid();
+}
+
 module.exports = {
+  verifySources,
   COMPACTION_TARGET_RATIO,
   compactionTarget,
   historyRowBudget,

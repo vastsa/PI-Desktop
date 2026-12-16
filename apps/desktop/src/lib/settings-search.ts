@@ -206,6 +206,9 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
     group: "agent",
     keywordKeys: [
       "settings.sessionDefaults",
+      "settings.sessions",
+      "settings.sessionAutoArchive",
+      "settings.sessionAutoArchiveDesc",
       "settings.execution",
       "settings.foregroundCacheWarming",
       "settings.foregroundCacheWarmingDesc",

@@ -641,17 +641,16 @@ export function createPluginServices({
    */
   const pluginSession = createPluginSessionContext({
     getActiveTurn,
-    announce: broadcastSessionEvent,
+    announce: (event, payload) => {
+      composerSuggestion.noteActiveSessionChanged();
+      broadcastSessionEvent(event, payload);
+    },
   });
-  /**
-   * `pi.composer.suggest` (ADR 0333): the main process refuses a suggestion
-   * that names another session or an overtaken turn, and the shell answers
-   * whether the composer can take it. The composer owns its own state, so this
-   * only ever relays — nothing here writes the draft.
-   */
   const composerSuggestion = createComposerSuggestionRelay({
     sendToRenderer,
     getActiveSession: () => pluginSession.snapshot(),
+    regenerate: (owner, request) => plugins.broadcastEvent("composer:suggestionRegenerate", [request],
+      (pluginId) => pluginId === owner && pluginActiveInProject(pluginId, pluginSession.snapshot()?.projectPath)),
     log: (message, data) => logger.app("plugin", "warn", message, { data }),
   });
   const pluginViews = new PluginViewHost(({ pluginId, url }) => {
@@ -768,7 +767,8 @@ export function createPluginServices({
      * composer.
      */
     suggestComposer: (offer) => composerSuggestion.offer(offer),
-    getComposerSuggestionTarget: (pluginId, input) => composerSuggestion.getTarget(pluginId, input),
+    getComposerSuggestionTarget: async (pluginId, input) => pluginActiveInProject(pluginId, pluginSession.snapshot()?.projectPath)
+      ? composerSuggestion.getTarget(pluginId, input) : null,
     suggestComposerCandidates: (pluginId, input) => composerSuggestion.offerCandidates(pluginId, input),
     /** `pi.composer.clearSuggestion`: drop this plugin's own line. */
     clearComposerSuggestion: (pluginId, sessionId) =>

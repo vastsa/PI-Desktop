@@ -1035,6 +1035,8 @@ type ToolsExecuteParams = {
   /** Isolated `Write`/`Edit` delegate chain id; re-roots the call to that
    * delegate's worktree (ADR 0329). Omitted for every other call. */
   delegationId?: string
+  /** Frozen delegation limits for local project Write/Edit calls, outside args. */
+  writeScope?: string[]
 }
 ```
 
@@ -1051,14 +1053,20 @@ Authoritative mode and workspace resolution are session-scoped:
 4. The mutable `workspace.get` selection is not consulted for a valid durable
    session, so switching a retained project tab cannot redirect a background
    call.
-5. A durable path-less session resolves no root and receives
-   `WORKSPACE_REQUIRED` where the tool requires one. A selected project is not
-   inherited.
+5. A durable path-less session normally uses its own scratch workspace
+   (ADR 0124). Scoped writes require a local project and otherwise return
+   `WORKSPACE_REQUIRED`. A selected project is not inherited.
 6. Legacy calls whose session does not exist may temporarily fall back to the
    selected workspace; new renderer flows must always provide a valid
    `sessionId`.
 7. A database/session-resolution error returns `INTERNAL` and fails closed;
    only a confirmed missing session may use the legacy fallback.
+
+`writeScope` can only narrow a delegate's access. The host binds entries to
+the verified delegate workspace or, for explicit absolute paths, the current
+session's scratch directory. Other sessions, visualizations, external paths
+and cross-root moves are out of scope even in Auto. An empty array denies all
+writes. A refused target returns `WRITE_SCOPE_VIOLATION` without creating it.
 
 For `Read`/`Glob`/`Grep`/`Write`/`Edit`, the host classifies an explicit path
 outside the workspace and scratch roots before the low-risk auto-allow rule.

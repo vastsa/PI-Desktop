@@ -32,7 +32,6 @@ import {
 import {
   sessionIsArchived,
   sessionIsPinned,
-  type SessionMeta,
 } from "../../lib/sidebar-preferences";
 import { api } from "../../lib/api";
 import { dropAskDraft } from "../../lib/pending-asks";
@@ -59,16 +58,13 @@ import {
   type SessionRuntime,
 } from "../runtime/session-runtime";
 import { modeAfterPlanningUpdate, visiblePlanningState } from "../helpers/planning-projection";
+import { decorateSessions, reconcileSessionList } from "../helpers/store-helpers";
 import type { StoreAccess } from "./types";
 import { switchWorkPanelSession } from "./work-panel-slice";
 
 export type SessionSliceDependencies = StoreAccess & {
   runtime: SessionRuntime;
   flushPendingSessionConfiguration: (sessionId: string) => Promise<void>;
-  decorateSessions: (
-    sessions: SessionSummary[],
-    meta: Record<string, SessionMeta>,
-  ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
   sessionModeForPlanningState: (
     state: AppState["planningStates"][string],
@@ -168,7 +164,6 @@ export function createSessionSlice({
   get,
   set,
   runtime,
-  decorateSessions,
   withoutRecordKey,
   sessionModeForPlanningState,
   openPlanArtifact,
@@ -196,18 +191,19 @@ export function createSessionSlice({
     const modeRevision = runtime.modeSelectionLock.revision();
     const result = await api.listSessions();
     set((state) => {
-      const currentModes = new Map(state.sessions.map(({ id, mode }) => [id, mode]));
-      const next = result.sessions.map((session) => {
-        const mode = currentModes.get(session.id);
-        return safeSessionSummary(mode && runtime.modeSelectionLock.acknowledgedAfter(session.id, modeRevision)
-          ? { ...session, mode } : session);
-      });
-      const active = state.sessions.find((session) => session.id === state.activeSessionId);
-      // A disconnected host may temporarily disappear from inventory; keep the
-      // active identity fail-closed until an authoritative detail/list replaces it.
-      if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
+      let incoming = result.sessions;
+      if (runtime.modeSelectionLock.revision() !== modeRevision) {
+        const currentModes = new Map(state.sessions.map(({ id, mode }) => [id, mode]));
+        incoming = incoming.map((session) => {
+          const mode = currentModes.get(session.id);
+          return mode && runtime.modeSelectionLock.acknowledgedAfter(session.id, modeRevision)
+            ? { ...session, mode } : session;
+        });
+      }
+      const sessions = reconcileSessionList(incoming, state);
+      return sessions === state.sessions ? state : { sessions };
     });
+    if (get().settings?.sessionAutoArchiveDays) get().scanSessionAutoArchive({ runningSessionIds: result.runningSessionIds });
     return result;
   });
 
@@ -633,7 +629,7 @@ export function createSessionSlice({
               safeSessionSummary(mode && runtime.modeSelectionLock.acknowledgedAfter(id, modeRevision)
                 ? { ...summary, mode } : summary),
               ...state.sessions.filter((session) => session.id !== id),
-            ], state.sessionMeta) };
+            ], state.sessionMeta, state.sessions) };
           });
           }
           if (!transcriptMovedWhileReading) {
