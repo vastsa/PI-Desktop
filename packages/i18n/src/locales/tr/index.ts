@@ -436,6 +436,8 @@ export const tr = {
     suggestionPosition: "{{current}} / {{total}}",
     suggestionPrevious: "Önceki öneri",
     suggestionNext: "Sonraki öneri",
+    suggestionAccept: "Kabul et",
+    suggestionRegenerate: "Öneriyi yeniden oluştur",
     addFiles: "Dosya ekle",
     filesAttached: "Taslağa {{count}} öğe eklendi",
     fileLineReferenceLimit: "Her mesaja en fazla {{count}} dosya satırı başvurusu ekleyebilirsiniz.",

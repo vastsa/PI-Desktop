@@ -430,6 +430,8 @@ export const fr = {
     "suggestionPosition": "{{current}} sur {{total}}",
     "suggestionPrevious": "Suggestion précédente",
     "suggestionNext": "Suggestion suivante",
+    "suggestionAccept": "Accepter",
+    "suggestionRegenerate": "Régénérer la suggestion",
     "addFiles": "Ajoutez des fichiers et plus encore",
     "filesAttached": "Ajout de {{count}} élément(s) au brouillon",
     "filesPasted": "Enregistrement de {{count}} fichier(s) collé(s) dans le dossier de travail de la session",

@@ -23,6 +23,7 @@ const safety = await import("../src/lib/remote-session-safety.ts");
 const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
 const archiveSettings = await import("../src/lib/session-auto-archive.ts");
 const pluginViewApi = await import("../src/lib/plugin-view-api.ts");
+const suggestionMessage = await import("../src/lib/composer-suggestion-message.ts");
 
 const t = (key) => `t:${key}`;
 
@@ -313,6 +314,7 @@ function loadApi(bridge) {
     "@pi-desktop/shared": shared,
     "./plan-history": { projectPlanHistory: (messages) => messages },
     "./plugin-view-api": pluginViewApi,
+    "./composer-suggestion-message": suggestionMessage,
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
     "./sidebar-recent-sessions-settings.ts": recentSettings,

@@ -430,6 +430,8 @@ export const de = {
     "suggestionPosition": "{{current}} von {{total}}",
     "suggestionPrevious": "Vorheriger Vorschlag",
     "suggestionNext": "Nächster Vorschlag",
+    "suggestionAccept": "Übernehmen",
+    "suggestionRegenerate": "Vorschlag neu generieren",
     "addFiles": "Dateien hinzufügen und mehr",
     "filesAttached": "{{count}} Element(e) zum Entwurf hinzugefügt",
     "filesPasted": "{{count}} eingefügte Datei(en) im Sitzungs-Scratch-Ordner gespeichert",

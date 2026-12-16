@@ -427,6 +427,8 @@ export const ptBR = {
     suggestionPosition: "{{current}} de {{total}}",
     suggestionPrevious: "Sugestão anterior",
     suggestionNext: "Próxima sugestão",
+    suggestionAccept: "Aceitar",
+    suggestionRegenerate: "Gerar sugestão novamente",
     addFiles: "Adicionar arquivos",
     filesAttached: "{{count}} item(ns) adicionado(s) ao rascunho",
     fileLineReferenceLimit: "Adicione até {{count}} referências a linhas de arquivo por mensagem.",
