@@ -62,13 +62,38 @@ local workspace.
 
 Project and workspace bindings are represented by opaque logical identifiers.
 Host-core assigns a persistent logical identity to each registered standalone
-project; project-group roots derive identities from the group identity and
-ordered root position. A device mapping overlays the received logical ID onto
-its local folder, so different absolute paths do not create duplicate
-entities. Only the first mapped folder binds a group identity. A secondary
-mapping cannot override another project's primary identity. Path-scoped
-records prefer the primary owner, fall back to a sole membership, and keep
-their standalone identity when multiple secondary memberships are ambiguous.
+project. A project-group root's identity is a stable hash of its canonical
+folder path, independent of the root's ordered position and of which group
+currently owns the folder, so promoting a root, reordering roots, adding or
+removing secondary roots, and moving a shared folder between groups never
+renumber a folder. `projectRootPosition` is carried only as a display and
+legacy hint; it never selects the write target of a current-format entity.
+Applying a root-bound entity resolves its folder by, in order: an explicit
+per-root mapping for the received root identity; a mapped group folder whose
+own canonical path hashes to the same identity (same-layout devices); or, for
+legacy bundles only, a root identity that is provably the older
+group-plus-position derivation. Anything else stays deferred as
+mapping-required instead of guessing a folder by position. Mapping a group
+also records explicit per-root bindings from the staged entities, so the
+pending bundle's position correspondence is captured once, at mapping time.
+A device mapping overlays the received logical ID onto its local folder, so
+different absolute paths do not create duplicate entities. Only the first
+mapped folder binds a group identity. A secondary mapping cannot override
+another project's primary identity. Path-scoped records prefer the primary
+owner, fall back to a sole membership, and keep their standalone identity when
+multiple secondary memberships are ambiguous.
+
+Revisions captured by older builds carry position-derived root identities.
+Before merging, Host rewrites legacy identities to current ones in the
+acknowledged baseline, its observed projection, the local capture, and the
+remote revision whenever the correspondence is provable locally (identical
+content under exactly one legacy and one current identity, or an explicit
+per-root mapping for the mapped folder of that slot). This keeps the first
+post-upgrade sync from publishing tombstones for roots that only changed
+identity. Ambiguous roots (for example, identical content on two roots) are
+not guessed: their legacy entities keep legacy handling until a peer captures
+them with current identities. Devices should upgrade before relying on
+reordered groups, because an older build still routes by position.
 Incoming project-scoped executable content stays staged until a local folder
 mapping and approval exist. No local path is written into the encrypted
 portable entity payload. Plugin data that has no supported adapter is reported

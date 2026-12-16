@@ -16,8 +16,15 @@ pub(crate) use capture_impl::{
     capture, global_instruction_path_for_sync, read_instruction_file, remove_instruction_file,
     write_instruction_file,
 };
+
+#[path = "domains_root_identity.rs"]
+mod root_identity;
 #[cfg(test)]
 pub(crate) use capture_impl::{capture_instructions, capture_memory};
+pub(crate) use root_identity::{
+    derive_root_aliases, entity_root_identity, path_root_id, position_root_id,
+    rewrite_manifest_root_ids,
+};
 
 pub const DOMAIN_APPLICATION: &str = "application";
 pub const DOMAIN_PROVIDERS: &str = "providers";
@@ -583,7 +590,7 @@ fn project_scope(
     let root_position = group.roots.iter().position(|root| root.path == canonical);
     let project_id = mapped_project_id.unwrap_or_else(|| {
         root_position
-            .map(|position| stable_id("project-root", &format!("{group_id}:{position}")))
+            .map(|_| path_root_id(&canonical))
             .unwrap_or(project_id)
     });
     Ok((project_id, Some(group_id), root_position))
