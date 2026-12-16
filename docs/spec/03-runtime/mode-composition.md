@@ -67,6 +67,21 @@ The choice survives restart, is independent of enablement, and applies to new
 work. Existing claimed workflows retain their snapshots and pending approvals.
 Changing reviewed files requires a fresh confirmation.
 
+For example, a saved Goal with `maxTurns: 2` still starts with two rounds:
+
+1. Open **Settings → Modes**. **Keep legacy** acknowledges the current files;
+   **Later** dismisses the reminder for this visit without recording a choice.
+2. Choose **Compare** to review workflow, permissions, prompt source and limits.
+   **Use shipped builtin** → **Confirm switch** gives the next Goal the shipped
+   20-round limit. It does not extend an existing two-round Goal.
+3. To undo that choice, use **Compare** → **Use legacy override** and confirm.
+   The next Goal uses the local limit again. No second Goal entry is created.
+   To customize the new workflow instead, use **New mode** with a unique ID.
+
+The per-ID choice and reviewed fingerprint live under
+`~/.pi/modes/.builtin-overrides/`, not in the run database. A changed file
+renews the reminder; review it again rather than confirming a stale comparison.
+
 For a custom mode, **Mode prompts** edits the current YAML draft. **Add prompt
 field** declares one name in the mode's top-level `prompts` map. Fill its text
 before saving. Adding a field does not alter any stage or guidance reference:

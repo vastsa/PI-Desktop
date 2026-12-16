@@ -911,16 +911,27 @@ invalid identity metadata and absent-plugin fallback.
 
 ## E2E-MODE-builtin-source-selection
 
-Run `node scripts/e2e-builtin-overrides.mjs` with an isolated scratch root and
-candidate Host. Start with an official two-turn Goal override and confirm that
-the picker shows only one Goal. Select the shipped definition while the old
-run is active. The old claim still stops after two rounds; a fresh run gets
-twenty. Restoring legacy must not change this newer run or the source file.
-Repeat for a composed Plan waiting for clarification. Verify a versioned Agent
-override cannot replace the shipped definition. Confirm the renderer rejects
-stale confirmations, shows only relevant reminders and preserves enablement.
+- **Host and coordinator**: run `node scripts/e2e-builtin-overrides.mjs` with an
+  isolated scratch root and candidate Host. Check one catalog entry, a two-round
+  legacy Goal, a fresh 20-round shipped Goal, then a new two-round legacy Goal.
+  Neither switch rewrites a live snapshot or the file. A waiting composed Plan
+  keeps its claim path. A versioned Agent cannot replace the shipped definition.
+- **Desktop**: run `node scripts/e2e-composed-plan-queue.mjs` with the binaries
+  described below. Verify the localized startup toast, the same round trip over
+  IPC, refusal of writes to the shipped recipe, and unchanged legacy bytes.
+  Run `mode-definitions-user-path.test.mjs` for Settings, including Compare,
+  confirmation, restoration, invalid legacy files and no reminder on clean profiles.
+  `builtin-source-selection.test.mjs` covers stale fingerprints and disabled IDs.
+- **Visual comparison**: in isolated profiles with the same legacy Goal and
+  checklist, submit a Plan for review. At 1280 × 840 compare Settings → Modes,
+  pending approval and the expanded TaskDock. At 780 × 820 check that approval,
+  rejection, the checklist and Composer controls remain reachable. In the new
+  build also compare the two Goal limits before switching.
 
 ## E2E-MODE-agent-prompt-override
+
+This fixture explicitly uses the **legacy** catalog. It does not authorize
+editing a shipped composed recipe in Desktop.
 
 - **Preconditions**: An isolated Host session in Agent mode, a temporary mode
   catalog, the production Node sidecar, and a deterministic HTTP/SSE model
