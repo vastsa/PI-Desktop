@@ -10191,9 +10191,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       const modeTurn = typeof input === "string" ? undefined : input.modeTurn;
       const planInterlude = typeof input !== "string" && input.planInterlude === true;
       const modePromptChanged = await this.modeState.beginTurn(modeTurn, this.modeArtifactReader(), planInterlude);
-      await this.refreshPlanEntry();
+      const entryChanged = await this.refreshPlanEntry();
       if (this.runCancelled || this.disposed) throw turnAbortedError("Turn aborted while reading the mode run context");
       this.rebuildToolCatalog();
+      // Construction uses a provisional Plan entry. On cold start, compare
+      // saved activation against the negotiated catalog, not that provisional key.
+      if (this.turnEpoch === 1 && entryChanged) this.activationHydrated = false;
       this.resetDeferredToolsForPrompt();
       if (selectedTools.length) this.activateDeferredTools(selectedTools);
       this.setAgentTools(this.activeTools());
