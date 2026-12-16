@@ -129,13 +129,18 @@ function search(query, { rows, state }) {
   return searchBlocks([...blockDocs(state), ...messageDocs(originals)], query, { limit: 5, previewLength: 200 });
 }
 
+const STRATEGY_ID = 'billion-context';
+
 export default function activate(pi) {
-  if (typeof pi.registerContextStrategy !== 'function') return;
-  if (pi.registerContextStrategy({ id: 'billion-context', transform }) === false) return;
-  pi.on('before_agent_start', event => ({
+  if (typeof pi.registerContextStrategy !== 'function' || typeof pi.getContextStrategy !== 'function') return;
+  if (pi.registerContextStrategy({ id: STRATEGY_ID, transform }) === false) return;
+  // A failed transform retires the strategy for the rest of the runtime and
+  // native compaction takes over. Stop advertising folds the host won't apply.
+  const inForce = () => pi.getContextStrategy() === STRATEGY_ID;
+  pi.on('before_agent_start', event => inForce() ? {
     systemPrompt: `${event.systemPrompt}\nUse acp_status before context fills. Fold only finished work with compress. ` +
       'Preserve decisions, exact identifiers and open tasks. Search folded text with search_context and restore it with decompress.',
-  }));
+  } : undefined);
   function tool(name, description, fields, run) {
     const properties = Object.fromEntries(Object.entries(fields).map(([field, constraints]) =>
       [field, { type: 'string', ...constraints }]));
@@ -143,6 +148,7 @@ export default function activate(pi) {
       name, label: name, description, executionMode: 'sequential',
       parameters: { type: 'object', properties, required: Object.keys(fields), additionalProperties: false },
       async execute(_id, args, signal, _update, ctx) {
+        if (!inForce()) throw new Error('Billion Context no longer manages this session. Native compaction is in charge.');
         const view = await snapshot(ctx);
         signal?.throwIfAborted();
         const data = await run(args, view, ctx);

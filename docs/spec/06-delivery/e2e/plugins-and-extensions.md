@@ -21,7 +21,9 @@ continuation requests; an oversized projection must cause zero provider calls.
 The same holds on both requests when plugin model context or a trusted
 `before_provider_request` rewrite pushes a fitting projection over the limit:
 `CONTEXT_TOO_LARGE` locally, no provider call and one projection per request.
-Exercise duplicate registration, timeout, cancellation and failed transforms.
+The fallback request after a failed transform obeys the same limit. Exercise
+duplicate registration, timeout, cancellation and failed transforms; after a
+failure the sample must drop its instructions and refuse its tools.
 See `billion-context.integration.test.ts`, `context-event.test.ts`,
 `strategy-request-gate.test.ts`,
 `runner.test.ts`, `sidecar-session-storage.test.ts` and `session_storage_tests.rs`.

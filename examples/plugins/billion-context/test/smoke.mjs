@@ -7,16 +7,21 @@ const note = 'Concluded the fixture audit. Preserve the exact metrics for the fi
 
 // Exercise the extension API without starting Desktop or a provider. The host
 // integration test separately uses the production loader and runner.
-async function start(messages, persisted = new Map()) {
+async function start(messages, persisted = new Map(), host = { strategy: 'billion-context' }) {
   const entry = new URL('../index.js', import.meta.url);
   assert.ok(existsSync(entry), 'The example must ship a native extension entry point');
   const { default: activate } = await import(entry);
   const tools = new Map();
   let strategy;
+  let prompt;
   await activate({
     registerContextStrategy: value => { strategy = value; },
+    getContextStrategy: () => host.strategy,
     registerTool: tool => tools.set(tool.name, tool),
-    on: name => assert.equal(name, 'before_agent_start'),
+    on: (name, handler) => {
+      assert.equal(name, 'before_agent_start');
+      prompt = handler;
+    },
   });
   assert.equal(strategy.id, 'billion-context');
   const ctx = {
@@ -32,6 +37,7 @@ async function start(messages, persisted = new Map()) {
   };
   return {
     tools,
+    prompt,
     async run(name, args = {}) {
       const result = await tools.get(name).execute('test', args, undefined, undefined, ctx);
       return result.content[0].text;
@@ -107,6 +113,7 @@ test('a rejected strategy registers neither tools nor prompt hooks', async () =>
   const { default: activate } = await import('../index.js');
   await activate({
     registerContextStrategy: () => false,
+    getContextStrategy: () => undefined,
     registerTool: () => assert.fail('Inactive strategy registered a tool'),
     on: () => assert.fail('Inactive strategy registered a hook'),
   });
@@ -174,4 +181,23 @@ test('a mixed range can shrink unique messages but retains every duplicate and u
   assert.deepEqual(projected.slice(2), [messages[2], messages[3], messages[5], messages[6]]);
   await plugin.run('decompress', { blockId: 'b1' });
   assert.deepEqual(await plugin.project(), messages);
+});
+
+test('a retired strategy stops advertising folds and refuses its tools', async () => {
+  const messages = [user('Start', 1), assistant('A'.repeat(6000), 2), user('Continue', 3), user('Latest', 4)];
+  const store = new Map();
+  const host = { strategy: 'billion-context' };
+  const plugin = await start(messages, store, host);
+  assert.match(plugin.prompt({ systemPrompt: 'base' }).systemPrompt, /acp_status/);
+  // A failed transform retires the strategy; native compaction takes over.
+  host.strategy = undefined;
+  assert.equal(plugin.prompt({ systemPrompt: 'base' }), undefined);
+  const calls = [
+    ['acp_status', {}],
+    ['compress', { startRef: 'm00002', endRef: 'm00002', summary: note }],
+    ['search_context', { query: 'audit' }],
+    ['decompress', { blockId: 'b1' }],
+  ];
+  for (const [name, args] of calls) await assert.rejects(plugin.run(name, args), /no longer manages/);
+  assert.equal(store.size, 0);
 });

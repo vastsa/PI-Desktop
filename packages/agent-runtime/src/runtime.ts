@@ -2011,6 +2011,8 @@ export class DesktopAgentRuntime {
    */
   private inFlightContextEstimate?: ContextCalibration;
   private strategyBudget?: ContextBudget;
+  /** Set by `convertToLlm` for the next request: a strategy managed it, even if its transform failed. */
+  private strategyRequest = false;
   private readonly contextCalibration = new ContextEstimateCalibration();
   /**
    * Transport cause of the last provider attempt that rejected before any
@@ -2351,8 +2353,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           sessionId: this.sessionId,
         };
         let extensionReplacedPayload = false;
-        // A strategy's hard limit covers what each attempt actually sends (#2879).
-        const requestGate = this.extensionRunner?.contextStrategyId ? new StrategyRequestGate(m) : undefined;
+        // A strategy's hard limit covers what each attempt actually sends (#2879),
+        // including the fallback of a failed transform: it skipped native compaction.
+        const requestGate = this.strategyRequest ? new StrategyRequestGate(m) : undefined;
+        this.strategyRequest = false;
         // Only main turns ask for the priority tier: subagents, compaction and
         // one-shot requests build their own options and keep the default.
         const hookedOptions = withFastModeOptions(
@@ -2511,6 +2515,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           });
         });
         const runner = this.extensionRunner;
+        this.strategyRequest = !!runner?.contextStrategyId;
         const project = (input: AgentMessage[]) => this.modelRequestMessages(this.dropDuplicateToolCalls(input));
         if (!runner?.contextStrategyId) return project(messages);
         const transformed = await runner.transformContext(messages);

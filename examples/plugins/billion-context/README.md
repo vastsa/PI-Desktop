@@ -15,8 +15,8 @@ It is a small integration example, not the full `billion-context-pi` extension.
 
 ## Install
 
-Use a build with `registerContextStrategy`, read-only `sessionManager` history
-and `sessionStorage` (#2879). Review this code and its dependency before granting
+Use a build with `registerContextStrategy`, `getContextStrategy`, read-only
+`sessionManager` history and `sessionStorage` (#2879). Review this code and its dependency before granting
 `agent.extension`: trusted extensions run inside the Agent sidecar **outside the
 plugin sandbox** and can read the active session.
 
@@ -33,7 +33,9 @@ plugin sandbox** and can read the active session.
    Do not import the standalone entry file or install both copies.
 3. Start a session without another context strategy. If registration is rejected
    the sample installs neither tools nor prompt instructions. Native manual
-   compaction is not intercepted.
+   compaction is not intercepted. If a transform fails, Desktop retires the
+   strategy for that runtime: the sample stops adding its instructions and its
+   tools refuse to run until the extension reloads.
 
 ## Use
 

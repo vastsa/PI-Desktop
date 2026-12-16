@@ -23,7 +23,9 @@ access to the launched session and module. No new renderer or SQLite access.
 Ordinary hooks keep their original semantics without an owner. Opting in
 requires fresh estimation because the previous provider usage may describe
 different history. After a failed transform, the original request must still
-fit before dispatch. Metadata can be discarded on history changes without
+fit before dispatch, including later plugin context and provider-request
+rewrites. Extensions can query whether their strategy is still in force so a
+retired strategy does not keep advertising folds the host no longer applies. Metadata can be discarded on history changes without
 losing original messages. Older builds ignore the extra keys; extensions must
 feature-detect registration. A provider proxy alone cannot implement the
 pre-dispatch decision, and bundling a specific algorithm would tie Desktop

@@ -64,4 +64,49 @@ describe("StrategyRequestGate", () => {
     expect(() => gate.admitMessages([{ role: "user", content: "m".repeat(400_000), timestamp: 1 }]))
       .toThrow(/^CONTEXT_TOO_LARGE:/);
   });
+
+  // JSON escaping doubles every quote, so a quote-heavy request serializes
+  // to the same length as a far longer plain one. The rewrite must be charged
+  // for the content the provider tokenizes, not for its escaped form.
+  it("charges a rewrite for decoded content, not JSON escaping", () => {
+    const quoted = `${'"'.repeat(79_000)}${"q".repeat(39_500)}`;
+    const plain = "w".repeat(197_500);
+    expect(JSON.stringify(plain).length).toBe(JSON.stringify(quoted).length);
+    const gate = new StrategyRequestGate(model);
+    gate.admitMessages([{ role: "user", content: quoted, timestamp: 1 }]);
+    expect(() => gate.admitRewrite(
+      { messages: [{ role: "user", content: quoted }] },
+      { messages: [{ role: "user", content: plain }] },
+    )).toThrow(/^CONTEXT_TOO_LARGE:/);
+    // The same final text submitted directly is rejected as well.
+    expect(() => new StrategyRequestGate(model).admitMessages([{ role: "user", content: plain, timestamp: 1 }]))
+      .toThrow(/^CONTEXT_TOO_LARGE:/);
+  });
+
+  it("charges an image swapped for text of the same serialized length", () => {
+    const image = `data:image/png;base64,${"A".repeat(300_000)}`;
+    const gate = new StrategyRequestGate(model);
+    gate.admitMessages(messages);
+    expect(() => gate.admitRewrite(
+      { messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: image } }] }] },
+      { messages: [{ role: "user", content: [{ type: "text", text: "w".repeat(image.length) }] }] },
+    )).toThrow(/^CONTEXT_TOO_LARGE:/);
+  });
+
+  it("charges a data URL in a text field as the text the provider reads", () => {
+    const gate = new StrategyRequestGate(model);
+    gate.admitMessages(messages);
+    expect(() => gate.admitRewrite(
+      { messages: [] },
+      { messages: [{ role: "user", content: [{ type: "text", text: `data:image/png;base64,${"A".repeat(300_000)}` }] }] },
+    )).toThrow(/^CONTEXT_TOO_LARGE:/);
+  });
+
+  it("does not charge a rewrite that leaves the content unchanged", () => {
+    const near = "n".repeat(160_000);
+    const payload = { messages: [{ role: "user", content: near }] };
+    const gate = new StrategyRequestGate(model);
+    gate.admitMessages([{ role: "user", content: near, timestamp: 1 }]);
+    expect(() => gate.admitRewrite(payload, structuredClone(payload))).not.toThrow();
+  });
 });

@@ -6,30 +6,33 @@ import { expect, it } from "vitest";
 import { DesktopAgentRuntime } from "../runtime.js";
 import { clearTrustedExtensionCache } from "./runner.js";
 
+type Phase = "first" | "continuation" | "within";
+type Source = "plugin" | "rewrite";
+
 type GateFixture = {
   armed: boolean;
-  phase: string;
+  phase: Phase;
+  /** The armed projection throws instead of growing the request. */
+  fail: boolean;
   grow: boolean;
   armedCalls: number;
   projections: number;
   hookCalls: number;
 };
 
-// #2879: the hard limit a context strategy honors covers the request the
-// provider receives. Plugin model context and a trusted
-// `before_provider_request` rewrite both land after the projection is
-// measured, so an over-budget result must stop locally — on a turn's first
-// request and on its tool continuation — without re-running the projection.
-it.each([
-  ["plugin", "first"], ["plugin", "continuation"], ["plugin", "within"],
-  ["rewrite", "first"], ["rewrite", "continuation"], ["rewrite", "within"],
-])("holds %s growth after the projection to the hard limit: %s", async (source, phase) => {
-  const gate: GateFixture = { armed: false, phase, grow: false, armedCalls: 0, projections: 0, hookCalls: 0 };
+type GateRun = { gate: GateFixture; requests: unknown[]; turnEvents: string };
+
+/**
+ * Run one calibration turn, then one armed turn, against a real runtime and a
+ * loopback provider. Each turn answers its first request with a tool call,
+ * then with text.
+ */
+async function runGate(source: Source, phase: Phase, fail: boolean): Promise<GateRun> {
+  const gate: GateFixture = { armed: false, phase, fail, grow: false, armedCalls: 0, projections: 0, hookCalls: 0 };
   (globalThis as { __strategyGate?: GateFixture }).__strategyGate = gate;
   const events: unknown[] = [];
   const requests: unknown[] = [];
   const root = mkdtempSync(join(tmpdir(), "pi-strategy-gate-"));
-  // Each turn answers its first request with a tool call, then with text.
   const replies = [true, false, true, false];
   const server = createServer(async (request, response) => {
     let body = "";
@@ -61,6 +64,7 @@ it.each([
         gate.armedCalls += 1;
         gate.grow = gate.phase !== "continuation" || gate.armedCalls === 2;
         if (!gate.grow) return { messages };
+        if (gate.fail) throw new Error("strategy failed");
         // Fill the projection to 4,000 tokens under the hard limit: it fits on
         // its own, and only what is added after it can push it over.
         const usage = ctx.getContextUsage();
@@ -118,20 +122,7 @@ it.each([
 
     gate.armed = true;
     await runtime.prompt("Go.");
-    const attempted = phase === "first" ? 1 : 2;
-    const sent = phase === "first" ? 0 : phase === "continuation" ? 1 : 2;
-    const turnEvents = JSON.stringify(events.slice(mark));
-    expect(requests).toHaveLength(2 + sent);
-    // One projection per model request, and no provider retry of a local rejection.
-    expect(gate.projections).toBe(2 + attempted);
-    expect(gate.hookCalls).toBe(attempted);
-    if (phase === "within") {
-      expect(turnEvents).not.toContain("CONTEXT_TOO_LARGE");
-      const last = JSON.stringify(requests.at(-1));
-      expect(last).toContain(source === "plugin" ? "plugin-context" : "w".repeat(350));
-    } else {
-      expect(turnEvents).toContain('"code":"CONTEXT_TOO_LARGE"');
-    }
+    return { gate, requests, turnEvents: JSON.stringify(events.slice(mark)) };
   } finally {
     await runtime?.dispose();
     server.closeAllConnections();
@@ -140,4 +131,50 @@ it.each([
     delete (globalThis as { __strategyGate?: GateFixture }).__strategyGate;
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+// #2879: the hard limit a context strategy honors covers the request the
+// provider receives. Plugin model context and a trusted
+// `before_provider_request` rewrite both land after the projection is
+// measured, so an over-budget result must stop locally — on a turn's first
+// request and on its tool continuation — without re-running the projection.
+it.each([
+  ["plugin", "first"], ["plugin", "continuation"], ["plugin", "within"],
+  ["rewrite", "first"], ["rewrite", "continuation"], ["rewrite", "within"],
+] as const)("holds %s growth after the projection to the hard limit: %s", async (source, phase) => {
+  const { gate, requests, turnEvents } = await runGate(source, phase, false);
+  const attempted = phase === "first" ? 1 : 2;
+  const sent = phase === "first" ? 0 : phase === "continuation" ? 1 : 2;
+  expect(requests).toHaveLength(2 + sent);
+  // One projection per model request, and no provider retry of a local rejection.
+  expect(gate.projections).toBe(2 + attempted);
+  expect(gate.hookCalls).toBe(attempted);
+  if (phase === "within") {
+    expect(turnEvents).not.toContain("CONTEXT_TOO_LARGE");
+    const last = JSON.stringify(requests.at(-1));
+    expect(last).toContain(source === "plugin" ? "plugin-context" : "w".repeat(350));
+  } else {
+    expect(turnEvents).toContain('"code":"CONTEXT_TOO_LARGE"');
+  }
 });
+
+// A failed transform retires the strategy before the request is sent. That
+// request skipped native compaction at the turn boundary, so it stays under
+// the strategy's hard limit including a rewrite; later requests are native.
+it.each(["first", "continuation", "within"] as const)(
+  "holds the fallback request of a failed strategy to the hard limit: %s", async (phase) => {
+    const { gate, requests, turnEvents } = await runGate("rewrite", phase, true);
+    const projected = phase === "continuation" ? 2 : 1;
+    const sent = phase === "first" ? 0 : phase === "continuation" ? 1 : 2;
+    expect(requests).toHaveLength(2 + sent);
+    // The failed projection is never re-run, and a local rejection is not retried.
+    expect(gate.projections).toBe(2 + projected);
+    expect(gate.hookCalls).toBe(phase === "first" ? 1 : 2);
+    if (phase === "within") {
+      expect(turnEvents).not.toContain("CONTEXT_TOO_LARGE");
+      expect(JSON.stringify(requests.at(-1))).toContain("w".repeat(350));
+    } else {
+      expect(turnEvents).toContain('"code":"CONTEXT_TOO_LARGE"');
+    }
+  },
+);

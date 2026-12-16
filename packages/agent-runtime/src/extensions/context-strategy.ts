@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { HandlerLifecycle } from "./handler-lifecycle.js";
 import { TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS, type TrustedExtensionDiagnosticKind } from "./types.js";
 import type { SessionStorage } from "./session-storage.js";
+import { wireCallId } from "../tool-call-dedupe.js";
 
 type SessionRow = { id: string; parentId: string | null; message: AgentMessage };
 
@@ -61,15 +62,17 @@ function validAssistantBlock(block: unknown, pending: Map<string, string>): bool
       if (block.phase === "web_search_tool_result") return isRecord(block.wire);
       return block.phase === "web_search_call" && (block.wire === undefined || isRecord(block.wire));
     case "toolCall":
-      if (typeof block.id !== "string" || !block.id || pending.has(block.id) ||
+      if (typeof block.id !== "string" || !block.id || pending.has(wireCallId(block.id)) ||
           typeof block.name !== "string" || !block.name || !isRecord(block.arguments)) return false;
-      pending.set(block.id, block.name);
+      pending.set(wireCallId(block.id), block.name);
       return true;
     default: return false;
   }
 }
 
 // A projection cannot supply new tool declarations or split a tool transaction.
+// Open calls are keyed by the id the provider validates: two composite ids that
+// share a wire id would collide on the wire (D620).
 function validProjection(input: AgentMessage[], messages: unknown): messages is AgentMessage[] {
   if (!Array.isArray(messages) || !messages.length) return false;
   const systems = input.filter(message => message.role === "system");
@@ -83,9 +86,10 @@ function validProjection(input: AgentMessage[], messages: unknown): messages is 
     }
     if (message.role === "toolResult") {
       if (!Array.isArray(message.content) || !message.content.every(validInputBlock) ||
-          typeof message.isError !== "boolean" || !pending.has(message.toolCallId) ||
-          pending.get(message.toolCallId) !== message.toolName) return false;
-      pending.delete(message.toolCallId);
+          typeof message.isError !== "boolean" || typeof message.toolCallId !== "string") return false;
+      const id = wireCallId(message.toolCallId);
+      if (!pending.has(id) || pending.get(id) !== message.toolName) return false;
+      pending.delete(id);
       continue;
     }
     if (pending.size) return false;

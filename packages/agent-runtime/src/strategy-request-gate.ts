@@ -7,7 +7,7 @@ import {
   type Model,
 } from "@earendil-works/pi-ai";
 import type { ContextBudget } from "./context-budget.js";
-import { estimateOutputCapInputTokens } from "./output-cap.js";
+import { ESTIMATED_CHARS_PER_IMAGE, estimateOutputCapInputTokens } from "./output-cap.js";
 import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
 import { setupErrorMessage } from "./provider-retry.js";
 import { strategyRequestBudget } from "./request-budget.js";
@@ -43,7 +43,7 @@ export class StrategyRequestGate {
    * adapter's `onPayload`, ends the attempt before the request is sent.
    */
   admitRewrite(before: unknown, after: unknown): void {
-    const growth = this.serializedTokens(after) - this.serializedTokens(before);
+    const growth = this.contentTokens(after) - this.contentTokens(before);
     if (!this.budget || this.budget.tokens + growth >= this.budget.hardLimit) {
       this.rejection = new Error(REWRITE_TOO_LARGE);
       throw this.rejection;
@@ -71,11 +71,65 @@ export class StrategyRequestGate {
     return outer;
   }
 
-  private serializedTokens(payload: unknown): number {
-    const json = JSON.stringify(payload) ?? "";
+  private contentTokens(payload: unknown): number {
+    const { text, images } = payloadContent(payload);
+    const media = Array.from({ length: images }, () => ({ type: "image" as const, data: "", mimeType: "image/png" }));
     return Math.max(
-      Math.ceil(json.length / ESTIMATED_TEXT_CHARS_PER_TOKEN),
-      estimateOutputCapInputTokens({ messages: [], systemPrompt: json }, this.model),
+      Math.ceil((text.length + images * ESTIMATED_CHARS_PER_IMAGE) / ESTIMATED_TEXT_CHARS_PER_TOKEN),
+      estimateOutputCapInputTokens({
+        messages: images ? [{ role: "user", content: media }] : [], systemPrompt: text,
+      }, this.model),
     );
   }
+}
+
+const INLINE_IMAGE_URL = /^data:image\/[\w.+-]+;base64,/;
+const IMAGE_URL_KEYS = new Set(["url", "image_url"]);
+
+/**
+ * The content a provider tokenizes in an adapter payload: decoded keys and
+ * values. Its JSON form escapes every quote and backslash, so equal JSON
+ * lengths can hide very different content. Inline images count once each,
+ * however long their encoding: OpenAI image data URLs, Anthropic `source` and
+ * Google `inlineData` (raw base64 beside an image media type), and Bedrock
+ * bytes. A data URL in a text field is text to the provider, so it stays text.
+ */
+function payloadContent(payload: unknown): { text: string; images: number } {
+  const parts: string[] = [];
+  let images = 0;
+  const seen = new WeakSet<object>();
+  const visit = (value: unknown, key?: string): void => {
+    if (typeof value === "string") {
+      if (key !== undefined && IMAGE_URL_KEYS.has(key) && INLINE_IMAGE_URL.test(value.slice(0, 64))) images += 1;
+      else parts.push(value);
+      return;
+    }
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+      parts.push(String(value));
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+      images += 1;
+      return;
+    }
+    if (seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    const mediaType = record.media_type ?? record.mimeType;
+    if (typeof record.data === "string" && typeof mediaType === "string" && mediaType.startsWith("image/")) {
+      images += 1;
+      return;
+    }
+    for (const [name, child] of Object.entries(record)) {
+      parts.push(name);
+      visit(child, name);
+    }
+  };
+  visit(payload);
+  return { text: parts.join(" "), images };
 }

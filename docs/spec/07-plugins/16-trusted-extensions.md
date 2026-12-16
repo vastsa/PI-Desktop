@@ -342,11 +342,20 @@ export default function activate(pi) {
 The transform runs once per model turn, after the ordinary `context` event,
 including the first request and tool continuations. It receives detached
 messages. Preserve system messages and their order, and keep calls paired
-with results. A rejection, invalid projection or handler timeout retires the
-strategy for this runner, publishes a diagnostic and checks the unprojected
-request against the hard budget. Stop cancels the wait without authorizing
-a fallback request. Native automatic compaction resumes at the next boundary.
-See [request budgets](../03-runtime/02-agent-runtime.md) for the guard.
+with results. Calls are paired by the id the provider sees: the part of a
+composite `<call_id>|<item_id>` before the separator. Two open calls that
+share it make the projection invalid. A rejection, invalid projection or
+handler timeout retires the strategy for this runner, publishes a diagnostic
+and checks the unprojected request, including later plugin context and
+provider-request rewrites, against the hard budget. Stop cancels the wait
+without authorizing a fallback request. Native automatic compaction resumes
+at the next boundary. See [request budgets](../03-runtime/02-agent-runtime.md)
+for the guard.
+
+`pi.getContextStrategy()` returns the ID of the strategy in force for this
+session, or `undefined` once it is retired or the runner is closing. A strategy
+extension should check it before adding instructions or running tools that
+only make sense while its projection applies.
 
 `ctx.sessionManager.getEntries()` and `getBranch()` return independent copies
 of the current loaded model history, not the UI archive or other branches.

@@ -402,7 +402,12 @@ export class TrustedExtensionRunner {
         const loadedFactory = factory;
         const registration = await this.lifecycle.run(async () => {
           const strategy = this.strategies.registration(spec.id, () => this.createContext(extension));
-          await loadedFactory({ ...this.createApi(extension), registerContextStrategy: strategy.register });
+          await loadedFactory({
+            ...this.createApi(extension),
+            registerContextStrategy: strategy.register,
+            // The strategy in force now: undefined once a failure retires it or the runner closes.
+            getContextStrategy: () => this.contextStrategyId,
+          });
           return strategy;
         }, signal, TRUSTED_EXTENSION_HANDLER_TIMEOUT_MS);
         if (this.closing || signal.aborted) break;
