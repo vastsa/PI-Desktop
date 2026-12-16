@@ -73,6 +73,10 @@ async function fixture(t) {
             s.comments.push({ ...comment, id: s.comments.length + 1, user: { id: 41898282 } });
           },
           updateComment: ({comment_id,body}) => { s.comments.find(item => item.id === comment_id).body = body; },
+          deleteComment: ({comment_id}) => {
+            if (s.failCleanup) throw new Error("Interrupted cleanup");
+            s.comments = s.comments.filter(item => item.id !== comment_id);
+          },
         },
       },
     },
@@ -379,6 +383,20 @@ test("rich Markdown survives long reports, fallback and GitHub comment boundarie
   assert.ok(fallback.comments[0].body.includes(text));
 });
 
+test("the change map lists sensitive files without forwarding their patches", async context => {
+  const state = await fixture(context);
+  for (const filename of [".env", "config/.env.local", "test/server.PEM", "keys/id_ed25519", "public.txt"]) {
+    state.files.push({ filename, previous_filename: filename === "public.txt" ? "private.key" : undefined,
+      changes: 1, patch: "@@ -0,0 +1 @@\n+restricted fixture" });
+  }
+  state.pr.changed_files = state.files.length;
+  await state.prepare();
+  const input = await state.prompt();
+  assert.match(input, /config\/.env.local/);
+  assert.match(input, /\+save\(\)/);
+  assert.doesNotMatch(input, /restricted fixture/);
+});
+
 test("the review tool examines pinned Git objects without reading the worktree or following links", async context => {
   const { createRepository } = await import("./pi-review-repository.mjs");
   const root = await mkdtemp(join(tmpdir(), "pi-object-view-"));
@@ -397,6 +415,14 @@ test("the review tool examines pinned Git objects without reading the worktree o
   const {symlink} = await import("node:fs/promises");
   await symlink("../outside", join(root,"link"));
   const base = save();
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(root, "config"));
+  for (const file of [".env", "config/.env.local", "config/private.PEM", "config/id_rsa"]) {
+    await writeFile(join(root, file), "callFeature(restrictedFixture)\n");
+    git("add", "-f", "--", file);
+  }
+  await writeFile(join(root, "config", "defaults.ts"), "callFeature(defaults)\n");
+  git("add", "--", "config/defaults.ts");
   await writeFile(join(root,"feature.ts"), "export function callFeature() { return 42; }\n");
   const head = save();
   await writeFile(join(root,"feature.ts"), "untrusted uncommitted replacement");
@@ -404,6 +430,13 @@ test("the review tool examines pinned Git objects without reading the worktree o
   assert.match(query({operation:"changes"}), /feature.ts/);
   assert.match(query({operation:"files",revision:"base"}), /caller.ts/);
   assert.match(query({operation:"search",query:"callFeature"}), /caller.ts:1:callFeature/);
+  assert.doesNotMatch(query({operation:"search",query:"restrictedFixture"}), /restrictedFixture/);
+  assert.match(query({operation:"search",query:"callFeature",path:"config"}), /callFeature\(defaults\)/);
+  assert.doesNotMatch(query({operation:"search",query:"callFeature",path:"config"}), /restrictedFixture/);
+  assert.match(query({operation:"diff",path:"config"}), /callFeature\(defaults\)/);
+  assert.doesNotMatch(query({operation:"diff",path:"config"}), /restrictedFixture/);
+  assert.throws(() => query({operation:"read",path:"config/private.PEM"}), /restricted/i);
+  assert.throws(() => query({operation:"diff",path:".env"}), /restricted/i);
   assert.match(query({operation:"diff",path:"feature.ts"}), /\+export.*return 42/);
   assert.match(query({operation:"read",path:"feature.ts"}), /return 42/);
   assert.match(query({operation:"read",path:"caller.ts"}), /start=201/);
@@ -430,6 +463,28 @@ test("an interrupted multipart review can resume without duplicating its first c
   assert.equal(state.comments.length, 2);
   assert.ok(state.comments[0].body.includes("**Updated**"));
   assert.ok(state.comments[1].body.includes("Last finding"));
+  assert.equal(await state.prepare(), undefined);
+});
+
+test("a shorter retry retires only stale bot parts for this head before marking a review complete", async context => {
+  const state = await fixture(context);
+  await state.prepare();
+  await state.execute();
+  state.failAt = 2;
+  await assert.rejects(() => state.publish({text:"Outdated evidence\n\n".repeat(8000)}), /Interrupted publication/);
+  state.failAt = undefined;
+  const others = [
+    {id:42, user:{id:9}, body:state.comments[0].body},
+    {id:43, user:{id:41898282}, body:state.comments[1].body.replace(sha, "f".repeat(40))},
+  ];
+  state.comments.push(...others);
+  state.failCleanup = true;
+  await assert.rejects(() => state.publish({text:"Short review"}), /Interrupted cleanup/);
+  assert.equal(await state.prepare(), "123");
+  state.failCleanup = false;
+  await state.publish({text:"Short review"});
+  assert.deepEqual(state.comments.slice(0, -1), others);
+  assert.match(state.comments.at(-1).body, /Short review/);
   assert.equal(await state.prepare(), undefined);
 });
 

@@ -2,6 +2,16 @@ import { execFileSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 
 const operations = ["changes", "files", "search", "read", "diff"];
+const restrictedNames = [
+  ".env", ".env.*", ".envrc", ".npmrc", ".netrc", ".pypirc", "*.pem", "*.key", "*.p12", "*.pfx",
+  "id_rsa", "id_dsa", "id_ed25519", "id_ecdsa",
+];
+const exclusions = restrictedNames.map(name => `:(exclude,icase,glob)**/${name}`);
+const restricted = new RegExp(`(?:^|/)(?:${restrictedNames.join("|").replaceAll(".", "\\.").replaceAll("*", "[^/]*")})$`, "i");
+
+export function isRestrictedPath(path) {
+  return typeof path === "string" && restricted.test(path);
+}
 
 function page(text, start, operation) {
   const lines = text.trimEnd().split("\n");
@@ -24,7 +34,7 @@ export function createRepository(root, base, head) {
   function git(...args) {
     let output;
     try {
-      output = execFileSync("git", ["--no-replace-objects", "--literal-pathspecs", "-c", "core.quotePath=false", ...args], {
+      output = execFileSync("git", ["--no-replace-objects", "-c", "core.quotePath=false", ...args], {
         cwd: root, env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
         stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024, timeout: 15000,
       });
@@ -49,8 +59,11 @@ export function createRepository(root, base, head) {
       throw new Error("Use a literal tracked repository path");
     }
     const sha = revision === "head" ? head : base;
-    const paths = path ? [path] : [];
+    const paths = path ? [`:(literal)${path}`] : [];
     const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
+    if (operation !== "changes" && operation !== "files" && isRestrictedPath(path)) {
+      throw new Error("Restricted credential path; only its name is available");
+    }
     let text;
     if (operation === "changes") {
       text = git(...diff, "--name-status", base, head, "--", ...paths);
@@ -58,13 +71,13 @@ export function createRepository(root, base, head) {
       text = git("ls-tree", "-r", "--name-only", sha, "--", ...paths);
     } else if (operation === "search") {
       if (typeof query !== "string" || !query.trim() || query.length > 500 || /[\r\n\0]/.test(query)) throw new Error("Expected a single literal search term");
-      text = git("grep", "--no-textconv", "-I", "-n", "-F", "-e", query, sha, "--", ...paths).replace(new RegExp(`^${sha}:`, "gm"), "");
+      text = git("grep", "--no-textconv", "-I", "-n", "-F", "-e", query, sha, "--", ...paths, ...exclusions).replace(new RegExp(`^${sha}:`, "gm"), "");
     } else {
       if (!path) throw new Error("Provide a file path");
       if (operation === "diff") {
-        text = git(...diff, base, head, "--", path);
+        text = git(...diff, base, head, "--", ...paths, ...exclusions);
       } else {
-        const entry = git("ls-tree", "-z", sha, "--", path);
+        const entry = git("ls-tree", "-z", sha, "--", ...paths);
         const blob = /^100(?:644|755) blob ([a-f0-9]{40})\t/.exec(entry);
         if (!blob || entry.slice(blob[0].length) !== path + "\0") throw new Error("Not a regular tracked file at this revision");
         text = git("cat-file", "blob", blob[1]);

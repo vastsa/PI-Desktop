@@ -13,9 +13,10 @@
   superseded PR workflow runs. Include a docs-only PR and a binary change.
   Replay a 64-file PR like #2965. Inspect a file beyond the initial patch
   budget, a caller outside the diff, and both revisions of the implementation.
-  Try traversal, symlinks, untracked files and arbitrary refs. Repeat with a
+  Try traversal, symlinks, untracked files, credential paths and arbitrary refs. Repeat with a
   stage that only lists changes. Send a long Markdown report with headings,
   bullets, inline code, a mention and an image, then exceed one comment.
+  Interrupt publication after two parts and retry with a shorter review.
   Replay the subscription-only changes in #2953 and the Code font addition
   in Appearance. Add adjacent rows below the fold, then try a hidden row,
   an unsupported dialog, identical captures and artifacts for an older base.
@@ -44,9 +45,11 @@
   correctness, security, data safety and documentation, with gaps disclosed.
   The only inspection tool reads pinned Git data, including unchanged callers;
   no untracked content, followed links or arbitrary revisions are available.
+  Credential filenames remain visible, but their patches and contents do not.
   A list-only stage is unavailable. Headings, bullets and code render as
   Markdown without active images, mentions or leaked event data. Long reports
   survive synthesis and fallback; oversized comments continue in order.
+  A shorter retry leaves no stale parts and preserves other authors and heads.
   Check the four parallel reports and AI summary, simulate one failed review
   and missing usage, and verify a single comment with a measured subtotal.
   #2953 produces no capture jobs, UI section or demo usage. For Code font,

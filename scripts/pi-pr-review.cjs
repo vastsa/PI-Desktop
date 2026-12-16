@@ -183,8 +183,13 @@ async function prepare(api, temp = process.env.RUNNER_TEMP) {
     }
     prompt += entry;
   }
+  const { isRestrictedPath } = await import("./pi-review-repository.mjs");
   const incomplete = [];
-  for (const { filename, patch, changes } of files) {
+  for (const { filename, previous_filename, patch, changes } of files) {
+    if (isRestrictedPath(filename) || isRestrictedPath(previous_filename)) {
+      incomplete.push(filename);
+      continue;
+    }
     const truncated = !patch || patch.split("\n").filter(line => /^[+-]/.test(line)).length !== changes;
     if (truncated) incomplete.push(filename);
     const entry = JSON.stringify({ filename, truncated: truncated || patch?.length > 2000, patch: patch?.slice(0, 2000) }) + "\n";
@@ -231,8 +236,19 @@ async function publish(api, env) {
   const { owner, repo } = api.context.repo;
   const url = `${api.context.serverUrl}/${owner}/${repo}/actions/runs/${api.context.runId}`;
   const { body, failed } = await formatReview(env, { marker, sha: pr.head.sha, captures, url, chinese });
-  for (const part of commentParts(body, marker)) {
+  const parts = commentParts(body, marker);
+  const pending = new RegExp(`^<!-- pi-pr-review:${pr.head.sha}:part:([1-9]\\d*) -->\\n\\n\\*\\*Pi · \\1/[1-9]\\d*\\*\\*\\n\\n`);
+  for (const part of parts) {
     const prefix = part.slice(0, part.indexOf("\n"));
+    if (prefix === marker) {
+      for (const comment of ready.comments) {
+        if (comment.user?.id !== 41898282) continue;
+        const match = pending.exec(comment.body);
+        if (match && Number(match[1]) >= parts.length) {
+          await api.github.rest.issues.deleteComment({ owner, repo, comment_id: comment.id });
+        }
+      }
+    }
     const previous = ready.comments.find(comment => comment.user?.id === 41898282 && comment.body?.startsWith(prefix));
     if (previous) {
       await api.github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body: part });

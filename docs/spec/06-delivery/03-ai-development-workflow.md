@@ -741,7 +741,8 @@ The checkout that supplies the model configuration is always trusted.
   and successful Docs check and Windows native snap acceptance runs whenever
   their paths match, including the original paths of renamed files. List
   changed paths before patch excerpts. Excerpts are navigation hints, not
-  the review boundary. Disclose incomplete GitHub patches separately.
+  the review boundary. Disclose incomplete or withheld patches separately.
+  List common credential paths by name only, including in directory queries.
   The review uses trusted policy and spec excerpts. It treats PR text, patches
   and up to three explicitly linked local issues as untrusted data. It checks
   [#2137](https://github.com/vastsa/PI-Desktop/issues/2137) for requirement
@@ -764,6 +765,8 @@ The checkout that supplies the model configuration is always trusted.
   Lead with the conclusion and story, distinguish evidence and uncertainty,
   and keep usage folded. Do not impose a model response character quota;
   split only when a GitHub comment cannot hold the complete response.
+  After an interrupted publication, reuse matching bot parts and remove
+  surplus parts for that head before writing the final completion marker.
   Only a human decides whether to accept or merge a PR.
 - The report shows measured per-stage token usage and totals for this review,
   including synthesis. UI comparisons do not use a model. Cache reads and writes are shown

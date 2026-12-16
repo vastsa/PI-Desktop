@@ -18,8 +18,11 @@ Allow one explicit trusted extension for inspectors, with no discovered
 project configuration, MCP, shell or general-purpose file tools. Resolve
 literal paths in a pinned tree and read regular blobs, not working-tree
 paths. Use fixed Git operations without external diff or text conversion
-and a child environment without provider credentials. Treat all repository
-content as untrusted evidence, including instructions in the PR.
+and a child environment without provider credentials. Keep common credential
+paths such as `.env` and private keys in the inventory but exclude their
+contents from patch excerpts, reads, searches and diffs. This filename
+filter is not a secret scanner for arbitrary source files. Treat all
+repository content as untrusted evidence, including instructions in the PR.
 
 Synthesis has no tools. Keep raw execution events on the originating runner;
 only final review text, status and usage cross the stage boundary. The

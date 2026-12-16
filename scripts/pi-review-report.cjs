@@ -142,7 +142,7 @@ async function formatReview(env, {marker, sha, captures, url, chinese}) {
   const incomplete = JSON.parse(env.INCOMPLETE || "[]");
   sections.push(env.COVERAGE + " " + (chinese ? "仅供参考，是否合并由人工审阅决定。" : "Advisory only. A human reviewer decides whether to merge."));
   if (incomplete.length) {
-    const title = chinese ? "GitHub 提供的不完整的补丁（最多 10 项）" : "Incomplete GitHub patches (up to 10)";
+    const title = chinese ? "不完整的补丁或已隐藏的敏感文件（最多 10 项）" : "Incomplete or withheld patches (up to 10)";
     const names = incomplete.map(name => "    " + name.replace(/[\r\n]/g, " ").replaceAll("@", "@\u200b"));
     sections.push(`<details><summary>${title}</summary>\n\n${names.join("\n")}\n\n</details>`);
   }
